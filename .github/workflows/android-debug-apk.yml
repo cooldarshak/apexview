@@ -188,6 +188,9 @@ jobs:
             --tests app.apexview.DmaBufFdInventoryTest \
             --tests app.apexview.CarouselPrefetchPolicyTest \
             --tests app.apexview.scene.LocalPreviewBufferStateTest \
+            --tests app.apexview.scene.DecoderBufferSizePolicyTest \
+            --tests app.apexview.tiled.ArchiveBufferPolicyTest \
+            --tests app.apexview.tiled.HeapFragmentStreamTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
       - name: Retain JVM proof reports

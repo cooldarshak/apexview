@@ -35,6 +35,10 @@ class ArchiveBufferPolicyTest {
         assertEquals(1, ArchiveBufferPolicy.optionalWarmLimit(1, demand.copy(advancing = false), 2000, true, 8, 10))
         assertEquals(1, ArchiveBufferPolicy.optionalWarmLimit(1, demand, 2000, true, 8, null))
         assertEquals(1, ArchiveBufferPolicy.optionalWarmLimit(1, demand.copy(qualifiedHighMs = 0), 2000, true, 8, 10))
+        // The snapshot's 1.5x coverage has been consumed during the wait.
+        assertEquals(1, ArchiveBufferPolicy.optionalWarmLimit(1, demand.copy(bufferedMs = 26_499, speed = 1.5f), 2000, true, 8, 10))
+        assertEquals(0, ArchiveBufferPolicy.optionalWarmLimit(1, demand.copy(bufferedMs = 26_500, speed = 1.5f), 2000, true, 8, 10))
+        assertEquals(1, ArchiveBufferPolicy.optionalWarmLimit(1, demand.copy(speed = Float.NaN), 2000, true, 8, 10))
     }
 
     @Test fun localDeliveryRetiresOnlyOlderDeliveredUnpinnedBackingInSameEpoch() {

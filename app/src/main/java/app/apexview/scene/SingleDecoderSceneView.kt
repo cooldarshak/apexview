@@ -189,6 +189,17 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var graphicsLifetime = -1L
     private var graphicsAtlasWidth = 0
     private var graphicsAtlasHeight = 0
+
+    // GL-thread only. A different picture mapping can invalidate frame
+    // readiness without changing the decoder texture's requested dimensions.
+    // A newly created texture starts at zero; failed requests never commit.
+    private fun applyDecoderBufferSize(owner: SurfaceTexture, width: Int, height: Int) {
+        if (decoderTexture !== owner || !DecoderBufferSizePolicy.needsRequest(
+                graphicsAtlasWidth, graphicsAtlasHeight, width, height)) return
+        owner.setDefaultBufferSize(width, height)
+        graphicsAtlasWidth = width
+        graphicsAtlasHeight = height
+    }
     private var firstFrameReported = false
     // GL-owned epoch; never read the latest UI generation after an in-flight swap.
     private var renderEpoch = -1L
@@ -575,9 +586,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 if (speedChanged) cadenceGate.reset()
                 if (firstBinding || atlasChanged) {
                     decoderTexture?.let {
-                        it.setDefaultBufferSize(nextScene.atlasWidth, nextScene.atlasHeight)
-                        graphicsAtlasWidth = nextScene.atlasWidth
-                        graphicsAtlasHeight = nextScene.atlasHeight
+                        applyDecoderBufferSize(it, nextScene.atlasWidth, nextScene.atlasHeight)
                     }
                 }
                 recordGraphicsOwner()
@@ -746,11 +755,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         asyncInput = independent
         val frames = independent?.frames ?: SurfaceTexture(texture)
         decoderTexture = frames
-        scene?.let {
-            frames.setDefaultBufferSize(it.atlasWidth, it.atlasHeight)
-            graphicsAtlasWidth = it.atlasWidth
-            graphicsAtlasHeight = it.atlasHeight
-        }
+        graphicsAtlasWidth = 0
+        graphicsAtlasHeight = 0
+        scene?.let { applyDecoderBufferSize(frames, it.atlasWidth, it.atlasHeight) }
         if (independent != null) {
             independent.start(report = { event ->
                 if (!released && surfaceLifetime.matches(lifetime)) {

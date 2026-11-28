@@ -155,16 +155,27 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         return TransferForecast(pendingBytes, nextBytes)
     }
     data class Target(val lowUs: Long, val highUs: Long, val generation: Long)
-    @Synchronized fun target(nowMs: Long, speed: Float): Target? {
+    @Synchronized fun target(nowMs: Long, speed: Float): Target? =
+        targetInternal(nowMs, speed, guardInFlightService, guardInFlightService)
+
+    /** Optional upstream prefetch may be deferred only on fresh selected-lane
+     * evidence. Do not mutate the existing Media3 loading decision or history
+     * from this stricter observation. Unknown/slow pending work restores the
+     * existing optional work allowance, not a stricter playback cap. */
+    @Synchronized fun optionalTarget(nowMs: Long, speed: Float): Target? =
+        if (!pendingInventoryComplete || audioChild <= 0) null
+        else targetInternal(nowMs, speed, true, false)
+
+    private fun targetInternal(nowMs: Long, speed: Float, strict: Boolean, resetOnOverrun: Boolean): Target? {
         if (!eligible || !speed.isFinite() || speed !in 0.5f..1.5f ||
-            !video.ready(nowMs, guardInFlightService) || !audio.ready(nowMs, guardInFlightService) ||
+            !video.ready(nowMs, strict) || !audio.ready(nowMs, strict) ||
             !video.sustainable(speed) || !audio.sustainable(speed)) return null
-        val producer = production?.cost(nowMs, speed, guardInFlightService) ?: return null
+        val producer = production?.cost(nowMs, speed, strict) ?: return null
         val hasCaption = captionChild > 0
-        if (hasCaption && (!caption.ready(nowMs, guardInFlightService) || !caption.sustainable(speed))) return null
+        if (hasCaption && (!caption.ready(nowMs, strict) || !caption.sustainable(speed))) return null
         // An observed in-flight service overrun invalidates the historical
         // qualification, never the delegate's mandatory loading decision.
-        if (guardInFlightService && pending.values.any { task ->
+        if (strict && pending.values.any { task ->
                 val started = task.startedMs
                 val bound = when (task.lane) {
                     Lane.VIDEO -> maxOf(producer, video.worstLoad())
@@ -173,7 +184,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
                 }
                 started == null || started < 0L || nowMs < started || nowMs - started > bound
             }) {
-            reset(); return null
+            if (resetOnOverrun) reset()
+            return null
         }
         val segment = maxOf(video.maxMedia(), audio.maxMedia(), if (hasCaption) caption.maxMedia() else 0L)
         // A cached Media3 read cannot hide slow upstream production.

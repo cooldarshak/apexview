@@ -44,6 +44,33 @@ internal class HeapFragmentLease private constructor(private val shared: Shared)
     }
     @Synchronized fun matches(bytes: ByteArray): Boolean { check(!closed); return shared.bytes.contentEquals(bytes) }
     @Synchronized fun copyBytes(): ByteArray { check(!closed); return shared.bytes.copyOf() }
+
+    /** Synchronous reader, protected by this independent lease. Never return
+     * the stream or expose its byte array. The stream is invalidated in finally. */
+    @Synchronized fun <T> readStream(action: (java.io.InputStream) -> T): T {
+        check(!closed)
+        val stream = object : java.io.InputStream() {
+            private var cursor = 0
+            private var retired = false
+            override fun read(): Int {
+                check(!retired)
+                return if (cursor == size) -1 else shared.bytes[cursor++].toInt() and 255
+            }
+            override fun read(target: ByteArray, offset: Int, length: Int): Int {
+                check(!retired)
+                require(offset >= 0 && length >= 0 && offset <= target.size - length)
+                if (length == 0) return 0
+                val amount = minOf(length, size - cursor)
+                if (amount == 0) return -1
+                shared.bytes.copyInto(target, offset, cursor, cursor + amount)
+                cursor += amount
+                return amount
+            }
+            override fun available(): Int { check(!retired); return size - cursor }
+            override fun close() { retired = true }
+        }
+        return try { action(stream) } finally { stream.close() }
+    }
     @Synchronized override fun close() {
         if (closed) return
         closed = true

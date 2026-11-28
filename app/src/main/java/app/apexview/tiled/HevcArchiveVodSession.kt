@@ -34,7 +34,7 @@ internal class ArchiveVodLoadErrorPolicy : androidx.media3.exoplayer.upstream.De
  */
 internal class HevcArchiveVodSession(
     private val reader: CmafHttpReader,
-    private val inputs: List<Input>,
+    inputs: List<Input>,
     val clockLabel: String,
     private val maximumOutputWidth: Int = 4096,
     val audioUri: Uri? = null,
@@ -89,6 +89,9 @@ internal class HevcArchiveVodSession(
     internal fun programmePending(label: String): Boolean = sidecars.isPending(label)
     internal suspend fun awaitProgramme(label: String) = sidecars.await(label)
 
+    private data class SourceInput(val label: String, val playlist: HlsMediaPlaylist,
+                                   val format: Format?, val initializationMap: HlsMediaPlaylist.Segment)
+
     private val groups = align(inputs, clockLabel)
     // Re-parse each exact owned initialization ONCE, not once per 5.76-second segment.
     // The initial read also checks that these immutable reports correspond to the bytes we own.
@@ -97,6 +100,9 @@ internal class HevcArchiveVodSession(
         }
     }
     private val sourceInitialization = ArchiveInitializationBacking(inputs.map { it.initialization })
+    // Keep only delivery metadata, not capture-owned initialization bytes and
+    // duplicate parsed reports. SourceInitialization is the last-reader owner.
+    private val sourceInputs = inputs.map { SourceInput(it.label, it.playlist, it.format, it.initializationMap) }
     private val atlasDiagnosticSession = nextAtlasDiagnosticSession.incrementAndGet()
     private var fillerDiagnosticAttempted = false // serialized archive producer
     private val nativeClear = NativeClearArchiveBridge()
@@ -128,11 +134,11 @@ internal class HevcArchiveVodSession(
 
     /** The cold local clear probe uses its JVM result for the first native comparison. */
     internal fun enableColdProbe(context: android.content.Context) {
-        if (inputs.size > 1) nativeClear.enable(context.applicationContext)
+        if (sourceInputs.size > 1) nativeClear.enable(context.applicationContext)
     }
 
     fun configureNativeClear(context: android.content.Context) {
-        if (inputs.size < 2) return
+        if (sourceInputs.size < 2) return
         synchronized(cacheLock) {
             if (closed || initialization == null) return
             nativeClear.enable(context)
@@ -170,14 +176,14 @@ internal class HevcArchiveVodSession(
     // Keep the immutable geometry once; each fragment still independently
     // validates its HEVC initialization, sync picture and sample timing.
     private val sourceTiles by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        inputs.map { input ->
-            val cfg = requireNotNull(input.report.tracks.single { it.handler == "vide" }.hevcConfiguration)
+        validatedInitializations.map { report ->
+            val cfg = requireNotNull(report.tracks.single { it.handler == "vide" }.hevcConfiguration)
             HevcMixedArchiveAtlasPlan.Source(cfg.vps.single(), cfg.sps.single(), cfg.pps.single())
         }
     }
     private val uniformAtlasPlan: HevcArchiveAtlasPlan? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val sps = sourceTiles.first().sps
-        HevcArchiveAtlasPlan.choose(inputs.size, sps.width, sps.height,
+        HevcArchiveAtlasPlan.choose(sourceInputs.size, sps.width, sps.height,
             maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT)
     }
     private val uniformCells: List<HevcTizenGridComposer.CellSelection> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -186,7 +192,7 @@ internal class HevcArchiveVodSession(
         val columns = if (pps.tilesEnabled) pps.numTileColumns else 1
         val rows = if (pps.tilesEnabled) pps.numTileRows else 1
         (0 until plan.columns * plan.rows).flatMap { slot ->
-            val feed = slot.coerceAtMost(inputs.lastIndex)
+            val feed = slot.coerceAtMost(sourceInputs.lastIndex)
             (0 until rows).flatMap { row -> (0 until columns).map { column ->
                 HevcTizenGridComposer.CellSelection(feed, row * columns + column,
                     (slot % plan.columns) * columns + column,
@@ -200,9 +206,9 @@ internal class HevcArchiveVodSession(
     private val foregroundAdmission = ArchiveWorkAdmission(maxWaiters = 4)
     private val prefetchAdmission = ArchiveWorkAdmission(maxWaiters = 1)
     private fun boundedFetchPool(name: String): ThreadPoolExecutor {
-        val workers = inputs.size.coerceIn(1, 4)
+        val workers = sourceInputs.size.coerceIn(1, 4)
         return ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
-            ArrayBlockingQueue<Runnable>(inputs.size.coerceAtLeast(1)),
+            ArrayBlockingQueue<Runnable>(sourceInputs.size.coerceAtLeast(1)),
             java.util.concurrent.ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } })
     }
     private val fetchers = boundedFetchPool("ApexviewVodFetch")
@@ -280,25 +286,27 @@ internal class HevcArchiveVodSession(
     var mixedSourceRects: List<HevcMixedArchiveAtlasPlan.SourceRect> = emptyList()
         private set
     val durationUs: Long get() = groups.last().let { it.startUs + it.durationUs }
-    val sourceLabels: List<String> get() = inputs.map { it.label }
+    val sourceLabels: List<String> get() = sourceInputs.map { it.label }
     val segmentCount: Int get() = groups.size
     /** Actual visible source pictures from the selected hvcC/SPS, not the user's quality cap. */
-    val actualSourceDimensions: Map<String, Pair<Int, Int>> by lazy { inputs.associate { input ->
-        val sps = requireNotNull(input.report.tracks.single { it.handler == "vide" }
-            .hevcConfiguration).sps.single()
-        input.label to (sps.displayWidth to sps.displayHeight)
-    } }
-    val selectedHeight: Int? get() = inputs.first().format?.height
-    val archiveStartTimeMs: Long? get() = inputs.firstOrNull { it.label == clockLabel }?.playlist?.let {
+    val actualSourceDimensions: Map<String, Pair<Int, Int>> by lazy {
+        sourceInputs.indices.associate { i ->
+            val sps = requireNotNull(validatedInitializations[i].tracks.single { it.handler == "vide" }
+                .hevcConfiguration).sps.single()
+            sourceInputs[i].label to (sps.displayWidth to sps.displayHeight)
+        }
+    }
+    val selectedHeight: Int? get() = sourceInputs.first().format?.height
+    val archiveStartTimeMs: Long? get() = sourceInputs.firstOrNull { it.label == clockLabel }?.playlist?.let {
         if (it.hasProgramDateTime) it.startTimeUs / 1000L else null
     }
 
     /** A fixed probe proves composition. It is never required to catch another player's clock. */
     fun prepare(positionMs: Long) {
         val started = System.nanoTime()
-        require(inputs.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS)
-        inputs.forEach { input ->
-            val track = input.report.tracks.single { it.handler == "vide" }
+        require(sourceInputs.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS)
+        validatedInitializations.forEach { report ->
+            val track = report.tracks.single { it.handler == "vide" }
             if (track.encrypted) throw ProtectedArchiveBackendRequired()
             require(track.hevcConfiguration != null) { "Archive input is not HEVC CMAF" }
         }
@@ -308,23 +316,26 @@ internal class HevcArchiveVodSession(
         delivery.obtain(probe, copyForCaller = false)
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
         // Validate the complete finite manifest with Media3 before any decoder is released.
-        val parsed = androidx.media3.exoplayer.dash.manifest.DashManifestParser().parse(MANIFEST_URI,
-            manifest().inputStream())
+        val parsed = synchronized(cacheLock) { checkOpen(); manifestOwner().retain() }.use { manifest ->
+            manifest.readStream { stream ->
+                androidx.media3.exoplayer.dash.manifest.DashManifestParser().parse(MANIFEST_URI, stream)
+            }
+        }
         require(!parsed.dynamic && parsed.periodCount == 1) { "Archive MPD must have one finite period" }
-        android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_PREPARED feeds=${inputs.size} segments=$segmentCount " +
+        android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_PREPARED feeds=${sourceInputs.size} segments=$segmentCount " +
             "sourceHeight=$selectedHeight output=${width}x$height probe=$probe fullFrames=true clock=ONE_PLAYER " +
             "probeReadyMs=$mediaReadyMs preparedMs=${(System.nanoTime() - started) / 1_000_000L} " +
             "coldRequestedRust=$coldNativeRequested coldActual=${nativeClear.decision.actual} " +
             "coldReason=${nativeClear.decision.reason}")
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_SOURCE_RENDITIONS " +
-            inputs.joinToString(", ") { input ->
+            sourceInputs.mapIndexed { index, input ->
                 val actual = actualSourceDimensions.getValue(input.label)
-                val sps = requireNotNull(input.report.tracks.single { it.handler == "vide" }
+                val sps = requireNotNull(validatedInitializations[index].tracks.single { it.handler == "vide" }
                     .hevcConfiguration).sps.single()
                 "${input.label}=${actual.first}x${actual.second}" +
                     "(coded=${sps.width}x${sps.height}," +
                     "hls=${input.format?.width ?: "unknown"}x${input.format?.height ?: "unknown"})"
-            })
+            }.joinToString(", "))
     }
 
     /** A single catch-up group after the cold proof, before disturbing a working
@@ -522,7 +533,7 @@ internal class HevcArchiveVodSession(
                 val observed = nativeBudgetObservation.sizes()
                 val foreground = if (warm) null else SpeculativeMemoryAdmission.process.beginForeground(
                     SpeculativeMemoryAdmission.charge(observed.input, observed.output)
-                        ?: SpeculativeMemoryAdmission.sourceForecast(inputs.size, 8 * 1024 * 1024))
+                        ?: SpeculativeMemoryAdmission.sourceForecast(sourceInputs.size, 8 * 1024 * 1024))
                 try { composeAndPublishAdmitted(number, requestedAt, epoch) }
                 finally { foreground?.close() }
             }
@@ -552,7 +563,7 @@ internal class HevcArchiveVodSession(
             // fragment cannot be advertised as an independent seek point merely because an
             // earlier GOP was inspected. Never feed a decoder a missing-reference picture.
             val inspectionStarted = System.nanoTime()
-            val inspectedMedia = inputs.indices.map { i ->
+            val inspectedMedia = sourceInputs.indices.map { i ->
                 HevcClearCmafGridComposer.InspectedMedia.inspect(batches.single()[i], validatedInitializations[i])
             }
             val inspected = inspectedMedia.mapIndexed { i, media ->
@@ -568,7 +579,7 @@ internal class HevcArchiveVodSession(
             }
             val fetchMs = (System.nanoTime() - started) / 1_000_000L
             checkOpen() // A seek may have interrupted a background fetch.
-            val firstTrack = inputs.first().report.tracks.single { it.handler == "vide" }
+            val firstTrack = validatedInitializations.first().tracks.single { it.handler == "vide" }
             val config = requireNotNull(firstTrack.hevcConfiguration)
             val sourceSps = config.sps.single()
             val sourcePps = config.pps.single()
@@ -605,10 +616,10 @@ internal class HevcArchiveVodSession(
                 // Exact source arrays are immutable and borrowed through the
                 // entire synchronous reference/native job. Closing the session
                 // retires the owner without erasing in-flight validation data.
-                val composingFeeds = inputs.mapIndexed { i, input -> HevcClearCmafGridComposer.Feed(
+                val composingFeeds = sourceInputs.mapIndexed { i, input -> HevcClearCmafGridComposer.Feed(
                     inits[i], batches.map { it[i] }, input.label, validatedInitializations[i], listOf(inspectedMedia[i])) }
                 checkOpen()
-                if (inputs.size == 1) NativeClearArchiveBridge.Produced(
+                if (sourceInputs.size == 1) NativeClearArchiveBridge.Produced(
                     HevcClearCmafGridComposer.passThrough(composingFeeds.single(), transferMediaOwnership = true))
                 else {
                     val request = HevcClearCmafGridComposer.Request(
@@ -669,7 +680,7 @@ internal class HevcArchiveVodSession(
                 }
                 val mdat = java.nio.ByteBuffer.wrap(readHeader(0, 4)).int
                 val firstNal = Math.addExact(mdat, 8 + config.nalLengthSize)
-                require(inputs.size == 1 || ((readHeader(firstNal, 1)[0].toInt() ushr 1) and 63) in 16..21) {
+                require(sourceInputs.size == 1 || ((readHeader(firstNal, 1)[0].toInt() ushr 1) and 63) in 16..21) {
                     "Archive sync sample does not begin with a real HEVC IRAP picture"
                 }
                 val last = produced.verifiedFragments?.single() ?: (nativeFragment?.inspect(report)
@@ -680,7 +691,7 @@ internal class HevcArchiveVodSession(
                 // or pass-through samples. Count exact filler slots, not the
                 // first occurrence of a repeated source tile.
                 val fillerDiagnostic = if (app.apexview.DiagnosticLogs.recording &&
-                    !fillerDiagnosticAttempted && inputs.size > 1) {
+                    !fillerDiagnosticAttempted && sourceInputs.size > 1) {
                     fillerDiagnosticAttempted = true
                     val began = System.nanoTime()
                     val mask = if (mixedAtlas != null) BooleanArray(cells.size).apply {
@@ -691,7 +702,7 @@ internal class HevcArchiveVodSession(
                         BooleanArray(cells.size) { index ->
                             val row = index / outputColumns
                             val col = index % outputColumns
-                            (row / rows) * uniform.columns + col / columns >= inputs.size
+                            (row / rows) * uniform.columns + col / columns >= sourceInputs.size
                         }
                     }
                     val counted = if (outputTrack.encrypted || last.sampleEncryptionBoxPresent ||
@@ -730,7 +741,7 @@ internal class HevcArchiveVodSession(
                         frameRate = trackScale.toDouble() / step
                         codedWidth = composed.codedWidth
                         codedHeight = composed.codedHeight
-                        atlasColumns = atlas?.columns ?: minOf(mixedAtlas!!.grid.columns, inputs.size)
+                        atlasColumns = atlas?.columns ?: minOf(mixedAtlas!!.grid.columns, sourceInputs.size)
                         atlasRows = atlas?.rows ?: mixedAtlas!!.grid.rows
                         sourceCodedWidth = sourceSps.width; sourceCodedHeight = sourceSps.height
                         sourceDisplayWidth = sourceSps.displayWidth; sourceDisplayHeight = sourceSps.displayHeight
@@ -766,7 +777,7 @@ internal class HevcArchiveVodSession(
                             "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
                             "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
                             "atlasParameterSets=$outputIdentity sourceParameterSets=$sourceParameterSets " +
-                            "feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
+                            "feeds=${sourceInputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
                             "decodedPixels=$decodedPixels uniqueSourcePixels=$uniqueSourcePixels " +
@@ -879,9 +890,9 @@ internal class HevcArchiveVodSession(
         val retained = mutableListOf<ByteArray>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
         val futures = mutableListOf<Future<ByteArray>>()
-        val queueMs = LongArray(inputs.size)
-        val readMs = LongArray(inputs.size)
-        val readBytes = IntArray(inputs.size)
+        val queueMs = LongArray(sourceInputs.size)
+        val readMs = LongArray(sourceInputs.size)
+        val readBytes = IntArray(sourceInputs.size)
         try {
         checkOpen()
         if (ArchiveFetchDeadline.remainingNs(fetchStartedNs, System.nanoTime()) == 0L)
@@ -890,17 +901,17 @@ internal class HevcArchiveVodSession(
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_FETCH_ADMISSION segment=$number " +
             "worker=${if (lane === prefetchFetchers) "PREFETCH" else "PLAYBACK"} " +
             "waitMs=${(System.nanoTime() - fetchStartedNs) / 1_000_000L} queued=${lane.queue.size} active=${lane.activeCount}")
-        val discontinuities = inputs.mapIndexed { i, input ->
+        val discontinuities = sourceInputs.mapIndexed { i, input ->
             val segment = input.playlist.segments[groups[number].indexes[i]]
             input.playlist.discontinuitySequence + segment.relativeDiscontinuitySequence
         }
         require(discontinuities.distinct().size == 1) {
             "Archive segment $number crosses incompatible feed discontinuities"
         }
-        require(inputs.indices.all { i ->
-            abs(inputs[i].playlist.segments[groups[number].indexes[i]].durationUs - groups[number].durationUs) <= 1_000L
+        require(sourceInputs.indices.all { i ->
+            abs(sourceInputs[i].playlist.segments[groups[number].indexes[i]].durationUs - groups[number].durationUs) <= 1_000L
         }) { "Archive segment $number has incompatible source durations" }
-        inputs.forEachIndexed { i, input ->
+        sourceInputs.forEachIndexed { i, input ->
             val enqueuedNs = System.nanoTime()
             futures += lane.submit<ByteArray> {
             queueMs[i] = (System.nanoTime() - enqueuedNs) / 1_000_000L
@@ -961,7 +972,7 @@ internal class HevcArchiveVodSession(
                 } catch (timeout: java.util.concurrent.TimeoutException) {
                     // Never include F1 URL or credential-bearing HTTP headers.
                     android.util.Log.w("ApexviewSingleDecoder", "ARCHIVE_VOD_FETCH_TIMEOUT " +
-                        "segment=$number feed=${inputs[index].label} groupTimeoutMs=${ArchiveFetchDeadline.GROUP_TIMEOUT_MS} " +
+                        "segment=$number feed=${sourceInputs[index].label} groupTimeoutMs=${ArchiveFetchDeadline.GROUP_TIMEOUT_MS} " +
                         "worker=${if (lane === prefetchFetchers) "PREFETCH" else "PLAYBACK"}")
                     throw timeout
                 }
@@ -991,8 +1002,8 @@ internal class HevcArchiveVodSession(
         }
     }
 
-    private fun randomAccess(bytes: List<ByteArray>): Boolean = inputs.indices.all { i ->
-        val first = CmafBoxInspector.inspect(bytes[i], inputs[i].report).fragments.single()
+    private fun randomAccess(bytes: List<ByteArray>): Boolean = sourceInputs.indices.all { i ->
+        val first = CmafBoxInspector.inspect(bytes[i], validatedInitializations[i]).fragments.single()
         first.sampleTimings.first().sampleFlags?.let { (it and 0x00010000L) == 0L } == true
     }
 
@@ -1016,7 +1027,7 @@ internal class HevcArchiveVodSession(
         val bytes = """<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT${duration}S"$epoch>
 <Period id="archive-grid" start="PT0S" duration="PT${duration}S"><AdaptationSet contentType="video" mimeType="video/mp4" segmentAlignment="true">
-<Representation id="${ClearAtlasCodecIdentity.representationId(atlasDiagnosticSession)}" codecs="hvc1" width="$width" height="$height" bandwidth="${inputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
+<Representation id="${ClearAtlasCodecIdentity.representationId(atlasDiagnosticSession)}" codecs="hvc1" width="$width" height="$height" bandwidth="${sourceInputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
 <SegmentList timescale="$timescale" presentationTimeOffset="$pto" startNumber="0"><Initialization sourceURL="init.mp4"/><SegmentTimeline>$timeline</SegmentTimeline>$urls</SegmentList>
 </Representation></AdaptationSet></Period></MPD>""".toByteArray()
         return HeapFragmentLease.take(bytes).also { manifestBacking = it }

@@ -543,7 +543,8 @@ internal object ArchiveBufferPolicy {
                           cacheBytes: Long, forecastBytes: Long?): Int {
         if (!localOnly || demand == null || !demand.advancing ||
             nowMs < demand.observedMs || nowMs - demand.observedMs > 2_000L ||
-            demand.qualifiedHighMs <= 0L || demand.bufferedMs < demand.qualifiedHighMs ||
+            demand.qualifiedHighMs <= 0L || !demand.speed.isFinite() || demand.speed !in 0.5f..1.5f ||
+            demand.bufferedMs - kotlin.math.ceil((nowMs - demand.observedMs) * demand.speed.toDouble()).toLong() < demand.qualifiedHighMs ||
             demand.softBudgetBytes <= 0L || demand.allocatorBytes < 0L || cacheBytes < 0L ||
             forecastBytes == null || forecastBytes < 0L) return limit
         val remaining = demand.softBudgetBytes - demand.allocatorBytes.coerceAtMost(demand.softBudgetBytes)

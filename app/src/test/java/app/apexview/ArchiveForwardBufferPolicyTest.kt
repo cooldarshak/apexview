@@ -130,6 +130,28 @@ class ArchiveForwardBufferPolicyTest {
         assertNull(policy.transferForecast(2002))
     }
 
+    @Test fun optionalQualificationRejectsOverrunWithoutChangingMandatoryPolicy() {
+        val policy = policy()
+        policy.select(true, 1, 2)
+        for (lane in 0..2) repeat(6) { n ->
+            val id = lane * 100L+n
+            policy.startChild(id,lane,startedMs=500L+n)
+            policy.complete(id,500,6000,1000L+n)
+        }
+        val mandatory = policy.target(2000,1.5f)
+        assertNotNull(mandatory)
+        assertEquals(mandatory,policy.optionalTarget(2000,1.5f))
+        policy.startChild(999L,0,startedMs=2000L)
+        assertNotNull(policy.optionalTarget(2500,1.5f))
+        assertNull(policy.optionalTarget(2501,1.5f))
+        assertEquals(mandatory,policy.target(2501,1.5f))
+        policy.cancel(999L)
+        assertEquals(mandatory,policy.optionalTarget(2501,1.5f))
+        policy.startChild(1000L,2)
+        assertNull(policy.optionalTarget(2501,1.5f))
+        assertEquals(mandatory,policy.target(2501,1.5f))
+    }
+
     @Test fun bytePressureNeverCutsBelowMeasuredLowWatermark() {
         val hold = ArchiveBufferHold()
         val target = ArchiveForwardBufferPolicy.Target(19_000_000L, 25_000_000L, 1L)
