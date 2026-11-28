@@ -9,6 +9,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import app.apexview.tiled.HevcBitstream
+import app.apexview.tiled.ClearAtlasCodecIdentity
 import app.apexview.tiled.HevcParameterSets
 
 /** M51/M52: opt-in supported low-latency decoding, not a forced buffer count.
@@ -35,6 +36,7 @@ internal class ComposedCodecBufferFactory(
         val trial = ComposedCodecBufferPolicy.eligible(Build.VERSION.SDK_INT, enabled,
             cadence.composedSingle, hevc, info.hardwareAccelerated, protected,
             configuration.surface != null, supported, existing)
+        var atlasConfiguredEvidence: String? = null
         if (cadence.composedSingle && hevc && DiagnosticLogs.recording) {
             // Exact coded DPB/reorder declarations, not actual driver pool depth.
             val sps = format.initializationData.asSequence()
@@ -51,6 +53,23 @@ internal class ComposedCodecBufferFactory(
                     .firstOrNull { it.name == info.name }?.canonicalName
             }.getOrNull() ?: "UNREPORTED"
             val operatingRate = runCatching { configuration.mediaFormat.getFloat(MediaFormat.KEY_OPERATING_RATE) }.getOrNull()
+            // Identity travels in the DASH representation's actual Format.id,
+            // not a mutable current-session variable. Never bind a protected
+            // codec or an unknown/retired format to a clear atlas.
+            val atlasSession = if (!protected) ClearAtlasCodecIdentity.session(format.id) else null
+            if (atlasSession != null && sps != null && configuration.surface != null) {
+                val fingerprints = runCatching {
+                    format.initializationData.flatMap { HevcBitstream.splitAnnexB(it) }
+                        .filter { it.type in 32..34 }
+                        .map { ClearAtlasCodecIdentity.nalFingerprint(it.type, it.bytes) }
+                }.getOrDefault(emptyList())
+                ClearAtlasCodecIdentity.fingerprint(fingerprints)?.let { identity ->
+                    atlasConfiguredEvidence = "atlasSession=$atlasSession atlasParameterSets=$identity " +
+                        "codec=${info.name} canonical=$canonical hardware=${info.hardwareAccelerated} " +
+                        "coded=${sps.width}x${sps.height} configured=${configured(MediaFormat.KEY_WIDTH)}x${configured(MediaFormat.KEY_HEIGHT)} " +
+                        "formatRate=${format.frameRate} surfaceId=${System.identityHashCode(configuration.surface)} protected=false"
+                }
+            }
             val envelope = CodecEnvelopeAudit.classify(sps?.width ?: -1, sps?.height ?: -1,
                 configured(MediaFormat.KEY_MAX_WIDTH), configured(MediaFormat.KEY_MAX_HEIGHT))
             val soc = if (Build.VERSION.SDK_INT >= 31)
@@ -73,7 +92,12 @@ internal class ComposedCodecBufferFactory(
                 "lowLatencySupported=$supported requested=$trial protected=$protected " +
                 "vendorPoolBytes=NOT_MEASURED")
         }
-        if (!trial) return delegate.createAdapter(configuration)
+        fun reportConfigured() {
+            atlasConfiguredEvidence?.let {
+                Log.i("PitwallGraphics", "CODEC_ATLAS_CONFIGURED elapsedMs=${android.os.SystemClock.elapsedRealtime()} $it scope=ACTUAL_CREATED_CODEC_NOT_PRESENTATION")
+            }
+        }
+        if (!trial) return delegate.createAdapter(configuration).also { reportConfigured() }
         // MediaFormat copy constructor is public from API 29. This is a new
         // configuration with the exact same codec, format, surface and crypto.
         val trialFormat = MediaFormat(configuration.mediaFormat).apply {
@@ -97,6 +121,7 @@ internal class ComposedCodecBufferFactory(
             },
         )
         if (!rejected) Log.i("PitwallGraphics", "CODEC_LOW_LATENCY_CONFIGURED codec=${info.name} actualPool=NOT_MEASURED")
+        reportConfigured()
         return result
     }
 }

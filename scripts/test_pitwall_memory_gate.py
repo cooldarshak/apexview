@@ -165,6 +165,22 @@ class MemoryGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "monotonic binding"):
             evaluate(manifest, self.root)
 
+    def test_exact_filler_inventory_rejects_inconsistent_and_unavailable_claims(self):
+        head = "=== PITWALL_CAPTURE id=42-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=1000 ===\n"
+        prefix = "11-29 00:00:01.000 42 43 I ApexviewSingleDecoder: ARCHIVE_ATLAS_FILLER atlasSession=1 epoch=0 number=3 elapsedMs=2000 durationMs=1 "
+        valid = "scope=EXACT_CLEAR_EMITTED_VCL samples=12 cells=4 fillerCells=1 uniqueVclBytes=300 fillerVclBytes=100 containerBytes=32 mediaBytes=432"
+        path = self.root/"filler.log"
+        path.write_text(head+prefix+valid+"\n")
+        result = inspect_atlas_log([path],42)
+        self.assertEqual("NOT_ELIGIBLE",result["physical_release"])
+        self.assertEqual("100",result["observations"][0]["fields"]["fillerVclBytes"])
+        for bad in (valid.replace("mediaBytes=432","mediaBytes=431"),
+                    valid.replace("fillerCells=1","fillerCells=0"),
+                    valid.replace("samples=12","samples=100000"),
+                    valid.replace("EXACT_CLEAR_EMITTED_VCL","UNAVAILABLE")):
+            path.write_text(head+prefix+bad+"\n")
+            with self.assertRaises(ValueError): inspect_atlas_log([path],42)
+
     def test_atlas_inventory_ignores_prior_context_and_distinguishes_proof(self):
         header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
         event = ("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "

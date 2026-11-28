@@ -99,7 +99,11 @@ ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
 ATLAS_PUBLICATION_KEYS = ("atlasSession", "atlasEpoch", "atlasPublicationElapsedMs",
                           "atlasCoded", "atlasDisplay", "atlasRate", "sourceGeometry")
 ATLAS_RECTANGLE_KEYS = ("atlasRectBoundMax", "atlasRectBoundPixels", "atlasSearchNodes")
-ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS
+ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS + ("sourceCoding", "atlasParameterSets")
+ATLAS_FILLER_KEYS = ("atlasSession", "epoch", "number", "elapsedMs", "durationMs", "scope",
+                     "samples", "cells", "fillerCells", "uniqueVclBytes", "fillerVclBytes", "containerBytes", "mediaBytes")
+CODEC_ATLAS_KEYS = ("atlasSession", "atlasParameterSets", "elapsedMs", "codec", "canonical", "hardware",
+                    "coded", "configured", "formatRate", "surfaceId", "protected", "scope")
 
 
 def rectangle_bound(publication, fields, unique, decoded):
@@ -237,6 +241,8 @@ def inspect_atlas_log(paths, pid):
                 kind = message.split(" ", 1)[0]
                 allowed = {
                     ("ApexviewSingleDecoder", "ARCHIVE_VOD_ATLAS"): ATLAS_KEYS,
+                    ("ApexviewSingleDecoder", "ARCHIVE_ATLAS_FILLER"): ATLAS_FILLER_KEYS,
+                    ("PitwallGraphics", "CODEC_ATLAS_CONFIGURED"): CODEC_ATLAS_KEYS,
                     ("PitwallGraphics", "CODEC_BUFFER_POLICY"): CODEC_KEYS,
                     ("ApexviewSingleDecoder", "F1_COMPOSITION_PLAYBACK"): PLAYBACK_KEYS,
                     ("ApexviewSingleDecoder", "REAL_PROTECTED_PIPELINE_AUDIT"): PROTECTED_KEYS,
@@ -278,6 +284,37 @@ def inspect_atlas_log(paths, pid):
                         "BOUNDED_PLANNER_REPORTED" if scope == "BOUNDED_MIXED_DOMAIN" or (scope is None
                         and fields.get("atlasMinimumAreaProven") == "true"
                         and fields.get("atlasSearchBudgetLimited") == "false") else "UNVERIFIED")
+                if kind == "ARCHIVE_ATLAS_FILLER":
+                    def unsigned(name, minimum=0):
+                        val = fields.get(name, "")
+                        require(re.fullmatch(r"[0-9]{1,19}", val), "Invalid filler observation: " + name)
+                        result = int(val)
+                        require(minimum <= result <= 2**63-1, "Invalid filler observation: " + name)
+                        return result
+                    unsigned("atlasSession",1)
+                    for field in ("epoch","number","elapsedMs","durationMs"):
+                        unsigned(field)
+                    media = unsigned("mediaBytes",1)
+                    scope = fields.get("scope")
+                    require(scope in ("EXACT_CLEAR_EMITTED_VCL","UNAVAILABLE"), "Invalid filler scope")
+                    if scope == "EXACT_CLEAR_EMITTED_VCL":
+                        frames,cells,fill = unsigned("samples",1),unsigned("cells",1),unsigned("fillerCells")
+                        useful,duplicate,container = unsigned("uniqueVclBytes",1),unsigned("fillerVclBytes"),unsigned("containerBytes",16)
+                        require(cells <= 440 and frames*cells <= 16384 and fill < cells and
+                                (fill > 0) == (duplicate > 0) and useful+duplicate+container == media,
+                                "Inconsistent exact filler accounting")
+                    else:
+                        require(not any(k in fields for k in ("samples","cells","fillerCells","uniqueVclBytes","fillerVclBytes","containerBytes")),
+                                "Unavailable filler observation contains invented counters")
+                if kind == "CODEC_ATLAS_CONFIGURED":
+                    require(all(k in fields for k in CODEC_ATLAS_KEYS) and
+                            fields["scope"] == "ACTUAL_CREATED_CODEC_NOT_PRESENTATION" and
+                            fields["protected"] == "false" and fields["hardware"] in ("true","false") and
+                            DIGEST.fullmatch(fields["atlasParameterSets"]) and
+                            re.fullmatch(r"[1-9][0-9]{0,18}",fields["atlasSession"]) and
+                            re.fullmatch(r"[0-9]{1,19}",fields["elapsedMs"]) and
+                            SIZE.fullmatch(fields["coded"]) and re.fullmatch(r"-?[0-9]{1,10}",fields["surfaceId"]),
+                            "Invalid actual codec atlas observation")
                 if kind == "CODEC_BUFFER_POLICY":
                     for key in ("coded", "spsDisplay", "configured", "adaptiveMax"):
                         val = fields.get(key)
@@ -295,12 +332,37 @@ def inspect_atlas_log(paths, pid):
                 item["count"] += 1
                 item["last"] = {"file": path.name, "line": line_no, "wall": stamp}
     require(captures and groups, "No scoped atlas diagnostic evidence")
+    # Bind only actual successful adapter creation, not a pre-create request,
+    # to one same-session clear publication with matching exact parameter-set
+    # fingerprint, dimensions and monotonic order. Not presentation or PSS.
+    publications = {}
+    for item in groups.values():
+        fields = item["fields"]
+        if item["event"] == "ARCHIVE_VOD_ATLAS" and fields.get("publication"):
+            pub = fields["publication"]
+            publications.setdefault(pub["session"], []).append(fields)
+    bindings = []
+    for item in groups.values():
+        if item["event"] != "CODEC_ATLAS_CONFIGURED":
+            continue
+        codec = item["fields"]
+        candidates = publications.get(int(codec["atlasSession"]), [])
+        valid = [p for p in candidates if p.get("atlasParameterSets") == codec["atlasParameterSets"]
+                 and p.get("atlasCoded") == codec["coded"]
+                 and p["publication"]["elapsed_ms"] <= int(codec["elapsedMs"])]
+        if len(candidates) == len(valid) == 1:
+            bindings.append({"session":int(codec["atlasSession"]),"codec":codec["codec"],
+                             "canonical":codec["canonical"],"coded":codec["coded"],
+                             "publication_elapsed_ms":valid[0]["publication"]["elapsed_ms"],
+                             "codec_elapsed_ms":int(codec["elapsedMs"]),
+                             "scope":"EXACT_CLEAR_PUBLICATION_TO_CREATED_CODEC_ONLY"})
     return {"scope": "DIAGNOSTIC_INVENTORY_ONLY", "pid": pid, "capture_id": capture_id,
             "segments": captures, "observations": list(groups.values()),
             "atlas_publication_clock": ("PARTIAL_CAPTURE" if any(
                 "publication" in item["fields"] for item in groups.values()) else "NOT_MEASURED"),
             # A source publication alone cannot prove selected decoder/presentation identity.
-            "monotonic_event_binding": "NOT_MEASURED",
+            "monotonic_event_binding": "CLEAR_PUBLICATION_TO_CODEC_ONLY" if bindings else "NOT_MEASURED",
+            "clear_codec_bindings": bindings,
             "decoder_allocation_bytes": "NOT_MEASURED",
             "physical_release": "NOT_ELIGIBLE"}
 

@@ -750,6 +750,8 @@ internal class HevcArchiveVodSession(
                                 "${source.sps.displayWidth}x${source.sps.displayHeight}:" +
                                 "${source.sps.ctbSize}:${tileCols}x${tileRows}"
                         }.joinToString(",")
+                        val outputIdentity = ClearAtlasCodecIdentity.fingerprint(
+                            outputTrack.hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
                         val sourceCoding = mixedInputs.mapIndexed { i, source ->
                             val sp = source.sps
                             "$i:${sp.profileTierLevel.profileIdc}:${sp.profileTierLevel.levelIdc}:" +
@@ -760,6 +762,7 @@ internal class HevcArchiveVodSession(
                             "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
                             "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
                             "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
+                            "atlasParameterSets=$outputIdentity " +
                             "feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
@@ -1010,7 +1013,7 @@ internal class HevcArchiveVodSession(
         val bytes = """<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT${duration}S"$epoch>
 <Period id="archive-grid" start="PT0S" duration="PT${duration}S"><AdaptationSet contentType="video" mimeType="video/mp4" segmentAlignment="true">
-<Representation id="archive-grid" codecs="hvc1" width="$width" height="$height" bandwidth="${inputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
+<Representation id="${ClearAtlasCodecIdentity.representationId(atlasDiagnosticSession)}" codecs="hvc1" width="$width" height="$height" bandwidth="${inputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
 <SegmentList timescale="$timescale" presentationTimeOffset="$pto" startNumber="0"><Initialization sourceURL="init.mp4"/><SegmentTimeline>$timeline</SegmentTimeline>$urls</SegmentList>
 </Representation></AdaptationSet></Period></MPD>""".toByteArray()
         return HeapFragmentLease.take(bytes).also { manifestBacking = it }
