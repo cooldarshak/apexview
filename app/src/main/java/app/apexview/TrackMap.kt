@@ -662,7 +662,11 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     } else emptyList()
     // The screen clock is read ONLY by the foreground Canvas draw lambda.
     // Its updates invalidate drawing without recomposing the map subtree.
-    val drawClock = rememberOverlayDrawClock(timing, { app.mapTimeMs() ?: 0L },
+    // Live snapshots replace coordinate/state data, not the animation clock owner.
+    // Keep the clock mounted; the per-snapshot sampler above still sees new data.
+    val motionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
+        timing.live, timing.startUtcMs)
+    val drawClock = rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
     val motion = remember(timing, drawSampler, drawClock) {
         OverlayMotionSource(drawClock, drawSampler::sampleForDraw)
@@ -1133,7 +1137,11 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
             try { hitSampler.sample(now) } finally { android.os.Trace.endSection() }
         }
     } else emptyList()
-    val drawClock = rememberOverlayDrawClock(timing, { app.mapTimeMs() ?: 0L },
+    // Live snapshots replace coordinate/state data, not the animation clock owner.
+    // Keep the clock mounted; the per-snapshot sampler above still sees new data.
+    val motionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
+        timing.live, timing.startUtcMs)
+    val drawClock = rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
     val motion = remember(timing, drawSampler, drawClock) {
         OverlayMotionSource(drawClock, drawSampler::sampleForDraw)

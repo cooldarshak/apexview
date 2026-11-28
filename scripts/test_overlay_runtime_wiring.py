@@ -43,6 +43,10 @@ class LiveOverlayWiringTest(unittest.TestCase):
         # Both real map variants now use the allocation-bounded draw-only cursor.
         # UI hit targets and Cast sender must continue publishing immutable snapshots.
         self.assertEqual(track.count("OverlayMotionSource(drawClock, drawSampler::sampleForDraw)"), 2)
+        self.assertEqual(track.count("timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,"), 2)
+        self.assertEqual(track.count("rememberOverlayDrawClock(motionOwner,"), 2)
+        self.assertNotIn("rememberOverlayDrawClock(timing,", track)
+        self.assertEqual(track.count("val drawSampler = remember(timing, app.settings.nativeRustStitching)"), 2)
         self.assertEqual(track.count("it.carsAt(it.positionMs.value)"), 2)
         motion = source("OverlayRetainedDrawing.kt")
         self.assertIn("val carsAt: (Long) -> List<OverlayMotionCar>", motion)
