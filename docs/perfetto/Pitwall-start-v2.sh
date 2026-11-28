@@ -17,6 +17,11 @@ trace="/data/misc/perfetto-traces/$key.pftrace"
 cfg="/data/misc/perfetto-configs/$key.cfg"
 [ ! -e "$trace" ] && [ ! -e "$cfg" ] || exit 2
 printf 'label=%s\nmode=%s\npackage=%s\npid=%s\nkey=%s\nstart_epoch=%s\n' "$label" "$mode" "$pkg" "$pid" "$key" "$(date +%s)" > "$out/manifest.txt"
+# Android elapsedRealtime and /proc/uptime both include suspend.
+# Keep the raw uptime observation as well as its integer-ms conversion.
+cat /proc/uptime > "$out/uptime-start.txt"
+awk 'NR==1 {printf "start_uptime_ms=%.0f\n",$1*1000}' "$out/uptime-start.txt" >> "$out/manifest.txt"
+getprop ro.product.model > "$out/device-model.txt"
 getprop ro.build.fingerprint > "$out/firmware.txt"
 sha256sum "$apk" > "$out/apk-start.sha256" 2>"$out/apk-start.error" || :
 dumpsys meminfo "$pkg" > "$out/meminfo-start.txt" 2>&1 || :

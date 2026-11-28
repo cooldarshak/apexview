@@ -138,7 +138,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
             self.assertIn("needs.build.result == 'success'",jobs[name])
         self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]",jobs["g0_publish"])
         for name in ("M75_RESULT","M66_RESULT","MATRIX_RESULT"):
-            self.assertIn(f'test "${"$"}{name}" = success',jobs["g0_publish"])
+            self.assertIn(f'test "${name}" = success',jobs["g0_publish"])
         self.assertIn("m75_native_fixture.py",jobs["m75_host_proof"])
         self.assertIn("run_media3_allocator_probe.py",jobs["m66_allocator_proof"])
 

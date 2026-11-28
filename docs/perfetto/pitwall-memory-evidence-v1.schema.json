@@ -165,6 +165,46 @@
         },
         "quality_and_function_review": {
           "const": "PASS"
+        },
+        "capture_binding": {
+          "description": "Required for official release; legacy offline evaluator may read evidence without this versioned binding.",
+          "type": "object",
+          "required": [
+            "version",
+            "shell_manifest",
+            "uptime_start",
+            "uptime_end",
+            "firmware",
+            "device_model",
+            "apk_start",
+            "apk_end"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "shell_manifest": {
+              "$ref": "#/$defs/artifact"
+            },
+            "uptime_start": {
+              "$ref": "#/$defs/artifact"
+            },
+            "uptime_end": {
+              "$ref": "#/$defs/artifact"
+            },
+            "firmware": {
+              "$ref": "#/$defs/artifact"
+            },
+            "device_model": {
+              "$ref": "#/$defs/artifact"
+            },
+            "apk_start": {
+              "$ref": "#/$defs/artifact"
+            },
+            "apk_end": {
+              "$ref": "#/$defs/artifact"
+            }
+          }
         }
       }
     }

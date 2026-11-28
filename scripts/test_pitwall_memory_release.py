@@ -1,9 +1,11 @@
+import hashlib
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
-from validate_pitwall_memory_release import metadata, extract_bundle, require_matrix
+from validate_pitwall_memory_release import metadata, extract_bundle, require_matrix, verify_capture_binding, require_capture_bindings
+from pitwall_memory_gate import FIELDS
 
 
 class PhysicalMemoryReleaseTest(unittest.TestCase):
@@ -23,6 +25,45 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
                 archive.writestr("../outside", "not allowed")
             with self.assertRaises(ValueError):
                 extract_bundle(bundle, root / "safe")
+
+
+    def test_raw_capture_binding_rejects_identity_clock_and_profile_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            digest = "a"*64
+            def write(name, contents):
+                data = contents.encode()
+                (root/name).write_bytes(data)
+                return {"path": name, "sha256": hashlib.sha256(data).hexdigest()}
+            capture = ("label=case1\nmode=memory\npackage=app.apexview_custom\npid=42\n"
+                "key=pitwall-case1-42\nstart_epoch=100\nstart_uptime_ms=1000\n"
+                "start_status=UNPROFILED\nstop_status=UNPROFILED\nend_pid=42\n"
+                "end_epoch=1000\nend_uptime_ms=900000\nexport_status=0\n")
+            binding = dict(version=1, shell_manifest=write("shell.txt", capture),
+                uptime_start=write("up-start.txt","1.00 1.00\n"),
+                uptime_end=write("up-end.txt","900.00 1.00\n"),
+                firmware=write("firmware.txt","firmware\n"),device_model=write("model.txt","SM-S908E\n"),
+                apk_start=write("apk-start.txt",digest+"  /data/app/base.apk\n"),
+                apk_end=write("apk-end.txt",digest+"  /data/app/base.apk\n"))
+            rows = "\n".join("GC_PROCESS_MEMORY uptimeMs=%d pid=42 %s" %
+                (ms," ".join(k+"=0" for k in FIELDS)) for ms in (1000, 40000, 640000, 800000))
+            run = dict(pid=42, apk_sha256=digest, scenario=dict(firmware="firmware",device="SM-S908E"),
+                idle_ms=[1000,31000],active_ms=[40000,640000],terminal_stop_ms=650000,
+                memory_log=write("app.log",rows),capture_binding=binding)
+            self.assertEqual(verify_capture_binding(run,root),binding["shell_manifest"]["sha256"])
+            with self.assertRaisesRegex(ValueError,"Reused raw capture"):
+                require_capture_bindings({"pairs":[{"baseline":run,"candidate":run}]},root)
+            for bad in (dict(run,apk_sha256="b"*64),dict(run,pid=43),dict(run,terminal_stop_ms=800000),
+                        dict(run,scenario=dict(firmware="other",device="SM-S908E")),
+                        dict(run,capture_binding=None)):
+                with self.assertRaises(ValueError):
+                    verify_capture_binding(bad,root)
+            for replacement in ("mode=native","end_pid=43","end_uptime_ms=899000","start_status=DETACHED"):
+                key=replacement.split("=")[0]
+                altered="\n".join(replacement if row.startswith(key+"=") else row for row in capture.splitlines())+"\n"
+                binding["shell_manifest"]=write("shell.txt",altered)
+                with self.assertRaises(ValueError):
+                    verify_capture_binding(run,root)
 
     def test_incomplete_matrix_rejected(self):
         with self.assertRaisesRegex(ValueError, "Missing paired route"):

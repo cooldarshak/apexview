@@ -63,8 +63,9 @@ export function attachCastScene(context, framework, video, onScene, onError) {
     // Observations only: do not infer physical display, decoder memory or
     // causal rebuffer from a sampled readyState. No polling timer or media URL.
     sampleStats:now=>{
-      if(!playbackId||!Number.isFinite(now)||now<0||!adopted()||
+      if(!playbackId||!Number.isFinite(now)||now<0||
          (lastStatsMs>=0&&now-lastStatsMs<5000))return false;
+      try{if(!adopted())return false;}catch{return false;}
       lastStatsMs=now;
       const ms=v=>Number.isFinite(v)&&v>=0&&v<=604800?Math.round(v*1000):-1;
       const count=v=>Number.isSafeInteger(v)&&v>=0?v:-1;

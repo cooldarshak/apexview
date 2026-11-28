@@ -40,6 +40,8 @@ dumpsys meminfo "$pkg" > "$out/meminfo-end.txt" 2>&1 || :
 cat /proc/meminfo > "$out/system-memory-end.txt" 2>&1 || :
 cat "/proc/$pid/smaps_rollup" > "$out/smaps-end.txt" 2>&1 || :
 dumpsys SurfaceFlinger --list > "$out/layers-end.txt" 2>&1 || :
+cat /proc/uptime > "$out/uptime-end.txt"
+awk 'NR==1 {printf "end_uptime_ms=%.0f\n",$1*1000}' "$out/uptime-end.txt" >> "$manifest"
 if [ "$(field end_pid)" != "$pid" ]; then result=1; fi
 if ! cmp -s "$out/apk-start.sha256" "$out/apk-end.sha256" || [ ! -s "$out/apk-end.sha256" ]; then result=1; fi
 printf 'export_status=%s\n' "$result" >> "$manifest"
