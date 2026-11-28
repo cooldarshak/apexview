@@ -389,7 +389,10 @@ impl Engine {
             let pairs=s.slots.iter().filter(|slot|slot.buffers.is_some() || slot.stage==Stage::Running).count();
             s.peak_pairs=s.peak_pairs.max(pairs);
         }
-        if Instant::now()>=deadline {return DEADLINE;}
+        if Instant::now()>=deadline {
+            if s.compact_atlas {s.slots[index].buffers=None;s.slots[index].small_owned_jobs=0;}
+            return DEADLINE;
+        }
         // Tokens never repeat across engines, including on 32-bit targets.
         let Ok(raw)=NEXT_TOKEN.fetch_update(Ordering::Relaxed,Ordering::Relaxed,
             |v|v.checked_add(1).filter(|next|i64::try_from(*next).is_ok())) else {return INVALID;};
@@ -417,8 +420,15 @@ impl Engine {
             buffers.output=out;
         }
         let destination=&mut buffers.input[..len];
-        if !fill(destination) { destination.fill(0); return INVALID; }
-        if Instant::now()>=deadline { destination.fill(0); return DEADLINE; }
+        let rejected=if !fill(destination) {Some(INVALID)}
+            else if Instant::now()>=deadline {Some(DEADLINE)} else {None};
+        if let Some(code)=rejected {
+            destination.fill(0);
+            // No job was admitted. A rejected oversized packet must not
+            // establish a new warm staging allocation or evict an active lease.
+            if owned {slot.buffers=None;slot.small_owned_jobs=0;}
+            return code;
+        }
         slot.work=Some(Work{token,generation,len,command,foreground,deadline});
         slot.stage=Stage::Queued;
         s.last_admitted_input=required_input;
@@ -800,6 +810,18 @@ mod tests {
         assert_eq!(engine.allocated_payload_bytes(),b.input+b.output);
         assert_eq!(engine.trim_idle_payload(),b.input+b.output);
         assert_eq!(engine.allocated_payload_bytes(),0);
+    }
+    #[test]
+    fn rejected_owned_fill_does_not_leave_warm_staging() {
+        let b=Budget{slots:2,input:4096,output:8192,ceiling:12*1024*1024};
+        let engine=Engine::new_atlas(b).unwrap();
+        let generation=engine.shared.0.lock().unwrap().generation;
+        let result=engine.submit_clear_atlas_owned_with(generation,2048,true,5000,|dst|{
+            dst.fill(7); false
+        });
+        assert_eq!(result,INVALID);
+        assert_eq!(engine.allocated_payload_bytes(),0);
+        assert_eq!(engine.shared.0.lock().unwrap().last_admitted_input,0);
     }
     #[test]
     fn sustained_small_owned_jobs_retire_input_without_touching_output() {

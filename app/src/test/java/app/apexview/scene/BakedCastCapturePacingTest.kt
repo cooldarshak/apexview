@@ -42,4 +42,9 @@ class BakedCastCapturePacingTest {
         org.junit.Assert.assertEquals(0L, pacing.nextDelayMs(1_000_000_000L, 1_080_000_000L, true))
         org.junit.Assert.assertEquals(25L, pacing.nextDelayMs(1_000_000_000L, 1_015_000_000L, true))
     }
+    @Test fun subMillisecondRoundingDoesNotExceedEncoderCadence() {
+        val start = 1_000_000_000L
+        assertEquals(25L, BakedCastCapturePacing.delayMs(start, start + 15_500_000L))
+        assertEquals(25L, BakedCastCapturePacing.Controller().nextDelayMs(start, start + 15_500_000L, true))
+    }
 }

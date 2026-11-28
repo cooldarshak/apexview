@@ -372,9 +372,11 @@ class AppState(
                     castResources.confirmRendering()
                     android.util.Log.i("PitwallCast", "CAST_SENDER_MODE transport=GoogleCast mode=BAKED_PRODUCER receiverConfirmed=true visibleVideoRequested=false")
                 }
+                // The UI flag may already have been set by another callback.
+                // Always synchronize demand for the verified current producer.
+                baked.updateReceiverBuffering(remote.isBuffering)
                 if (castRemoteBuffering != remote.isBuffering) {
                     castRemoteBuffering = remote.isBuffering
-                    baked.updateReceiverBuffering(castRemoteBuffering)
                     android.util.Log.i("PitwallCast", "BAKED_RECEIVER_BUFFER buffering=$castRemoteBuffering positionMs=${remote.approximateStreamPosition} ${baked.health()}")
                 }
                 if (googleHasPlayed && remote.mediaStatus?.playerState == com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE) {

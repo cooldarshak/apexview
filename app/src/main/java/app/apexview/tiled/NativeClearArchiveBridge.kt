@@ -77,6 +77,11 @@ internal class NativeClearArchiveBridge(
     private var verifiedTrack: Long = 0L
     // All accesses are fenced by the existing producer work lock.
     private val certificates = ClearCompositionCertificates()
+    // A single exact initialization certificate avoids reparsing the same
+    // output parameter sets for every fragment. Only committed parity and
+    // independent validation can publish this entry; the media report is
+    // still inspected for every fragment.
+    private val outputInspection = ExactInitializationInspection<CmafBoxInspector.Report>()
 
     private fun clearProof() {
         verifiedEpoch = -1
@@ -264,7 +269,7 @@ internal class NativeClearArchiveBridge(
             val expectedInit = priorInitialization ?: certificate?.initialization()
                 ?: referenceOutput().initializationSegment
             var usedCertificate = false
-            val outputReport = CmafBoxInspector.inspect(expectedInit)
+            val outputReport = outputInspection.find(expectedInit) ?: CmafBoxInspector.inspect(expectedInit)
             require(outputReport.errors.isEmpty())
             val track = outputReport.tracks.single()
             requireClear(track)
@@ -407,6 +412,7 @@ internal class NativeClearArchiveBridge(
             // Record only AFTER byte parity and independent clear/timing
             // validation; never certify a rejected or speculative result.
             baseline?.let { certificates.remember(proofKey, it.initializationSegment, it.mediaFragments) }
+            outputInspection.remember(expectedInit, outputReport)
             if (needReference) {
                 clearProof()
                 verifiedInits = inits.map { it.copyOf() }
@@ -497,6 +503,7 @@ internal class NativeClearArchiveBridge(
         engineEpoch = -1
         smallerJobs = 0
         clearProof()
+        outputInspection.clear()
         if (old != null) old.close() // worker only; native joins before re-admission
     }
 
@@ -514,6 +521,7 @@ internal class NativeClearArchiveBridge(
                 smallerJobs = 0
                 clearProof()
                 certificates.clear()
+                outputInspection.clear()
             }
         } finally { work.unlock() }
         old?.let { retiring ->

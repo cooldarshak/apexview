@@ -10,14 +10,15 @@ internal object BakedCastCapturePacing {
             val elapsed = ((completedAtNs - requestedAtNs).coerceAtLeast(0L) / 1_000_000.0).coerceAtMost(250.0)
             averageMs = averageMs * 0.85 + elapsed * 0.15
             // Recover only optional pacing delay, never exceed 25 fps or overlap captures.
-            if (receiverNeedsCapture) return (40.0 - elapsed).toLong().coerceAtLeast(0L)
+            if (receiverNeedsCapture) return kotlin.math.ceil(40.0 - elapsed).toLong().coerceAtLeast(0L)
             val interval = (averageMs * 1.1).coerceIn(40.0, 67.0)
-            return (interval - elapsed).toLong().coerceAtLeast(if (averageMs > 40.0) 4L else 0L)
+            return kotlin.math.ceil(interval - elapsed).toLong().coerceAtLeast(if (averageMs > 40.0) 4L else 0L)
         }
     }
     fun delayMs(requestedAtNs: Long, completedAtNs: Long): Long {
         if (completedAtNs <= requestedAtNs) return 40L
-        return ((FRAME_NS - (completedAtNs - requestedAtNs)).coerceAtLeast(0L)) / 1_000_000L
+        val remaining = (FRAME_NS - (completedAtNs - requestedAtNs)).coerceAtLeast(0L)
+        return (remaining + 999_999L) / 1_000_000L
     }
 }
 

@@ -43,4 +43,23 @@ class ClearCompositionCertificatesTest {
         assertEquals(ClearCompositionCertificates.digest(bytes), ClearCompositionCertificates.digest(buffer))
         assertEquals(2,buffer.position())
     }
+    @Test fun initializationInspectionRequiresExactBytesAndBoundedOwnership() {
+        val cache = ExactInitializationInspection<String>()
+        val input = byteArrayOf(1, 2, 3)
+        assertNull(cache.find(input))
+        cache.remember(input, "verified")
+        input[0] = 9
+        assertNull(cache.find(input))
+        assertEquals("verified", cache.find(byteArrayOf(1, 2, 3)))
+        cache.remember(input, "replacement")
+        assertNull(cache.find(byteArrayOf(1, 2, 3)))
+        assertEquals("replacement", cache.find(input))
+        val oversize = ByteArray(64 * 1024 + 1)
+        cache.remember(oversize, "too large")
+        assertNull(cache.find(oversize))
+        assertNull(cache.find(input))
+        cache.remember(input, "verified again")
+        cache.clear()
+        assertNull(cache.find(input))
+    }
 }

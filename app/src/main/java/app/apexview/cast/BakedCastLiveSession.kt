@@ -54,7 +54,7 @@ internal class BakedCastLiveSession(
         if (stopped) BakedProducerPressure.State.RUN else pressure.update(nowMs, pending.pressureHigh(), pending.pressureLow(), userPlaying)
     fun updateReceiverBuffering(buffering: Boolean) { receiverBuffering = buffering }
     @Synchronized fun receiverNeedsCapture(): Boolean =
-        !stopped && receiverBuffering && pending.publishingBytes == 0L
+        acceptingCapture() && BakedCaptureDemand.urgent(receiverRendering, receiverBuffering, pending.pressureHigh())
     @Synchronized fun health(): String {
         val publicationAgeMs = if (lastPublicationNs == 0L) -1L else
             (System.nanoTime() - lastPublicationNs).coerceAtLeast(0L) / 1_000_000L

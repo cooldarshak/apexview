@@ -70,3 +70,29 @@ internal class ClearCompositionCertificates {
         }
     }
 }
+
+/** One validated initialization, owned by the bridge's producer lock.
+ * Exact immutable bytes are the key, not rendition or geometry alone.
+ * Never retain media payloads; callers publish only after verification. */
+internal class ExactInitializationInspection<T : Any> {
+    private var bytes: ByteArray? = null
+    private var value: T? = null
+
+    fun find(input: ByteArray): T? =
+        value?.takeIf { bytes?.contentEquals(input) == true }
+
+    fun remember(input: ByteArray, inspected: T) {
+        if (find(input) != null) return
+        clear()
+        if (input.size in 1..64 * 1024) {
+            bytes = input.copyOf()
+            value = inspected
+        }
+    }
+
+    fun clear() {
+        bytes?.fill(0)
+        bytes = null
+        value = null
+    }
+}
