@@ -1,0 +1,43 @@
+package app.apexview.tiled
+
+/** Local rolling HLS only. Never turn an unfinished source into finite VOD.
+ * The ordinary audio player's real window origin is the common clock.
+ * A moving/sliding or rewritten playlist needs a new composition generation;
+ * never silently shift an already-published decoder timeline. */
+internal class GrowingHlsClock {
+    data class Reference(val label: String, val startUs: Long)
+    data class Playlist(val label: String, val ended: Boolean, val hasPdt: Boolean,
+        val startUs: Long, val mediaSequence: Long, val discontinuity: Int,
+        val count: Int, val durationUs: Long, val firstDurationUs: Long)
+    private var origin: Reference? = null
+    private var previous: List<Playlist>? = null
+
+    /** Null means ordinary complete replay. Throws a typed retryable error for
+     * missing initial evidence, or permanent error for unsafe epoch changes. */
+    fun resolve(reference: Reference?, playlists: List<Playlist>): Long? {
+        if (origin == null && playlists.all { it.ended }) return null
+        if (playlists.any { it.count == 0 })
+            throw ArchivePlaylistPending("A selected feed has not published media segments yet")
+        if (reference == null || reference.startUs <= 0L || playlists.any { !it.hasPdt || it.startUs <= 0L })
+            throw ArchivePlaylistPending("Waiting for the selected feeds and audio to publish a common HLS clock")
+        val clock = playlists.singleOrNull { it.label == reference.label }
+            ?: throw PermanentCaptureException("Rolling HLS audio clock feed is not selected")
+        if (kotlin.math.abs(clock.startUs - reference.startUs) > 250_000L)
+            throw ArchivePlaylistPending("Waiting for the audio and video HLS window origins to align")
+        val oldOrigin = origin
+        if (oldOrigin != null && oldOrigin != reference)
+            throw PermanentCaptureException("HLS playback window moved; restart composition at the new position")
+        val old = previous
+        if (old != null && (old.size != playlists.size || old.zip(playlists).any { (a, b) ->
+            a.label != b.label || a.startUs != b.startUs || a.mediaSequence != b.mediaSequence ||
+                a.discontinuity != b.discontinuity || a.firstDurationUs != b.firstDurationUs ||
+                b.count < a.count || b.durationUs < a.durationUs ||
+                a.ended && (!b.ended || a.count != b.count || a.durationUs != b.durationUs)
+        })) throw PermanentCaptureException("HLS playlist window changed; restart composition at the new position")
+        origin = reference
+        previous = playlists.toList()
+        return reference.startUs
+    }
+
+    fun reset() { origin = null; previous = null }
+}

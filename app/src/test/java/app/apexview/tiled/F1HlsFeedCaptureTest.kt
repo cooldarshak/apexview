@@ -65,6 +65,53 @@ class F1HlsFeedCaptureTest {
         } finally { session.close(); capture.reset() }
     }
 
+    @Test fun finiteAdmissionHandsUnfinishedDataFeedToRollingWithoutCreatingVod() = runBlocking {
+        val original = network(2)
+        val files = original.files.mapValues { (uri, bytes) ->
+            if (uri.endsWith("f1/video.m3u8")) bytes.toString(Charsets.UTF_8)
+                .replace("#EXT-X-ENDLIST", "").toByteArray() else bytes
+        }
+        val net = Network(files)
+        val capture = F1HlsFeedCapture(net.factory)
+        try {
+            try {
+                capture.prepareVod(feeds(2), 100, "channel-0").close()
+                fail("An unfinished playlist must never be published as finite VOD")
+            } catch (expected: GrowingArchiveBackendRequired) { }
+            assertFalse(net.requested.any { it.endsWith(".m4s") || it.endsWith(".key") })
+        } finally { capture.reset() }
+    }
+
+    @Test fun growingMixedEndedAndOpenPlaylistsUseVerifiedAudioClockAndRealCmaf() = runBlocking {
+        val original = network(2)
+        val epoch = java.time.Instant.parse("2026-11-28T16:00:00Z").toEpochMilli() * 1000L
+        val files = original.files.mapValues { (uri, bytes) ->
+            if (uri.endsWith("video.m3u8")) bytes.toString(Charsets.UTF_8)
+                .replace("#EXT-X-MAP:", "#EXT-X-PROGRAM-DATE-TIME:2026-11-28T16:00:00Z\n#EXT-X-MAP:")
+                .let { if (uri.endsWith("f1/video.m3u8")) it.replace("#EXT-X-ENDLIST", "") else it }
+                .toByteArray() else bytes
+        }
+        val net = Network(files)
+        val capture = F1ArchiveFeedCapture("test", "auth", "entitled", net.factory)
+        val reference = GrowingHlsClock.Reference("channel-0", epoch)
+        try {
+            val missing = capture.captureAtPosition("growing", feeds(2), 100, allowGrowing = true)
+            assertTrue(missing.failure?.retryable == true)
+            assertFalse(net.requested.any { it.endsWith(".m4s") })
+            val first = capture.captureAtPosition("growing", feeds(2), 100,
+                growingReference = reference, allowGrowing = true)
+            assertNull(first.detail, first.failure)
+            assertTrue(capture.clearOutput)
+            assertEquals(2, first.capturedFeeds)
+            val next = capture.captureAtPosition("growing", feeds(2), 1100,
+                growingReference = reference, allowGrowing = true)
+            assertNull(next.detail, next.failure)
+            assertEquals(CmafWindowTiming(0, 2_000_000), next.outputTiming)
+            capture.outputWindow("growing")!!.zero()
+            assertTrue(net.requested.none { it.contains("license") || it.endsWith(".key") })
+        } finally { capture.reset() }
+    }
+
     private class Network(val files: Map<String, ByteArray>) {
         val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
         var beforeOpen: ((DataSpec) -> Unit)? = null

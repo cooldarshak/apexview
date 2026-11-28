@@ -3644,7 +3644,9 @@ class AppState(
                 }
             } catch (backend: app.apexview.tiled.ArchiveVodBackendRequired) {
                 if (bakedQualityReplacement) {
-                    singleDecoderFailure = "The selected quality cannot use the authorized clear baked Cast route."
+                    singleDecoderFailure = if (backend is app.apexview.tiled.GrowingArchiveBackendRequired)
+                        "The selected feed is still live or finalizing; the existing Cast stream is unchanged."
+                    else "The selected quality cannot use the authorized clear baked Cast route."
                     message = singleDecoderFailure
                 } else useExistingBackend = true
                 android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_BACKEND_HANDOFF reason=${backend.message ?: "DASH_OR_PROTECTED"} " +
@@ -3747,6 +3749,21 @@ class AppState(
         val host = selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioMaster = selectedTiles.firstOrNull { it !== host && it.audible }
             ?: selectedTiles.first { it !== host }
+        // A growing HLS window must be anchored to the actual ordinary audio
+        // player's timeline, not an inferred session start or the wall clock.
+        // The capture rejects missing or shifted origins without publishing video.
+        fun growingReference(): app.apexview.tiled.GrowingHlsClock.Reference? {
+            val player = audioMaster.feed.player
+            val timeline = player.currentTimeline
+            val index = player.currentMediaItemIndex
+            if (timeline.isEmpty || index !in 0 until timeline.windowCount) return null
+            val window = timeline.getWindow(index, Timeline.Window())
+            val start = window.windowStartTimeMs
+            if (window.isPlaceholder || start == C.TIME_UNSET || start <= 0L ||
+                start > Long.MAX_VALUE / 1000L) return null
+            return app.apexview.tiled.GrowingHlsClock.Reference(
+                audioMaster.feed.sourceStream.profileLabel, start * 1000L)
+        }
         val group = "archive-content-$contentId-${java.util.UUID.randomUUID()}"
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
         singleDecoderDiagnostic = null
@@ -3863,7 +3880,8 @@ class AppState(
                             val captureClockMs = audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
                             val captureStarted = android.os.SystemClock.elapsedRealtime()
                             val clockWasPlaying = audioMaster.feed.player.isPlaying
-                            val snapshot = capture.captureAtPosition(group, feeds, captureClockMs)
+                            val snapshot = capture.captureAtPosition(group, feeds, captureClockMs,
+                                growingReference = growingReference(), allowGrowing = true)
                             validateSelection()
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selectedTiles, capture.offeredSourceDimensions)
@@ -4064,7 +4082,8 @@ class AppState(
                         throw IOException("Composed playback selected a software video decoder")
                     }
                     if (playback == "ACTIVE" && message == SINGLE_DECODER_ACTIVATING) message = null
-                    val snapshot = capture.captureAtPosition(group, feeds, audioMaster.feed.player.currentPosition.coerceAtLeast(0L))
+                    val snapshot = capture.captureAtPosition(group, feeds, audioMaster.feed.player.currentPosition.coerceAtLeast(0L),
+                        growingReference = growingReference(), allowGrowing = true)
                     if (playbackWork.capture === capture)
                         recordQualityOffers(selectedTiles, capture.offeredSourceDimensions)
                     lastSnapshot = snapshot

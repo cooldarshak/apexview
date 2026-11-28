@@ -7,10 +7,16 @@ import java.util.concurrent.TimeoutException
 
 internal class PermanentCaptureException(message: String) : IOException(message)
 
+/** No finished replay yet; retry without weakening the CMAF/DRM contract. */
+internal class ArchivePlaylistPending(message: String) : IOException(message)
+internal class GrowingArchiveBackendRequired : ArchiveVodBackendRequired(
+    "Selected HLS feed is live or its replay is still finalizing")
+
 internal data class CaptureFailure(val reason: String, val retryable: Boolean) {
     companion object {
         fun from(error: Exception): CaptureFailure = when (error) {
             is PermanentCaptureException -> CaptureFailure(error.message.orEmpty(), false)
+            is ArchivePlaylistPending -> CaptureFailure(error.message.orEmpty(), true)
             is HttpDataSource.InvalidResponseCodeException -> CaptureFailure(
                 "F1 media HTTP ${error.responseCode}", error.responseCode in setOf(408, 429) || error.responseCode >= 500
             )

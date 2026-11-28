@@ -68,6 +68,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     }.asCoroutineDispatcher()
     private var previousStartUs: Long? = null
     private val discontinuityGate = HlsDiscontinuityBoundaryGate()
+    private val growingClock = GrowingHlsClock()
     private var mediaToArchiveOffsetUs: Long? = null
     private var pssh: ByteArray? = null
     var clearOutput: Boolean? = null
@@ -301,9 +302,20 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     playlist
                 }
             }
-            require(playlists.all { it.hasEndTag && it.segments.isNotEmpty() }) {
-                "Archive VOD requires complete HLS replay playlists"
+            // A live or still-finalizing feed is not a malformed finite replay.
+            // Preserve the finite contract; hand off only after the exact
+            // selected authorized playlists have actually been inspected.
+            playlists.forEachIndexed { index, playlist ->
+                android.util.Log.i("ApexviewSingleDecoder", "HLS_PLAYLIST_ADMISSION feed=${selected[index].feed.label} " +
+                    "endTag=${playlist.hasEndTag} segments=${playlist.segments.size} " +
+                    "hasPdt=${playlist.hasProgramDateTime} type=${playlist.playlistType}")
             }
+            if (playlists.any { it.segments.isEmpty() }) {
+                if (playlists.any { it.hasEndTag && it.segments.isEmpty() })
+                    throw PermanentCaptureException("A selected replay playlist ended without media segments")
+                throw ArchivePlaylistPending("A selected feed has not published media segments yet")
+            }
+            if (playlists.any { !it.hasEndTag }) throw GrowingArchiveBackendRequired()
             playlists.forEach { playlist ->
                 require(playlist.segments.none { it.fullSegmentEncryptionKeyUri != null || it.initializationSegment?.fullSegmentEncryptionKeyUri != null }) {
                     "HLS AES-128 full-segment encryption is unsupported; no key is requested"
@@ -364,7 +376,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     var programmes: Map<String, HlsProgrammeContext> = emptyMap()
         private set
 
-    suspend fun captureAtPosition(group: String, feeds: List<F1DashFeedCapture.Feed>, positionMs: Long, live: Boolean = false, followLiveEdge: Boolean = true): F1DashFeedCapture.Snapshot = withContext(Dispatchers.IO) {
+    suspend fun captureAtPosition(group: String, feeds: List<F1DashFeedCapture.Feed>, positionMs: Long, live: Boolean = false, followLiveEdge: Boolean = true,
+                                  growingReference: GrowingHlsClock.Reference? = null,
+                                  allowGrowing: Boolean = false): F1DashFeedCapture.Snapshot = withContext(Dispatchers.IO) {
         var format: Format? = null
         var stage = "source-manifests"
         val startedMs = android.os.SystemClock.elapsedRealtime()
@@ -404,9 +418,23 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             }
             stage = "video-playlists"
             val playlists = mapArchiveFeedsBounded(selected) { offer -> runInterruptible { loadMedia(offer) } }
-            if (!live && playlists.any { !it.hasEndTag }) throw PermanentCaptureException("HLS single-decoder archive capture requires complete replay playlists")
+            val growingOrigin = if (!live && allowGrowing) growingClock.resolve(growingReference,
+                playlists.mapIndexed { i, p -> GrowingHlsClock.Playlist(
+                    selected[i].feed.label, p.hasEndTag, p.hasProgramDateTime, p.startTimeUs,
+                    p.mediaSequence, p.discontinuitySequence, p.segments.size, p.durationUs,
+                    p.segments.firstOrNull()?.durationUs ?: 0L)
+                }) else null
+            if (!live && playlists.any { !it.hasEndTag } && growingOrigin == null)
+                throw ArchivePlaylistPending("Selected HLS feeds are still growing; waiting for a verified rolling clock")
             val useProgramTime = playlists.all { it.hasProgramDateTime }
-            val masterStartUs = playlists.first().startTimeUs
+            val masterStartUs = growingOrigin ?: playlists.first().startTimeUs
+            if (growingOrigin != null && previousStartUs == null) {
+                val positionUs = Math.multiplyExact(positionMs, 1000L)
+                if (playlists.any { p ->
+                    val start = p.startTimeUs - masterStartUs
+                    positionUs < start || positionUs >= start + p.durationUs
+                }) throw ArchivePlaylistPending("Waiting for every selected HLS feed to cover the playback position")
+            }
             val windows = playlists.map { playlist ->
                 playlist.segments.mapIndexed { index, segment ->
                     ArchiveDashSegmentSelector.Candidate(index.toLong(), segment.relativeStartTimeUs +
@@ -417,7 +445,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val aligned = ArchiveDashSegmentSelector.selectAligned(windows, targetUs, previousStartUs, 250_000,
                 maximumLeadUs = ArchiveBufferPolicy.maximumLeadUs(windows.first(), targetUs))
                 ?: return@withContext snapshot(group, format, null, 0,
-                    if (previousStartUs == null) CaptureFailure("HLS fragment alignment failure at the archive position", false) else null,
+                    if (previousStartUs == null) CaptureFailure("HLS fragment alignment failure at the archive position", growingOrigin != null) else null,
                     "Waiting for the next aligned HLS archive segment")
             val segments = playlists.zip(aligned).map { (playlist, candidate) -> playlist.segments[candidate.number.toInt()] }
             // EXT-X-DISCONTINUITY-SEQUENCE is local to each media rendition.
@@ -687,7 +715,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     fun reset() {
         programmes = emptyMap()
         initializations.values.forEach { it.bytes.fill(0) }; initializations.clear()
-        offers.clear(); advertised.clear(); vodPlaylists.clear(); actual.clear(); previousStartUs = null; discontinuityGate.reset(); mediaToArchiveOffsetUs = null
+        offers.clear(); advertised.clear(); vodPlaylists.clear(); actual.clear(); previousStartUs = null; discontinuityGate.reset(); growingClock.reset(); mediaToArchiveOffsetUs = null
         pssh?.fill(0); pssh = null; clearOutput = null; clearComposition.reset()
         compositionDispatcher.close()
     }

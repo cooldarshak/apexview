@@ -66,16 +66,20 @@ internal class F1ArchiveFeedCapture(
         return snapshot
     }
 
-    suspend fun captureAtPosition(group: String, feeds: List<F1DashFeedCapture.Feed>, playbackPositionMs: Long): F1DashFeedCapture.Snapshot {
+    suspend fun captureAtPosition(group: String, feeds: List<F1DashFeedCapture.Feed>, playbackPositionMs: Long,
+                                  growingReference: GrowingHlsClock.Reference? = null,
+                                  allowGrowing: Boolean = false): F1DashFeedCapture.Snapshot {
         if (feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.HLS }) usingHls = true
-        if (usingHls) return hls.captureAtPosition(group, feeds, playbackPositionMs)
+        if (usingHls) return hls.captureAtPosition(group, feeds, playbackPositionMs,
+            growingReference = growingReference, allowGrowing = allowGrowing)
         val snapshot = dash.captureAtPosition(group, feeds, playbackPositionMs)
         // Extensionless/redirected HLS responses are identified by their bodies, then reparsed
         // by the HLS parser. This opens no extra F1 playback session.
         if (snapshot.failure != null && snapshot.actualManifests.values.any { it == ManifestProtocol.HLS } &&
             snapshot.actualManifests.values.none { it == ManifestProtocol.DASH }) {
             usingHls = true
-            return hls.captureAtPosition(group, feeds, playbackPositionMs)
+            return hls.captureAtPosition(group, feeds, playbackPositionMs,
+                growingReference = growingReference, allowGrowing = allowGrowing)
         }
         if (snapshot.alignedSegmentTimeUs != null) {
             val timing = ProtectedHevcLiveComposition.outputTiming(group)
