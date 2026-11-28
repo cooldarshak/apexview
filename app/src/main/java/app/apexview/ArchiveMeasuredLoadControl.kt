@@ -51,6 +51,30 @@ internal class ArchiveMeasuredLoadControl(
     private val bufferHold = ArchiveBufferHold(softBudgetMiB)
     private var reportedOverflow = "NONE"
     private var reportedTarget = -1L
+    private val evidenceThrottle = ArchiveLoadEvidenceThrottle()
+
+    /** Bounded decision samples for the actual Media3 loading path. No new
+     * hold, pause rule, allocator cap, sample eviction or delegate override. */
+    private fun observeDecision(now: Long, parameters: LoadControl.Parameters, archive: Boolean,
+                                normal: Boolean, result: Boolean, bytes: Long,
+                                target: ArchiveForwardBufferPolicy.Target?) {
+        if (!archive || !DiagnosticLogs.recording) {
+            evidenceThrottle.reset()
+            return
+        }
+        val flags = (if (parameters.playWhenReady) 1 else 0) or
+            (if (parameters.rebuffering) 2 else 0) or (if (normal) 4 else 0) or
+            (if (result) 8 else 0)
+        val high = target?.highUs ?: -1L
+        if (!evidenceThrottle.shouldReport(now, flags, high)) return
+        android.util.Log.i("PitwallPlayback", "ARCHIVE_LOAD_DECISION elapsedMs=$now " +
+            policy.diagnosticFields() +
+            " positionUs=${parameters.playbackPositionUs} bufferedUs=${parameters.bufferedDurationUs}" +
+            " speed=${parameters.playbackSpeed} playWhenReady=${parameters.playWhenReady}" +
+            " rebuffering=${parameters.rebuffering} lastRebufferMs=${parameters.lastRebufferRealtimeMs}" +
+            " delegateContinue=$normal actualContinue=$result activeBytes=$bytes" +
+            " targetLowUs=${target?.lowUs ?: -1L} targetHighUs=$high scope=SAMPLED_DECISION")
+    }
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         val normal = delegate.shouldContinueLoading(parameters)
@@ -87,12 +111,15 @@ internal class ArchiveMeasuredLoadControl(
                 android.util.Log.i("PitwallPlayback", "ARCHIVE_MEDIA3_BUFFER_POLICY targetUs=DEFAULT")
                 reportedTarget = -1
             }
+            observeDecision(now, parameters, archive, normal, normal, bytes, null)
             return normal
         }
         if (reportedTarget != target.highUs) {
             reportedTarget = target.highUs
             android.util.Log.i("PitwallPlayback", "ARCHIVE_MEDIA3_BUFFER_POLICY targetUs=${target.highUs} lowUs=${target.lowUs} basis=MEASURED_SELECTED_CHILDREN_AND_UPSTREAM")
         }
-        return normal && !bufferHold.hold(target, parameters.bufferedDurationUs, bytes)
+        val result = normal && !bufferHold.hold(target, parameters.bufferedDurationUs, bytes)
+        observeDecision(now, parameters, archive, normal, result, bytes, target)
+        return result
     }
 }

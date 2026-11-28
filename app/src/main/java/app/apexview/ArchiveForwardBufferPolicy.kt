@@ -5,6 +5,10 @@ package app.apexview
  * even when Media3 subsequently reads a warm cache hit. Never discard samples. */
 internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Boolean = false) {
     enum class Lane { VIDEO, AUDIO, CAPTION }
+    private companion object {
+        val nextDiagnosticId = java.util.concurrent.atomic.AtomicLong()
+    }
+    private val diagnosticId = nextDiagnosticId.incrementAndGet()
     private class Samples {
         val load = LongArray(8)
         val media = LongArray(8)
@@ -45,6 +49,12 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     private var generation = 0L
     private data class Pending(val generation: Long, val lane: Lane, val startedMs: Long?)
     private val pending = LinkedHashMap<Long, Pending>()
+    /** Call only for active diagnostics, on either Media3's playback or app looper.
+     * Identity is process-local; pending count is observed callbacks, not allocator
+     * ownership or a forecast of outstanding bytes. */
+    @Synchronized fun diagnosticFields(): String =
+        "policyId=$diagnosticId generation=$generation eligible=$eligible " +
+            "audioChild=$audioChild captionChild=$captionChild observedPending=${pending.size}"
     @Synchronized fun bindProduction(window: ProductionWindow) {
         production = window
         reset(false)

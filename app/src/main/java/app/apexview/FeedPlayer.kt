@@ -1246,6 +1246,17 @@ class FeedPlayer(
     /** Actual child identity survives HLS default track types and merged analytics.
      * Listeners live with their source; the token rejects late callbacks from
      * an old source installation, even when the same session is reused. */
+    private fun logArchiveChildLoad(child: Int, event: String, info: LoadEventInfo,
+                                    data: MediaLoadData, retryCount: Int = -1) {
+        if (!DiagnosticLogs.recording || data.dataType != C.DATA_TYPE_MEDIA) return
+        android.util.Log.i("PitwallPlayback", "ARCHIVE_LOAD_LANE event=$event " +
+            archiveForwardBuffers.diagnosticFields() +
+            " observedElapsedMs=${android.os.SystemClock.elapsedRealtime()} eventElapsedMs=${info.elapsedRealtimeMs}" +
+            " task=${info.loadTaskId} child=$child retry=$retryCount" +
+            " mediaStartMs=${data.mediaStartTimeMs} mediaEndMs=${data.mediaEndTimeMs}" +
+            " durationMs=${info.loadDurationMs} bytesLoaded=${info.bytesLoaded}")
+    }
+
     private fun observeArchiveChild(source: androidx.media3.exoplayer.source.MediaSource,
                                     token: Any, child: Int) {
         source.addEventListener(android.os.Handler(player.applicationLooper),
@@ -1254,9 +1265,11 @@ class FeedPlayer(
                 override fun onLoadStarted(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
-                    if (current() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA)
+                    if (current() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                         archiveForwardBuffers.startChild(loadEventInfo.loadTaskId, child, retryCount,
                             loadEventInfo.elapsedRealtimeMs)
+                        logArchiveChildLoad(child, "START", loadEventInfo, mediaLoadData, retryCount)
+                    }
                 }
                 override fun onLoadCompleted(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
@@ -1269,17 +1282,25 @@ class FeedPlayer(
                             mediaLoadData.mediaEndTimeMs - mediaLoadData.mediaStartTimeMs,
                             android.os.SystemClock.elapsedRealtime())
                     else archiveForwardBuffers.cancel(loadEventInfo.loadTaskId)
+                    logArchiveChildLoad(child, "COMPLETE", loadEventInfo, mediaLoadData)
                 }
                 override fun onLoadCanceled(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
-                    if (current()) archiveForwardBuffers.cancel(loadEventInfo.loadTaskId)
+                    if (current()) {
+                        archiveForwardBuffers.cancel(loadEventInfo.loadTaskId)
+                        logArchiveChildLoad(child, "CANCEL", loadEventInfo, mediaLoadData)
+                    }
                 }
                 override fun onLoadError(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData,
                     error: java.io.IOException, wasCanceled: Boolean) {
-                    if (current()) archiveForwardBuffers.failure(loadEventInfo.loadTaskId)
+                    if (current()) {
+                        archiveForwardBuffers.failure(loadEventInfo.loadTaskId)
+                        logArchiveChildLoad(child, if (wasCanceled) "ERROR_CANCELED" else "ERROR",
+                            loadEventInfo, mediaLoadData)
+                    }
                 }
             })
     }
@@ -1296,6 +1317,9 @@ class FeedPlayer(
             audio != null && audio == expectedAudio &&
             (if (captionsSelected) text != null && text == expectedText else selectedText.isEmpty())
         archiveForwardBuffers.select(enabled, audio ?: -1, text ?: -1)
+        if (DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
+            "ARCHIVE_LOAD_SELECTION elapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
+                archiveForwardBuffers.diagnosticFields())
     }
 
     /** One static composed video track plus native audio, on this same ExoPlayer and surface. */
