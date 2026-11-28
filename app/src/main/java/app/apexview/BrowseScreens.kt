@@ -1002,7 +1002,9 @@ private fun CarouselArt(picks: List<Pick>, pager: PagerState) {
     val reducedMotion = LocalReduceMotion.current
     val base by remember(pager) { derivedStateOf { floor(pager.currentPage + pager.currentPageOffsetFraction).toInt() } }
     Box(Modifier.fillMaxSize().clipToBounds()) {
-        for (page in base..base + 1) {
+        // One pick has a one-page pager: a second full-resolution painter
+        // would load the exact same artwork outside the clipped viewport.
+        for (page in carouselArtworkPages(base, picks.size)) {
             key(page) {
                 val image = pickImage(picks[page.mod(picks.size)])
                 AsyncImage(
@@ -1019,7 +1021,10 @@ private fun CarouselArt(picks: List<Pick>, pager: PagerState) {
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { translationX = (page - pager.currentPage - pager.currentPageOffsetFraction) * size.width },
+                        .graphicsLayer {
+                            translationX = if (picks.size == 1) 0f else
+                                (page - pager.currentPage - pager.currentPageOffsetFraction) * size.width
+                        },
                 )
             }
         }
