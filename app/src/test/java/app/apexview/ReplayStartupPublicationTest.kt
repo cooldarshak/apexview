@@ -177,4 +177,17 @@ class ReplayStartupPublicationTest {
         assertTrue(owner.at(video(9001L))!!.laps.isEmpty())
         assertTrue(owner.at(video(999L))!!.laps.isEmpty())
     }
+    @Test fun retryOfIncompleteArchiveRetainsOnlyCoveredPanelsUntilNewDataArrives() {
+        val owner = ReplayStartupPublication()
+        owner.offer(window(ReplayTimingStage.TOPICS), video(2000))
+        val retry = window(ReplayTimingStage.TOPICS, emptyMap(), emptyMap())
+        assertSame(tracks, owner.offer(retry, video(2000)).tracks)
+        assertSame(rows, owner.at(video(2000))!!.laps)
+        assertTrue(owner.at(video(9000))!!.tracks.isEmpty())
+        assertTrue(owner.at(video(9000))!!.laps.isEmpty())
+        assertSame(tracks, owner.at(video(3000))!!.tracks)
+        val nextRace = window(ReplayTimingStage.TOPICS, emptyMap(), emptyMap(), path = "new-race/")
+        assertTrue(owner.offer(nextRace, video(3000)).tracks.isEmpty())
+        assertTrue(owner.at(video(3000))!!.laps.isEmpty())
+    }
 }

@@ -217,8 +217,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
      */
     fun startBakedCast(source: Window, bounds: Rect, session: BakedCastLiveSession,
                        overlay: BakedCastOverlay, playbackPositionMs: () -> Long?) {
-        gl.post {
+        if (!gl.post {
             if (castSession === session) return@post
+            if (released) { session.captureFailed("Clear Cast scene has retired"); return@post }
             stopBakedCastOnGl()
             try {
                 check(clip == null) { "Stop replay recording before casting" }
@@ -243,7 +244,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             } catch (error: Exception) {
                 session.captureFailed(error.message ?: error.javaClass.simpleName)
             }
-        }
+        }) session.captureFailed("Clear Cast render queue has closed")
     }
 
     fun stopBakedCast(session: BakedCastLiveSession? = null) {

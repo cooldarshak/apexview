@@ -731,8 +731,10 @@ private fun ViewerLayers(
 }
 
 @Composable
-internal fun BakedPresentationCanvas(app: AppState, window: android.view.Window, sourceWidth: Int, sourceHeight: Int) {
-    val session = app.bakedCastSession ?: return
+internal fun BakedPresentationCanvas(app: AppState, window: android.view.Window, sourceWidth: Int, sourceHeight: Int,
+    session: app.apexview.cast.BakedCastLiveSession) {
+    // A retiring presentation must never adopt its replacement's session.
+    if (app.bakedCastSession !== session) return
     val width = sourceWidth.toFloat()
     val height = sourceHeight.toFloat()
     val density = LocalDensity.current
@@ -1261,7 +1263,8 @@ internal fun PlaybackVideoCanvas(
         }
         // The renderer's callbacks capture this composition's readiness state.
         // Recreate the whole owner on host/backend changes, not just the Boolean.
-        key(host, app.protectedRollingSceneActive, secureRolling, independentClearSurface) {
+        val bakedSession = if (captureOverlay != null) app.bakedCastSession else null
+        key(host, app.protectedRollingSceneActive, secureRolling, independentClearSurface, bakedSession) {
         var composedGlReady by remember {
             mutableStateOf(false)
         }
@@ -1285,13 +1288,11 @@ internal fun PlaybackVideoCanvas(
             mutableStateOf<SingleDecoderSceneView?>(null)
         }
         var recordingBounds by remember { mutableStateOf<Rect?>(null) }
-        val bakedSession = app.bakedCastSession
         LaunchedEffect(view, bakedSession, captureOverlay) {
             val target = view ?: return@LaunchedEffect
-            if (bakedSession == null) {
-                target.stopBakedCast()
-                return@LaunchedEffect
-            }
+            // Only the private presentation may start or fail a baked session.
+            // The outgoing activity may still be composing during handoff.
+            if (captureOverlay == null || bakedSession == null) return@LaunchedEffect
             // Let the Cast sheet close and the viewer finish positioning its video and overlays.
             delay(Motion.SCREEN_MS.toLong() + 100L)
             // Changing the optional clear SurfaceView to the capture-capable
@@ -1302,6 +1303,7 @@ internal fun PlaybackVideoCanvas(
                     while (!composedGlReady) delay(40L)
                     true
                 } ?: false
+            if (app.bakedCastSession !== bakedSession) return@LaunchedEffect
             val window = captureWindow
             val bounds = viewerBounds
             val archive = host.archiveSceneSession
@@ -1314,8 +1316,8 @@ internal fun PlaybackVideoCanvas(
                     host.player.currentPosition else null
             }
         }
-        DisposableEffect(view) {
-            onDispose { view?.stopBakedCast() }
+        DisposableEffect(view, bakedSession) {
+            onDispose { if (bakedSession != null) view?.stopBakedCast(bakedSession) }
         }
         LaunchedEffect(view, app.replayClipRequested) {
             val target = view ?: return@LaunchedEffect

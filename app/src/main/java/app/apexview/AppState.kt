@@ -1211,6 +1211,7 @@ class AppState(
             message = "No clear F1 commentary rendition is available for this replay. Continuous Cast needs real audio."
             return
         }
+        val originalLocal = localChosen
         val originalConnection = localConnection
         val originalGoogleReceiver = googleCastRemoteClient
         val selected = castTiles.map { it.id to it.feed.sourceStream.profileLabel }
@@ -1272,34 +1273,38 @@ class AppState(
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 check(generation == castPreparationGeneration && bakedCastSession === next &&
                     host.archiveSceneSession === archive) { "Cast source changed" }
-                check(castTiles.map { it.id to it.feed.sourceStream.profileLabel } == selected) {
+                check(tiles.map { it.id to it.feed.sourceStream.profileLabel } == selected) {
                     "Feeds changed before Cast was ready"
                 }
-                check(if (localChosen) localReady && localConnection === originalConnection
-                    else googleCastRemoteClient === originalGoogleReceiver) { "TV disconnected during preparation" }
+                check(localChosen == originalLocal && (if (originalLocal) localReady && localConnection === originalConnection
+                    else originalGoogleReceiver != null && googleCastRemoteClient === originalGoogleReceiver)) { "TV disconnected during preparation" }
                 android.util.Log.i("PitwallCast", "BAKED_CAST_READY feeds=${castTiles.size} " +
                     "picture=${next.width}x${next.height} sourceDecoder=${host.activeVideoDecoderName} " +
                     "audio=AAC liveHls=true senderMode=BAKED_PRODUCER visibleVideoRequested=false")
                 castResources.retireArchive()
                 castResources.retireNative()
                 directCast = null
-                if (localChosen) loadLocalBakedCast(next) else loadGoogleBakedCast(next)
+                if (originalLocal) loadLocalBakedCast(next) else loadGoogleBakedCast(next)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 if (session != null && bakedCastSession === session) bakedCastSession = null
                 session?.close()
                 if (cancelled !is kotlinx.coroutines.TimeoutCancellationException) throw cancelled
-                if (generation == castPreparationGeneration) releaseCastRelay()
-                castStatus = "Continuous Cast timed out waiting for the first audio/video segment."
-                message = castStatus
+                if (generation == castPreparationGeneration) {
+                    releaseCastRelay()
+                    castStatus = "Continuous Cast timed out waiting for the first audio/video segment."
+                    message = castStatus
+                }
             } catch (error: Exception) {
                 if (session != null && bakedCastSession === session) bakedCastSession = null
                 session?.close()
                 android.util.Log.w("PitwallCast", "BAKED_CAST_START_FAILED ${error.javaClass.simpleName}: " +
                     DiagnosticRedaction.redact(error.message.orEmpty()).take(150))
-                if (generation == castPreparationGeneration) releaseCastRelay()
-                castStatus = "Continuous Cast could not start: " +
-                    DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(180)
-                message = castStatus
+                if (generation == castPreparationGeneration) {
+                    releaseCastRelay()
+                    castStatus = "Continuous Cast could not start: " +
+                        DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(180)
+                    message = castStatus
+                }
             } finally {
                 if (generation == castPreparationGeneration) { castBusy = false; castPreparationJob = null }
             }
@@ -1329,7 +1334,7 @@ class AppState(
     }
 
     private fun loadGoogleBakedCast(session: app.apexview.cast.BakedCastLiveSession) {
-        val client = googleCastRemoteClient ?: return
+        val client = googleCastRemoteClient ?: throw IOException("Google Cast receiver disconnected")
         if (googleCastLoadedUrl == session.url && (googleLoading || currentGoogleMediaMatches(client))) {
             googleRemoteCallback.onStatusUpdated()
             return
@@ -4666,6 +4671,8 @@ class AppState(
         pitDriver = null
         timing = null
         mapStatus = "Resolving F1 session…"
+        // Retry one archive generation without discarding a still-covered map/tower.
+        val replayPublication = ReplayStartupPublication()
         timingWork.load(
             scope, contentId,
             target = {
@@ -4679,12 +4686,13 @@ class AppState(
             report = { status, detail -> mapStatus = status; recordTimingDiagnostic(detail) },
             diagnostic = { recordTimingDiagnostic(it) },
             live = { owner, ref, token -> followLive(contentId, ref, token, owner) },
-            replay = { owner, ref, token, attempt -> followReplayTiming(owner, ref, token, attempt) },
+            replay = { owner, ref, token, attempt -> followReplayTiming(owner, ref, token, attempt, replayPublication) },
         )
     }
 
     private suspend fun followReplayTiming(
         timingOwner: TimingWorkCoordinator.Session, ref: SessionRef, token: String, attempt: Int,
+        publication: ReplayStartupPublication,
     ): Unit = kotlinx.coroutines.coroutineScope {
         val contentId = timingOwner.contentId
         val trace = timingDiagnosticStartedAtMs
@@ -4696,7 +4704,6 @@ class AppState(
             "Archive lookup: videoClock=${initial.videoUtcMs ?: "unavailable"} positionMs=${initial.positionMs} " +
                 "catalogStart=${ref.sessionStartUtcMs ?: "unavailable"} attempt=$attempt"
         )
-        val publication = ReplayStartupPublication()
         var towerStableMs: Long? = null
         var mapStableMs: Long? = null
         var towerReadyMs: Long? = null
@@ -4817,8 +4824,8 @@ class AppState(
                 },
             )
             if (!timingWork.owns(timingOwner)) return@coroutineScope
-            publication.offer(loaded, playhead.get())
-            showTiming(loaded)
+            val visible = publication.offer(loaded, playhead.get())
+            showTiming(visible)
             saveReplayPreview(contentId, castFramePositionMs)
             archiveComplete = true
             inspectPlayback()

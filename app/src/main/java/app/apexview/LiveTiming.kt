@@ -1345,6 +1345,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                     val elapsed = android.os.SystemClock.elapsedRealtime() - started
                                     checkpoint("tower-preview", "drivers=${preview.history.laps.size} throughUtcMs=${preview.throughUtcMs} elapsedMs=$elapsed")
                                     withContext(Dispatchers.Main) {
+                                        val current = targetUtc(initialStart)
+                                        // The worker may have built this window before a seek.
+                                        if (current < (preview.fromUtcMs ?: Long.MIN_VALUE) || current > preview.throughUtcMs ||
+                                            preview.history.laps.values.none { it.hasRankAt(current) }) return@withContext
                                         partialClock = initialStart
                                         towerThroughUtc = preview.throughUtcMs
                                         towerFromUtc = preview.fromUtcMs
@@ -1507,10 +1511,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 withContext(Dispatchers.Main) {
                     partialClock = initialStart
                     towerIndexed = history.laps.isNotEmpty()
-                    if (towerIndexed) towerThroughUtc = Long.MAX_VALUE
-                    towerFromUtc = null
-                    partialHistory = history
-                    publishTopics()
+                    // Failed full parse is not authoritative empty data. Keep only
+                    // the existing clock-covered preview while the owner retries.
+                    if (towerIndexed) {
+                        towerThroughUtc = Long.MAX_VALUE
+                        towerFromUtc = null
+                        partialHistory = history
+                        publishTopics()
+                    }
                 }
                 val parts = if (timingStream != null && type.contains("Qualifying", ignoreCase = true)) {
                     traceStage("session-parts") { _ ->
@@ -1569,14 +1577,22 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 }
             }
             withContext(Dispatchers.Main) {
-                positionsIndexed = positionReport.decodedRecords > 0
-                partialTracks = built
-                if (traced.isNotEmpty()) partialOutline = traced
-                publishTopics()
+                positionsIndexed = built.isNotEmpty()
+                if (positionsIndexed) {
+                    partialTracks = built
+                    if (traced.isNotEmpty()) partialOutline = traced
+                    publishTopics()
+                }
             }
             progress(if (tracks.isEmpty()) "Track positions unavailable; loading timing history…" else "Track map available · loading timing history…")
 
             val (sessionParts, initialHistory, historyStart) = historyTask.await()
+            // Never publish/cache an incomplete core as authoritative. The existing
+            // TimingWorkCoordinator retries with backoff; the same publication
+            // owner retains only genuinely covered panels in the meantime.
+            if (built.isEmpty() || initialHistory.laps.isEmpty()) {
+                throw IOException("Incomplete replay topics: map=${built.isNotEmpty()} tower=${initialHistory.laps.isNotEmpty()}")
+            }
             // Heartbeat anchors the stream clock. Some sessions have bad offsets; the cars' own
             // timestamps win when they disagree with it by more than a minute.
             val streamStart = positionReport.streamStart?.takeIf { abs(it - initialStart) > STREAM_START_SLACK_MS } ?: initialStart
@@ -1630,6 +1646,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         }
         val cacheStarted = android.os.SystemClock.elapsedRealtime()
         val cached = replayCache?.read(nativeRequested()) { loadJob.ensureActive() }
+            ?.takeIf { it.tracks.isNotEmpty() && it.laps.isNotEmpty() }
         progress(
             "Replay index ${if (cached == null) "miss" else "hit"} · " +
                 "${android.os.SystemClock.elapsedRealtime() - cacheStarted}ms"
