@@ -32,5 +32,38 @@ fun main() {
     run { val p=policy(); p.startChild(99,0,startedMs=2000); p.reset(); p.complete(99,500,6000,2500); check(p.target(2500,1f)==null); passed++ }
     run { val p=policy(); p.startChild(99,1,1,startedMs=2000); check(p.target(2001,1f)==null); passed++ }
     run { val p=policy(); p.startChild(99,2,startedMs=2000); p.failure(99); check(p.target(2001,1f)==null); passed++ }
+    // A fresh last callback must not revive an otherwise expired rolling window.
+    for (expiredLane in -1..2) {
+        for (guard in listOf(false, true)) {
+            val p = ArchiveForwardBufferPolicy(guard)
+            val w = ArchiveForwardBufferPolicy.ProductionWindow()
+            p.bindProduction(w); p.select(true, 1, 2)
+            val now = 200_000L
+            repeat(6) { n ->
+                val stamp = if (expiredLane == -1 && n < 5) 1_000L+n else now-10+n
+                w.record(500,6000,stamp)
+            }
+            for (lane in 0..2) repeat(6) { n ->
+                val id = (lane*10+n).toLong()
+                val stamp = if (expiredLane == lane && n < 5) 1_000L+n else now-10+n
+                p.startChild(id,lane,startedMs=stamp-500)
+                p.complete(id,500,6000,stamp)
+            }
+            check((p.target(now,1.5f)!=null) == !guard)
+            passed++
+            // Requalification needs a fresh window, not a permanent disable.
+            repeat(8) { n ->
+                val stamp = now+1+n
+                w.record(500,6000,stamp)
+                for (lane in 0..2) {
+                    val id = 1000L+lane*10+n
+                    p.startChild(id,lane,startedMs=stamp-500)
+                    p.complete(id,500,6000,stamp)
+                }
+            }
+            check(p.target(now+10,1.5f)!=null)
+            passed++
+        }
+    }
     println("PASS: $passed isolated in-flight service guard cases; default unchanged; actual scheduler and memory unmeasured")
 }

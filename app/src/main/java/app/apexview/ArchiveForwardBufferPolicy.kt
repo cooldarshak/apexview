@@ -12,18 +12,23 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     private class Samples {
         val load = LongArray(8)
         val media = LongArray(8)
+        // Retain only eight scalar observation times, not any media payload.
+        val observedMs = LongArray(8)
         var count = 0
         var cursor = 0
         var lastMs = -1L
         fun add(loadMs: Long, mediaMs: Long, nowMs: Long) {
             load[cursor] = loadMs
             media[cursor] = mediaMs
+            observedMs[cursor] = nowMs
             cursor = (cursor + 1) % load.size
             count = minOf(count + 1, load.size)
             lastMs = nowMs
         }
         fun clear() { count = 0; cursor = 0; lastMs = -1 }
-        fun ready(now: Long) = count >= 6 && now >= lastMs && now - lastMs <= 120_000
+        fun ready(now: Long, requireFreshWindow: Boolean = false): Boolean =
+            count >= 6 && now >= lastMs && now - lastMs <= 120_000 &&
+                (!requireFreshWindow || (0 until count).all { observedMs[it] in 0..now && now - observedMs[it] <= 120_000 })
         fun maxMedia(): Long = (0 until count).maxOf { media[it] }
         fun worstLoad(): Long = (0 until count).maxOf { load[it] }
         fun sustainable(speed: Float): Boolean = (0 until count).all { load[it] * speed < media[it] }
@@ -36,8 +41,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
             else samples.add(loadMs.coerceAtLeast(1), mediaMs, nowMs)
         }
         @Synchronized fun reset() = samples.clear()
-        @Synchronized fun cost(now: Long, speed: Float): Long? =
-            if (samples.ready(now) && samples.sustainable(speed)) samples.worstLoad() else null
+        @Synchronized fun cost(now: Long, speed: Float, requireFreshWindow: Boolean = false): Long? =
+            if (samples.ready(now, requireFreshWindow) && samples.sustainable(speed)) samples.worstLoad() else null
     }
     private val video = Samples()
     private val audio = Samples()
@@ -119,11 +124,11 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     data class Target(val lowUs: Long, val highUs: Long, val generation: Long)
     @Synchronized fun target(nowMs: Long, speed: Float): Target? {
         if (!eligible || !speed.isFinite() || speed !in 0.5f..1.5f ||
-            !video.ready(nowMs) || !audio.ready(nowMs) ||
+            !video.ready(nowMs, guardInFlightService) || !audio.ready(nowMs, guardInFlightService) ||
             !video.sustainable(speed) || !audio.sustainable(speed)) return null
-        val producer = production?.cost(nowMs, speed) ?: return null
+        val producer = production?.cost(nowMs, speed, guardInFlightService) ?: return null
         val hasCaption = captionChild > 0
-        if (hasCaption && (!caption.ready(nowMs) || !caption.sustainable(speed))) return null
+        if (hasCaption && (!caption.ready(nowMs, guardInFlightService) || !caption.sustainable(speed))) return null
         // An observed in-flight service overrun invalidates the historical
         // qualification, never the delegate's mandatory loading decision.
         if (guardInFlightService && pending.values.any { task ->
