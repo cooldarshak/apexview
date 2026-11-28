@@ -304,6 +304,191 @@ def inspect_atlas_log(paths, pid):
             "decoder_allocation_bytes": "NOT_MEASURED",
             "physical_release": "NOT_ELIGIBLE"}
 
+
+def inspect_load_log(paths, pid):
+    """M66: correlate sampled actual decisions and observed selected child callbacks.
+
+    A callback is not pre-enqueue admission; transferred bytes are not queue
+    residency. Missing START/terminal, generation transitions and throttled
+    decisions remain visible as incomplete evidence. Never grant release.
+    """
+    require(type(pid) is int and pid > 0, "Positive load evidence PID required")
+    captures, groups = [], {}
+    capture_id = None
+    kinds = {"ARCHIVE_LOAD_DECISION", "ARCHIVE_LOAD_LANE", "ARCHIVE_LOAD_SELECTION"}
+    for path in paths:
+        active = prior = False
+        with path.open(encoding="utf-8", errors="strict") as source:
+            for line_no, raw in enumerate(source, 1):
+                line = raw.rstrip("\r\n")
+                header = CAPTURE.fullmatch(line)
+                if header:
+                    identity, segment, utc, uptime = header.groups()
+                    require(int(identity.split("-")[0]) == pid, "Load evidence PID mismatch")
+                    require(capture_id in (None, identity), "Mixed load capture identities")
+                    capture_id = identity
+                    require(not captures or int(segment) > captures[-1]["segment"]
+                            and int(uptime) >= captures[-1]["uptime_ms"],
+                            "Duplicate or unordered load capture segments")
+                    captures.append(dict(segment=int(segment), utc=utc,
+                                         uptime_ms=int(uptime), file=path.name))
+                    active, prior = True, False
+                    continue
+                if line == "=== CONTEXT FROM PRIOR SEGMENTS ===":
+                    prior = True
+                    continue
+                if line == "=== END CONTEXT ===":
+                    prior = False
+                    continue
+                if not active or prior:
+                    continue
+                match = THREADTIME.fullmatch(line)
+                if not match:
+                    continue
+                wall, line_pid, tag, message = match.groups()
+                kind = message.split(" ", 1)[0]
+                if tag.strip() != "PitwallPlayback" or kind not in kinds:
+                    continue
+                require(int(line_pid) == pid, "Mixed load event PID")
+                pairs = FIELD.findall(message)
+                f = dict(pairs)
+                require(len(f) == len(pairs), "Duplicate load event field")
+
+                def integer(key, minimum=None):
+                    try:
+                        value = int(f[key])
+                    except (KeyError, ValueError) as error:
+                        raise ValueError("Missing or invalid load field " + key) from error
+                    require(minimum is None or value >= minimum, "Invalid load field " + key)
+                    return value
+
+                def boolean(key):
+                    require(f.get(key) in ("true", "false"), "Invalid load field " + key)
+                    return f[key] == "true"
+
+                policy, generation = integer("policyId", 1), integer("generation", 0)
+                eligible = boolean("eligible")
+                audio, caption = integer("audioChild", -1), integer("captionChild", -1)
+                require(not eligible or (audio > 0 and (caption == -1 or caption > 0)
+                        and audio != caption), "Invalid selected lane identity")
+                pending_count = integer("observedPending", 0)
+                require(pending_count <= 128, "Invalid observed policy pending count")
+                stamp = integer("observedElapsedMs" if kind == "ARCHIVE_LOAD_LANE"
+                                else "elapsedMs", 0)
+                key = (policy, generation)
+                if key not in groups:
+                    require(len(groups) < 1024, "Too many load generations; split captures")
+                    groups[key] = dict(policy_id=policy, generation=generation,
+                        eligible=eligible, audio_child=audio, caption_child=caption,
+                        first_ms=stamp, last_ms=stamp, decisions=0, selections=0,
+                        sampled_peak_active_bytes=None, sampled_peak_default_bytes=None,
+                        sampled_peak_paused_default_bytes=None, sampled_peak_pending=0,
+                        decision_counts={}, lanes={}, pending={}, unselected_callbacks=0)
+                g = groups[key]
+                # Snapshot fields are synchronized in the policy. Their clock
+                # can differ from the actual decision/callback by a looper turn.
+                require((eligible, audio, caption) ==
+                        (g["eligible"], g["audio_child"], g["caption_child"]),
+                        "Inconsistent same-generation load selection")
+                g["first_ms"], g["last_ms"] = min(g["first_ms"], stamp), max(g["last_ms"], stamp)
+                g["sampled_peak_pending"] = max(g["sampled_peak_pending"], pending_count)
+                g["last_location"] = dict(file=path.name, line=line_no, wall=wall)
+                if kind == "ARCHIVE_LOAD_SELECTION":
+                    g["selections"] += 1
+                    continue
+                if kind == "ARCHIVE_LOAD_DECISION":
+                    require(f.get("scope") == "SAMPLED_DECISION", "Unknown load decision scope")
+                    normal, actual = boolean("delegateContinue"), boolean("actualContinue")
+                    playing, rebuffer = boolean("playWhenReady"), boolean("rebuffering")
+                    integer("positionUs")
+                    integer("bufferedUs", 0)
+                    try:
+                        speed = float(f["speed"])
+                    except (KeyError, ValueError) as error:
+                        raise ValueError("Invalid playback speed") from error
+                    require(math.isfinite(speed) and speed > 0, "Invalid playback speed")
+                    low, high = integer("targetLowUs", -1), integer("targetHighUs", -1)
+                    default = low == high == -1
+                    require(default or 0 <= low < high, "Inconsistent load target")
+                    require(not actual or normal, "Actual loading overrides delegate denial")
+                    require(not default or actual == normal, "Default decision changed delegate")
+                    active_bytes = integer("activeBytes", 0)
+                    g["decisions"] += 1
+                    for metric, include in (
+                        ("sampled_peak_active_bytes", True),
+                        ("sampled_peak_default_bytes", default),
+                        ("sampled_peak_paused_default_bytes", default and not playing)):
+                        if include:
+                            previous = g[metric]
+                            g[metric] = active_bytes if previous is None else max(previous, active_bytes)
+                    label = ("DEFAULT" if default else "MEASURED") + (
+                        ":PLAY" if playing else ":PAUSE") + (
+                        ":REBUFFER" if rebuffer else "") + (
+                        ":DELEGATE_DENY" if not normal else ":CONTINUE" if actual else ":HOLD")
+                    g["decision_counts"][label] = g["decision_counts"].get(label, 0) + 1
+                    continue
+                child, task = integer("child", 0), integer("task", 0)
+                event_ms = integer("eventElapsedMs", 0)
+                require(event_ms <= stamp, "Load callback clock after observation")
+                event = f.get("event")
+                require(event in ("START", "COMPLETE", "CANCEL", "ERROR", "ERROR_CANCELED"),
+                        "Unknown load callback event")
+                retry = integer("retry", -1)
+                transferred = integer("bytesLoaded", 0)
+                duration = integer("durationMs", 0)
+                media_start, media_end = integer("mediaStartMs"), integer("mediaEndMs")
+                role = ("VIDEO" if child == 0 else "AUDIO" if child == audio else
+                        "CAPTION" if child == caption else None)
+                if not eligible or role is None:
+                    g["unselected_callbacks"] += 1
+                    continue
+                lane = g["lanes"].setdefault(role, dict(events={}, matched_completions=0,
+                    matched_transferred_bytes=0, max_matched_service_ms=None,
+                    unmatched_terminals=0, duplicate_starts=0, retry_starts=0))
+                lane["events"][event] = lane["events"].get(event, 0) + 1
+                pending = g["pending"]
+                if event == "START":
+                    require(retry >= 0, "Unknown retry count at load start")
+                    old = pending.pop(task, None)
+                    if old is not None:
+                        lane["duplicate_starts"] += 1
+                    if retry != 0:
+                        lane["retry_starts"] += 1
+                    # Do not treat a duplicate or retried start as a clean sample.
+                    require(len(pending) < 4096, "Too many unmatched child starts; split capture")
+                    pending[task] = (child, event_ms, retry == 0 and old is None)
+                else:
+                    old = pending.pop(task, None)
+                    if old is None or old[0] != child or old[1] > event_ms or not old[2]:
+                        lane["unmatched_terminals"] += 1
+                    elif event == "COMPLETE" and transferred > 0 and 500 <= media_end-media_start <= 15000:
+                        lane["matched_completions"] += 1
+                        lane["matched_transferred_bytes"] += transferred
+                        prev = lane["max_matched_service_ms"]
+                        lane["max_matched_service_ms"] = duration if prev is None else max(prev, duration)
+    require(captures and groups, "No scoped M66 load diagnostic evidence")
+    for g in groups.values():
+        g["unclosed_selected_starts"] = len(g.pop("pending"))
+    ordered = sorted(groups.values(), key=lambda x: (x["policy_id"], x["generation"]))
+    transitions = []
+    for first, second in zip(ordered, ordered[1:]):
+        if first["policy_id"] != second["policy_id"]:
+            continue
+        if (first["audio_child"], first["caption_child"]) != (second["audio_child"], second["caption_child"]):
+            transitions.append(dict(policy_id=first["policy_id"], before_generation=first["generation"],
+                after_generation=second["generation"], before_audio=first["audio_child"],
+                after_audio=second["audio_child"], before_caption=first["caption_child"],
+                after_caption=second["caption_child"], before_last_ms=first["last_ms"],
+                after_first_ms=second["first_ms"],
+                before_sampled_peak_active_bytes=first["sampled_peak_active_bytes"],
+                after_sampled_peak_paused_default_bytes=second["sampled_peak_paused_default_bytes"]))
+    return dict(scope="DIAGNOSTIC_INVENTORY_ONLY", pid=pid, capture_id=capture_id,
+        segments=captures, generations=ordered, observed_selection_transitions=transitions,
+        exact_scheduler_replay="NOT_MEASURED", pre_enqueue_pending_bytes="NOT_MEASURED",
+        sample_queue_residency="NOT_MEASURED", causal_attribution="NOT_ESTABLISHED",
+        physical_release="NOT_ELIGIBLE")
+
+
 def p95(values):
     return sorted(values)[math.ceil(len(values) * .95) - 1]
 
@@ -474,8 +659,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, nargs="?")
     parser.add_argument("--inspect-atlas", type=Path, nargs="+", metavar="LOG")
+    parser.add_argument("--inspect-load", type=Path, nargs="+", metavar="LOG")
     parser.add_argument("--pid", type=int)
     args = parser.parse_args()
+    if args.inspect_load is not None:
+        if args.manifest is not None or args.inspect_atlas is not None or args.pid is None:
+            parser.error("--inspect-load LOG [LOG ...] requires --pid and no manifest/atlas option")
+        try:
+            result = inspect_load_log(args.inspect_load, args.pid)
+        except (ValueError, TypeError, OSError) as error:
+            parser.error(str(error))
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
     if args.inspect_atlas is not None:
         if args.manifest is not None or args.pid is None:
             parser.error("--inspect-atlas LOG [LOG ...] requires --pid and no manifest")
