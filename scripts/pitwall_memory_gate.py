@@ -83,6 +83,117 @@ def read_samples(path, pid, candidate=False):
     return rows
 
 
+# M75.1 diagnostic inventory only. Existing threadtime messages have wall
+# clocks, not per-message monotonic timestamps. Do not infer a matched active
+# interval, SPS conformance, device capability or actual allocation bytes.
+THREADTIME = re.compile(r"^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s+(\d+)\s+\d+\s+[VDIWEAF]\s+([^:]+):\s*(.*)$")
+CAPTURE = re.compile(r"^=== PITWALL_CAPTURE id=(\d+-\d+) segment=(\d+) utc=(\S+) uptimeMs=(\d+) ===$")
+SIZE = re.compile(r"^([1-9]\d*)x([1-9]\d*)$")
+ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
+              "decodedPixels", "uniqueSourcePixels", "atlasExtraPixels",
+              "atlasShapesEvaluated", "atlasGridValidationsRejected",
+              "atlasDecoderCandidatesRejected", "atlasMinimumAreaProven",
+              "atlasSearchBudgetLimited")
+CODEC_KEYS = ("codec", "canonical", "hardware", "secureCodec", "protected",
+              "format", "configured", "adaptiveMax", "coded", "spsDisplay",
+              "spsBitDepth", "spsChroma", "spsDpb", "spsReorder", "operatingRate",
+              "envelope", "vendorPoolBytes")
+PLAYBACK_KEYS = ("path", "feeds", "stage", "activeVideoDecoders", "decoder",
+                 "codedFormat", "sceneOutput", "surface", "fps", "firstFrame",
+                 "selectedVideoTracks", "playing")
+PROTECTED_KEYS = ("feeds", "coded", "codingToolsMatch", "mixedSizes", "fullPictures", "mixedAtlasFit")
+
+
+def inspect_atlas_log(paths, pid):
+    """Inventory existing real diagnostic lines with explicit PID/capture provenance.
+
+    Does not establish temporal identity of the separately logged source,
+    codec and presentation. No hidden synthesis of missing metadata.
+    """
+    require(type(pid) is int and pid > 0, "Positive atlas evidence PID required")
+    captures = []
+    groups = {}
+    capture_id = None
+    for path in paths:
+        active = False
+        prior = False
+        with path.open(encoding="utf-8", errors="strict") as source:
+            for line_no, raw in enumerate(source, 1):
+                line = raw.rstrip("\r\n")
+                header = CAPTURE.fullmatch(line)
+                if header:
+                    identity, segment, utc, uptime = header.groups()
+                    require(int(identity.split("-")[0]) == pid, "Atlas evidence PID mismatch")
+                    require(capture_id in (None, identity), "Mixed atlas capture identities")
+                    capture_id = identity
+                    require(not captures or int(segment) > captures[-1]["segment"]
+                            and int(uptime) >= captures[-1]["uptime_ms"],
+                            "Duplicate or unordered capture segments")
+                    captures.append({"segment": int(segment), "utc": utc,
+                                     "uptime_ms": int(uptime), "file": path.name})
+                    active, prior = True, False
+                    continue
+                if line == "=== CONTEXT FROM PRIOR SEGMENTS ===":
+                    prior = True
+                    continue
+                if line == "=== END CONTEXT ===":
+                    prior = False
+                    continue
+                if not active or prior:
+                    continue
+                match = THREADTIME.fullmatch(line)
+                if not match:
+                    continue
+                stamp, line_pid, tag, message = match.groups()
+                kind = message.split(" ", 1)[0]
+                allowed = {
+                    ("ApexviewSingleDecoder", "ARCHIVE_VOD_ATLAS"): ATLAS_KEYS,
+                    ("PitwallGraphics", "CODEC_BUFFER_POLICY"): CODEC_KEYS,
+                    ("ApexviewSingleDecoder", "F1_COMPOSITION_PLAYBACK"): PLAYBACK_KEYS,
+                    ("ApexviewSingleDecoder", "REAL_PROTECTED_PIPELINE_AUDIT"): PROTECTED_KEYS,
+                }.get((tag.strip(), kind))
+                if not allowed:
+                    continue
+                require(int(line_pid) == pid, "Mixed atlas event PID")
+                raw_fields = dict(FIELD.findall(message))
+                fields = {k: raw_fields[k] for k in allowed if k in raw_fields}
+                if kind == "ARCHIVE_VOD_ATLAS":
+                    try:
+                        feeds, decoded, unique, filler = (int(fields[k]) for k in
+                            ("feeds", "decodedPixels", "uniqueSourcePixels", "atlasExtraPixels"))
+                    except (KeyError, ValueError) as error:
+                        raise ValueError("Missing or invalid atlas geometry counters") from error
+                    require(1 <= feeds <= 24 and decoded >= unique > 0 and filler == decoded - unique,
+                            "Inconsistent coded atlas area")
+                    fields["filler_fraction"] = filler / decoded
+                    fields["minimum_area_proof"] = (
+                        "LOWER_BOUND_EQUALITY" if filler == 0 else
+                        "UNVERIFIED_UNIFORM" if fields.get("mixed") == "false" else
+                        "BOUNDED_PLANNER_REPORTED" if fields.get("atlasMinimumAreaProven") == "true"
+                        and fields.get("atlasSearchBudgetLimited") == "false" else "UNVERIFIED")
+                if kind == "CODEC_BUFFER_POLICY":
+                    for key in ("coded", "spsDisplay", "configured", "adaptiveMax"):
+                        val = fields.get(key)
+                        if val and SIZE.fullmatch(val):
+                            w, h = map(int, val.split("x"))
+                            require(w <= 65535 and h <= 65535, "Unreasonable codec geometry")
+                # Keep a bounded deduplicated inventory of actual event values;
+                # repeated render observations do not create unbounded rows.
+                key = (kind, json.dumps(fields, sort_keys=True, allow_nan=False))
+                item = groups.get(key)
+                if item is None:
+                    require(len(groups) < 1024, "Too many distinct atlas observations; split captures")
+                    item = groups[key] = {"event": kind, "fields": fields, "count": 0,
+                                           "first": {"file": path.name, "line": line_no, "wall": stamp}}
+                item["count"] += 1
+                item["last"] = {"file": path.name, "line": line_no, "wall": stamp}
+    require(captures and groups, "No scoped atlas diagnostic evidence")
+    return {"scope": "DIAGNOSTIC_INVENTORY_ONLY", "pid": pid, "capture_id": capture_id,
+            "segments": captures, "observations": list(groups.values()),
+            "monotonic_event_binding": "NOT_MEASURED",
+            "decoder_allocation_bytes": "NOT_MEASURED",
+            "physical_release": "NOT_ELIGIBLE"}
+
 def p95(values):
     return sorted(values)[math.ceil(len(values) * .95) - 1]
 
@@ -173,6 +284,12 @@ def reference(s):
 
 def evaluate(manifest, root):
     require(manifest.get("schema_version") == 1, "Unknown memory evidence schema")
+    # Legacy v1 manifests remain compatible. An explicitly nonphysical scope
+    # may never enter the release evaluator. This is not artifact authentication.
+    require(manifest.get("evidence_scope", "PHYSICAL_ANDROID") == "PHYSICAL_ANDROID",
+            "Nonphysical evidence cannot establish physical acceptance")
+    require("atlas_experiment" not in manifest,
+            "Atlas geometry experiment requires separate raw monotonic binding; not release eligible")
     pairs = manifest["pairs"]
     require(isinstance(pairs, list) and pairs, "No paired evidence")
     identity = tuple(manifest.get(k, "") for k in
@@ -245,8 +362,21 @@ def evaluate(manifest, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument("manifest", type=Path, nargs="?")
+    parser.add_argument("--inspect-atlas", type=Path, nargs="+", metavar="LOG")
+    parser.add_argument("--pid", type=int)
     args = parser.parse_args()
+    if args.inspect_atlas is not None:
+        if args.manifest is not None or args.pid is None:
+            parser.error("--inspect-atlas LOG [LOG ...] requires --pid and no manifest")
+        try:
+            result = inspect_atlas_log(args.inspect_atlas, args.pid)
+        except (ValueError, TypeError, OSError) as error:
+            parser.error(str(error))
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    if args.manifest is None or args.pid is not None:
+        parser.error("provide a physical evidence manifest, or --inspect-atlas LOG --pid PID")
     try:
         result = evaluate(json.loads(args.manifest.read_text()), args.manifest.parent)
     except (KeyError, TypeError, ValueError, OSError) as error:

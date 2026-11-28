@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from pitwall_memory_gate import evaluate, evaluate_run, FIELDS, CANDIDATE_TERMINAL_FIELDS, CANDIDATE_FAILURE_FIELDS
+from pitwall_memory_gate import evaluate, evaluate_run, FIELDS, CANDIDATE_TERMINAL_FIELDS, CANDIDATE_FAILURE_FIELDS, inspect_atlas_log
 
 
 class MemoryGateTest(unittest.TestCase):
@@ -154,3 +154,48 @@ class MemoryGateTest(unittest.TestCase):
         eight = report["routes"][1]
         self.assertEqual(800, eight["paired_results"][0]["candidate"]["pss_peak_mib"])
         self.assertEqual(950, eight["paired_results"][0]["baseline"]["pss_peak_mib"])
+
+    def test_explicit_synthetic_scope_and_unbound_atlas_experiment_rejected(self):
+        manifest = self.manifest()
+        manifest["evidence_scope"] = "HOST_SYNTHETIC"
+        with self.assertRaisesRegex(ValueError, "Nonphysical"):
+            evaluate(manifest, self.root)
+        manifest["evidence_scope"] = "PHYSICAL_ANDROID"
+        manifest["atlas_experiment"] = {"variable": "coded_geometry"}
+        with self.assertRaisesRegex(ValueError, "monotonic binding"):
+            evaluate(manifest, self.root)
+
+    def test_atlas_inventory_ignores_prior_context_and_distinguishes_proof(self):
+        header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
+        event = ("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+                 "feeds=4 cells=2x2 mixed=false decodedPixels=100 uniqueSourcePixels=75 "
+                 "atlasExtraPixels=25 atlasMinimumAreaProven=true atlasSearchBudgetLimited=false")
+        codec = ("11-28 05:30:00.200 42 43 I PitwallGraphics: CODEC_BUFFER_POLICY "
+                 "codec=test coded=1920x2176 adaptiveMax=1920x2176 protected=false vendorPoolBytes=NOT_MEASURED")
+        secret = event + " private=not-for-report"
+        self.evidence("atlas.log", "\n".join([header, "=== CONTEXT FROM PRIOR SEGMENTS ===",
+            event.replace("feeds=4", "feeds=8"), "=== END CONTEXT ===", secret, secret, codec]))
+        result = inspect_atlas_log([self.root/"atlas.log"],42)
+        self.assertEqual("DIAGNOSTIC_INVENTORY_ONLY", result["scope"])
+        self.assertEqual("NOT_ELIGIBLE", result["physical_release"])
+        self.assertEqual(2,len(result["observations"]))
+        observed=result["observations"][0]
+        self.assertEqual(2,observed["count"])
+        self.assertEqual("UNVERIFIED_UNIFORM",observed["fields"]["minimum_area_proof"])
+        self.assertEqual(.25,observed["fields"]["filler_fraction"])
+        self.assertNotIn("private",observed["fields"])
+
+    def test_atlas_inventory_rejects_wrong_pid_inconsistent_area_and_reused_segment(self):
+        header="=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
+        event=("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+               "feeds=4 decodedPixels=100 uniqueSourcePixels=75 atlasExtraPixels=25 mixed=true")
+        for name,lines,pattern in [
+            ("pid",[header,event.replace(" 42 43 "," 99 43 ")],"PID"),
+            ("area",[header,event.replace("atlasExtraPixels=25","atlasExtraPixels=0")],"area"),
+            ("repeat",[header,event,header,event],"unordered"),
+            ("missing",[event],"No scoped"),
+        ]:
+            with self.subTest(name=name):
+                self.evidence(name+".log","\n".join(lines))
+                with self.assertRaisesRegex(ValueError,pattern):
+                    inspect_atlas_log([self.root/(name+".log")],42)
