@@ -15,6 +15,9 @@ import tempfile
 FRAMES = 24
 FPS = 25
 TILE = (128, 64)
+# Kvazaar tiled-slice PPS uses pic_init_qp_minus26=0; untiled PPS uses QP-26.
+# Encode both fixture profiles with an explicit QP of 26. Never change encoded PPS.
+FIXTURE_QP = 26
 CASES = {
     "four": (4, 2, 4, True), "four_wide": (4, 4, 2, True),
     "eight_reference": (8, 4, 4, True), "eight_compact": (8, 3, 4, True),
@@ -115,6 +118,18 @@ def hashes(path, rect=None):
             if line and not line.startswith("#")]
 
 
+def encoder_args(raw, es, w, h, tiled):
+    args = ["kvazaar", "--input", raw, "--input-res", f"{w}x{h}",
+            "--input-fps", str(FPS), "--input-format", "P420", "--frames", str(FRAMES),
+            "--output", es, "--period", "12", "--vps-period", "0", "--gop", "0",
+            "--no-open-gop", "--no-wpp", "--mv-constraint", "frametilemargin",
+            "--no-tmvp", "--threads", "1", "--no-info", "--no-psnr",
+            "--qp", str(FIXTURE_QP)]
+    if tiled:
+        args += ["--tiles", "2x2", "--slices", "tiles"]
+    return args
+
+
 def generate(directory, n, mixed):
     directory.mkdir()
     for i in range(n):
@@ -126,14 +141,9 @@ def generate(directory, n, mixed):
             run(ff("-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate={FPS}",
                    "-vf", f"hue=h={i*37},drawbox=x={4+i*9}:y=8:w=8:h=12:color=white:t=fill",
                    "-frames:v", str(FRAMES), "-pix_fmt", "yuv420p", "-f", "rawvideo", raw))
-            args = ["kvazaar", "--input", raw, "--input-res", f"{w}x{h}",
-                    "--input-fps", str(FPS), "--input-format", "P420", "--frames", str(FRAMES),
-                    "--output", es, "--period", "12", "--vps-period", "0", "--gop", "0",
-                    "--no-open-gop", "--no-wpp", "--mv-constraint", "frametilemargin",
-                    "--no-tmvp", "--threads", "1", "--no-info", "--no-psnr"]
-            if mixed and i == 0:
-                args += ["--tiles", "2x2", "--slices", "tiles"]
-            run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            args = encoder_args(raw, es, w, h, mixed and i == 0)
+            with (directory / f"feed-{i}-encoder.log").open("w") as log:
+                run(args, stdout=log, stderr=subprocess.STDOUT)
             src = directory / f"feed-{i}.mp4"
             run(ff("-r", str(FPS), "-f", "hevc", "-i", es, "-map", "0:v:0", "-an",
                    "-c:v", "copy", "-tag:v", "hvc1", "-video_track_timescale", "90000",
@@ -146,10 +156,10 @@ def generate(directory, n, mixed):
             (directory / f"feed-{i}-fragment-{j}.m4s").write_bytes(fragment)
 
 
-def verify(directory, out):
+def verify(directory, out, cases=CASES):
     evidence = {}
     expected = {}
-    for name, (n,cols,rows,mixed) in CASES.items():
+    for name, (n,cols,rows,mixed) in cases.items():
         source_dir = directory / ("mixed" if mixed else "uniform")
         path = out / f"{name}.mp4"
         dims, timeline = packet_timeline(path)
@@ -204,13 +214,24 @@ def main():
     generate(inputs / "uniform",3,False)
     native = out / "native"
     native.mkdir()
-    result = subprocess.run([str(binary),str(inputs),str(native)],capture_output=True,text=True)
-    (out / "native.log").write_text(result.stdout)
-    (out / "native.stderr.log").write_text(result.stderr)
-    print(result.stdout, end="", flush=True)
-    if result.stderr:
-        print(result.stderr, end="", flush=True)
-    result.check_returncode()
+    # Keep every shape independent: a valid rejection must not hide other results.
+    evidence, failures = {}, {}
+    for name, spec in CASES.items():
+        result = subprocess.run([str(binary), str(inputs), str(native), name],
+                                capture_output=True, text=True)
+        (out / f"{name}-native.log").write_text(result.stdout)
+        (out / f"{name}-native.stderr.log").write_text(result.stderr)
+        print(result.stdout, end="", flush=True)
+        if result.stderr:
+            print(result.stderr, end="", flush=True)
+        if result.returncode:
+            failures[name] = f"native process exit {result.returncode}"
+            continue
+        try:
+            evidence.update(verify(inputs, native, {name: spec}))
+        except (ValueError, subprocess.CalledProcessError, OSError) as exc:
+            failures[name] = str(exc)
+            print(f"M75_VERIFY_FAILURE case={name} reason={exc}", flush=True)
     report = {"scope":"native clear synthetic; no Android hardware or DRM proof",
               "source_commit":run(["git","-C",REPO,"rev-parse","HEAD"],capture_output=True,text=True).stdout.strip(),
               "rust_version":rust_version,
@@ -218,9 +239,11 @@ def main():
               "kvazaar_binary_sha256":hashlib.sha256(kvazaar_binary.read_bytes()).hexdigest(),
               "kvazaar_source_pin":"verify against existing CI source c997f08c805bd7ec82233654e417e06fe7c83cba",
               "native_binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
-              "cases":verify(inputs,native)}
+              "fixture_qp":FIXTURE_QP, "cases":evidence, "failures":failures,
+              "status":"FAIL" if failures else "PASS"}
     (out / "report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
+    require(not failures, "one or more native cases failed; see report and individual logs")
 
 if __name__ == "__main__":
     main()

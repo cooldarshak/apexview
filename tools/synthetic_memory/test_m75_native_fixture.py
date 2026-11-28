@@ -1,6 +1,6 @@
 import struct
 import unittest
-from m75_native_fixture import boxes, split_mp4, positions, CASES
+from m75_native_fixture import boxes, split_mp4, positions, CASES, encoder_args
 
 def box(kind, content=b''):
     return struct.pack(">I4s",len(content)+8,kind)+content
@@ -37,6 +37,17 @@ class NativeFixtureTests(unittest.TestCase):
                     self.assertTrue(x+w<=a or a+u<=x or y+h<=b or b+v<=y)
         with self.assertRaises(ValueError):
             positions(8,2,4,True)
+
+    def test_encoder_pps_qp_aligned_without_disabling_native_checks(self):
+        tiled = encoder_args("raw", "es", 256, 128, True)
+        untiled = encoder_args("raw", "es", 128, 64, False)
+        for args in (tiled, untiled):
+            self.assertEqual(args[args.index("--qp")+1], "26")
+            self.assertIn("--no-tmvp", args)
+            self.assertIn("--no-wpp", args)
+            self.assertIn("--no-open-gop", args)
+        self.assertEqual(tiled[tiled.index("--tiles")+1], "2x2")
+        self.assertNotIn("--tiles", untiled)
 
     def test_expected_area(self):
         self.assertEqual(3*4*128*64/(4*4*128*64),.75)

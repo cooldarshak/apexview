@@ -60,7 +60,8 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
     let height = tile_height * rows as u32;
 
     let started = Instant::now();
-    let atlas = Atlas::new(&inits, grid(width, height, &columns, &row_heights, &cells), 9).expect("candidate must be natively conforming");
+    let atlas = Atlas::new(&inits, grid(width, height, &columns, &row_heights, &cells), 9)
+        .unwrap_or_else(|err| panic!("case={name} candidate must be natively conforming: {err:?}"));
     let init_us = started.elapsed().as_micros();
     let parsed_init = Initialization::parse(atlas.initialization()).unwrap();
     let output_params = Parameters::parse(parsed_init.configuration.parameter_sets()).unwrap();
@@ -103,8 +104,9 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
         assert!(short.iter().all(|&v| v == 0x93));
         let mut wrong = refs.clone();
         wrong[count - 1] = &refs[count - 1][..refs[count - 1].len() - 1];
-        assert!(atlas.write_fragment(&wrong, index as u32 + 1, &mut short).is_err());
-        assert!(short.iter().all(|&v| v == 0x93));
+        let mut malformed = vec![0x93; length];
+        assert!(atlas.write_fragment(&wrong, index as u32 + 1, &mut malformed).is_err());
+        assert!(malformed.iter().all(|&v| v == 0x93));
         // Mix nonmatching decode times; the result must fail before any write.
         let other = fs::read(dir.join(format!("feed-{}-fragment-{}.m4s", count - 1, 1 - index))).unwrap();
         wrong[count - 1] = &other;
@@ -125,14 +127,21 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
 }
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    assert_eq!(args.len(), 2, "usage: m75_atlas_probe FIXTURE_DIR OUTPUT_DIR");
+    assert!(args.len() == 2 || args.len() == 3, "usage: m75_atlas_probe FIXTURE_DIR OUTPUT_DIR [CASE]");
     let dir = Path::new(&args[0]);
     let out = Path::new(&args[1]);
     fs::create_dir_all(out).unwrap();
-    for (name, n, c, r) in [("four", 4, 2, 4), ("four_wide", 4, 4, 2),
-        ("eight_reference", 8, 4, 4), ("eight_compact", 8, 3, 4), ("eight_wide", 8, 4, 3)] {
-        compose(&dir.join("mixed"), out, name, n, c, r, true);
+    let selected = args.get(2).map(|s| s.to_str().expect("case must be UTF-8"));
+    let cases = [
+        ("four", 4, 2, 4, true), ("four_wide", 4, 4, 2, true),
+        ("eight_reference", 8, 4, 4, true), ("eight_compact", 8, 3, 4, true),
+        ("eight_wide", 8, 4, 3, true), ("three_reference", 3, 2, 2, false),
+        ("three_compact", 3, 1, 3, false),
+    ];
+    assert!(selected.is_none() || cases.iter().any(|c| Some(c.0) == selected), "unknown case");
+    for (name, n, c, r, mixed) in cases {
+        if selected.is_none() || selected == Some(name) {
+            compose(&dir.join(if mixed { "mixed" } else { "uniform" }), out, name, n, c, r, mixed);
+        }
     }
-    compose(&dir.join("uniform"), out, "three_reference", 3, 2, 2, false);
-    compose(&dir.join("uniform"), out, "three_compact", 3, 1, 3, false);
 }
