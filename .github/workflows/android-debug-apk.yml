@@ -22,6 +22,10 @@ on:
         description: "Run isolated M75/M66 host tests only (no Android build, signing or APK)"
         type: boolean
         default: false
+      android_unit_proof_only:
+        description: "Compile and run selected Android JVM unit tests (no APK, signing or native fixture rerun)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,13 +34,13 @@ permissions:
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
-  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.host_proof_only && 'host-proof' || 'apk' }}
+  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || 'apk' }}
   cancel-in-progress: true
 
 jobs:
   m75_host_proof:
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -104,7 +108,7 @@ jobs:
 
   m66_allocator_proof:
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -145,8 +149,54 @@ jobs:
           path: ${{ runner.temp }}/m66-evidence
           if-no-files-found: warn
 
+  android_unit_proof:
+    name: Android JVM boundary verification (no APK)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Ensure Android 36 test platform
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk"
+          if [ ! -s "$sdk/platforms/android-36/android.jar" ]; then
+            sdkmanager "platforms;android-36"
+          fi
+          test -s "$sdk/platforms/android-36/android.jar"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run exact app Media3 and preview state tests
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --no-build-cache :app:testDebugUnitTest \
+            --tests app.apexview.ArchiveMeasuredLoadControlMedia3Test \
+            --tests app.apexview.scene.LocalPreviewBufferStateTest \
+            --tests app.apexview.cast.GoogleReceiverStatsGateTest
+          test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
+      - name: Retain JVM proof reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-jvm-boundary-proof
+          path: |
+            app/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/testDebugUnitTest/**
+          if-no-files-found: warn
+
   build:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.host_proof_only != true }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:

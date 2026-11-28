@@ -199,7 +199,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var window: EGLSurface = EGL14.EGL_NO_SURFACE
     private var outputSurface: Surface? = null
     private var localOutputTexture: SurfaceTexture? = null
-    private var localBufferRequest: LocalPreviewBufferPolicy.Size? = null
+    private val localBufferState = LocalPreviewBufferState()
+    private val resizeRevision = java.util.concurrent.atomic.AtomicLong()
     private var localBufferObserved: LocalPreviewBufferPolicy.Size? = null
     private var localBufferQueries = 0
     private var hintedFrameRate = -1f
@@ -601,10 +602,18 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         }
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        // Never let a retired TextureView callback reset the new GL queue.
+        if (surfaceTexture !== surface) return
+        val lifetime = surfaceLifetime.generation()
+        val revision = resizeRevision.incrementAndGet()
         outputWidth = width; outputHeight = height
         onOutputSize(width, height)
-        gl.post { guarded {
-            localBufferRequest = null; localBufferObserved = null
+        gl.post { guarded(lifetime) {
+            if (localOutputTexture !== surface || resizeRevision.get() != revision) return@guarded
+            // A real framework resize may overwrite the requested dimensions.
+            // Coalesce superseded callbacks, but retain a needed restore.
+            localBufferState.frameworkResized()
+            localBufferObserved = null; localBufferQueries = 0
             senderBlankSubmitted = false
             recordGraphicsOwner(); scheduleDisplayFrame()
         } }
@@ -818,26 +827,23 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     // Change only its default allocation size, not the decoder or encoder.
     private fun requestLocalBuffer(producerOnly: Boolean) {
         // Avoid constructing a Size on every 50/60Hz frame.
-        if (outputWidth <= 0 || outputHeight <= 0) return
-        val width = if (producerOnly) 16 else outputWidth
-        val height = if (producerOnly) 16 else outputHeight
-        if (localBufferRequest?.width == width && localBufferRequest?.height == height) return
-        val target = LocalPreviewBufferPolicy.size(outputWidth, outputHeight, producerOnly) ?: return
+        val width = outputWidth
+        val height = outputHeight
+        if (!localBufferState.needsRequest(width, height, producerOnly)) return
+        val target = LocalPreviewBufferPolicy.size(width, height, producerOnly) ?: return
         val owner = localOutputTexture ?: return
         try {
             owner.setDefaultBufferSize(target.width, target.height)
-            localBufferRequest = target
+            localBufferState.applied(target, producerOnly)
             localBufferObserved = null
             localBufferQueries = 4
         } catch (error: RuntimeException) {
             Log.w("ApexviewSingleDecoder", "LOCAL_PREVIEW_BUFFER_REQUEST_FAILED producerOnly=$producerOnly", error)
             // Do not turn an optional graphics optimization into a playback failure.
             localBufferQueries = 0
-            // Record the attempted size to avoid a failing request on every frame.
-            // Restore a previously reduced buffer before visible playback; failure
-            // there is a real output error, not an optional optimization failure.
-            if (!producerOnly && localBufferRequest?.width == 16 && localBufferRequest?.height == 16) throw error
-            localBufferRequest = target
+            // Distinguish attempted from accepted size; retain the restoration
+            // obligation even across framework resize or a partial failure.
+            if (localBufferState.failed(target, producerOnly)) throw error
         }
     }
 
@@ -853,10 +859,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val observed = LocalPreviewBufferPolicy.Size(width, height)
         if (observed != localBufferObserved) {
             localBufferObserved = observed
-            Log.i("ApexviewSingleDecoder", "LOCAL_PREVIEW_BUFFER owner=$graphicsOwnerId requested=$localBufferRequest observed=$observed producerOnly=${suppressLocalPreview()} vendorBytes=NOT_MEASURED")
+            Log.i("ApexviewSingleDecoder", "LOCAL_PREVIEW_BUFFER owner=$graphicsOwnerId requested=${localBufferState.requested} accepted=${localBufferState.accepted} observed=$observed producerOnly=${suppressLocalPreview()} vendorBytes=NOT_MEASURED")
             recordGraphicsOwner()
         }
-        if (observed == localBufferRequest) localBufferQueries = 0
+        if (observed == localBufferState.accepted) localBufferQueries = 0
     }
 
     private fun drainAsyncStats() {
@@ -1130,7 +1136,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         }
         val oldOutput = outputSurface
         outputSurface = null
-        localOutputTexture = null; localBufferRequest = null; localBufferObserved = null; localBufferQueries = 0
+        localOutputTexture = null; localBufferState.reset(); localBufferObserved = null; localBufferQueries = 0
         steps.run("output-surface") { oldOutput?.release() }
         hintedFrameRate = -1f
         display = EGL14.EGL_NO_DISPLAY; contextGl = EGL14.EGL_NO_CONTEXT; window = EGL14.EGL_NO_SURFACE

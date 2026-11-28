@@ -101,7 +101,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         jobs=wf.split("\njobs:\n",1)[1]
         self.assertEqual(re.findall(r"^  ([a-z0-9_]+):$", jobs, re.M),
-                         ["m75_host_proof","m66_allocator_proof","build","g0_emulator","g0_publish"])
+                         ["m75_host_proof","m66_allocator_proof","android_unit_proof","build","g0_emulator","g0_publish"])
         self.assertEqual(wf.count("name: Architecture G.0 host kernel and Android ABI feasibility"),1)
         self.assertEqual(wf.count("cargo clippy --locked --all-targets -- -D warnings"),1)
         self.assertEqual(wf.count("target/release/slice_bench "),1)
@@ -127,13 +127,21 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         jobs=dict(re.findall(r"^  ([a-z0-9_]+):\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",wf.split("\njobs:\n",1)[1],re.M|re.S))
         for name in ("m75_host_proof","m66_allocator_proof"):
             block=jobs[name]
-            self.assertIn("if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}",block)
+            self.assertIn("if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}",block)
             self.assertNotIn("inputs.host_proof_only == true",block)
             for forbidden in ("./gradlew","secrets.","APK_SIGNING","assembleDebug","android-actions/setup-android"):
                 self.assertNotIn(forbidden,block)
             self.assertIn("persist-credentials: false",block)
             self.assertIn("actions/upload-artifact@v4",block)
-        self.assertIn("github.event_name != 'workflow_dispatch' || inputs.host_proof_only != true",jobs["build"])
+        self.assertIn("github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)",jobs["build"])
+        android = jobs["android_unit_proof"]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true",android)
+        self.assertIn(":app:testDebugUnitTest",android)
+        self.assertIn("ArchiveMeasuredLoadControlMedia3Test",android)
+        self.assertIn("LocalPreviewBufferStateTest",android)
+        for forbidden in ("secrets.", "APK_SIGNING", "assembleDebug", "assembleBenchmark", "cargo ndk"):
+            self.assertNotIn(forbidden,android)
+        self.assertIn("inputs.android_unit_proof_only && 'android-unit-proof'",wf)
         for name in ("g0_emulator","g0_publish"):
             self.assertIn("needs.build.result == 'success'",jobs[name])
         self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]",jobs["g0_publish"])
