@@ -185,6 +185,22 @@ class MemoryGateTest(unittest.TestCase):
         self.assertEqual(.25,observed["fields"]["filler_fraction"])
         self.assertNotIn("private",observed["fields"])
 
+    def test_atlas_inventory_explicit_proof_scope_is_consistent(self):
+        header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
+        event = ("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+                 "feeds=4 mixed=true decodedPixels=100 uniqueSourcePixels=75 atlasExtraPixels=25 "
+                 "atlasMinimumAreaProven=false atlasSearchBudgetLimited=false atlasProofScope=BOUNDED_MIXED_DOMAIN")
+        self.evidence("scope.log", "\n".join([header,event]))
+        result = inspect_atlas_log([self.root/"scope.log"],42)
+        self.assertEqual("BOUNDED_PLANNER_REPORTED",result["observations"][0]["fields"]["minimum_area_proof"])
+        for bad in (event.replace("mixed=true","mixed=false"),
+                    event.replace("atlasMinimumAreaProven=false","atlasMinimumAreaProven=true"),
+                    event.replace("atlasSearchBudgetLimited=false","atlasSearchBudgetLimited=true"),
+                    event.replace("BOUNDED_MIXED_DOMAIN","SOURCE_LOWER_BOUND")):
+            self.evidence("invalid.log", "\n".join([header,bad]))
+            with self.assertRaisesRegex(ValueError,"proof scope"):
+                inspect_atlas_log([self.root/"invalid.log"],42)
+
     def test_atlas_inventory_rejects_wrong_pid_inconsistent_area_and_reused_segment(self):
         header="=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
         event=("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "

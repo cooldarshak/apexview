@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HevcArchiveAtlasPlanTest {
+    @Test fun areaEvidenceDoesNotTreatFeasibleUniformPlanAsMinimum() {
+        val legacy = HevcArchiveAtlasPlan.choose(3, 960, 544, 1920, 1632)!!
+        assertEquals(HevcArchiveAtlasPlan(2, 2), legacy)
+        val unique = 3L * 960 * 544
+        assertEquals(HevcAtlasAreaEvidence.UNVERIFIED,
+            HevcAtlasAreaEvidence.classify(legacy.columns * legacy.rows * 960L * 544, unique, false))
+        assertEquals(HevcAtlasAreaEvidence.SOURCE_LOWER_BOUND,
+            HevcAtlasAreaEvidence.classify(unique, unique, false))
+        assertEquals(HevcAtlasAreaEvidence.BOUNDED_MIXED_DOMAIN,
+            HevcAtlasAreaEvidence.classify(unique + 1, unique, true))
+        assertEquals(HevcAtlasAreaEvidence.INVALID_AREA,
+            HevcAtlasAreaEvidence.classify(unique - 1, unique, true))
+    }
+
     @Test fun keepsExistingRowWhenItFits() {
         assertEquals(HevcArchiveAtlasPlan(4, 1), HevcArchiveAtlasPlan.choose(4, 960, 544, 4096, 2160))
     }

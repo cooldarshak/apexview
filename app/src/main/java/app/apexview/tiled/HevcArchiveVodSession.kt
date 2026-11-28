@@ -700,6 +700,8 @@ internal class HevcArchiveVodSession(
                         mixedSourceRects = mixedAtlas?.sourceRects.orEmpty()
                         val uniqueSourcePixels = mixedInputs.sumOf { it.sps.width.toLong() * it.sps.height }
                         val decodedPixels = composed.codedWidth.toLong() * composed.codedHeight
+                        val areaEvidence = HevcAtlasAreaEvidence.classify(decodedPixels, uniqueSourcePixels,
+                            mixedAtlas?.let { it.smallestAreaProven && !it.searchBudgetLimited } == true)
                         atlasDiagnostic = "ARCHIVE_VOD_ATLAS feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
@@ -708,7 +710,8 @@ internal class HevcArchiveVodSession(
                             "atlasShapesEvaluated=${mixedAtlas?.evaluatedShapes ?: 0} " +
                             "atlasGridValidationsRejected=${mixedAtlas?.rejectedGridValidations ?: 0} " +
                             "atlasDecoderCandidatesRejected=${mixedAtlas?.rejectedDecoderCapabilities ?: 0} " +
-                            "atlasMinimumAreaProven=${mixedAtlas?.smallestAreaProven ?: (atlas != null)} " +
+                            "atlasMinimumAreaProven=${areaEvidence == HevcAtlasAreaEvidence.SOURCE_LOWER_BOUND} " +
+                            "atlasProofScope=$areaEvidence " +
                             "atlasSearchBudgetLimited=${mixedAtlas?.searchBudgetLimited ?: false}"
                     } else {
                         require(initialization!!.matches(composed.initializationSegment)) {

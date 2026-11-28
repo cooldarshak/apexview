@@ -93,7 +93,7 @@ ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
               "decodedPixels", "uniqueSourcePixels", "atlasExtraPixels",
               "atlasShapesEvaluated", "atlasGridValidationsRejected",
               "atlasDecoderCandidatesRejected", "atlasMinimumAreaProven",
-              "atlasSearchBudgetLimited")
+              "atlasSearchBudgetLimited", "atlasProofScope")
 CODEC_KEYS = ("codec", "canonical", "hardware", "secureCodec", "protected",
               "format", "configured", "adaptiveMax", "coded", "spsDisplay",
               "spsBitDepth", "spsChroma", "spsDpb", "spsReorder", "operatingRate",
@@ -166,11 +166,20 @@ def inspect_atlas_log(paths, pid):
                     require(1 <= feeds <= 24 and decoded >= unique > 0 and filler == decoded - unique,
                             "Inconsistent coded atlas area")
                     fields["filler_fraction"] = filler / decoded
+                    scope = fields.get("atlasProofScope")
+                    if scope is not None:
+                        expected = ("SOURCE_LOWER_BOUND" if filler == 0 else
+                                    "BOUNDED_MIXED_DOMAIN" if scope == "BOUNDED_MIXED_DOMAIN" else "UNVERIFIED")
+                        require(scope == expected and fields.get("atlasMinimumAreaProven") == str(filler == 0).lower()
+                                and (scope != "BOUNDED_MIXED_DOMAIN" or (fields.get("mixed") == "true"
+                                     and fields.get("atlasSearchBudgetLimited") == "false")),
+                                "Inconsistent explicit atlas proof scope")
                     fields["minimum_area_proof"] = (
                         "LOWER_BOUND_EQUALITY" if filler == 0 else
                         "UNVERIFIED_UNIFORM" if fields.get("mixed") == "false" else
-                        "BOUNDED_PLANNER_REPORTED" if fields.get("atlasMinimumAreaProven") == "true"
-                        and fields.get("atlasSearchBudgetLimited") == "false" else "UNVERIFIED")
+                        "BOUNDED_PLANNER_REPORTED" if scope == "BOUNDED_MIXED_DOMAIN" or (scope is None
+                        and fields.get("atlasMinimumAreaProven") == "true"
+                        and fields.get("atlasSearchBudgetLimited") == "false") else "UNVERIFIED")
                 if kind == "CODEC_BUFFER_POLICY":
                     for key in ("coded", "spsDisplay", "configured", "adaptiveMax"):
                         val = fields.get(key)
