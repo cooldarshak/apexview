@@ -204,8 +204,13 @@ def main():
     generate(inputs / "uniform",3,False)
     native = out / "native"
     native.mkdir()
-    result = run([binary,inputs,native],capture_output=True,text=True)
+    result = subprocess.run([str(binary),str(inputs),str(native)],capture_output=True,text=True)
     (out / "native.log").write_text(result.stdout)
+    (out / "native.stderr.log").write_text(result.stderr)
+    print(result.stdout, end="", flush=True)
+    if result.stderr:
+        print(result.stderr, end="", flush=True)
+    result.check_returncode()
     report = {"scope":"native clear synthetic; no Android hardware or DRM proof",
               "source_commit":run(["git","-C",REPO,"rev-parse","HEAD"],capture_output=True,text=True).stdout.strip(),
               "rust_version":rust_version,

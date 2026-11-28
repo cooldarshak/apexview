@@ -101,7 +101,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         jobs=wf.split("\njobs:\n",1)[1]
         self.assertEqual(re.findall(r"^  ([a-z0-9_]+):$", jobs, re.M),
-                         ["build","g0_emulator","g0_publish"])
+                         ["m75_host_proof","m66_allocator_proof","build","g0_emulator","g0_publish"])
         self.assertEqual(wf.count("name: Architecture G.0 host kernel and Android ABI feasibility"),1)
         self.assertEqual(wf.count("cargo clippy --locked --all-targets -- -D warnings"),1)
         self.assertEqual(wf.count("target/release/slice_bench "),1)
@@ -118,6 +118,25 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
             p=subprocess.run(["bash","-n"],input="\n".join(block)+"\n",
                              text=True,capture_output=True)
             self.assertEqual(p.returncode,0,f"workflow line {i+1}: {p.stderr}")
+
+    def test_host_proof_dispatch_isolated_from_all_apk_jobs(self):
+        import re
+        wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
+        self.assertRegex(wf,r"host_proof_only:\s*\n\s*description:.*\n\s*type: boolean\n\s*default: false")
+        self.assertIn("inputs.host_proof_only && 'host-proof' || 'apk'",wf)
+        jobs=dict(re.findall(r"^  ([a-z0-9_]+):\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",wf.split("\njobs:\n",1)[1],re.M|re.S))
+        for name in ("m75_host_proof","m66_allocator_proof"):
+            block=jobs[name]
+            self.assertIn("github.event_name == 'workflow_dispatch' && inputs.host_proof_only == true",block)
+            for forbidden in ("./gradlew","secrets.","APK_SIGNING","assembleDebug","android-actions/setup-android"):
+                self.assertNotIn(forbidden,block)
+            self.assertIn("persist-credentials: false",block)
+            self.assertIn("actions/upload-artifact@v4",block)
+        self.assertIn("github.event_name != 'workflow_dispatch' || inputs.host_proof_only != true",jobs["build"])
+        for name in ("g0_emulator","g0_publish"):
+            self.assertIn("needs.build.result == 'success'",jobs[name])
+        self.assertIn("m75_native_fixture.py",jobs["m75_host_proof"])
+        self.assertIn("run_media3_allocator_probe.py",jobs["m66_allocator_proof"])
 
     def test_archive_budget_reuses_verified_fragment_without_duplicate_local(self):
         # Regression for Build 855: duplicate ByteArray/Long outputBytes locals.
