@@ -59,7 +59,7 @@ internal class BakedCastCaptureWorker(
 
     fun start() {
         gl.post {
-            if (stopped) { cleanup(); return@post }
+            if (stopped || !session.acceptingCapture()) { stopped = true; cleanup(); return@post }
             try {
                 require(width > 0 && height > 0 && bounds.width() > 0 && bounds.height() > 0)
                 require(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0) {

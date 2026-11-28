@@ -738,12 +738,14 @@ internal fun BakedPresentationCanvas(app: AppState, window: android.view.Window,
     val width = sourceWidth.toFloat()
     val height = sourceHeight.toFloat()
     val density = LocalDensity.current
-    LaunchedEffect(app.layoutRequest, session) { app.layoutIfRequested(width, height) }
+    LaunchedEffect(app.layoutRequest, session) {
+        if (app.bakedCastSession === session) app.layoutIfRequested(width, height)
+    }
     val overlay = remember(session) { BakedCastOverlay({ BakedCastVideoPlacement.viewer(1f, 1f, 0f) }, Ink.background.toArgb()) }
     val reducedMotion = LocalReduceMotion.current
     val motion = if (reducedMotion) 0 else Motion.SCREEN_MS
     Box(Modifier.fillMaxSize().background(Ink.background)) {
-        PlaybackVideoCanvas(app, width, height, window, Rect(0, 0, sourceWidth, sourceHeight), overlay, true)
+        PlaybackVideoCanvas(app, width, height, window, Rect(0, 0, sourceWidth, sourceHeight), overlay, true, session)
         ViewerLayers(app, width, height, Modifier, 0f, 0f, with(density) { 30.dp.toPx() },
             rememberScreenCornerRadius(), motion, 0, emptyList(), with(density) { width.toDp() } < 600.dp,
             true, overlay, true)
@@ -1218,14 +1220,18 @@ internal fun PlaybackVideoCanvas(
     app: AppState, width: Float, height: Float,
     captureWindow: android.view.Window? = null, viewerBounds: Rect? = null,
     captureOverlay: BakedCastOverlay? = null, captionsInViewerOverlay: Boolean = false,
+    privateSession: app.apexview.cast.BakedCastLiveSession? = null,
 ) {
+    // Independently invalidated nested Compose scopes must not adopt a new owner.
+    if (captureOverlay != null && (privateSession == null || app.bakedCastSession !== privateSession)) return
     val scene = app.videoScene(width, height)
     val host = app.singleDecoderScenePlayer ?: app.protectedRollingScenePlayer
     // A private clear presentation must never fall through to ordinary or
     // protected source-player rendering when the composed archive changes.
     if (captureOverlay != null && (host?.archiveSceneSession == null || app.protectedRollingSceneActive)) {
-        val invalid = app.bakedCastSession
-        LaunchedEffect(invalid) { invalid?.captureFailed("Authorized clear scene changed") }
+        LaunchedEffect(privateSession) {
+            if (app.bakedCastSession === privateSession) privateSession?.captureFailed("Authorized clear scene changed")
+        }
         return
     }
     val secureRolling = app.protectedRollingSceneActive && host != null && !host.usesSoftwareDrm
@@ -1263,7 +1269,7 @@ internal fun PlaybackVideoCanvas(
         }
         // The renderer's callbacks capture this composition's readiness state.
         // Recreate the whole owner on host/backend changes, not just the Boolean.
-        val bakedSession = if (captureOverlay != null) app.bakedCastSession else null
+        val bakedSession = privateSession
         key(host, app.protectedRollingSceneActive, secureRolling, independentClearSurface, bakedSession) {
         var composedGlReady by remember {
             mutableStateOf(false)
@@ -1406,8 +1412,9 @@ internal fun PlaybackVideoCanvas(
                 castGroup = if (captureOverlay != null) bakedSession?.graphicsGroup else null).apply {
                 onDisplaySelected = { displayId -> host.setComposedOutputDisplay(this, displayId) }
                 onFailure = { reason ->
-                    if (captureOverlay != null) bakedSession?.captureFailed(reason)
-                    else app.failSingleDecoderScene(reason)
+                    if (captureOverlay != null) {
+                        if (app.bakedCastSession === bakedSession) bakedSession?.captureFailed(reason)
+                    } else if (app.bakedCastSession == null) app.failSingleDecoderScene(reason)
                 }
                 onOutputSize = app::reportSceneOutputSize
                 onOutputLost = { composedGlReady = false }

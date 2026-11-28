@@ -37,7 +37,8 @@ internal class BakedCastLiveSession(
     private val pending = BakedCastSegmentQueue(nativeRequested = { nativeAudioPreference })
     // A notification is only a wakeup; the bounded queue owns every sample.
     private val publishRequests = Channel<Unit>(Channel.CONFLATED)
-    private var stopped = false
+    @Volatile private var stopped = false
+    internal fun acceptingCapture(): Boolean = !stopped
     private var published = 0L
     private var publishedDurationUs = 0L
     private var lastPublicationNs = 0L

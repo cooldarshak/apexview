@@ -17,6 +17,9 @@ class RecoveryWiringTest(unittest.TestCase):
         self.assertIn("view?.stopBakedCast(bakedSession)", viewer)
         self.assertIn("if (app.bakedCastSession !== bakedSession) return@LaunchedEffect", viewer)
         self.assertIn("!composedGlReady || !captureOverlay.hasRecordedFrame()", viewer)
+        self.assertIn("val bakedSession = privateSession", viewer)
+        self.assertIn("!session.acceptingCapture()", self.source("scene/SingleDecoderSceneView.kt"))
+        self.assertIn("!session.acceptingCapture()", self.source("scene/BakedCastCaptureWorker.kt"))
         self.assertIn("main.postDelayed({ submitOverlay() }, 16L)", self.source("scene/BakedCastGpuCapture.kt"))
 
     def test_current_selection_and_receiver_before_load(self):

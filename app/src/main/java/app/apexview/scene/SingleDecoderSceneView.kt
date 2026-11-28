@@ -218,7 +218,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     fun startBakedCast(source: Window, bounds: Rect, session: BakedCastLiveSession,
                        overlay: BakedCastOverlay, playbackPositionMs: () -> Long?) {
         if (!gl.post {
-            if (castSession === session) return@post
+            if (castSession === session || !session.acceptingCapture()) return@post
             if (released) { session.captureFailed("Clear Cast scene has retired"); return@post }
             stopBakedCastOnGl()
             try {
