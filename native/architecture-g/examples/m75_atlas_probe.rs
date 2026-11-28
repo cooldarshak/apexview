@@ -6,6 +6,76 @@ use pitwall_g0::{
     hevc_parameters::Parameters,
 };
 use std::{env, fs, path::Path, time::Instant};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+// Host executable only. Requested Rust heap bytes, NOT allocator usable size,
+// RSS/PSS, stack, external codecs, JNI or Android driver memory. The fixture
+// is single-threaded; the allocation hooks themselves never allocate.
+struct CountedSystem;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+static REQUESTED: AtomicUsize = AtomicUsize::new(0);
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+fn allocated(size: usize) {
+    let live = LIVE.fetch_add(size, Relaxed) + size;
+    PEAK.fetch_max(live, Relaxed);
+    REQUESTED.fetch_add(size, Relaxed);
+    CALLS.fetch_add(1, Relaxed);
+}
+
+#[global_allocator]
+static ALLOCATOR: CountedSystem = CountedSystem;
+
+unsafe impl GlobalAlloc for CountedSystem {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(layout) };
+        if !p.is_null() { allocated(layout.size()); }
+        p
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc_zeroed(layout) };
+        if !p.is_null() { allocated(layout.size()); }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(p, layout) };
+        LIVE.fetch_sub(layout.size(), Relaxed);
+    }
+    unsafe fn realloc(&self, p: *mut u8, old: Layout, size: usize) -> *mut u8 {
+        let next = unsafe { System.realloc(p, old, size) };
+        if !next.is_null() {
+            LIVE.fetch_sub(old.size(), Relaxed);
+            allocated(size);
+        }
+        next
+    }
+}
+
+struct HeapPhase {
+    base: usize,
+}
+impl HeapPhase {
+    fn begin() -> Self {
+        let base = LIVE.load(Relaxed);
+        PEAK.store(base, Relaxed);
+        REQUESTED.store(0, Relaxed);
+        CALLS.store(0, Relaxed);
+        Self { base }
+    }
+    fn end(self, case: &str, phase: &str, fragment: usize, output_capacity: usize) {
+        // Snapshot before formatting/logging. Realloc records logical requested
+        // bytes, not whether the system allocator moved or retained the old block.
+        let peak = PEAK.load(Relaxed);
+        let live = LIVE.load(Relaxed);
+        let requested = REQUESTED.load(Relaxed);
+        let calls = CALLS.load(Relaxed);
+        println!("M75_HEAP case={case} phase={phase} fragment={fragment} base_bytes={} peak_additional_bytes={} end_live_delta_bytes={} requested_bytes={requested} allocation_calls={calls} caller_output_capacity_bytes={output_capacity} scope=HOST_RUST_REQUESTED_ONLY",
+            self.base, peak.saturating_sub(self.base), live as i128 - self.base as i128);
+    }
+}
+
 
 fn grid<'a>(width: u32, height: u32, columns: &'a [u32], rows: &'a [u32], cells: &'a [Cell], fps: u32) -> Grid<'a> {
     Grid { width, height, columns, rows, cells, frame_rate: (fps, 1) }
@@ -62,9 +132,11 @@ fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geom
     let height = tile_height * rows as u32;
 
     let started = Instant::now();
+    let heap_phase = HeapPhase::begin();
     let atlas = Atlas::new(&inits, grid(width, height, &columns, &row_heights, &cells, fps), 9)
         .unwrap_or_else(|err| panic!("case={name} candidate must be natively conforming: {err:?}"));
     let init_us = started.elapsed().as_micros();
+    heap_phase.end(name, "init", 0, 0);
     let parsed_init = Initialization::parse(atlas.initialization()).unwrap();
     let output_params = Parameters::parse(parsed_init.configuration.parameter_sets()).unwrap();
     assert_eq!((output_params.prefix.coded_width, output_params.prefix.coded_height), (width, height));
@@ -90,8 +162,10 @@ fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geom
         // Each fragment is independent, including the second, as in a direct seek.
         let mut output = vec![0; 16 * 1024 * 1024];
         let started = Instant::now();
+        let heap_phase = HeapPhase::begin();
         let length = atlas.write_fragment(&refs, index as u32 + 1, &mut output).unwrap();
         let compose_us = started.elapsed().as_micros();
+        heap_phase.end(name, "compose", index, output.capacity());
         output.truncate(length);
         let actual = Fragment::parse(&output, &parsed_init).unwrap();
         assert_eq!(actual.sequence, index as u32 + 1);

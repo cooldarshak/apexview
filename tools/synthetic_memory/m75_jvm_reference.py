@@ -22,21 +22,24 @@ SOURCES = (
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("fixture", type=pathlib.Path)
+    p.add_argument("--compile-only", action="store_true", help="compile before expensive native fixture work")
     p.add_argument("jar", type=pathlib.Path)
     p.add_argument("--compile", action="store_true")
     args = p.parse_args()
     root = args.fixture.resolve()
     jar = args.jar.resolve()
+    if args.compile or args.compile_only:
+        src = REPO / "app/src/main/java/app/apexview/tiled"
+        tool = REPO / "tools/synthetic_memory"
+        run(["kotlinc", *[src / (name + ".kt") for name in SOURCES],
+             tool / "M75HostDebugShim.kt", tool / "M75HostUnreachableNativeShim.kt",
+             tool / "M75JvmReferenceProbe.kt", "-include-runtime", "-d", jar])
+    if args.compile_only:
+        return
     report = json.loads((root / "report.json").read_text())
     require(report["status"] == "PASS", "native proof must pass first")
     head = run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     require(report["source_commit"] == head, "native and JVM checkout must match")
-    if args.compile:
-        src = REPO / "app/src/main/java/app/apexview/tiled"
-        tool = REPO / "tools/synthetic_memory"
-        run(["kotlinc", *[src / (name + ".kt") for name in SOURCES],
-             tool / "M75HostDebugShim.kt", tool / "M75JvmReferenceProbe.kt",
-             "-include-runtime", "-d", jar])
     out = root / "jvm-reference"
     out.mkdir(exist_ok=False)
     results, failures = {}, {}
