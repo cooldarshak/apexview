@@ -5448,3 +5448,97 @@ Primary references checked for this expansion:
 - Media3 Transformer hardware decode/encode and GL: https://developer.android.com/media/media3/transformer
 - Google Cast PlayerManager / Stats and receiver limitations: https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.PlayerManager ; https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.stats.Stats ; https://developers.google.com/cast/docs/web_receiver
 - Perfetto GPU/Android memory counters: https://perfetto.dev/docs/data-sources/gpu ; https://perfetto.dev/docs/data-sources/memory-counters ; https://perfetto.dev/docs/getting-started/android-trace-analysis
+
+
+### 2026-11-28 — Executed five-point synthetic feasibility checkpoint (M51/M52/M53/M62/M64–M70/M73)
+
+**Result: HOST_FEASIBILITY_EXECUTED / PRODUCTION_PROMOTION_BLOCKED.** This section records measured tests, negative results and limitations in the existing master plan. User requested synthetic testing before production changes. No runtime source, settings, renderer, quality, DRM or CI workflow changed. Build 923 remains the green software reference (run 46155550316, runtime source 9dfe2f567005e45a251cc3a2e39edaa5be4dd249). Research checkpoint source 28ed6ba9ad09bda52b5e8b83aa144ddf6ab20b97. Previous raw device reports are historical context only. Do not claim this host test proves lower Android PSS or 100% physical feasibility.
+
+**Reproducibility and evidence.** Exact host-executed probes are stored in tools/synthetic_memory/; raw results are in docs/evidence/build923-synthetic-memory/. Run from this checkout using bash tools/synthetic_memory/run_host_probe.sh /absolute/output-dir. For the separate actual software EGL probe run OPENBLAS_NUM_THREADS=1 python3 tools/synthetic_memory/synthetic_egl_probe.py /absolute/output-dir/egl.json three times with distinct output names. Linux x86_64, Kotlin/JVM 1.9.0, JRE 21.0.12.1, FFmpeg 7.1.5-0+deb13u1, NumPy 2.3.5, OpenCV 4.13.0, libx265/libx264 software, EGL 1.5 Mesa llvmpipe 25.0.7-2. No Android SDK, physical device, vendor GPU or Rust compiler in the local experiment environment. The four copied Kotlin production files were verified against Git blob hashes before compilation: HevcArchiveAtlasPlan 59ce75749a2618d31845b6c0e4839762b5b3da67, ArchiveForwardBufferPolicy 31072de555ab8f94b54bb07b7467194cf1b42f6d, ArchiveBufferHold 9d41e82e3bcc93c96ac1a482cad2c759b732938f, SteadyArchiveFreeTrimPolicy 9bd52dac0bbde03d824b823c280853db25fd1303. The runner enforces the same hashes and generated candidate variant hash; its individual test commands were executed, shell syntax checked; the full wrapper was not independently rerun end to end. Reruns should isolate host contention (the supplementary layout probe overlapped the final media run); wall times are exploratory, not real-time guarantees. Raw evidence hashes are immutable identity, not device acceptance. No protected samples, credentials or production media used.
+
+**Existing native baseline independently checked:** Build 923 job 141011282250 logs contain two Rust host suites with 125 passing tests each (do not count as 250 unique tests), successful Kvazaar fixture generation, successful exact Rust/JVM CMAF fixture comparison, and RUST_GB_CLEAR_GRID_PASS with four independent pixel-match cases. That is prior CI evidence for the existing two-feed native fixtures, NOT newly executed four/eight-feed Rust compressed-domain stitching. New tests intentionally compile the actual Kotlin policies but use explicit software and synthetic models for the media/device-dependent stages.
+
+#### A. Coded atlas feasibility — advance gated proof, not default
+
+Actual uniform planner compiled and compared to area-first candidate in 216 combinations: 1–8 feeds, 480x272/960x544/1920x1088, three width and height limits; 6 strictly smaller, maximum 25%; same dimension-only availability, never larger. The 3-feed 960x544 example under 1920x2176 bounds changes 2x2 to 1x3, 2,088,960 to 1,566,720 pixels. The host comparator is not the production mixed planner and does not perform HEVC conformance or device codec capability validation.
+
+Generated eight distinct moving/color-coded 8-bit YUV sources (one 1920x1088, seven 960x544), encoded individually, plus five independently lossless libx265 encoded full-frame atlases, 24 frames each, 50 fps file cadence, 12-frame GOP, no B-frames. FFmpeg independently decoded each and compared all luma/chroma crop bytes with separately decoded source frames; 816 crop-frame comparisons including repeated filler, 624 selected unique-feed crop frames across cases. All passed; each atlas had 24 packets and two keyframes. This checks pixel preservation of a software-encoded geometry, not independent HEVC slices, protected CBCS, exact native CMAF output, seek behavior or physical 50fps. Lossless encoded sizes are fixture-specific and not predictions of F1 compressed bitrates.
+
+| Case | Coded geometry | Coded pixels | Encoded fixture bytes | Crop-frame checks incl filler |
+|---|---|---:|---:|---:|
+| Uniform reference | 1920x1088 | 2,088,960 | 12,987,683 | 96 |
+| Uniform area-first | 960x1632 | 1,566,720 | 9,726,089 | 72 |
+| Four-feed reference | 1920x2176 | 4,177,920 | 25,304,161 | 120 |
+| Eight-feed reference | 3840x2176 | 8,355,840 | 51,368,390 | 312 |
+| Eight-feed candidate | 2880x2176 | 6,266,880 | 38,372,525 | 216 |
+
+Independent simple rectangular geometry oracle assumes 32-CTB-aligned equal 960x544 tiles, main split into 2x2 truly independent tiles, each onboard one such tile. Four feeds require 7 tiles and minimum feasible rectangular 8 slots (1920x2176 under bounds), one filler, no further reduction shown. Eight feeds require 11 tiles; minimum 12 slots (2880x2176 or equal area orientation), one filler versus 5 in the original 16-slot reference. Area and software fixture compressed bytes fall 25% and approximately 25.3% respectively. A primary unsplit 1920x1088 tile plus smaller 960x544 tiles cannot fill the simple rectangular crossing tile sizes in this model. Actual SPS/CTB/independent tile geometry and codec constraints must be checked, not inferred from resolution. The real F1 mixed planner may already select the best legal candidate, and the software-encoded atlas does not validate the actual production stitcher.
+
+**Required next proof:** implement/test only an isolated native/Kvazaar fixture harness (no production default) covering both 4/8 true independent CTB-aligned tiles, real SPS/PPS/VPS and selected-source sample timing, two or more GOPs, seek/random access, decoded source crop hashes, reference parity, both equal-area orientations and selected-codec eligibility; reject impossible source partitions. Compile on pinned Rust 1.91.1 (including existing 32-bit checks). Reuse existing clear CMAF and protected reference validation. No protected re-encode or header shortcuts. Correct the misleading uniform minimum-area diagnostic separately only after this synthetic gate and review; do not mark A2/A3 physical PASS. Four-feed candidate is not demonstrated; eight-feed is priority for exact real source replay.
+
+#### B. Graphics ownership — measured host software GL and CPU allocation results
+
+Anonymous mmap accounting fixture: each 1920x1080 RGBA buffer 7.91015625 MiB. Three extra copied buffers increased observed host process PSS by 23.7305 MiB, aliasing the existing three changed PSS by 0, deleting duplicates recovered the same 23.7305 MiB. Python allocator retained about 7.84 MiB above starting process PSS after all mappings closed; not a GPU leak diagnosis.
+
+Actual EGL/OpenGL software Mesa llvmpipe experiment (three separate processes): create three actual RGBA8 textures, fill them, create second shared context, verify first textures are accessible, allocate three additional textures, retire duplicates and context, then all textures/context. Relative PSS deltas:
+- Three textures: +23.9258 / +23.9297 / +23.9297 MiB.
+- Second shared context: +8.6250 / +8.5625 / +8.5898 MiB.
+- Three duplicate textures in shared context: +23.7500 MiB on each.
+- Remove duplicate textures and second context: -23.6758 / -23.6680 / -23.6680 MiB observed (software driver retains context backing).
+- Total residual after eglTerminate: +8.79 / +8.74 / +8.77 MiB relative to starting EGL-initialized stage (host driver/allocator residency, not verified leak).
+Shared context itself has overhead; sharing texture avoids the additional full-size copy. glIsTexture and GL error checks passed. This is real software GL allocation, not Android Gralloc, hardware decode buffers, SurfaceFlinger or protected EGL. No actual app duplicate identified by this experiment; do not multiply these figures into a phone memory prediction. B1/B2/B3 still require matched Android allocation IDs, context/producer generations, queue occupancy, frame deadlines and retirement fences. Retain the existing independent-latch switch; compare ON/OFF at same raster, not default-disable just from host data. No cross-context unsafe reuse, extra capture copies, indiscriminate surface release or new forced GL pipeline. B4 vendor envelope/B5 actual artwork owner attribution remain conditional.
+
+#### C. Media3 active/free — useful but adversarial safety FAIL
+
+Exact Kotlin ArchiveForwardBufferPolicy, ArchiveBufferHold and SteadyArchiveFreeTrimPolicy compiled. Tests confirmed no target until selected caption qualified, stale samples fail open, retry invalidates, soft bytes cannot override the time floor, null target resets hold. Example high 25s, low 19.24s. The simulation uses a deterministic 600-second fluid-byte model, 100ms ticks, one in-flight synthetic segment, 5.76s media duration, assumed 4-feed 8 MiB segment, 8-feed 15.5 decimal MB segment from historical observation, and simulated 50s reference; it is not actual Media3 SampleQueue, allocator, audio/caption bytes or load scheduling. Selected audio/caption sample observations are qualified artificially, not separate downloads. Completed segment bytes and fractional consumption modeled, no partially allocated pending bytes. Fast 800ms loads, variable 1400ms/5200ms loads, and stress 12s loads for admissions between 180–210s. Request timing varies with policy (not an identical per-sequence replay). Mean/peak from 60s onward; stall counts from entire run excluding initial startup. 48 policy scenarios: two feed counts, three delivery scenarios, two speeds, four budgets (0 reference, 36/48/55 soft). Baseline is the simplified 50s model, NOT a measured Build 923 baseline. All reference cases had zero modeled rebuffer; 36/48/55 all fail adverse cases.
+
+| Scenario | Reference mean/peak MiB | 55 soft mean/peak MiB | Reference vs candidate stalls |
+|---|---|---|---|
+| 4 fast 1x | 72.32 / 76.31 | 33.05 / 40.47 | 0 vs 0 |
+| 8 fast 1x | 133.63 / 140.99 | 54.68 / 62.05 | 0 vs 0 |
+| 4 variable 1.5x | 69.30 / 74.50 | 40.52 / 64.54 | 0 vs 0 |
+| 8 variable 1.5x | 128.04 / 137.66 | 74.88 / 119.26 | 0 vs 0 |
+| 4 stress 1.5x | 67.68 / 74.50 | 36.62 / 74.50 | 0 vs 2 (15.6s) |
+| 8 stress 1x | 129.33 / 139.45 | 68.20 / 139.45 | 0 vs 1 (5.2s) |
+| 8 stress 1.5x | 125.05 / 137.66 | 64.46 / 137.66 | 0 vs 2 (15.5s) |
+
+An additional 48 scenarios used host-only minimum low-watermark candidates 25/30/35/40s, high at least low+5.76s, existing fallback >=50s, 55 soft. At 1.5x stress both feed counts: 25s 2 stalls/11.7s, 30s 2/8.3s, 35s 1/4.9s, 40s 1/1.6s. Even 40s is not safe in this adversarial model. Higher fixed floors alone are insufficient; don't promote them or shrink 36/48/55 thresholds. Existing production behavior remains untouched; this is a model risk for current policy, not proof it caused the real TV/Cast buffering. Need capture-backed real delivery-tail correlation, fresh qualification on in-flight degradation, selected audio/caption lanes and real pre-enqueue admission verification before redesign. Keep mandatory safety floors, conservative unknown default and no forced byte caps; re-run with multiple pending loads and actual pinned Media3 1.11.1 allocator source. Do not claim a 55 MiB cap for 8 feeds. Protect 1.5x, seeks, recent rebuffer, screen-off Cast and TV.
+
+Free-pool model applies exact SteadyArchiveFreeTrimPolicy to a scripted 121-second active allocation pattern with repeated large bursts. 2MiB retained reserve simulated; no actual Java allocation/GC measured. Four OFF/ON peak 64/64, mean capacity 64.00/35.29, final free 44/2, cumulative allocated 64/152, trim 0/130 MiB. Eight OFF/ON peak 128/128, mean 128.00/69.24, final free 88/2, cumulative allocated 128/308, trim 0/266 MiB. Lower retention but 2.375x/2.40625x cumulative allocations and no peak improvement. Reject aggressive trim default; existing experimental switch remains OFF. Investigate pressure/idle and burst-aware reserve using actual allocator/reuse/GC traces; avoid speculative repeat allocate/free. No real GC/PSS savings claimed.
+
+#### D/E. Optional 1080p and total pipeline PSS — software transcode rejected as local default
+
+For each four/eight atlas, compared actual software decode to null (no scale), decode+aspect-fit/pad to 1920x1080, and decode+scale+AVC encode+second receiver decode via MPEG-TS pipe on same Linux host. Three repetitions per case/path (27 total), alternating order. Samples read /proc/PID/smaps_rollup approximately every 10ms; in two-process route sum contemporaneous PSS only when both PIDs readable. Report median of each run's sampled peak, not an addition of independent peaks. No graphics driver/device/Pitwall whole-app memory, no actual network, no DRM, no captions/tower/map, no concurrent UI. 24-frame lossless source at 50fps container cadence; software tests slower than real time (do not advertise 50fps throughput). This is a software work comparison; actual hardware effect unknown.
+
+| Workload | Direct software decode peak PSS MiB | Scale-only | Transcode + receive |
+|---|---:|---:|---:|
+| Four 1920x2176 | 86.81 | 93.90 | 163.51 |
+| Eight 3840x2176 | 141.38 | 148.50 | 219.53 |
+| Eight candidate 2880x2176 | 114.90 | 122.14 | 192.40 |
+
+Eight smaller candidate direct decoder 26.48 MiB (18.7%) lower versus matched host reference; scaled path 26.36 MiB lower. Four software transcode+receiver 88.4% more than decode-only, eight old 55.3% more. This compares added route work to one direct decoder, not a complete baseline Cast route; cannot assert hardware Cast is worse. Smaller output resolution alone does NOT reduce upstream decoded picture or eliminate encoder/receiver resources. For all three, actual 1080p files had 24 decoded frames; lossy CRF20 output sizes not comparable with lossless source bytes as a quality-preserving compression improvement.
+
+Separate true 1920x1080 layout composition (synthetic main+small windows, no overlays), 24 frames each, full-quality source vs onboard downsample 960x544 -> 480x272; display PSNR 51.79dB for 4, 80.88dB for 8 on this simple pattern; when enlarged to 960x544 onboard luma 32.60dB, confirming irreversible detail loss. CRF20 AVC full layout display PSNR 44.76dB / 46.90dB, sizes 1,223,368 / 1,199,300 bytes. Unique source coded pixel arithmetic if fitting lower onboards exists: four 3,655,680 -> 2,480,640 (32.1% lower), eight 5,744,640 -> 3,002,880 (47.7% lower). This did NOT fetch authorized lower renditions or encode/stitch them as real sources. It is software downsampling and quality geometry proof only. Full main+onboards unique area still exceeds a 1920x1080 frame. Quality tradeoff remains opt-in with explicit owner authorization; no forced source downgrade. Do not extrapolate PSNR from simple pattern to racing motion, fine timing text, commentary, captions or user perception. Hardware Cast should continue existing 25fps baked policy; no change based on 50fps software fixture.
+
+#### Consolidated decision and exact remaining work
+
+- PASS host uniform geometry counterexample and independently software-decoded crop parity. Advance A1/A2 candidate synthetic Rust fixture, not runtime promotion. Eight-feed candidate merits priority, four unchanged under stated assumptions. Mixed actual legal optimum and protected/device parity remain UNVERIFIED.
+- PASS host evidence that duplicate copies cost memory; software GL only. M64 physical attribution and real existing owner overlap remain UNVERIFIED. No production graphics rewrite.
+- FAIL simulated Media3 non-regression for 36/48/55 with stress and all tested increased floors at 1.5x; trim trades retention for churn without reducing modeled peak. Keep current defaults; further policy investigation needed. This negative gate supersedes any unconditional pressure to lower budget or claim completed memory optimization.
+- PASS 1080p software output feasibility; FAIL as generic local re-encode memory solution in tested host route. Reject automatic transcode/downgrade. Optional clear Cast comparison and source rendition selection remain separately conditional and user-approved. Widevine unchanged.
+- PASS host process total PSS method and evidence provenance (per-run simultaneous PSS, no fake totals). M70/M72 real raw Android evidence, sender/receiver identity, external GPU/codec residency, actual timing/thermal/power and sustained frame presentation still OPEN. Never feed these synthetic files into physical release gate as measured Android evidence.
+- Next, obtain actual Build923 matched four/eight source SPS/PPS/codec/owner and real delivery-tail telemetry on S22/TCL, including Google/Pitwall routes and screen-off, then execute remaining native fixture proof and actual allocator/graphics/device A/B. Continue M31/M61/M62/M63/M68/M69 obligations unchanged. One consolidated production change only after appropriate feasibility gates, no production build without owner authorization. Cannot promise a specific memory reduction until measured. All five points have host experiments, but complete end-to-end synthetic production feasibility (native 4/8, actual allocator and hardware-dependent cases) and physical acceptance are NOT complete. No new production changes in this checkpoint.
+
+Raw evidence and tests (Git blob IDs verified against local files):
+- tools/synthetic_memory/SyntheticPolicyProbe.kt 720c3a4697a3a479705d8d19a15b202d94db17c0
+- tools/synthetic_memory/synthetic_media_probe.py b402efad2a958d57262d25977e17704f879ef8d8
+- tools/synthetic_memory/synthetic_layout_probe.py 9d6cc2fe5b63703809e25a572defeb956858bc0a
+- tools/synthetic_memory/synthetic_egl_probe.py c24be3e19f1dbe63665a86bc25720789632faa41
+- tools/synthetic_memory/run_host_probe.sh 55e232f746edd973876886e0df1a5a26ae6570d6
+- docs/evidence/build923-synthetic-memory/policy.txt 6e7823b4a91bb7857aad626e6ca2fa794b122e66
+- docs/evidence/build923-synthetic-memory/candidate.txt 35457047ee3d17d292fa0940b29aa6da3750d190
+- docs/evidence/build923-synthetic-memory/media.json 901ea1318ba3f5b4a557de2ad9dfeee308eed2c4
+- docs/evidence/build923-synthetic-memory/layout.json 35b718dc3ff84f16c34914a821fdba87501da00e
+- docs/evidence/build923-synthetic-memory/egl.json 8511750c1d98123bf89fdf5ed4424c7452725b30
+- docs/evidence/build923-synthetic-memory/egl-2.json 535a9c250994426af2a97701142abcaba217a02d
+- docs/evidence/build923-synthetic-memory/egl-3.json 465ae410044448a73dd8186a22bcebba2382a705
