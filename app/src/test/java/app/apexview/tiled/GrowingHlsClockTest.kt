@@ -22,6 +22,11 @@ class GrowingHlsClockTest {
         assertThrows(ArchivePlaylistPending::class.java) {
             GrowingHlsClock().resolve(reference, listOf(main, data.copy(count = 0)))
         }
+        assertThrows(ArchivePlaylistPending::class.java) {
+            GrowingHlsClock().resolve(reference.copy(startUs = start + 1000), listOf(main, data))
+        }
+        assertEquals(start + 999, GrowingHlsClock().resolve(
+            reference.copy(startUs = start + 999), listOf(main, data)))
     }
 
     @Test fun appendingAndFinalizingKeepTheSameClock() {

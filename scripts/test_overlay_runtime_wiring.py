@@ -12,7 +12,16 @@ def source(relative):
 class LiveOverlayWiringTest(unittest.TestCase):
     def test_live_tower_uses_cached_sampler_and_native_rows(self):
         laptop = source("Laptop.kt")
-        self.assertIn("var sampler = OverlayTowerSampler(timing", laptop)
+        self.assertIn("var sampler = OverlayTowerSampler(currentTiming", laptop)
+        # A live snapshot is a data revision, not a new playback owner.
+        tower = laptop.split("private fun TimingTower(app:", 1)[1].split(
+            "internal fun TimingTowerContents(", 1)[0]
+        self.assertIn("timingOverlayKey(app.timingOverlayOwner, timing", tower)
+        self.assertIn("remember(app, sessionOwner)", tower)
+        self.assertIn("LaunchedEffect(app, sessionOwner, nativeRequested)", tower)
+        self.assertIn("currentTiming === source", tower)
+        self.assertNotIn("if (timing.live || timing.radioBase.isEmpty()) timing", tower)
+        self.assertNotIn("LaunchedEffect(app, sessionOwner, timing.laps", tower)
         self.assertIn("rememberUpdatedState(timing)", laptop)
         self.assertIn("if (!sampler.updateSource(source))", laptop)
         self.assertIn("sampler.sample(now, speeds)", laptop)

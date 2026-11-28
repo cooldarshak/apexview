@@ -69,6 +69,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private var previousStartUs: Long? = null
     private val discontinuityGate = HlsDiscontinuityBoundaryGate()
     private val growingClock = GrowingHlsClock()
+    private val growingClockDiagnostics = BoundedChangeLog()
     private var mediaToArchiveOffsetUs: Long? = null
     private var pssh: ByteArray? = null
     var clearOutput: Boolean? = null
@@ -308,7 +309,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             playlists.forEachIndexed { index, playlist ->
                 android.util.Log.i("ApexviewSingleDecoder", "HLS_PLAYLIST_ADMISSION feed=${selected[index].feed.label} " +
                     "endTag=${playlist.hasEndTag} segments=${playlist.segments.size} " +
-                    "hasPdt=${playlist.hasProgramDateTime} type=${playlist.playlistType}")
+                    "hasPdt=${playlist.hasProgramDateTime} type=${playlist.playlistType} " +
+                    "mediaSequence=${playlist.mediaSequence} durationUs=${playlist.durationUs}")
             }
             if (playlists.any { it.segments.isEmpty() }) {
                 if (playlists.any { it.hasEndTag && it.segments.isEmpty() })
@@ -418,6 +420,16 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             }
             stage = "video-playlists"
             val playlists = mapArchiveFeedsBounded(selected) { offer -> runInterruptible { loadMedia(offer) } }
+            if (!live && allowGrowing) {
+                val evidence = "HLS_ROLLING_CLOCK reference=${growingReference?.label ?: "NONE"} " +
+                    "referenceStartUs=${growingReference?.startUs ?: -1L} " +
+                    playlists.mapIndexed { i, p ->
+                        "${selected[i].feed.label}:end=${p.hasEndTag}:pdt=${p.hasProgramDateTime}:" +
+                            "startUs=${p.startTimeUs}:sequence=${p.mediaSequence}:segments=${p.segments.size}"
+                    }.joinToString(",")
+                if (growingClockDiagnostics.shouldLog(evidence, startedMs))
+                    android.util.Log.i("ApexviewSingleDecoder", evidence)
+            }
             val growingOrigin = if (!live && allowGrowing) growingClock.resolve(growingReference,
                 playlists.mapIndexed { i, p -> GrowingHlsClock.Playlist(
                     selected[i].feed.label, p.hasEndTag, p.hasProgramDateTime, p.startTimeUs,

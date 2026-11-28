@@ -22,11 +22,13 @@ internal class GrowingHlsClock {
             throw ArchivePlaylistPending("Waiting for the selected feeds and audio to publish a common HLS clock")
         val clock = playlists.singleOrNull { it.label == reference.label }
             ?: throw PermanentCaptureException("Rolling HLS audio clock feed is not selected")
-        if (kotlin.math.abs(clock.startUs - reference.startUs) > 250_000L)
-            throw ArchivePlaylistPending("Waiting for the audio and video HLS window origins to align")
         val oldOrigin = origin
         if (oldOrigin != null && oldOrigin != reference)
             throw PermanentCaptureException("HLS playback window moved; restart composition at the new position")
+        // Media3 exposes windowStartTimeMs at millisecond precision. Do not
+        // treat a separate segment alignment tolerance as clock-origin proof.
+        if (kotlin.math.abs(clock.startUs - reference.startUs) > 999L)
+            throw ArchivePlaylistPending("Waiting for the audio and video HLS window origins to align")
         val old = previous
         if (old != null && (old.size != playlists.size || old.zip(playlists).any { (a, b) ->
             a.label != b.label || a.startUs != b.startUs || a.mediaSequence != b.mediaSequence ||
