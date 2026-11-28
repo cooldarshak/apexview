@@ -702,7 +702,8 @@ internal class HevcArchiveVodSession(
                         val uniqueSourcePixels = mixedInputs.sumOf { it.sps.width.toLong() * it.sps.height }
                         val decodedPixels = composed.codedWidth.toLong() * composed.codedHeight
                         val areaEvidence = HevcAtlasAreaEvidence.classify(decodedPixels, uniqueSourcePixels,
-                            mixedAtlas?.let { it.smallestAreaProven && !it.searchBudgetLimited } == true)
+                            mixedAtlas?.let { it.smallestAreaProven && !it.searchBudgetLimited } == true,
+                            mixedAtlas?.rectangleLowerBoundPixels)
                         // This identifies the exact publication, not decoder selection or presentation.
                         // Scalar dimensions only: never log source URLs, tokens, IDs or payload.
                         val sourceGeometry = mixedInputs.mapIndexed { i, source ->
@@ -726,7 +727,10 @@ internal class HevcArchiveVodSession(
                             "atlasShapesEvaluated=${mixedAtlas?.evaluatedShapes ?: 0} " +
                             "atlasGridValidationsRejected=${mixedAtlas?.rejectedGridValidations ?: 0} " +
                             "atlasDecoderCandidatesRejected=${mixedAtlas?.rejectedDecoderCapabilities ?: 0} " +
-                            "atlasMinimumAreaProven=${areaEvidence == HevcAtlasAreaEvidence.SOURCE_LOWER_BOUND} " +
+                            "atlasRectBoundMax=${maximumOutputWidth}x${HevcArchiveAtlasPlan.MAX_CODED_HEIGHT} " +
+                            "atlasRectBoundPixels=${mixedAtlas?.rectangleLowerBoundPixels ?: 0L} " +
+                            "atlasSearchNodes=${mixedAtlas?.searchNodes ?: 0L} " +
+                            "atlasMinimumAreaProven=${areaEvidence == HevcAtlasAreaEvidence.SOURCE_LOWER_BOUND || areaEvidence == HevcAtlasAreaEvidence.RECTANGLE_LOWER_BOUND} " +
                             "atlasProofScope=$areaEvidence " +
                             "atlasSearchBudgetLimited=${mixedAtlas?.searchBudgetLimited ?: false}"
                     } else {

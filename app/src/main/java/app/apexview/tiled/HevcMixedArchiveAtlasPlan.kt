@@ -21,6 +21,8 @@ internal object HevcMixedArchiveAtlasPlan {
         val searchBudgetLimited: Boolean = false,
         val rejectedDecoderCapabilities: Int = 0,
         val smallestAreaProven: Boolean = false,
+        val rectangleLowerBoundPixels: Long? = null,
+        val searchNodes: Long = 0L,
     )
 
     private data class Tile(val feed: Int, val index: Int, val col: Int, val row: Int,
@@ -96,12 +98,17 @@ internal object HevcMixedArchiveAtlasPlan {
         var rejectedGridValidations = 0
         var searchBudgetLimited = false
         var rejectedDecoderCapabilities = 0
+        var searchNodes = 0L
         // Hardware capability queries can be expensive. A coded size has one
         // deterministic eligibility answer for this composition epoch.
         val capabilityBySize = HashMap<Pair<Int, Int>, Boolean>()
         val sourceAreaLowerBound = sources.sumOf {
             it.sps.width.toLong() * it.sps.height.toLong()
         }
+        val rectangleLowerBound = HevcRectangleAreaBound.minimum(
+            IntArray(sources.size) { sources[it].sps.width },
+            IntArray(sources.size) { sources[it].sps.height }, maximumWidth, maximumHeight)
+        val stopArea = rectangleLowerBound ?: sourceAreaLowerBound
         for ((columns, rows) in candidates) {
             evaluatedShapes++
             val placed = arrayOfNulls<Tile>(columns * rows)
@@ -152,6 +159,7 @@ internal object HevcMixedArchiveAtlasPlan {
             }
 
             fun search(index: Int) {
+                if (bestArea == stopArea) return
                 if (++attempts > 50_000) return
                 // Every occupied row/column has fixed coded dimensions; any
                 // remaining source placements can only increase this area.
@@ -193,20 +201,25 @@ internal object HevcMixedArchiveAtlasPlan {
                         if (changedIndex < columns) { colCtbs[changedIndex] = 0; colPixels[changedIndex] = 0 }
                         else { rowCtbs[changedIndex - columns] = 0; rowPixels[changedIndex - columns] = 0 }
                     }
+                    // Only stop after the ordinary legal-grid and device checks
+                    // accepted a plan. No later strictly smaller area can exist;
+                    // equal-area alternatives were never chosen by this traversal.
+                    if (bestArea == stopArea) return
                 }
             }
             search(0)
+            searchNodes += attempts.toLong()
             if (attempts > 50_000) searchBudgetLimited = true
-            // The input pictures cannot occupy less than their own coded area
-            // without overlapping pixels, so this bound is globally optimal.
-            if (bestArea <= sourceAreaLowerBound) break
+            if (bestArea == stopArea) break
         }
         return best?.copy(evaluatedShapes = evaluatedShapes,
             rejectedGridValidations = rejectedGridValidations,
             searchBudgetLimited = searchBudgetLimited,
             rejectedDecoderCapabilities = rejectedDecoderCapabilities,
-            // A bounded search may return the smallest KNOWN valid layout, not
-            // a mathematical optimum. Lower-bound equality is the sole exception.
-            smallestAreaProven = !searchBudgetLimited || bestArea == sourceAreaLowerBound)
+            // Bounded search and mathematical lower-bound equality are
+            // distinct evidence. Do not claim an unproven minimum.
+            smallestAreaProven = !searchBudgetLimited || bestArea == sourceAreaLowerBound || bestArea == rectangleLowerBound,
+            rectangleLowerBoundPixels = rectangleLowerBound,
+            searchNodes = searchNodes)
     }
 }

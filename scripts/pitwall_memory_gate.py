@@ -98,7 +98,38 @@ ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
 # selected codec/presentation binding. Legacy events remain readable.
 ATLAS_PUBLICATION_KEYS = ("atlasSession", "atlasEpoch", "atlasPublicationElapsedMs",
                           "atlasCoded", "atlasDisplay", "atlasRate", "sourceGeometry")
-ATLAS_KEYS += ATLAS_PUBLICATION_KEYS
+ATLAS_RECTANGLE_KEYS = ("atlasRectBoundMax", "atlasRectBoundPixels", "atlasSearchNodes")
+ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS
+
+
+def rectangle_bound(publication, fields, unique, decoded):
+    present = [k in fields for k in ATLAS_RECTANGLE_KEYS]
+    if not any(present):
+        return None
+    require(all(present) and publication is not None, "Partial atlas rectangle bound evidence")
+    require(SIZE.fullmatch(fields["atlasRectBoundMax"]), "Invalid rectangle envelope")
+    max_w, max_h = map(int, fields["atlasRectBoundMax"].split("x"))
+    require(0 < max_w <= 65535 and 0 < max_h <= 65535, "Invalid rectangle envelope")
+    require(re.fullmatch(r"[0-9]{1,19}", fields["atlasRectBoundPixels"]) and
+            re.fullmatch(r"[0-9]{1,19}", fields["atlasSearchNodes"]), "Invalid rectangle counters")
+    reported = int(fields["atlasRectBoundPixels"])
+    nodes = int(fields["atlasSearchNodes"])
+    require(nodes <= 2**63 - 1, "Invalid rectangle search count")
+    if reported == 0:
+        return None
+    require(fields.get("mixed") == "true" and nodes > 0, "Rectangle proof lacks mixed planner evidence")
+    require(publication["coded"][0] <= max_w and publication["coded"][1] <= max_h,
+            "Rectangle atlas exceeds envelope")
+    widths, heights = zip(*(x["coded"] for x in publication["sources"]))
+    unit_w, unit_h = math.gcd(*widths), math.gcd(*heights)
+    unit_area = unit_w * unit_h
+    unique_units = unique // unit_area
+    lower = min((c * max(max(heights)//unit_h, (unique_units+c-1)//c) * unit_area
+                 for c in range(max(widths)//unit_w, max_w//unit_w+1)
+                 if max(max(heights)//unit_h, (unique_units+c-1)//c) <= max_h//unit_h),
+                default=None)
+    require(lower == reported and unique <= reported <= decoded, "Rectangle bound mismatch")
+    return reported
 
 
 def atlas_publication(fields, feeds, decoded, unique):
@@ -227,16 +258,22 @@ def inspect_atlas_log(paths, pid):
                     if publication is not None:
                         fields["publication"] = publication
                     fields["filler_fraction"] = filler / decoded
+                    rect_bound = rectangle_bound(publication, fields, unique, decoded)
+                    if rect_bound is not None:
+                        fields["verified_rectangle_lower_bound_pixels"] = rect_bound
                     scope = fields.get("atlasProofScope")
                     if scope is not None:
+                        global_bound = filler == 0 or rect_bound == decoded
                         expected = ("SOURCE_LOWER_BOUND" if filler == 0 else
+                                    "RECTANGLE_LOWER_BOUND" if rect_bound == decoded else
                                     "BOUNDED_MIXED_DOMAIN" if scope == "BOUNDED_MIXED_DOMAIN" else "UNVERIFIED")
-                        require(scope == expected and fields.get("atlasMinimumAreaProven") == str(filler == 0).lower()
+                        require(scope == expected and fields.get("atlasMinimumAreaProven") == str(global_bound).lower()
                                 and (scope != "BOUNDED_MIXED_DOMAIN" or (fields.get("mixed") == "true"
                                      and fields.get("atlasSearchBudgetLimited") == "false")),
                                 "Inconsistent explicit atlas proof scope")
                     fields["minimum_area_proof"] = (
                         "LOWER_BOUND_EQUALITY" if filler == 0 else
+                        "RECTANGLE_LOWER_BOUND" if scope == "RECTANGLE_LOWER_BOUND" else
                         "UNVERIFIED_UNIFORM" if fields.get("mixed") == "false" else
                         "BOUNDED_PLANNER_REPORTED" if scope == "BOUNDED_MIXED_DOMAIN" or (scope is None
                         and fields.get("atlasMinimumAreaProven") == "true"

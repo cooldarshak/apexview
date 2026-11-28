@@ -250,3 +250,30 @@ class MemoryGateTest(unittest.TestCase):
                 self.evidence("invalid-publication.log", "\n".join([header,event.replace(old,new)]))
                 with self.assertRaisesRegex(ValueError,error):
                     inspect_atlas_log([self.root/"invalid-publication.log"],42)
+
+    def test_rectangle_bound_is_recomputed_not_trusted(self):
+        header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
+        sources = ",".join(f"{i}:{w}x{h}:{w}x{h}:32:1x1"
+                           for i,(w,h) in enumerate([(1920,1088)]*2+[(960,544)]*6))
+        event = ("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+                 "feeds=8 mixed=true decodedPixels=8355840 uniqueSourcePixels=7311360 atlasExtraPixels=1044480 "
+                 "atlasMinimumAreaProven=true atlasSearchBudgetLimited=true atlasProofScope=RECTANGLE_LOWER_BOUND "
+                 "atlasSession=7 atlasEpoch=0 atlasPublicationElapsedMs=200 atlasCoded=3840x2176 "
+                 "atlasDisplay=3840x2176 atlasRate=50/1 "
+                 f"sourceGeometry={sources} atlasRectBoundMax=4096x2176 atlasRectBoundPixels=8355840 atlasSearchNodes=100")
+        self.evidence("rectangle.log", "\n".join([header,event]))
+        result = inspect_atlas_log([self.root/"rectangle.log"],42)
+        fields = result["observations"][0]["fields"]
+        self.assertEqual("RECTANGLE_LOWER_BOUND", fields["minimum_area_proof"])
+        self.assertEqual(8355840, fields["verified_rectangle_lower_bound_pixels"])
+        self.assertEqual("NOT_ELIGIBLE", result["physical_release"])
+        for old,new,error in [
+            ("atlasRectBoundPixels=8355840", "atlasRectBoundPixels=7311360", "bound mismatch"),
+            ("atlasRectBoundMax=4096x2176", "atlasRectBoundMax=2880x2176", "exceeds envelope"),
+            ("atlasSearchNodes=100", "atlasSearchNodes=0", "lacks mixed"),
+            ("atlasRectBoundPixels=8355840", "atlasRectBoundPixels=0", "proof scope"),
+            ("atlasMinimumAreaProven=true", "atlasMinimumAreaProven=false", "proof scope"),
+        ]:
+            self.evidence("invalid-rectangle.log", "\n".join([header,event.replace(old,new)]))
+            with self.assertRaisesRegex(ValueError,error):
+                inspect_atlas_log([self.root/"invalid-rectangle.log"],42)

@@ -130,6 +130,8 @@ jobs:
           java -jar "$RUNNER_TEMP/m66-guard.jar" | tee "$RUNNER_TEMP/m66-evidence/in-flight-guard.txt"
           kotlinc app/src/main/java/app/apexview/tiled/HevcArchiveAtlasPlan.kt tools/synthetic_memory/M75UniformCandidateProbe.kt -include-runtime -d "$RUNNER_TEMP/m75-planner.jar"
           java -jar "$RUNNER_TEMP/m75-planner.jar" | tee "$RUNNER_TEMP/m66-evidence/uniform-planner.txt"
+          kotlinc app/src/main/java/app/apexview/tiled/HevcRectangleAreaBound.kt tools/synthetic_memory/M75RectangleAreaBoundProbe.kt -include-runtime -d "$RUNNER_TEMP/m75-rectangle.jar"
+          java -jar "$RUNNER_TEMP/m75-rectangle.jar" | tee "$RUNNER_TEMP/m66-evidence/rectangle-bound.txt"
       - name: Retain allocator evidence
         if: always()
         uses: actions/upload-artifact@v4
