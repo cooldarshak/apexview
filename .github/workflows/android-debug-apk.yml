@@ -78,6 +78,14 @@ jobs:
           (cd native/architecture-g && cargo +1.91.1 test --locked --lib) 2>&1 | tee "$RUNNER_TEMP/m75-evidence/rust-tests.txt"
           python3 -u tools/synthetic_memory/m75_native_fixture.py "$RUNNER_TEMP/m75-evidence/fixture" 2>&1 | tee "$RUNNER_TEMP/m75-evidence/proof.log"
           python3 -u tools/synthetic_memory/m75_native_fixture.py "$RUNNER_TEMP/m75-evidence/representative" --representative 2>&1 | tee "$RUNNER_TEMP/m75-evidence/representative.log"
+      - name: Compare exact Kotlin clear reference against native outputs
+        run: |
+          set -euo pipefail
+          command -v kotlinc
+          kotlinc -version
+          java -version
+          python3 -u tools/synthetic_memory/m75_jvm_reference.py "$RUNNER_TEMP/m75-evidence/fixture" "$RUNNER_TEMP/m75-reference.jar" --compile 2>&1 | tee "$RUNNER_TEMP/m75-evidence/jvm-scaled.log"
+          python3 -u tools/synthetic_memory/m75_jvm_reference.py "$RUNNER_TEMP/m75-evidence/representative" "$RUNNER_TEMP/m75-reference.jar" 2>&1 | tee "$RUNNER_TEMP/m75-evidence/jvm-representative.log"
       - name: Retain host-only evidence even if fixture fails
         if: always()
         uses: actions/upload-artifact@v4
