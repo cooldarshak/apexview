@@ -306,6 +306,7 @@ class AppState(
     private var googleHasPlayed by mutableStateOf(false)
     private var googleLoadId = ""
     private var googleRenderingAckId: String? = null
+    private val googleReceiverStats = app.apexview.cast.GoogleReceiverStatsGate()
     private val googlePendingControls = app.apexview.cast.GooglePendingLoadControls()
     private var googleSettingsAppliedId: String? = null
     private var googleLoading = false
@@ -935,6 +936,24 @@ class AppState(
                         googleRenderingAckId = acknowledgedId
                         googleRemoteCallback.onStatusUpdated()
                         android.util.Log.i("PitwallCast", "SCENE_RENDERING_ACK sources=${event.optInt("sources")}")
+                    }
+                    "receiverStats" -> {
+                        if (!DiagnosticLogs.recording) return@setMessageReceivedCallbacks
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val id = event.optString("playbackId")
+                        val sample = app.apexview.cast.GoogleReceiverStatsGate.Sample(
+                            event.optLong("seq", -1), event.optLong("receiverElapsedMs", -1),
+                            event.optLong("positionMs", -2), event.optLong("bufferedAheadMs", -2),
+                            event.optInt("readyState", -2), event.optInt("paused", -2),
+                            event.optInt("seeking", -2), event.optLong("totalFrames", -2),
+                            event.optLong("droppedFrames", -2))
+                        if (googleReceiverStats.accept(googleLoadId, id, now, sample)) {
+                            android.util.Log.i("PitwallCast", "GOOGLE_RECEIVER_STATS loadId=$googleLoadId elapsedMs=$now " +
+                                "seq=${sample.sequence} receiverElapsedMs=${sample.receiverElapsedMs} " +
+                                "positionMs=${sample.positionMs} bufferedAheadMs=${sample.bufferedAheadMs} " +
+                                "readyState=${sample.readyState} paused=${sample.paused} seeking=${sample.seeking} " +
+                                "totalFrames=${sample.totalFrames} droppedFrames=${sample.droppedFrames} scope=SAMPLED_RECEIVER_MEDIA")
+                        }
                     }
                     "error" -> {
                         if (googleLoadId.isEmpty() || event.optString("playbackId") != googleLoadId)

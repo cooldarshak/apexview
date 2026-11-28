@@ -4,7 +4,11 @@ export const NAMESPACE='urn:x-cast:app.pitwall.scene';
 /** CAF owns media playback and remote commands; this channel carries layout only. */
 export function attachCastScene(context, framework, video, onScene, onError) {
   const manager=context.getPlayerManager();
-  let playbackId='', contentId='', baked=false;
+  let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1;
+  const adopted=()=>{
+    const current=manager.getMediaInformation();
+    return (!contentId||current?.contentId===contentId)&&(!playbackId||current?.customData?.playbackId===playbackId);
+  };
   const report=(message,senderId,id=playbackId)=>{
     const safe=String(message).replace(/https?:\/\/\S+/gi,'[URL]').slice(0,180);
     onError(safe);
@@ -34,6 +38,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
       const id=data?.playbackId??'';
       if(typeof id!=='string'||id.length>80)throw Error('Invalid Cast playback identity.');
       playbackId=id; contentId=request.media?.contentId??''; baked=isBaked;
+      statsSequence=0;lastStatsMs=-1;
       onScene(next,true);
       return request;
     } catch(error){report(error.message,request.senderId,requestedId);return null;}
@@ -51,12 +56,41 @@ export function attachCastScene(context, framework, video, onScene, onError) {
     rendered:sources=>{
       // The CAF player must have adopted this exact media, not the previous
       // load whose final frame can remain visible during preparation.
-      const current=manager.getMediaInformation();
-      if(contentId&&current?.contentId!==contentId)return false;
-      // Two loads may reuse a relay URL. Match CAF's adopted custom identity too.
-      if(playbackId&&current?.customData?.playbackId!==playbackId)return false;
+      if(!adopted())return false;
       context.sendCustomMessage(NAMESPACE,undefined,{type:'rendering',sources,playbackId});
       return true;
+    },
+    // Observations only: do not infer physical display, decoder memory or
+    // causal rebuffer from a sampled readyState. No polling timer or media URL.
+    sampleStats:now=>{
+      if(!playbackId||!Number.isFinite(now)||now<0||!adopted()||
+         (lastStatsMs>=0&&now-lastStatsMs<5000))return false;
+      lastStatsMs=now;
+      const ms=v=>Number.isFinite(v)&&v>=0&&v<=604800?Math.round(v*1000):-1;
+      const count=v=>Number.isSafeInteger(v)&&v>=0?v:-1;
+      const position=video.currentTime;
+      let ahead=-1,quality;
+      try{
+        const ranges=video.buffered;
+        if(ranges&&Number.isFinite(position)){
+          ahead=0;
+          for(let i=0;i<ranges.length;i++){
+            if(ranges.start(i)<=position&&position<=ranges.end(i)){
+              ahead=ms(ranges.end(i)-position);break;
+            }
+          }
+        }
+      }catch{ahead=-1;}
+      try{quality=video.getVideoPlaybackQuality?.();}catch{}
+      const state=Number.isInteger(video.readyState)&&video.readyState>=0&&video.readyState<=4?video.readyState:-1;
+      try{
+        context.sendCustomMessage(NAMESPACE,undefined,{type:'receiverStats',playbackId,
+          seq:++statsSequence,receiverElapsedMs:Math.round(now),positionMs:ms(position),
+          bufferedAheadMs:ahead,readyState:state,paused:typeof video.paused==='boolean'?Number(video.paused):-1,
+          seeking:typeof video.seeking==='boolean'?Number(video.seeking):-1,
+          totalFrames:count(quality?.totalVideoFrames),droppedFrames:count(quality?.droppedVideoFrames)});
+        return true;
+      }catch{return false;}
     },
     failed:message=>report(message),
   };

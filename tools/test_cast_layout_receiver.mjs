@@ -57,4 +57,27 @@ assert.equal(accepted,baked);
 mediaInfo={contentId:'baked',customData:{playbackId:'baked3'}};
 assert.equal(channel.rendered(1),true);
 assert.equal(messages.at(-1).playbackId,'baked3');
+// Stats belong only to adopted load identity, and are at most one per 5s.
+Object.assign(video,{currentTime:10,readyState:2,paused:false,seeking:false,
+  buffered:{length:2,start:i=>[0,9][i],end:i=>[5,15][i]},
+  getVideoPlaybackQuality:()=>({totalVideoFrames:250,droppedVideoFrames:3})});
+assert.equal(channel.sampleStats(1000),true);
+assert.deepEqual(messages.at(-1),{type:'receiverStats',playbackId:'baked3',seq:1,
+  receiverElapsedMs:1000,positionMs:10000,bufferedAheadMs:5000,readyState:2,
+  paused:0,seeking:0,totalFrames:250,droppedFrames:3});
+assert.equal(channel.sampleStats(5999),false);
+mediaInfo={contentId:'baked',customData:{playbackId:'old'}};
+assert.equal(channel.sampleStats(6000),false);
+mediaInfo={contentId:'baked',customData:{playbackId:'baked3'}};
+video.currentTime=7;delete video.getVideoPlaybackQuality;
+assert.equal(channel.sampleStats(6000),true);
+assert.equal(messages.at(-1).bufferedAheadMs,0);
+assert.equal(messages.at(-1).totalFrames,-1);
+assert.equal(messages.at(-1).seq,2);
+const statsNext={media:{contentId:'baked',customData:{pitwallBaked:true,pitwallScene:baked,playbackId:'baked4'}}};
+assert.equal(load(statsNext),statsNext);
+assert.equal(channel.sampleStats(11000),false);
+mediaInfo={contentId:'baked',customData:{playbackId:'baked4'}};
+assert.equal(channel.sampleStats(11000),true);
+assert.equal(messages.at(-1).seq,1);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');

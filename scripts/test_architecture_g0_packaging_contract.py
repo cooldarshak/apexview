@@ -127,7 +127,8 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         jobs=dict(re.findall(r"^  ([a-z0-9_]+):\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",wf.split("\njobs:\n",1)[1],re.M|re.S))
         for name in ("m75_host_proof","m66_allocator_proof"):
             block=jobs[name]
-            self.assertIn("github.event_name == 'workflow_dispatch' && inputs.host_proof_only == true",block)
+            self.assertIn("if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}",block)
+            self.assertNotIn("inputs.host_proof_only == true",block)
             for forbidden in ("./gradlew","secrets.","APK_SIGNING","assembleDebug","android-actions/setup-android"):
                 self.assertNotIn(forbidden,block)
             self.assertIn("persist-credentials: false",block)
@@ -135,6 +136,9 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("github.event_name != 'workflow_dispatch' || inputs.host_proof_only != true",jobs["build"])
         for name in ("g0_emulator","g0_publish"):
             self.assertIn("needs.build.result == 'success'",jobs[name])
+        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]",jobs["g0_publish"])
+        for name in ("M75_RESULT","M66_RESULT","MATRIX_RESULT"):
+            self.assertIn(f'test "${"$"}{name}" = success',jobs["g0_publish"])
         self.assertIn("m75_native_fixture.py",jobs["m75_host_proof"])
         self.assertIn("run_media3_allocator_probe.py",jobs["m66_allocator_proof"])
 

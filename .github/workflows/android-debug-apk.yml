@@ -36,7 +36,7 @@ concurrency:
 jobs:
   m75_host_proof:
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.host_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -50,6 +50,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 -m unittest discover -s tools/synthetic_memory -p 'test_m75_native_fixture.py' -v
           python3 -m unittest discover -s scripts -p 'test_pitwall_memory_gate.py' -v
+          python3 -m unittest discover -s scripts -p 'test_pitwall_load_evidence.py' -v
+          node tools/test_cast_layout_receiver.mjs
       - name: Compile clear JVM reference before native fixture
         run: |
           set -euo pipefail
@@ -102,7 +104,7 @@ jobs:
 
   m66_allocator_proof:
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.host_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -825,7 +827,7 @@ jobs:
 
   g0_publish:
     name: G.0 final APK publication gate
-    needs: [build, g0_emulator]
+    needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -845,12 +847,17 @@ jobs:
           path: ${{ runner.temp }}/g0-instrumentation-reports
           if-no-files-found: warn
           retention-days: 14
-      - name: Require all three emulator jobs to succeed
+      - name: Require all three emulator jobs and both M75/M66 host proofs to succeed
         if: ${{ always() }}
         env:
           MATRIX_RESULT: ${{ needs.g0_emulator.result }}
+          M75_RESULT: ${{ needs.m75_host_proof.result }}
+          M66_RESULT: ${{ needs.m66_allocator_proof.result }}
         run: |
+          set -euo pipefail
           test "$MATRIX_RESULT" = success
+          test "$M75_RESULT" = success
+          test "$M66_RESULT" = success
       - name: Download approved exact-source encrypted bundle
         if: ${{ success() && needs.g0_emulator.result == 'success' }}
         uses: actions/download-artifact@v4

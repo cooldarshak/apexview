@@ -71,6 +71,8 @@ function render(){
       if(!reported&&channel?.rendered(scene.sources)){reported=true;message('');}
     }catch(error){failed=true;message(error.message);channel?.failed(error.message);}
   }
+  // Reuse the existing animation loop, including while video is waiting.
+  if(!failed)channel?.sampleStats(performance.now());
   requestAnimationFrame(render);
 }
 const context=cast.framework.CastReceiverContext.getInstance();
