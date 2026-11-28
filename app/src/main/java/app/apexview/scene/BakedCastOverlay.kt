@@ -54,9 +54,12 @@ internal class BakedCastOverlay(
         if (showOnSender) display.nativeCanvas.drawRenderNode(content)
     }
 
+    /** Main thread only; readiness is the real RenderNode list, not an animation timer. */
+    fun hasRecordedFrame(): Boolean = content.hasDisplayList() && content.width > 0 && content.height > 0
+
     /** Main thread only. Clear the entire buffer, then post one transparent overlay. */
     fun submit(surface: Surface, width: Int, height: Int): Boolean {
-        if (!content.hasDisplayList()) return false
+        if (!hasRecordedFrame()) return false
         val canvas = surface.lockHardwareCanvas()
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)

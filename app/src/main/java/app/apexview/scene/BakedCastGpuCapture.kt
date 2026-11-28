@@ -74,20 +74,27 @@ internal class BakedCastGpuCapture(
             fail(request, IllegalStateException("Timed out drawing clear Cast layers"))
         }
         pending = request
-        gl.postDelayed(request.timeout, if (deliveredFrame) 750L else 2_000L)
+        val deadlineMs = if (deliveredFrame) 750L else 2_000L
+        gl.postDelayed(request.timeout, deadlineMs)
         drawVideo(checkNotNull(videoTarget))
         val targetSurface = checkNotNull(ui).surface
-        main.post {
-            if (closed) return@post
+        // A transient layout invalidation can retire the display list between
+        // startup admission and this request. Retry only the overlay within
+        // the existing per-frame deadline; never submit an invented blank.
+        fun submitOverlay() {
+            if (closed) return
             try {
+                val elapsed = System.nanoTime() - request.startedNs
+                if (elapsed >= deadlineMs * 1_000_000L) return
                 val placement = overlay.placement()
                 if (!overlay.submit(targetSurface, width, height)) {
-                    gl.post { fail(request, IllegalStateException("Viewer overlay frame could not be drawn")) }
+                    main.postDelayed({ submitOverlay() }, 16L)
                 } else gl.post { request.placement = placement; complete(request) }
             } catch (error: Exception) {
                 gl.post { fail(request, error) }
             }
         }
+        main.post { submitOverlay() }
     }
 
     private fun complete(request: Request) {

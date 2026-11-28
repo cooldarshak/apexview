@@ -1298,11 +1298,13 @@ internal fun PlaybackVideoCanvas(
             // Changing the optional clear SurfaceView to the capture-capable
             // TextureView creates an EGL output epoch. The old fixed animation
             // delay is not proof a new decoded picture reached that epoch.
-            val clearOutputReady = if (composedGlReady) true else
-                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    while (!composedGlReady) delay(40L)
-                    true
-                } ?: false
+            // The encoder needs a decoded picture AND a recorded overlay list.
+            // A measured View or animation delay does not establish either.
+            val clearOutputReady = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                while (app.bakedCastSession === bakedSession &&
+                    (!composedGlReady || !captureOverlay.hasRecordedFrame())) delay(40L)
+                app.bakedCastSession === bakedSession && composedGlReady && captureOverlay.hasRecordedFrame()
+            } ?: false
             if (app.bakedCastSession !== bakedSession) return@LaunchedEffect
             val window = captureWindow
             val bounds = viewerBounds
@@ -1310,7 +1312,7 @@ internal fun PlaybackVideoCanvas(
             if (!clearOutputReady || window == null || bounds == null || bounds.isEmpty ||
                 archive == null || captureOverlay == null ||
                 window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) {
-                bakedSession.captureFailed("An authorized clear single-decoder viewer is required")
+                bakedSession.captureFailed("Clear Cast startup not ready: video=$composedGlReady overlay=${captureOverlay.hasRecordedFrame()} window=${window != null} bounds=${bounds != null && !bounds.isEmpty}")
             } else target.startBakedCast(window, bounds, bakedSession, captureOverlay) {
                 if (host.archiveSceneSession === archive && app.bakedCastSession === bakedSession)
                     host.player.currentPosition else null
