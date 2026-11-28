@@ -2,6 +2,8 @@
 """Compare production JVM clear reference to actual Rust output on the same synthetic inputs."""
 import argparse
 import json
+import hashlib
+import tempfile
 import pathlib
 import subprocess
 
@@ -15,7 +17,8 @@ SOURCES = (
     "HevcOutputParameterSetWriter HevcParameterSetCompatibility HevcPictureIdentityCompatibility "
     "HevcPictureSequenceAligner HevcSliceHeaderParser HevcSliceHeaderRewriter "
     "HevcSourceCellComposerModel HevcStreamAlignmentAnalyzer HevcTileStreamAssembler "
-    "HevcTizenGridComposer ProtectedValueFingerprint ProtectedHevcSampleLayout"
+    "HevcTizenGridComposer ProtectedValueFingerprint ProtectedHevcSampleLayout "
+    "HevcArchiveAtlasPlan HevcRectangleAreaBound HevcMixedArchiveAtlasPlan"
 ).split()
 
 
@@ -31,9 +34,20 @@ def main():
     if args.compile or args.compile_only:
         src = REPO / "app/src/main/java/app/apexview/tiled"
         tool = REPO / "tools/synthetic_memory"
-        run(["kotlinc", *[src / (name + ".kt") for name in SOURCES],
-             tool / "M75HostDebugShim.kt", tool / "M75HostUnreachableNativeShim.kt",
-             tool / "M75JvmReferenceProbe.kt", "-include-runtime", "-d", jar])
+        # Pin the exact pre-bound production source. Rename only the object so
+        # both implementations run in the same JVM on identical parsed SPS/PPS.
+        previous = subprocess.check_output(["git", "-C", str(REPO), "show",
+            "73e2721e93f9c68d9dd3e957410258170b02d919:app/src/main/java/app/apexview/tiled/HevcMixedArchiveAtlasPlan.kt"])
+        blob = hashlib.sha1(b"blob " + str(len(previous)).encode() + b"\x00" + previous).hexdigest()
+        require(blob == "4a90eeecace1dbfcf225ae6bc3f3e2d0074f680b", "legacy planner blob mismatch")
+        with tempfile.TemporaryDirectory(prefix="m75-legacy-") as tmp:
+            legacy = pathlib.Path(tmp) / "LegacyMixedAtlasPlan.kt"
+            source = previous.decode("utf-8")
+            require(source.count("HevcMixedArchiveAtlasPlan") == 1, "unexpected legacy rename sites")
+            legacy.write_text(source.replace("HevcMixedArchiveAtlasPlan", "LegacyMixedAtlasPlan"))
+            run(["kotlinc", *[src / (name + ".kt") for name in SOURCES], legacy,
+                 tool / "M75HostDebugShim.kt", tool / "M75HostUnreachableNativeShim.kt",
+                 tool / "M75JvmReferenceProbe.kt", "-include-runtime", "-d", jar])
     if args.compile_only:
         return
     report = json.loads((root / "report.json").read_text())
@@ -42,6 +56,7 @@ def main():
     require(report["source_commit"] == head, "native and JVM checkout must match")
     out = root / "jvm-reference"
     out.mkdir(exist_ok=False)
+    run(["java", "-jar", str(jar), "planner", str(root / "inputs" / "mixed")])
     results, failures = {}, {}
     for name, spec in CASES.items():
         count, cols, rows, mixed = spec

@@ -5,6 +5,10 @@ import java.io.File
 /** Reference composer on exactly the clear synthetic input and cell mapping used by Rust.
  * Host-only; never linked into the Android runtime. */
 fun main(args: Array<String>) {
+    if (args.size == 2 && args[0] == "planner") {
+        compareMixedPlanner(File(args[1]))
+        return
+    }
     require(args.size == 8) { "inputs output case feeds columns rows mixed fps" }
     val input = File(args[0])
     val out = File(args[1])
@@ -64,4 +68,60 @@ fun main(args: Array<String>) {
         stream.write(requireNotNull(previousInit))
         for (gop in 0..1) File(out, "$name-fragment-$gop.m4s").inputStream().use { it.copyTo(stream) }
     }
+}
+
+/** Planner-only metadata trials, not media composition. A second primary is
+ * represented by the same parsed primary SPS/PPS, with independent feed slots. */
+private fun compareMixedPlanner(input: File) {
+    val sources = (0 until 8).map { i ->
+        val cfg = CmafBoxInspector.inspect(File(input, "feed-$i-init.mp4").readBytes())
+            .tracks.single().hevcConfiguration!!
+        HevcMixedArchiveAtlasPlan.Source(cfg.vps.single(), cfg.sps.single(), cfg.pps.single())
+    }
+    val small = sources[1].sps
+    val maxW = small.width * 4
+    val maxH = small.height * 4
+    check(sources[0].sps.width == small.width * 2 && sources[0].sps.height == small.height * 2)
+    val profiles = listOf("four" to sources.take(4), "six" to sources.take(6),
+        "eight_one_primary" to sources, "eight_two_primary" to (sources.take(7) + sources[0]))
+    var compared = 0
+    for ((name, profile) in profiles) {
+        val legacy = profile.map { LegacyMixedAtlasPlan.Source(it.vps, it.sps, it.pps) }
+        val baseline = checkNotNull(LegacyMixedAtlasPlan.choose(legacy, maxW, maxH))
+        val predicates = listOf<Pair<String, (Int, Int) -> Boolean>>(
+            "allow" to { _, _ -> true },
+            "reject_baseline" to { w, h -> w != baseline.codedWidth || h != baseline.codedHeight },
+            "reject_all" to { _, _ -> false })
+        for ((mode, eligible) in predicates) {
+            val before = LegacyMixedAtlasPlan.choose(legacy, maxW, maxH, eligible)
+            val after = HevcMixedArchiveAtlasPlan.choose(profile, maxW, maxH, eligible)
+            check((before == null) == (after == null)) { "$name/$mode: route changed" }
+            if (before != null && after != null) {
+                check(before.grid == after.grid && before.cells == after.cells &&
+                    before.codedWidth == after.codedWidth && before.codedHeight == after.codedHeight &&
+                    before.sourceRects.map { listOf(it.x, it.y, it.width, it.height) } ==
+                    after.sourceRects.map { listOf(it.x, it.y, it.width, it.height) }) {
+                    "$name/$mode: dimensions or source mapping changed"
+                }
+                check(after.evaluatedShapes <= before.evaluatedShapes)
+                if (mode == "allow") {
+                    val tileArea = small.width.toLong() * small.height
+                    val expectedCells = when (name) {
+                        "four" -> 8
+                        "six" -> 9
+                        "eight_one_primary" -> 12
+                        else -> 16
+                    }
+                    check(after.rectangleLowerBoundPixels == expectedCells * tileArea)
+                    check(after.codedWidth.toLong() * after.codedHeight == after.rectangleLowerBoundPixels)
+                    check(after.smallestAreaProven)
+                }
+                println("M75_MIXED_PLANNER case=$name mode=$mode coded=${after.codedWidth}x${after.codedHeight} legacy_shapes=${before.evaluatedShapes} shapes=${after.evaluatedShapes} nodes=${after.searchNodes} legacy_limited=${before.searchBudgetLimited} limited=${after.searchBudgetLimited} same_mapping=true")
+            } else {
+                println("M75_MIXED_PLANNER case=$name mode=$mode same_rejection=true")
+            }
+            compared++
+        }
+    }
+    check(compared == 12)
 }
