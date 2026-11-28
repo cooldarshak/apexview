@@ -15,6 +15,8 @@ import tempfile
 FRAMES = 24
 FPS = 25
 TILE = (128, 64)
+REPRESENTATIVE_TILE = (960, 512)  # CTB-aligned HD-class synthetic, not an actual F1 SPS.
+REPRESENTATIVE_FPS = 50
 # Kvazaar tiled-slice PPS uses pic_init_qp_minus26=0; untiled PPS uses QP-26.
 # Encode both fixture profiles with an explicit QP of 26. Never change encoded PPS.
 FIXTURE_QP = 26
@@ -76,22 +78,23 @@ def split_mp4(data):
     return b"".join(b for _, b in init), fragments
 
 
-def positions(n, cols, rows, mixed):
+def positions(n, cols, rows, mixed, tile=TILE):
     """Independent layout oracle, not HEVC legality proof."""
     require(n > 0 and cols > 0 and rows > 0, "invalid dimensions")
+    tw, th = tile
     if mixed:
         require(cols >= 2 and rows >= 2, "primary needs a 2x2 tile rectangle")
-        rectangles = [(0, 0, 256, 128)]
+        rectangles = [(0, 0, tw*2, th*2)]
     else:
         rectangles = []
-    free = [(x * 128, y * 64, 128, 64) for y in range(rows) for x in range(cols)
+    free = [(x * tw, y * th, tw, th) for y in range(rows) for x in range(cols)
             if not (mixed and x < 2 and y < 2)]
     require(len(free) >= n - len(rectangles), "not enough tile slots")
     rectangles.extend(free[:n-len(rectangles)])
     return rectangles
 
 
-def packet_timeline(path):
+def packet_timeline(path, fps=FPS):
     data = json.loads(run(["ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=width,height,time_base,codec_name:packet=pts,dts,duration,flags",
         "-of", "json", path], capture_output=True, text=True).stdout)
@@ -102,7 +105,9 @@ def packet_timeline(path):
     require(len(packets) == FRAMES, "frame count")
     timeline = [(int(p["pts"]), int(p["dts"]), int(p["duration"]), "K" in p["flags"])
                 for p in packets]
-    require(timeline == [(i*3600, i*3600, 3600, i in (0,12)) for i in range(FRAMES)],
+    step = 90000 // fps
+    require(90000 % fps == 0, "non-integral sample duration")
+    require(timeline == [(i*step, i*step, step, i in (0,12)) for i in range(FRAMES)],
             "unexpected PTS/DTS/GOP")
     return (stream["width"], stream["height"]), timeline
 
@@ -118,9 +123,9 @@ def hashes(path, rect=None):
             if line and not line.startswith("#")]
 
 
-def encoder_args(raw, es, w, h, tiled):
+def encoder_args(raw, es, w, h, tiled, fps=FPS):
     args = ["kvazaar", "--input", raw, "--input-res", f"{w}x{h}",
-            "--input-fps", str(FPS), "--input-format", "P420", "--frames", str(FRAMES),
+            "--input-fps", str(fps), "--input-format", "P420", "--frames", str(FRAMES),
             "--output", es, "--period", "12", "--vps-period", "0", "--gop", "0",
             "--no-open-gop", "--no-wpp", "--mv-constraint", "frametilemargin",
             "--no-tmvp", "--threads", "1", "--no-info", "--no-psnr",
@@ -130,25 +135,25 @@ def encoder_args(raw, es, w, h, tiled):
     return args
 
 
-def generate(directory, n, mixed):
+def generate(directory, n, mixed, tile=TILE, fps=FPS):
     directory.mkdir()
     for i in range(n):
-        w,h = (256,128) if mixed and i == 0 else TILE
+        w,h = (tile[0]*2,tile[1]*2) if mixed and i == 0 else tile
         with tempfile.TemporaryDirectory() as tmp:
             raw = pathlib.Path(tmp) / "source.yuv"
             es = pathlib.Path(tmp) / "source.hevc"
             # Distinct moving patterns: hue phase and a per-feed visible box.
-            run(ff("-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate={FPS}",
+            run(ff("-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate={fps}",
                    "-vf", f"hue=h={i*37},drawbox=x={4+i*9}:y=8:w=8:h=12:color=white:t=fill",
                    "-frames:v", str(FRAMES), "-pix_fmt", "yuv420p", "-f", "rawvideo", raw))
-            args = encoder_args(raw, es, w, h, mixed and i == 0)
+            args = encoder_args(raw, es, w, h, mixed and i == 0, fps)
             with (directory / f"feed-{i}-encoder.log").open("w") as log:
                 run(args, stdout=log, stderr=subprocess.STDOUT)
             src = directory / f"feed-{i}.mp4"
-            run(ff("-r", str(FPS), "-f", "hevc", "-i", es, "-map", "0:v:0", "-an",
+            run(ff("-r", str(fps), "-f", "hevc", "-i", es, "-map", "0:v:0", "-an",
                    "-c:v", "copy", "-tag:v", "hvc1", "-video_track_timescale", "90000",
                    "-movflags", "+empty_moov+default_base_moof+frag_keyframe", src))
-        dims,_ = packet_timeline(src)
+        dims,_ = packet_timeline(src, fps)
         require(dims == (w,h), "source coded/display fixture size")
         init, fragments = split_mp4(src.read_bytes())
         (directory / f"feed-{i}-init.mp4").write_bytes(init)
@@ -156,20 +161,20 @@ def generate(directory, n, mixed):
             (directory / f"feed-{i}-fragment-{j}.m4s").write_bytes(fragment)
 
 
-def verify(directory, out, cases=CASES):
+def verify(directory, out, cases=CASES, tile=TILE, fps=FPS):
     evidence = {}
     expected = {}
     for name, (n,cols,rows,mixed) in cases.items():
         source_dir = directory / ("mixed" if mixed else "uniform")
         path = out / f"{name}.mp4"
-        dims, timeline = packet_timeline(path)
-        require(dims == (cols*128,rows*64), f"{name}: output geometry")
-        rects = positions(n,cols,rows,mixed)
+        dims, timeline = packet_timeline(path, fps)
+        require(dims == (cols*tile[0],rows*tile[1]), f"{name}: output geometry")
+        rects = positions(n,cols,rows,mixed,tile)
         for i, rect in enumerate(rects):
             key = (mixed,i)
             if key not in expected:
                 source = source_dir / f"feed-{i}.mp4"
-                _,source_timeline = packet_timeline(source)
+                _,source_timeline = packet_timeline(source, fps)
                 require(source_timeline == timeline, "source timing differs")
                 expected[key] = hashes(source)
                 require(len(expected[key]) == FRAMES, "source decode count")
@@ -193,7 +198,10 @@ def verify(directory, out, cases=CASES):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("output", type=pathlib.Path)
+    p.add_argument("--representative", action="store_true", help="CTB-aligned HD-class 50 fps fixture")
     args = p.parse_args()
+    tile = REPRESENTATIVE_TILE if args.representative else TILE
+    fps = REPRESENTATIVE_FPS if args.representative else FPS
     for exe in ["ffmpeg","ffprobe","kvazaar","cargo","rustc"]:
         require(shutil.which(exe), f"missing {exe}; proof not executed")
     crate = REPO / "native/architecture-g"
@@ -210,14 +218,14 @@ def main():
     out.mkdir(parents=True,exist_ok=False)
     inputs = out / "inputs"
     inputs.mkdir()
-    generate(inputs / "mixed",8,True)
-    generate(inputs / "uniform",3,False)
+    generate(inputs / "mixed",8,True,tile,fps)
+    generate(inputs / "uniform",3,False,tile,fps)
     native = out / "native"
     native.mkdir()
     # Keep every shape independent: a valid rejection must not hide other results.
     evidence, failures = {}, {}
     for name, spec in CASES.items():
-        result = subprocess.run([str(binary), str(inputs), str(native), name],
+        result = subprocess.run([str(binary), str(inputs), str(native), name, str(tile[0]), str(tile[1]), str(fps)],
                                 capture_output=True, text=True)
         (out / f"{name}-native.log").write_text(result.stdout)
         (out / f"{name}-native.stderr.log").write_text(result.stderr)
@@ -228,7 +236,7 @@ def main():
             failures[name] = f"native process exit {result.returncode}"
             continue
         try:
-            evidence.update(verify(inputs, native, {name: spec}))
+            evidence.update(verify(inputs, native, {name: spec}, tile, fps))
         except (ValueError, subprocess.CalledProcessError, OSError) as exc:
             failures[name] = str(exc)
             print(f"M75_VERIFY_FAILURE case={name} reason={exc}", flush=True)
@@ -239,7 +247,7 @@ def main():
               "kvazaar_binary_sha256":hashlib.sha256(kvazaar_binary.read_bytes()).hexdigest(),
               "kvazaar_source_pin":"verify against existing CI source c997f08c805bd7ec82233654e417e06fe7c83cba",
               "native_binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
-              "fixture_qp":FIXTURE_QP, "cases":evidence, "failures":failures,
+              "fixture_qp":FIXTURE_QP, "tile":tile, "fps":fps, "frames":FRAMES, "cases":evidence, "failures":failures,
               "status":"FAIL" if failures else "PASS"}
     (out / "report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))

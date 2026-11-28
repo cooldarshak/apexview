@@ -7,11 +7,15 @@ use pitwall_g0::{
 };
 use std::{env, fs, path::Path, time::Instant};
 
-fn grid<'a>(width: u32, height: u32, columns: &'a [u32], rows: &'a [u32], cells: &'a [Cell]) -> Grid<'a> {
-    Grid { width, height, columns, rows, cells, frame_rate: (25, 1) }
+fn grid<'a>(width: u32, height: u32, columns: &'a [u32], rows: &'a [u32], cells: &'a [Cell], fps: u32) -> Grid<'a> {
+    Grid { width, height, columns, rows, cells, frame_rate: (fps, 1) }
 }
 
-fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: usize, mixed: bool) {
+fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geometry: (u32, u32, u32)) {
+    let (name, count, cols, rows, mixed) = case;
+    let (tile_width, tile_height, fps) = geometry;
+    assert!(fps > 0 && 90_000 % fps == 0);
+    let step = i64::from(90_000 / fps);
     let init: Vec<_> = (0..count)
         .map(|i| fs::read(dir.join(format!("feed-{i}-init.mp4"))).unwrap())
         .collect();
@@ -19,10 +23,8 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
     let tracks: Vec<_> = inits.iter().map(|b| Initialization::parse(b).unwrap()).collect();
     let params: Vec<_> = tracks.iter().map(|t| Parameters::parse(t.configuration.parameter_sets()).unwrap()).collect();
     let primary = &params[0];
-    let tile_width = 128;
-    let tile_height = 64;
-    assert_eq!(primary.prefix.coded_width, if mixed { 256 } else { 128 });
-    assert_eq!(primary.prefix.coded_height, if mixed { 128 } else { 64 });
+    assert_eq!(primary.prefix.coded_width, tile_width * if mixed { 2 } else { 1 });
+    assert_eq!(primary.prefix.coded_height, tile_height * if mixed { 2 } else { 1 });
     let ctb = primary.prefix.coded_width / primary.prefix.width_in_ctbs;
     assert!(ctb > 0 && tile_width % ctb == 0 && tile_height % ctb == 0);
     let cw = tile_width / ctb;
@@ -60,7 +62,7 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
     let height = tile_height * rows as u32;
 
     let started = Instant::now();
-    let atlas = Atlas::new(&inits, grid(width, height, &columns, &row_heights, &cells), 9)
+    let atlas = Atlas::new(&inits, grid(width, height, &columns, &row_heights, &cells, fps), 9)
         .unwrap_or_else(|err| panic!("case={name} candidate must be natively conforming: {err:?}"));
     let init_us = started.elapsed().as_micros();
     let parsed_init = Initialization::parse(atlas.initialization()).unwrap();
@@ -70,8 +72,8 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
     // Negative placement and cross-source filter tests. Never alter the sources.
     let mut bad = cells.clone();
     bad[0].tile = usize::MAX;
-    assert!(Atlas::new(&inits, grid(width, height, &columns, &row_heights, &bad), 9).is_err());
-    assert!(Atlas::new_with_filter(&inits, grid(width, height, &columns, &row_heights, &cells), 9, true).is_err());
+    assert!(Atlas::new(&inits, grid(width, height, &columns, &row_heights, &bad, fps), 9).is_err());
+    assert!(Atlas::new_with_filter(&inits, grid(width, height, &columns, &row_heights, &cells, fps), 9, true).is_err());
     fs::write(out.join(format!("{name}-init.mp4")), atlas.initialization()).unwrap();
     let mut stream = atlas.initialization().to_vec();
     let mut total_in = 0usize;
@@ -83,7 +85,7 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
         let parsed: Vec<_> = refs.iter().zip(&tracks).map(|(b, t)| Fragment::parse(b, t).unwrap()).collect();
         assert!(parsed.iter().all(|p| p.samples.len() == 12));
         let expected = &parsed[0];
-        assert_eq!(expected.decode_time, index as i64 * 12 * 3600);
+        assert_eq!(expected.decode_time, index as i64 * 12 * step);
         assert_eq!(expected.samples[0].flags & 0x10000, 0);
         // Each fragment is independent, including the second, as in a direct seek.
         let mut output = vec![0; 16 * 1024 * 1024];
@@ -127,11 +129,16 @@ fn compose(dir: &Path, out: &Path, name: &str, count: usize, cols: usize, rows: 
 }
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    assert!(args.len() == 2 || args.len() == 3, "usage: m75_atlas_probe FIXTURE_DIR OUTPUT_DIR [CASE]");
+    assert!(args.len() == 2 || args.len() == 3 || args.len() == 6, "usage: m75_atlas_probe FIXTURE_DIR OUTPUT_DIR [CASE [TILE_W TILE_H FPS]]");
     let dir = Path::new(&args[0]);
     let out = Path::new(&args[1]);
     fs::create_dir_all(out).unwrap();
     let selected = args.get(2).map(|s| s.to_str().expect("case must be UTF-8"));
+    let geometry = if args.len() == 6 {
+        let value = |i: usize| args[i].to_str().unwrap().parse::<u32>().unwrap();
+        (value(3), value(4), value(5))
+    } else { (128, 64, 25) };
+    assert!(geometry == (128, 64, 25) || geometry == (960, 512, 50));
     let cases = [
         ("four", 4, 2, 4, true), ("four_wide", 4, 4, 2, true),
         ("eight_reference", 8, 4, 4, true), ("eight_compact", 8, 3, 4, true),
@@ -141,7 +148,7 @@ fn main() {
     assert!(selected.is_none() || cases.iter().any(|c| Some(c.0) == selected), "unknown case");
     for (name, n, c, r, mixed) in cases {
         if selected.is_none() || selected == Some(name) {
-            compose(&dir.join(if mixed { "mixed" } else { "uniform" }), out, name, n, c, r, mixed);
+            compose(&dir.join(if mixed { "mixed" } else { "uniform" }), out, (name, n, c, r, mixed), geometry);
         }
     }
 }

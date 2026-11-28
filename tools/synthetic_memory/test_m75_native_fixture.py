@@ -1,6 +1,6 @@
 import struct
 import unittest
-from m75_native_fixture import boxes, split_mp4, positions, CASES, encoder_args
+from m75_native_fixture import boxes, split_mp4, positions, CASES, encoder_args, REPRESENTATIVE_TILE, REPRESENTATIVE_FPS
 
 def box(kind, content=b''):
     return struct.pack(">I4s",len(content)+8,kind)+content
@@ -48,6 +48,17 @@ class NativeFixtureTests(unittest.TestCase):
             self.assertIn("--no-open-gop", args)
         self.assertEqual(tiled[tiled.index("--tiles")+1], "2x2")
         self.assertNotIn("--tiles", untiled)
+
+    def test_representative_geometry_and_rate(self):
+        tile = REPRESENTATIVE_TILE
+        rects = positions(8,3,4,True,tile)
+        self.assertEqual(rects[0],(0,0,1920,1024))
+        self.assertEqual(sum(w*h for _,_,w,h in rects),11*960*512)
+        for x,y,w,h in rects:
+            self.assertLessEqual(x+w,2880)
+            self.assertLessEqual(y+h,2048)
+        args = encoder_args("raw","es",1920,1024,True,REPRESENTATIVE_FPS)
+        self.assertEqual(args[args.index("--input-fps")+1],"50")
 
     def test_expected_area(self):
         self.assertEqual(3*4*128*64/(4*4*128*64),.75)

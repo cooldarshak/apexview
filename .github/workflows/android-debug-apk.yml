@@ -77,6 +77,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/m75-evidence"
           (cd native/architecture-g && cargo +1.91.1 test --locked --lib) 2>&1 | tee "$RUNNER_TEMP/m75-evidence/rust-tests.txt"
           python3 -u tools/synthetic_memory/m75_native_fixture.py "$RUNNER_TEMP/m75-evidence/fixture" 2>&1 | tee "$RUNNER_TEMP/m75-evidence/proof.log"
+          python3 -u tools/synthetic_memory/m75_native_fixture.py "$RUNNER_TEMP/m75-evidence/representative" --representative 2>&1 | tee "$RUNNER_TEMP/m75-evidence/representative.log"
       - name: Retain host-only evidence even if fixture fails
         if: always()
         uses: actions/upload-artifact@v4
