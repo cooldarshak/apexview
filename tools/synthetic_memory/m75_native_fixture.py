@@ -195,6 +195,47 @@ def verify(directory, out, cases=CASES, tile=TILE, fps=FPS):
     return evidence
 
 
+def filler_evidence(log, name, spec, media_bytes):
+    """Strictly bind the native writer's parsed VCL byte accounting to both GOPs.
+    Container overhead is kept separate; repeated VCL includes NAL headers and
+    length prefixes. No inference from pixel area or physical memory."""
+    n, cols, rows, mixed = spec
+    expected_cells = cols*rows - (n + 3 if mixed else n)
+    require(expected_cells >= 0, "invalid filler geometry")
+    records = {}
+    for line in log.splitlines():
+        if not line.startswith("M75_FILLER "):
+            continue
+        fields = {}
+        for word in line.split()[1:]:
+            key, sep, value = word.partition("=")
+            require(sep and key and key not in fields, "invalid filler record")
+            fields[key] = value
+        require(fields.get("case") == name and
+                fields.get("scope") == "EXACT_EMITTED_LENGTH_PREFIXED_VCL", "wrong filler identity/scope")
+        values = {}
+        for key in ("fragment","frames","filler_cells","unique_vcl_bytes","filler_vcl_bytes","media_bytes"):
+            value = fields.get(key, "")
+            require(value.isascii() and value.isdigit(), "invalid filler scalar")
+            values[key] = int(value)
+        fragment = values["fragment"]
+        unique = values["unique_vcl_bytes"]
+        filler = values["filler_vcl_bytes"]
+        media = values["media_bytes"]
+        require(fragment in (0,1) and fragment not in records and values["frames"] == 12
+                and values["filler_cells"] == expected_cells and unique > 0
+                and (filler > 0) == (expected_cells > 0)
+                and unique + filler <= media, "inconsistent filler evidence")
+        records[fragment] = values
+    require(set(records) == {0,1} and sum(x["media_bytes"] for x in records.values()) == media_bytes,
+            "missing or unmatched filler fragment evidence")
+    unique = sum(x["unique_vcl_bytes"] for x in records.values())
+    filler = sum(x["filler_vcl_bytes"] for x in records.values())
+    return {"filler_cells":expected_cells,"unique_vcl_bytes":unique,"filler_vcl_bytes":filler,
+            "container_overhead_bytes":media_bytes-unique-filler,
+            "filler_scope":"EXACT_EMITTED_LENGTH_PREFIXED_VCL"}
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("output", type=pathlib.Path)
@@ -236,7 +277,9 @@ def main():
             failures[name] = f"native process exit {result.returncode}"
             continue
         try:
-            evidence.update(verify(inputs, native, {name: spec}, tile, fps))
+            checked = verify(inputs, native, {name: spec}, tile, fps)
+            checked[name].update(filler_evidence(result.stdout, name, spec, checked[name]["media_bytes"]))
+            evidence.update(checked)
         except (ValueError, subprocess.CalledProcessError, OSError) as exc:
             failures[name] = str(exc)
             print(f"M75_VERIFY_FAILURE case={name} reason={exc}", flush=True)

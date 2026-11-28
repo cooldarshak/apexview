@@ -41,8 +41,56 @@ struct Cached {
     track: u32,
     filter: bool,
     geometry: Vec<u8>,
-    inits: Vec<Vec<u8>>,
+    inits: PackedInitializations,
     atlas: Atlas,
+}
+
+/// Exact per-feed initialization identity, with one backing for distinct
+/// byte sequences. No hash-based cache acceptance or change to Atlas parsing.
+/// A feed's position and byte extent remain part of the cache key.
+struct PackedInitializations {
+    bytes: Vec<u8>,
+    ranges: Vec<std::ops::Range<usize>>,
+}
+
+impl PackedInitializations {
+    fn new(inits: &[&[u8]]) -> Result<Self, Error> {
+        if !(2..=MAX_FEEDS).contains(&inits.len()) || inits.iter().any(|b| b.is_empty()) {
+            return Err(Error::Metadata);
+        }
+        let mut ranges = Vec::<std::ops::Range<usize>>::new();
+        ranges.try_reserve_exact(inits.len()).map_err(|_| Error::Limit)?;
+        let mut unique = [false; MAX_FEEDS];
+        let mut total = 0usize;
+        // Maximum 24 inits, compared byte-for-byte only on cache misses.
+        for (index, init) in inits.iter().enumerate() {
+            if let Some(previous) = inits[..index].iter().position(|prior| prior == init) {
+                ranges.push(ranges[previous].clone());
+            } else {
+                let end = total.checked_add(init.len()).ok_or(Error::Limit)?;
+                if end > MAX_ATLAS_BYTES { return Err(Error::Limit); }
+                ranges.push(total..end);
+                unique[index] = true;
+                total = end;
+            }
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(total).map_err(|_| Error::Limit)?;
+        for (index, init) in inits.iter().enumerate() {
+            if unique[index] { bytes.extend_from_slice(init); }
+        }
+        Ok(Self { bytes, ranges })
+    }
+
+    fn matches(&self, inits: &[&[u8]]) -> bool {
+        self.ranges.len() == inits.len() &&
+            self.ranges.iter().zip(inits).all(|(range, init)| &self.bytes[range.clone()] == *init)
+    }
+
+    fn capacity_bytes(&self) -> usize {
+        self.bytes.capacity().saturating_add(
+            self.ranges.capacity().saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()))
+    }
 }
 
 impl Dispatcher {
@@ -63,10 +111,7 @@ impl Dispatcher {
         let mut bytes = self.header_slab.capacity();
         if let Some(cache) = &self.cached {
             bytes = bytes.saturating_add(cache.geometry.capacity());
-            bytes = bytes.saturating_add(cache.inits.capacity().saturating_mul(std::mem::size_of::<Vec<u8>>()));
-            for init in &cache.inits {
-                bytes = bytes.saturating_add(init.capacity());
-            }
+            bytes = bytes.saturating_add(cache.inits.capacity_bytes());
         }
         bytes
     }
@@ -167,11 +212,7 @@ impl Dispatcher {
         let reusable = self.cached.as_ref().is_some_and(|cache| {
             cache.track == track && cache.filter == filter
                 && cache.geometry == geometry
-                && cache
-                    .inits
-                    .iter()
-                    .map(Vec::as_slice)
-                    .eq(inits[..feeds].iter().copied())
+                && cache.inits.matches(&inits[..feeds])
         });
         if !reusable {
             self.cached = None;
@@ -188,11 +229,7 @@ impl Dispatcher {
                 track,
                 filter,
             )?;
-            let mut copies = Vec::new();
-            copies.try_reserve_exact(feeds).map_err(|_| Error::Limit)?;
-            for init in &inits[..feeds] {
-                copies.push(copy_bytes(init)?);
-            }
+            let copies = PackedInitializations::new(&inits[..feeds])?;
             self.cached = Some(Cached {
                 generation,
                 track,
@@ -260,6 +297,35 @@ fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_init_cache_keeps_exact_order_and_deduplicates_only_identical_bytes() {
+        let a = [0x12; 1024];
+        let b = [0x13; 1024];
+        let c = [0x12; 1023];
+        let source: [&[u8]; 8] = [&a, &b, &a, &c, &a, &b, &c, &a];
+        let cache = PackedInitializations::new(&source).unwrap();
+        assert_eq!(cache.bytes.len(), a.len() + b.len() + c.len());
+        assert_eq!(cache.ranges[0], cache.ranges[7]);
+        assert_ne!(cache.ranges[0], cache.ranges[3]);
+        assert!(cache.matches(&source));
+        let mut changed = source;
+        changed.swap(0, 1);
+        assert!(!cache.matches(&changed));
+        changed = source;
+        changed[2] = &b;
+        assert!(!cache.matches(&changed));
+        assert!(!cache.matches(&source[..7]));
+        let before = source.iter().map(|x| x.len()).sum::<usize>()
+            + source.len() * std::mem::size_of::<Vec<u8>>();
+        assert!(cache.capacity_bytes() < before);
+        let distinct: [&[u8]; 3] = [&a, &b, &c];
+        let unique = PackedInitializations::new(&distinct).unwrap();
+        assert!(unique.matches(&distinct));
+        assert_eq!(unique.bytes.len(), distinct.iter().map(|x| x.len()).sum::<usize>());
+        assert!(PackedInitializations::new(&[&a, &[]]).is_err());
+        assert!(PackedInitializations::new(&[&a]).is_err());
+    }
 
     #[test]
     fn pressure_trim_releases_header_backing_even_without_a_cached_atlas() {

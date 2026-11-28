@@ -4,6 +4,7 @@ use pitwall_g0::{
     clear_atlas::{Atlas, Cell, Grid},
     cmaf_input::{Fragment, Initialization},
     hevc_parameters::Parameters,
+    hevc_nal::NalUnits,
 };
 use std::{env, fs, path::Path, time::Instant};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -126,6 +127,8 @@ fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geom
     for (feed, slot) in (first..count).zip(remaining.iter().copied()) {
         cells[slot] = Cell { feed, tile: 0 };
     }
+    let mut filler_slots = vec![false; cells.len()];
+    for &slot in remaining.iter().skip(count - first) { filler_slots[slot] = true; }
     let columns = vec![cw; cols];
     let row_heights = vec![rh; rows];
     let width = tile_width * cols as u32;
@@ -175,6 +178,31 @@ fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geom
             assert_eq!((a.decode_time, a.presentation_time, a.duration, a.flags),
                 (e.decode_time, e.presentation_time, e.duration, e.flags));
         }
+        // Count actual emitted, length-prefixed VCL NAL bytes, not an area
+        // estimate. The writer emits one NAL per placement in raster order.
+        // This fixture-only pass is outside the measured writer heap/time phase.
+        let prefix = parsed_init.configuration.nal_length_size();
+        let mut unique_bytes = 0usize;
+        let mut filler_bytes = 0usize;
+        for sample in &actual.samples {
+            let mut count = 0usize;
+            let mut accounted = 0usize;
+            for unit in NalUnits::new(sample.bytes, prefix).unwrap() {
+                let (nal, header) = unit.unwrap();
+                assert!(header.unit_type <= 31);
+                assert!(count < filler_slots.len());
+                let bytes = prefix + nal.len();
+                accounted += bytes;
+                if filler_slots[count] { filler_bytes += bytes; }
+                else { unique_bytes += bytes; }
+                count += 1;
+            }
+            assert_eq!(count, cells.len());
+            assert_eq!(accounted, sample.bytes.len());
+        }
+        assert!(unique_bytes + filler_bytes <= length);
+        println!("M75_FILLER case={name} fragment={index} frames={} filler_cells={} unique_vcl_bytes={unique_bytes} filler_vcl_bytes={filler_bytes} media_bytes={length} scope=EXACT_EMITTED_LENGTH_PREFIXED_VCL",
+            actual.samples.len(), filler_slots.iter().filter(|&&f| f).count());
         let mut short = vec![0x93; length - 1];
         assert!(atlas.write_fragment(&refs, index as u32 + 1, &mut short).is_err());
         assert!(short.iter().all(|&v| v == 0x93));
