@@ -82,13 +82,14 @@ internal object DmaBufFdInventory {
 
     fun sample(directory: File = File("/proc/self/fdinfo")): Snapshot = runCatching {
         val files = directory.listFiles() ?: return Snapshot("UNAVAILABLE",0,0,emptyList())
+        // Reuse one scratch array, not 512 separate 4KiB arrays per sample.
         // Bound actual reads even if there are thousands of open descriptors.
+        val data = ByteArray(READ_LIMIT+1)
         collect(files.size) { index ->
             val f = files[index]
             if (f.name.toIntOrNull() == null) null
             else runCatching {
                 f.inputStream().use { stream ->
-                    val data = ByteArray(READ_LIMIT+1)
                     var n = 0
                     while (n < data.size) {
                         val read = stream.read(data,n,data.size-n)

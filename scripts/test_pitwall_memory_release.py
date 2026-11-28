@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from validate_pitwall_memory_release import metadata, extract_bundle, require_matrix, verify_capture_binding, require_capture_bindings
+from validate_pitwall_memory_release import metadata, extract_bundle, require_matrix, verify_capture_binding, require_capture_bindings, evaluate_atlas_trial
 from pitwall_memory_gate import FIELDS
 
 
@@ -64,6 +64,71 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
                 binding["shell_manifest"]=write("shell.txt",altered)
                 with self.assertRaises(ValueError):
                     verify_capture_binding(run,root)
+
+    def test_geometry_trial_requires_raw_matched_source_and_codec_and_never_releases(self):
+        # Synthetic unit data only; the production comparator requires actual
+        # Android files and never promotes a geometry trial as a release.
+        from test_pitwall_memory_gate import MemoryGateTest
+        helper=MemoryGateTest()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        root=helper.root
+        helper.scenario.update(selected_feed_ids=["main","a","b","c"],
+                               selected_qualities=["1080p","540p","540p","540p"])
+        manifest=helper.manifest()
+        manifest.update(evidence_scope="PHYSICAL_ANDROID",
+                        atlas_experiment={"variable":"coded_geometry","scope":"CLEAR_LOCAL_ONLY"})
+        for i,pair in enumerate(manifest["pairs"]):
+            for side,run in pair.items():
+                candidate=side=="candidate"
+                name=side+str(i)
+                pid=run["pid"]
+                h=run["apk_sha256"]
+                write=lambda suffix,body: helper.evidence(name+suffix,body)
+                capture=(f"label={name}\nmode=memory\npackage=app.apexview_custom\npid={pid}\n"
+                         f"key=pitwall-{name}-{pid}\nstart_epoch=100\nstart_uptime_ms=0\n"
+                         f"start_status=UNPROFILED\nstop_status=UNPROFILED\nend_pid={pid}\n"
+                         "end_epoch=1000\nend_uptime_ms=900000\nexport_status=0\n")
+                run["capture_binding"]=dict(version=1,shell_manifest=write("-shell",capture),
+                    uptime_start=write("-start","0.00 0.00\n"),uptime_end=write("-end","900.00 0.00\n"),
+                    firmware=write("-firmware","firmware\n"),device_model=write("-model","SM-S908E\n"),
+                    apk_start=write("-apk-start",h+"  /data/app/base.apk\n"),
+                    apk_end=write("-apk-end",h+"  /data/app/base.apk\n"))
+                geometry="128x128" if candidate else "256x128"
+                area=16384 if candidate else 32768
+                output=("a" if candidate else "b")*64
+                source_sets=",".join("c"*64 for _ in range(4))
+                source_geometry=",".join(f"{j}:64x64:64x64:64:1x1" for j in range(4))
+                source_coding=",".join(f"{j}:1:120:8:8:1" for j in range(4))
+                log=(f"=== PITWALL_CAPTURE id={pid}-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=0 ===\n"
+                     f"11-29 00:00:01.000 {pid} 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+                     f"feeds=4 cells=2x2 mixed=false decodedPixels={area} uniqueSourcePixels=16384 atlasExtraPixels={area-16384} "
+                     f"atlasSession=1 atlasEpoch=0 atlasPublicationElapsedMs=31000 atlasCoded={geometry} atlasDisplay={geometry} "
+                     f"atlasRate=50/1 sourceGeometry={source_geometry} sourceCoding={source_coding} "
+                     f"atlasParameterSets={output} sourceParameterSets={source_sets}\n"
+                     f"11-29 00:00:02.000 {pid} 43 I PitwallGraphics: CODEC_ATLAS_CONFIGURED atlasSession=1 "
+                     f"atlasParameterSets={output} elapsedMs=35000 codec=codec canonical=codec hardware=true "
+                     f"coded={geometry} configured={geometry} formatRate=50.0 surfaceId=123 protected=false "
+                     "scope=ACTUAL_CREATED_CODEC_NOT_PRESENTATION\n")
+                run.update(atlas_logs=[write("-atlas.log",log)],atlas_session=1,coded_geometry=geometry)
+        report=evaluate_atlas_trial(manifest,root)
+        self.assertEqual("NOT_ELIGIBLE",report["physical_release"])
+        self.assertEqual(0,report["issues"])
+        self.assertEqual(3,report["routes"][0]["pairs"])
+        first=manifest["pairs"][0]["candidate"]
+        prior=first["coded_geometry"]
+        first["coded_geometry"]="64x256"
+        with self.assertRaisesRegex(ValueError,"actual selected hardware"):
+            evaluate_atlas_trial(manifest,root)
+        first["coded_geometry"]=prior
+        logref=first["atlas_logs"][0]
+        log=(root/logref["path"]).read_text()
+        first["atlas_logs"]=[helper.evidence(logref["path"],log.replace("elapsedMs=35000","elapsedMs=30001").replace("atlasPublicationElapsedMs=31000","atlasPublicationElapsedMs=30001"))]
+        # Equal timestamps at the beginning of a startup are legal; a
+        # candidate from before the idle interval is not.
+        first["atlas_logs"]=[helper.evidence(logref["path"],log.replace("elapsedMs=35000","elapsedMs=29000").replace("atlasPublicationElapsedMs=31000","atlasPublicationElapsedMs=28000"))]
+        with self.assertRaisesRegex(ValueError,"startup interval"):
+            evaluate_atlas_trial(manifest,root)
 
     def test_incomplete_matrix_rejected(self):
         with self.assertRaisesRegex(ValueError, "Missing paired route"):

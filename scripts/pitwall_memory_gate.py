@@ -266,6 +266,17 @@ def inspect_atlas_log(paths, pid):
                     if "atlasParameterSets" in fields:
                         require(fields["atlasParameterSets"] == "UNKNOWN" or DIGEST.fullmatch(fields["atlasParameterSets"]),
                                 "Invalid clear atlas parameter-set fingerprint")
+                    if "sourceCoding" in fields:
+                        rows=fields["sourceCoding"].split(",")
+                        require(len(rows)==feeds, "Invalid source coding row count")
+                        for i,row in enumerate(rows):
+                            parts=row.split(":")
+                            require(len(parts)==6 and parts[0]==str(i)
+                                    and all(re.fullmatch(r"[0-9]{1,3}",x) for x in parts[1:]),
+                                    "Invalid clear source coding fields")
+                            profile,level,luma,chroma,format_idc=map(int,parts[1:])
+                            require(profile<=31 and level<=255 and 8<=luma<=16 and 8<=chroma<=16 and format_idc<=3,
+                                    "Invalid clear source coding range")
                     if "sourceParameterSets" in fields:
                         identities = fields["sourceParameterSets"].split(",")
                         require(len(identities) == feeds and all(x == "UNKNOWN" or DIGEST.fullmatch(x) for x in identities),

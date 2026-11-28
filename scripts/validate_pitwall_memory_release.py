@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from pitwall_memory_gate import evaluate, require, SHA, DIGEST, artifact, read_samples
+from pitwall_memory_gate import evaluate, evaluate_run, inspect_atlas_log, require, SHA, DIGEST, SIZE, LOWER, artifact, read_samples
 
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 MAX_FILES = 4096
@@ -149,6 +149,115 @@ def require_capture_bindings(manifest, root):
             seen.add(identity)
 
 
+def evaluate_atlas_trial(manifest, root):
+    """Strict separate M75 paired comparison. Never grants release/promotion:
+    actual frame presentation and whole-device allocation remain independent.
+    Only clear, local, single-decoder trials with a smaller coded atlas.
+    """
+    require(manifest.get("schema_version") == 1 and manifest.get("evidence_scope") == "PHYSICAL_ANDROID"
+            and manifest.get("atlas_experiment") == {"variable":"coded_geometry","scope":"CLEAR_LOCAL_ONLY"},
+            "Explicit physical clear-local coded-geometry experiment required")
+    pairs = manifest["pairs"]
+    require(isinstance(pairs,list) and pairs, "No geometry trial pairs")
+    identities = tuple(manifest.get(k,"") for k in
+        ("baseline_commit","baseline_apk_sha256","candidate_commit","candidate_apk_sha256"))
+    require(all(isinstance(x,str) for x in identities) and SHA.fullmatch(identities[0])
+            and DIGEST.fullmatch(identities[1]) and SHA.fullmatch(identities[2])
+            and DIGEST.fullmatch(identities[3]) and identities[0] != identities[2]
+            and identities[1] != identities[3], "Missing distinct exact trial APK identities")
+    require_capture_bindings(manifest,root)
+    used_logs, used_presentations, used_atlas = set(), set(), set()
+    groups = {}
+
+    def actual(run):
+        scenario = run["scenario"]
+        require(scenario["delivery"] in ("PHONE","ANDROID_TV") and scenario["protection"] == "CLEAR_HEVC"
+                and scenario["decoder_mode"] == "SINGLE" and scenario["feed_count"] in (4,8),
+                "Geometry trial is only four/eight local clear single-decoder")
+        ids, qualities = scenario.get("selected_feed_ids"),scenario.get("selected_qualities")
+        require(isinstance(ids,list) and isinstance(qualities,list)
+                and len(ids)==len(qualities)==scenario["feed_count"]
+                and all(isinstance(x,str) and x for x in ids+qualities)
+                and len(set(ids))==len(ids), "Exact operator-selected feed and quality identities required")
+        require(type(run.get("atlas_session")) is int and run["atlas_session"]>0
+                and isinstance(run.get("coded_geometry"),str) and SIZE.fullmatch(run["coded_geometry"]),
+                "Missing declared per-run atlas session/geometry")
+        logs=run.get("atlas_logs")
+        require(isinstance(logs,list) and 1<=len(logs)<=64, "Missing raw atlas diagnostic logs")
+        for log in logs:
+            require(log["sha256"] not in used_atlas, "Reused atlas evidence")
+            used_atlas.add(log["sha256"])
+        inventory=inspect_atlas_log([artifact(root,x) for x in logs],run["pid"])
+        pubs=[x["fields"] for x in inventory["observations"] if x["event"]=="ARCHIVE_VOD_ATLAS"]
+        matches=[x for x in inventory["clear_codec_bindings"] if x["session"]==run["atlas_session"]]
+        # An isolated stable session trial cannot conceal an unrelated atlas
+        # or an unbound codec recreation by taking a convenient match.
+        codec_events=[x["fields"] for x in inventory["observations"] if x["event"]=="CODEC_ATLAS_CONFIGURED"]
+        require(len(pubs)==len(matches)==len(codec_events)==1, "No unambiguous actual codec/atlas binding")
+        pub, match, codec=pubs[0],matches[0],codec_events[0]
+        require(pub["publication"]["session"]==run["atlas_session"]
+                and pub["atlasCoded"]==match["coded"]==run["coded_geometry"]
+                and int(pub["feeds"])==scenario["feed_count"]
+                and codec["hardware"]=="true" and codec["codec"]==scenario["codec"],
+                "Declared trial does not match actual selected hardware codec/atlas")
+        begin,end=run["idle_ms"][1],run["active_ms"][0]
+        require(begin<=match["publication_elapsed_ms"]<=match["codec_elapsed_ms"]<=end,
+                "Atlas/codec creation not bound to this raw trial startup interval")
+        require(all(begin>=0 for begin in (match["publication_elapsed_ms"],match["codec_elapsed_ms"])),
+                "Invalid monotonic atlas timestamps")
+        source_sets=pub.get("sourceParameterSets","").split(",")
+        require(len(source_sets)==scenario["feed_count"] and all(DIGEST.fullmatch(x) for x in source_sets)
+                and pub.get("sourceCoding"), "Missing exact clear source parameter-set/coding identities")
+        return {"coded":pub["atlasCoded"],"area":int(pub["decodedPixels"]),
+                "source_geometry":pub["sourceGeometry"],"source_parameter_sets":source_sets,
+                "source_coding":pub["sourceCoding"],"rate":pub["atlasRate"],"codec":codec["codec"],
+                "canonical":codec["canonical"],"output_parameter_sets":pub["atlasParameterSets"]}
+
+    for pair in pairs:
+        a,b=pair["baseline"],pair["candidate"]
+        require(a["scenario"]==b["scenario"], "Geometry trial changed a nonexperimental scenario field")
+        require((a["commit"],a["apk_sha256"],b["commit"],b["apk_sha256"])==identities,
+                "Geometry trial APK identity mismatch")
+        for run in (a,b):
+            for key,seen in (("memory_log",used_logs),("presentation_evidence",used_presentations)):
+                digest=run[key]["sha256"]
+                require(digest not in seen,"Reused geometry trial "+key)
+                seen.add(digest)
+        before,after=actual(a),actual(b)
+        for field in ("source_geometry","source_parameter_sets","source_coding","rate","codec","canonical"):
+            require(before[field]==after[field], "Geometry trial changed actual "+field)
+        require(after["area"]<before["area"] and after["coded"]!=before["coded"]
+                and before["output_parameter_sets"]!=after["output_parameter_sets"],
+                "No actual smaller atlas with distinct coded parameter sets")
+        baseline,candidate=evaluate_run(a,root),evaluate_run(b,root,candidate=True)
+        key=json.dumps({"scenario":a["scenario"],"actual_baseline":before,"actual_candidate":after},
+                       sort_keys=True,separators=(",",":"),allow_nan=False)
+        group=groups.setdefault(key,[])
+        group.append({"baseline":baseline,"candidate":candidate})
+    reports=[]
+    import statistics
+    for key,rows in groups.items():
+        require(len(rows)>=3,"Three independent matched geometry pairs required")
+        identity=json.loads(key)
+        issues=[]
+        for row in rows:
+            a,b=row["baseline"],row["candidate"]
+            for metric in (*LOWER,"pss_peak_mib","graphics_peak_mib","graphics_residual_mib"):
+                if b[metric]>a[metric]+max(5,a[metric]*.02):
+                    issues.append(metric+" paired repetition regressed")
+            # Do not promote a coded-area-only win: every pair must show
+            # measured total PSS improvement beyond the existing noise band.
+            if a["pss_peak_mib"]-b["pss_peak_mib"]<=max(5,a["pss_peak_mib"]*.02):
+                issues.append("No repeatable total PSS peak benefit beyond noise")
+        reports.append({**identity,"pairs":len(rows),"paired_results":rows,
+                        "median_pss_peak_delta_mib":statistics.median(
+                            x["candidate"]["pss_peak_mib"]-x["baseline"]["pss_peak_mib"] for x in rows),
+                        "issues":sorted(set(issues))})
+    return {"scope":"GEOMETRY_EXPERIMENT_DIAGNOSTIC_COMPARISON","physical_release":"NOT_ELIGIBLE",
+            "promotion":"PHYSICAL_PRESENTATION_AND_OWNER_ACCEPTANCE_REQUIRED",
+            "routes":reports,"issues":sum(bool(x["issues"]) for x in reports)}
+
+
 def require_matrix(report):
     routes = [r["scenario"] for r in report["routes"]]
     for delivery in ("PHONE", "ANDROID_TV"):
@@ -224,6 +333,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("metadata")
+    trial = sub.add_parser("atlas-trial",help="Separate matched clear geometry comparison; never releases APK")
+    trial.add_argument("--manifest",type=Path,required=True)
     check = sub.add_parser("verify")
     for name in ("metadata", "bundle", "baseline-dir", "candidate-dir"):
         check.add_argument("--" + name, type=Path, required=True)
@@ -232,13 +343,16 @@ def main():
     try:
         if args.command == "metadata":
             result = metadata(json.load(sys.stdin).get("body") or "")
+        elif args.command == "atlas-trial":
+            result = evaluate_atlas_trial(json.loads(args.manifest.read_text()),args.manifest.parent)
         else:
             result = verify(json.loads(args.metadata.read_text()), args.bundle,
                             args.baseline_dir, args.candidate_dir, args.candidate_commit)
     except (ValueError, TypeError, KeyError, OSError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     print(json.dumps(result, sort_keys=True))
+    return int(bool(result.get("issues",0))) if args.command=="atlas-trial" else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
