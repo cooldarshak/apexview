@@ -84,7 +84,7 @@ fn grid<'a>(width: u32, height: u32, columns: &'a [u32], rows: &'a [u32], cells:
 fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geometry: (u32, u32, u32)) {
     let (name, count, cols, rows, mixed) = case;
     let (tile_width, tile_height, fps) = geometry;
-    assert!(fps > 0 && 90_000 % fps == 0);
+    assert!(fps > 0 && 90_000u32.is_multiple_of(fps));
     let step = i64::from(90_000 / fps);
     let init: Vec<_> = (0..count)
         .map(|i| fs::read(dir.join(format!("feed-{i}-init.mp4"))).unwrap())
@@ -96,7 +96,7 @@ fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geom
     assert_eq!(primary.prefix.coded_width, tile_width * if mixed { 2 } else { 1 });
     assert_eq!(primary.prefix.coded_height, tile_height * if mixed { 2 } else { 1 });
     let ctb = primary.prefix.coded_width / primary.prefix.width_in_ctbs;
-    assert!(ctb > 0 && tile_width % ctb == 0 && tile_height % ctb == 0);
+    assert!(ctb > 0 && tile_width.is_multiple_of(ctb) && tile_height.is_multiple_of(ctb));
     let cw = tile_width / ctb;
     let rh = tile_height / ctb;
     for (i, p) in params.iter().enumerate() {
