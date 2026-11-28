@@ -97,6 +97,7 @@ internal class HevcArchiveVodSession(
         }
     }
     private val sourceInitialization = ArchiveInitializationBacking(inputs.map { it.initialization })
+    private val atlasDiagnosticSession = nextAtlasDiagnosticSession.incrementAndGet()
     private val nativeClear = NativeClearArchiveBridge()
     private val nativeBudgetObservation = NativeStitchingBudgetObservation()
     internal val bufferProduction = app.apexview.ArchiveForwardBufferPolicy.ProductionWindow()
@@ -702,7 +703,22 @@ internal class HevcArchiveVodSession(
                         val decodedPixels = composed.codedWidth.toLong() * composed.codedHeight
                         val areaEvidence = HevcAtlasAreaEvidence.classify(decodedPixels, uniqueSourcePixels,
                             mixedAtlas?.let { it.smallestAreaProven && !it.searchBudgetLimited } == true)
-                        atlasDiagnostic = "ARCHIVE_VOD_ATLAS feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
+                        // This identifies the exact publication, not decoder selection or presentation.
+                        // Scalar dimensions only: never log source URLs, tokens, IDs or payload.
+                        val sourceGeometry = mixedInputs.mapIndexed { i, source ->
+                            val pps = source.pps
+                            val tileCols = if (pps.tilesEnabled) pps.numTileColumns else 1
+                            val tileRows = if (pps.tilesEnabled) pps.numTileRows else 1
+                            "${i}:${source.sps.width}x${source.sps.height}:" +
+                                "${source.sps.displayWidth}x${source.sps.displayHeight}:" +
+                                "${source.sps.ctbSize}:${tileCols}x${tileRows}"
+                        }.joinToString(",")
+                        atlasDiagnostic = "ARCHIVE_VOD_ATLAS atlasSession=$atlasDiagnosticSession atlasEpoch=$epoch " +
+                            "atlasPublicationElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
+                            "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
+                            "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
+                            "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry " +
+                            "feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
                             "decodedPixels=$decodedPixels uniqueSourcePixels=$uniqueSourcePixels " +
@@ -754,7 +770,8 @@ internal class HevcArchiveVodSession(
                 val mediaMs = groups[number].durationUs / 1000L
                 bufferProduction.record(producerMs, mediaMs, android.os.SystemClock.elapsedRealtime())
                 val memory = cache.memorySnapshot()
-                android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_SEGMENT number=$number fetchMs=$fetchMs epoch=$epoch " +
+                android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_SEGMENT number=$number fetchMs=$fetchMs epoch=$epoch atlasSession=$atlasDiagnosticSession " +
+                    "segmentPublicationElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
                     "composeMs=$compositionMs verifyMs=$verificationMs totalMs=${(System.nanoTime() - started) / 1_000_000L} " +
                     "parseMs=${composed.parseMs} rewriteMs=${composed.rewriteMs} packageMs=${composed.packageMs} " +
                     "parseCpuMs=${composed.parseCpuMs} rewriteCpuMs=${composed.rewriteCpuMs} " +
@@ -1098,6 +1115,7 @@ internal class HevcArchiveVodSession(
     }
 
     companion object {
+        private val nextAtlasDiagnosticSession = java.util.concurrent.atomic.AtomicLong()
         val MANIFEST_URI: Uri = Uri.parse("apexview-archive:///manifest.mpd")
         private fun scaleUs(us: Long, scale: Long): Long = scaleHevcMicrosToTicks(us, scale)
 

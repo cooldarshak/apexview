@@ -131,7 +131,11 @@ internal class SceneGraphicsOwners(private val onChange: (Long, Owner?, Owner?) 
                     "contexts=${current?.contexts ?: 0} windows=${current?.windows ?: 0} decoderTextures=${current?.decoderTextures ?: 0} " +
                     "atlas=${owner.atlasWidth}x${owner.atlasHeight} output=${owner.outputWidth}x${owner.outputHeight} " +
                     "encoderInputs=${current?.encoderInputs ?: 0} captureTextures=${current?.captureTextures ?: 0} " +
-                    "captureQueues=${current?.captureQueues ?: 0} pbuffers=${current?.pbuffers ?: 0} vendorBytes=NOT_MEASURED")
+                    "captureQueues=${current?.captureQueues ?: 0} pbuffers=${current?.pbuffers ?: 0} " +
+                    "virtualDisplays=${current?.virtualDisplays ?: 0} imageReaders=${current?.imageReaders ?: 0} " +
+                    "capture=${owner.captureWidth}x${owner.captureHeight} " +
+                    "observedLocalBuffer=${owner.localBufferWidth}x${owner.localBufferHeight} " +
+                    "castGroup=${owner.castGroup ?: 0L} vendorBytes=NOT_MEASURED")
             }
         }
     }

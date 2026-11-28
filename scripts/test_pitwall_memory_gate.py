@@ -215,3 +215,38 @@ class MemoryGateTest(unittest.TestCase):
                 self.evidence(name+".log","\n".join(lines))
                 with self.assertRaisesRegex(ValueError,pattern):
                     inspect_atlas_log([self.root/(name+".log")],42)
+
+    def test_atlas_publication_identity_validates_sources_and_remains_nonphysical(self):
+        header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
+        event = ("11-28 05:30:00.100 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+                 "feeds=3 mixed=false decodedPixels=24576 uniqueSourcePixels=24576 atlasExtraPixels=0 "
+                 "atlasSession=7 atlasEpoch=0 atlasPublicationElapsedMs=200 atlasCoded=128x192 "
+                 "atlasDisplay=128x192 atlasRate=50/1 "
+                 "sourceGeometry=0:128x64:128x64:64:1x1,1:128x64:128x64:64:1x1,2:128x64:128x64:64:1x1")
+        self.evidence("publication.log", "\n".join([header,event]))
+        result = inspect_atlas_log([self.root/"publication.log"],42)
+        pub = result["observations"][0]["fields"]["publication"]
+        self.assertEqual(7, pub["session"])
+        self.assertEqual(200, pub["elapsed_ms"])
+        self.assertEqual([50,1], pub["rate"])
+        self.assertEqual(3, len(pub["sources"]))
+        self.assertEqual("PARTIAL_CAPTURE", result["atlas_publication_clock"])
+        self.assertEqual("NOT_MEASURED", result["monotonic_event_binding"])
+        self.assertEqual("NOT_ELIGIBLE", result["physical_release"])
+        for old,new,error in [
+            ("atlasSession=7 ", "", "Partial"),
+            ("atlasSession=7", "atlasSession=0", "identity"),
+            ("atlasEpoch=0", "atlasEpoch=-1", "identity"),
+            ("atlasPublicationElapsedMs=200", "atlasPublicationElapsedMs=-1", "identity"),
+            ("atlasCoded=128x192", "atlasCoded=128x128", "area mismatch"),
+            ("atlasDisplay=128x192", "atlasDisplay=129x192", "area mismatch"),
+            ("atlasRate=50/1", "atlasRate=50/0", "rate"),
+            ("2:128x64", "1:128x64", "source order"),
+            ("0:128x64", "0:64x64", "source display"),
+            ("0:128x64:128x64:64:1x1", "0:64x64:64x64:64:1x1", "source area"),
+            ("0:128x64:128x64:64:1x1", "0:128x64:128x64:64:1x2", "tile count"),
+        ]:
+            with self.subTest(old=old,new=new):
+                self.evidence("invalid-publication.log", "\n".join([header,event.replace(old,new)]))
+                with self.assertRaisesRegex(ValueError,error):
+                    inspect_atlas_log([self.root/"invalid-publication.log"],42)

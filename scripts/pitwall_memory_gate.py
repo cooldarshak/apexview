@@ -94,6 +94,64 @@ ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
               "atlasShapesEvaluated", "atlasGridValidationsRejected",
               "atlasDecoderCandidatesRejected", "atlasMinimumAreaProven",
               "atlasSearchBudgetLimited", "atlasProofScope")
+# Complete optional publication identity is deliberately separate from the
+# selected codec/presentation binding. Legacy events remain readable.
+ATLAS_PUBLICATION_KEYS = ("atlasSession", "atlasEpoch", "atlasPublicationElapsedMs",
+                          "atlasCoded", "atlasDisplay", "atlasRate", "sourceGeometry")
+ATLAS_KEYS += ATLAS_PUBLICATION_KEYS
+
+
+def atlas_publication(fields, feeds, decoded, unique):
+    present = [key in fields for key in ATLAS_PUBLICATION_KEYS]
+    if not any(present):
+        return None
+    require(all(present), "Partial atlas publication identity")
+
+    def positive_size(value):
+        require(SIZE.fullmatch(value), "Invalid atlas publication dimensions")
+        w, h = map(int, value.split("x"))
+        require(w <= 65535 and h <= 65535, "Unreasonable atlas publication dimensions")
+        return w, h
+
+    def number(key, minimum):
+        value = fields[key]
+        require(re.fullmatch(r"[0-9]{1,19}", value), "Invalid atlas publication clock or identity")
+        result = int(value)
+        require(minimum <= result <= 2**63 - 1, "Invalid atlas publication clock or identity")
+        return result
+
+    session = number("atlasSession", 1)
+    epoch = number("atlasEpoch", 0)
+    elapsed = number("atlasPublicationElapsedMs", 0)
+    w, h = positive_size(fields["atlasCoded"])
+    dw, dh = positive_size(fields["atlasDisplay"])
+    require(w*h == decoded and dw <= w and dh <= h, "Atlas publication area mismatch")
+    rate = fields["atlasRate"].split("/")
+    require(len(rate) == 2 and all(re.fullmatch(r"[1-9][0-9]{0,9}", x) for x in rate),
+            "Invalid atlas publication rate")
+    numerator, denominator = map(int, rate)
+    require(numerator <= 2**31 - 1 and denominator <= 2**31 - 1, "Invalid atlas publication rate")
+    source_rows = fields["sourceGeometry"].split(",")
+    require(len(source_rows) == feeds, "Atlas source count mismatch")
+    sources = []
+    area = 0
+    for i, row in enumerate(source_rows):
+        parts = row.split(":")
+        require(len(parts) == 5 and parts[0] == str(i), "Invalid atlas source order")
+        sw, sh = positive_size(parts[1])
+        sdw, sdh = positive_size(parts[2])
+        require(sdw <= sw and sdh <= sh, "Invalid atlas source display geometry")
+        require(parts[3] in ("16", "32", "64"), "Invalid atlas source CTB size")
+        tc, tr = positive_size(parts[4])
+        ctb = int(parts[3])
+        require(tc <= (sw+ctb-1)//ctb and tr <= (sh+ctb-1)//ctb, "Invalid atlas source tile count")
+        area += sw*sh
+        sources.append({"index": i, "coded": [sw, sh], "display": [sdw, sdh],
+                        "ctb": ctb, "tile_grid": [tc, tr]})
+    require(area == unique, "Atlas source area mismatch")
+    return {"session": session, "epoch": epoch, "elapsed_ms": elapsed, "coded": [w, h],
+            "display": [dw, dh], "rate": [numerator, denominator], "sources": sources}
+
 CODEC_KEYS = ("codec", "canonical", "hardware", "secureCodec", "protected",
               "format", "configured", "adaptiveMax", "coded", "spsDisplay",
               "spsBitDepth", "spsChroma", "spsDpb", "spsReorder", "operatingRate",
@@ -165,6 +223,9 @@ def inspect_atlas_log(paths, pid):
                         raise ValueError("Missing or invalid atlas geometry counters") from error
                     require(1 <= feeds <= 24 and decoded >= unique > 0 and filler == decoded - unique,
                             "Inconsistent coded atlas area")
+                    publication = atlas_publication(fields, feeds, decoded, unique)
+                    if publication is not None:
+                        fields["publication"] = publication
                     fields["filler_fraction"] = filler / decoded
                     scope = fields.get("atlasProofScope")
                     if scope is not None:
@@ -199,6 +260,9 @@ def inspect_atlas_log(paths, pid):
     require(captures and groups, "No scoped atlas diagnostic evidence")
     return {"scope": "DIAGNOSTIC_INVENTORY_ONLY", "pid": pid, "capture_id": capture_id,
             "segments": captures, "observations": list(groups.values()),
+            "atlas_publication_clock": ("PARTIAL_CAPTURE" if any(
+                "publication" in item["fields"] for item in groups.values()) else "NOT_MEASURED"),
+            # A source publication alone cannot prove selected decoder/presentation identity.
             "monotonic_event_binding": "NOT_MEASURED",
             "decoder_allocation_bytes": "NOT_MEASURED",
             "physical_release": "NOT_ELIGIBLE"}
