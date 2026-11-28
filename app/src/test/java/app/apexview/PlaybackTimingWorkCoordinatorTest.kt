@@ -21,12 +21,14 @@ class PlaybackTimingWorkCoordinatorTest {
     @Test fun reopeningSameContentInvalidatesTimingAndSpeedOwners() {
         val work = TimingWorkCoordinator()
         val first = work.begin(42)
+        assertSame(first, work.sessionOwner)
         val timing = Job()
         val speed = Job()
         work.timingJob = timing
         val request = requireNotNull(work.beginSpeed("race"))
         work.speedJob = speed
         val second = work.begin(42)
+        assertSame(second, work.sessionOwner)
         assertNotSame(first, second)
         assertFalse(work.owns(first))
         assertTrue(work.owns(second))
@@ -40,6 +42,7 @@ class PlaybackTimingWorkCoordinatorTest {
         work.close()
         assertFalse(work.owns(second))
         assertNull(work.contentId)
+        assertNull(work.sessionOwner)
         assertNull(work.speedsFor)
     }
     @Test fun failedSpeedLoadCanRetryButDuplicateCannot() {

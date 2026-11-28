@@ -14,6 +14,7 @@ internal class TimingWorkCoordinator {
     @Volatile private var current: Session? = null
     @Volatile private var speedRequest: SpeedRequest? = null
     val contentId get() = current?.contentId
+    val sessionOwner get() = current
     val speedsFor get() = speedRequest?.radioBase
     var archiveSpeeds: Map<String, SpeedLog> = emptyMap()
         private set

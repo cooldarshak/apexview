@@ -24,6 +24,14 @@ class TowerSampleVisualTest {
     }
 
     @Test
+    fun normalizedSectorOnlyChangeInvalidatesTheTower() {
+        val baseline = sample(Tyre("S", 6))
+        val changed = baseline.copy(normalizedSectors = mapOf("44" to listOf(null, null, null)))
+        assertFalse(baseline.visuallyEquals(changed))
+        assertTrue(changed.visuallyEquals(changed.copy()))
+    }
+
+    @Test
     fun changedLapAgeSpeedAndPositionInvalidateTheTower() {
         val baseline = sample(Tyre("S", 6))
         assertFalse(baseline.visuallyEquals(sample(Tyre("S", 7))))

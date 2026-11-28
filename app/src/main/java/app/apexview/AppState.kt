@@ -2569,6 +2569,8 @@ class AppState(
     var mapClockEstimated by mutableStateOf(false)
         private set
     private val timingContentId get() = timingWork.contentId
+    // The coordinator creates a distinct owner even when the same content is reopened.
+    internal val timingOverlayOwner get() = timingWork.sessionOwner
 
     /** Play sessions by content ID. Every tile of a content shares one. */
     private val playOfferMutex get() = playbackWork.offerMutex

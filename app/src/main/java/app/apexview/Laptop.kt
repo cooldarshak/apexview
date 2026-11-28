@@ -112,10 +112,13 @@ fun SessionCountdown(app: AppState, timing: SessionTiming, style: TextStyle, mod
     // The picture clock has sub-second precision, but the visible countdown changes only
     // once per second (or when a flag pauses it). Do the cheap clock lookup frequently
     // without invalidating Compose and its accessibility tree four times per second.
-    var display by remember(app, timing) { mutableStateOf<CountdownDisplay?>(null) }
-    LaunchedEffect(app, timing) {
+    val owner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
+        timing.live, timing.startUtcMs)
+    val currentTiming by rememberUpdatedState(timing)
+    var display by remember(app, owner) { mutableStateOf<CountdownDisplay?>(null) }
+    LaunchedEffect(app, owner) {
         while (true) {
-            display = countdownDisplay(timing, app.mapTimeMs())
+            display = countdownDisplay(currentTiming, app.mapTimeMs())
             delay(250)
         }
     }
@@ -195,6 +198,7 @@ internal data class TowerSample(
     /** A new polling epoch should not invalidate every visible row if the pixels are unchanged. */
     fun visuallyEquals(other: TowerSample): Boolean = rows == other.rows &&
         header == other.header && speeds == other.speeds &&
+        normalizedSectors == other.normalizedSectors &&
         tyres.size == other.tyres.size && tyres.all { (number, tyre) ->
             val candidate = other.tyres[number]
             other.tyres.containsKey(number) && tyre?.compound == candidate?.compound &&
@@ -209,16 +213,16 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     // Session-scoped worker owns the immutable display snapshots. Keep heavy
     // sampling off main, and do not publish unchanged frames to Compose.
     val nativeRequested = app.settings.nativeRustStitching
-    // Keep the rows on screen while an independent position/geometry revision
-    // replaces the archive wrapper. A new race or coverage loss clears them.
-    val sessionOwner = if (timing.live || timing.radioBase.isEmpty()) timing else timing.radioBase
-    var sample by remember(sessionOwner, timing.startUtcMs, timing.laps.isEmpty()) {
-        mutableStateOf<TowerSample?>(null)
-    }
+    // LiveTimingFeed publishes a NEW SessionTiming wrapper every two seconds.
+    // A data revision is not a new viewer session. Keep the current rows and
+    // LazyColumn mounted until the worker has a replacement from the same owner.
+    val sessionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
+        timing.live, timing.startUtcMs)
+    var sample by remember(app, sessionOwner) { mutableStateOf<TowerSample?>(null) }
     val currentTiming by rememberUpdatedState(timing)
-    LaunchedEffect(app, sessionOwner, timing.laps, timing.tyres, timing.weather, nativeRequested) {
+    LaunchedEffect(app, sessionOwner, nativeRequested) {
         val probe = OverlayPerformanceProbe("phone-tv-tower-sample")
-        var sampler = OverlayTowerSampler(timing, probe, nativeRequested)
+        var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
         while (true) {
             val now = app.mapTimeMs() ?: 0L
             // Capture mutable Compose state on main before entering the worker.
@@ -233,7 +237,12 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
                 }
                 finally { android.os.Trace.endSection() }
             }
-            if (sample !== next) sample = next
+            // If a newer immutable timing publication arrived during sampling,
+            // do not publish the superseded result over its current state.
+            // The existing display survives until the next complete sample.
+            if (currentTiming === source && (sample == null || !sample!!.visuallyEquals(next))) {
+                sample = next
+            }
             delay(if (app.isTv) 250L else 500L)
         }
     }
