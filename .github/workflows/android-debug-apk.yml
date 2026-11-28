@@ -184,6 +184,8 @@ jobs:
             --tests app.apexview.ArchiveMeasuredLoadControlMedia3Test \
             --tests app.apexview.ArchiveForwardBufferPolicyTest \
             --tests app.apexview.tiled.ClearAtlasFillerAccountingTest \
+            --tests app.apexview.tiled.ClearAtlasCodecIdentityTest \
+            --tests app.apexview.DmaBufFdInventoryTest \
             --tests app.apexview.CarouselPrefetchPolicyTest \
             --tests app.apexview.scene.LocalPreviewBufferStateTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest

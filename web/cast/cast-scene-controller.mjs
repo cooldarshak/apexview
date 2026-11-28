@@ -4,7 +4,7 @@ export const NAMESPACE='urn:x-cast:app.pitwall.scene';
 /** CAF owns media playback and remote commands; this channel carries layout only. */
 export function attachCastScene(context, framework, video, onScene, onError) {
   const manager=context.getPlayerManager();
-  let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1;
+  let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1, lastAdoptionProbeMs=-1;
   const adopted=()=>{
     const current=manager.getMediaInformation();
     return (!contentId||current?.contentId===contentId)&&(!playbackId||current?.customData?.playbackId===playbackId);
@@ -38,7 +38,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
       const id=data?.playbackId??'';
       if(typeof id!=='string'||id.length>80)throw Error('Invalid Cast playback identity.');
       playbackId=id; contentId=request.media?.contentId??''; baked=isBaked;
-      statsSequence=0;lastStatsMs=-1;
+      statsSequence=0;lastStatsMs=-1;lastAdoptionProbeMs=-1;
       onScene(next,true);
       return request;
     } catch(error){report(error.message,request.senderId,requestedId);return null;}
@@ -65,6 +65,10 @@ export function attachCastScene(context, framework, video, onScene, onError) {
     sampleStats:now=>{
       if(!playbackId||!Number.isFinite(now)||now<0||
          (lastStatsMs>=0&&now-lastStatsMs<5000))return false;
+      // While CAF still owns the old load, avoid querying it on every RAF.
+      // A new LOAD resets this independent retry throttle.
+      if(lastAdoptionProbeMs>=0&&now-lastAdoptionProbeMs<250)return false;
+      lastAdoptionProbeMs=now;
       try{if(!adopted())return false;}catch{return false;}
       lastStatsMs=now;
       const ms=v=>Number.isFinite(v)&&v>=0&&v<=604800?Math.round(v*1000):-1;

@@ -752,6 +752,9 @@ internal class HevcArchiveVodSession(
                         }.joinToString(",")
                         val outputIdentity = ClearAtlasCodecIdentity.fingerprint(
                             outputTrack.hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
+                        val sourceParameterSets = validatedInitializations.joinToString(",") { source ->
+                            ClearAtlasCodecIdentity.fingerprint(source.tracks.single().hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
+                        }
                         val sourceCoding = mixedInputs.mapIndexed { i, source ->
                             val sp = source.sps
                             "$i:${sp.profileTierLevel.profileIdc}:${sp.profileTierLevel.levelIdc}:" +
@@ -762,7 +765,7 @@ internal class HevcArchiveVodSession(
                             "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
                             "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
                             "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
-                            "atlasParameterSets=$outputIdentity " +
+                            "atlasParameterSets=$outputIdentity sourceParameterSets=$sourceParameterSets " +
                             "feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +

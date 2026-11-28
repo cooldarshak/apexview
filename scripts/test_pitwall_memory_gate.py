@@ -165,6 +165,32 @@ class MemoryGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "monotonic binding"):
             evaluate(manifest, self.root)
 
+    def test_codec_binding_requires_exact_publication_session_parameters_and_clock(self):
+        header = "=== PITWALL_CAPTURE id=42-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=1000 ===\n"
+        atlas = ("11-29 00:00:01.000 42 43 I ApexviewSingleDecoder: ARCHIVE_VOD_ATLAS "
+                 "feeds=2 cells=2x1 mixed=false sourceCoded=64x64 sourceDisplay=64x64 ctb=64 "
+                 "decodedPixels=8192 uniqueSourcePixels=8192 atlasExtraPixels=0 "
+                 "atlasSession=7 atlasEpoch=0 atlasPublicationElapsedMs=2000 "
+                 "atlasCoded=128x64 atlasDisplay=128x64 atlasRate=50/1 "
+                 "sourceGeometry=0:64x64:64x64:64:1x1,1:64x64:64x64:64:1x1 "
+                 "atlasParameterSets="+"a"*64+" sourceParameterSets="+"b"*64+","+"c"*64+"\n")
+        codec = ("11-29 00:00:02.000 42 43 I PitwallGraphics: CODEC_ATLAS_CONFIGURED "
+                 "atlasSession=7 atlasParameterSets="+"a"*64+" elapsedMs=3000 codec=hw canonical=hw "
+                 "hardware=true coded=128x64 configured=128x64 formatRate=50.0 surfaceId=123 protected=false "
+                 "scope=ACTUAL_CREATED_CODEC_NOT_PRESENTATION\n")
+        path = self.root/"codec.log"
+        path.write_text(header+atlas+codec)
+        result = inspect_atlas_log([path],42)
+        self.assertEqual("CLEAR_PUBLICATION_TO_CODEC_ONLY",result["monotonic_event_binding"])
+        self.assertEqual(1,len(result["clear_codec_bindings"]))
+        self.assertEqual("NOT_ELIGIBLE",result["physical_release"])
+        for bad in (codec.replace("atlasSession=7","atlasSession=8"),
+                    codec.replace("a"*64,"d"*64),
+                    codec.replace("coded=128x64","coded=64x128"),
+                    codec.replace("elapsedMs=3000","elapsedMs=1999")):
+            path.write_text(header+atlas+bad)
+            self.assertEqual([],inspect_atlas_log([path],42)["clear_codec_bindings"])
+
     def test_exact_filler_inventory_rejects_inconsistent_and_unavailable_claims(self):
         head = "=== PITWALL_CAPTURE id=42-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=1000 ===\n"
         prefix = "11-29 00:00:01.000 42 43 I ApexviewSingleDecoder: ARCHIVE_ATLAS_FILLER atlasSession=1 epoch=0 number=3 elapsedMs=2000 durationMs=1 "

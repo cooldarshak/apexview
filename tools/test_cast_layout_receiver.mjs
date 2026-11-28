@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {attachCastScene,NAMESPACE} from '../web/cast/cast-scene-controller.mjs';
 import {quads} from '../app/src/main/assets/cast/receiver-model.mjs';
-let load,custom,options,accepted,mediaInfo,loads=0,errors=[],messages=[];
+let load,custom,options,accepted,mediaInfo,loads=0,errors=[],messages=[],mediaQueries=0;
 const video={};
 const framework={messages:{MessageType:{LOAD:'LOAD'}},events:{EventType:{ERROR:'ERROR'}},system:{MessageType:{JSON:'JSON'}}};
-const context={getPlayerManager:()=>({setMessageInterceptor:(type,cb)=>{load=cb;},addEventListener:()=>{},getMediaInformation:()=>mediaInfo}),
+const context={getPlayerManager:()=>({setMessageInterceptor:(type,cb)=>{load=cb;},addEventListener:()=>{},getMediaInformation:()=>{mediaQueries++;return mediaInfo;}}),
   addCustomMessageListener:(ns,cb)=>{assert.equal(ns,NAMESPACE);custom=cb;},
   sendCustomMessage:(ns,sender,message)=>messages.push(message),start:o=>{options=o;}};
 const channel=attachCastScene(context,framework,video,(s,newLoad)=>{accepted=s;if(newLoad)loads++;},e=>errors.push(e));
@@ -68,9 +68,12 @@ assert.deepEqual(messages.at(-1),{type:'receiverStats',playbackId:'baked3',seq:1
 assert.equal(channel.sampleStats(5999),false);
 mediaInfo={contentId:'baked',customData:{playbackId:'old'}};
 assert.equal(channel.sampleStats(6000),false);
+const queriesAfterMiss=mediaQueries;
 mediaInfo={contentId:'baked',customData:{playbackId:'baked3'}};
 video.currentTime=7;delete video.getVideoPlaybackQuality;
-assert.equal(channel.sampleStats(6000),true);
+for(let now=6001;now<6250;now++)assert.equal(channel.sampleStats(now),false);
+assert.equal(mediaQueries,queriesAfterMiss);
+assert.equal(channel.sampleStats(6250),true);
 assert.equal(messages.at(-1).bufferedAheadMs,0);
 assert.equal(messages.at(-1).totalFrames,-1);
 assert.equal(messages.at(-1).seq,2);
@@ -78,6 +81,7 @@ const statsNext={media:{contentId:'baked',customData:{pitwallBaked:true,pitwallS
 assert.equal(load(statsNext),statsNext);
 assert.equal(channel.sampleStats(11000),false);
 mediaInfo={contentId:'baked',customData:{playbackId:'baked4'}};
-assert.equal(channel.sampleStats(11000),true);
+assert.equal(channel.sampleStats(11249),false);
+assert.equal(channel.sampleStats(11250),true);
 assert.equal(messages.at(-1).seq,1);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');

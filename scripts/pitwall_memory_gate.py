@@ -99,7 +99,7 @@ ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
 ATLAS_PUBLICATION_KEYS = ("atlasSession", "atlasEpoch", "atlasPublicationElapsedMs",
                           "atlasCoded", "atlasDisplay", "atlasRate", "sourceGeometry")
 ATLAS_RECTANGLE_KEYS = ("atlasRectBoundMax", "atlasRectBoundPixels", "atlasSearchNodes")
-ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS + ("sourceCoding", "atlasParameterSets")
+ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS + ("sourceCoding", "atlasParameterSets", "sourceParameterSets")
 ATLAS_FILLER_KEYS = ("atlasSession", "epoch", "number", "elapsedMs", "durationMs", "scope",
                      "samples", "cells", "fillerCells", "uniqueVclBytes", "fillerVclBytes", "containerBytes", "mediaBytes")
 CODEC_ATLAS_KEYS = ("atlasSession", "atlasParameterSets", "elapsedMs", "codec", "canonical", "hardware",
@@ -263,6 +263,13 @@ def inspect_atlas_log(paths, pid):
                     publication = atlas_publication(fields, feeds, decoded, unique)
                     if publication is not None:
                         fields["publication"] = publication
+                    if "atlasParameterSets" in fields:
+                        require(fields["atlasParameterSets"] == "UNKNOWN" or DIGEST.fullmatch(fields["atlasParameterSets"]),
+                                "Invalid clear atlas parameter-set fingerprint")
+                    if "sourceParameterSets" in fields:
+                        identities = fields["sourceParameterSets"].split(",")
+                        require(len(identities) == feeds and all(x == "UNKNOWN" or DIGEST.fullmatch(x) for x in identities),
+                                "Invalid clear source parameter-set identities")
                     fields["filler_fraction"] = filler / decoded
                     rect_bound = rectangle_bound(publication, fields, unique, decoded)
                     if rect_bound is not None:

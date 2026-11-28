@@ -47,7 +47,8 @@ internal object ProcessMemoryDiagnostic {
                 " media3AllocatorOwners=$owners media3InUseBytes=$bytes"
             } + Media3MemoryOwners.ownerFields() + app.apexview.scene.SceneGraphicsOwners.process.fields() +
             MediaMemoryAccounting.process.diagnosticFields() + " " +
-            compactTimingFields(app.apexview.tiled.NativeHotPath.compactTimingSnapshot())
+            compactTimingFields(app.apexview.tiled.NativeHotPath.compactTimingSnapshot()) + " " +
+            DmaBufFdInventory.sample().fields()
     }
 
     /** Packed payload is already included in native heap/PSS. Do not add it
