@@ -48,7 +48,7 @@ class MemoryGateTest(unittest.TestCase):
             idle_ms=[0,30000], active_ms=[active_start,active_end], terminal_stop_ms=stop,
             quality_and_function_review="PASS",
             memory_log=self.evidence(name+".log", "\n".join(rows)),
-            presentation_evidence=self.evidence(name+".csv", "synthetic unit test only"))
+            presentation_evidence=self.evidence(name+".csv", "synthetic unit test only " + name))
 
     def manifest(self, candidate_pss=500):
         return dict(schema_version=1, baseline_commit="b"*40, baseline_apk_sha256="d"*64,
@@ -126,3 +126,31 @@ class MemoryGateTest(unittest.TestCase):
         self.assertGreater(report["issues"], 0)
         self.assertIn("pss_peak_mib paired repetition regressed", report["routes"][0]["issues"])
         self.assertNotIn("pss_p95_mib paired repetition regressed", report["routes"][0]["issues"])
+
+    def test_extra_scenario_dimensions_cannot_pool_repetitions(self):
+        manifest = self.manifest()
+        for i, pair in enumerate(manifest["pairs"]):
+            for side in ("baseline", "candidate"):
+                pair[side]["scenario"]["selected_feed_ids"] = ["main", str(i)]
+        with self.assertRaisesRegex(ValueError, "three independent"):
+            evaluate(manifest, self.root)
+
+    def test_presentation_evidence_cannot_be_reused(self):
+        manifest = self.manifest()
+        pair = manifest["pairs"][0]
+        pair["candidate"]["presentation_evidence"] = pair["baseline"]["presentation_evidence"]
+        with self.assertRaisesRegex(ValueError, "Reused presentation evidence"):
+            evaluate(manifest, self.root)
+
+    def test_eight_feed_has_independent_relative_targets_and_report(self):
+        manifest = self.manifest()
+        self.scenario.update(feed_count=8, source_profile="1080p+7x540p@50")
+        manifest["pairs"].extend(dict(
+            baseline=self.run_data(i, False, 950), candidate=self.run_data(i+3, True, 800))
+            for i in range(10, 13))
+        report = evaluate(manifest, self.root)
+        self.assertEqual(0, report["issues"])
+        self.assertEqual([4, 8], [r["scenario"]["feed_count"] for r in report["routes"]])
+        eight = report["routes"][1]
+        self.assertEqual(800, eight["paired_results"][0]["candidate"]["pss_peak_mib"])
+        self.assertEqual(950, eight["paired_results"][0]["baseline"]["pss_peak_mib"])

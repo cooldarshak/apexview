@@ -183,6 +183,7 @@ def evaluate(manifest, root):
             "Missing distinct fixed baseline and candidate identities")
     groups = {}
     used_logs = set()
+    used_presentations = set()
     for pair in pairs:
         a, b = pair["baseline"], pair["candidate"]
         require(a["scenario"] == b["scenario"], "Mismatched paired scenario")
@@ -192,7 +193,13 @@ def evaluate(manifest, root):
             digest = run["memory_log"]["sha256"]
             require(digest not in used_logs, "Reused memory evidence")
             used_logs.add(digest)
-        key = tuple(a["scenario"][k] for k in MATCH)
+            presentation_digest = run["presentation_evidence"]["sha256"]
+            require(presentation_digest not in used_presentations, "Reused presentation evidence")
+            used_presentations.add(presentation_digest)
+        # Group on the complete scenario, including any additional operator
+        # fields (e.g. selected feed IDs or actual coded format), not a subset
+        # that could pool different workloads into three apparent repetitions.
+        key = json.dumps(a["scenario"], sort_keys=True, separators=(",", ":"), allow_nan=False)
         group = groups.setdefault(key, [])
         group.append((a, b, evaluate_run(a, root), evaluate_run(b, root, candidate=True)))
     reports = []
@@ -223,7 +230,12 @@ def evaluate(manifest, root):
                             (key in ("pss_peak_mib", "graphics_peak_mib") and actual == limit))):
                         reasons.append(key + " reference target failed")
         reports.append({"scenario": scenario, "pairs": len(group),
-                        "baseline": before, "candidate": after, "issues": sorted(set(reasons))})
+                        "baseline": before, "candidate": after,
+                        "paired_results": [
+                            {"baseline": baseline_result, "candidate": candidate_result}
+                            for _, _, baseline_result, candidate_result in group
+                        ],
+                        "issues": sorted(set(reasons))})
     require(any(reference(r["scenario"]) for r in reports), "Missing fixed S22 reference scenario")
     return {"baseline_commit": identity[0], "baseline_apk_sha256": identity[1],
             "candidate_commit": identity[2], "candidate_apk_sha256": identity[3],

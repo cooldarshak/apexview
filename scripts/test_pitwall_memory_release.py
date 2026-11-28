@@ -27,3 +27,20 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
     def test_incomplete_matrix_rejected(self):
         with self.assertRaisesRegex(ValueError, "Missing paired route"):
             require_matrix({"routes": []})
+
+    def test_generic_multifeed_does_not_replace_eight_feed(self):
+        routes = []
+        for delivery in ("PHONE", "ANDROID_TV"):
+            for mode in ("SINGLE", "MULTIPLE"):
+                for protection in ("CLEAR_HEVC", "WIDEVINE_HEVC"):
+                    routes.append({"delivery": delivery, "decoder_mode": mode,
+                        "protection": protection, "device": "SM-S908E" if delivery == "PHONE" else "TCL",
+                        "feed_count": 4, "overlay": "BOTH", "speed": 1})
+        for delivery in ("GOOGLE_CAST", "PITWALL_CAST"):
+            for screen in ("ON", "OFF"):
+                for count in (1, 4):
+                    routes.append({"delivery": delivery, "screen_state": screen,
+                        "feed_count": count, "overlay": "BOTH", "protection": "CLEAR_HEVC",
+                        "speed": 1})
+        with self.assertRaisesRegex(ValueError, "Missing S22 separate paired 8-feed workload"):
+            require_matrix({"routes": [{"scenario": r} for r in routes]})

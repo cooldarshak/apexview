@@ -89,6 +89,15 @@ def require_matrix(report):
                             and (r["feed_count"] > 1) == multiple and r["overlay"] == "BOTH"
                             and r["protection"] == "CLEAR_HEVC" and r["speed"] == 1
                             for r in routes), f"Missing paired clear overlay Cast route {delivery}/{screen}/multi={multiple}")
+    # Four-feed and eight-feed runs are distinct memory workloads. Do not
+    # substitute a generic multi-feed route or apply the four-feed absolute
+    # target to eight feeds. Each route must already pass its own paired gate.
+    for feeds in (4, 8):
+        require(any(r["delivery"] == "PHONE" and r["device"] == "SM-S908E" and
+                    r["feed_count"] == feeds and r["decoder_mode"] == "SINGLE" and
+                    r["protection"] == "CLEAR_HEVC" and r["overlay"] == "BOTH" and
+                    r["speed"] == 1 for r in routes),
+                f"Missing S22 separate paired {feeds}-feed workload")
     # Protected pixels never need to enter an unprotected baked encoder.
     require(any(r["delivery"] == "PITWALL_CAST" and r["protection"] == "WIDEVINE_HEVC"
                 and r["overlay"] == "BOTH" for r in routes), "Missing protected native Pitwall Cast evidence")
