@@ -50,7 +50,10 @@ class Tile(val id: Int, val contentId: Long, channel: Channel, feed: FeedPlayer)
         layoutMotion = null
         x = slot.x
         y = slot.y
-        resize(slot.w)
+        // Solver slots may be narrower than the drag minimum (e.g. eight feeds plus tower).
+        // Never enlarge them into another feed or the reserved timing column.
+        w = slot.w.coerceAtLeast(1f)
+        h = w * 9f / 16f
         hasLayoutSlot = true
     }
 

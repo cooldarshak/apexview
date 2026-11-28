@@ -60,4 +60,13 @@ class ArrangeTest {
         assertFalse(upright.fits(2152f, 2076f))
         assertEquals(800f, back.slots(2000f, 1600f)[0].w, 0.01f)
     }
+    @Test
+    fun reservedColumnCannotBeCrossedByMoveOrResize() {
+        val safe = Arranger(1080f, 768f, 30f, 150f, 100f, reservedBoundary = true)
+        val moved = safe.move(Box16(2000f, 900f, 300f), emptyList())
+        assertTrue(moved.r <= 1080.01f && moved.b <= 768.01f)
+        val (grown, pushed) = safe.resize(Box16(800f, 20f, 150f), 900f,
+            listOf(Box16(980f, 400f, 100f)))
+        assertTrue((listOf(grown) + pushed).all { it.r <= 1080.01f && it.b <= 768.01f && it.x >= 0f && it.y >= 0f })
+    }
 }

@@ -1018,9 +1018,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             val (path, type) = archiveSession()
             progress("Archive session resolved: $path · type=$type")
             val cacheJob = coroutineContext
-            val cachedMap = replayCache?.readMap(nativeRequested()) { cacheJob.ensureActive() }
-                ?.takeIf { it.path == path && it.type == type }
-            if (cachedMap != null) progress("Completed map index restored · cars=${cachedMap.tracks.size}")
+            // A slow map cache restore must not prevent the independent tower stream from starting.
+            val mapCacheTask = async(Dispatchers.IO) {
+                val readJob = coroutineContext
+                replayCache?.readMap(nativeRequested()) { readJob.ensureActive() }
+                    ?.takeIf { it.path == path && it.type == type }
+                    ?.also { progress("Completed map index restored · cars=${it.tracks.size}") }
+            }
             val driverTask = async { parseDrivers(JSONObject(fetchStage(path + "DriverList.json"))) }
             val heartbeatTask = async { parseStreamStart(fetchStage(path + "Heartbeat.jsonStream")) }
             val positionClock = CompletableDeferred<Long?>()
@@ -1115,6 +1119,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 }
             }
             val positionsTask = async(Dispatchers.IO) {
+                val cachedMap = mapCacheTask.await()
                 if (cachedMap != null) {
                     positionClock.complete(cachedMap.startUtc)
                     return@async null
@@ -1153,12 +1158,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                             positionClock.complete(positionStart)
                             val initialStart = positionStart
                                 ?.takeIf { abs(it - heartbeatStart) > STREAM_START_SLACK_MS } ?: heartbeatStart
-                            fun parseFull(lines: Sequence<String>, allowBackgroundPriority: Boolean = true): PositionParseReport {
+                            fun parseFull(lines: Sequence<String>, allowBackgroundPriority: Boolean = true,
+                                existingPreview: Map<String, DriverTrack> = emptyMap(), existingOutline: FloatArray = FloatArray(0)): PositionParseReport {
                                 var lastPreviewAt = -1_000L
-                                var previewOutline = FloatArray(0)
+                                var previewOutline = existingOutline
                                 var lastTraceAt = -1_000L
-                                var publishedThrough: Long? = null
-                                var lastPreview: Map<String, DriverTrack> = emptyMap()
+                                var publishedThrough: Long? = existingPreview.values.filter { it.hasPositionAt(targetUtc(initialStart)) }.minOfOrNull { it.endMs }
+                                var lastPreview = existingPreview
                                 val thread = android.os.Process.myTid()
                                 val previousPriority = android.os.Process.getThreadPriority(thread)
                                 var background = false
@@ -1220,6 +1226,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                             }
                             val spool = java.io.File.createTempFile("replay-positions-", ".stream", positionScratchDir)
                             try {
+                                var indexedPreview: Map<String, DriverTrack> = emptyMap()
+                                var indexedOutline = FloatArray(0)
                                 ReplayPositionSpool(spool, nativeRequested()).use { index ->
                                     var lastAttemptAt = -1_000L
                                     var lastAttemptOffset = Long.MIN_VALUE
@@ -1279,13 +1287,15 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                             coveredThrough = covering.minOf { it.endMs }
                                             report("indexed position preview targetUtcMs=$current cars=${covering.size} throughUtcMs=$coveredThrough spoolThroughMs=${index.throughMs}")
                                             publishTracks(snapshot, previewOutline, initialStart, positionPreviewEpochs.next())
+                                            indexedPreview = snapshot
+                                            indexedOutline = previewOutline
                                         } finally {
                                             parsed.tracks.values.forEach { it.retireArchiveBacking() }
                                         }
                                     }
                                     report("position spool complete bytes=${index.bytesWritten} indexed=${index.chronological}")
                                 }
-                                spool.bufferedReader().useLines { parseFull(it) }
+                                spool.bufferedReader().useLines { parseFull(it, existingPreview = indexedPreview, existingOutline = indexedOutline) }
                             } finally {
                                 spool.delete()
                             }
@@ -1560,6 +1570,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             progress("Loading track positions while timing history parses…")
             val positionParseStarted = android.os.SystemClock.elapsedRealtime()
             val positionReport = positionsTask.await()
+            val cachedMap = mapCacheTask.await()
             val tracks = positionReport?.tracks.orEmpty()
             if (positionReport != null) progress(
                 "PARSED positions · records=${positionReport.decodedRecords}/${positionReport.inputRecords}, " +

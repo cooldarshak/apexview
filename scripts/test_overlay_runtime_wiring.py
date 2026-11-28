@@ -288,13 +288,16 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("delay(if (app.isTv) TV_CHROME_HIDE_MS else CHROME_HIDE_MS)", hide)
         self.assertIn("chromeFocusManager.clearFocus(force = true)", hide)
         self.assertIn("app.controlsFocused = false", hide)
-        focused = app.split("else if (controlsFocused) {", 1)[1].split("return false", 1)[0]
+        focused = app.split("else if (controlsFocused || arranging) {", 1)[1].split("return false", 1)[0]
         self.assertIn("if (down) showChrome()", focused)
-        self.assertIn("TOWER_MIN_FEATURED_WIDTH_DP = 200f", app)
+        self.assertIn("TOWER_MIN_WIDTH_DP = 100f", app)
         width = app.split("internal fun towerWidthRange", 1)[1].split("internal fun tvTowerWidthFor", 1)[0]
-        self.assertIn("if (tvLandscapeLayout) return Layouts.tvTowerWidthRange(width)", width)
-        self.assertIn("layoutMode == LayoutMode.FEATURED", width)
-        self.assertIn("TOWER_MIN_FEATURED_WIDTH_DP else TOWER_MIN_WIDTH_DP", width)
+        self.assertIn("Layouts.tvTowerWidthRange(width, TOWER_MIN_WIDTH_DP * density)", width)
+        self.assertIn("minOf(TOWER_MIN_WIDTH_DP * density, maxWidth)", width)
+        self.assertIn("remoteFeedEdit(app, tile, resize = false)", viewer)
+        self.assertIn("remoteFeedEdit(app, tile, resize = true)", viewer)
+        self.assertIn("Layouts.withSnapTower", app)
+        self.assertIn("pushed.all(::allowed)", app)
 
 
 if __name__ == "__main__":

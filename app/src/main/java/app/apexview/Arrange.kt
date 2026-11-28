@@ -27,14 +27,21 @@ class Arranger(
     /** How far a tile must be pushed into a neighbour or off the screen before it goes through. */
     private val breakThrough: Float,
     private val minWidth: Float,
+    private val reservedBoundary: Boolean = false,
 ) {
+    private fun contained(p: Box16): Box16 {
+        val w = p.w.coerceIn(minWidth, minOf(width, height * 16f / 9f))
+        return Box16(p.x.coerceIn(0f, (width - w).coerceAtLeast(0f)),
+            p.y.coerceIn(0f, (height - w * 9f / 16f).coerceAtLeast(0f)), w)
+    }
     /** Where a moved tile ends up, given where the finger has taken it ([raw]). */
     fun move(raw: Box16, others: List<Box16>): Box16 {
         var p = raw
         // Walls first: a neighbour or the screen edge stops the tile until pushed past.
         for (o in others) p = blockedBy(p, o)
         p = keptOnScreen(p)
-        return snapPosition(p, others)
+        val snapped = snapPosition(p, others)
+        return if (reservedBoundary) contained(snapped) else snapped
     }
 
     /**
@@ -44,8 +51,11 @@ class Arranger(
     fun resize(tile: Box16, rawW: Float, others: List<Box16>): Pair<Box16, List<Box16>> {
         var w = rawW.coerceIn(minWidth, width)
         w = snapSize(tile.copy(w = w), others).w
-        val grown = tile.copy(w = w)
-        val pushed = others.map { o -> if (grown.overlaps(o)) pushAway(o, grown) else o }
+        val fitted = if (reservedBoundary) minOf(w, width - tile.x, (height - tile.y) * 16f / 9f).coerceAtLeast(minWidth) else w
+        val grown = tile.copy(w = fitted).let { if (reservedBoundary) contained(it) else it }
+        val pushed = others.map { o ->
+            (if (grown.overlaps(o)) pushAway(o, grown) else o).let { if (reservedBoundary) contained(it) else it }
+        }
         return grown to pushed
     }
 

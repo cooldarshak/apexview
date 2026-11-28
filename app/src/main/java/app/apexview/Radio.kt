@@ -361,7 +361,7 @@ internal fun FloatingPanel(
             content()
         }
         // The corner grip: drag to resize, edges snapping like the feeds'.
-        if (tower && !locked && app.arranging && app.tvLandscapeLayout) {
+        if (tower && !locked && app.arranging && (app.towerColumnActive || app.tvLandscapeLayout)) {
             TowerEditHandle(Modifier.align(Alignment.CenterStart), minOf(54.dp, shownWidth / 3f),
                 Icons.Rounded.ZoomOutMap, "Change timing tower width",
                 { Area(spot.x, spot.y, spot.w, spot.h) },

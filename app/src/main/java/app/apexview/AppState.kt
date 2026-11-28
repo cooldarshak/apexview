@@ -532,9 +532,9 @@ class AppState(
                 castPairingCode = null; castPairingDecision = null
                 lateinit var next: app.apexview.cast.local.FcastConnection
                 next = app.apexview.cast.local.FcastConnection(scope, socket, { packet ->
-                    if (localConnection === next) receiveLocalCast(packet, reconnectKey != null)
+                    if (attempt == localConnectionGeneration && localConnection === next) receiveLocalCast(packet, reconnectKey != null)
                 }, { reason ->
-                    if (localConnection === next) {
+                    if (attempt == localConnectionGeneration && localConnection === next) {
                         val retry = app.apexview.cast.CastRecoveryPolicy.canRetry(
                             retryAllowed, localReady, localChosen, reason,
                             app.apexview.cast.local.PitwallRememberedPeers.contains(context, secured.session.trustKey))
@@ -2379,7 +2379,7 @@ class AppState(
     fun toggleArranging() {
         arranging = !arranging
         message = if (arranging) {
-            if (isTv) "Select a tower handle, use the arrows, then press OK to finish."
+            if (isTv) "Select a feed Move or Resize handle, press OK, use the arrows, then press OK to finish."
             else if (snapMode) "Drag to move; edges snap. Push hard to overlap. Pinch or use the corner to resize. Tap the lock when done."
             else "Drag to move, pinch or use the corner to resize. Tap the lock when done."
         } else null
@@ -2522,6 +2522,9 @@ class AppState(
     /** The map window on screen now. */
     private val logoMapPanel = MapPanel()
     val tvLandscapeLayout get() = layoutMode == LayoutMode.TV && !laptopActive && canvasW > canvasH
+    private fun towerColumnFor(width: Float, height: Float): Boolean = towerOpen && !laptopActive && width > height &&
+        (layoutMode == LayoutMode.TV || snapMode && (!mapMode.inWindow || !mapReserve || trackLogoAnchored))
+    internal val towerColumnActive get() = towerColumnFor(canvasW, canvasH)
     val trackLogoAnchored get() = !laptopActive && mapMode == MapMode.TRACK &&
         (layoutMode == LayoutMode.FEATURED || layoutMode == LayoutMode.GRID || layoutMode == LayoutMode.TV)
     val activeMapPanel get() = when {
@@ -5388,7 +5391,7 @@ class AppState(
             json.optDouble("onboardBadgeOpacity", onboardBadgeOpacity.toDouble()).toFloat())
         tvTowerWidthShare = json.optDouble("tvTowerWidthShare",
             tvTowerWidthShare.toDouble()).toFloat().coerceIn(
-            Layouts.tvTowerWidthRange(1f).start, Layouts.tvTowerWidthRange(1f).endInclusive)
+            0.001f, Layouts.tvTowerWidthRange(1f).endInclusive)
         overlayLayoutMode = runCatching {
             OverlayLayoutMode.valueOf(json.optString("overlayMode", overlayLayoutMode.name))
         }.getOrDefault(overlayLayoutMode)
@@ -5663,8 +5666,11 @@ class AppState(
     }
 
     fun chooseSnap(on: Boolean) {
+        if (snapMode == on) return
         snapMode = on
         prefs.edit().putBoolean(PREF_SNAP, on).apply()
+        if (towerOpen && on) requestOverlayLayout()
+        else if (!on && !tvLandscapeLayout && !towerReserve && !mapReserve) combinedOverlayPlan = null
     }
 
     /** The big feed (double-tapped in, else the one with the audio) first, then the rest. */
@@ -5715,9 +5721,10 @@ class AppState(
         // One feed filling the screen: it gets the whole canvas, the rest wait off screen.
         // Unfolding to the big screen ends it. When both overlays reserve space, keep the
         // selected main feed in the dedicated feed region instead of bypassing that layout.
-        val tvLayoutActive = layoutMode == LayoutMode.TV && !laptopActive
+        val tvLayoutActive = layoutMode == LayoutMode.TV && !laptopActive && (towerOpen || height >= width)
+        val snapColumn = towerColumnFor(width, height) && !tvLayoutActive
         val combinedReservationsActive =
-            tvLayoutActive || (mapMode.inWindow && mapReserve && !trackLogoAnchored && towerOpen && towerReserve && timing != null && !laptopActive)
+            tvLayoutActive || snapColumn || (mapMode.inWindow && mapReserve && !trackLogoAnchored && towerOpen && towerReserve && timing != null && !laptopActive)
         tiles.firstOrNull { it.id == focusTileId }?.takeIf { composed == null && compactCanvas && !combinedReservationsActive }?.let { focus ->
             focus.place(Layouts.place(LayoutMode.GRID, 1, width, height).first())
             raise(focus)
@@ -5728,7 +5735,7 @@ class AppState(
         focusTileId = null
 
         // The combined map/tower reservation takes precedence over a saved feed-only layout.
-        if (combinedReservationsActive) resumeLayout = null
+        val reservedResume = if (combinedReservationsActive) resumeLayout.also { resumeLayout = null } else null
         // Coming back to a session puts its feeds back where they were.
         if (composed == null) resumeLayout?.let { (boxes, layout) ->
             resumeLayout = null
@@ -5750,19 +5757,22 @@ class AppState(
         // TV owns its video/timing/map regions even while F1 timing is still connecting. This
         // prevents startup latency from collapsing the TV layout back into a feed-only grid.
         val keepMapClear = tvLayoutActive || (mapMode.inWindow && mapReserve && !trackLogoAnchored && timing != null)
-        val keepTowerClear = towerOpen && (tvLayoutActive || towerReserve && timing != null) && !laptopActive
+        val keepTowerClear = towerOpen && (tvLayoutActive || snapMode || towerReserve && timing != null) && !laptopActive
         if (composed != null && !keepMapClear && !keepTowerClear) {
             placeComposedViewport(composed, Area(0f, 0f, width, height))
             placeMapIfNeeded(width, height)
             return
         }
-        if (tvLayoutActive || keepMapClear && keepTowerClear) {
+        if (tvLayoutActive || snapColumn || keepMapClear && keepTowerClear) {
             val panelLayoutMode = if (tvLayoutActive) LayoutMode.TV else layoutMode
             val panelOverlayMode = if (tvLayoutActive) OverlayLayoutMode.DOCKED else overlayLayoutMode
-            val plan = Layouts.withCombinedOverlays(panelLayoutMode, ordered.size, width, height,
-                panelOverlayMode, tvTowerWidth = width * tvTowerWidthShare)
+            val minimum = TOWER_MIN_WIDTH_DP * context.resources.displayMetrics.density
+            val plan = if (snapColumn) Layouts.withSnapTower(layoutMode, ordered.size, width, height,
+                tvTowerWidthFor(width), minimum)
+            else Layouts.withCombinedOverlays(panelLayoutMode, ordered.size, width, height,
+                panelOverlayMode, tvTowerWidth = tvTowerWidthFor(width), minimumTowerPx = minimum)
             combinedOverlayPlan = plan
-            if (tvLayoutActive && width > height) {
+            if (towerColumnFor(width, height)) {
                 towerSpot.place(plan.tower)
             } else if (plan.floating) {
                 keepTowerInArea(plan.workspace, width, height)
@@ -5789,14 +5799,26 @@ class AppState(
                     mapPanel.placed = true
                 }
             }
-            handPlaced = false
+            val restored = if (composed == null) reservedResume?.let { (boxes, layout) ->
+                if (!layout.fits(width, height) || !ordered.all { it.channel.key() in boxes }) null
+                else ordered.map { tile ->
+                    val b = boxes.getValue(tile.channel.key())
+                    Slot(b[0] * width, b[1] * height, b[2] * width)
+                }.takeIf { slots -> slots.all { s ->
+                    s.x >= plan.feeds.x - 1f && s.y >= plan.feeds.y - 1f &&
+                        s.x + s.w <= plan.feeds.x + plan.feeds.w + 1f &&
+                        s.y + s.h <= plan.feeds.y + plan.feeds.h + 1f
+                } }
+            } else null
+            val feedSlots = restored ?: plan.slots
+            handPlaced = restored != null
             if (composed != null) placeComposedViewport(composed, plan.feeds)
-            else plan.slots.zip(ordered).forEach { (slot, tile) ->
-                if (tvLayoutActive) tile.place(slot) else settle(tile, slot)
+            else feedSlots.zip(ordered).forEach { (slot, tile) ->
+                if (tvLayoutActive || snapColumn) tile.place(slot) else settle(tile, slot)
             }
             if (trackLogoAnchored) {
                 if (composed != null) placeLogoMap(Slot(composed.x, composed.y, composed.w))
-                else plan.slots.firstOrNull()?.let(::placeLogoMap)
+                else feedSlots.firstOrNull()?.let(::placeLogoMap)
             }
             if (tvLayoutActive && DiagnosticLogs.recording) android.util.Log.i(
                 "PitwallLayout",
@@ -5870,7 +5892,8 @@ class AppState(
             }
             // The edge ribbon lies over the feeds' outer edges, like the track map, so sessions
             // without a map (F2, F1 Academy) and maps still loading never leave a bare border.
-            else -> Layouts.place(layoutMode, ordered.size, width, height)
+            else -> Layouts.place(if (layoutMode == LayoutMode.TV && width > height) LayoutMode.FEATURED else layoutMode,
+                ordered.size, width, height)
         }
         slots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
         if (trackLogoAnchored) slots.firstOrNull()?.let(::placeLogoMap)
@@ -6207,7 +6230,7 @@ class AppState(
         towerOpen = !towerOpen
         if (towerOpen) timing?.let(::loadSpeeds)
         prefs.edit().putBoolean(PREF_TOWER, towerOpen).apply()
-        if ((towerReserve || layoutMode == LayoutMode.TV) && canvasW > 0f && !laptopActive) {
+        if ((snapMode || towerReserve || layoutMode == LayoutMode.TV) && canvasW > 0f && !laptopActive) {
             handPlaced = false
             layoutRequest++
         }
@@ -6289,19 +6312,19 @@ class AppState(
     }
 
     internal fun towerWidthRange(width: Float = canvasW, workspace: Area? = combinedOverlayPlan?.workspace): ClosedFloatingPointRange<Float> {
-        if (tvLandscapeLayout) return Layouts.tvTowerWidthRange(width)
         val density = context.resources.displayMetrics.density
+        if (towerColumnFor(width, canvasH) || tvLandscapeLayout) return Layouts.tvTowerWidthRange(width, TOWER_MIN_WIDTH_DP * density)
         val maxWidth = workspace?.w ?: (width - 32f * density).coerceAtLeast(1f)
-        val minWidthDp = if (layoutMode == LayoutMode.FEATURED) TOWER_MIN_FEATURED_WIDTH_DP else TOWER_MIN_WIDTH_DP
-        return minOf(minWidthDp * density, maxWidth * 0.8f)..maxWidth
+        return minOf(TOWER_MIN_WIDTH_DP * density, maxWidth)..maxWidth
     }
 
-    internal fun tvTowerWidthFor(width: Float) = width * tvTowerWidthShare
+    internal fun tvTowerWidthFor(width: Float) = (width * tvTowerWidthShare).coerceIn(
+        Layouts.tvTowerWidthRange(width, TOWER_MIN_WIDTH_DP * context.resources.displayMetrics.density))
 
     internal val tvTowerWidthPx get() = tvTowerWidthFor(canvasW)
 
     fun updateTowerWidth(widthPx: Float) {
-        if (tvLandscapeLayout && canvasW > 0f) {
+        if ((towerColumnActive || tvLandscapeLayout) && canvasW > 0f) {
             val share = widthPx.coerceIn(towerWidthRange()) / canvasW
             if (share != tvTowerWidthShare) {
                 tvTowerWidthShare = share
@@ -6316,7 +6339,7 @@ class AppState(
 
     /** Width and height are in canvas pixels, like [FloatingSpot]. */
     fun updateTowerSize(widthPx: Float, heightPx: Float) {
-        if (tvLandscapeLayout) return
+        if (towerColumnActive || tvLandscapeLayout) return
         val panel = towerSpot
         if (canvasW <= 0f || canvasH <= 0f) {
             panel.w = widthPx
@@ -6341,7 +6364,7 @@ class AppState(
     }
 
     internal fun applyTowerEdit(area: Area) {
-        if (!arranging || towerLocked || tvLandscapeLayout) return
+        if (!arranging || towerLocked || towerColumnActive || tvLandscapeLayout) return
         towerSpot.place(area)
         if (towerExpandedForMapMove) {
             towerHeightBeforeMapMove = area.h
@@ -6352,11 +6375,11 @@ class AppState(
     /** Save the panel and leave room for it in layouts that reserve its space. */
     fun finishTowerResize() {
         storeTowerPanel()
-        if (towerOpen && towerReserve && combinedOverlayPlan == null) requestOverlayLayout()
+        if (towerOpen && (towerReserve || snapMode) && combinedOverlayPlan == null) requestOverlayLayout()
     }
 
     fun storeTowerPanel() {
-        if (tvLandscapeLayout) prefs.edit().putFloat(PREF_TV_TOWER_WIDTH, tvTowerWidthShare).apply()
+        if (towerColumnActive || tvLandscapeLayout) prefs.edit().putFloat(PREF_TV_TOWER_WIDTH, tvTowerWidthShare).apply()
         else if (canvasW > 0f && canvasH > 0f && towerSpot.x >= 0f) towerSpot.store(canvasW, canvasH)
     }
 
@@ -6515,8 +6538,9 @@ class AppState(
     private var arrangeRaw: Box16? = null
     private var arrangeOthers: List<Pair<Tile, Box16>> = emptyList()
 
-    private fun arranger() = context.resources.displayMetrics.density.let { d ->
-        Arranger(canvasW, canvasH, snap = SNAP_DP * d, breakThrough = BREAK_DP * d, minWidth = Tile.MIN_WIDTH)
+    private fun arranger(area: Area, reserved: Boolean, minWidth: Float) = context.resources.displayMetrics.density.let { d ->
+        Arranger(area.w, area.h, snap = SNAP_DP * d, breakThrough = BREAK_DP * d,
+            minWidth = minOf(minWidth, area.w, area.h * 16f / 9f), reservedBoundary = reserved)
     }
 
     /** A finger (or two) came down on [tile] to move or resize it. */
@@ -6535,27 +6559,36 @@ class AppState(
     fun arrangeBy(tile: Tile, dx: Float, dy: Float, dw: Float) {
         // A finger on the map moves the map only, whatever is under it.
         if (mapGrabbed) return
-        if (tvLandscapeLayout) {
-            if (tile.id == bigTileId && dw != 0f) updateTowerWidth(tvTowerWidthPx - dw)
-            return
-        }
         val raw = (arrangeRaw ?: Box16(tile.x, tile.y, tile.w)).let { it.copy(x = it.x + dx, y = it.y + dy, w = it.w + dw) }
         arrangeRaw = raw
         if (!snapMode || canvasW <= 0f) {
             tile.x = raw.x
             tile.y = raw.y
-            tile.resize(raw.w)
-        } else {
-            val arranger = arranger()
             if (dw != 0f) {
-                val (grown, pushed) = arranger.resize(Box16(tile.x, tile.y, tile.w), raw.w, arrangeOthers.map { it.second })
-                tile.resize(grown.w)
-                arrangeOthers.zip(pushed).forEach { (pair, box) -> pair.first.place(Slot(box.x, box.y, box.w)) }
+                tile.w = raw.w.coerceIn(minOf(Tile.MIN_WIDTH, tile.w), 4000f)
+                tile.h = tile.w * 9f / 16f
+            }
+        } else {
+            val reserved = combinedOverlayPlan?.feeds?.takeIf { towerOpen || mapReserve }
+            val area = reserved ?: Area(0f, 0f, canvasW, canvasH)
+            fun local(box: Box16) = box.copy(x = box.x - area.x, y = box.y - area.y)
+            fun place(target: Tile, box: Box16) = target.place(Slot(box.x + area.x, box.y + area.y, box.w))
+            val minWidth = minOf(Tile.MIN_WIDTH, tile.w, arrangeOthers.minOfOrNull { it.second.w } ?: tile.w)
+            val arranger = arranger(area, reserved != null, minWidth)
+            val tower = towerSpot.takeIf { towerOpen && it.w > 0f && it.h > 0f }
+                ?.let { Area(it.x, it.y, it.w, it.h) }
+            fun allowed(box: Box16) = tower?.overlaps(Slot(box.x + area.x, box.y + area.y, box.w)) != true
+            if (dw != 0f) {
+                val (grown, pushed) = arranger.resize(local(Box16(tile.x, tile.y, tile.w)), raw.w,
+                    arrangeOthers.map { local(it.second) })
+                if (allowed(grown) && pushed.all(::allowed)) {
+                    place(tile, grown)
+                    arrangeOthers.zip(pushed).forEach { (pair, box) -> place(pair.first, box) }
+                }
             }
             if (dx != 0f || dy != 0f) {
-                val moved = arranger.move(raw.copy(w = tile.w), tiles.filter { it !== tile }.map { Box16(it.x, it.y, it.w) })
-                tile.x = moved.x
-                tile.y = moved.y
+                val moved = arranger.move(local(raw.copy(w = tile.w)), tiles.filter { it !== tile }.map { local(Box16(it.x, it.y, it.w)) })
+                if (allowed(moved)) place(tile, moved)
             }
         }
         showChrome()
@@ -6564,10 +6597,7 @@ class AppState(
     fun endArrange() {
         arrangeRaw = null
         arrangeOthers = emptyList()
-        if (tvLandscapeLayout) {
-            storeTowerPanel()
-            return
-        }
+        if (towerColumnActive || tvLandscapeLayout) storeTowerPanel()
         handPlaced = true
         if (trackLogoAnchored) placeMapIfNeeded(canvasW, canvasH)
         saveWatch()
@@ -7086,7 +7116,8 @@ class AppState(
             animate(0f, 1f, animationSpec = tween(Motion.SCREEN_MS, easing = EaseOut)) { f, _ ->
                 tile.x = from.x + (to.x - from.x) * f
                 tile.y = from.y + (to.y - from.y) * f
-                tile.resize(from.w + (to.w - from.w) * f)
+                tile.w = (from.w + (to.w - from.w) * f).coerceAtLeast(1f)
+                tile.h = tile.w * 9f / 16f
             }
             tile.hasLayoutSlot = true
         }
@@ -7243,7 +7274,7 @@ class AppState(
             android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (helpOpen) {
                     if (first) closeHelp()
-                } else if (controlsFocused) {
+                } else if (controlsFocused || arranging) {
                     // Renew idle timeout for focused D-pad navigation as well as clicks.
                     // Let the focused slider/map handle consume its own keys.
                     if (down) showChrome()
@@ -7956,8 +7987,7 @@ class AppState(
         private const val PREF_TV_TOWER_WIDTH = "tvTowerWidthShare"
         const val TOWER_DEFAULT_WIDTH_DP = 380f
         const val TOWER_DEFAULT_HEIGHT_DP = 720f
-        const val TOWER_MIN_WIDTH_DP = 300f
-        const val TOWER_MIN_FEATURED_WIDTH_DP = 200f
+        const val TOWER_MIN_WIDTH_DP = 100f
         const val TOWER_MIN_HEIGHT_DP = 260f
         const val TOWER_MIN_FONT_SCALE = 0.7f
         const val TOWER_MAX_FONT_SCALE = 1.5f

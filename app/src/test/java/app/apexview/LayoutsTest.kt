@@ -372,4 +372,31 @@ class LayoutsTest {
             }
         }
     }
+    @Test
+    fun narrowTowerAndStripFitAllEightFeeds() {
+        for (density in listOf(1f, 2f, 2.8125f)) {
+            for (mode in listOf(LayoutMode.TV, LayoutMode.FEATURED, LayoutMode.GRID)) {
+                for (count in 1..8) {
+                    val minimum = 100f * density
+                    val plan = Layouts.withSnapTower(mode, count, 1920f, 1080f, minimum, minimum)
+                    assertEquals(minimum, plan.tower.w, 0.01f)
+                    assertEquals(count, plan.slots.size)
+                    assertTrue(plan.slots.none { plan.tower.overlaps(it) })
+                    assertTrue(plan.slots.all { it.x >= 0f && it.y >= -0.01f && it.x + it.w <= plan.tower.x + 0.01f && it.y + it.h <= 1080.01f })
+                    if (mode != LayoutMode.GRID && count > 1) {
+                        val main = plan.slots.first()
+                        assertTrue(plan.slots.drop(1).all { it.x >= main.x + main.w - 0.01f })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun screenshotLayoutReservesTowerAndKeepsLargeLeftFeed() {
+        val plan = Layouts.withSnapTower(LayoutMode.FEATURED, 4, 1536f, 768f, 455f, 100f)
+        assertEquals(1081f, plan.tower.x, 0.01f)
+        assertEquals(859.395f, plan.slots.first().w, 0.1f)
+        assertTrue(plan.slots.drop(1).all { it.x >= 859f && it.x + it.w <= 1081.01f })
+    }
 }

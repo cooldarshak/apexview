@@ -22,6 +22,7 @@ internal class CastResourceCoordinator {
     fun stopBakedProducer() {
         val previous = bakedProducer
         bakedProducer = null
+        if (previous != null) baked?.beginCaptureRetirement()
         closeOwner(previous)
     }
     var native by mutableStateOf<NativeComposedCastSession?>(null)
@@ -96,8 +97,8 @@ internal class CastResourceCoordinator {
     }
 
     fun closeConnection() {
-        connectionJob?.cancel(); connectionJob = null
         val previous = connection; connection = null
+        connectionJob?.cancel(); connectionJob = null
         closeOwner(previous)
     }
 }

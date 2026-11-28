@@ -38,7 +38,9 @@ internal class BakedCastLiveSession(
     // A notification is only a wakeup; the bounded queue owns every sample.
     private val publishRequests = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var stopped = false
-    internal fun acceptingCapture(): Boolean = !stopped
+    @Volatile private var captureRetiring = false
+    internal fun acceptingCapture(): Boolean = !stopped && !captureRetiring
+    @Synchronized internal fun beginCaptureRetirement() { captureRetiring = true }
     private var published = 0L
     private var publishedDurationUs = 0L
     private var lastPublicationNs = 0L
@@ -193,11 +195,11 @@ internal class BakedCastLiveSession(
         return publisherRetired.await() && audioDone
     }
 
-    fun captureFailed(reason: String) = fail("Visible scene capture: $reason")
+    fun captureFailed(reason: String) = fail("Visible scene capture: $reason", captureFailure = true)
 
-    private fun fail(reason: String) {
+    private fun fail(reason: String, captureFailure: Boolean = false) {
         synchronized(this) {
-            if (stopped) return
+            if (stopped || (captureFailure && captureRetiring)) return
             stopped = true
             pending.clear()
             publishRequests.close()

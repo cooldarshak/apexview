@@ -455,10 +455,10 @@ fun ViewerScreen(app: AppState) {
                         Box(Modifier.offset { IntOffset(spot.x.roundToInt(), spot.y.roundToInt()) }
                             .requiredSize(with(density) { spot.w.toDp() }, with(density) { spot.h.toDp() })
                             .zIndex(1e9f).background(Ink.secondary.copy(alpha = 0.25f))
-                            .pointerInput(app.towerLocked, app.tvLandscapeLayout) {
+                            .pointerInput(app.towerLocked, (app.towerColumnActive || app.tvLandscapeLayout)) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     if (!app.towerLocked) {
-                                        if (app.tvLandscapeLayout) app.updateTowerWidth(spot.w * zoom - pan.x)
+                                        if ((app.towerColumnActive || app.tvLandscapeLayout)) app.updateTowerWidth(spot.w * zoom - pan.x)
                                         else app.applyTowerEdit(Area(spot.x + pan.x, spot.y + pan.y, spot.w * zoom, spot.h * zoom))
                                     }
                                 }
@@ -1458,7 +1458,7 @@ private fun ViewerComposedCaptions(app: AppState) {
 }
 
 private fun tvStartupSlot(app: AppState, width: Float, height: Float): Slot? =
-    if (app.layoutMode == LayoutMode.TV && width > height && !app.laptopActive &&
+    if (app.layoutMode == LayoutMode.TV && app.towerOpen && width > height && !app.laptopActive &&
         app.tiles.singleOrNull()?.hasLayoutSlot == false && app.singleDecoderScenePlayer == null
     ) Layouts.tvSingleLandscapeSlot(width, height, width - app.tvTowerWidthFor(width)) else null
 
@@ -1688,29 +1688,19 @@ private fun TileView(
             }
         }
 
-        val tvMainResize = app.tvLandscapeLayout && tile.id == app.bigTileIdForUi
-        AnimatedVisibility(app.chromeVisible && app.arranging && (!app.tvLandscapeLayout || tvMainResize),
+        if (app.isTv && app.chromeVisible && app.arranging) {
+            Box(Modifier.align(Alignment.BottomStart).size(minOf(48.dp, tileWidth / 2f))
+                .remoteFeedEdit(app, tile, resize = false), contentAlignment = Alignment.Center) {
+                Text("Move", style = Type.footnote, color = Color.White,
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.8f)).padding(3.dp))
+            }
+        }
+        AnimatedVisibility(app.chromeVisible && app.arranging,
             Modifier.align(Alignment.BottomEnd), enter = fadeIn(fade), exit = fadeOut(fade)) {
-            var remoteResize by remember { mutableStateOf(false) }
-            val remoteHandle = if (tvMainResize && app.isTv) Modifier
-                .onKeyEvent { event ->
-                    if (!remoteResize || (event.key != Key.DirectionLeft && event.key != Key.DirectionRight)) return@onKeyEvent false
-                    if (event.type == KeyEventType.KeyDown) {
-                        val step = with(density) { 16.dp.toPx() }
-                        val delta = if (event.key == Key.DirectionRight) step else -step
-                        app.updateTowerWidth(app.tvTowerWidthPx - delta)
-                        app.finishTowerResize()
-                        app.showChrome()
-                    }
-                    true
-                }
-                .onFocusChanged { if (!it.isFocused) remoteResize = false }
-                .pressable(scaleTo = 1f) { remoteResize = !remoteResize }
-                .semantics { contentDescription = if (remoteResize) "Resize main video with Left or Right" else "Resize main video" }
-            else Modifier
+            val remoteHandle = if (app.isTv) Modifier.remoteFeedEdit(app, tile, resize = true) else Modifier
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(minOf(48.dp, tileWidth / 2f))
                     .then(remoteHandle)
                     .pointerInput(tile.id) {
                         detectDragGestures(
@@ -1732,6 +1722,33 @@ private fun TileView(
             }
         }
     }
+}
+
+/** A focused D-pad handle owns the gesture from OK to OK. Arrow repeat uses
+ * the same accumulated raw geometry as touch, without restarting a decoder. */
+@Composable
+private fun Modifier.remoteFeedEdit(app: AppState, tile: Tile, resize: Boolean): Modifier {
+    val density = LocalDensity.current
+    var editing by remember(tile.id, resize) { mutableStateOf(false) }
+    val description = if (resize) "Resize feed" else "Move feed"
+    fun finish() { if (editing) { editing = false; app.endArrange() } }
+    DisposableEffect(tile.id, resize) { onDispose { finish() } }
+    return this.onFocusChanged { if (!it.isFocused) finish() }
+        .onKeyEvent { event ->
+            if (!editing || event.key !in listOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown))
+                return@onKeyEvent false
+            if (event.type == KeyEventType.KeyDown) {
+                val step = with(density) { 16.dp.toPx() }
+                val dx = when (event.key) { Key.DirectionLeft -> -step; Key.DirectionRight -> step; else -> 0f }
+                val dy = when (event.key) { Key.DirectionUp -> -step; Key.DirectionDown -> step; else -> 0f }
+                if (resize) app.arrangeBy(tile, 0f, 0f, dx - dy * 16f / 9f)
+                else app.arrangeBy(tile, dx, dy, 0f)
+            }
+            true
+        }.pressable(scaleTo = 1f) {
+            if (editing) finish() else { app.beginArrange(tile); editing = true }
+        }.background(if (editing) Ink.accent.copy(alpha = 0.7f) else Color.Transparent)
+        .semantics { contentDescription = if (editing) "$description with arrows, OK to finish" else "$description: ${tile.channel.title}" }
 }
 
 /** A visible TV diagnostic panel while live/archive timing is being resolved. */
@@ -2406,7 +2423,7 @@ private fun LayoutSheet(app: AppState) {
             Text(
                 when {
                     app.layoutMode == LayoutMode.TV ->
-                        "Unlock the layout to resize the main video. The timing tower uses the remaining width."
+                        "Unlock to move or resize any feed. On a TV remote, choose a Move or Resize handle, press OK, then use the arrows."
                     app.layoutMode == LayoutMode.TILE_TEST ->
                         "Choose exactly two feeds from the same F1 session. The feed picker opens so you can select them manually. The app compares their HEVC tile parameters and reports whether the current 2×1 test assembler accepts them. Normal playback remains unchanged."
                     app.layoutMode == LayoutMode.SINGLE_DECODER_TEST ->
@@ -2574,7 +2591,7 @@ private fun MapSheet(app: AppState) {
         val defaultTowerWidthDp = minOf(AppState.TOWER_DEFAULT_WIDTH_DP, maxTowerWidthDp)
         val defaultTowerHeightDp = minOf(AppState.TOWER_DEFAULT_HEIGHT_DP, maxTowerHeightDp)
         val towerWidthDp = with(density) {
-            val widthPx = if (app.tvLandscapeLayout) app.tvTowerWidthPx else app.towerSpot.w
+            val widthPx = if ((app.towerColumnActive || app.tvLandscapeLayout)) app.tvTowerWidthPx else app.towerSpot.w
             (widthPx.takeIf { it > 0f } ?: defaultTowerWidthDp.dp.toPx()).toDp().value
         }.coerceIn(widthRange)
         val towerHeightDp = with(density) {
@@ -2831,7 +2848,7 @@ private fun MapSheet(app: AppState) {
                         onValueChangeFinished = app::finishTowerResize,
                         trackColor = Ink.surfaceHigh,
                     )
-                    if (!app.tvLandscapeLayout) {
+                    if (!(app.towerColumnActive || app.tvLandscapeLayout)) {
                         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Height", style = Type.body, modifier = Modifier.weight(1f))
                             Text("%.0f dp".format(towerHeightDp), style = Type.footnote)
@@ -2855,7 +2872,7 @@ private fun MapSheet(app: AppState) {
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
-                if (!app.tvLandscapeLayout) Column(
+                if (!(app.towerColumnActive || app.tvLandscapeLayout)) Column(
                     Modifier.padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
                         .background(Ink.background).padding(vertical = 4.dp)
                 ) {

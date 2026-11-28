@@ -44,7 +44,10 @@ data class CombinedOverlayPlan(
 object Layouts {
     internal const val DEFAULT_TV_TOWER_SHARE = 0.34f
 
-    internal fun tvTowerWidthRange(width: Float) = width * 0.20f..width * 0.60f
+    internal fun tvTowerWidthRange(width: Float, minimumPx: Float = width * 0.20f): ClosedFloatingPointRange<Float> {
+        val maximum = (width * 0.60f).coerceAtLeast(0f)
+        return minimumPx.coerceIn(0f, maximum)..maximum
+    }
 
     internal fun tvSingleLandscapeSlot(width: Float, height: Float, feedWidth: Float = width - width * DEFAULT_TV_TOWER_SHARE): Slot {
         val videoTop = height * 0.09375f
@@ -79,6 +82,7 @@ object Layouts {
         height: Float,
         overlayMode: OverlayLayoutMode,
         tvTowerWidth: Float = width * DEFAULT_TV_TOWER_SHARE,
+        minimumTowerPx: Float = width * 0.20f,
     ): CombinedOverlayPlan {
         val portrait = height >= width
         val floating = overlayMode == OverlayLayoutMode.FLOATING
@@ -92,7 +96,7 @@ object Layouts {
             // The tracker overlays the main video's logo corner.
             val titleBand = height * 0.09375f
             val bottomMargin = height * 0.0625f
-            val towerWidth = tvTowerWidth.coerceIn(tvTowerWidthRange(width))
+            val towerWidth = tvTowerWidth.coerceIn(tvTowerWidthRange(width, minimumTowerPx))
             val feedWidth = width - towerWidth
 
             feeds = Area(0f, titleBand, feedWidth, height - titleBand - bottomMargin)
@@ -129,10 +133,23 @@ object Layouts {
             // vertically centering the image in the whole left column.
             listOf(tvSingleLandscapeSlot(width, height, feeds.w))
         } else {
-            place(mode, n, feeds.w, feeds.h, landscape = !portrait).map { Slot(it.x + feeds.x, it.y + feeds.y, it.w) }
+            (if (tvLandscape && n > 1) towerMainStrip(n, feeds.w, feeds.h)
+            else place(mode, n, feeds.w, feeds.h, landscape = !portrait)).map { Slot(it.x + feeds.x, it.y + feeds.y, it.w) }
         }
         return CombinedOverlayPlan(slots, feeds, workspace, tower,
             if (tvLandscape && slots.isNotEmpty()) logoMapOver(slots.first()) else map, floating)
+    }
+
+    /** A visible tower reserves an actual right-hand column, independent of timing readiness. */
+    internal fun withSnapTower(mode: LayoutMode, n: Int, width: Float, height: Float, towerWidth: Float,
+                               minimumTowerPx: Float): CombinedOverlayPlan {
+        val tw = towerWidth.coerceIn(tvTowerWidthRange(width, minimumTowerPx))
+        val feeds = Area(0f, 0f, width - tw, height)
+        val tower = Area(feeds.w, 0f, tw, height)
+        val slots = if (n > 1 && (mode == LayoutMode.FEATURED || mode == LayoutMode.TV)) towerMainStrip(n, feeds.w, height)
+        else place(mode, n, feeds.w, height, landscape = true)
+        return CombinedOverlayPlan(slots, feeds, tower, tower,
+            slots.firstOrNull()?.let(::logoMapOver) ?: Area(0f, 0f, 0f, 0f), false)
     }
 
     fun place(mode: LayoutMode, n: Int, width: Float, height: Float, landscape: Boolean = width > height): List<Slot> = when {
@@ -185,6 +202,17 @@ object Layouts {
             val left = ax + (aw - inRow * fit.w) / 2
             Slot(left + (i % fit.cols) * fit.w, top + row * tileH, fit.w)
         }
+    }
+
+    /** Large main picture and narrow right strip, entirely left of the timing column. */
+    private fun towerMainStrip(n: Int, width: Float, height: Float): List<Slot> {
+        val others = n - 1
+        val stripW = min(width * 0.205f, height * 16f / (9f * others))
+        val mainW = min(width - stripW, height * 16f / 9f)
+        val stripH = stripW * 9f / 16f
+        val top = (height - others * stripH) / 2f
+        return listOf(Slot(0f, (height - mainW * 9f / 16f) / 2f, mainW)) +
+            List(others) { i -> Slot(width - stripW, top + i * stripH, stripW) }
     }
 
     /** Keep the screen orientation when overlay reservations change the feed area. */

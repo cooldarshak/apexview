@@ -153,7 +153,7 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val plan = app.combinedOverlayPlan
     val bounds = plan?.workspace
     val widthRange = app.towerWidthRange(width)
-    val maxTowerWidth = with(density) { (if (app.tvLandscapeLayout) bounds?.w ?: width else widthRange.endInclusive).toDp() }
+    val maxTowerWidth = with(density) { (if ((app.towerColumnActive || app.tvLandscapeLayout)) bounds?.w ?: width else widthRange.endInclusive).toDp() }
     val minTowerWidth = with(density) { widthRange.start.toDp().coerceAtMost(maxTowerWidth) }
     val maxTowerHeight = bounds?.let { with(density) { it.h.toDp() } } ?: with(density) {
         minOf(TOWER_HEIGHT, height.toDp())
