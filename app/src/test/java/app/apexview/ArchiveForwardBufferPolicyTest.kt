@@ -102,6 +102,30 @@ class ArchiveForwardBufferPolicyTest {
         policy.reset(false)
         assertNull(policy.target(2000, 1f))
     }
+    @Test fun transferForecastSeparatesPendingFromIdleLanesAndRejectsUnknownOrExpired() {
+        val policy = policy()
+        policy.select(true, 1, 2)
+        for (lane in 0..2) repeat(6) { n ->
+            val task = lane*100L+n
+            policy.startChild(task,lane,startedMs=1000L+n)
+            policy.complete(task,500,6000,1500L+n,(lane+1)*1024L+n)
+        }
+        val idle = policy.transferForecast(2000)!!
+        assertEquals(0L,idle.pending)
+        assertEquals(6*1024L+15,idle.next)
+        policy.startChild(999L,0,startedMs=2000)
+        val started = policy.transferForecast(2001)!!
+        assertEquals(1029L,started.pending)
+        assertEquals(5*1024L+10,started.next)
+        policy.startChild(1000L,1) // unclocked task makes estimate unknown
+        assertNull(policy.transferForecast(2001))
+        policy.cancel(1000L); policy.cancel(999L)
+        assertEquals(idle,policy.transferForecast(2002))
+        assertNull(policy.transferForecast(122000))
+        policy.select(true, 3, 2)
+        assertNull(policy.transferForecast(2002))
+    }
+
     @Test fun bytePressureNeverCutsBelowMeasuredLowWatermark() {
         val hold = ArchiveBufferHold()
         val target = ArchiveForwardBufferPolicy.Target(19_000_000L, 25_000_000L, 1L)

@@ -182,6 +182,9 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon --no-build-cache :app:testDebugUnitTest \
             --tests app.apexview.ArchiveMeasuredLoadControlMedia3Test \
+            --tests app.apexview.ArchiveForwardBufferPolicyTest \
+            --tests app.apexview.tiled.ClearAtlasFillerAccountingTest \
+            --tests app.apexview.CarouselPrefetchPolicyTest \
             --tests app.apexview.scene.LocalPreviewBufferStateTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"

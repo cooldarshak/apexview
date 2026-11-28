@@ -9,6 +9,9 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.LoadingInfo
+import androidx.media3.exoplayer.source.CompositeSequenceableLoader
+import androidx.media3.exoplayer.source.SequenceableLoader
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SampleQueue
@@ -168,6 +171,95 @@ class ArchiveMeasuredLoadControlMedia3Test {
                 }
             }
         }
+    }
+
+    private class ControlledLane(
+        private val track: Int, private val policy: ArchiveForwardBufferPolicy,
+        private val ledger: Media3SourceAllocationLedger,
+        private val backing: DefaultAllocator, private val bytesPerGroup: Int,
+        private val child: Int, private val durationUs: Long,
+    ) : SequenceableLoader, AutoCloseable {
+        private var frontier = 0L
+        private var pending = false
+        private var task = child * 1000L
+        private val queue = SampleQueue.createWithoutDrm(ledger.allocator(backing, when (track) {
+            C.TRACK_TYPE_VIDEO -> Media3SourceAllocationLedger.Kind.ARCHIVE_VIDEO
+            C.TRACK_TYPE_AUDIO -> Media3SourceAllocationLedger.Kind.PROGRAMME_AUDIO_SOURCE
+            else -> Media3SourceAllocationLedger.Kind.CAPTION_SOURCE
+        })).apply {
+            format(Format.Builder().setSampleMimeType(when (track) {
+                C.TRACK_TYPE_VIDEO -> MimeTypes.VIDEO_H265
+                C.TRACK_TYPE_AUDIO -> MimeTypes.AUDIO_AAC
+                else -> MimeTypes.TEXT_VTT
+            }).build())
+        }
+        override fun getBufferedPositionUs() = frontier
+        override fun getNextLoadPositionUs() = frontier
+        override fun isLoading() = pending
+        override fun reevaluateBuffer(positionUs: Long) = Unit
+        override fun continueLoading(loadingInfo: LoadingInfo): Boolean {
+            if (pending) return false
+            pending = true
+            policy.startChild(++task, child, startedMs = SystemClock.elapsedRealtime())
+            // Real composite scheduler does not move a frontier until completion.
+            return false
+        }
+        fun complete(serviceMs: Long) {
+            check(pending)
+            val data = ByteArray(bytesPerGroup)
+            queue.sampleData(ParsableByteArray(data), data.size)
+            frontier += durationUs
+            queue.sampleMetadata(frontier, C.BUFFER_FLAG_KEY_FRAME, data.size, 0, null)
+            policy.complete(task, serviceMs, durationUs / 1000, SystemClock.elapsedRealtime(), data.size.toLong())
+            pending = false
+        }
+        override fun close() { if (pending) policy.cancel(task); queue.release(); pending = false }
+    }
+
+    @Test fun actualCompositeLoaderTracksIndependentPendingAndCaptionLag() {
+        val block = C.DEFAULT_BUFFER_SEGMENT_SIZE
+        val backing = DefaultAllocator(true, block)
+        val ledger = Media3SourceAllocationLedger()
+        val policy = ArchiveForwardBufferPolicy(guardInFlightService = true)
+        val production = ArchiveForwardBufferPolicy.ProductionWindow()
+        policy.bindProduction(production)
+        policy.select(true, 1, 2)
+        ControlledLane(C.TRACK_TYPE_VIDEO, policy, ledger, backing, 2*block, 0, 6_000_000L).use { v ->
+            ControlledLane(C.TRACK_TYPE_AUDIO, policy, ledger, backing, block, 1, 6_000_000L).use { a ->
+                ControlledLane(C.TRACK_TYPE_TEXT, policy, ledger, backing, block, 2, 6_000_000L).use { t ->
+                    val loader = CompositeSequenceableLoader(listOf(v,a,t),
+                        listOf(listOf(C.TRACK_TYPE_VIDEO),listOf(C.TRACK_TYPE_AUDIO),listOf(C.TRACK_TYPE_TEXT)))
+                    val loading = LoadingInfo.Builder().setPlaybackPositionUs(0).setPlaybackSpeed(1.5f).build()
+                    repeat(6) {
+                        loader.continueLoading(loading)
+                        assertTrue(v.isLoading && a.isLoading && t.isLoading)
+                        ShadowSystemClock.advanceBy(Duration.ofMillis(500))
+                        v.complete(500); a.complete(500)
+                        // Media3 aggregate A/V coverage excludes lagging text;
+                        // selected caption qualification is independently required.
+                        assertEquals((it + 1L)*6_000_000L, loader.bufferedPositionUs)
+                        assertEquals(it*6_000_000L, t.bufferedPositionUs)
+                        t.complete(500)
+                        production.record(500,6000,SystemClock.elapsedRealtime())
+                    }
+                    assertNotNull(policy.target(SystemClock.elapsedRealtime(),1.5f))
+                    val idle = policy.transferForecast(SystemClock.elapsedRealtime())!!
+                    assertEquals(0L,idle.pending)
+                    assertEquals(4L*block,idle.next)
+                    loader.continueLoading(loading)
+                    val pending = policy.transferForecast(SystemClock.elapsedRealtime())!!
+                    assertEquals(4L*block,pending.pending)
+                    assertEquals(0L,pending.next)
+                    val active = backing.totalBytesAllocated
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(501))
+                    assertNull(policy.target(SystemClock.elapsedRealtime(),1.5f))
+                    assertNull(policy.transferForecast(SystemClock.elapsedRealtime()))
+                    assertEquals(active,backing.totalBytesAllocated)
+                }
+            }
+        }
+        assertTrue(ledger.isEmpty())
+        assertEquals(0,backing.totalBytesAllocated)
     }
 
     @Test fun realDelegateBypassesOptionalHoldOnRebufferLiveAndSelectionReset() {

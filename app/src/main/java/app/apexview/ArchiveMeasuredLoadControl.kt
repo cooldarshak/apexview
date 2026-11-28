@@ -67,13 +67,16 @@ internal class ArchiveMeasuredLoadControl(
             (if (result) 8 else 0)
         val high = target?.highUs ?: -1L
         if (!evidenceThrottle.shouldReport(now, flags, high)) return
+        val forecast = policy.transferForecast(now)
         android.util.Log.i("PitwallPlayback", "ARCHIVE_LOAD_DECISION elapsedMs=$now " +
             policy.diagnosticFields() +
             " positionUs=${parameters.playbackPositionUs} bufferedUs=${parameters.bufferedDurationUs}" +
             " speed=${parameters.playbackSpeed} playWhenReady=${parameters.playWhenReady}" +
             " rebuffering=${parameters.rebuffering} lastRebufferMs=${parameters.lastRebufferRealtimeMs}" +
             " delegateContinue=$normal actualContinue=$result activeBytes=$bytes" +
-            " targetLowUs=${target?.lowUs ?: -1L} targetHighUs=$high scope=SAMPLED_DECISION")
+            " targetLowUs=${target?.lowUs ?: -1L} targetHighUs=$high scope=SAMPLED_DECISION" +
+            " pendingTransferEstimateBytes=${forecast?.pending ?: -1L} nextIdleLaneTransferEstimateBytes=${forecast?.next ?: -1L}" +
+            " transferEstimateScope=OBSERVED_MAX_NOT_ALLOCATOR_OR_ADMISSION")
     }
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {

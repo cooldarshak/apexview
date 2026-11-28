@@ -1280,7 +1280,7 @@ class FeedPlayer(
                         mediaLoadData.mediaEndTimeMs != C.TIME_UNSET && loadEventInfo.bytesLoaded > 0)
                         archiveForwardBuffers.complete(loadEventInfo.loadTaskId, loadEventInfo.loadDurationMs,
                             mediaLoadData.mediaEndTimeMs - mediaLoadData.mediaStartTimeMs,
-                            android.os.SystemClock.elapsedRealtime())
+                            android.os.SystemClock.elapsedRealtime(), loadEventInfo.bytesLoaded)
                     else archiveForwardBuffers.cancel(loadEventInfo.loadTaskId)
                     logArchiveChildLoad(child, "COMPLETE", loadEventInfo, mediaLoadData)
                 }

@@ -98,6 +98,7 @@ internal class HevcArchiveVodSession(
     }
     private val sourceInitialization = ArchiveInitializationBacking(inputs.map { it.initialization })
     private val atlasDiagnosticSession = nextAtlasDiagnosticSession.incrementAndGet()
+    private var fillerDiagnosticAttempted = false // serialized archive producer
     private val nativeClear = NativeClearArchiveBridge()
     private val nativeBudgetObservation = NativeStitchingBudgetObservation()
     internal val bufferProduction = app.apexview.ArchiveForwardBufferPolicy.ProductionWindow()
@@ -673,6 +674,41 @@ internal class HevcArchiveVodSession(
                 }
                 val last = produced.verifiedFragments?.single() ?: (nativeFragment?.inspect(report)
                     ?: CmafBoxInspector.inspect(requireNotNull(outputBytes), report)).fragments.single()
+                // Diagnostic-only, one bounded observation per session. The
+                // existing verified clear writer emits moof + mdat, one VCL
+                // per raster cell. Never copy the payload or inspect protected
+                // or pass-through samples. Count exact filler slots, not the
+                // first occurrence of a repeated source tile.
+                val fillerDiagnostic = if (app.apexview.DiagnosticLogs.recording &&
+                    !fillerDiagnosticAttempted && inputs.size > 1) {
+                    fillerDiagnosticAttempted = true
+                    val began = System.nanoTime()
+                    val mask = if (mixedAtlas != null) BooleanArray(cells.size).apply {
+                        mixedAtlas.fillerSlots.forEach { this[it] = true }
+                    } else {
+                        val uniform = requireNotNull(atlas)
+                        val outputColumns = uniform.columns * columns
+                        BooleanArray(cells.size) { index ->
+                            val row = index / outputColumns
+                            val col = index % outputColumns
+                            (row / rows) * uniform.columns + col / columns >= inputs.size
+                        }
+                    }
+                    val counted = if (outputTrack.encrypted || last.sampleEncryptionBoxPresent ||
+                        last.sampleAuxiliarySizesPresent || last.sampleAuxiliaryOffsetsPresent ||
+                        last.sampleGroupEncryptionPresent) null else runCatching {
+                        ClearAtlasFillerAccounting.measure(outputSize, config.nalLengthSize, mask,
+                            last.sampleTimings.size, { last.sampleTimings[it].sampleSizeBytes ?: -1L }) { target, start, count ->
+                            if (nativeFragment != null) nativeFragment.readTo(target, 0, start, count)
+                            else requireNotNull(outputBytes).copyInto(target, 0, start, start + count)
+                        }
+                    }.getOrNull()
+                    "ARCHIVE_ATLAS_FILLER atlasSession=$atlasDiagnosticSession epoch=$epoch number=$number " +
+                        "elapsedMs=${android.os.SystemClock.elapsedRealtime()} durationMs=${(System.nanoTime()-began)/1_000_000L} " +
+                        (counted?.let { "scope=EXACT_CLEAR_EMITTED_VCL samples=${it.samples} cells=${mask.size} fillerCells=${it.fillerCells} " +
+                            "uniqueVclBytes=${it.uniqueBytes} fillerVclBytes=${it.fillerBytes} containerBytes=${it.containerBytes} mediaBytes=$outputSize" }
+                            ?: "scope=UNAVAILABLE mediaBytes=$outputSize")
+                } else null
                 val offset = requireNotNull(last.baseDecodeTimeTicks) - scaleUs(groups[number].startUs, trackScale)
                 checkOpen()
                 val verificationMs = (System.nanoTime() - verificationStarted) / 1_000_000L
@@ -714,11 +750,16 @@ internal class HevcArchiveVodSession(
                                 "${source.sps.displayWidth}x${source.sps.displayHeight}:" +
                                 "${source.sps.ctbSize}:${tileCols}x${tileRows}"
                         }.joinToString(",")
+                        val sourceCoding = mixedInputs.mapIndexed { i, source ->
+                            val sp = source.sps
+                            "$i:${sp.profileTierLevel.profileIdc}:${sp.profileTierLevel.levelIdc}:" +
+                                "${sp.bitDepthLuma}:${sp.bitDepthChroma}:${sp.chromaFormatIdc}"
+                        }.joinToString(",")
                         atlasDiagnostic = "ARCHIVE_VOD_ATLAS atlasSession=$atlasDiagnosticSession atlasEpoch=$epoch " +
                             "atlasPublicationElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
                             "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
                             "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
-                            "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry " +
+                            "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
                             "feeds=${inputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
@@ -756,6 +797,7 @@ internal class HevcArchiveVodSession(
                 if (produced.nativeEpoch != null) android.util.Log.i("ApexviewSingleDecoder",
                     nativeClear.decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))
                 atlasDiagnostic?.let { android.util.Log.i("ApexviewSingleDecoder", it) }
+                fillerDiagnostic?.let { android.util.Log.i("ApexviewSingleDecoder", it) }
                 val worker = if (Thread.currentThread().name == "ApexviewVodWarm") "PREFETCH" else "PLAYBACK"
                 val allocatedDuringProduction = allocatedAtStart?.let { first ->
                     android.os.Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()

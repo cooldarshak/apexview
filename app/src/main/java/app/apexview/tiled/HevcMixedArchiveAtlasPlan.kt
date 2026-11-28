@@ -23,6 +23,7 @@ internal object HevcMixedArchiveAtlasPlan {
         val smallestAreaProven: Boolean = false,
         val rectangleLowerBoundPixels: Long? = null,
         val searchNodes: Long = 0L,
+        val fillerSlots: List<Int> = emptyList(), // raster slots not occupied by a selected picture
     )
 
     private data class Tile(val feed: Int, val index: Int, val col: Int, val row: Int,
@@ -155,7 +156,8 @@ internal object HevcMixedArchiveAtlasPlan {
                     SourceRect(colCtbs.take(x).sum() * ctb, rowCtbs.take(y).sum() * ctb,
                         sources[feed].sps.displayWidth, sources[feed].sps.displayHeight)
                 }
-                return Plan(grid, selected, rects, width, height)
+                return Plan(grid, selected, rects, width, height,
+                    fillerSlots = placed.indices.filter { placed[it] == null })
             }
 
             fun search(index: Int) {

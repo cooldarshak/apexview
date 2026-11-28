@@ -14,13 +14,15 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         val media = LongArray(8)
         // Retain only eight scalar observation times, not any media payload.
         val observedMs = LongArray(8)
+        val transferred = LongArray(8) { -1L }
         var count = 0
         var cursor = 0
         var lastMs = -1L
-        fun add(loadMs: Long, mediaMs: Long, nowMs: Long) {
+        fun add(loadMs: Long, mediaMs: Long, nowMs: Long, transferredBytes: Long = -1L) {
             load[cursor] = loadMs
             media[cursor] = mediaMs
             observedMs[cursor] = nowMs
+            transferred[cursor] = transferredBytes.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: -1L
             cursor = (cursor + 1) % load.size
             count = minOf(count + 1, load.size)
             lastMs = nowMs
@@ -30,6 +32,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
             count >= 6 && now >= lastMs && now - lastMs <= 120_000 &&
                 (!requireFreshWindow || (0 until count).all { observedMs[it] in 0..now && now - observedMs[it] <= 120_000 })
         fun maxMedia(): Long = (0 until count).maxOf { media[it] }
+        fun largestTransfer(now: Long): Long? = if (ready(now, true) &&
+            (0 until count).all { transferred[it] > 0L }) (0 until count).maxOf { transferred[it] } else null
         fun worstLoad(): Long = (0 until count).maxOf { load[it] }
         fun sustainable(speed: Float): Boolean = (0 until count).all { load[it] * speed < media[it] }
     }
@@ -108,7 +112,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     @Synchronized fun failure(taskId: Long) {
         if (pending.containsKey(taskId)) reset()
     }
-    @Synchronized fun complete(taskId: Long, loadMs: Long, mediaMs: Long, nowMs: Long) {
+    @Synchronized fun complete(taskId: Long, loadMs: Long, mediaMs: Long, nowMs: Long,
+                               transferredBytes: Long = -1L) {
         val owner = pending.remove(taskId) ?: return
         if (!eligible || owner.generation != generation) return
         if (loadMs !in 0..60_000 || mediaMs !in 500..15_000 || nowMs < 0) {
@@ -119,7 +124,29 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
             Lane.AUDIO -> audio
             Lane.CAPTION -> caption
         }
-        samples.add(loadMs.coerceAtLeast(1), mediaMs, nowMs)
+        samples.add(loadMs.coerceAtLeast(1), mediaMs, nowMs, transferredBytes)
+    }
+    data class TransferForecast(val pending: Long, val next: Long)
+
+    /** Observed full-segment transfer estimates, NOT exact scheduler reservations,
+     * SampleQueue ownership, or a bound on future data. Pending tasks and next
+     * idle selected lanes are disjoint. Never add either to active allocator
+     * bytes, since a partially read segment may already occupy those blocks.
+     * Missing timestamps, bytes, selection or a stale window yield unknown. */
+    @Synchronized fun transferForecast(now: Long): TransferForecast? {
+        if (!eligible || audioChild <= 0 || now < 0L) return null
+        var pendingBytes = 0L
+        var nextBytes = 0L
+        for (lane in Lane.entries) {
+            if (lane == Lane.CAPTION && captionChild <= 0) continue
+            val samples = when (lane) { Lane.VIDEO -> video; Lane.AUDIO -> audio; Lane.CAPTION -> caption }
+            val size = samples.largestTransfer(now) ?: return null
+            val count = pending.values.count { it.lane == lane && it.generation == generation }
+            if (pending.values.any { it.lane == lane && (it.startedMs == null || it.startedMs !in 0..now ||
+                    now - it.startedMs > 120_000L) }) return null
+            if (count == 0) nextBytes += size else pendingBytes += size * count
+        }
+        return TransferForecast(pendingBytes, nextBytes)
     }
     data class Target(val lowUs: Long, val highUs: Long, val generation: Long)
     @Synchronized fun target(nowMs: Long, speed: Float): Target? {
