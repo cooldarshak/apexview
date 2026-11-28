@@ -2415,17 +2415,22 @@ class AppState(
 
     private var replayClockKey: String? = null
     private var replayClockBaseMs: Long? = null
+    private val replayTransitionClock = ReplayTransitionClock()
 
-    private fun replayClockKey(tile: Tile): String? {
+    private fun replayClockIdentity(tile: Tile): String? {
         val feed = tile.feed
         val stream = feed.sourceStream
         val ref = sessionRefs[tile.contentId] ?: return null
-        if (castPlaybackHandedOff || feed.isArchiveVodPlayback || tile.contentId != timingContentId ||
+        if (castPlaybackHandedOff || tile.contentId != timingContentId ||
             timing?.live == true || feed.player.isCurrentMediaItemLive
         ) return null
         return "replayClock/${tile.contentId}/${ref.year}/${ref.sessionKey}/${tile.channel.channelId}/" +
             "${stream.streamType}/${stream.requestedPlatform}/${stream.playerType}"
     }
+
+    // Do not persist an inferred composed-route clock to a source-feed cache.
+    private fun replayClockKey(tile: Tile): String? =
+        if (tile.feed.isArchiveVodPlayback) null else replayClockIdentity(tile)
 
     private fun replayPlayhead(contentId: Long, savedPosition: Long?): ReplayPlayhead {
         val tile = leaderTile()?.takeIf { it.contentId == contentId }
@@ -2446,7 +2451,12 @@ class AppState(
             prefs.edit().putString(key, ReplayClockAnchor(base, System.currentTimeMillis()).encode()).apply()
         }
         val cached = if (key != null) replayClockBaseMs else null
-        return ReplayPlayhead(position, (base ?: cached)?.plus(position), mapOffsetMs, base == null && cached != null)
+        // Same content/session/channel/delivery time axis survives a renderer or
+        // player rebuild. Only an actually observed positive base seeds this
+        // transient anchor, not an archive estimate or a cached preference.
+        val transition = replayTransitionClock.resolve(replayClockIdentity(tile), base)
+        val resolved = base ?: transition ?: cached
+        return ReplayPlayhead(position, resolved?.plus(position), mapOffsetMs, base == null && resolved != null)
     }
 
     private fun recordTimingDiagnostic(message: String, reset: Boolean = false) {
@@ -4667,6 +4677,7 @@ class AppState(
     private fun loadTiming(contentId: Long) {
         replayClockKey = null
         replayClockBaseMs = null
+        replayTransitionClock.reset()
         recordTimingDiagnostic("Starting timing load for content=$contentId", reset = true)
         pitDriver = null
         timing = null
@@ -5009,7 +5020,8 @@ class AppState(
             else feed.windowStartMs()
         val remembered = if (current == null && replayClockBaseMs != null && replayClockKey(tile) == replayClockKey)
             replayClockBaseMs else null
-        val start = current ?: remembered
+        val transition = replayTransitionClock.resolve(replayClockIdentity(tile), current)
+        val start = current ?: transition ?: remembered
         mapClockEstimated = start == null
         return (start ?: timing?.startUtcMs ?: return null) + position + mapOffsetMs
     }
