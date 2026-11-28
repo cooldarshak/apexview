@@ -232,13 +232,13 @@ class ArchiveMeasuredLoadControlMedia3Test {
                     val loading = LoadingInfo.Builder().setPlaybackPositionUs(0).setPlaybackSpeed(1.5f).build()
                     repeat(6) {
                         loader.continueLoading(loading)
-                        assertTrue(v.isLoading && a.isLoading && t.isLoading)
+                        assertTrue(v.isLoading() && a.isLoading() && t.isLoading())
                         ShadowSystemClock.advanceBy(Duration.ofMillis(500))
                         v.complete(500); a.complete(500)
                         // Media3 aggregate A/V coverage excludes lagging text;
                         // selected caption qualification is independently required.
                         assertEquals((it + 1L)*6_000_000L, loader.bufferedPositionUs)
-                        assertEquals(it*6_000_000L, t.bufferedPositionUs)
+                        assertEquals(it*6_000_000L, t.getBufferedPositionUs())
                         t.complete(500)
                         production.record(500,6000,SystemClock.elapsedRealtime())
                     }

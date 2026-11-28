@@ -58,6 +58,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     private var generation = 0L
     private data class Pending(val generation: Long, val lane: Lane, val startedMs: Long?)
     private val pending = LinkedHashMap<Long, Pending>()
+    private var pendingInventoryComplete = true
     /** Call only for active diagnostics, on either Media3's playback or app looper.
      * Identity is process-local; pending count is observed callbacks, not allocator
      * ownership or a forecast of outstanding bytes. */
@@ -84,6 +85,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         eligible = enabled
         generation++
         pending.clear()
+        pendingInventoryComplete = true
         video.clear(); audio.clear(); caption.clear()
         if (!enabled) { audioChild = -1; captionChild = -1 }
     }
@@ -105,7 +107,11 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         if (guardInFlightService && (pending.size >= 128 || pending.containsKey(taskId))) {
             reset(); return
         }
-        if (pending.size >= 128) pending.remove(pending.keys.first())
+        if (pending.containsKey(taskId)) pendingInventoryComplete = false
+        if (pending.size >= 128) {
+            pendingInventoryComplete = false
+            pending.remove(pending.keys.first())
+        }
         pending[taskId] = Pending(generation, lane, startedMs)
     }
     @Synchronized fun cancel(taskId: Long) { pending.remove(taskId) }
@@ -134,7 +140,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
      * bytes, since a partially read segment may already occupy those blocks.
      * Missing timestamps, bytes, selection or a stale window yield unknown. */
     @Synchronized fun transferForecast(now: Long): TransferForecast? {
-        if (!eligible || audioChild <= 0 || now < 0L) return null
+        if (!eligible || !pendingInventoryComplete || audioChild <= 0 || now < 0L) return null
         var pendingBytes = 0L
         var nextBytes = 0L
         for (lane in Lane.entries) {

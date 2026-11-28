@@ -122,6 +122,10 @@ class ArchiveForwardBufferPolicyTest {
         policy.cancel(1000L); policy.cancel(999L)
         assertEquals(idle,policy.transferForecast(2002))
         assertNull(policy.transferForecast(122000))
+        policy.startChild(999L,0,startedMs=2000)
+        policy.startChild(999L,0,startedMs=2000)
+        policy.cancel(999L)
+        assertNull(policy.transferForecast(2002)) // overwritten task is not complete evidence
         policy.select(true, 3, 2)
         assertNull(policy.transferForecast(2002))
     }
