@@ -771,7 +771,7 @@ internal class HevcArchiveVodSession(
                 bufferProduction.record(producerMs, mediaMs, android.os.SystemClock.elapsedRealtime())
                 val memory = cache.memorySnapshot()
                 android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_SEGMENT number=$number fetchMs=$fetchMs epoch=$epoch atlasSession=$atlasDiagnosticSession " +
-                    "segmentPublicationElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
+                    "segmentDiagnosticElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
                     "composeMs=$compositionMs verifyMs=$verificationMs totalMs=${(System.nanoTime() - started) / 1_000_000L} " +
                     "parseMs=${composed.parseMs} rewriteMs=${composed.rewriteMs} packageMs=${composed.packageMs} " +
                     "parseCpuMs=${composed.parseCpuMs} rewriteCpuMs=${composed.rewriteCpuMs} " +
