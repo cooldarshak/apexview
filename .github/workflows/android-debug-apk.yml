@@ -113,6 +113,8 @@ jobs:
           java -version
           mkdir -p "$RUNNER_TEMP/m66-evidence"
           python3 -u tools/synthetic_memory/run_media3_allocator_probe.py --media3-checkout "$source_dir" --output "$RUNNER_TEMP/m66-evidence/allocator.txt" 2>&1 | tee "$RUNNER_TEMP/m66-evidence/proof.log"
+          kotlinc app/src/main/java/app/apexview/ArchiveForwardBufferPolicy.kt tools/synthetic_memory/Media3InFlightGuardProbe.kt -include-runtime -d "$RUNNER_TEMP/m66-guard.jar"
+          java -jar "$RUNNER_TEMP/m66-guard.jar" | tee "$RUNNER_TEMP/m66-evidence/in-flight-guard.txt"
       - name: Retain allocator evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -3,7 +3,7 @@ package app.apexview
 /** Clear finite local archive only. All observations belong to real selected
  * Media3 child sources. Producer cost includes upstream fetch and composition,
  * even when Media3 subsequently reads a warm cache hit. Never discard samples. */
-internal class ArchiveForwardBufferPolicy {
+internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Boolean = false) {
     enum class Lane { VIDEO, AUDIO, CAPTION }
     private class Samples {
         val load = LongArray(8)
@@ -43,7 +43,8 @@ internal class ArchiveForwardBufferPolicy {
     private var captionChild = -1
     private var production: ProductionWindow? = null
     private var generation = 0L
-    private val pending = LinkedHashMap<Long, Pair<Long, Lane>>()
+    private data class Pending(val generation: Long, val lane: Lane, val startedMs: Long?)
+    private val pending = LinkedHashMap<Long, Pending>()
     @Synchronized fun bindProduction(window: ProductionWindow) {
         production = window
         reset(false)
@@ -67,7 +68,7 @@ internal class ArchiveForwardBufferPolicy {
         video.clear(); audio.clear(); caption.clear()
         if (!enabled) { audioChild = -1; captionChild = -1 }
     }
-    @Synchronized fun startChild(taskId: Long, child: Int, retryCount: Int = 0) {
+    @Synchronized fun startChild(taskId: Long, child: Int, retryCount: Int = 0, startedMs: Long? = null) {
         val lane = when {
             child == 0 -> Lane.VIDEO
             child > 0 && child == audioChild -> Lane.AUDIO
@@ -78,12 +79,15 @@ internal class ArchiveForwardBufferPolicy {
         // Media3 1.11.1 reports every retry start. A successful retry is
         // not a clean delivery observation; require fresh selected loads.
         if (retryCount != 0) { reset(); return }
-        start(taskId, lane)
+        start(taskId, lane, startedMs)
     }
-    @Synchronized fun start(taskId: Long, lane: Lane) {
+    @Synchronized fun start(taskId: Long, lane: Lane, startedMs: Long? = null) {
         if (!eligible) return
+        if (guardInFlightService && (pending.size >= 128 || pending.containsKey(taskId))) {
+            reset(); return
+        }
         if (pending.size >= 128) pending.remove(pending.keys.first())
-        pending[taskId] = generation to lane
+        pending[taskId] = Pending(generation, lane, startedMs)
     }
     @Synchronized fun cancel(taskId: Long) { pending.remove(taskId) }
     @Synchronized fun failure(taskId: Long) {
@@ -91,11 +95,11 @@ internal class ArchiveForwardBufferPolicy {
     }
     @Synchronized fun complete(taskId: Long, loadMs: Long, mediaMs: Long, nowMs: Long) {
         val owner = pending.remove(taskId) ?: return
-        if (!eligible || owner.first != generation) return
+        if (!eligible || owner.generation != generation) return
         if (loadMs !in 0..60_000 || mediaMs !in 500..15_000 || nowMs < 0) {
             reset(); return
         }
-        val samples = when (owner.second) {
+        val samples = when (owner.lane) {
             Lane.VIDEO -> video
             Lane.AUDIO -> audio
             Lane.CAPTION -> caption
@@ -110,6 +114,19 @@ internal class ArchiveForwardBufferPolicy {
         val producer = production?.cost(nowMs, speed) ?: return null
         val hasCaption = captionChild > 0
         if (hasCaption && (!caption.ready(nowMs) || !caption.sustainable(speed))) return null
+        // An observed in-flight service overrun invalidates the historical
+        // qualification, never the delegate's mandatory loading decision.
+        if (guardInFlightService && pending.values.any { task ->
+                val started = task.startedMs
+                val bound = when (task.lane) {
+                    Lane.VIDEO -> maxOf(producer, video.worstLoad())
+                    Lane.AUDIO -> audio.worstLoad()
+                    Lane.CAPTION -> if (hasCaption) caption.worstLoad() else 0L
+                }
+                started == null || started < 0L || nowMs < started || nowMs - started > bound
+            }) {
+            reset(); return null
+        }
         val segment = maxOf(video.maxMedia(), audio.maxMedia(), if (hasCaption) caption.maxMedia() else 0L)
         // A cached Media3 read cannot hide slow upstream production.
         // Keep three segments + two worst serial service intervals, never

@@ -1255,7 +1255,8 @@ class FeedPlayer(
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
                     if (current() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA)
-                        archiveForwardBuffers.startChild(loadEventInfo.loadTaskId, child, retryCount)
+                        archiveForwardBuffers.startChild(loadEventInfo.loadTaskId, child, retryCount,
+                            loadEventInfo.elapsedRealtimeMs)
                 }
                 override fun onLoadCompleted(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
