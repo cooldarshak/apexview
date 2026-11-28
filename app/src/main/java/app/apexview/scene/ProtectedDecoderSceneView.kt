@@ -187,6 +187,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private fun applyDecoderBufferSize(owner: SurfaceTexture, width: Int, height: Int) {
         if (decoderTexture !== owner || !DecoderBufferSizePolicy.needsRequest(
                 graphicsAtlasWidth, graphicsAtlasHeight, width, height)) return
+        // A failed platform call may leave acceptance unknown. Never skip a
+        // subsequent request based on the formerly accepted size in that case.
+        graphicsAtlasWidth = 0
+        graphicsAtlasHeight = 0
         owner.setDefaultBufferSize(width, height)
         graphicsAtlasWidth = width
         graphicsAtlasHeight = height

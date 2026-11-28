@@ -4659,6 +4659,7 @@ class AppState(
         preferFastStart = preferFastStart,
         initialDecoderLowLatencyTrial = settings.decoderLowLatencyTrial,
         initialArchiveSoftBudgetMiB = settings.archiveSoftBudgetMiB,
+        initialArchiveInFlightGuardTrial = settings.archiveInFlightGuardTrial,
     ).also { if (castPlaybackHandedOff) it.suspendForRemotePlayback(true) }
 
     /**

@@ -125,6 +125,15 @@ class Settings(context: Context) {
         prefs.edit().putInt("archiveSoftBudgetMiB", value).apply()
     }
 
+    // Independent clear archive risk guard A/B. Default remains the installed
+    // loading policy until adverse-rate and physical playback evidence passes.
+    var archiveInFlightGuardTrial by mutableStateOf(prefs.getBoolean("archiveInFlightGuardTrial", false))
+        private set
+    fun updateArchiveInFlightGuardTrial(value: Boolean) {
+        archiveInFlightGuardTrial = value
+        prefs.edit().putBoolean("archiveInFlightGuardTrial", value).apply()
+    }
+
     // Independent free-only allocator trial; default remains the installed behavior.
     var steadyArchiveFreeTrimTrial by mutableStateOf(prefs.getBoolean("steadyArchiveFreeTrimTrial", false))
         private set

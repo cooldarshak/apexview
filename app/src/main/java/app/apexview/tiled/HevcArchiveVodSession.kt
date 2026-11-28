@@ -191,14 +191,7 @@ internal class HevcArchiveVodSession(
         val pps = sourceTiles.first().pps
         val columns = if (pps.tilesEnabled) pps.numTileColumns else 1
         val rows = if (pps.tilesEnabled) pps.numTileRows else 1
-        (0 until plan.columns * plan.rows).flatMap { slot ->
-            val feed = slot.coerceAtMost(sourceInputs.lastIndex)
-            (0 until rows).flatMap { row -> (0 until columns).map { column ->
-                HevcTizenGridComposer.CellSelection(feed, row * columns + column,
-                    (slot % plan.columns) * columns + column,
-                    (slot / plan.columns) * rows + row)
-            } }
-        }
+        HevcUniformArchiveLayout.cells(plan,sourceInputs.size,columns,rows)
     }
     // Separate bounded execution lanes. The group permit limits admission before
     // submitting per-feed jobs; a canceled Future is purged rather than occupying

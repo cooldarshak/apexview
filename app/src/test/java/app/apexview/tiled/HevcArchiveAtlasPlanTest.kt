@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HevcArchiveAtlasPlanTest {
+    @Test fun sharedUniformLayoutPreservesEverySourceAndRasterFillerMapping() {
+        val plan = HevcArchiveAtlasPlan(2,2)
+        val cells = HevcUniformArchiveLayout.cells(plan,3,2,2)
+        assertEquals(16,cells.size)
+        for (slot in 0..3) for (tile in 0..3) {
+            val cell = cells[slot*4+tile]
+            assertEquals(minOf(slot,2),cell.feedIndex)
+            assertEquals(tile,cell.sourceTileIndex)
+            assertEquals((slot%2)*2+tile%2,cell.outputColumn)
+            assertEquals((slot/2)*2+tile/2,cell.outputRow)
+        }
+        assertEquals(16,cells.map { it.outputColumn to it.outputRow }.toSet().size)
+    }
+
     @Test fun areaEvidenceDoesNotTreatFeasibleUniformPlanAsMinimum() {
         val legacy = HevcArchiveAtlasPlan.choose(3, 960, 544, 1920, 1632)!!
         assertEquals(HevcArchiveAtlasPlan(2, 2), legacy)

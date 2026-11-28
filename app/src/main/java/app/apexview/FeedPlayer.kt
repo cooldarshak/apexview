@@ -138,6 +138,7 @@ class FeedPlayer(
     preferFastStart: Boolean = false,
     initialDecoderLowLatencyTrial: Boolean = false,
     initialArchiveSoftBudgetMiB: Int = 55,
+    initialArchiveInFlightGuardTrial: Boolean = false,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -365,7 +366,7 @@ class FeedPlayer(
     private val diagnosticId = System.identityHashCode(this)
     private val playbackAllocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
     private val sourceAllocations = Media3SourceAllocationLedger()
-    private val archiveForwardBuffers = ArchiveForwardBufferPolicy()
+    private val archiveForwardBuffers = ArchiveForwardBufferPolicy(initialArchiveInFlightGuardTrial)
     private val archiveOptionalSoftBudgetBytes = initialArchiveSoftBudgetMiB.toLong() * 1024L * 1024L
 
     /** Same selected-lane qualification as the archive LoadControl. Only

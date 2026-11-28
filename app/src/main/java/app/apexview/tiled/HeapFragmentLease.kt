@@ -53,11 +53,11 @@ internal class HeapFragmentLease private constructor(private val shared: Shared)
             private var cursor = 0
             private var retired = false
             override fun read(): Int {
-                check(!retired)
+                check(!closed && !retired)
                 return if (cursor == size) -1 else shared.bytes[cursor++].toInt() and 255
             }
             override fun read(target: ByteArray, offset: Int, length: Int): Int {
-                check(!retired)
+                check(!closed && !retired)
                 require(offset >= 0 && length >= 0 && offset <= target.size - length)
                 if (length == 0) return 0
                 val amount = minOf(length, size - cursor)
@@ -66,7 +66,7 @@ internal class HeapFragmentLease private constructor(private val shared: Shared)
                 cursor += amount
                 return amount
             }
-            override fun available(): Int { check(!retired); return size - cursor }
+            override fun available(): Int { check(!closed && !retired); return size - cursor }
             override fun close() { retired = true }
         }
         return try { action(stream) } finally { stream.close() }

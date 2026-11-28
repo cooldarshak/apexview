@@ -63,7 +63,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
      * Identity is process-local; pending count is observed callbacks, not allocator
      * ownership or a forecast of outstanding bytes. */
     @Synchronized fun diagnosticFields(): String =
-        "policyId=$diagnosticId generation=$generation eligible=$eligible " +
+        "policyId=$diagnosticId generation=$generation eligible=$eligible inFlightGuard=$guardInFlightService " +
             "audioChild=$audioChild captionChild=$captionChild observedPending=${pending.size}"
     @Synchronized fun bindProduction(window: ProductionWindow) {
         production = window

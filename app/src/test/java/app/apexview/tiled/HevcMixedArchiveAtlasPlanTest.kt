@@ -19,6 +19,26 @@ class HevcMixedArchiveAtlasPlanTest {
         return HevcMixedArchiveAtlasPlan.Source(vps, sps, pps)
     }
 
+    @Test fun exactUniformCandidateUsesValidatedSourceGridAndMandatoryAdmission() {
+        val src = source()
+        // Fixture must be fully CTB aligned, otherwise candidate packing may
+        // legitimately fail at a partial non-final edge.
+        assumeTrue(src.sps.width % src.sps.ctbSize == 0 && src.sps.height % src.sps.ctbSize == 0)
+        val sources = List(3) { src }
+        val w = src.sps.width
+        val h = src.sps.height
+        var calls = 0
+        assertNull(HevcUniformArchiveLayout.candidate(sources,2*w,3*h) { calls++; false })
+        assertTrue(calls > 0)
+        val candidate = HevcUniformArchiveLayout.candidate(sources,2*w,3*h) { true }!!
+        assertEquals(HevcArchiveAtlasPlan(1,3),candidate.atlas)
+        assertEquals(w,candidate.geometry.codedWidth)
+        assertEquals(3*h,candidate.geometry.codedHeight)
+        assertEquals(setOf(0,1,2),candidate.cells.map { it.feedIndex }.toSet())
+        assertNull(HevcUniformArchiveLayout.candidate(listOf(src,src,
+            src.copy(sps=src.sps.copy(width=src.sps.width+1))),2*w,3*h) { error("mismatch must reject before admission") })
+    }
+
     @Test fun equalSourcesHaveExactlyTwoCodedPicturesAndOneSourceRectPerFeed() {
         val sample = source()
         val selected = HevcMixedArchiveAtlasPlan.choose(listOf(sample, sample),
