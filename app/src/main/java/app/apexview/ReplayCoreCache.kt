@@ -42,9 +42,17 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                               private val diagnostic: (String) -> Unit = {}) {
     private val folder = File(directory, "replay-timing")
     private val file = File(folder, "$contentId.bin")
+    // A completed map is useful even when the slow tower merge never finishes.
+    private val mapFile = File(folder, "$contentId.map.bin")
     private val preview = File(File(directory, "replay-previews"), "$contentId.bin")
 
     fun read(nativeStorage: Boolean = false, checkActive: () -> Unit): ReplayCore? = readFile(file, null, nativeStorage, checkActive)
+
+    fun readMap(nativeStorage: Boolean = false, checkActive: () -> Unit): ReplayCore? =
+        readFile(mapFile, null, nativeStorage, checkActive, mapOnly = true)
+
+    fun writeMap(core: ReplayCore, checkActive: () -> Unit): Boolean =
+        writeFile(mapFile, core, null, checkActive, mapOnly = true)
 
     fun deletePreview() {
         preview.delete()
@@ -53,8 +61,9 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
     fun readPreview(positionMs: Long, nativeStorage: Boolean = false, checkActive: () -> Unit): ReplayCore? =
         readFile(preview, positionMs, nativeStorage, checkActive)
 
-    private fun readFile(file: File, previewPositionMs: Long?, nativeStorage: Boolean, checkActive: () -> Unit): ReplayCore? {
-        val kind = if (previewPositionMs == null) "core" else "preview"
+    private fun readFile(file: File, previewPositionMs: Long?, nativeStorage: Boolean, checkActive: () -> Unit,
+                         mapOnly: Boolean = false): ReplayCore? {
+        val kind = if (mapOnly) "map-core" else if (previewPositionMs == null) "core" else "preview"
         fun miss(reason: String): ReplayCore? {
             diagnostic("Replay $kind cache content=$contentId result=$reason")
             return null
@@ -161,7 +170,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 if (towerFrom != null && (towerThrough == null || towerFrom > towerThrough)) return miss("invalid-coverage")
                 val validMap = outline.size >= 8 && outline.size % 2 == 0 && tracks.isNotEmpty()
                 val independent = previewPositionMs != null && version == PREVIEW_VERSION
-                val validTopics = if (independent) (validMap || laps.isNotEmpty()) &&
+                val validTopics = if (mapOnly) validMap && laps.isEmpty() && states.isEmpty() && parts.isEmpty()
+                else if (independent) (validMap || laps.isNotEmpty()) &&
                     (tracks.isEmpty() || validMap) else validMap && laps.isNotEmpty()
                 if (outline.size % 2 != 0 || drivers.isEmpty() || !validTopics ||
                     input.read() != -1) return miss("invalid-payload")
@@ -175,7 +185,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         }
     }
 
-    fun write(core: ReplayCore, checkActive: () -> Unit): Boolean = writeFile(file, core, null, checkActive)
+    fun write(core: ReplayCore, checkActive: () -> Unit): Boolean =
+        writeFile(file, core, null, checkActive).also { if (it) mapFile.delete() }
 
     fun writePreview(session: SessionTiming, positionMs: Long, utcMs: Long, checkActive: () -> Unit): Boolean {
         val path = session.radioBase.removePrefix(LiveTimingArchive.BASE)
@@ -210,15 +221,34 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
             checkActive()
             history.previewWindow(towerFrom, towerThrough)?.let { number to it }
         }.toMap()
-        val core = ReplayCore(path, session.type, session.drivers, tracks, states,
-            if (hasMap) session.outline else FloatArray(0),
-            hasMap && session.hasStartFinish, session.startUtcMs, laps, emptyList(), towerFrom, towerThrough)
+        // One slow/temporarily unavailable topic must not overwrite a genuinely
+        // clock-covered saved panel. The old snapshot is already window-bounded.
+        // Never borrow from a different archive, corrected clock or authoritative
+        // empty index. Do not decode an old snapshot when both panels are ready.
+        val prior = if ((!hasMap && !session.positionsIndexed) || (!hasTower && !session.towerIndexed))
+            readPreview(positionMs, false, checkActive)?.takeIf {
+                it.path == path && it.type == session.type && it.startUtc == session.startUtcMs
+            } else null
+        val priorMap = prior?.takeIf { !hasMap && !session.positionsIndexed &&
+            it.outline.size >= 8 && it.tracks.values.any { track -> track.hasPositionAt(utcMs) } }
+        val priorTower = prior?.takeIf { !hasTower && !session.towerIndexed &&
+            utcMs >= (it.previewTowerFromUtc ?: Long.MAX_VALUE) &&
+            utcMs <= (it.previewTowerThroughUtc ?: Long.MIN_VALUE) &&
+            it.laps.values.any { history -> history.hasRankAt(utcMs) } }
+        val core = ReplayCore(path, session.type, session.drivers, priorMap?.tracks ?: tracks,
+            priorTower?.states ?: states,
+            if (hasMap) session.outline else priorMap?.outline ?: FloatArray(0),
+            if (hasMap) session.hasStartFinish else priorMap?.hasStartFinish == true,
+            session.startUtcMs, priorTower?.laps ?: laps, emptyList(),
+            priorTower?.previewTowerFromUtc ?: towerFrom, priorTower?.previewTowerThroughUtc ?: towerThrough)
         return writeFile(preview, core, positionMs, checkActive)
     }
 
-    private fun writeFile(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit): Boolean {
+    private fun writeFile(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit,
+                          mapOnly: Boolean = false): Boolean {
         val validMap = core.outline.size >= 8 && core.outline.size % 2 == 0 && core.tracks.isNotEmpty()
-        val validTopics = if (previewPositionMs == null) validMap && core.laps.isNotEmpty()
+        val validTopics = if (mapOnly) validMap && core.laps.isEmpty() && core.states.isEmpty() && core.parts.isEmpty()
+            else if (previewPositionMs == null) validMap && core.laps.isNotEmpty()
             else (validMap || core.laps.isNotEmpty()) && (core.tracks.isEmpty() || validMap)
         if (core.drivers.isEmpty() || !validTopics) return false
         val destination = file.parentFile ?: return false

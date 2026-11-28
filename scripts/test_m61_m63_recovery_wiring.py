@@ -12,6 +12,7 @@ class RecoveryWiringTest(unittest.TestCase):
         owner = self.source("cast/local/BakedCastPresentationOwner.kt")
         viewer = self.source("Viewer.kt")
         self.assertIn("BakedPresentationCanvas(app, output, logicalWidth, logicalHeight, session)", owner)
+        self.assertIn("renderContent(output, logicalWidth, logicalHeight)", owner)
         self.assertIn("if (app.bakedCastSession !== session) return", viewer)
         self.assertIn("if (captureOverlay == null || bakedSession == null) return@LaunchedEffect", viewer)
         self.assertIn("view?.stopBakedCast(bakedSession)", viewer)
@@ -24,8 +25,23 @@ class RecoveryWiringTest(unittest.TestCase):
 
     def test_current_selection_and_receiver_before_load(self):
         app = self.source("AppState.kt")
-        self.assertIn("check(tiles.map { it.id to it.feed.sourceStream.profileLabel } == selected)", app)
+        self.assertIn("check(tiles.map { it.id to it.feed.sourceStream.profileLabel } == selected &&", app)
         self.assertIn("check(localChosen == originalLocal", app)
+
+    def test_baked_receiver_terminal_and_custom_ack(self):
+        app = self.source("AppState.kt")
+        self.assertIn("rendered && !baked.receiverRendering", app)
+        self.assertIn("state == 0 && packetId == localLoadId && bakedCastSession?.receiverRendering == true", app)
+        self.assertIn("duration > 0 && bakedCastSession == null", app)
+
+    def test_map_index_checkpoint_precedes_tower_wait(self):
+        timing = self.source("LiveTiming.kt")
+        cache = self.source("ReplayCoreCache.kt")
+        self.assertIn("replayCache?.readMap(nativeRequested())", timing)
+        self.assertLess(timing.index("replayCache.writeMap(mapCore)"), timing.index("historyTask.await()"))
+        self.assertIn("it.path == path && it.type == type", timing)
+        self.assertIn("priorTower?.laps ?: laps", cache)
+        self.assertIn("priorMap?.tracks ?: tracks", cache)
 
     def test_incomplete_archive_never_commits_core(self):
         timing = self.source("LiveTiming.kt")

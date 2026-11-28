@@ -361,7 +361,9 @@ class AppState(
                 if (!matches) { checkGoogleOwnership(remote); return }
                 googleOwnershipWatchdog?.cancel(); googleOwnershipWatchdog = null
                 if (applyGoogleOwnedPlaybackSettings(remote)) return
-                if (remote.isPlaying && !baked.receiverRendering) {
+                val rendered = !usesLayoutCastReceiver ||
+                    app.apexview.cast.CastRecoveryPolicy.matchesRenderingAck(googleLoadId, googleRenderingAckId)
+                if ((remote.isPlaying || usesLayoutCastReceiver && remote.isPaused) && rendered && !baked.receiverRendering) {
                     googleLoadWatchdog?.cancel(); googleLoadWatchdog = null
                     baked.receiverRendering = true
                     singleDecoderScenePlayer?.player?.volume = 0f
@@ -783,8 +785,15 @@ class AppState(
                         remoteCastClock.update((time * 1000).toLong(), false, speed.toFloat(), (duration * 1000).toLong())
                         if (body.optBoolean("finished")) playing = false
                         releaseCastRelay(); castStatus = "TV playback stopped. Playback returned to this device."
+                    } else if (state == 0 && packetId == localLoadId && bakedCastSession?.receiverRendering == true) {
+                        // The baked sender still owns the source decoder; it never sets
+                        // castPlaybackHandedOff. A confirmed receiver stop must retire it.
+                        if (body.optBoolean("finished")) playing = false
+                        releaseCastRelay()
+                        castStatus = "TV playback stopped. Playback returned to this device."
+                        message = castStatus
                     } else if (state in 1..2) {
-                        if (duration > 0) durationMs = (duration * 1000).toLong()
+                        if (duration > 0 && bakedCastSession == null) durationMs = (duration * 1000).toLong()
                         castRemoteBuffering = body.optBoolean("buffering")
                         bakedCastSession?.updateReceiverBuffering(castRemoteBuffering)
                         remoteCastClock.reconcile((time * 1000).toLong(), state == 1 && !castRemoteBuffering, speed.toFloat(), (duration * 1000).toLong())
@@ -1273,8 +1282,9 @@ class AppState(
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 check(generation == castPreparationGeneration && bakedCastSession === next &&
                     host.archiveSceneSession === archive) { "Cast source changed" }
-                check(tiles.map { it.id to it.feed.sourceStream.profileLabel } == selected) {
-                    "Feeds changed before Cast was ready"
+                check(tiles.map { it.id to it.feed.sourceStream.profileLabel } == selected &&
+                    (tiles.firstOrNull { it.audible } ?: tiles.firstOrNull())?.feed?.sourceStream?.profileLabel == audible) {
+                    "Feeds or commentary changed before Cast was ready"
                 }
                 check(localChosen == originalLocal && (if (originalLocal) localReady && localConnection === originalConnection
                     else originalGoogleReceiver != null && googleCastRemoteClient === originalGoogleReceiver)) { "TV disconnected during preparation" }

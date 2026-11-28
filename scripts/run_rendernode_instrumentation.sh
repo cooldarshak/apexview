@@ -178,7 +178,7 @@ cat "$async_report" >> "$report"
 cast_report="${RUNNER_TEMP:?}/pitwall-baked-cast-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.BakedCastCaptureAndroidTest \
-  'OK (1 test)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
+  'OK (2 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
 cat "$cast_report" >> "$report"
 
 # Independent Android-runtime coverage for archive delivery and memory ownership.

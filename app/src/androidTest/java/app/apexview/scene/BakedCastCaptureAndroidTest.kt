@@ -2,6 +2,10 @@ package app.apexview.scene
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
@@ -10,7 +14,9 @@ import android.os.HandlerThread
 import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import app.apexview.cast.local.BakedCastPresentationOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -22,11 +28,69 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BakedCastCaptureAndroidTest {
+    @Test fun privatePresentationUsesLogicalSizeAndRecordsRealOverlay() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext.applicationContext
+        val activity = instrumentation.startActivitySync(
+            Intent(context, SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as SingleDecoderSceneTestActivity
+        val drain = HandlerThread("PitwallPrivatePresentationTest").apply { start() }
+        var sink: ImageReader? = null
+        var display: VirtualDisplay? = null
+        var presentation: BakedCastPresentationOwner.ProducerPresentation? = null
+        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0f, 0f, 1f) }, Color.BLACK)
+        val logical = AtomicReference<Pair<Int, Int>?>()
+        val composed = CountDownLatch(1)
+        val drawn = CountDownLatch(1)
+        try {
+            instrumentation.runOnMainSync {
+                assertFalse(overlay.hasRecordedFrame())
+                val reader = ImageReader.newInstance(16, 16, PixelFormat.RGBA_8888, 2)
+                sink = reader
+                reader.setOnImageAvailableListener({ source ->
+                    runCatching { source.acquireLatestImage()?.close() }
+                }, Handler(drain.looper))
+                val virtual = checkNotNull(context.getSystemService(DisplayManager::class.java)
+                    .createVirtualDisplay("Pitwall private logical-size test", 320, 180, 160, reader.surface,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION))
+                display = virtual
+                val owner = BakedCastPresentationOwner.ProducerPresentation(context, virtual.display, 320, 180) { _, w, h ->
+                    SideEffect { logical.set(w to h); composed.countDown() }
+                    Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = false)) {
+                        drawRect(androidx.compose.ui.graphics.Color.Green)
+                        drawn.countDown()
+                    }
+                }
+                presentation = owner
+                owner.show()
+            }
+            assertTrue("Private composition was not created", composed.await(10, TimeUnit.SECONDS))
+            assertEquals(320 to 180, logical.get())
+            assertTrue("Private display did not record an overlay", drawn.await(10, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync { assertTrue(overlay.hasRecordedFrame()) }
+        } finally {
+            instrumentation.runOnMainSync {
+                try { presentation?.dismiss() }
+                finally {
+                    display?.release()
+                    sink?.setOnImageAvailableListener(null, null)
+                    activity.finish()
+                }
+            }
+            drain.quitSafely()
+            drain.join(5000L)
+            sink?.close()
+        }
+    }
+
     @Test fun directEglKeepsViewerLayerAlphaAndPositionAfterAnUpdate() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(

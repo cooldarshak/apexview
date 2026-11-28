@@ -1017,6 +1017,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         suspend fun loadCore(): ReplayCore = coroutineScope {
             val (path, type) = archiveSession()
             progress("Archive session resolved: $path · type=$type")
+            val cacheJob = coroutineContext
+            val cachedMap = replayCache?.readMap(nativeRequested()) { cacheJob.ensureActive() }
+                ?.takeIf { it.path == path && it.type == type }
+            if (cachedMap != null) progress("Completed map index restored · cars=${cachedMap.tracks.size}")
             val driverTask = async { parseDrivers(JSONObject(fetchStage(path + "DriverList.json"))) }
             val heartbeatTask = async { parseStreamStart(fetchStage(path + "Heartbeat.jsonStream")) }
             val positionClock = CompletableDeferred<Long?>()
@@ -1111,6 +1115,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 }
             }
             val positionsTask = async(Dispatchers.IO) {
+                if (cachedMap != null) {
+                    positionClock.complete(cachedMap.startUtc)
+                    return@async null
+                }
                 progress("Streaming and parsing Position.z.jsonStream…")
                 val job = coroutineContext
                 try {
@@ -1552,23 +1560,22 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             progress("Loading track positions while timing history parses…")
             val positionParseStarted = android.os.SystemClock.elapsedRealtime()
             val positionReport = positionsTask.await()
-            val tracks = positionReport.tracks
-            progress(
+            val tracks = positionReport?.tracks.orEmpty()
+            if (positionReport != null) progress(
                 "PARSED positions · records=${positionReport.decodedRecords}/${positionReport.inputRecords}, " +
                     "samples=${positionReport.positionSamples}, cars=${tracks.size}, malformed=${positionReport.malformedRecords} · " +
                     "${android.os.SystemClock.elapsedRealtime() - positionParseStarted}ms"
             )
-            if (tracks.isEmpty()) {
+            if (cachedMap == null && tracks.isEmpty()) {
                 progress("Track positions unavailable; continuing to load timing tower")
             }
 
             val geometryStarted = android.os.SystemClock.elapsedRealtime()
             progress("Building the track map while timing tower finishes · cars=${tracks.size}")
-            val traced = withContext(Dispatchers.Default) {
+            val traced = cachedMap?.outline ?: withContext(Dispatchers.Default) {
                 traceStage("map-outline") { _ -> traceOutline(tracks.values.toList()) }
             }
-            val totalPositionSamples = tracks.values.sumOf { it.size }
-            val built = withContext(Dispatchers.Default) {
+            val built = cachedMap?.tracks ?: withContext(Dispatchers.Default) {
                 traceStage("map-track-arrays") { _ ->
                     val pool = SpeedTimestampPool(nativeRequested())
                     tracks.mapValues { (_, builder) ->
@@ -1576,6 +1583,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     }
                 }
             }
+            val totalPositionSamples = built.values.sumOf { it.n }
+            // Absolute position timestamps win over an inaccurate heartbeat.
+            val streamStart = cachedMap?.startUtc ?: positionReport?.streamStart
+                ?.takeIf { abs(it - initialStart) > STREAM_START_SLACK_MS } ?: initialStart
             withContext(Dispatchers.Main) {
                 positionsIndexed = built.isNotEmpty()
                 if (positionsIndexed) {
@@ -1584,7 +1595,17 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     publishTopics()
                 }
             }
-            progress(if (tracks.isEmpty()) "Track positions unavailable; loading timing history…" else "Track map available · loading timing history…")
+            // Save the complete map before awaiting the expensive tower merge.
+            // This uses the existing atomic, size-limited core format and disk LRU;
+            // no additional in-memory copy or native handle is retained by the cache.
+            if (cachedMap == null && positionReport != null && positionReport.malformedRecords == 0 &&
+                built.isNotEmpty() && traced.size >= 8 && replayCache != null) {
+                val mapCore = ReplayCore(path, type, drivers, built, emptyMap(), traced, false,
+                    streamStart, emptyMap(), emptyList())
+                val saved = replayCache.writeMap(mapCore) { cacheJob.ensureActive() }
+                checkpoint("map-index", "completed map checkpoint saved=$saved cars=${built.size}")
+            }
+            progress(if (built.isEmpty()) "Track positions unavailable; loading timing history…" else "Track map available · loading timing history…")
 
             val (sessionParts, initialHistory, historyStart) = historyTask.await()
             // Never publish/cache an incomplete core as authoritative. The existing
@@ -1595,7 +1616,6 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             }
             // Heartbeat anchors the stream clock. Some sessions have bad offsets; the cars' own
             // timestamps win when they disagree with it by more than a minute.
-            val streamStart = positionReport.streamStart?.takeIf { abs(it - initialStart) > STREAM_START_SLACK_MS } ?: initialStart
             val clockShift = streamStart - historyStart
             val history = if (clockShift == 0L) {
                 initialHistory

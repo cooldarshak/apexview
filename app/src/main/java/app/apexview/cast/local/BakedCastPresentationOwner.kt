@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.Display
 import android.view.WindowManager
+import android.view.Window
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -105,7 +107,9 @@ internal class BakedCastPresentationOwner(
             }
             display = virtual
             recordGraphicsOwner()
-            val presentation = ProducerPresentation(context, virtual.display, app, width, height, session)
+            val presentation = ProducerPresentation(context, virtual.display, width, height) { output, logicalWidth, logicalHeight ->
+                BakedPresentationCanvas(app, output, logicalWidth, logicalHeight, session)
+            }
             window = presentation
             presentation.setOnDismissListener {
                 if (!closed && window === presentation)
@@ -156,8 +160,10 @@ internal class BakedCastPresentationOwner(
         }
     }
 
-    private class ProducerPresentation(context: Context, display: Display, private val app: AppState,
-        private val width: Int, private val height: Int, private val session: BakedCastLiveSession) : Presentation(context, display) {
+    /** Real private-window implementation, also exercised without a network session by instrumentation. */
+    internal class ProducerPresentation(context: Context, display: Display,
+        private val width: Int, private val height: Int,
+        private val content: @Composable (Window, Int, Int) -> Unit) : Presentation(context, display) {
         private val owner = Owner()
         private var compose: ComposeView? = null
         override fun onCreate(savedInstanceState: Bundle?) {
@@ -170,10 +176,11 @@ internal class BakedCastPresentationOwner(
             // The View receiver also has width/height, initially zero.
             val logicalWidth = width
             val logicalHeight = height
+            val renderContent = content
             val view = ComposeView(context).apply {
                 setViewTreeLifecycleOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
-                setContent { AppTheme { BakedPresentationCanvas(app, output, logicalWidth, logicalHeight, session) } }
+                setContent { AppTheme { renderContent(output, logicalWidth, logicalHeight) } }
             }
             compose = view
             setContentView(view)

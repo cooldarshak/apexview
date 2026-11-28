@@ -255,7 +255,7 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertNotIn("val surfaceEpoch = outputReadiness.generation()", renderer)
             self.assertIn("coalescedTextureLatches=", renderer)
         viewer = contents(prefix + "Viewer.kt")
-        self.assertIn("key(host, app.protectedRollingSceneActive, secureRolling, independentClearSurface)", viewer)
+        self.assertIn("key(host, app.protectedRollingSceneActive, secureRolling, independentClearSurface, bakedSession)", viewer)
         self.assertGreaterEqual(viewer.count("kotlinx.coroutines.withTimeoutOrNull(5_000L)"), 2)
         state = contents(prefix + "AppState.kt")
         self.assertIn("playbackWork.coalesceSeek(scope, targetMs)", state)

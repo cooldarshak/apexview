@@ -175,6 +175,59 @@ class ReplayCoreCacheTest {
     }
 
     @Test
+    fun completedMapCheckpointSurvivesIncompleteTowerAndIsNotACompleteCore() {
+        val cache = ReplayCoreCache(temporary.root, 42)
+        val drivers = mapOf("16" to DriverInfo("16", "LEC", 42))
+        val track = DriverTrack(longArrayOf(1000, 2000, 3000), floatArrayOf(0f, 10f, 20f),
+            floatArrayOf(0f, 4f, 8f), 3)
+        val map = ReplayCore("2026/Race/", "Race", drivers, mapOf("16" to track),
+            emptyMap(), floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f), false, 1000L,
+            emptyMap(), emptyList())
+        assertTrue(cache.writeMap(map) {})
+        assertNull(cache.read {})
+        val restored = requireNotNull(cache.readMap {})
+        assertEquals(map.path, restored.path)
+        assertEquals(track.at(1500L), restored.tracks.getValue("16").at(1500L))
+        assertTrue(restored.laps.isEmpty())
+        val snapshot = DriverLaps.Snapshot(4, List(3) { null }, List(3) { null },
+            null, null, false, null, null)
+        val tower = mapOf("16" to DriverLaps(longArrayOf(1000L), listOf(snapshot), longArrayOf()))
+        val full = ReplayCore(map.path, map.type, drivers, map.tracks, emptyMap(), map.outline,
+            false, 1000L, tower, emptyList())
+        assertTrue(!cache.writeMap(full) {})
+        assertTrue(cache.write(full) {})
+        assertNull(cache.readMap {})
+        assertEquals(4, cache.read {}?.laps?.get("16")?.at(1500L)?.position)
+    }
+
+    @Test
+    fun alternatingPartialPreviewWritesRetainOnlyClockCoveredOtherPanel() {
+        val cache = ReplayCoreCache(temporary.root, 43)
+        val drivers = mapOf("16" to DriverInfo("16", "LEC", 42))
+        val snapshot = DriverLaps.Snapshot(4, List(3) { null }, List(3) { null },
+            null, null, false, null, null)
+        val laps = mapOf("16" to DriverLaps(longArrayOf(1000L), listOf(snapshot), longArrayOf()))
+        val track = DriverTrack(longArrayOf(1000, 2000, 3000), floatArrayOf(0f, 10f, 20f),
+            floatArrayOf(0f, 4f, 8f), 3)
+        val outline = floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f)
+        fun timing(map: Boolean, tower: Boolean, start: Long = 1000L) =
+            SessionTiming("Race", drivers, if (map) mapOf("16" to track) else emptyMap(), emptyMap(),
+                if (map) outline else FloatArray(0), false, emptyList(), start,
+                laps = if (tower) laps else emptyMap(), radioBase = LiveTimingArchive.BASE + "2026/Race/").apply {
+                archivePartial = true
+                previewTowerFromUtc = 1000L
+                towerThroughUtc = 3000L
+            }
+        assertTrue(cache.writePreview(timing(false, true), 1000L, 2000L) {})
+        assertTrue(cache.writePreview(timing(true, false), 1000L, 2000L) {})
+        val both = requireNotNull(cache.readPreview(1000L) {})
+        assertEquals(4, both.laps.getValue("16").at(2000L)?.position)
+        assertEquals(track.at(2000L), both.tracks.getValue("16").at(2000L))
+        assertTrue(cache.writePreview(timing(true, false, 1100L), 1000L, 2000L) {})
+        assertTrue(requireNotNull(cache.readPreview(1000L) {}).laps.isEmpty())
+    }
+
+    @Test
     fun reusesOnlyARecentPreviouslyObservedClock() {
         val saved = ReplayClockAnchor(baseMs = 1_791_719_700_480L, observedAtMs = 1_794_989_000_000L)
         val decoded = requireNotNull(ReplayClockAnchor.read(saved.encode(), saved.observedAtMs + 60_000))

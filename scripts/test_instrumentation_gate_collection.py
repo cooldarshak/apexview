@@ -34,7 +34,7 @@ case "$*" in
     case "$name" in
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
-      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest) echo 'OK (2 tests)' ;;
+      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|BakedCastCaptureAndroidTest) echo 'OK (2 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;
 esac
