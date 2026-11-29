@@ -152,6 +152,32 @@ class ArchiveForwardBufferPolicyTest {
         assertEquals(mandatory,policy.target(2501,1.5f))
     }
 
+    @Test fun guardedTaskCollisionCannotRequalifyFromFreshSamplesUntilLifecycleReset() {
+        val policy = ArchiveForwardBufferPolicy(guardInFlightService = true)
+        val producer = ArchiveForwardBufferPolicy.ProductionWindow()
+        repeat(6) { producer.record(500, 6000, 1000L + it) }
+        policy.bindProduction(producer)
+        policy.select(true, 1, -1)
+        fun qualify(first: Long) {
+            for (lane in 0..1) repeat(6) { n ->
+                val task = first + lane * 100L + n
+                policy.startChild(task, lane, startedMs = 1000L + n)
+                policy.complete(task, 500, 6000, 1500L + n, 1024L)
+            }
+        }
+        qualify(0)
+        assertNotNull(policy.target(2000, 1f))
+        policy.startChild(999L, 0, startedMs = 2000L)
+        policy.startChild(999L, 0, startedMs = 2000L)
+        qualify(1000)
+        assertNull(policy.target(2001, 1f))
+        assertNull(policy.optionalTarget(2001, 1f))
+        assertNull(policy.transferForecast(2001))
+        policy.reset()
+        qualify(2000)
+        assertNotNull(policy.target(2001, 1f))
+    }
+
     @Test fun bytePressureNeverCutsBelowMeasuredLowWatermark() {
         val hold = ArchiveBufferHold()
         val target = ArchiveForwardBufferPolicy.Target(19_000_000L, 25_000_000L, 1L)
