@@ -84,6 +84,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         preferredHeights: Map<String, Int> = emptyMap(),
         coldNativeProbe: android.content.Context? = null,
         primaryProgramme: String = clockLabel,
+        compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         try { return withContext(Dispatchers.IO) {
@@ -195,7 +196,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             try {
                 session = HevcArchiveVodSession(reader, owned, clockLabel, maximumOutputWidth = maximumOutputWidth,
                     audioUri = audio, audioUris = selectableAudioUris,
-                    offeredSourceDimensions = offeredSourceDimensions)
+                    offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)

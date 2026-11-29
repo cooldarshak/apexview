@@ -114,6 +114,14 @@ class Settings(context: Context) {
         decoderLowLatencyTrial = value
         prefs.edit().putBoolean("decoderLowLatencyTrial", value).apply()
     }
+    // M75: explicit trial only, baseline route remains the installed default.
+    var compactClearAtlasTrial by mutableStateOf(prefs.getBoolean("compactClearAtlasTrial", false))
+        private set
+    fun updateCompactClearAtlasTrial(value: Boolean) {
+        compactClearAtlasTrial = value
+        prefs.edit().putBoolean("compactClearAtlasTrial",value).apply()
+    }
+
     // Independent archive-only admission trial, applied at player creation.
     // Preserve the existing 55 MiB default and all mandatory time floors.
     var archiveSoftBudgetMiB by mutableStateOf(

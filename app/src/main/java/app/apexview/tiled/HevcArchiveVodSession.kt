@@ -42,6 +42,7 @@ internal class HevcArchiveVodSession(
     stableAudioUris: Set<Uri> = emptySet(),
     captionSources: Map<String, ArchiveCaptionSource> = emptyMap(),
     val offeredSourceDimensions: Map<String, List<Pair<Int, Int>>> = emptyMap(),
+    private val compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
 ) : AutoCloseable {
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
@@ -186,6 +187,46 @@ internal class HevcArchiveVodSession(
         HevcArchiveAtlasPlan.choose(sourceInputs.size, sps.width, sps.height,
             maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT)
     }
+    // Chosen before the first publication, then frozen for every subsequent
+    // segment, seek and renderer mapping. Never switch geometry in-place.
+    @Volatile private var compactCandidate: HevcUniformArchiveLayout.Candidate? = null
+    private var compactDecisionMade = false
+    val compactTrialActive: Boolean get() = compactCandidate != null
+    val compactTrialCodecConfigured: Boolean get() = ClearCompactAtlasTrial.isConfigured(atlasDiagnosticSession)
+
+    private val compactSourceKeys: List<ClearCompactAtlasTrial.SourceKey>? by lazy {
+        sourceInputs.mapIndexed { i, input ->
+            val format = input.format ?: return@lazy null
+            val config = validatedInitializations[i].tracks.single().hevcConfiguration ?: return@lazy null
+            val identity = ClearAtlasCodecIdentity.fingerprint(config.parameterSetFingerprints) ?: return@lazy null
+            ClearCompactAtlasTrial.SourceKey(input.label,identity,format.id,format.width,format.height,format.bitrate)
+        }
+    }
+
+    /** Caller must have observed this exact session's actual rendered hardware
+     * codec. A candidate session can never certify another candidate. */
+    fun compactBaseline(codecName: String, speed: Float): ClearCompactAtlasTrial.Baseline? = synchronized(cacheLock) {
+        if (closed || initialization == null || compactTrialActive || mixedSourceRects.isNotEmpty() ||
+            codecName.isBlank() || !speed.isFinite() || speed !in 0.5f..1.5f) return@synchronized null
+        val keys = compactSourceKeys ?: return@synchronized null
+        ClearCompactAtlasTrial.Baseline(keys,codedWidth,codedHeight,frameRate,speed,codecName)
+    }
+
+    private fun compactUniformCandidate(rate: Double): HevcUniformArchiveLayout.Candidate? {
+        if (compactDecisionMade) return compactCandidate
+        compactDecisionMade = true
+        val baseline = compactTrialBaseline ?: return null
+        val atlas = uniformAtlasPlan ?: return null
+        val sps = sourceTiles.first().sps
+        if (!baseline.matches(compactSourceKeys,atlas.columns*sps.width,atlas.rows*sps.height,rate)) return null
+        compactCandidate = HevcUniformArchiveLayout.candidate(sourceTiles,maximumOutputWidth,
+            HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) { candidate ->
+            HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec,
+                candidate.geometry.codedWidth,candidate.geometry.codedHeight,rate*baseline.speed,sps)
+        }
+        return compactCandidate
+    }
+
     private val uniformCells: List<HevcTizenGridComposer.CellSelection> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val plan = requireNotNull(uniformAtlasPlan) { "No valid equal-source atlas geometry" }
         val pps = sourceTiles.first().pps
@@ -306,7 +347,21 @@ internal class HevcArchiveVodSession(
         val probe = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         val coldNativeRequested = nativeClear.requested
         // Prepare and verify the manifest without borrowing a full extra CMAF copy.
-        delivery.obtain(probe, copyForCaller = false)
+        try {
+            delivery.obtain(probe, copyForCaller = false)
+        } catch (error: ArchiveVodMediaException) {
+            // A rejected trial may retry the exact existing geometry once,
+            // but only before any initialization/fragment has been published.
+            if (!compactTrialActive || Thread.currentThread().isInterrupted ||
+                synchronized(cacheLock) { initialization != null || closed }) throw error
+            compactCandidate = null
+            compactDecisionMade = true
+            ClearCompactAtlasTrial.retire(atlasDiagnosticSession)
+            nativeClear.invalidateForSeek()
+            fillerDiagnosticAttempted = false
+            android.util.Log.w("ApexviewSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED retry=BASELINE_BEFORE_PUBLICATION")
+            delivery.obtain(probe, copyForCaller = false)
+        }
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
         // Validate the complete finite manifest with Media3 before any decoder is released.
         val parsed = synchronized(cacheLock) { checkOpen(); manifestOwner().retain() }.use { manifest ->
@@ -597,11 +652,12 @@ internal class HevcArchiveVodSession(
                 }) {
                 "Selected source resolutions have incompatible HEVC tile geometry for one decoder"
             } else null
-            val atlas = if (mixedAtlas == null) requireNotNull(uniformAtlasPlan) {
+            val compact = if (mixedAtlas == null && sourceInputs.size > 1) compactUniformCandidate(sourceRate) else null
+            val atlas = if (mixedAtlas == null) requireNotNull(compact?.atlas ?: uniformAtlasPlan) {
                 "Full archive feeds exceed composed picture size; choose fewer feeds or a lower common HEVC rendition"
             } else null
             val (frameRateNumerator, frameRateDenominator) = reducePositiveHevcFrameRate(trackScale, step)
-            val cells = mixedAtlas?.cells ?: uniformCells
+            val cells = mixedAtlas?.cells ?: compact?.cells ?: uniformCells
             checkOpen()
             val sourceInputBytes=batches.sumOf { batch -> batch.sumOf { it.size.toLong() } }
             val compositionStarted = System.nanoTime()
@@ -664,6 +720,22 @@ internal class HevcArchiveVodSession(
                 // JVM/reference routes have no such proof and inspect as before.
                 val report = produced.verifiedInitialization ?: CmafBoxInspector.inspect(composed.initializationSegment)
                 val outputTrack = report.tracks.single()
+                // Independently validated actual output, not the source SPS
+                // or a geometry-only guess. The candidate must also pass
+                // exact selected-codec capabilities for its emitted profile.
+                val compactProof = if (compact != null) {
+                    val baseline = requireNotNull(compactTrialBaseline)
+                    val cfg = requireNotNull(outputTrack.hevcConfiguration)
+                    val sps = cfg.sps.single()
+                    require(!outputTrack.encrypted && sps.width == compact.geometry.codedWidth &&
+                        sps.height == compact.geometry.codedHeight &&
+                        HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec,
+                            sps.width,sps.height,sourceRate*baseline.speed,sps)) {
+                        "Compact atlas output is not supported by the exact baseline codec"
+                    }
+                    ClearCompactAtlasTrial.CodecProof(baseline.codec,
+                        requireNotNull(ClearAtlasCodecIdentity.fingerprint(cfg.parameterSetFingerprints)))
+                } else null
                 // Container sync flags are insufficient proof of random access. The clear
                 // writer emits moof + mdat containing length-prefixed VCL NALs only.
                 val outputBytes = if (nativeFragment == null) composed.mediaFragments.single() else {
@@ -732,6 +804,7 @@ internal class HevcArchiveVodSession(
                     if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
                     nativeClear.publish(produced.nativeEpoch) {
                     if (initialization == null) {
+                        compactProof?.let { ClearCompactAtlasTrial.register(atlasDiagnosticSession,it) }
                         initialization = HeapFragmentLease.take(composed.initializationSegment)
                         publishedInitialization = true
                         timescale = trackScale
@@ -778,7 +851,7 @@ internal class HevcArchiveVodSession(
                             "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
                             "atlasParameterSets=$outputIdentity sourceParameterSets=$sourceParameterSets " +
                             "feeds=${sourceInputs.size} cells=${atlasColumns}x${atlasRows} " +
-                            "mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
+                            "compactTrial=${compact != null} mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
                             "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
                             "decodedPixels=$decodedPixels uniqueSourcePixels=$uniqueSourcePixels " +
                             "atlasExtraPixels=${decodedPixels - uniqueSourcePixels} " +
@@ -1088,6 +1161,7 @@ internal class HevcArchiveVodSession(
         retirement.run { fetchers.shutdownNow() }
         retirement.run { prefetchFetchers.shutdownNow() }
         retirement.run { nativeClear.close() }
+        retirement.run { ClearCompactAtlasTrial.retire(atlasDiagnosticSession) }
         synchronized(cacheLock) {
             val initOwner = initialization
             initialization = null

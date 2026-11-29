@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import app.apexview.tiled.HevcBitstream
 import app.apexview.tiled.ClearAtlasCodecIdentity
+import app.apexview.tiled.ClearCompactAtlasTrial
 import app.apexview.tiled.HevcParameterSets
 
 /** M51/M52: opt-in supported low-latency decoding, not a forced buffer count.
@@ -28,6 +29,19 @@ internal class ComposedCodecBufferFactory(
         val format = configuration.format
         val hevc = format.sampleMimeType == MimeTypes.VIDEO_H265
         val protected = info.secure || configuration.crypto != null || format.drmInitData != null
+        val trialSession = ClearAtlasCodecIdentity.session(format.id)
+        val compactProof = ClearCompactAtlasTrial.expected(trialSession)
+        if (compactProof != null) {
+            val fingerprints = runCatching {
+                format.initializationData.flatMap { HevcBitstream.splitAnnexB(it) }
+                    .filter { it.type in 32..34 }
+                    .map { ClearAtlasCodecIdentity.nalFingerprint(it.type,it.bytes) }
+            }.getOrDefault(emptyList())
+            require(ClearCompactAtlasTrial.accepts(compactProof,info.name,info.hardwareAccelerated,
+                protected,configuration.surface != null,ClearAtlasCodecIdentity.fingerprint(fingerprints))) {
+                "Compact atlas actual codec or parameter sets differ from preflight"
+            }
+        }
         val supported = Build.VERSION.SDK_INT >= 30 &&
             runCatching { info.capabilities?.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency) == true }
                 .getOrDefault(false)
@@ -93,6 +107,8 @@ internal class ComposedCodecBufferFactory(
                 "vendorPoolBytes=NOT_MEASURED")
         }
         fun reportConfigured() {
+            if (compactProof != null && trialSession != null)
+                ClearCompactAtlasTrial.configured(trialSession,compactProof)
             atlasConfiguredEvidence?.let {
                 Log.i("PitwallGraphics", "CODEC_ATLAS_CONFIGURED elapsedMs=${android.os.SystemClock.elapsedRealtime()} $it scope=ACTUAL_CREATED_CODEC_NOT_PRESENTATION")
             }

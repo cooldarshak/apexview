@@ -510,6 +510,12 @@ fun SettingsScreen(app: AppState) {
                         "uses one EGL context with the same renderer and protection. Compare identical feeds and quality.",
                     style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
+                SwitchRow("Compact clear archive atlas (A/B)",
+                    s.compactClearAtlasTrial, s::updateCompactClearAtlasTrial)
+                Text("Experimental. Restart the same working local clear single-decoder replay using Retry. " +
+                    "Uses a smaller atlas only with matching source parameter sets and the exact existing hardware codec. " +
+                    "Leave OFF for the baseline. No source quality change.",
+                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 SwitchRow("Clear archive in-flight safety guard (A/B)",
                     s.archiveInFlightGuardTrial, s::updateArchiveInFlightGuardTrial)
                 Text("Next playback only. Restores normal loading when selected delivery becomes stale or slow; " +

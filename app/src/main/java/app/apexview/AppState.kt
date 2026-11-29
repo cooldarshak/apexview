@@ -3367,6 +3367,7 @@ class AppState(
     /** Replay composition is a finite on-demand source, not a moving live capture window. */
     private fun startArchiveSingleDecoderComposition(
         contentId: Long, attempt: Int = 0, bakedQualityReplacement: Boolean = false,
+        suppressCompactTrial: Boolean = false,
     ) {
         cancelQualityRestart()
         if (castPlaybackHandedOff) { applyVideoBudget(); return }
@@ -3406,6 +3407,14 @@ class AppState(
         singleDecoderFailure = null
         val host = protectedCompositionHost?.takeIf { it in selected } ?: selected.firstOrNull { it.audible } ?: selected.first()
         val replacingActiveScene = singleDecoderSceneActive && singleDecoderScenePlayer === host.feed
+        // Only an already rendered, identical local clear scene supplies the
+        // baseline decoder identity. No arbitrary codec list selection.
+        val compactTrialBaseline = if (settings.compactClearAtlasTrial && !suppressCompactTrial &&
+            replacingActiveScene && !bakedQualityReplacement && !castingActive && !castPlaybackHandedOff &&
+            host.feed.hasRenderedFirstFrame && host.feed.activeVideoDecoderHardware == "hardware YES" &&
+            nativeArchiveTiles.map { it.id } == selected.map { it.id }) {
+            host.feed.activeVideoDecoderName?.let { host.feed.archiveSceneSession?.compactBaseline(it,playbackSpeed) }
+        } else null
         val previousLayout = layoutMode
         val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty())
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
@@ -3429,6 +3438,7 @@ class AppState(
         var failure: String? = null
         var useExistingBackend = false
         var retryableFailure = false
+        var retryWithoutCompact = false
         fun resumeNativeFallback() {
             if (replacingActiveScene || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
             singleDecoderFallbackTileId = host.id
@@ -3517,7 +3527,8 @@ class AppState(
                                 coldNativeProbe = context.takeIf { settings.nativeRustStitching &&
                                     !replacingActiveScene && !castingActive && !castPlaybackHandedOff },
                                 primaryProgramme = selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
-                                    ?: host.feed.sourceStream.profileLabel)
+                                    ?: host.feed.sourceStream.profileLabel,
+                                compactTrialBaseline = compactTrialBaseline)
                         } finally {
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
@@ -3632,6 +3643,9 @@ class AppState(
                     host.feed.problem?.let { throw IOException("Composed playback failed: $it") }
                     if (host.feed.hasRenderedFirstFrame && observedActiveVideoDecoders > 1) throw IOException("Expected one active video decoder; callbacks report $observedActiveVideoDecoders")
                     if (host.feed.hasRenderedFirstFrame && host.feed.activeVideoDecoderHardware == "hardware NO") throw IOException("Composed video selected a software decoder")
+                    if (host.feed.hasRenderedFirstFrame && prepared?.compactTrialActive == true &&
+                        prepared?.compactTrialCodecConfigured != true)
+                        throw IOException("Compact atlas codec identity was not independently confirmed")
                     phase = when {
                         host.feed.player.playbackState == Player.STATE_ENDED -> "ENDED"
                         browsing -> "VIDEO SUSPENDED WHILE BROWSING"
@@ -3684,7 +3698,8 @@ class AppState(
                 failure = DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(400)
                 val failedAt = phase
                 phase = "FAILED"
-                retryableFailure = when (error) {
+                retryWithoutCompact = transferred && prepared?.compactTrialActive == true
+                retryableFailure = retryWithoutCompact || when (error) {
                     is app.apexview.tiled.ArchiveVodMediaException -> error.retryable
                     else -> app.apexview.tiled.CaptureFailure.from(error).retryable
                 }
@@ -3726,7 +3741,8 @@ class AppState(
                 playbackWork.scheduleRetry(scope, 500L * (attempt + 1)) {
                     if (compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
                         settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id } == originalIds && !singleDecoderSceneActive) {
-                        startArchiveSingleDecoderComposition(contentId, attempt + 1)
+                        startArchiveSingleDecoderComposition(contentId, attempt + 1,
+                            suppressCompactTrial = suppressCompactTrial || retryWithoutCompact)
                     }
                 }
             }
