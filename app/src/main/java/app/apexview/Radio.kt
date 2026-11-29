@@ -125,9 +125,27 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val clips = remember(timing, heard) { timing.radio.take(heard) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     // A new clip brings the list down to it.
-    LaunchedEffect(clips.size) { if (clips.isNotEmpty()) list.animateScrollToItem(clips.lastIndex) }
+    LaunchedEffect(clips.size, app.radioAutoScroll) {
+        if (app.radioAutoScroll && clips.isNotEmpty()) list.scrollToItem(clips.lastIndex)
+    }
 
-    FloatingPanel(app, app.radioSpot, "Team radio", "Hide team radio", app::toggleRadio, width, height, feedScale, Modifier.helpAnchor(app, "radio")) {
+    val dock = app.radioDockArea
+    val density = LocalDensity.current
+    val floatingMaxHeight = with(density) { (height * 0.85f).toDp() }.coerceAtLeast(PANEL_MIN_HEIGHT)
+    val dockWidth = dock?.let { with(density) { it.w.toDp() } }
+    val dockHeight = dock?.let { with(density) { it.h.toDp() } }
+    FloatingPanel(app, if (dock != null) app.radioDockSpot else app.radioSpot, "Team radio",
+        "Hide team radio", app::toggleRadio, width, height, feedScale, Modifier.helpAnchor(app, "radio"),
+        maxWidth = dockWidth ?: PANEL_MAX_WIDTH, maxHeight = dockHeight ?: floatingMaxHeight,
+        minWidth = dockWidth ?: PANEL_MIN_WIDTH, minHeight = dockHeight ?: PANEL_MIN_HEIGHT,
+        initialHeight = dockHeight ?: PANEL_MAX_HEIGHT, bounds = dock, locked = dock != null,
+        headerAction = {
+            PlayerHint(if (app.radioDocked) "Float the radio over the video" else "Dock radio in its own resizable panel") { hint ->
+                Text(if (app.radioDocked) "Float" else "Dock", style = Type.caption.copy(color = Ink.primary),
+                    modifier = Modifier.then(hint).pressable { app.chooseRadioDock(!app.radioDocked) }
+                        .padding(horizontal = 8.dp, vertical = 8.dp))
+            }
+        }) {
         app.transcriptBlocked?.let { note ->
             Text(
                 "$note Tap to allow.",
@@ -146,13 +164,13 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
             return@FloatingPanel
         }
         LazyColumn(Modifier.padding(bottom = 4.dp), state = list) {
-            items(clips, key = { it.path }) { clip -> RadioRow(app, timing, clip, fresh = now - clip.utc < FRESH_MS) }
+            items(clips, key = { it.path }) { clip -> RadioRow(app, timing, clip, fresh = now - clip.utc < FRESH_MS, docked = dock != null) }
         }
     }
 }
 
 @Composable
-private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fresh: Boolean) {
+private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fresh: Boolean, docked: Boolean) {
     val driver = timing.drivers[clip.number]
     val playing = app.radioPlaying?.path == clip.path
     val lap = timing.laps[clip.number]?.lapAt(clip.utc)
@@ -164,6 +182,29 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
             flash.animateTo(1f, androidx.compose.animation.core.tween(Motion.FADE_MS, easing = EaseOut))
             flash.animateTo(0f, androidx.compose.animation.core.tween(Motion.SCREEN_MS * 2, easing = EaseOut))
         }
+    }
+    if (docked) {
+        PlayerHint(if (playing) "Stop team radio clip" else "Play team radio clip") { hint ->
+            Column(Modifier.fillMaxWidth().then(hint).pressable { app.playRadio(clip) }
+                .background(Ink.surface.copy(alpha = if (playing) 0.9f else 0.5f))
+                .padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(4.dp, 18.dp).background(driver?.color?.let { Color(it) } ?: Ink.secondary))
+                    Spacer(Modifier.width(6.dp))
+                    Text(driver?.tla ?: clip.number, style = Type.subhead.copy(color = Ink.primary, fontWeight = FontWeight.SemiBold))
+                    Spacer(Modifier.width(8.dp))
+                    Text(lap?.let { "Lap $it" } ?: "", style = Type.caption, modifier = Modifier.weight(1f))
+                    Icon(if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        if (playing) "Stop" else "Play", tint = Ink.primary, modifier = Modifier.size(18.dp))
+                }
+                Text(when {
+                    text != null && text != AppState.NO_WORDS -> text
+                    app.transcribing == clip.path -> "Transcribing…"
+                    else -> "Radio clip"
+                }, style = Type.footnote.copy(color = Ink.primary), modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        return
     }
     // One line per clip: who and when on the left, what was said beside it.
     Row(
@@ -228,6 +269,8 @@ internal fun FloatingPanel(
     maxHeight: androidx.compose.ui.unit.Dp = PANEL_MAX_HEIGHT,
     minWidth: androidx.compose.ui.unit.Dp = PANEL_MIN_WIDTH,
     minHeight: androidx.compose.ui.unit.Dp = PANEL_MIN_HEIGHT,
+    initialHeight: androidx.compose.ui.unit.Dp = maxHeight,
+    headerAction: @Composable () -> Unit = {},
     /** Optional reserved area that contains the complete panel and its resize gestures. */
     bounds: Area? = null,
     /** The tower uses edit handles over the table. */
@@ -245,13 +288,14 @@ internal fun FloatingPanel(
         minOf(maxWidth, bounds?.let { it.w.toDp() } ?: (width.toDp() - 32.dp))
     }
     val panelHeight = with(density) { minOf(maxHeight, bounds?.let { it.h.toDp() } ?: maxHeight) }
+    val defaultPanelHeight = minOf(initialHeight, panelHeight)
     val defaultPanelWidth = if (tower) minOf(AppState.TOWER_DEFAULT_WIDTH_DP.dp, panelWidth) else panelWidth
     val effectiveMinWidth = minWidth.coerceAtMost(panelWidth)
     val effectiveMinHeight = minHeight.coerceAtMost(panelHeight)
     if (spot.x < 0f) {
         with(density) {
             val w = defaultPanelWidth.toPx()
-            val h = panelHeight.toPx()
+            val h = defaultPanelHeight.toPx()
             val saved = spot.saved(width, height)
             if (saved != null && saved.size >= 4 && saved[2] > 0f && saved[3] > 0f) {
                 spot.w = saved[2] * width
@@ -283,7 +327,7 @@ internal fun FloatingPanel(
     } else defaultPanelWidth
     val shownHeight = if (spot.h > 0f) with(density) {
         spot.h.toDp().coerceIn(effectiveMinHeight, panelHeight)
-    } else panelHeight
+    } else defaultPanelHeight
     val shownWidthPx = with(density) { shownWidth.toPx() }
     val shownHeightPx = with(density) { shownHeight.toPx() }
     if (spot === app.towerSpot) androidx.compose.runtime.SideEffect {
@@ -350,7 +394,8 @@ internal fun FloatingPanel(
                     .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, style = Type.headline, modifier = Modifier.weight(1f))
+                Text(title, style = Type.headline, modifier = Modifier.weight(1f), maxLines = 1)
+                headerAction()
                 Box(
                     Modifier.size(36.dp).pressable(onClick = onClose),
                     contentAlignment = Alignment.Center,
@@ -393,7 +438,21 @@ internal fun FloatingPanel(
             TowerEditHandle(Modifier.align(Alignment.BottomEnd), target, Icons.Rounded.ZoomOutMap, "Resize timing tower",
                 ::current, { original, delta -> update(original, TowerEdit.SIZE, delta) }, app::finishTowerResize)
         }
-        if (!tower && !locked) Box(
+        if (!tower && !locked && app.isTv) {
+            val region = bounds ?: Area(0f, 0f, width, height)
+            val maxW = with(density) { panelWidth.toPx() }
+            val maxH = with(density) { panelHeight.toPx() }
+            val minH = with(density) { effectiveMinHeight.toPx() }
+            fun currentRadio() = Area(spot.x, spot.y, shownWidthPx, shownHeightPx)
+            TowerEditHandle(Modifier.align(Alignment.BottomEnd), 48.dp, Icons.Rounded.ZoomOutMap,
+                "Resize team radio", ::currentRadio,
+                { start, delta -> spot.place(start.adjustTower(TowerEdit.SIZE, delta.x, delta.y, region,
+                    minWidthPx, minH, maxW, maxH)) }, { spot.store(width, height); onResizeFinished() })
+            TowerEditHandle(Modifier.align(Alignment.CenterStart), 48.dp, Icons.Rounded.OpenWith,
+                "Move team radio", ::currentRadio,
+                { start, delta -> spot.place(start.adjustTower(TowerEdit.MOVE, delta.x, delta.y, region,
+                    minWidthPx, minH, maxW, maxH)) }, { spot.store(width, height) })
+        } else if (!tower && !locked) Box(
             Modifier
                 .align(Alignment.BottomEnd)
                 .size(36.dp)

@@ -2,6 +2,10 @@ package app.apexview.cast
 
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import app.apexview.PlayerHint
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -21,8 +25,11 @@ import com.google.android.gms.cast.framework.CastButtonFactory
 /** The Cast route picker stays in the player chrome instead of being buried in Layout settings. */
 @Composable
 internal fun GoogleCastPlayerButton(app: AppState) {
-    Box(Modifier.size(44.dp).focusable().pressable(onClick = app::openCastPicker), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.Cast, contentDescription = "Cast video feeds", tint = Ink.primary)
+    PlayerHint("Cast video feeds to Google Cast or a compatible Pitwall receiver") { hint ->
+        Box(Modifier.then(hint).size(48.dp).clip(RoundedCornerShape(14.dp))
+            .background(Ink.surfaceHigh).pressable(onClick = app::openCastPicker), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Cast, contentDescription = "Cast video feeds", tint = Ink.primary)
+        }
     }
 }
 
@@ -40,6 +47,7 @@ internal fun GoogleRoutePickerButton(app: AppState) {
                 }
             }.apply {
                 contentDescription = "Choose a Google Cast device"
+                tooltipText = "Choose a Google Cast device"
                 isFocusable = true
                 CastButtonFactory.setUpMediaRouteButton(themed, this)
             }

@@ -2565,10 +2565,11 @@ class AppState(
     private val logoMapPanel = MapPanel()
     val tvLandscapeLayout get() = layoutMode == LayoutMode.TV && !laptopActive && canvasW > canvasH
     private fun towerColumnFor(width: Float, height: Float): Boolean = towerOpen && !laptopActive && width > height &&
-        (layoutMode == LayoutMode.TV || snapMode && (!mapMode.inWindow || !mapReserve || trackLogoAnchored))
+        (layoutMode == LayoutMode.TV || layoutMode.isF1Style || snapMode && (!mapMode.inWindow || !mapReserve || trackLogoAnchored))
     internal val towerColumnActive get() = towerColumnFor(canvasW, canvasH)
     val trackLogoAnchored get() = !laptopActive && mapMode == MapMode.TRACK &&
-        (layoutMode == LayoutMode.FEATURED || layoutMode == LayoutMode.GRID || layoutMode == LayoutMode.TV)
+        (layoutMode == LayoutMode.FEATURED || layoutMode == LayoutMode.GRID || tvLandscapeLayout ||
+            layoutMode.isF1Style && !layoutMode.usesMapSlot)
     val activeMapPanel get() = when {
         laptopActive -> laptopMapPanel
         trackLogoAnchored -> logoMapPanel
@@ -3271,15 +3272,10 @@ class AppState(
             if (restoredLayout != null) layoutMode = restoredLayout
             runCatching { mapMode = MapMode.valueOf(saved.mapMode) }
             if (restoredLayout == LayoutMode.TV) {
-                mapMode = MapMode.TRACK
-                towerOpen = true
+                // Respect the saved disabled-overlay state on Continue Watching.
+                if (mapMode != MapMode.OFF) mapMode = MapMode.TRACK
                 overlayLayoutMode = OverlayLayoutMode.DOCKED
                 tvLayoutMapNeedsDefault = !mapPanel.placed && prefs.getString(PREF_MAP_PANEL, null).isNullOrBlank()
-                prefs.edit()
-                    .putString(PREF_MAP_MODE, MapMode.TRACK.name)
-                    .putBoolean(PREF_TOWER, true)
-                    .putString(PREF_OVERLAY_LAYOUT, OverlayLayoutMode.DOCKED.name)
-                    .apply()
             }
             // Feeds come back where they were, if the screen is the same shape.
             resumeLayout = saved.layout?.let { layout -> saved.channels.zip(layout.boxes).toMap() to layout }
@@ -4671,15 +4667,9 @@ class AppState(
             if (first && pendingResume?.contentId != contentId) {
                 layoutMode = defaultLayoutMode
                 if (layoutMode == LayoutMode.TV) {
-                    mapMode = MapMode.TRACK
-                    towerOpen = true
+                    if (mapMode != MapMode.OFF) mapMode = MapMode.TRACK
                     overlayLayoutMode = OverlayLayoutMode.DOCKED
                     tvLayoutMapNeedsDefault = !mapPanel.placed && prefs.getString(PREF_MAP_PANEL, null).isNullOrBlank()
-                    prefs.edit()
-                        .putString(PREF_MAP_MODE, MapMode.TRACK.name)
-                        .putBoolean(PREF_TOWER, true)
-                        .putString(PREF_OVERLAY_LAYOUT, OverlayLayoutMode.DOCKED.name)
-                        .apply()
                 }
                 // A restored Google/Android backup may contain multiple named
                 // presets. Apply only the matching feed-count + orientation,
@@ -5117,7 +5107,7 @@ class AppState(
         }
         // A tower reservation is a direct layout constraint, even if the user previously
         // arranged feeds by hand. A map-only reservation retains its existing hand-layout rule.
-        val reserveTvLayout = layoutMode == LayoutMode.TV && !laptopActive
+        val reserveTvLayout = (layoutMode == LayoutMode.TV || layoutMode.isF1Style || radioDocked && radioOpen) && !laptopActive
         val reserveTower = towerOpen && towerReserve && !laptopActive
         val reserveMap = mapMode.inWindow && mapReserve
         if (reserveTvLayout || reserveTower || reserveMap && !handPlaced) {
@@ -5394,7 +5384,7 @@ class AppState(
             return
         }
         val enteringTvLayout = mode == LayoutMode.TV && layoutMode != LayoutMode.TV
-        if (tvLandscapeLayout && mode != LayoutMode.TV) {
+        if ((tvLandscapeLayout || layoutMode.isF1Style) && mode != layoutMode) {
             towerSpot.x = -1f
             towerSpot.y = -1f
             towerSpot.w = -1f
@@ -5407,20 +5397,24 @@ class AppState(
             clearLocalHevcComposition()
         }
         layoutMode = mode
+        if (mode.isF1Style) {
+            mapPanel.placed = false
+            defaultLayoutMode = mode
+            defaultNamedLayoutId = null
+            prefs.edit().putString(PREF_DEFAULT_LAYOUT, mode.name).remove(PREF_NAMED_DEFAULT).apply()
+        }
         if (mode == LayoutMode.TV) {
-            // TV is a complete preset, not a feed-only arrangement: turn on the track map and
-            // tower, put them in the fixed right sidebar, and remember TV as the next session's default.
+            // TV has its own geometry, but the user's explicit overlay visibility wins.
             defaultLayoutMode = LayoutMode.TV
-            mapMode = MapMode.TRACK
-            towerOpen = true
+            if (mapMode != MapMode.OFF) mapMode = MapMode.TRACK
             overlayLayoutMode = OverlayLayoutMode.DOCKED
             tvLayoutMapNeedsDefault = enteringTvLayout
             defaultNamedLayoutId = null
             prefs.edit()
                 .remove(PREF_NAMED_DEFAULT)
                 .putString(PREF_DEFAULT_LAYOUT, LayoutMode.TV.name)
-                .putString(PREF_MAP_MODE, MapMode.TRACK.name)
-                .putBoolean(PREF_TOWER, true)
+                .putString(PREF_MAP_MODE, mapMode.name)
+                .putBoolean(PREF_TOWER, towerOpen)
                 .putString(PREF_OVERLAY_LAYOUT, OverlayLayoutMode.DOCKED.name)
                 .apply()
         }
@@ -5469,6 +5463,7 @@ class AppState(
             JSONObject(logoMapPanel.toJson(canvasW, canvasH, mapOpacity)) else JSONObject.NULL)
         .put("laptopMapPanel", if (laptopMapPanel.placed && canvasW > 0f && canvasH > 0f)
             JSONObject(laptopMapPanel.toJson(canvasW, canvasH, mapOpacity)) else JSONObject.NULL)
+        .put("radioDocked", radioDocked).put("radioDockShare", radioDockShare)
         .put("towerOpen", towerOpen).put("towerReserve", towerReserve)
         .put("towerLocked", towerLocked).put("towerOpacity", towerOpacity)
         .put("towerFontScale", towerFontScale)
@@ -5495,6 +5490,8 @@ class AppState(
         mapLabelSizeSp = json.optDouble("mapLabelSize", mapLabelSizeSp.toDouble())
             .toFloat().coerceIn(MIN_MAP_LABEL_SIZE, MAX_MAP_LABEL_SIZE)
         mapOffsetMs = json.optLong("mapOffsetMs", mapOffsetMs)
+        radioDocked = json.optBoolean("radioDocked", false)
+        radioDockShare = json.optDouble("radioDockShare", radioDockShare.toDouble()).toFloat().coerceIn(0.16f, 0.42f)
         towerOpen = json.optBoolean("towerOpen", towerOpen)
         towerReserve = json.optBoolean("towerReserve", towerReserve)
         towerLocked = json.optBoolean("towerLocked", towerLocked)
@@ -5535,6 +5532,8 @@ class AppState(
             .putFloat(PREF_MAP_DOT_SIZE, mapDotSizeDp)
             .putFloat(PREF_MAP_LABEL_SIZE, mapLabelSizeSp)
             .putLong(PREF_MAP_OFFSET, mapOffsetMs)
+            .putBoolean("radioDocked", radioDocked)
+            .putFloat("radioDockShare", radioDockShare)
             .putBoolean(PREF_TOWER, towerOpen)
             .putBoolean(PREF_TOWER_RESERVE, towerReserve)
             .putBoolean(PREF_TOWER_LOCKED, towerLocked)
@@ -5820,7 +5819,13 @@ class AppState(
         }
     }
 
-    private fun layOut(width: Float, height: Float) {
+    private fun layOut(fullWidth: Float, fullHeight: Float) {
+        val radio = if (canDockRadio() && fullWidth > 0f && fullHeight > 0f)
+            Layouts.radioDock(fullWidth, fullHeight, radioDockShare) else null
+        radioDockArea = radio?.second
+        radio?.second?.let(radioDockSpot::place)
+        val width = radio?.first?.w ?: fullWidth
+        val height = radio?.first?.h ?: fullHeight
         // Clear a previous screen orientation's reservation before any early-return layout.
         // The combined plan is rebuilt below only when its two feed-clearance switches apply.
         combinedOverlayPlan = null
@@ -5845,10 +5850,11 @@ class AppState(
         // One feed filling the screen: it gets the whole canvas, the rest wait off screen.
         // Unfolding to the big screen ends it. When both overlays reserve space, keep the
         // selected main feed in the dedicated feed region instead of bypassing that layout.
-        val tvLayoutActive = layoutMode == LayoutMode.TV && !laptopActive && (towerOpen || height >= width)
+        val tvLayoutActive = layoutMode == LayoutMode.TV && !laptopActive &&
+            (towerOpen || height >= width && mapMode.inWindow)
         val snapColumn = towerColumnFor(width, height) && !tvLayoutActive
         val combinedReservationsActive =
-            tvLayoutActive || snapColumn || (mapMode.inWindow && mapReserve && !trackLogoAnchored && towerOpen && towerReserve && timing != null && !laptopActive)
+            tvLayoutActive || layoutMode.isF1Style || radio != null || snapColumn || (mapMode.inWindow && mapReserve && !trackLogoAnchored && towerOpen && towerReserve && timing != null && !laptopActive)
         tiles.firstOrNull { it.id == focusTileId }?.takeIf { composed == null && compactCanvas && !combinedReservationsActive }?.let { focus ->
             focus.place(Layouts.place(LayoutMode.GRID, 1, width, height).first())
             raise(focus)
@@ -5880,8 +5886,28 @@ class AppState(
         // this is their starting workspace: the map can later be dragged over the video area.
         // TV owns its video/timing/map regions even while F1 timing is still connecting. This
         // prevents startup latency from collapsing the TV layout back into a feed-only grid.
-        val keepMapClear = tvLayoutActive || (mapMode.inWindow && mapReserve && !trackLogoAnchored && timing != null)
+        val keepMapClear = mapMode.inWindow && (tvLayoutActive || mapReserve && !trackLogoAnchored && timing != null)
         val keepTowerClear = towerOpen && (tvLayoutActive || snapMode || towerReserve && timing != null) && !laptopActive
+        if (layoutMode.isF1Style) {
+            val density = context.resources.displayMetrics.density
+            val plan = Layouts.withF1Panels(layoutMode, ordered.size, width, height,
+                towerOpen, mapMode == MapMode.TRACK, tvTowerWidthFor(fullWidth), TOWER_MIN_WIDTH_DP * density)
+            if (towerOpen) {
+                combinedOverlayPlan = plan
+                towerSpot.place(plan.tower)
+            }
+            if (composed != null) placeComposedViewport(composed, plan.feeds)
+            else plan.slots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
+            if (mapMode == MapMode.TRACK) {
+                if (trackLogoAnchored) plan.slots.firstOrNull()?.let(::placeLogoMap)
+                else if (plan.map.w > 0f) {
+                    mapPanel.place(plan.map)
+                    mapPanel.placed = true
+                }
+            } else if (mapMode != MapMode.OFF) placeMapIfNeeded(width, height)
+            handPlaced = false
+            return
+        }
         if (composed != null && !keepMapClear && !keepTowerClear) {
             placeComposedViewport(composed, Area(0f, 0f, width, height))
             placeMapIfNeeded(width, height)
@@ -5892,18 +5918,30 @@ class AppState(
             val panelOverlayMode = if (tvLayoutActive) OverlayLayoutMode.DOCKED else overlayLayoutMode
             val minimum = TOWER_MIN_WIDTH_DP * context.resources.displayMetrics.density
             val plan = if (snapColumn) Layouts.withSnapTower(layoutMode, ordered.size, width, height,
-                tvTowerWidthFor(width), minimum)
+                tvTowerWidthFor(fullWidth), minimum)
             else Layouts.withCombinedOverlays(panelLayoutMode, ordered.size, width, height,
-                panelOverlayMode, tvTowerWidth = tvTowerWidthFor(width), minimumTowerPx = minimum)
+                panelOverlayMode, tvTowerWidth = tvTowerWidthFor(fullWidth), minimumTowerPx = minimum,
+                towerVisible = towerOpen, mapVisible = mapMode.inWindow)
             combinedOverlayPlan = plan
-            if (towerColumnFor(width, height)) {
+            if (tvLayoutActive && height >= width) {
+                if (towerOpen) towerSpot.place(plan.tower)
+                if (plan.map.w > 0f && mapMode.inWindow) {
+                    mapPanel.place(plan.map)
+                    mapPanel.placed = true
+                }
+            } else if (!towerOpen) {
+                if (plan.map.w > 0f && mapMode.inWindow) {
+                    mapPanel.place(plan.map)
+                    mapPanel.placed = true
+                }
+            } else if (towerColumnFor(width, height)) {
                 towerSpot.place(plan.tower)
             } else if (plan.floating) {
                 keepTowerInArea(plan.workspace, width, height)
                 placeMapInAreaIfNeeded(plan.workspace, width, height)
             } else {
                 keepTowerInArea(plan.workspace, width, height, defaultBounds = plan.tower)
-                if (tvLayoutActive) {
+                if (tvLayoutActive && mapMode.inWindow) {
                     if (tvLayoutMapNeedsDefault) {
                         mapPanel.place(plan.map)
                         mapPanel.placed = true
@@ -5915,7 +5953,7 @@ class AppState(
                         mapPanel.placed = true
                     }
                     keepMapOnScreen()
-                } else {
+                } else if (mapMode.inWindow && plan.map.w > 0f) {
                     if (!mapPanel.placed) {
                         mapPanel.restore(prefs.getString(PREF_MAP_PANEL, null), width, height)?.let { mapOpacity = it }
                     }
@@ -5953,7 +5991,7 @@ class AppState(
             combinedOverlayPlan = null
         }
         val custom = if (layoutMode == LayoutMode.CUSTOM && !keepMapClear && !keepTowerClear) {
-            savedLayout(ordered.size)?.takeIf { it.fits(width, height) }
+            savedLayout(ordered.size)?.takeIf { it.fits(fullWidth, fullHeight) }
         } else null
         val slots = when {
             custom != null -> custom.slots(width, height)
@@ -6181,14 +6219,14 @@ class AppState(
 
     fun chooseMapMode(mode: MapMode) {
         mapGrabbed = false
-        if (layoutMode == LayoutMode.TV && mode != MapMode.TRACK) {
+        if (layoutMode == LayoutMode.TV && mode != MapMode.TRACK && mode != MapMode.OFF) {
             message = "TV layout uses the Track map. Choose another layout to use Edge or Pit."
             return
         }
         if (mode == mapMode) return
         mapMode = mode
         prefs.edit().putString(PREF_MAP_MODE, mode.name).apply()
-        if (trackLogoAnchored || mapReserve || towerOpen && towerReserve) {
+        if (layoutMode == LayoutMode.TV || layoutMode.isF1Style || trackLogoAnchored || mapReserve || towerOpen && (towerReserve || snapMode)) {
             // Overlay reservations take priority over any hand-placed feed layout.
             requestOverlayLayout()
         }
@@ -6200,7 +6238,7 @@ class AppState(
         mapReserve = on
         prefs.edit().putBoolean(PREF_MAP_RESERVE, on).apply()
         if (on) mapPanel.placed = false
-        if (on || towerOpen && towerReserve) requestOverlayLayout()
+        requestOverlayLayout()
     }
 
     fun toggleMapLock() {
@@ -6310,6 +6348,40 @@ class AppState(
         private set
     /** Where the radio panel sits and how big it is. */
     val radioSpot = FloatingSpot(prefs, PREF_RADIO_SPOT)
+    internal val radioDockSpot = FloatingSpot(prefs, "radioDockSpot")
+    var radioDocked by mutableStateOf(prefs.getBoolean("radioDocked", false))
+        private set
+    var radioDockShare by mutableFloatStateOf(prefs.getFloat("radioDockShare", 0.25f).coerceIn(0.16f, 0.42f))
+        private set
+    var radioAutoScroll by mutableStateOf(prefs.getBoolean("radioAutoScroll", true))
+        private set
+    internal var radioDockArea by mutableStateOf<Area?>(null)
+        private set
+
+    private fun canDockRadio() = radioDocked && radioOpen && timing != null &&
+        !laptopActive && !inPip && !castControllerOnly && !externalDisplayActive
+
+    internal fun refreshRadioDock() {
+        if (canDockRadio() != (radioDockArea != null)) requestOverlayLayout()
+    }
+
+    fun chooseRadioDock(on: Boolean) {
+        if (radioDocked == on) return
+        radioDocked = on
+        prefs.edit().putBoolean("radioDocked", on).apply()
+        requestOverlayLayout()
+    }
+
+    fun updateRadioDockShare(value: Float) {
+        radioDockShare = value.coerceIn(0.16f, 0.42f)
+        prefs.edit().putFloat("radioDockShare", radioDockShare).apply()
+        if (radioDocked && radioOpen) requestOverlayLayout()
+    }
+
+    fun chooseRadioAutoScroll(on: Boolean) {
+        radioAutoScroll = on
+        prefs.edit().putBoolean("radioAutoScroll", on).apply()
+    }
 
     /** The timing tower over the feeds; laptop mode has its own below the hinge. */
     var towerOpen by mutableStateOf(prefs.getBoolean(PREF_TOWER, false))
@@ -6354,7 +6426,7 @@ class AppState(
         towerOpen = !towerOpen
         if (towerOpen) timing?.let(::loadSpeeds)
         prefs.edit().putBoolean(PREF_TOWER, towerOpen).apply()
-        if ((snapMode || towerReserve || layoutMode == LayoutMode.TV) && canvasW > 0f && !laptopActive) {
+        if ((snapMode || towerReserve || layoutMode == LayoutMode.TV || layoutMode.isF1Style) && canvasW > 0f && !laptopActive) {
             handPlaced = false
             layoutRequest++
         }
@@ -6416,7 +6488,7 @@ class AppState(
         if (towerReserve == on) return
         towerReserve = on
         prefs.edit().putBoolean(PREF_TOWER_RESERVE, on).apply()
-        if (towerOpen || mapReserve) requestOverlayLayout()
+        requestOverlayLayout()
     }
 
     fun chooseOverlayLayoutMode(mode: OverlayLayoutMode) {
@@ -6445,7 +6517,7 @@ class AppState(
     internal fun tvTowerWidthFor(width: Float) = (width * tvTowerWidthShare).coerceIn(
         Layouts.tvTowerWidthRange(width, TOWER_MIN_WIDTH_DP * context.resources.displayMetrics.density))
 
-    internal val tvTowerWidthPx get() = tvTowerWidthFor(canvasW)
+    internal val tvTowerWidthPx get() = combinedOverlayPlan?.tower?.w?.takeIf { it > 0f } ?: tvTowerWidthFor(canvasW)
 
     fun updateTowerWidth(widthPx: Float) {
         if ((towerColumnActive || tvLandscapeLayout) && canvasW > 0f) {
@@ -6516,6 +6588,7 @@ class AppState(
         radioOpen = !radioOpen
         prefs.edit().putBoolean(PREF_RADIO, radioOpen).apply()
         if (!radioOpen) stopRadio()
+        if (radioDocked) requestOverlayLayout()
         showChrome()
     }
 
@@ -6694,6 +6767,8 @@ class AppState(
             }
         } else {
             val reserved = combinedOverlayPlan?.feeds?.takeIf { towerOpen || mapReserve }
+                ?: radioDockArea?.let { Area(0f, 0f, if (canvasW > canvasH) it.x else canvasW,
+                    if (canvasW > canvasH) canvasH else it.y) }
             val area = reserved ?: Area(0f, 0f, canvasW, canvasH)
             fun local(box: Box16) = box.copy(x = box.x - area.x, y = box.y - area.y)
             fun place(target: Tile, box: Box16) = target.place(Slot(box.x + area.x, box.y + area.y, box.w))
@@ -6780,7 +6855,7 @@ class AppState(
         canvasW = width
         canvasH = height
         keepMapOnScreen()
-        if (layoutMode == LayoutMode.TV && !laptopActive) {
+        if ((layoutMode == LayoutMode.TV || layoutMode.isF1Style || radioDocked) && !laptopActive) {
             handPlaced = false
             layoutRequest++
             return

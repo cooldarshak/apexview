@@ -113,6 +113,15 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
         // Over the viewer (adding a feed), the status bar stays hidden; while browsing it shows.
         KeepSystemBarsHidden(enabled = app.tiles.isNotEmpty() && !app.browsing)
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            var category by rememberSaveable { mutableStateOf("Broadcast") }
+            if (picker.channels != null) {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    Text("Pick feeds", style = Type.title2)
+                    Text("${app.pickedCount(picker)} / ${app.feedSelectionLimit} selected · existing feeds stay selected",
+                        style = Type.footnote)
+                    PlayerSheetTabs(listOf("Broadcast", "Onboards", "Data & tools"), category, { category = it })
+                }
+            }
             // Eager FlowRow/verticalScroll used to compose all onboards
             // even when they were off-screen. Keep the same picker actions,
             // but virtualize the driver cards in keyed, adaptive lazy rows.
@@ -122,8 +131,13 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                 val columns = FeedPickerLayoutPolicy.columns(maxWidth.value,
                     LocalDensity.current.fontScale)
                 val channels = picker.channels
-                val broadcast = channels?.filter { it.racingNumber == null }.orEmpty()
-                val onboards = channels?.filter { it.racingNumber != null }.orEmpty()
+                val broadcast = channels?.filter { it.racingNumber == null &&
+                    when (category) {
+                        "Broadcast" -> it.title.uppercase() !in setOf("TRACKER", "DATA")
+                        "Data & tools" -> it.title.uppercase() in setOf("TRACKER", "DATA")
+                        else -> false
+                    } }.orEmpty()
+                val onboards = channels?.filter { it.racingNumber != null && category == "Onboards" }.orEmpty()
                 val onboardRows = onboards.chunked(columns)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
@@ -152,9 +166,13 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                             Text("Loading feeds…", style = Type.subhead, modifier = Modifier.padding(vertical = 24.dp))
                         }
                         else -> {
+                            if (broadcast.isEmpty() && onboardRows.isEmpty()) item(key = "empty-category") {
+                                Text("No feeds in this category for this session.", style = Type.footnote,
+                                    modifier = Modifier.padding(vertical = 20.dp))
+                            }
                             if (broadcast.isNotEmpty()) {
                                 item(key = "broadcast-heading") {
-                                    Text("Broadcast", style = Type.headline, modifier = Modifier.padding(top = 24.dp))
+                                    Text(category, style = Type.headline, modifier = Modifier.padding(top = 12.dp))
                                 }
                                 item(key = "broadcast-feeds") {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -248,15 +266,16 @@ private fun PickCard(
         if (picked) Ink.accent.copy(alpha = 0.30f)
         else MaterialTheme.colorScheme.surfaceContainerHigh,
         tween(if (reducedMotion) 0 else Motion.PRESS_MS * 2, easing = EaseOut), label = "pick")
+    PlayerHint(if (picked) "Remove ${describe(channel).first} from selection" else "Select ${describe(channel).first}") { hint ->
     Box(
-        modifier
+        modifier.then(hint)
             // F1 feeds are multiselect options. Expose the checked state to
             // TalkBack and keep the existing single D-pad press target.
             .semantics { role = Role.Checkbox; toggleableState = ToggleableState(picked) }
             .pressable { app.togglePick(channel) }
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(background)
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
         Column { content(Ink.primary) }
         when {
@@ -267,6 +286,7 @@ private fun PickCard(
             picked -> Icon(Icons.Rounded.Check, "Selected feed", tint = Ink.primary,
                 modifier = Modifier.align(Alignment.TopEnd).size(20.dp))
         }
+    }
     }
 }
 
@@ -587,7 +607,7 @@ fun SettingsScreen(app: AppState) {
                     openSection == "map", { toggle("map") }) {
                     SwitchRow("Select driver dots", s.mapDriverSelection, s::updateMapDriverSelection)
                     SettingsHint("Allows selecting a car on the map to switch an onboard or inspect its pit-stop position.")
-                    SettingRow("Timing offset", "%+.1f s".format(app.mapOffsetMs / 1000f))
+                    SettingRow("Timing offset", "%+0.1f s".format(app.mapOffsetMs / 1000f))
                     SettingsHint("Aligns the timing data with the video. A negative offset shows earlier timing data; adjust if the cars are ahead of the picture.")
                     SettingRow("Earlier by 1 second", onClick = { app.nudgeMapOffset(-1_000L) })
                     SettingRow("Later by 1 second", onClick = { app.nudgeMapOffset(1_000L) })

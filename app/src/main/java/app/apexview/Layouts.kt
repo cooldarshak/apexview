@@ -15,10 +15,18 @@ enum class LayoutMode(val label: String) {
     GRID("Grid"),
     /** Broadcast-style TV view: video left, timing tower top-right, track map below. */
     TV("TV"),
+    F1_STACK("Main + 3 · strip"),
+    F1_WRAP_FOUR("Main + 4 · wrap"),
+    F1_WRAP_SEVEN("Main + 7 · wrap"),
+    F1_DOUBLE_SEVEN("Main + 7 · columns"),
+    F1_GRID_FOUR("Main + 4 · grid"),
+    F1_MAP_GRID("Main + 3 · map grid"),
     TILE_TEST("Tile testing"),
     SINGLE_DECODER_TEST("Single-decoder test"),
     /** The arrangement saved with Save layout; falls back to main + strip where there's none. */
-    CUSTOM("My layout"),
+    CUSTOM("My layout");
+    val isF1Style: Boolean get() = name.startsWith("F1_")
+    val usesMapSlot: Boolean get() = this == F1_STACK || this == F1_MAP_GRID
 }
 
 /** How the reserved timing tower and map share the screen beside the video feeds. */
@@ -83,7 +91,29 @@ object Layouts {
         overlayMode: OverlayLayoutMode,
         tvTowerWidth: Float = width * DEFAULT_TV_TOWER_SHARE,
         minimumTowerPx: Float = width * 0.20f,
+        towerVisible: Boolean = true,
+        mapVisible: Boolean = true,
     ): CombinedOverlayPlan {
+        if (!towerVisible || !mapVisible) {
+            val empty = Area(0f, 0f, 0f, 0f)
+            val portrait = height >= width
+            if (!towerVisible && (!mapVisible || !portrait)) {
+                val feeds = Area(0f, 0f, width, height)
+                val slots = place(if (mode == LayoutMode.TV && !portrait) LayoutMode.FEATURED else mode, n, width, height)
+                return CombinedOverlayPlan(slots, feeds, empty, empty,
+                    if (mapVisible) slots.firstOrNull()?.let(::logoMapOver) ?: empty else empty, false)
+            }
+            if (!portrait && towerVisible) {
+                return withSnapTower(mode, n, width, height, tvTowerWidth, minimumTowerPx).copy(map = empty)
+            }
+            // Only the visible panel gets a band. Do not retain the two-panel workspace.
+            val panelFraction = if (towerVisible) 0.42f else 0.28f
+            val feeds = Area(0f, 0f, width, height * (1f - panelFraction))
+            val panel = Area(0f, feeds.h, width, height - feeds.h)
+            return CombinedOverlayPlan(place(mode, n, feeds.w, feeds.h, landscape = false),
+                feeds, panel, if (towerVisible) panel else empty,
+                if (mapVisible) panel else empty, false)
+        }
         val portrait = height >= width
         val floating = overlayMode == OverlayLayoutMode.FLOATING
         val feeds: Area
@@ -156,6 +186,7 @@ object Layouts {
         n == 0 -> emptyList()
         mode == LayoutMode.TILE_TEST && n == 2 -> tileTestPair(width, height)
         mode == LayoutMode.GRID || mode == LayoutMode.TILE_TEST || mode == LayoutMode.SINGLE_DECODER_TEST || n == 1 -> grid(n, 0f, 0f, width, height, center = true)
+        mode.isF1Style -> f1Slots(mode, n, width, height, landscape)
         mode == LayoutMode.FEATURED -> mainStrip(n, width, height, landscape)
         else -> featured(n, width, height)
     }
@@ -234,6 +265,106 @@ object Layouts {
         val top = (height - mainH - stripH) / 2f
         return listOf(Slot((width - mainW) / 2f, top, mainW)) +
             grid(others, 0f, top + mainH, width, stripH, center = false)
+    }
+
+    /**
+     * F1-style arrangements use real 16:9 rectangles, never extra video feeds.
+     * Search a bounded set of main widths and fit the secondary groups without overlap.
+     * In portrait the secondary feeds move beneath the main picture.
+     */
+    private fun f1Slots(mode: LayoutMode, n: Int, width: Float, height: Float, landscape: Boolean): List<Slot> {
+        if (n <= 1) return if (n == 0) emptyList() else grid(n, 0f, 0f, width, height, true)
+        val others = n - 1
+        val bottom = when (mode) {
+            LayoutMode.F1_WRAP_FOUR, LayoutMode.F1_DOUBLE_SEVEN -> minOf(2, others - 1)
+            LayoutMode.F1_WRAP_SEVEN -> minOf(3, others - 1)
+            else -> 0
+        }
+        val side = others - bottom
+        val columns = when (mode) {
+            LayoutMode.F1_DOUBLE_SEVEN, LayoutMode.F1_GRID_FOUR, LayoutMode.F1_MAP_GRID -> 2
+            else -> 1
+        }
+        fun fixedGrid(count: Int, colsWanted: Int, area: Area): List<Slot> {
+            if (count == 0) return emptyList()
+            val cols = minOf(count, colsWanted).coerceAtLeast(1)
+            val rows = (count + cols - 1) / cols
+            val w = minOf(area.w / cols, area.h / rows * 16f / 9f)
+            val h = w * 9f / 16f
+            val top = area.y + (area.h - rows * h) / 2f
+            return List(count) { i ->
+                val row = i / cols
+                val rowCount = minOf(cols, count - row * cols)
+                Slot(area.x + (area.w - rowCount * w) / 2f + i % cols * w, top + row * h, w)
+            }
+        }
+        var best = emptyList<Slot>()
+        var bestScore = -1.0
+        for (step in 40..90 step 2) {
+            val share = step / 100f
+            val candidate = if (landscape) {
+                val left = width * share
+                val mainW = minOf(left, height * (if (bottom > 0) 0.74f else 1f) * 16f / 9f)
+                val mainH = mainW * 9f / 16f
+                val top = if (bottom == 0) (height - mainH) / 2f else 0f
+                listOf(Slot((left - mainW) / 2f, top, mainW)) +
+                    fixedGrid(side, columns, Area(left, 0f, width - left, height)) +
+                    fixedGrid(bottom, bottom.coerceAtLeast(1), Area(0f, mainH, left, height - mainH))
+            } else {
+                val mainW = minOf(width, height * share * 16f / 9f)
+                val mainH = mainW * 9f / 16f
+                val remaining = height - mainH
+                val secondaryColumns = if (others <= 2) others else if (mode == LayoutMode.F1_WRAP_SEVEN) 3 else 2
+                listOf(Slot((width - mainW) / 2f, 0f, mainW)) +
+                    fixedGrid(others, secondaryColumns, Area(0f, mainH, width, remaining))
+            }
+            if (candidate.size != n || candidate.any { it.w <= 0f }) continue
+            val score = candidate.first().w.toDouble() * candidate.first().w * 1.25 +
+                candidate.drop(1).sumOf { it.w.toDouble() * it.w }
+            // Avoid a huge main feed with unreadably tiny secondary pictures.
+            if (candidate.drop(1).any { it.w < candidate.first().w * 0.17f }) continue
+            if (score > bestScore) { best = candidate; bestScore = score }
+        }
+        return best.ifEmpty { mainStrip(n, width, height, landscape) }
+    }
+
+    internal fun withF1Panels(
+        mode: LayoutMode, n: Int, width: Float, height: Float,
+        towerVisible: Boolean, trackVisible: Boolean, towerWidth: Float, minimumTowerPx: Float,
+    ): CombinedOverlayPlan {
+        val landscape = width > height
+        val empty = Area(0f, 0f, 0f, 0f)
+        val tower = when {
+            !towerVisible -> empty
+            landscape -> tvTowerWidthRange(width, minimumTowerPx).let { range ->
+                val tw = towerWidth.coerceIn(range)
+                Area(width - tw, 0f, tw, height)
+            }
+            else -> Area(0f, height * 0.68f, width, height * 0.32f)
+        }
+        val feeds = Area(0f, 0f, width - if (landscape) tower.w else 0f,
+            height - if (landscape) 0f else tower.h)
+        val dedicatedMap = trackVisible && mode.usesMapSlot && n > 0
+        val arranged = f1Slots(mode, n + if (dedicatedMap) 1 else 0, feeds.w, feeds.h, landscape)
+        val map = when {
+            dedicatedMap -> arranged[1].let { Area(it.x, it.y, it.w, it.h) }
+            trackVisible -> arranged.firstOrNull()?.let(::logoMapOver) ?: empty
+            else -> empty
+        }
+        val slots = if (dedicatedMap) arranged.filterIndexed { index, _ -> index != 1 } else arranged
+        return CombinedOverlayPlan(slots, feeds, tower, tower, map, false)
+    }
+
+    /** Dock is a presentation region, not a video feed. Narrow screens reserve a lower band. */
+    internal fun radioDock(width: Float, height: Float, share: Float): Pair<Area, Area> {
+        val fraction = share.coerceIn(0.16f, 0.42f)
+        return if (width > height) {
+            val panel = width * fraction
+            Area(0f, 0f, width - panel, height) to Area(width - panel, 0f, panel, height)
+        } else {
+            val panel = height * fraction
+            Area(0f, 0f, width, height - panel) to Area(0f, height - panel, width, panel)
+        }
     }
 
     private fun featured(n: Int, width: Float, height: Float): List<Slot> {

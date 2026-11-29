@@ -110,6 +110,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -350,7 +351,7 @@ fun ViewerScreen(app: AppState) {
     // Laptop mode keeps the stream still: the controls lie over its top edge instead.
     // SurfaceView is the recommended Android TV output, but scaling its parent while the
     // controls animate can desynchronise its surface from Compose. TV chrome overlays in place.
-    val fixedVideoGeometry = app.isTv || app.layoutMode == LayoutMode.TV
+    val fixedVideoGeometry = app.isTv || app.layoutMode == LayoutMode.TV || app.layoutMode.isF1Style
     val lift by animateFloatAsState(
         if (!fixedVideoGeometry && app.chromeVisible && !app.castControllerOnly && !app.arranging && !app.laptopActive) 1f else 0f,
         motion,
@@ -393,6 +394,10 @@ fun ViewerScreen(app: AppState) {
         // Android doesn't change the window's size and report leaving the pop-out at the same moment,
         // so its size also counts by itself. Taken for the screen, it left the feeds laid out small.
         val popOutSized = isPopOutSized(view, width, height)
+        LaunchedEffect(app.radioDocked, app.radioOpen, app.timing != null, app.inPip,
+            app.laptopActive, app.castControllerOnly, app.externalDisplayActive) {
+            app.refreshRadioDock()
+        }
         LaunchedEffect(width, height, app.layoutRequest, app.inPip, popOutSized) {
             if (!app.inPip && !popOutSized && app.bakedCastSession == null) {
                 app.onCanvasResized(width, height)
@@ -660,7 +665,10 @@ private fun ViewerLayers(
 
         // Over the feeds and the map, under the controls; it doesn't shrink with the feeds.
         if (app.radioOpen && !controllerOnly) app.timing?.let { timing ->
-            Box(Modifier.zIndex(CHROME_Z - 1)) { RadioPanel(app, timing, width, height, feedScale = if (app.isTv) 1f else 1f - lift * band / height) }
+            val docked = app.radioDockArea != null
+            Box(Modifier.zIndex(CHROME_Z - 1).then(if (docked) Modifier.fillMaxSize().then(videoTransform) else Modifier)) {
+                RadioPanel(app, timing, width, height, feedScale = if (app.isTv) 1f else 1f - lift * band / height)
+            }
         }
         // Laptop mode has the tower below the hinge already.
         if (app.towerOpen && !app.laptopActive && !app.trackLogoAnchored) app.timing?.takeIf { it.laps.isNotEmpty() }?.let { timing ->
@@ -808,17 +816,17 @@ private fun Modifier.mapGestures(app: AppState, density: androidx.compose.ui.uni
 
 @Composable
 private fun Glyph(icon: ImageVector, description: String, size: Int = 24, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    // A real Material 3 button provides selection semantics, accessible touch
-    // behavior and keyboard focus without introducing animation into video GL.
-    IconButton(
-        onClick = onClick,
-        modifier = modifier.tvFocusRing().size(48.dp),
-        colors = IconButtonDefaults.iconButtonColors(
-            containerColor = Ink.surfaceHigh.copy(alpha = 0.42f),
-            contentColor = Ink.primary,
-        ),
-    ) {
-        Icon(icon, contentDescription = description, modifier = Modifier.size(size.dp))
+    PlayerHint(description) { hint ->
+        IconButton(
+            onClick = onClick,
+            modifier = modifier.then(hint).tvFocusRing().size(48.dp),
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = Ink.surfaceHigh.copy(alpha = 0.72f),
+                contentColor = Ink.primary,
+            ),
+        ) {
+            Icon(icon, contentDescription = description, modifier = Modifier.size(size.dp))
+        }
     }
 }
 
@@ -850,19 +858,19 @@ private fun TopChromeExtraActions(app: AppState, compact: Boolean) {
         }
     } else if (app.isTv || LocalConfiguration.current.screenWidthDp >
         LocalConfiguration.current.screenHeightDp) {
-        Row(
-            Modifier
-                .helpAnchor(app, "layout")
-                .pressable { app.layoutSheetOpen = true; app.showChrome() }
-                .clip(RoundedCornerShape(10.dp))
-                .background(Ink.surfaceHigh.copy(alpha = 0.72f))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(Icons.Rounded.GridView, contentDescription = "Layout", tint = Ink.primary,
-                modifier = Modifier.size(20.dp))
-            Text("Layout", style = Type.subhead.copy(color = Ink.primary))
+        PlayerHint("Change the arrangement, choose F1 style or open saved layouts") { hint ->
+            Row(
+                Modifier.then(hint).helpAnchor(app, "layout")
+                    .pressable { app.layoutSheetOpen = true; app.showChrome() }
+                    .clip(RoundedCornerShape(14.dp)).background(Ink.surfaceHigh.copy(alpha = 0.85f))
+                    .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.GridView, contentDescription = "Layout", tint = Ink.primary,
+                    modifier = Modifier.size(20.dp))
+                Text("Layout", style = Type.subhead.copy(color = Ink.primary))
+            }
         }
     } else {
         Glyph(Icons.Rounded.GridView, "Layout: ${app.layoutMode.label}",
@@ -883,7 +891,7 @@ private fun TopChromeExtraActions(app: AppState, compact: Boolean) {
             app.mapSheetOpen = true
         }
     }
-    if (!app.isTv) Glyph(Icons.Rounded.HelpOutline, "What everything does", 22,
+    Glyph(Icons.Rounded.HelpOutline, "What everything does", 22,
         onClick = app::showHelp)
 }
 
@@ -906,10 +914,11 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
             )
         )
         .clear(cutout, 8.dp)
-        .padding(top = 6.dp, bottom = 24.dp)
+        .padding(top = 6.dp, bottom = 10.dp)
 
+    Column(chromeModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     if (compact) {
-        Column(chromeModifier) {
+        Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(Icons.Rounded.Close, "Stop watching",
                     modifier = Modifier.helpAnchor(app, "close"), onClick = app::stopAll)
@@ -932,7 +941,7 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
             }
         }
     } else {
-        Row(chromeModifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Glyph(Icons.Rounded.Close, "Stop watching",
                 modifier = Modifier.helpAnchor(app, "close"), onClick = app::stopAll)
             Text(app.playingTitle, style = Type.headline, maxLines = 1,
@@ -949,6 +958,8 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
                 modifier = Modifier.helpAnchor(app, "add")) { app.openPickerForPlaying() }
             TopChromeExtraActions(app, compact = false)
         }
+    }
+    if (app.layoutMode.isF1Style) F1QuickLayoutBar(app, compact)
     }
 }
 
@@ -984,9 +995,9 @@ private fun BottomChrome(app: AppState, cutout: Clearance) {
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f)))
-            .clear(cutout, 20.dp)
-            .padding(top = 24.dp, bottom = 8.dp)
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.28f to Color.Black.copy(alpha = 0.8f), 1f to Color.Black.copy(alpha = 0.94f)))
+            .clear(cutout, 8.dp)
+            .padding(top = 8.dp, bottom = 6.dp)
     ) {
         // Live streams scrub too, across however much of the broadcast F1 keeps (its rewind
         // window); the right end is the live edge.
@@ -1050,77 +1061,53 @@ private fun BottomChrome(app: AppState, cutout: Clearance) {
                 Modifier.focusRequester(playButton), onClick = app::togglePlay)
             Glyph(Icons.Rounded.Forward10, "Forward 10 seconds", 28) { app.skip(10_000) }
         }
-        if (compact) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                progress()
-                Spacer(Modifier.weight(1f))
-                remaining()
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically) {
-                transport()
-                Glyph(if (app.mutedAll) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                    if (app.mutedAll) "Unmute" else "Mute all",
-                    modifier = Modifier.helpAnchor(app, "mute"), onClick = app::toggleMuteAll)
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                progress()
-                Spacer(Modifier.weight(1f))
-                transport()
-                Spacer(Modifier.weight(1f))
-                remaining()
-                Glyph(if (app.mutedAll) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                    if (app.mutedAll) "Unmute" else "Mute all",
-                    modifier = Modifier.helpAnchor(app, "mute"), onClick = app::toggleMuteAll)
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            progress()
+            Spacer(Modifier.weight(1f))
+            remaining()
         }
-        // Video controls stay on the first row at narrow phone and Android TV widths.
-        // Quality, speed and CC form a separate focusable row instead of overflowing it.
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            // The speed, always shown; bright when it isn't normal.
-            Text(
-                "Quality ${app.settings.videoQuality.label}",
-                style = Type.footnote.copy(
-                    color = if (app.settings.videoQuality == VideoQuality.AUTO) Ink.secondary else Ink.primary,
-                    fontWeight = if (app.settings.videoQuality == VideoQuality.AUTO) null else FontWeight.SemiBold,
-                ),
-                modifier = Modifier
-                    .semantics { contentDescription = "Video quality ${app.settings.videoQuality.label}" }
-                    .pressable { app.qualitySheetOpen = true; app.showChrome() }
-                    .padding(8.dp),
-            )
-            Text(
-                speedLabel(app.playbackSpeed),
-                style = Type.footnote.copy(color = if (app.playbackSpeed == 1f) Ink.secondary else Ink.primary, fontWeight = if (app.playbackSpeed == 1f) null else FontWeight.SemiBold),
-                modifier = Modifier
-                    .semantics { contentDescription = "Playback speed ${speedLabel(app.playbackSpeed)}" }
-                    .pressable { app.speedSheetOpen = true; app.showChrome() }
-                    .padding(8.dp),
-            )
-            FilledTonalButton(
-                onClick = { app.captionsSheetOpen = true; app.showChrome() },
-                modifier = Modifier.tvFocusRing().heightIn(min = 48.dp)
-                    .semantics {
-                        contentDescription = if (app.settings.subtitles)
-                            "Closed captions on. Choose caption track"
-                        else "Closed captions off. Choose caption track"
-                    },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = if (app.settings.subtitles) Ink.accent else Ink.surfaceHigh,
-                    contentColor = Ink.primary,
-                ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 16.dp, vertical = 9.dp),
-            ) {
-                Text(if (app.settings.subtitles) "CC on" else "CC off",
-                    style = Type.footnote.copy(fontWeight = FontWeight.SemiBold))
+        // One transport row on every device. On narrow portrait screens it scrolls
+        // horizontally rather than making touch targets or remote focus too small.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(Modifier.horizontalScroll(rememberScrollState())
+                .clip(RoundedCornerShape(18.dp)).background(Ink.surface.copy(alpha = 0.88f))
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                transport()
+                PlayerHint("Choose video quality. ${app.settings.videoQuality.label} selected") { hint ->
+                    Text(app.settings.videoQuality.label,
+                        style = Type.footnote.copy(color = Ink.primary, fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.then(hint)
+                            .semantics { contentDescription = "Video quality ${app.settings.videoQuality.label}" }
+                            .pressable { app.qualitySheetOpen = true; app.showChrome() }
+                            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 14.dp))
+                }
+                PlayerHint("Change playback speed") { hint ->
+                    Text(speedLabel(app.playbackSpeed), style = Type.footnote.copy(color = Ink.primary),
+                        modifier = Modifier.then(hint)
+                            .semantics { contentDescription = "Playback speed ${speedLabel(app.playbackSpeed)}" }
+                            .pressable { app.speedSheetOpen = true; app.showChrome() }
+                            .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 14.dp))
+                }
+                PlayerHint("Closed captions: choose language, visibility and appearance") { hint ->
+                    FilledTonalButton(
+                        onClick = { app.captionsSheetOpen = true; app.showChrome() },
+                        modifier = Modifier.then(hint).tvFocusRing().heightIn(min = 48.dp)
+                            .semantics { contentDescription = if (app.settings.subtitles)
+                                "Closed captions on. Choose caption track" else "Closed captions off. Choose caption track" },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (app.settings.subtitles) Ink.accent else Ink.surfaceHigh,
+                            contentColor = Ink.primary),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) { Text(if (app.settings.subtitles) "CC on" else "CC off",
+                        style = Type.footnote.copy(fontWeight = FontWeight.SemiBold)) }
+                }
+                Glyph(if (app.mutedAll) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                    if (app.mutedAll) "Unmute all feeds" else "Mute all feeds",
+                    modifier = Modifier.helpAnchor(app, "mute"), onClick = app::toggleMuteAll)
             }
         }
     }
@@ -2020,8 +2007,9 @@ internal fun <T> Segments(
         .padding(3.dp)) {
         options.forEach { option ->
             val on = option == chosen
+            PlayerHint(if (option is LayoutMode) layoutHint(option) else "Select ${label(option)}") { hint ->
             Box(
-                Modifier
+                Modifier.then(hint)
                     .then(if (focus != null && (on || chosen !in options && option == options.firstOrNull())) Modifier.focusRequester(focus) else Modifier)
                     .tvFocusRing()
                     .semantics { role = Role.RadioButton; selected = on }
@@ -2038,6 +2026,7 @@ internal fun <T> Segments(
                     color = if (on)
                         androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer
                     else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant))
+            }
             }
         }
     }
@@ -2308,7 +2297,7 @@ private fun VideoQualitySheet(app: AppState) {
 }
 
 /** Built-in layouts, the saved one, saving the current arrangement, and Snap or Free arranging. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LayoutSheet(app: AppState) {
     val backupContext = LocalContext.current
@@ -2337,6 +2326,7 @@ private fun LayoutSheet(app: AppState) {
                 .onFailure { app.reportLayoutMessage("Could not open layout backup: ${it.javaClass.simpleName}") }
         }
     }
+    var layoutTab by rememberSaveable { mutableStateOf("Presets") }
     var nameDialog by remember { mutableStateOf(false) }
     var nameValue by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -2392,6 +2382,12 @@ private fun LayoutSheet(app: AppState) {
                 .padding(horizontal = 20.dp).padding(bottom = 24.dp)
         ) {
             Text("Layout", style = Type.title2)
+            Text("Choose an arrangement or customize your race view.", style = Type.footnote)
+            val tabs = listOf("Presets", "F1 style", "Saved", "Arrange", "Backups") +
+                if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList()
+            val tab = layoutTab.takeIf { it in tabs } ?: "Presets"
+            PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
+            if (tab == "Diagnostics") {
             // Diagnostics are opt-in. Layout presets and editing stay available
             // independently of the logger, and playback errors remain visible.
             if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) {
@@ -2405,9 +2401,11 @@ private fun LayoutSheet(app: AppState) {
                 }
                 Text("Active video decoders (app callbacks): ${app.observedActiveVideoDecoders}", style = Type.footnote)
             }
+            }
+            if (tab == "Presets") {
             if (app.canMakeReplayClip && !app.replayClipRunning) {
                 Row(Modifier.padding(top = 12.dp)) {
-                    SecondaryButton("Start replay recording") {
+                    PlayerSecondaryButton("Start replay recording") {
                         app.layoutSheetOpen = false
                         app.chromeVisible = false
                         app.replayClipRequested = true
@@ -2417,11 +2415,25 @@ private fun LayoutSheet(app: AppState) {
             }
             val n = app.tiles.size
             val hasSaved = app.savedLayout(n) != null
-            val modes = LayoutMode.entries.filter { it != LayoutMode.SINGLE_DECODER_TEST && it != LayoutMode.TILE_TEST && (it != LayoutMode.CUSTOM || hasSaved) }
+            val modes = LayoutMode.entries.filter { !it.isF1Style && it != LayoutMode.SINGLE_DECODER_TEST && it != LayoutMode.TILE_TEST && (it != LayoutMode.CUSTOM || hasSaved) }
             Segments(
                 modes, app.layoutMode, { it.label },
-                Modifier.padding(top = 20.dp), selectedLayout,
+                Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),
             ) { app.chooseLayout(it) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 12.dp)) {
+                modes.forEach { mode ->
+                    PlayerHint(layoutHint(mode)) { hint ->
+                        Column(Modifier.then(hint).width(112.dp).pressable { app.chooseLayout(mode) }
+                            .clip(RoundedCornerShape(12.dp)).background(Ink.surfaceHigh).padding(8.dp)) {
+                            LayoutPreview(mode, n, app.canvasSize.second >= app.canvasSize.first,
+                                app.towerOpen, app.mapMode == MapMode.TRACK, app.layoutMode == mode,
+                                Modifier.fillMaxWidth().height(52.dp))
+                            Text(mode.label, style = Type.caption)
+                        }
+                    }
+                }
+            }
             Text(
                 when {
                     app.layoutMode == LayoutMode.TV ->
@@ -2438,8 +2450,12 @@ private fun LayoutSheet(app: AppState) {
                 style = Type.footnote,
                 modifier = Modifier.padding(top = 10.dp),
             )
+            }
+            if (tab == "F1 style") F1PresetGallery(app)
+            if (tab == "Saved") {
+            val n = app.tiles.size
             Row(Modifier.padding(top = 16.dp)) {
-                SecondaryButton("Save as named layout") {
+                PlayerSecondaryButton("Save as named layout") {
                     editingId = null
                     nameValue = "My layout ${app.namedLayouts.size + 1}"
                     nameDialog = true
@@ -2472,29 +2488,31 @@ private fun LayoutSheet(app: AppState) {
                                 .padding(top = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (compatible) SecondaryButton("Load") {
+                            if (compatible) PlayerSecondaryButton("Load") {
                                 app.loadNamedLayout(preset.id)
                             }
-                            SecondaryButton("Default") { app.makeNamedLayoutDefault(preset.id) }
-                            SecondaryButton("Rename") {
+                            PlayerSecondaryButton("Default") { app.makeNamedLayoutDefault(preset.id) }
+                            PlayerSecondaryButton("Rename") {
                                 editingId = preset.id
                                 nameValue = preset.name
                                 nameDialog = true
                             }
-                            SecondaryButton("Delete") { deleteId = preset.id }
+                            PlayerSecondaryButton("Delete") { deleteId = preset.id }
                         }
                     }
                 }
             }
+            }
+            if (tab == "Backups") {
             Text("Layout backups", style = Type.headline,
                 modifier = Modifier.padding(top = 20.dp))
             Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("Export layouts") {
+                PlayerSecondaryButton("Export layouts") {
                     runCatching { exportLayouts.launch("pitwall-layouts.json") }
                         .onFailure { app.reportLayoutMessage("File export is unavailable on this device") }
                 }
-                SecondaryButton("Import layouts") {
+                PlayerSecondaryButton("Import layouts") {
                     runCatching { importLayouts.launch(arrayOf("application/json", "text/*")) }
                         .onFailure { app.reportLayoutMessage("File import is unavailable on this device") }
                 }
@@ -2502,8 +2520,10 @@ private fun LayoutSheet(app: AppState) {
             Text("Android Auto Backup restores named layouts when the device's backup and restore service is enabled. Exporting a copy is additional protection if cloud backup is disabled. No F1 credentials or Widevine keys are included.",
                 style = Type.footnote, modifier = Modifier.padding(top = 12.dp))
 
+            }
+            if (tab == "Arrange") {
             Column(Modifier.padding(top = 20.dp).clip(RoundedCornerShape(12.dp)).background(Ink.background).padding(vertical = 4.dp)) {
-                SwitchRow("Laptop mode when half-folded", app.laptopEnabled, app::chooseLaptop)
+                PlayerSwitchRow("Laptop mode when half-folded", app.laptopEnabled, app::chooseLaptop)
             }
             Text(
                 "Open the phone partway, like a laptop, and the stream takes the top half while the timing tower and track map fill the bottom.",
@@ -2562,6 +2582,7 @@ private fun LayoutSheet(app: AppState) {
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
+            }
         }
     }
 }
@@ -2570,6 +2591,7 @@ private fun LayoutSheet(app: AppState) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MapSheet(app: AppState) {
+    var overlayTab by rememberSaveable { mutableStateOf("Track map") }
     ModalBottomSheet(
         onDismissRequest = { app.mapSheetOpen = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -2604,11 +2626,14 @@ private fun MapSheet(app: AppState) {
                 .padding(horizontal = 20.dp).padding(bottom = 24.dp)
         ) {
             Text("Live timing overlays", style = Type.title2)
+            PlayerSheetTabs(listOf("Track map", "Timing tower", "Onboard badge", "Team radio"),
+                overlayTab, { overlayTab = it })
+            if (overlayTab == "Track map") {
             Text("Track map", style = Type.headline, modifier = Modifier.padding(top = 18.dp))
             app.mapStatus?.let { Text(it, style = Type.footnote, modifier = Modifier.padding(top = 4.dp)) }
 
             Row(
-                Modifier.padding(top = 20.dp).clip(RoundedCornerShape(12.dp)).background(Ink.background).padding(3.dp)
+                Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).background(Ink.background).padding(3.dp)
             ) {
                 MapMode.entries.forEach { mode ->
                     val chosen = app.mapMode == mode
@@ -2649,7 +2674,7 @@ private fun MapSheet(app: AppState) {
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Turn", style = Type.headline)
-                            Text("%.0f°".format(app.activeMapPanel.rotation), style = Type.footnote)
+                            Text("%0.0f°".format(app.activeMapPanel.rotation), style = Type.footnote)
                         }
                         listOf("↺" to -15f, "↻" to 15f).forEach { (label, step) ->
                             Text(
@@ -2665,12 +2690,12 @@ private fun MapSheet(app: AppState) {
                         )
                     }
                 }
-                SwitchRow("Select driver dots", app.settings.mapDriverSelection, app.settings::updateMapDriverSelection)
+                PlayerSwitchRow("Select driver dots", app.settings.mapDriverSelection, app.settings::updateMapDriverSelection)
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Timing", style = Type.headline)
                         Text(
-                            "%+.0f s".format(app.mapOffsetMs / 1000f) +
+                            "%+0.0f s".format(app.mapOffsetMs / 1000f) +
                                 if (app.mapClockEstimated) " · estimated, nudge until the dots match" else " · remembered",
                             style = Type.footnote,
                         )
@@ -2686,9 +2711,9 @@ private fun MapSheet(app: AppState) {
                 if (app.mapMode.inWindow) {
                     Column(Modifier.padding(top = 16.dp).clip(RoundedCornerShape(12.dp)).background(Ink.background).padding(vertical = 4.dp)) {
                         if (!app.combinedOverlaysDocked) {
-                            SwitchRow("Lock the map in place", app.mapLocked) { app.toggleMapLock() }
+                            PlayerSwitchRow("Lock the map in place", app.mapLocked) { app.toggleMapLock() }
                         }
-                        if (!app.trackLogoAnchored) SwitchRow("Keep feeds clear of the map", app.mapReserve, app::chooseMapReserve)
+                        if (!app.trackLogoAnchored) PlayerSwitchRow("Keep feeds clear of the map", app.mapReserve, app::chooseMapReserve)
                     }
                     Text(
                         if (app.mapMode == MapMode.TRACK) "Locked, the map stays put while you arrange the feeds under it. Kept clear, the feeds make room for it instead of lying under it."
@@ -2704,7 +2729,7 @@ private fun MapSheet(app: AppState) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Driver dot size", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%.1f dp".format(app.mapDotSizeDp), style = Type.footnote)
+                            Text("%0.1f dp".format(app.mapDotSizeDp), style = Type.footnote)
                         }
                         AppleSlider(
                             value = app.mapDotSizeDp,
@@ -2716,7 +2741,7 @@ private fun MapSheet(app: AppState) {
                     Column(Modifier.padding(top = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Driver abbreviation size", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%.1f sp".format(app.mapLabelSizeSp), style = Type.footnote)
+                            Text("%0.1f sp".format(app.mapLabelSizeSp), style = Type.footnote)
                         }
                         AppleSlider(
                             value = app.mapLabelSizeSp,
@@ -2728,12 +2753,14 @@ private fun MapSheet(app: AppState) {
                 }
             }
 
-            Text("Timing tower", style = Type.headline, modifier = Modifier.padding(top = 28.dp))
+            }
+            if (overlayTab == "Timing tower") {
+            Text("Timing tower", style = Type.headline, modifier = Modifier.padding(top = 8.dp))
             Column(
                 Modifier.padding(top = 10.dp).clip(RoundedCornerShape(12.dp))
                     .background(Ink.background).padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                SwitchRow("Show timing tower", app.towerOpen) { checked ->
+                PlayerSwitchRow("Show timing tower", app.towerOpen) { checked ->
                     if (checked != app.towerOpen) app.toggleTower()
                 }
                 Text(
@@ -2742,6 +2769,8 @@ private fun MapSheet(app: AppState) {
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp),
                 )
             }
+            }
+            if (overlayTab == "Onboard badge") {
             Column(
                 Modifier.padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
                     .background(Ink.background).padding(horizontal = 16.dp, vertical = 12.dp)
@@ -2774,7 +2803,7 @@ private fun MapSheet(app: AppState) {
                 }
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Horizontal offset", style = Type.body, modifier = Modifier.weight(1f))
-                    Text("%.0f dp".format(app.onboardBadgeXOffsetDp), style = Type.footnote)
+                    Text("%0.0f dp".format(app.onboardBadgeXOffsetDp), style = Type.footnote)
                 }
                 AppleSlider(
                     value = app.onboardBadgeXOffsetDp,
@@ -2785,7 +2814,7 @@ private fun MapSheet(app: AppState) {
                 )
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Vertical offset", style = Type.body, modifier = Modifier.weight(1f))
-                    Text("%.0f dp".format(app.onboardBadgeYOffsetDp), style = Type.footnote)
+                    Text("%0.0f dp".format(app.onboardBadgeYOffsetDp), style = Type.footnote)
                 }
                 AppleSlider(
                     value = app.onboardBadgeYOffsetDp,
@@ -2809,7 +2838,8 @@ private fun MapSheet(app: AppState) {
                     Text("Reset onboard badge position and appearance")
                 }
             }
-            if (app.towerOpen) {
+            }
+            if (overlayTab == "Timing tower" && app.towerOpen) {
                 Column(
                     Modifier.padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
                         .background(Ink.background).padding(horizontal = 16.dp, vertical = 12.dp)
@@ -2841,7 +2871,7 @@ private fun MapSheet(app: AppState) {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Width", style = Type.body, modifier = Modifier.weight(1f))
-                        Text("%.0f dp".format(towerWidthDp), style = Type.footnote)
+                        Text("%0.0f dp".format(towerWidthDp), style = Type.footnote)
                     }
                     AppleSlider(
                         value = towerWidthDp,
@@ -2853,7 +2883,7 @@ private fun MapSheet(app: AppState) {
                     if (!(app.towerColumnActive || app.tvLandscapeLayout)) {
                         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Height", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%.0f dp".format(towerHeightDp), style = Type.footnote)
+                            Text("%0.0f dp".format(towerHeightDp), style = Type.footnote)
                         }
                         AppleSlider(
                             value = towerHeightDp,
@@ -2878,14 +2908,30 @@ private fun MapSheet(app: AppState) {
                     Modifier.padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
                         .background(Ink.background).padding(vertical = 4.dp)
                 ) {
-                    SwitchRow("Lock the timing tower in place", app.towerLocked) { app.toggleTowerLock() }
-                    SwitchRow("Keep feeds clear of the timing tower", app.towerReserve, app::chooseTowerReserve)
+                    PlayerSwitchRow("Lock the timing tower in place", app.towerLocked) { app.toggleTowerLock() }
+                    PlayerSwitchRow("Keep feeds clear of the timing tower", app.towerReserve, app::chooseTowerReserve)
                 }
                 Text(
                     "Turn on Keep feeds clear of the map as well to reserve space for both overlays. The video feeds then stay in their own main area.",
                     style = Type.footnote,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
+            }
+            if (overlayTab == "Team radio") {
+                Text("Team radio", style = Type.headline)
+                PlayerSwitchRow("Show team radio", app.radioOpen) { if (it != app.radioOpen) app.toggleRadio() }
+                PlayerSwitchRow("Dock beside timing tower", app.radioDocked, app::chooseRadioDock)
+                Text("On wide screens the radio has its own right-hand column. On portrait screens it sits below the feeds. Hide it to return the reserved space.", style = Type.footnote)
+                if (app.radioDocked) {
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Dock size", style = Type.subhead, modifier = Modifier.weight(1f))
+                        Text("%d%%".format((app.radioDockShare * 100).toInt()), style = Type.footnote)
+                    }
+                    AppleSlider(value = app.radioDockShare, onValueChange = app::updateRadioDockShare,
+                        valueRange = 0.16f.. 0.42f, trackColor = Ink.surfaceHigh)
+                } else Text("Drag the header to move or the corner handle to resize. On TV, focus the resize handle and press OK, then use the arrows.", style = Type.footnote)
+                PlayerSwitchRow("Auto-scroll to new radio", app.radioAutoScroll, app::chooseRadioAutoScroll)
+                Text("Transcription uses the existing device speech recogniser and its current permission settings.", style = Type.caption)
             }
         }
     }

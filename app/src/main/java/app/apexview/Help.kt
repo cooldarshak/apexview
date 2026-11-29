@@ -6,6 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,8 +49,8 @@ private val BAR_HELP = listOf(
     "close" to ("Close" to "stop watching"),
     "lock" to ("Arrange" to "move, resize, snap"),
     "add" to ("Add" to "more feeds, up to the limit for your decoder mode"),
-    "layout" to ("Layout" to "presets, save your own"),
-    "radio-button" to ("Radio" to "team radio, transcribed"),
+    "layout" to ("Layout" to "TV, F1-style presets, saved layouts"),
+    "radio-button" to ("Radio" to "team radio and dockable transcription"),
     "map" to ("Map" to "style, timing, opacity"),
 )
 
@@ -123,7 +127,8 @@ fun HelpOverlay(app: AppState, width: Float, height: Float, feedScale: Float, co
             // Centred in its space, but never up into the top bar's labels: a legend taller than
             // the space starts just below them and runs on down.
             Callout(area.center.x, area.center.y, width, side = Side.CENTRE, maxWidth = legendWidth, minTop = belowBar) {
-                Legend(compact = main == null && compact, swapLine = main != null, radio = radio != null)
+                Legend(compact = main == null && compact, swapLine = main != null, radio = radio != null,
+                    maxHeight = with(density) { (height - belowBar - 24.dp.toPx()).coerceAtLeast(80.dp.toPx()).toDp() })
             }
 
             anchors["mute"]?.takeIf { app.chromeVisible && !app.arranging }?.let { r ->
@@ -142,8 +147,8 @@ private val TERM_WIDTH = 120.dp
  * does on the right, in short groups.
  */
 @Composable
-private fun Legend(compact: Boolean, swapLine: Boolean, radio: Boolean) {
-    Column {
+private fun Legend(compact: Boolean, swapLine: Boolean, radio: Boolean, maxHeight: Dp) {
+    Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
         Group("Feeds")
         Entry("Tap", "a feed, then a car on the map: its onboard goes there")
         when {
@@ -152,16 +157,23 @@ private fun Legend(compact: Boolean, swapLine: Boolean, radio: Boolean) {
         }
         Entry("Hold", "a feed: switch it, take its audio, pin it")
         Entry("Tap the picture", "show or hide these controls")
+        Group("Player controls")
+        Entry("Bottom row", "seek, play, skip, quality, speed, captions and mute")
+        Entry("Hold a button", "show its explanation; on TV, focus the control")
+        Group("Layout")
+        Entry("F1 style", "six visual presets; feeds expand when overlays are hidden")
+        Entry("Saved", "save, load, rename, export and import layouts")
         Group("Map")
         Entry("Tap a car", "bring up its onboard")
         if (radio) {
             Group("Team radio")
-            Entry("Tap a clip", "hear it; drag the panel's title to move it")
+            Entry("Tap a clip", "hear it; choose Dock or Float in the radio header")
+            Entry("Radio size", "adjust dock size in Live timing overlays; drag a floating panel's grip")
         }
         Group("Leaving")
         Entry("Swipe home", "keep watching in a small window")
         Text(
-            "Tap anywhere to close. The ? in the top bar brings this back.",
+            "Tap anywhere or use Back to close. The ? in the top bar brings this back.",
             style = Type.caption.copy(color = Color.White.copy(alpha = 0.55f)),
             modifier = Modifier.padding(top = 22.dp, start = TERM_WIDTH + 14.dp),
         )
