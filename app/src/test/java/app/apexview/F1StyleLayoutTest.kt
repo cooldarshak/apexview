@@ -243,4 +243,64 @@ class F1StyleLayoutTest {
         assertEquals("https://example.com/race/TeamRadio/VER_1.mp3",
             RadioUiPolicy.clipKey("https://example.com/race/", path))
     }
+    @Test fun exteriorNamesTravelContinuouslyWithCarAlongStraight() {
+        val outline = floatArrayOf(50f, 50f, 250f, 50f, 250f, 170f, 50f, 170f)
+        val labels = CircuitLabels(outline, 310f, 230f, 22f, 10f, 4f)
+        var before: LabelCell? = null
+        for (frame in 0..60) {
+            labels.beginFrame(frame * 16L)
+            val cell = requireNotNull(labels.place("VER", 80f + frame * 1.2f, 50f))
+            assertTrue(CircuitLabels.outside(outline, cell, 4f))
+            before?.let { assertTrue(cell.x - it.x in 0.2f..3f) }
+            before = cell
+        }
+    }
+
+    @Test fun continuousExteriorLabelsStayOutsideAroundCornersAndClusters() {
+        val outline = floatArrayOf(60f,60f, 260f,60f, 260f,120f, 165f,120f,
+            165f,240f, 60f,240f)
+        val labels = CircuitLabels(outline, 350f, 310f, 22f, 10f, 4f)
+        for (frame in 0..80) {
+            labels.beginFrame(frame * 16L)
+            val x = minOf(260f, 160f + frame * 2f)
+            val y = 60f + maxOf(0, frame - 50) * 2f
+            val placed = (1..22).map { i -> requireNotNull(labels.place(i.toString(), x - i * 0.4f, y)) }
+            placed.forEachIndexed { i, cell ->
+                assertTrue("inside at frame $frame", CircuitLabels.outside(outline, cell, 4f))
+                assertTrue(placed.drop(i+1).none { other ->
+                    cell.x < other.x + other.w && other.x < cell.x + cell.w &&
+                        cell.y < other.y + other.h && other.y < cell.y + cell.h })
+            }
+        }
+    }
+
+    @Test fun dotDampingIsBoundedAndNeverInterpolatesAcrossSeek() {
+        val dots = MapDotMotion()
+        dots.beginFrame(1000L)
+        assertEquals(0f, dots.sample("VER", 0f, 0f, 2f).x, 0f)
+        dots.beginFrame(1016L)
+        assertTrue(dots.sample("VER", 10f, 0f, 2f).x in 8f..10f)
+        dots.beginFrame(8000L)
+        assertEquals(100f, dots.sample("VER", 100f, 0f, 2f).x, 0f)
+        dots.beginFrame(2000L)
+        assertEquals(40f, dots.sample("VER", 40f, 0f, 2f).x, 0f)
+    }
+
+    @Test fun foregroundMediaControlsConsumeOnlyFirstPressAndAreIdempotent() {
+        assertTrue(ForegroundMediaPolicy.eligible(true, true, true, false))
+        assertFalse(ForegroundMediaPolicy.eligible(false, true, true, false))
+        assertFalse(ForegroundMediaPolicy.eligible(true, false, true, false))
+        assertFalse(ForegroundMediaPolicy.eligible(true, true, true, true))
+        assertFalse(ForegroundMediaPolicy.eligible(true, true, false, false))
+        assertEquals(MediaPlaybackCommand.TOGGLE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_HEADSETOOK))
+        assertEquals(MediaPlaybackCommand.TOGGLE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertEquals(MediaPlaybackCommand.PLAY, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+        assertEquals(MediaPlaybackCommand.PAUSE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_MEDIA_STOP))
+        assertTrue(ForegroundMediaPolicy.firstPress(android.view.KeyEvent.ACTION_DOWN, 0))
+        assertFalse(ForegroundMediaPolicy.firstPress(android.view.KeyEvent.ACTION_DOWN, 1))
+        assertFalse(ForegroundMediaPolicy.firstPress(android.view.KeyEvent.ACTION_UP, 0))
+        assertTrue(MediaPlaybackCommand.PLAY.desired(true))
+        assertFalse(MediaPlaybackCommand.PAUSE.desired(false))
+        assertFalse(MediaPlaybackCommand.TOGGLE.desired(true))
+    }
 }

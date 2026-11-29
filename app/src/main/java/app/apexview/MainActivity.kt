@@ -61,6 +61,15 @@ class MainActivity : FragmentActivity() {
     private var frameDiagnostics: WindowFrameDiagnostics? = null
     private var controllerStarted = false
     private var controllerCompositionRetired = false
+    private var mediaControls: ForegroundMediaControls? = null
+    private var screenInteractive = true
+    private fun displayInteractive(): Boolean = screenInteractive &&
+        (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
+
+    private fun canHandleLocalMedia(): Boolean = ForegroundMediaPolicy.eligible(
+        controllerStarted, displayInteractive(), app.tiles.isNotEmpty(), app.retainForCast() ||
+            app.externalDisplayActive || app.externalDisplayRequested)
+
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         app.onLoginFinished()
     }
@@ -76,6 +85,16 @@ class MainActivity : FragmentActivity() {
             login = { login.launch(Intent(this, LoginActivity::class.java)) },
             secure = { window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
         app = playbackOwner.app
+        screenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
+        mediaControls = ForegroundMediaControls(this, ::canHandleLocalMedia, { app.playing }) { desired ->
+            if (app.playing != desired) app.togglePlay()
+        }
+        lifecycleScope.launch {
+            androidx.compose.runtime.snapshotFlow {
+                Triple(app.playing, app.tiles.isNotEmpty(), app.retainForCast() ||
+                    app.externalDisplayActive || app.externalDisplayRequested)
+            }.collect { mediaControls?.refresh() }
+        }
         externalDisplay = ExternalDisplayController(this, app)
         mountController()
         // The process owner, not the hidden Activity window, owns active Cast.
@@ -125,23 +144,37 @@ class MainActivity : FragmentActivity() {
         addOnPictureInPictureModeChangedListener { app.setPip(it.isInPictureInPictureMode) }
         ContextCompat.registerReceiver(
             this, pipControls,
-            IntentFilter().apply { listOf(PIP_BACK, PIP_PLAY, PIP_FORWARD, CastConnectionService.STOP_CONNECTION).forEach(::addAction) },
+            IntentFilter().apply { listOf(PIP_BACK, PIP_PLAY, PIP_FORWARD, CastConnectionService.STOP_CONNECTION,
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON).forEach(::addAction) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
 
     /** Here rather than on a composable: with nothing focused, Compose would never see the key. */
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        app.onRemoteKey(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (mediaControls?.handleKey(event) == true) return true
+        if (!displayInteractive() && ForegroundMediaPolicy.command(event.keyCode) != null &&
+            app.tiles.isNotEmpty() && !app.retainForCast()) return true
+        return app.onRemoteKey(event) || super.dispatchKeyEvent(event)
+    }
 
     /** The pop-out window's buttons, which arrive as broadcasts from the system's window. */
     private val pipControls = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 PIP_BACK -> app.skip(-10_000)
-                PIP_PLAY -> app.togglePlay()
+                PIP_PLAY -> if (displayInteractive() && controllerStarted) app.togglePlay()
                 PIP_FORWARD -> app.skip(10_000)
                 CastConnectionService.STOP_CONNECTION -> app.stopFullSceneCast()
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    mediaControls?.refresh()
+                    app.pauseForBackground()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    mediaControls?.refresh() // never resumes playback by itself
+                }
             }
         }
     }
@@ -176,6 +209,8 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         controllerStarted = true
+        screenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
+        mediaControls?.refresh()
         playbackOwner.setControllerVisible(this, true)
         if (controllerCompositionRetired) mountController()
     }
@@ -183,6 +218,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         controllerStarted = false
+        mediaControls?.refresh()
         playbackOwner.setControllerVisible(this, false)
         frameDiagnostics?.close(); frameDiagnostics = null
         app.pauseForBackground()
@@ -211,6 +247,8 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         app.onResumed()
+        if (!displayInteractive()) app.pauseForBackground()
+        mediaControls?.refresh()
         externalDisplay?.update()
         playbackOwner.refreshCastSession()
     }
@@ -220,6 +258,8 @@ class MainActivity : FragmentActivity() {
         frameDiagnostics = null
         externalDisplay?.close(); externalDisplay = null
         unregisterReceiver(pipControls)
+        mediaControls?.close()
+        mediaControls = null
         PlaybackLifetime.detach(playbackOwner, this)
         super.onDestroy()
     }

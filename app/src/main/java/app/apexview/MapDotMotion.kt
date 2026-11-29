@@ -1,0 +1,40 @@
+package app.apexview
+
+import kotlin.math.exp
+import kotlin.math.sqrt
+
+/** Draw-owned bounded jitter damping, without advancing the media clock. */
+internal class MapDotMotion {
+    internal class Point(var x: Float, var y: Float, var time: Long, var frame: Long)
+    private val points = HashMap<String, Point>(32)
+    private var frame = 0L
+    private var time = Long.MIN_VALUE
+    fun beginFrame(mediaTimeMs: Long) {
+        if (time != Long.MIN_VALUE && (mediaTimeMs < time || mediaTimeMs - time > 350L)) points.clear()
+        time = mediaTimeMs
+        frame++
+    }
+    fun sample(number: String, x: Float, y: Float, maxLagPx: Float): Point {
+        val old = points[number]
+        if (old == null || old.frame < frame - 1 || !x.isFinite() || !y.isFinite()) {
+            val next = Point(x, y, time, frame)
+            if (points.size >= 32) points.entries.removeAll { it.value.frame < frame - 1 }
+            if (points.size < 32 || old != null) points[number] = next
+            return next
+        }
+        val dt = time - old.time
+        if (dt > 0L && dt <= 350L && maxLagPx > 0f) {
+            val alpha = (1.0 - exp(-dt.toDouble() / 32.0)).toFloat()
+            val sx = old.x + (x - old.x) * alpha
+            val sy = old.y + (y - old.y) * alpha
+            val dx = sx - x; val dy = sy - y
+            val lag = sqrt(dx * dx + dy * dy)
+            val scale = if (lag > maxLagPx) maxLagPx / lag else 1f
+            old.x = x + dx * scale; old.y = y + dy * scale
+        } else if (dt != 0L) {
+            old.x = x; old.y = y
+        }
+        old.time = time; old.frame = frame
+        return old
+    }
+}

@@ -776,6 +776,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         names to cells
     }
     val labelPaint = remember { DriverLabelPaintBuffer() }
+    val dotMotion = remember(fit, timing.radioBase, timing.startUtcMs) { MapDotMotion() }
     val turns = turnLabels
     val marks = lineMarks
     val finishLabel = finishText
@@ -910,8 +911,15 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
-            val movingCars = motion?.let { it.carsAt(it.positionMs.value) }
-            exteriorLabels.beginFrame()
+            val mediaTime = motion?.positionMs?.value ?: now
+            val movingCars = motion?.let { it.carsAt(mediaTime) }
+            dotMotion.beginFrame(mediaTime)
+            exteriorLabels.beginFrame(mediaTime)
+            val maxDotLag = 1.5.dp.toPx()
+            fun smoothDot(number: String, p: Offset): Offset {
+                val point = dotMotion.sample(number, p.x, p.y, maxDotLag)
+                return Offset(point.x, point.y)
+            }
             val bottom = height - 4.dp.toPx()
             caption?.let {
                 exteriorLabels.block(width / 2f - it.size.width / 2f - 4.dp.toPx(),
@@ -940,7 +948,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val stopStroke = Stroke(2.dp.toPx())
                 for (index in movingCars.indices) {
                     val car = movingCars[index]
-                    val p = fit.map(car.x, car.y)
+                    val p = smoothDot(car.number, fit.map(car.x, car.y))
                     val alpha = drawCar(timing, car.number, car.state, p, radius)
                     if (car.number == stop?.number) drawCircle(Color.White, stopRadius,
                         p, style = stopStroke)
@@ -957,7 +965,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val r = dotSizeDp.dp.toPx()
                 val stopStroke = Stroke(2.dp.toPx())
                 for (index in cars.indices) {
-                    val (car, p) = cars[index]
+                    val (car, rawPoint) = cars[index]
+                    val p = smoothDot(car.number, rawPoint)
                     val alpha = drawCar(timing, car, p, r)
                     if (car.number == stop?.number) drawCircle(Color.White, r + 4.dp.toPx(), p,
                         style = stopStroke)

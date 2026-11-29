@@ -5,15 +5,28 @@ import kotlin.math.floor
 
 internal data class LabelCell(val x: Float, val y: Float, val w: Float, val h: Float)
 
-/** Cached, non-overlapping exterior label cells with clearance from the entire closed outline. */
+/** Continuous exterior positioning. Cache conservative safe top-left regions, not label slots. */
 internal class CircuitLabels(
-    outline: FloatArray, width: Float, height: Float,
+    outline: FloatArray, private val width: Float, private val height: Float,
     private val labelWidth: Float, private val labelHeight: Float, clearance: Float,
     exclusions: List<LabelCell> = emptyList(),
 ) {
     private val cells: List<LabelCell>
-    private val occupied: BooleanArray
-    private val previous = HashMap<String, Int>(24)
+    private data class Run(val left: Float, val right: Float, val top: Float, val bottom: Float)
+    private class Pose(var x: Float, var y: Float, var carX: Float, var carY: Float, var frame: Long)
+    private val previous = HashMap<String, Pose>(32)
+    private var frame = 0L
+    private var previousTime = Long.MIN_VALUE
+    private val rangeX = (width - labelWidth).coerceAtLeast(0f)
+    private val rangeY = (height - labelHeight).coerceAtLeast(0f)
+    private val stepX = maxOf(1f, rangeX / 128f)
+    private val stepY = maxOf(1f, rangeY / 128f)
+    private val columns = ceil(rangeX / stepX).toInt().coerceIn(1, 128)
+    private val rows = ceil(rangeY / stepY).toInt().coerceIn(1, 128)
+    private val safe = BooleanArray(columns * rows)
+    private val runs = ArrayList<Run>()
+    private val occupied = FloatArray(4 * 64)
+    private var used = 0
     val capacity get() = cells.size
 
     init {
@@ -61,39 +74,163 @@ internal class CircuitLabels(
         cells = if (exclusions.isEmpty()) found else found.filter { cell ->
             exclusions.none { overlaps(cell, it) }
         }
-        occupied = BooleanArray(cells.size)
+        buildContinuousRegions(outline, clearance, exclusions)
     }
 
-    fun beginFrame() { occupied.fill(false) }
-    fun block(x: Float, y: Float, w: Float, h: Float) {
-        if (w <= 0f || h <= 0f) return
-        for (i in cells.indices) {
-            val c = cells[i]
-            if (c.x < x + w && x < c.x + c.w && c.y < y + h && y < c.y + c.h) occupied[i] = true
+    /** A region is safe only if the union of ALL possible label rectangles
+     * in that region lies outside the outline and static annotations. */
+    private fun buildContinuousRegions(outline: FloatArray, clearance: Float, exclusions: List<LabelCell>) {
+        if (outline.size < 6 || outline.size % 2 != 0 || width < labelWidth ||
+            height < labelHeight || labelWidth <= 0f || labelHeight <= 0f) return
+        val blocked = BooleanArray(columns)
+        val crossings = FloatArray(outline.size / 2)
+        for (row in 0 until rows) {
+            blocked.fill(false)
+            val top = row * stepY
+            val bottom = minOf(rangeY, top + stepY)
+            val midY = (top + bottom + labelHeight) / 2f
+            var crossingCount = 0
+            var j = outline.size - 2
+            for (i in outline.indices step 2) {
+                val ax = outline[j]; val ay = outline[j + 1]
+                val bx = outline[i]; val by = outline[i + 1]
+                if (maxOf(ay, by) >= top - clearance && minOf(ay, by) <= bottom + labelHeight + clearance) {
+                    val first = ceil((minOf(ax, bx) - labelWidth - clearance - stepX) / stepX)
+                        .toInt().coerceAtLeast(0)
+                    val last = floor((maxOf(ax, bx) + clearance) / stepX).toInt().coerceAtMost(columns - 1)
+                    for (col in first..last) blocked[col] = true
+                }
+                if ((ay > midY) != (by > midY)) crossings[crossingCount++] =
+                    (bx - ax) * (midY - ay) / (by - ay) + ax
+                j = i
+            }
+            java.util.Arrays.sort(crossings, 0, crossingCount)
+            var crossing = 0
+            var runStart = -1
+            for (col in 0..columns) {
+                var available = false
+                if (col < columns) {
+                    val left = col * stepX
+                    val right = minOf(rangeX, left + stepX)
+                    val midX = (left + right + labelWidth) / 2f
+                    while (crossing < crossingCount && crossings[crossing] <= midX) crossing++
+                    available = !blocked[col] && (crossingCount - crossing) % 2 == 0 &&
+                        exclusions.none { e -> left < e.x + e.w && e.x < right + labelWidth &&
+                            top < e.y + e.h && e.y < bottom + labelHeight }
+                    safe[row * columns + col] = available
+                }
+                if (available && runStart < 0) runStart = col
+                if (!available && runStart >= 0) {
+                    runs.add(Run(runStart * stepX, minOf(rangeX, col * stepX), top, bottom))
+                    runStart = -1
+                }
+            }
         }
+    }
+
+    fun beginFrame(mediaTimeMs: Long = Long.MIN_VALUE) {
+        used = 0
+        frame++
+        if (mediaTimeMs != Long.MIN_VALUE && previousTime != Long.MIN_VALUE &&
+            (mediaTimeMs < previousTime || mediaTimeMs - previousTime > 350L)) previous.clear()
+        previousTime = mediaTimeMs
+    }
+    fun block(x: Float, y: Float, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f || used >= occupied.size) return
+        occupied[used++] = x - 0.5f
+        occupied[used++] = y - 0.5f
+        occupied[used++] = x + w + 0.5f
+        occupied[used++] = y + h + 0.5f
     }
     private fun overlaps(a: LabelCell, b: LabelCell): Boolean =
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    private fun free(x: Float, y: Float): Boolean {
+        for (i in 0 until used step 4)
+            if (x < occupied[i+2] && occupied[i] < x + labelWidth &&
+                y < occupied[i+3] && occupied[i+1] < y + labelHeight) return false
+        return true
+    }
+    private fun safeAt(x: Float, y: Float): Boolean {
+        if (x < 0f || x > rangeX || y < 0f || y > rangeY) return false
+        val col = (x / stepX).toInt().coerceIn(0, columns - 1)
+        val row = (y / stepY).toInt().coerceIn(0, rows - 1)
+        return safe[row * columns + col]
+    }
+
+    /** Slide to the nearest unoccupied continuous x. Each collision advances
+     * past a rectangle edge, rather than jumping to a fixed label cell. */
+    private fun slide(run: Run, y: Float, preferred: Float, right: Boolean): Float {
+        var x = preferred.coerceIn(run.left, run.right)
+        repeat(used / 4 + 1) {
+            var next = x
+            for (i in 0 until used step 4)
+                if (y < occupied[i+3] && occupied[i+1] < y + labelHeight &&
+                    x < occupied[i+2] && occupied[i] < x + labelWidth)
+                    next = if (right) maxOf(next, occupied[i+2]) else minOf(next, occupied[i] - labelWidth)
+            if (next == x) return x
+            if (next < run.left || next > run.right) return Float.NaN
+            x = next
+        }
+        return Float.NaN
+    }
     fun place(number: String, x: Float, y: Float): LabelCell? {
         if (!x.isFinite() || !y.isFinite()) return null
-        var best = -1
-        var bestDistance = Float.MAX_VALUE
-        fun distance(c: LabelCell): Float {
-            val dx = c.x + c.w / 2 - x; val dy = c.y + c.h / 2 - y
-            return dx * dx + dy * dy
+        val old = previous[number]?.takeIf { it.frame == frame - 1 || it.frame == frame }
+        val targetX = x - labelWidth / 2f
+        val targetY = y - labelHeight / 2f
+        val predictedX = old?.let { it.x + x - it.carX } ?: targetX
+        val predictedY = old?.let { it.y + y - it.carY } ?: targetY
+        val preferredX = targetX * 0.85f + predictedX * 0.15f
+        val preferredY = targetY * 0.85f + predictedY * 0.15f
+        var bestX = Float.NaN
+        var bestY = Float.NaN
+        var best = Float.MAX_VALUE
+        fun consider(px: Float, py: Float) {
+            if (!px.isFinite() || !py.isFinite() || !free(px, py)) return
+            val dx = px - preferredX; val dy = py - preferredY
+            val score = dx * dx + dy * dy
+            if (score < best) { best = score; bestX = px; bestY = py }
         }
-        for (i in cells.indices) {
-            if (occupied[i]) continue
-            val d = distance(cells[i])
-            if (d < bestDistance) { best = i; bestDistance = d }
+        for (run in runs) {
+            val py = preferredY.coerceIn(run.top, run.bottom)
+            val px = preferredX.coerceIn(run.left, run.right)
+            val dx = px - preferredX; val dy = py - preferredY
+            if (dx * dx + dy * dy >= best) continue
+            if (free(px, py)) consider(px, py)
+            else {
+                consider(slide(run, py, px, true), py)
+                consider(slide(run, py, px, false), py)
+                for (i in 0 until used step 4) {
+                    val upper = occupied[i+1] - labelHeight
+                    val lower = occupied[i+3]
+                    if (upper in run.top..run.bottom) {
+                        consider(slide(run, upper, px, true), upper)
+                        consider(slide(run, upper, px, false), upper)
+                    }
+                    if (lower in run.top..run.bottom) {
+                        consider(slide(run, lower, px, true), lower)
+                        consider(slide(run, lower, px, false), lower)
+                    }
+                }
+            }
         }
-        if (best < 0) return null
-        val old = previous[number]
-        if (old != null && old in cells.indices && !occupied[old] &&
-            distance(cells[old]) <= bestDistance * 1.20f + labelHeight * labelHeight) best = old
-        occupied[best] = true
-        previous[number] = best
-        return cells[best]
+        // Safe coarse positions are only a last resort for narrow slivers.
+        if (!bestX.isFinite()) for (cell in cells) consider(cell.x, cell.y)
+        if (!bestX.isFinite()) return null
+        if (old != null) {
+            val smoothX = predictedX + (bestX - predictedX) * 0.45f
+            val smoothY = predictedY + (bestY - predictedY) * 0.45f
+            // Never publish an interpolated position unless it is exterior.
+            if (safeAt(smoothX, smoothY) && free(smoothX, smoothY)) {
+                bestX = smoothX; bestY = smoothY
+            }
+            old.x = bestX; old.y = bestY; old.carX = x; old.carY = y; old.frame = frame
+        } else {
+            if (previous.size >= 32) previous.entries.removeAll { it.value.frame < frame - 1 }
+            if (previous.size < 32) previous[number] = Pose(bestX, bestY, x, y, frame)
+        }
+        block(bestX, bestY, labelWidth, labelHeight)
+        return LabelCell(bestX, bestY, labelWidth, labelHeight)
     }
 
     companion object {

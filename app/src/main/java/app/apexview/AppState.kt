@@ -7541,6 +7541,7 @@ class AppState(
     fun pauseForBackground() {
         if (retainForCast() || localChosen && localConnection != null || externalDisplayActive || externalDisplayRequested && android.os.SystemClock.elapsedRealtime() < externalRequestDeadline) { saveWatch(); return }
         playbackWork.cancelOffer()
+        if (radioPlaying != null) stopRadio()
         saveWatch()
         if (tiles.isNotEmpty() && playing) togglePlay()
     }
@@ -7701,9 +7702,9 @@ class AppState(
             return true
         }
         when (event.keyCode) {
-            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (first) togglePlay()
+            android.view.KeyEvent.KEYCODE_HEADSETOOK, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (first) togglePlay()
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> if (first && !playing) togglePlay()
-            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> if (first && playing) togglePlay()
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_STOP -> if (first && playing) togglePlay()
             android.view.KeyEvent.KEYCODE_CAPTIONS -> if (first) {
                 setCaptionsEnabled(!settings.subtitles)
                 captionsSheetOpen = true
