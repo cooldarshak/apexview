@@ -620,19 +620,26 @@ internal class HevcArchiveVodSession(
                         mixedAtlas?.grid ?: HevcOutputGridDimensions(columns * requireNotNull(atlas).columns, rows * atlas.rows), cells,
                         firstOutputSequenceNumber = anchor + 1L,
                         frameRateNumerator = frameRateNumerator, frameRateDenominator = frameRateDenominator)
+                    // The published init is immutable. Pin its independent reader
+                    // rather than allocating and wiping a duplicate on every job.
                     val expectedInit = if (nativeClear.candidate) synchronized(cacheLock) {
-                        checkOpen(); initialization?.copyBytes()
+                        checkOpen(); initialization?.retain()
                     } else null
-                    if (!nativeClear.candidate) NativeClearArchiveBridge.Produced(HevcClearCmafGridComposer.compose(request))
-                    else try {
-                        val timeout = ArchiveBufferPolicy.nativeJobTimeoutMs(groups[number].startUs / 1_000L,
-                            groups[number].durationUs / 1_000L, nativeDemand, android.os.SystemClock.elapsedRealtime())
-                        nativeClear.compose(request, expectedInit,
-                            foreground = Thread.currentThread().name != "ApexviewVodWarm",
-                            timeoutMs = timeout, retainNativeArchiveMedia = true) {
-                            HevcClearCmafGridComposer.compose(request)
+                    try {
+                        if (!nativeClear.candidate) NativeClearArchiveBridge.Produced(HevcClearCmafGridComposer.compose(request))
+                        else {
+                            val timeout = ArchiveBufferPolicy.nativeJobTimeoutMs(groups[number].startUs / 1_000L,
+                                groups[number].durationUs / 1_000L, nativeDemand, android.os.SystemClock.elapsedRealtime())
+                            fun compose(prior: ByteArray?): NativeClearArchiveBridge.Produced =
+                                nativeClear.compose(request, prior,
+                                    foreground = Thread.currentThread().name != "ApexviewVodWarm",
+                                    timeoutMs = timeout, retainNativeArchiveMedia = true) {
+                                    HevcClearCmafGridComposer.compose(request)
+                                }
+                            if (expectedInit == null) compose(null)
+                            else expectedInit.withReadOnlyBytes { compose(it) }
                         }
-                    } finally { expectedInit?.fill(0) }
+                    } finally { expectedInit?.close() }
                 }
             }
             val composed = produced.output
