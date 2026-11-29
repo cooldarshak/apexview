@@ -105,7 +105,12 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     @Synchronized fun start(taskId: Long, lane: Lane, startedMs: Long? = null) {
         if (!eligible) return
         if (guardInFlightService && (pending.size >= 128 || pending.containsKey(taskId))) {
-            reset(); return
+            // A collision/overflow destroys exact task identity. Clearing history
+            // alone must not allow requalification while a discarded task can
+            // still be in flight. Wait for an explicit lifecycle reset.
+            reset()
+            pendingInventoryComplete = false
+            return
         }
         if (pending.containsKey(taskId)) pendingInventoryComplete = false
         if (pending.size >= 128) {
@@ -167,7 +172,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         else targetInternal(nowMs, speed, true, false)
 
     private fun targetInternal(nowMs: Long, speed: Float, strict: Boolean, resetOnOverrun: Boolean): Target? {
-        if (!eligible || !speed.isFinite() || speed !in 0.5f..1.5f ||
+        if (!eligible || (strict && !pendingInventoryComplete) || !speed.isFinite() || speed !in 0.5f..1.5f ||
             !video.ready(nowMs, strict) || !audio.ready(nowMs, strict) ||
             !video.sustainable(speed) || !audio.sustainable(speed)) return null
         val producer = production?.cost(nowMs, speed, strict) ?: return null
