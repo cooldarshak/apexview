@@ -2949,9 +2949,13 @@ private fun MapSheet(app: AppState) {
                         onValueChangeFinished = app::finishRadioDockResize)
                 } else Text("Drag the header to move or the corner handle to resize. On TV, focus the resize handle and press OK, then use the arrows.", style = Type.footnote)
                 PlayerSwitchRow("Auto-scroll to new radio", app.radioAutoScroll, app::chooseRadioAutoScroll)
-                Text("Radio transcribes automatically while this panel is open. Android speech recognition needs permission and the installed service may process radio audio online. File transcription needs Android 13 or later and a compatible service.", style = Type.caption)
+                Text("File transcription needs Android 13 or later and a compatible speech service. If the service ignores the file input, Android may open the microphone instead. The service may also process audio online. Enable only if you accept these limits. Radio playback works without transcription.", style = Type.caption)
                 if (app.radioTranscriptionAvailable) {
-                    TextButton(onClick = app::retryTranscripts) { Text("Retry missing transcripts") }
+                    PlayerSwitchRow("Automatic transcription", app.radioTranscriptionEnabled, app::chooseRadioTranscription)
+                    if (app.radioTranscriptionEnabled) {
+                        Text("Automatically transcribes while the radio panel is open.", style = Type.caption)
+                        TextButton(onClick = app::retryTranscripts) { Text("Retry missing transcripts") }
+                    }
                 }
             }
         }

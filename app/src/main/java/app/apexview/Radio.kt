@@ -109,15 +109,17 @@ private const val FRESH_MS = 3_000L
 @Composable
 fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float, feedScale: Float) {
     // Twice a second is plenty for a list.
-    var now by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
+    var now by remember(timing.radioBase) { mutableLongStateOf(0L) }
+    LaunchedEffect(timing.radioBase) {
         while (true) {
             now = app.mapTimeMs() ?: 0L
             delay(500)
         }
     }
     // Transcribe while the panel is up.
-    LaunchedEffect(Unit) { app.transcribeRadio() }
+    LaunchedEffect(timing.radioBase, app.radioTranscriptionEnabled) {
+        if (app.radioTranscriptionEnabled) app.transcribeRadio(timing.radioBase)
+    }
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) app.retryTranscripts() }
@@ -156,6 +158,10 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
                         .padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }) {
+        if (app.radioTranscriptionAvailable && !app.radioTranscriptionEnabled) {
+            Text("Enable automatic transcription in Team radio settings. The Android service may use the microphone if it cannot read file audio, or process audio online.",
+                style = Type.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
         app.transcriptBlocked?.let { note ->
             Text(
                 "$note Tap to allow.",
@@ -188,8 +194,8 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
     val driver = timing.drivers[clip.number]
     val playing = app.radioPlaying?.path == clip.path
     val lap = timing.laps[clip.number]?.lapAt(clip.utc)
-    val text = app.transcripts[clip.path]
-    val transcript = app.radioTranscriptText(clip.path)
+    val text = app.radioTranscriptValue(timing.radioBase, clip.path)
+    val transcript = app.radioTranscriptText(timing.radioBase, clip.path)
     // A stable tint indicates recent clips, with no per-row animation object or coroutine.
     if (docked) {
             Column(Modifier.fillMaxWidth().pressable(scaleTo = 1f) { app.playRadio(clip) }

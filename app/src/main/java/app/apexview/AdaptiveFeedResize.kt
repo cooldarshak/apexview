@@ -48,10 +48,11 @@ internal object AdaptiveFeedResize {
         val anchorArea = Area(anchor.x, anchor.y, anchor.w, anchor.h)
         if (obstacles.any { intersects(it, anchorArea) }) return null
         if (count == 1) return listOf(anchor)
-        val minWidth = minimumWidth.coerceAtLeast(1f)
-        if (anchor.w < minWidth) return null
+        val requestedMinimum = minimumWidth.coerceAtLeast(1f)
+        if (anchor.w < requestedMinimum) return null
         val n = count - 1
         val cap = if (anchorIsMain) anchor.w * 0.99f else Float.MAX_VALUE
+        val minWidth = minOf(requestedMinimum, cap).coerceAtLeast(1f)
         var best: List<Slot>? = null
         var scoreBest = -1.0
         for (horizontal in listOf(true, false)) {

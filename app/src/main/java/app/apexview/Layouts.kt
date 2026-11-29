@@ -462,6 +462,16 @@ object Layouts {
         }
     }
 
+    /** Resume geometry is normalized against the full canvas, not the dock-reduced viewport. */
+    internal fun restoredSlotsFit(slots: List<Slot>, area: Area, obstacles: List<Area>): Boolean =
+        slots.isNotEmpty() && slots.all { slot ->
+            slot.x.isFinite() && slot.y.isFinite() && slot.w.isFinite() && slot.w > 0f &&
+                slot.x >= area.x - 0.5f && slot.y >= area.y - 0.5f &&
+                slot.x + slot.w <= area.x + area.w + 0.5f &&
+                slot.y + slot.h <= area.y + area.h + 0.5f &&
+                obstacles.none { it.overlaps(slot) }
+        }
+
     /** Named layouts keep exact geometry unless a newly active reservation would overlap it. */
     internal fun savedSlotsFit(slots: List<Slot>, width: Float, height: Float,
                                radio: Area?, tower: Area?, dedicatedMap: Area?): Boolean =
@@ -684,6 +694,7 @@ internal fun Area.adjustTower(
 
 /** Pure policies shared by the viewer and JVM regression tests. */
 internal object RadioUiPolicy {
+    fun clipKey(sessionBase: String, path: String): String = sessionBase + path
     fun dockShare(value: Float): Float = if (value.isFinite()) value.coerceIn(0.16f, 0.42f) else 0.25f
     fun <T> heardCount(clips: List<T>, now: Long, timestamp: (T) -> Long): Int {
         // Timing publishes chronologically ordered clips. No prefix copy or retained second list.

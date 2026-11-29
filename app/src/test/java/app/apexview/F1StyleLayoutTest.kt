@@ -219,4 +219,28 @@ class F1StyleLayoutTest {
         assertEquals(22, results.distinct().size)
         assertTrue(results.all { it.y + it.h <= 260f && (it.x >= 70f || it.y >= 40f) })
     }
+    @Test fun restoredFeedGeometryUsesFullCanvasAndActualReservations() {
+        val video = Area(0f, 0f, 1600f, 900f)
+        val map = Area(1200f, 600f, 400f, 300f)
+        val slots = listOf(Slot(0f, 0f, 960f), Slot(1000f, 0f, 600f), Slot(0f, 560f, 600f))
+        assertTrue(Layouts.restoredSlotsFit(slots, video, listOf(map)))
+        assertFalse(Layouts.restoredSlotsFit(slots, video, listOf(Area(900f, 0f, 300f, 400f))))
+        assertFalse(Layouts.restoredSlotsFit(listOf(Slot(1000f, 600f, 500f)), video, listOf(map)))
+        assertFalse(Layouts.restoredSlotsFit(listOf(Slot(0f, 0f, Float.NaN)), video, emptyList()))
+    }
+
+    @Test fun mainAtMinimumWidthCanStillHaveStrictlySmallerSecondary() {
+        val result = requireNotNull(AdaptiveFeedResize.solve(Area(0f, 0f, 1280f, 720f),
+            Slot(0f, 0f, 240f), 4, true, emptyList(), 240f))
+        assertEquals(240f, result.first().w, 0f)
+        assertTrue(result.drop(1).all { it.w < 240f && it.w >= 237.5f })
+    }
+
+    @Test fun radioCacheDoesNotShareRelativeClipNamesAcrossSessions() {
+        val path = "TeamRadio/VER_1.mp3"
+        assertNotEquals(RadioUiPolicy.clipKey("https://example.com/race/", path),
+            RadioUiPolicy.clipKey("https://example.com/qualifying/", path))
+        assertEquals("https://example.com/race/TeamRadio/VER_1.mp3",
+            RadioUiPolicy.clipKey("https://example.com/race/", path))
+    }
 }

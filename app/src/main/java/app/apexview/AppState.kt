@@ -5754,12 +5754,8 @@ class AppState(
         if (preset.feedCount != tiles.size || preset.landscape != (width > height) ||
             width <= 0f || height <= 0f) return
         val positions = preset.layout.slots(width, height)
-        val reservation = combinedOverlayPlan
-        val reservedMap = reservation?.map?.takeIf { layoutMode.isF1Style &&
-            (layoutMode.usesMapSlot && mapMode == MapMode.TRACK || mapMode == MapMode.PIT && mapReserve) }
-        val valid = Layouts.savedSlotsFit(positions, width, height, radioDockArea,
-            reservation?.takeUnless { it.floating }?.tower?.takeIf { towerOpen }, reservedMap)
-        if (valid) bigFirst().zip(positions).forEach { (tile, slot) -> tile.place(slot) }
+        val originalMap = currentReservedMap()
+        val originalTower = currentReservedTower()
         val snapshot = JSONObject(preset.overlaySnapshot)
         // The on-track logo map, floating map and laptop map have
         // independent positioning lifecycles. Preserving only the active
@@ -5777,7 +5773,6 @@ class AppState(
             if (!activeMapPanel.placed) activeMapPanel.restore(it.toString(), width, height)
                 ?.let { opacity -> mapOpacity = opacity.coerceIn(0.2f, 1f) }
         }
-        if (activeMapPanel.placed) storeMapPanel()
         snapshot.optJSONObject("towerPanel")?.let { area ->
             val x = area.optDouble("x", -1.0).toFloat()
             val y = area.optDouble("y", -1.0).toFloat()
@@ -5785,10 +5780,27 @@ class AppState(
             val h = area.optDouble("h", -1.0).toFloat()
             if (listOf(x, y, w, h).all { it.isFinite() } &&
                 x >= 0f && y >= 0f && w > 0f && h > 0f) {
-                towerSpot.place(Area(x * width, y * height, w * width, h * height))
-                storeTowerPanel()
+                val restoredTower = Area(x * width, y * height, w * width, h * height)
+                if (restoredTower.x + restoredTower.w <= width + 0.5f &&
+                    restoredTower.y + restoredTower.h <= height + 0.5f)
+                    towerSpot.place(restoredTower)
             }
         }
+        val reservedMap = currentReservedMap()
+        val reservedTower = currentReservedTower()
+        val valid = Layouts.savedSlotsFit(positions, width, height, radioDockArea, reservedTower, reservedMap) &&
+            (reservedMap == null || reservedTower == null || !reservedMap.overlaps(reservedTower)) &&
+            listOfNotNull(reservedMap, reservedTower).all { panel ->
+                panel.x >= -0.5f && panel.y >= -0.5f && panel.x + panel.w <= width + 0.5f &&
+                    panel.y + panel.h <= height + 0.5f && radioDockArea?.overlaps(panel) != true
+            }
+        if (valid) bigFirst().zip(positions).forEach { (tile, slot) -> tile.place(slot) }
+        else {
+            originalMap?.let { activeMapPanel.place(it); activeMapPanel.placed = true }
+            originalTower?.let(towerSpot::place)
+        }
+        if (activeMapPanel.placed) storeMapPanel()
+        if (towerOpen) storeTowerPanel()
         handPlaced = valid
     }
 
@@ -5813,6 +5825,7 @@ class AppState(
 
     fun chooseSnap(on: Boolean) {
         if (snapMode == on) return
+        endArrange()
         snapMode = on
         prefs.edit().putBoolean(PREF_SNAP, on).apply()
         if (towerOpen && (on || combinedOverlayPlan != null) && !layoutMode.isF1Style &&
@@ -5821,6 +5834,7 @@ class AppState(
 
     fun chooseAutoResize(on: Boolean) {
         if (autoResize == on) return
+        endArrange()
         autoResize = on
         prefs.edit().putBoolean(PREF_AUTO_RESIZE, on).apply()
     }
@@ -5848,7 +5862,34 @@ class AppState(
         }
     }
 
+    private fun currentReservedMap(): Area? = activeMapPanel.takeIf {
+        mapMode.inWindow && !trackLogoAnchored && it.placed && it.w > 0f && it.h > 0f &&
+            (mapReserve || layoutMode == LayoutMode.TV ||
+                layoutMode.isF1Style && layoutMode.usesMapSlot && mapMode == MapMode.TRACK)
+    }?.let { Area(it.x, it.y, it.w, it.h) }
+
+    private fun currentReservedTower(): Area? = towerSpot.takeIf {
+        towerOpen && it.w > 0f && it.h > 0f &&
+            (towerReserve || towerColumnActive || layoutMode == LayoutMode.TV ||
+                layoutMode.isF1Style || snapMode) && combinedOverlayPlan?.floating != true
+    }?.let { Area(it.x, it.y, it.w, it.h) }
+
+    private fun restoreReservedResume(saved: Pair<Map<Int, FloatArray>, SavedLayout>?,
+                                      ordered: List<Tile>, fullWidth: Float, fullHeight: Float,
+                                      area: Area): List<Slot>? {
+        val (boxes, layout) = saved ?: return null
+        if (!layout.fits(fullWidth, fullHeight) || boxes.size != ordered.size ||
+            !ordered.all { it.channel.key() in boxes }) return null
+        val slots = ordered.map { tile ->
+            val b = boxes.getValue(tile.channel.key())
+            Slot(b[0] * fullWidth, b[1] * fullHeight, b[2] * fullWidth)
+        }
+        return slots.takeIf { Layouts.restoredSlotsFit(it, area,
+            listOfNotNull(currentReservedTower(), currentReservedMap(), radioDockArea)) }
+    }
+
     private fun layOut(fullWidth: Float, fullHeight: Float) {
+        endArrange()
         val landscape = fullWidth > fullHeight
         val radio = if (canDockRadio() && fullWidth > 0f && fullHeight > 0f)
             Layouts.radioDock(fullWidth, fullHeight, radioDockShare) else null
@@ -5935,11 +5976,8 @@ class AppState(
             combinedOverlayPlan = plan.takeIf { towerOpen || composed == null &&
                 (mapMode == MapMode.TRACK && layoutMode.usesMapSlot || reservePit) }
             if (towerOpen) towerSpot.place(plan.tower)
-            if (composed != null) placeComposedViewport(composed, plan.feeds)
-            else plan.slots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
             if (mapMode == MapMode.TRACK) {
-                if (trackLogoAnchored) plan.slots.firstOrNull()?.let(::placeLogoMap)
-                else if (plan.map.w > 0f) {
+                if (!trackLogoAnchored && plan.map.w > 0f) {
                     mapPanel.place(plan.map)
                     mapPanel.placed = true
                 }
@@ -5947,7 +5985,13 @@ class AppState(
                 mapPanel.place(plan.map)
                 mapPanel.placed = true
             } else if (mapMode != MapMode.OFF) placeMapIfNeeded(width, height)
-            handPlaced = false
+            val restored = if (composed == null) restoreReservedResume(reservedResume, ordered,
+                fullWidth, fullHeight, plan.feeds) else null
+            val feedSlots = restored ?: plan.slots
+            if (composed != null) placeComposedViewport(composed, plan.feeds)
+            else feedSlots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
+            if (trackLogoAnchored) feedSlots.firstOrNull()?.let(::placeLogoMap)
+            handPlaced = restored != null
             return
         }
         if (composed != null && !keepMapClear && !keepTowerClear) {
@@ -6004,17 +6048,8 @@ class AppState(
                     mapPanel.placed = true
                 }
             }
-            val restored = if (composed == null) reservedResume?.let { (boxes, layout) ->
-                if (!layout.fits(fullWidth, fullHeight) || !ordered.all { it.channel.key() in boxes }) null
-                else ordered.map { tile ->
-                    val b = boxes.getValue(tile.channel.key())
-                    Slot(b[0] * fullWidth, b[1] * fullHeight, b[2] * fullWidth)
-                }.takeIf { slots -> slots.all { s ->
-                    s.x >= plan.feeds.x - 1f && s.y >= plan.feeds.y - 1f &&
-                        s.x + s.w <= plan.feeds.x + plan.feeds.w + 1f &&
-                        s.y + s.h <= plan.feeds.y + plan.feeds.h + 1f
-                } }
-            } else null
+            val restored = if (composed == null) restoreReservedResume(reservedResume, ordered,
+                fullWidth, fullHeight, plan.feeds) else null
             val feedSlots = restored ?: plan.slots
             handPlaced = restored != null
             if (composed != null) placeComposedViewport(composed, plan.feeds)
@@ -6100,8 +6135,12 @@ class AppState(
             else -> Layouts.place(if (layoutMode == LayoutMode.TV && landscape) LayoutMode.FEATURED else layoutMode,
                 ordered.size, width, height, landscape = landscape)
         }
-        slots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
-        if (trackLogoAnchored) slots.firstOrNull()?.let(::placeLogoMap)
+        val restored = if (composed == null) restoreReservedResume(reservedResume, ordered,
+            fullWidth, fullHeight, Area(0f, 0f, width, height)) else null
+        val feedSlots = restored ?: slots
+        feedSlots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
+        if (restored != null) handPlaced = true
+        if (trackLogoAnchored) feedSlots.firstOrNull()?.let(::placeLogoMap)
         else placeMapIfNeeded(width, height)
     }
 
@@ -6691,10 +6730,21 @@ class AppState(
 
     private val transcriber by lazy { RadioTranscriber(context) }
     private val transcriptStore = context.getSharedPreferences("radioText", Context.MODE_PRIVATE)
-    /** Finished transcripts by clip path; kept, so a replay's radio is only transcribed once. */
-    val transcripts = mutableStateMapOf<String, String>().apply {
-        transcriptStore.all.forEach { (k, v) -> if (v is String && v != NO_WORDS) put(k, v) }
+    /** Use the exact source URL, never an ambiguous session-relative filename. */
+    private val transcripts = mutableStateMapOf<String, String>().apply {
+        transcriptStore.all.forEach { (k, v) ->
+            if (k.startsWith("https://") && v is String && v != NO_WORDS) put(k, v)
+        }
     }
+    var radioTranscriptionEnabled by mutableStateOf(prefs.getBoolean("radioTranscriptionConsentV1", false))
+        private set
+    fun chooseRadioTranscription(on: Boolean) {
+        if (radioTranscriptionEnabled == on) return
+        radioTranscriptionEnabled = on
+        prefs.edit().putBoolean("radioTranscriptionConsentV1", on).apply()
+        if (!on) transcriptBlocked = null
+    }
+    fun radioTranscriptValue(base: String, path: String): String? = transcripts[RadioUiPolicy.clipKey(base, path)]
     /** The clip being transcribed now. */
     var transcribing by mutableStateOf<String?>(null)
         private set
@@ -6705,16 +6755,18 @@ class AppState(
     private val retryClipAt = mutableMapOf<String, Long>()
     val radioTranscriptionAvailable get() = transcriber.available
 
-    fun radioTranscriptText(path: String): String {
-        val value = transcripts[path]
+    fun radioTranscriptText(base: String, path: String): String {
+        val key = RadioUiPolicy.clipKey(base, path)
+        val value = transcripts[key]
         return when {
             value != null && value != NO_WORDS -> value
             value == NO_WORDS -> "Speech could not be recognised"
             !radioTranscriptionAvailable -> "Transcription unavailable"
+            !radioTranscriptionEnabled -> "Automatic transcription off"
             transcriptBlocked != null -> "Permission needed"
-            transcribing == path -> "Transcribing…"
-            (failedClips[path] ?: 0) >= 2 -> "Transcription unsuccessful"
-            path in failedClips -> "Retrying transcription…"
+            transcribing == key -> "Transcribing…"
+            (failedClips[key] ?: 0) >= 2 -> "Transcription unsuccessful"
+            key in failedClips -> "Retrying transcription…"
             else -> "Waiting to transcribe…"
         }
     }
@@ -6728,18 +6780,21 @@ class AppState(
      * Transcribes clips one at a time while the radio panel is open, nearest the picture first
      * (the timing feed runs ahead of the picture, so a clip is usually done before it shows).
      */
-    suspend fun transcribeRadio() {
-        // Without a recogniser, clips just play.
-        if (!transcriber.available) return
-        while (true) {
+    private val transcriptionMutex = Mutex()
+
+    suspend fun transcribeRadio(base: String) = transcriptionMutex.withLock {
+        if (!transcriber.available || !radioTranscriptionEnabled || base.isBlank()) return@withLock
+        while (radioTranscriptionEnabled) {
+            if (timing?.radioBase != base) return@withLock
             val t = timing
             val now = mapTimeMs()
             val waiting = transcriptBlocked != null || System.currentTimeMillis() < transcribeAgainAt
             val next = if (t == null || now == null || waiting) null else {
                 val clock = System.currentTimeMillis()
                 val eligible: (RadioClip) -> Boolean = {
-                    it.path !in transcripts && (failedClips[it.path] ?: 0) < 2 &&
-                        clock >= (retryClipAt[it.path] ?: 0L)
+                    val key = RadioUiPolicy.clipKey(base, it.path)
+                    key !in transcripts && (failedClips[key] ?: 0) < 2 &&
+                        clock >= (retryClipAt[key] ?: 0L)
                 }
                 RadioUiPolicy.nearestEligible(t.radio, now, { it.utc }) { eligible(it) && it.utc <= now }
                     ?: RadioUiPolicy.nearestEligible(t.radio, now, { it.utc }) {
@@ -6750,17 +6805,20 @@ class AppState(
                 kotlinx.coroutines.delay(2_000)
                 continue
             }
-            transcribing = next.path
+            val key = RadioUiPolicy.clipKey(base, next.path)
+            transcribing = key
             try {
-                val text = transcriber.transcribe(t.radioBase + next.path, radioHints(t))
+                val text = transcriber.transcribe(key, radioHints(t))
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!radioTranscriptionEnabled || timing?.radioBase != base) return@withLock
                 if (text.isBlank()) {
-                    recordRadioFailure(next.path)
-                    if ((failedClips[next.path] ?: 0) >= 2) transcripts[next.path] = NO_WORDS
+                    recordRadioFailure(key)
+                    if ((failedClips[key] ?: 0) >= 2) transcripts[key] = NO_WORDS
                 } else {
-                    transcripts[next.path] = text
-                    failedClips.remove(next.path)
-                    retryClipAt.remove(next.path)
-                    transcriptStore.edit().putString(next.path, text).apply()
+                    transcripts[key] = text
+                    failedClips.remove(key)
+                    retryClipAt.remove(key)
+                    transcriptStore.edit().putString(key, text).apply()
                 }
                 radioFailuresInRow = 0
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -6768,14 +6826,14 @@ class AppState(
                 // in 0.23, which ended the whole loop: later clips were never transcribed.)
                 android.util.Log.w("ApexviewRadio", "transcribe ${next.path}: timed out")
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                recordRadioFailure(next.path)
+                recordRadioFailure(key)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: SpeechPermissionNeeded) {
                 transcriptBlocked = PERMISSION_NOTE
             } catch (e: Exception) {
                 android.util.Log.w("ApexviewRadio", "transcribe ${next.path}: ${e.message}")
-                recordRadioFailure(next.path)
+                recordRadioFailure(key)
                 // Several in a row: it may only be a bad moment for the recogniser, so wait and try
                 // those clips again. Nothing to say about it; the clips still play.
                 if (++radioFailuresInRow >= 3) {
@@ -6802,11 +6860,12 @@ class AppState(
         transcriptBlocked = null
         radioFailuresInRow = 0
         transcribeAgainAt = 0L
-        timing?.radio?.forEach { clip ->
-            failedClips.remove(clip.path)
-            retryClipAt.remove(clip.path)
-            if (transcripts[clip.path] == NO_WORDS) transcripts.remove(clip.path)
-        }
+        timing?.let { session -> session.radio.forEach { clip ->
+            val key = RadioUiPolicy.clipKey(session.radioBase, clip.path)
+            failedClips.remove(key)
+            retryClipAt.remove(key)
+            if (transcripts[key] == NO_WORDS) transcripts.remove(key)
+        } }
     }
 
     private fun retireRadioPlayer() {
@@ -6869,7 +6928,8 @@ class AppState(
         val raw = (arrangeRaw ?: Box16(tile.x, tile.y, tile.w)).let { it.copy(x = it.x + dx, y = it.y + dy, w = it.w + dw) }
         arrangeRaw = raw
         if (dw != 0f) arrangeResizedVideo = true
-        if (autoResize && dw != 0f && canvasW > 0f && canvasH > 0f &&
+        if (autoResize && arrangeResizedVideo && (dw != 0f || dx != 0f || dy != 0f) &&
+            canvasW > 0f && canvasH > 0f &&
             !laptopActive && focusTileId == null &&
             (protectedCompositionHost == null || singleDecoderSceneActive || protectedRollingSceneActive ||
                 nativeComposedCast != null) && tiles.size in 2..MAX_SINGLE_DECODER_FEEDS &&
@@ -6882,10 +6942,7 @@ class AppState(
                 ?.let { Area(it.x, it.y, it.w, it.h) }
             // A logo tracker is an overlay, not a phantom dedicated video slot.
             // Use the current actual reserved map rectangle, never stale plan geometry.
-            val dedicatedMap = activeMapPanel.takeIf { mapMode.inWindow && !trackLogoAnchored &&
-                (mapReserve || layoutMode.isF1Style && layoutMode.usesMapSlot && mapMode == MapMode.TRACK) &&
-                it.placed && it.w > 0f && it.h > 0f }
-                ?.let { Area(it.x, it.y, it.w, it.h) }
+            val dedicatedMap = currentReservedMap()
             val obstacles = listOfNotNull(tower, dedicatedMap, radioDockArea)
             val ordered = bigFirst()
             if (area.w <= 1f || area.h <= 1f) return
@@ -6952,9 +7009,7 @@ class AppState(
             val arranger = arranger(area, reserved != null, minWidth)
             val tower = towerSpot.takeIf { towerOpen && it.w > 0f && it.h > 0f }
                 ?.let { Area(it.x, it.y, it.w, it.h) }
-            val dedicatedMap = combinedOverlayPlan?.map?.takeIf { layoutMode.isF1Style &&
-                (layoutMode.usesMapSlot && mapMode == MapMode.TRACK || mapMode == MapMode.PIT && mapReserve) &&
-                it.w > 0f && it.h > 0f }
+            val dedicatedMap = currentReservedMap()
             fun allowed(box: Box16): Boolean {
                 val slot = Slot(box.x + area.x, box.y + area.y, box.w)
                 return tower?.overlaps(slot) != true && dedicatedMap?.overlaps(slot) != true
@@ -7508,6 +7563,7 @@ class AppState(
     }
 
     fun remove(tile: Tile) {
+        endArrange()
         playbackWork.cancelOffer()
         // Even a failed/finished preflight with no active job can have a terminal
         // diagnostic. Removing a feed changes ownership unconditionally.
