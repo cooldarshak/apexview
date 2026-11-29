@@ -59,9 +59,9 @@ object Layouts {
     }
 
     internal fun reservedTowerPanel(slot: Area, fraction: Float, minimumPx: Float): Area {
-        val height = (slot.h * fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f).let { it ?: 1f })
-            .coerceIn(reservedTowerHeightRange(slot.h, minimumPx))
-        return slot.copy(h = height)
+        val share = fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        val height = (slot.h * share).coerceIn(reservedTowerHeightRange(slot.h, minimumPx))
+        return Area(slot.x, slot.y, slot.w, height)
     }
 
     internal fun tvTowerWidthRange(width: Float, minimumPx: Float = width * 0.20f): ClosedFloatingPointRange<Float> {

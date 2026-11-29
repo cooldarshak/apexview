@@ -6639,6 +6639,15 @@ class AppState(
             towerSpot.h = height
             towerSpot.y = bounds.y
             prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare).apply()
+        } else if (towerColumnActive || tvLandscapeLayout) {
+            // The reservation may not have been solved yet (startup/layout transition).
+            // Store intent without recursing through updateTowerSize.
+            if (canvasH > 0f) {
+                reservedTowerHeightShare = (heightPx / canvasH).coerceIn(0f, 1f)
+                prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare).apply()
+                towerSpot.h = heightPx.coerceIn(Layouts.reservedTowerHeightRange(canvasH,
+                    TOWER_MIN_RESERVED_HEIGHT_DP * context.resources.displayMetrics.density))
+            }
         } else {
             val width = towerSpot.w.takeIf { it > 0f }
                 ?: TOWER_DEFAULT_WIDTH_DP * context.resources.displayMetrics.density
@@ -6731,7 +6740,8 @@ class AppState(
                 prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare).apply()
             }
         }
-        if (canvasW > 0f && canvasH > 0f && towerSpot.x >= 0f) towerSpot.store(canvasW, canvasH)
+        if (!(towerColumnActive || tvLandscapeLayout) && canvasW > 0f && canvasH > 0f && towerSpot.x >= 0f)
+            towerSpot.store(canvasW, canvasH)
     }
 
     /** Feed rectangles, for finding open space. */
