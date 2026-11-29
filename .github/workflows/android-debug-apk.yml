@@ -11,7 +11,8 @@ on:
       - feature/continuous-baked-scene-cast
       - feature/per-feed-adaptive-hevc-quality
       - feature/pitwall-performance-audit-plan
-      - feature/architecture-g-rust-stitching
+      # Architecture G uses explicit consolidated workflow_dispatch only.
+      # Intermediate engineering commits must not assemble or publish APKs.
     # Documentation-only changes must not spend an Android build run.
     paths-ignore:
       - 'docs/**'

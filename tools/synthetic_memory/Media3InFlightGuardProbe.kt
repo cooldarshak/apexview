@@ -32,6 +32,27 @@ fun main() {
     run { val p=policy(); p.startChild(99,0,startedMs=2000); p.reset(); p.complete(99,500,6000,2500); check(p.target(2500,1f)==null); passed++ }
     run { val p=policy(); p.startChild(99,1,1,startedMs=2000); check(p.target(2001,1f)==null); passed++ }
     run { val p=policy(); p.startChild(99,2,startedMs=2000); p.failure(99); check(p.target(2001,1f)==null); passed++ }
+    // A lost pending identity cannot be repaired by unrelated clean samples.
+    for (overflow in listOf(false, true)) {
+        val p = policy()
+        if (overflow) repeat(129) { p.startChild(1000L+it,0,startedMs=2000) }
+        else { p.startChild(999,0,startedMs=2000); p.startChild(999,1,startedMs=2000) }
+        fun fresh(first: Long) {
+            for (lane in 0..2) repeat(8) { n ->
+                val id = first + lane*10+n
+                p.startChild(id,lane,startedMs=1500L+n)
+                p.complete(id,500,6000,2000L+n,1024L)
+            }
+        }
+        fresh(3000)
+        check(p.target(2100,1.5f)==null)
+        check(p.optionalTarget(2100,1.5f)==null)
+        check(p.transferForecast(2100)==null)
+        p.reset()
+        fresh(4000)
+        check(p.target(2100,1.5f)!=null)
+        passed++
+    }
     // A fresh last callback must not revive an otherwise expired rolling window.
     for (expiredLane in -1..2) {
         for (guard in listOf(false, true)) {

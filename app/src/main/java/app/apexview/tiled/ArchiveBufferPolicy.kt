@@ -555,7 +555,8 @@ internal object ArchiveBufferPolicy {
      * groups. With fresh advancing local clock and >=25s, avoid second speculative group. */
     fun localWarmLimit(limit: Int, demand: NativeDemand?, nowMs: Long, localOnly: Boolean): Int =
         if (localOnly && demand != null && demand.advancing && nowMs >= demand.observedMs &&
-            nowMs - demand.observedMs <= 2_000L && demand.bufferedMs >= 25_000L)
+            nowMs - demand.observedMs <= 2_000L && demand.speed.isFinite() && demand.speed in 0.5f..1.5f &&
+            demand.bufferedMs - kotlin.math.ceil((nowMs - demand.observedMs) * demand.speed.toDouble()).toLong() >= 25_000L)
             minOf(limit, 1) else limit
 
     /** Restrict speculative groups only, based on observed transfer sizes.
