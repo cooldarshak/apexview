@@ -6700,7 +6700,28 @@ class AppState(
     /** The permission note, while transcripts need the viewer to allow something; null otherwise. */
     var transcriptBlocked by mutableStateOf<String?>(null)
         private set
-    private val failedClips = mutableSetOf<String>()
+    private val failedClips = mutableStateMapOf<String, Int>()
+    private val retryClipAt = mutableMapOf<String, Long>()
+    val radioTranscriptionAvailable get() = transcriber.available
+
+    fun radioTranscriptText(path: String): String {
+        val value = transcripts[path]
+        return when {
+            value != null && value != NO_WORDS -> value
+            value == NO_WORDS -> "Speech could not be recognised"
+            !radioTranscriptionAvailable -> "Transcription unavailable"
+            transcriptBlocked != null -> "Permission needed"
+            transcribing == path -> "Transcribing…"
+            (failedClips[path] ?: 0) >= 2 -> "Transcription unsuccessful"
+            path in failedClips -> "Retrying transcription…"
+            else -> "Waiting to transcribe…"
+        }
+    }
+
+    private fun recordRadioFailure(path: String) {
+        failedClips[path] = (failedClips[path] ?: 0) + 1
+        retryClipAt[path] = System.currentTimeMillis() + 15_000L
+    }
 
     /**
      * Transcribes clips one at a time while the radio panel is open, nearest the picture first
@@ -6713,9 +6734,17 @@ class AppState(
             val t = timing
             val now = mapTimeMs()
             val waiting = transcriptBlocked != null || System.currentTimeMillis() < transcribeAgainAt
-            val next = if (t == null || now == null || waiting) null else RadioUiPolicy.nearestEligible(
-                t.radio, now, { it.utc },
-                { it.path !in transcripts && it.path !in failedClips && it.utc <= now + TRANSCRIBE_AHEAD_MS })
+            val next = if (t == null || now == null || waiting) null else {
+                val clock = System.currentTimeMillis()
+                val eligible: (RadioClip) -> Boolean = {
+                    it.path !in transcripts && (failedClips[it.path] ?: 0) < 2 &&
+                        clock >= (retryClipAt[it.path] ?: 0L)
+                }
+                RadioUiPolicy.nearestEligible(t.radio, now, { it.utc }) { eligible(it) && it.utc <= now }
+                    ?: RadioUiPolicy.nearestEligible(t.radio, now, { it.utc }) {
+                        eligible(it) && it.utc <= now + TRANSCRIBE_AHEAD_MS
+                    }
+            }
             if (next == null || t == null) {
                 kotlinx.coroutines.delay(2_000)
                 continue
@@ -6724,25 +6753,26 @@ class AppState(
             try {
                 val text = transcriber.transcribe(t.radioBase + next.path, radioHints(t)).ifBlank { NO_WORDS }
                 transcripts[next.path] = text
+                failedClips.remove(next.path)
+                retryClipAt.remove(next.path)
                 transcriptStore.edit().putString(next.path, text).apply()
                 radioFailuresInRow = 0
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 // A clip that runs too long is skipped. (This was caught as a cancellation
                 // in 0.23, which ended the whole loop: later clips were never transcribed.)
                 android.util.Log.w("ApexviewRadio", "transcribe ${next.path}: timed out")
-                failedClips += next.path
+                recordRadioFailure(next.path)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: SpeechPermissionNeeded) {
                 transcriptBlocked = PERMISSION_NOTE
             } catch (e: Exception) {
                 android.util.Log.w("ApexviewRadio", "transcribe ${next.path}: ${e.message}")
-                failedClips += next.path
+                recordRadioFailure(next.path)
                 // Several in a row: it may only be a bad moment for the recogniser, so wait and try
                 // those clips again. Nothing to say about it; the clips still play.
                 if (++radioFailuresInRow >= 3) {
                     radioFailuresInRow = 0
-                    failedClips.clear()
                     transcribeAgainAt = System.currentTimeMillis() + TRANSCRIBE_RETRY_MS
                 }
             } finally {
@@ -6764,6 +6794,7 @@ class AppState(
     fun retryTranscripts() {
         transcriptBlocked = null
         radioFailuresInRow = 0
+        transcribeAgainAt = 0L
     }
 
     private fun retireRadioPlayer() {
@@ -8297,7 +8328,7 @@ class AppState(
         private const val TRANSCRIBE_AHEAD_MS = 120_000L
         const val NO_WORDS = "(no words recognised)"
         const val PERMISSION_NOTE =
-            "Android's speech recogniser needs the microphone permission to transcribe. The app never records you."
+            "Android's speech recogniser needs microphone permission to accept radio audio files."
         private const val TRANSCRIBE_RETRY_MS = 120_000L
         /** A minute of waiting for a stream to say whether it's live. */
         private const val LIVE_CHECK_TRIES = 240

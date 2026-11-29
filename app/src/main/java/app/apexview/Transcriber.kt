@@ -17,6 +17,7 @@ import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -126,25 +127,45 @@ class RadioTranscriber(private val context: Context) {
      * toward them.
      */
     suspend fun transcribe(url: String, hints: List<String>): String {
-        val pcm = withContext(Dispatchers.IO) {
-            val mp3 = File(work, "clip.mp3")
-            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-                mp3.writeBytes(r.body?.bytes() ?: throw IOException("empty clip"))
+        val mp3 = File.createTempFile("radio-", ".mp3", work)
+        val pcm = File.createTempFile("radio-", ".pcm", work)
+        try {
+            withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                    val body = r.body ?: throw IOException("empty clip")
+                    if (body.contentLength() > MAX_CLIP_BYTES) throw IOException("radio clip too large")
+                    body.byteStream().use { input ->
+                        mp3.outputStream().use { out ->
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_CLIP_BYTES) throw IOException("radio clip too large")
+                                out.write(buf, 0, n)
+                            }
+                        }
+                    }
+                }
+                pcm.writeBytes(decodeToPcm16k(mp3))
             }
-            File(work, "clip.pcm").also { it.writeBytes(decodeToPcm16k(mp3)) }
-        }
-        checkOnDevice()
-        return withTimeout(RECOGNISE_TIMEOUT_MS) {
-            try {
-                recognise(pcm, hints)
-            } catch (e: RecogniserError) {
-                // The on-device recogniser failed: the regular service takes over from here.
-                if (!useOnDevice || !hasService) throw e
-                useOnDevice = false
-                language = "en-US"
-                recognise(pcm, hints)
+            checkOnDevice()
+            return withTimeout(RECOGNISE_TIMEOUT_MS) {
+                try {
+                    recognise(pcm, hints)
+                } catch (e: RecogniserError) {
+                    if (!useOnDevice || !hasService) throw e
+                    useOnDevice = false
+                    language = "en-US"
+                    recognise(pcm, hints)
+                }
             }
+        } finally {
+            mp3.delete()
+            pcm.delete()
         }
     }
 
@@ -290,6 +311,7 @@ class RadioTranscriber(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_CLIP_BYTES = 4 * 1024 * 1024
         private const val TARGET_RATE = 16_000
         private const val RECOGNISE_TIMEOUT_MS = 45_000L
         private const val MAX_HINTS = 100

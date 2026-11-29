@@ -633,6 +633,10 @@ internal object RadioUiPolicy {
         }
         return low
     }
+    fun newestIndex(heard: Int, displayedIndex: Int): Int {
+        require(displayedIndex in 0 until heard)
+        return heard - 1 - displayedIndex
+    }
     fun <T> nearestEligible(clips: List<T>, now: Long, timestamp: (T) -> Long, eligible: (T) -> Boolean): T? {
         var best: T? = null
         var distance = Long.MAX_VALUE

@@ -100,8 +100,7 @@ private fun pull(edges: List<Float>, lines: List<Float>, reach: Float): Float {
 private const val FRESH_MS = 3_000L
 
 /**
- * Team radio as it comes in, oldest at the top and the newest at the bottom, where the list
- * follows it; each clip is marked with the lap the driver was on. Follows
+ * Team radio as it comes in, newest at the top. Each clip is marked with the lap the driver was on. Follows
  * the picture like the map does, so nothing shows before it's happened on screen. Tap a clip to
  * hear it over the feeds; drag the title to move the panel and the corner to resize it. With
  * Snap on (Layout), its edges pull onto the screen's, the feeds' and the hinge, as the feeds do.
@@ -125,9 +124,17 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
         derivedStateOf { RadioUiPolicy.heardCount(timing.radio, now) { it.utc } }
     }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    // Indexed access into the timing-owned list; no prefix copy and no second retained history.
+    // Indexed access into timing-owned history. Preserve a user's older-list scroll position.
+    var followLatest by remember(timing.radioBase) { mutableStateOf(true) }
+    LaunchedEffect(list, timing.radioBase) {
+        var wasScrolling = false
+        androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && wasScrolling) followLatest = list.firstVisibleItemIndex == 0
+            wasScrolling = scrolling
+        }
+    }
     LaunchedEffect(timing.radioBase, heard, app.radioAutoScroll) {
-        if (app.radioAutoScroll && heard > 0 && !list.isScrollInProgress) list.scrollToItem(heard - 1)
+        if (app.radioAutoScroll && followLatest && heard > 0 && !list.isScrollInProgress) list.scrollToItem(0)
     }
 
     val dock = app.radioDockArea
@@ -147,6 +154,13 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
                         .padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }) {
+        if (!app.radioTranscriptionAvailable) {
+            Text("Transcription unavailable on this device. Radio playback still works.",
+                style = Type.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+        } else {
+            Text("Android speech recognition may process radio audio online.",
+                style = Type.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+        }
         app.transcriptBlocked?.let { note ->
             Text(
                 "$note Tap to allow.",
@@ -165,8 +179,8 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
             return@FloatingPanel
         }
         LazyColumn(Modifier.padding(bottom = 4.dp), state = list) {
-            items(count = heard, key = { timing.radio[it].path }, contentType = { dock != null }) { index ->
-                val clip = timing.radio[index]
+            items(count = heard, key = { timing.radio[RadioUiPolicy.newestIndex(heard, it)].path }, contentType = { dock != null }) { index ->
+                val clip = timing.radio[RadioUiPolicy.newestIndex(heard, index)]
                 val fresh by remember(clip) { derivedStateOf { now - clip.utc < FRESH_MS } }
                 RadioRow(app, timing, clip, fresh = fresh, docked = dock != null)
             }
@@ -180,6 +194,7 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
     val playing = app.radioPlaying?.path == clip.path
     val lap = timing.laps[clip.number]?.lapAt(clip.utc)
     val text = app.transcripts[clip.path]
+    val transcript = app.radioTranscriptText(clip.path)
     // A stable tint indicates recent clips, with no per-row animation object or coroutine.
     if (docked) {
             Column(Modifier.fillMaxWidth().pressable(scaleTo = 1f) { app.playRadio(clip) }
@@ -194,11 +209,7 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
                     Icon(if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                         if (playing) "Stop" else "Play", tint = Ink.primary, modifier = Modifier.size(18.dp))
                 }
-                Text(when {
-                    text != null && text != AppState.NO_WORDS -> text
-                    app.transcribing == clip.path -> "Transcribing…"
-                    else -> "Radio clip"
-                }, style = Type.footnote.copy(color = Ink.primary), modifier = Modifier.padding(top = 4.dp))
+                Text(transcript, style = Type.footnote.copy(color = Ink.primary), modifier = Modifier.padding(top = 4.dp))
             }
         return
     }
@@ -206,7 +217,7 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
     Row(
         Modifier
             .fillMaxWidth()
-            .height(ROW_HEIGHT)
+            .heightIn(min = ROW_HEIGHT)
             .pressable(scaleTo = 0.99f) { app.playRadio(clip) }
             .background(Color.White.copy(alpha = if (playing) 0.1f else if (fresh) 0.10f else 0f))
             .padding(start = 16.dp, end = 30.dp),
@@ -225,15 +236,9 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
             Text(lap?.let { "Lap $it" } ?: "", style = Type.caption)
         }
         Text(
-            when {
-                text != null && text != AppState.NO_WORDS -> "\u201C$text\u201D"
-                app.transcribing == clip.path -> "Transcribing…"
-                else -> ""
-            },
+            transcript,
             style = Type.footnote.copy(color = if (text != null) Ink.primary else Ink.secondary),
-            maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp),
         )
         Icon(
             if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,

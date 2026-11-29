@@ -401,6 +401,9 @@ fun mapLineTouched(app: AppState, timing: SessionTiming, x: Float, y: Float, mar
 
 fun mapMarginPx(density: androidx.compose.ui.unit.Density) = with(density) { MAP_MARGIN.toPx() }
 
+private fun exteriorMapMargin(density: androidx.compose.ui.unit.Density, width: Float, height: Float, labelSp: Float): Float =
+    minOf(minOf(width, height) * 0.30f, maxOf(mapMarginPx(density), with(density) { labelSp.sp.toPx() * 2.6f }))
+
 /**
  * Whether the track map should expose its lock/move/resize controls. On touch devices they appear
  * while arranging (or in a floating workspace). On TV they remain available in docked layouts too,
@@ -502,8 +505,9 @@ fun TrackMapFill(app: AppState, timing: SessionTiming) {
 private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Boolean) -> Unit) {
     val panel = app.activeMapPanel
     val density = LocalDensity.current
-    val bounds = remember(timing.outline, panel.w, panel.h, panel.rotation, density) {
-        MapFit.of(timing.outline, panel.w, panel.h, mapMarginPx(density), panel.rotation)?.bounds(timing.outline)
+    val bounds = remember(timing.outline, panel.w, panel.h, panel.rotation, density, app.mapLabelSizeSp) {
+        MapFit.of(timing.outline, panel.w, panel.h,
+            exteriorMapMargin(density, panel.w, panel.h, app.mapLabelSizeSp), panel.rotation)?.bounds(timing.outline)
     } ?: return
     Box(Modifier.fillMaxSize()) {
         val control = with(density) { 44.dp.toPx() }
@@ -697,8 +701,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     targets: (@Composable (List<Pair<String, Offset>>) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
-    val fit = remember(timing.outline, width, height, turn, density) {
-        MapFit.of(timing.outline, width, height, margin = mapMarginPx(density), turn = turn)
+    if (width <= 0f || height <= 0f) return
+    val fit = remember(timing.outline, width, height, turn, density, labelSizeSp) {
+        MapFit.of(timing.outline, width, height, margin = exteriorMapMargin(density, width, height, labelSizeSp), turn = turn)
     } ?: return
     val nativeGeometry = remember(timing.geometry, nativeRequested) {
         if (nativeRequested) NativeCircuitProjection(timing.geometry) else null
@@ -717,8 +722,26 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         }
     }
     val measurer = rememberTextMeasurer()
-    val names = remember(timing.drivers, labelSizeSp, measurer) {
-        timing.drivers.mapValues { measurer.label(it.value.tla, labelSizeSp.sp) }
+    val clearance = with(density) { maxOf(5.dp.toPx(), dotSizeDp.dp.toPx() + 1.dp.toPx()) }
+    val (names, exteriorLabels) = remember(fit, timing.drivers, labelSizeSp, measurer, clearance, width, height) {
+        val outline = timing.outline.copyOf()
+        for (i in outline.indices step 2) {
+            val p = fit.map(outline[i], outline[i + 1])
+            outline[i] = p.x; outline[i + 1] = p.y
+        }
+        fun labels(font: Float) = timing.drivers.mapValues { measurer.label(it.value.tla, font.sp) }
+        fun packing(labels: Map<String, TextLayoutResult>) = CircuitLabels(outline, width, height,
+            (labels.values.maxOfOrNull { it.size.width } ?: 1).toFloat(),
+            (labels.values.maxOfOrNull { it.size.height } ?: 1).toFloat(), clearance)
+        var names = labels(labelSizeSp)
+        var cells = packing(names)
+        for (scale in listOf(0.85f, 0.70f, 0.55f)) {
+            if (cells.capacity >= timing.drivers.size) break
+            val candidateNames = labels(maxOf(minOf(labelSizeSp, 5f), labelSizeSp * scale))
+            val candidateCells = packing(candidateNames)
+            if (candidateCells.capacity > cells.capacity) { names = candidateNames; cells = candidateCells }
+        }
+        names to cells
     }
     val turns = remember(timing.corners, measurer) { timing.corners.associate { it.number to measurer.label("${it.number}", 9.sp, bold = false) } }
     val marks = remember(timing.geometry, timing.hasStartFinish, timing.startLine) { LineMarks(timing) }
@@ -855,9 +878,20 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val movingCars = motion?.let { it.carsAt(it.positionMs.value) }
+            exteriorLabels.beginFrame()
+            fun driverLabel(number: String, p: Offset, alpha: Float) {
+                val label = names[number] ?: return
+                val cell = exteriorLabels.place(number, p.x, p.y) ?: return
+                val at = Offset(cell.x + (cell.w - label.size.width) / 2,
+                    cell.y + (cell.h - label.size.height) / 2)
+                val end = Offset(p.x.coerceIn(at.x, at.x + label.size.width),
+                    p.y.coerceIn(at.y, at.y + label.size.height))
+                drawLine(Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE),
+                    p, end, strokeWidth = 0.7.dp.toPx(), alpha = alpha * 0.65f)
+                drawText(label, topLeft = at, alpha = alpha)
+            }
             if (movingCars != null) {
                 val radius = dotSizeDp.dp.toPx()
-                val labelGap = minOf(3.dp.toPx(), radius)
                 val stopRadius = radius + 4.dp.toPx()
                 val stopStroke = Stroke(2.dp.toPx())
                 for (index in movingCars.indices) {
@@ -866,10 +900,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     val alpha = drawCar(timing, car.number, car.state, p, radius)
                     if (car.number == stop?.number) drawCircle(Color.White, stopRadius,
                         p, style = stopStroke)
-                    names[car.number]?.let {
-                        drawText(it, topLeft = Offset(p.x + radius + labelGap,
-                            p.y - it.size.height / 2f), alpha = alpha)
-                    }
+                    driverLabel(car.number, p, alpha)
                 }
                 if (flags.track.safetyCar) {
                     val safetyLeader = currentSafetyLeader
@@ -880,17 +911,13 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 }
             } else {
                 val r = dotSizeDp.dp.toPx()
-                val labelGap = minOf(3.dp.toPx(), r)
                 val stopStroke = Stroke(2.dp.toPx())
                 for (index in cars.indices) {
                     val (car, p) = cars[index]
                     val alpha = drawCar(timing, car, p, r)
                     if (car.number == stop?.number) drawCircle(Color.White, r + 4.dp.toPx(), p,
                         style = stopStroke)
-                    names[car.number]?.let {
-                        drawText(it, topLeft = Offset(p.x + r + labelGap,
-                            p.y - it.size.height / 2f), alpha = alpha)
-                    }
+                    driverLabel(car.number, p, alpha)
                 }
                 safetyCar?.let { drawSafetyCar(it, 10.dp.toPx(), scLabel) }
             }

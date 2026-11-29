@@ -146,4 +146,24 @@ class F1StyleLayoutTest {
         }
         assertNull(AdaptiveFeedResize.solve(area, Slot(1250f, 0f, 180f), 4, false, listOf(tower), 48f))
     }
+    @Test fun exteriorLabelsAvoidCircuitAndOtherNamesOnConcaveMap() {
+        val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f,
+            160f,240f, 80f,240f)
+        val packing = CircuitLabels(outline, 340f, 300f, 28f, 12f, 4f)
+        assertTrue(packing.capacity >= 22)
+        packing.beginFrame()
+        val labels = (1..22).map { requireNotNull(packing.place(it.toString(), 120f, 60f)) }
+        assertEquals(22, labels.distinct().size)
+        labels.forEach { assertTrue(CircuitLabels.outside(outline, it, 4f)) }
+        assertFalse(CircuitLabels.outside(outline, LabelCell(90f, 80f, 28f, 12f), 4f))
+        assertFalse(CircuitLabels.outside(outline, LabelCell(90f, 56f, 28f, 12f), 4f))
+    }
+
+    @Test fun radioNewestFirstKeepsReplayCutoff() {
+        val clips = listOf(1L, 3L, 8L, 12L, 18L)
+        val heard = RadioUiPolicy.heardCount(clips, 12L) { it }
+        assertEquals(listOf(12L, 8L, 3L, 1L), List(heard) { clips[RadioUiPolicy.newestIndex(heard, it)] })
+        val seek = RadioUiPolicy.heardCount(clips, 3L) { it }
+        assertEquals(listOf(3L, 1L), List(seek) { clips[RadioUiPolicy.newestIndex(seek, it)] })
+    }
 }
