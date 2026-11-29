@@ -10,6 +10,7 @@ class F1StyleLayoutTest {
                 for (n in 1..8) for (tower in listOf(false, true)) for (map in listOf(false, true)) {
                     val plan = Layouts.withF1Panels(mode, n, w, h, tower, map, w * 0.25f, 100f)
                     assertEquals(n, plan.slots.size)
+                    assertTrue("$mode $n $w x $h main not largest", plan.slots.drop(1).all { it.w < plan.slots.first().w })
                     if (!tower) assertEquals(0f, plan.tower.w, 0f)
                     if (!map) assertEquals(0f, plan.map.w, 0f)
                     if (!tower) assertEquals(w * h, plan.feeds.w * plan.feeds.h, 1f)
@@ -21,6 +22,17 @@ class F1StyleLayoutTest {
                         assertTrue(plan.slots.drop(i+1).none { Area(s.x,s.y,s.w,s.h).overlaps(it) })
                     }
                 }
+    }
+    @Test fun presetTopologiesRemainDistinctWithEightFeeds() {
+        val stack = Layouts.place(LayoutMode.F1_STACK, 8, 1210f, 720f)
+        val wrap = Layouts.place(LayoutMode.F1_WRAP_SEVEN, 8, 1210f, 720f)
+        val columns = Layouts.place(LayoutMode.F1_DOUBLE_SEVEN, 8, 1210f, 720f)
+        assertNotEquals(stack, wrap)
+        assertNotEquals(wrap, columns)
+        assertNotEquals(stack, columns)
+        for (slots in listOf(stack, wrap, columns)) {
+            assertTrue(slots.drop(1).all { it.w <= slots.first().w * 0.85f + 0.01f })
+        }
     }
     @Test fun disablingEitherTvPanelReclaimsItsSpace() {
         for ((w,h) in listOf(1080f to 2400f, 1920f to 1080f)) {
