@@ -166,4 +166,14 @@ class F1StyleLayoutTest {
         val seek = RadioUiPolicy.heardCount(clips, 3L) { it }
         assertEquals(listOf(3L, 1L), List(seek) { clips[RadioUiPolicy.newestIndex(seek, it)] })
     }
+    @Test fun independentSnapResizeNeverPushesNeighbours() {
+        val arranger = Arranger(1200f, 720f, 12f, 36f, 48f, true)
+        val selected = Box16(0f, 0f, 480f)
+        val neighbour = Box16(500f, 0f, 400f)
+        val resized = arranger.resizeIndependent(selected, 800f, listOf(neighbour))
+        assertTrue(resized.w >= selected.w)
+        assertFalse(resized.overlaps(neighbour))
+        assertEquals(Box16(500f, 0f, 400f), neighbour)
+        assertTrue(arranger.resizeIndependent(selected, 300f, listOf(neighbour)).w < selected.w)
+    }
 }

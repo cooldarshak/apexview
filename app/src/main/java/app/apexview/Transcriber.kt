@@ -127,6 +127,8 @@ class RadioTranscriber(private val context: Context) {
      * toward them.
      */
     suspend fun transcribe(url: String, hints: List<String>): String {
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw SpeechPermissionNeeded()
         val mp3 = File.createTempFile("radio-", ".mp3", work)
         val pcm = File.createTempFile("radio-", ".pcm", work)
         try {

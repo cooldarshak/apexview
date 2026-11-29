@@ -59,6 +59,30 @@ class Arranger(
         return grown to pushed
     }
 
+    /** Snap the anchor size without affecting any other feed. */
+    fun snapResizeAnchor(tile: Box16, rawW: Float, others: List<Box16>): Box16 {
+        val w = snapSize(tile.copy(w = rawW.coerceIn(minWidth, width)), others).w
+        val fitted = if (reservedBoundary) minOf(w, width - tile.x, (height - tile.y) * 16f / 9f)
+            .coerceAtLeast(minWidth) else w
+        val box = tile.copy(w = fitted)
+        return if (reservedBoundary) contained(box) else box
+    }
+
+    /** Auto resize OFF: no push or shrink of neighbours. Clamp a growing tile
+     * to its last legal size, while still allowing a previously overlapped tile to shrink. */
+    fun resizeIndependent(tile: Box16, rawW: Float, others: List<Box16>): Box16 {
+        val proposed = snapResizeAnchor(tile, rawW, others)
+        if (others.none { proposed.overlaps(it) } || proposed.w <= tile.w) return proposed
+        var low = tile.w
+        var high = proposed.w
+        repeat(12) {
+            val middle = (low + high) / 2
+            val candidate = tile.copy(w = middle).let { if (reservedBoundary) contained(it) else it }
+            if (others.any { candidate.overlaps(it) }) high = middle else low = middle
+        }
+        return tile.copy(w = low).let { if (reservedBoundary) contained(it) else it }
+    }
+
     private fun blockedBy(p: Box16, o: Box16): Box16 {
         if (!p.overlaps(o)) return p
         // The shallowest way out, and how deep the tile has gone.

@@ -34,7 +34,7 @@ class LayoutsTest {
 
     @Test
     fun landscapeMainAndStripRemainInTheirColumns() {
-        for (count in 2..8) {
+        for (count in 2..4) {
             val slots = Layouts.place(LayoutMode.FEATURED, count, 1920f, 1080f)
             assertTrue(slots.first().x + slots.first().w <= 1280.01f)
             assertTrue(slots.drop(1).all { it.x >= 1279.99f })
@@ -398,5 +398,21 @@ class LayoutsTest {
         assertEquals(1081f, plan.tower.x, 0.01f)
         assertEquals(859.395f, plan.slots.first().w, 0.1f)
         assertTrue(plan.slots.drop(1).all { it.x >= 859f && it.x + it.w <= 1081.01f })
+    }
+    @Test fun largeMainStripCanWrapWithoutShrinkingSecondaryPictures() {
+        for (count in 5..8) {
+            val slots = Layouts.place(LayoutMode.FEATURED, count, 1920f, 1080f)
+            val main = slots.first()
+            val oldSecondary = minOf(640f, 1080f / (count - 1) * 16f / 9f)
+            val oldArea = 1280f * 1280f + (count - 1) * oldSecondary * oldSecondary
+            assertEquals(count, slots.size)
+            assertTrue(slots.drop(1).all { it.x >= main.x + main.w - 0.01f && it.w < main.w })
+            assertTrue(slots.sumOf { it.w.toDouble() * it.w } >= oldArea - 1.0)
+            assertTrue(slots.drop(1).minOf { it.w } >= oldSecondary - 0.01f)
+            slots.forEachIndexed { i, s ->
+                assertTrue(s.x >= -0.01f && s.y >= -0.01f && s.x + s.w <= 1920.01f && s.y + s.h <= 1080.01f)
+                assertTrue(slots.drop(i + 1).none { Area(s.x,s.y,s.w,s.h).overlaps(it) })
+            }
+        }
     }
 }

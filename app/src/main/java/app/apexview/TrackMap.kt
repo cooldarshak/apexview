@@ -401,7 +401,7 @@ fun mapLineTouched(app: AppState, timing: SessionTiming, x: Float, y: Float, mar
 
 fun mapMarginPx(density: androidx.compose.ui.unit.Density) = with(density) { MAP_MARGIN.toPx() }
 
-private fun exteriorMapMargin(density: androidx.compose.ui.unit.Density, width: Float, height: Float, labelSp: Float): Float =
+internal fun exteriorMapMargin(density: androidx.compose.ui.unit.Density, width: Float, height: Float, labelSp: Float): Float =
     minOf(minOf(width, height) * 0.30f, maxOf(mapMarginPx(density), with(density) { labelSp.sp.toPx() * 2.6f }))
 
 /**

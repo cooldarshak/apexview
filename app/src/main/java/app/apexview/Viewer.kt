@@ -777,14 +777,14 @@ private fun Modifier.mapGestures(app: AppState, density: androidx.compose.ui.uni
     // Keyed on the circuit, not the timing: live timing is replaced every couple of seconds, and
     // restarting this mid-gesture used to leave the map "grabbed", so feeds wouldn't move again.
     return pointerInput(timing.circuitKey, timing.outline.size, app.arranging, app.combinedOverlaysFloating, app.mapLocked, app.laptopActive, circle) {
-        val margin = mapMarginPx(density)
         val reach = with(density) { 22.dp.toPx() }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val now = app.timing ?: return@awaitEachGesture
             // The track is grabbed by its line; the circle anywhere on it.
             val grabbed = if (circle) pitCircleTouched(app, down.position.x, down.position.y, LABEL_ROOM.toPx())
-            else mapLineTouched(app, now, down.position.x, down.position.y, margin, reach)
+            else mapLineTouched(app, now, down.position.x, down.position.y,
+                exteriorMapMargin(density, app.activeMapPanel.w, app.activeMapPanel.h, app.mapLabelSizeSp), reach)
             if (!grabbed) return@awaitEachGesture
             // From the first touch on the line, the feeds underneath ignore this finger; however
             // the gesture ends (lifted, cancelled, or this handler replaced), they listen again.
@@ -2325,7 +2325,7 @@ private fun LayoutSheet(app: AppState) {
                 .onFailure { app.reportLayoutMessage("Could not open layout backup: ${it.javaClass.simpleName}") }
         }
     }
-    var layoutTab by rememberSaveable { mutableStateOf("Presets") }
+    var layoutTab by rememberSaveable { mutableStateOf(if (app.layoutMode.isF1Style) "F1 style" else "Presets") }
     var nameDialog by remember { mutableStateOf(false) }
     var nameValue by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -2946,7 +2946,7 @@ private fun MapSheet(app: AppState) {
                         onValueChangeFinished = app::finishRadioDockResize)
                 } else Text("Drag the header to move or the corner handle to resize. On TV, focus the resize handle and press OK, then use the arrows.", style = Type.footnote)
                 PlayerSwitchRow("Auto-scroll to new radio", app.radioAutoScroll, app::chooseRadioAutoScroll)
-                Text("Transcription uses the existing device speech recogniser and its current permission settings.", style = Type.caption)
+                Text("Radio transcribes automatically while this panel is open. Android speech recognition needs permission and the installed service may process radio audio online. File transcription needs Android 13 or later and a compatible service.", style = Type.caption)
             }
         }
     }

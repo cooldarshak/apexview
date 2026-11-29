@@ -6692,7 +6692,7 @@ class AppState(
     private val transcriptStore = context.getSharedPreferences("radioText", Context.MODE_PRIVATE)
     /** Finished transcripts by clip path; kept, so a replay's radio is only transcribed once. */
     val transcripts = mutableStateMapOf<String, String>().apply {
-        transcriptStore.all.forEach { (k, v) -> if (v is String) put(k, v) }
+        transcriptStore.all.forEach { (k, v) -> if (v is String && v != NO_WORDS) put(k, v) }
     }
     /** The clip being transcribed now. */
     var transcribing by mutableStateOf<String?>(null)
@@ -6755,7 +6755,7 @@ class AppState(
                 transcripts[next.path] = text
                 failedClips.remove(next.path)
                 retryClipAt.remove(next.path)
-                transcriptStore.edit().putString(next.path, text).apply()
+                if (text != NO_WORDS) transcriptStore.edit().putString(next.path, text).apply()
                 radioFailuresInRow = 0
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 // A clip that runs too long is skipped. (This was caught as a cancellation
@@ -6816,7 +6816,7 @@ class AppState(
     /** True while a finger holds the track map; the feeds under it stay put. */
     var mapGrabbed = false
 
-    private var arrangeDidAutoResize = false
+    private var arrangeResizedVideo = false
     private var arrangeRaw: Box16? = null
     private var arrangeOthers: List<Pair<Tile, Box16>> = emptyList()
 
@@ -6830,7 +6830,7 @@ class AppState(
         tile.layoutMotion?.cancel()
         tile.layoutMotion = null
         raise(tile)
-        arrangeDidAutoResize = false
+        arrangeResizedVideo = false
         arrangeRaw = Box16(tile.x, tile.y, tile.w)
         arrangeOthers = tiles.filter { it !== tile }.map { other ->
             if (autoResize) { other.layoutMotion?.cancel(); other.layoutMotion = null }
@@ -6848,8 +6848,10 @@ class AppState(
         val raw = (arrangeRaw ?: Box16(tile.x, tile.y, tile.w)).let { it.copy(x = it.x + dx, y = it.y + dy, w = it.w + dw) }
         arrangeRaw = raw
         if (!arranging) return
+        if (dw != 0f) arrangeResizedVideo = true
         if (autoResize && dw != 0f && canvasW > 0f && canvasH > 0f &&
-            !laptopActive && focusTileId == null && tiles.size in 2..8 &&
+            !laptopActive && focusTileId == null &&
+            (protectedCompositionHost == null || singleDecoderSceneActive || protectedRollingSceneActive) && tiles.size in 2..8 &&
             tiles.all { it.hasLayoutSlot }) {
             val area = combinedOverlayPlan?.feeds ?: radioDockArea?.let {
                 Area(0f, 0f, if (canvasW > canvasH) it.x else canvasW,
@@ -6864,16 +6866,36 @@ class AppState(
                 ?.let { Area(it.x, it.y, it.w, it.h) }
             val obstacles = listOfNotNull(tower, dedicatedMap, radioDockArea)
             val ordered = bigFirst()
+            if (area.w <= 1f || area.h <= 1f) return
             val minimum = minOf(Tile.MIN_WIDTH, tiles.minOf { it.w }).coerceAtLeast(1f)
             val maxWidth = minOf(area.w, area.h * 16f / 9f).coerceAtLeast(1f)
             val w = raw.w.coerceIn(minOf(minimum, maxWidth), maxWidth)
-            val anchor = Slot(raw.x.coerceIn(area.x, (area.x + area.w - w).coerceAtLeast(area.x)),
+            val anchored = Slot(raw.x.coerceIn(area.x, (area.x + area.w - w).coerceAtLeast(area.x)),
                 raw.y.coerceIn(area.y, (area.y + area.h - w * 9f / 16f).coerceAtLeast(area.y)), w)
+            val anchor = if (snapMode) {
+                val snapped = arranger(area, true, minimum).snapResizeAnchor(
+                    Box16(anchored.x - area.x, anchored.y - area.y, anchored.w), anchored.w,
+                    arrangeOthers.map { (_, box) -> box.copy(x = box.x - area.x, y = box.y - area.y) })
+                Slot(snapped.x + area.x, snapped.y + area.y, snapped.w)
+            } else anchored
             val targets = listOf(tile) + ordered.filter { it !== tile }
             val slots = AdaptiveFeedResize.solve(area, anchor, targets.size, tile === ordered.first(), obstacles, minimum)
             if (slots != null) {
-                targets.zip(slots).forEach { (target, slot) -> target.place(slot) }
-                arrangeDidAutoResize = true
+                // Keep the anchor and main fixed, then preserve the nearest
+                // secondary positions where possible as the row count changes.
+                val fixed = if (tile === ordered.first()) 1 else 2
+                for (index in 0 until fixed) targets[index].place(slots[index])
+                val remaining = slots.drop(fixed).toMutableList()
+                for (index in fixed until targets.size) {
+                    val target = targets[index]
+                    val nearest = remaining.indices.minByOrNull { j ->
+                        val s = remaining[j]
+                        val dx = s.x + s.w / 2 - target.x - target.w / 2
+                        val dy = s.y + s.h / 2 - target.y - target.h / 2
+                        dx * dx + dy * dy
+                    } ?: continue
+                    target.place(remaining.removeAt(nearest))
+                }
             }
             showChrome()
             return
@@ -6904,12 +6926,9 @@ class AppState(
                 return tower?.overlaps(slot) != true && dedicatedMap?.overlaps(slot) != true
             }
             if (dw != 0f) {
-                val (grown, pushed) = arranger.resize(local(Box16(tile.x, tile.y, tile.w)), raw.w,
-                    arrangeOthers.map { local(it.second) })
-                // Auto resize OFF: Snap may constrain the selected tile, never push neighbours.
-                if (allowed(grown) && pushed == arrangeOthers.map { local(it.second) }) {
-                    place(tile, grown)
-                }
+                val grown = arranger.resizeIndependent(local(Box16(tile.x, tile.y, tile.w)), raw.w,
+                    tiles.filter { it !== tile }.map { local(Box16(it.x, it.y, it.w)) })
+                if (allowed(grown)) place(tile, grown)
             }
             if (dx != 0f || dy != 0f) {
                 val moved = arranger.move(local(raw.copy(w = tile.w)), tiles.filter { it !== tile }.map { local(Box16(it.x, it.y, it.w)) })
@@ -6924,8 +6943,8 @@ class AppState(
         arrangeOthers = emptyList()
         if (towerColumnActive || tvLandscapeLayout) storeTowerPanel()
         handPlaced = true
-        if (trackLogoAnchored && !arrangeDidAutoResize) placeMapIfNeeded(canvasW, canvasH)
-        arrangeDidAutoResize = false
+        if (trackLogoAnchored && !arrangeResizedVideo) placeMapIfNeeded(canvasW, canvasH)
+        arrangeResizedVideo = false
         saveWatch()
     }
 

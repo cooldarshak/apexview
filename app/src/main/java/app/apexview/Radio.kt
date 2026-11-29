@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlin.math.roundToInt
 
 /** Short and wide, to sit in the strip of space under or between the feeds: two clips tall. */
@@ -154,13 +155,6 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
                         .padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }) {
-        if (!app.radioTranscriptionAvailable) {
-            Text("Transcription unavailable on this device. Radio playback still works.",
-                style = Type.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-        } else {
-            Text("Android speech recognition may process radio audio online.",
-                style = Type.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-        }
         app.transcriptBlocked?.let { note ->
             Text(
                 "$note Tap to allow.",
@@ -213,7 +207,7 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
             }
         return
     }
-    // One line per clip: who and when on the left, what was said beside it.
+    // Multiline floating transcript: who and when on the left, speech beside it.
     Row(
         Modifier
             .fillMaxWidth()
