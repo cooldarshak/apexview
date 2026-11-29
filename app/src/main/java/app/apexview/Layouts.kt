@@ -236,10 +236,10 @@ object Layouts {
 
     /** Large main picture and narrow right strip, entirely left of the timing column. */
     private fun towerMainStrip(n: Int, width: Float, height: Float): List<Slot> {
-        if (n > 4) adaptiveSideStrip(n, width, height)?.let { return it }
         val others = n - 1
         val stripW = min(width * 0.205f, height * 16f / (9f * others))
         val mainW = min(width - stripW, height * 16f / 9f)
+        if (n > 4) adaptiveSideStrip(n, width, height, mainW, stripW)?.let { return it }
         val stripH = stripW * 9f / 16f
         val top = (height - others * stripH) / 2f
         return listOf(Slot(0f, (height - mainW * 9f / 16f) / 2f, mainW)) +
@@ -247,15 +247,18 @@ object Layouts {
     }
 
     /** Many secondary feeds may wrap into columns while remaining to the right of main. */
-    private fun adaptiveSideStrip(n: Int, width: Float, height: Float): List<Slot>? {
+    private fun adaptiveSideStrip(n: Int, width: Float, height: Float, oldMain: Float, oldSecondary: Float): List<Slot>? {
         val others = n - 1
         var bestMain = 0f
         var bestScore = -1.0
         for (percent in 40..86 step 2) {
             val main = minOf(width * percent / 100f, height * 16f / 9f)
             val secondary = bestFit(others, width - main, height).w
-            if (secondary < main * 0.18f || secondary >= main) continue
-            val score = main.toDouble() * main + others * secondary.toDouble() * secondary * 1.12
+            if (secondary < main * 0.18f || secondary >= main || secondary < oldSecondary - 0.01f) continue
+            val area = main.toDouble() * main + others * secondary.toDouble() * secondary
+            val previousArea = oldMain.toDouble() * oldMain + others * oldSecondary.toDouble() * oldSecondary
+            if (area < previousArea - 0.01) continue
+            val score = area + others * secondary.toDouble() * secondary * 0.70
             if (score > bestScore) { bestScore = score; bestMain = main }
         }
         if (bestMain <= 0f) return null
@@ -267,10 +270,10 @@ object Layouts {
     private fun mainStrip(n: Int, width: Float, height: Float, landscape: Boolean): List<Slot> {
         val others = n - 1
         if (landscape) {
-            if (n > 4) adaptiveSideStrip(n, width, height)?.let { return it }
             val mainAreaW = width * 2f / 3f
             val mainW = min(mainAreaW, height * 16f / 9f)
             val stripW = min(width - mainAreaW, height / others * 16f / 9f)
+            if (n > 4) adaptiveSideStrip(n, width, height, mainW, stripW)?.let { return it }
             val stripH = stripW * 9f / 16f
             val top = (height - others * stripH) / 2f
             return listOf(Slot((mainAreaW - mainW) / 2f, (height - mainW * 9f / 16f) / 2f, mainW)) +
