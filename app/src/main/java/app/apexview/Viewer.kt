@@ -773,44 +773,59 @@ private fun Modifier.mapGestures(app: AppState, density: androidx.compose.ui.uni
     val window = app.laptopActive || app.mapMode.inWindow
     // Floating overlay mode is independently movable; it must not depend on the feed layout's
     // Snap/Free arranging toggle. Docked mode remains fixed.
-    if (!(app.arranging || app.combinedOverlaysFloating) || app.mapLocked || !window || timing == null || (app.combinedOverlaysDocked && !app.trackLogoAnchored)) return this
-    // Keyed on the circuit, not the timing: live timing is replaced every couple of seconds, and
-    // restarting this mid-gesture used to leave the map "grabbed", so feeds wouldn't move again.
-    return pointerInput(timing.circuitKey, timing.outline.size, app.arranging, app.combinedOverlaysFloating, app.mapLocked, app.laptopActive, circle) {
+    val lineGestures = (app.arranging || app.combinedOverlaysFloating) &&
+        !(app.combinedOverlaysDocked && !app.trackLogoAnchored)
+    val trackHandles = !circle && window &&
+        shouldShowMapControls(app.isTv || app.layoutMode == LayoutMode.TV, app.arranging,
+            app.combinedOverlaysFloating, app.combinedOverlaysDocked && !app.trackLogoAnchored) &&
+        (!app.combinedOverlaysDocked || app.trackLogoAnchored || app.layoutMode == LayoutMode.TV)
+    if (app.mapLocked || !window || timing == null || (!lineGestures && !trackHandles)) return this
+    // Keyed on circuit, not the changing live timing snapshot or panel dimensions.
+    return pointerInput(timing.circuitKey, timing.outline.size, lineGestures, trackHandles, app.mapLocked, app.laptopActive, circle) {
         val reach = with(density) { 22.dp.toPx() }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val now = app.timing ?: return@awaitEachGesture
-            // The track is grabbed by its line; the circle anywhere on it.
-            val grabbed = if (circle) pitCircleTouched(app, down.position.x, down.position.y, LABEL_ROOM.toPx())
+            // Resolve the visible controls BEFORE the track-line hit test. A handle and a
+            // racing-line hit can coincide; the handle must own the whole resize gesture.
+            val control = if (trackHandles) trackControlAt(app, now, density, down.position) else null
+            if (control == TrackControlHit.LOCK || control == TrackControlHit.MOVE) return@awaitEachGesture
+            val resizing = control == TrackControlHit.RESIZE
+            val grabbed = resizing || (lineGestures && if (circle)
+                pitCircleTouched(app, down.position.x, down.position.y, LABEL_ROOM.toPx())
             else mapLineTouched(app, now, down.position.x, down.position.y,
-                exteriorMapMargin(density, app.activeMapPanel.w, app.activeMapPanel.h, app.mapLabelSizeSp), reach)
+                exteriorMapMargin(density, app.activeMapPanel.w, app.activeMapPanel.h, app.mapLabelSizeSp), reach))
             if (!grabbed) return@awaitEachGesture
-            // From the first touch on the line, the feeds underneath ignore this finger; however
-            // the gesture ends (lifted, cancelled, or this handler replaced), they listen again.
+            val gesturePanel = app.activeMapPanel
             app.mapGrabbed = true
             var dragging = false
             try {
                 var travel = Offset.Zero
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val pan = event.calculatePan()
-                    val zoom = event.calculateZoom()
-                    // A circle has nothing to turn.
-                    val turn = if (circle) 0f else event.calculateRotation()
+                    if (app.mapLocked || app.activeMapPanel !== gesturePanel) break
+                    val pan = if (resizing) event.changes.firstOrNull { it.id == down.id }
+                        ?.let { it.position - it.previousPosition } ?: Offset.Zero else event.calculatePan()
+                    val zoom = if (resizing) 1f else event.calculateZoom()
+                    val turn = if (resizing || circle) 0f else event.calculateRotation()
+                    var appliedPan = pan
                     if (!dragging) {
                         travel += pan
                         dragging = travel.getDistance() > viewConfiguration.touchSlop || zoom != 1f || turn != 0f
+                        if (dragging && resizing) appliedPan = travel
                     }
                     if (dragging) {
-                        app.arrangeMap(pan, zoom, turn)
+                        if (resizing) {
+                            val live = app.activeMapPanel
+                            app.arrangeMap(Offset.Zero, mapHandleScale(appliedPan.x, appliedPan.y, live.w, live.h), 0f)
+                        } else app.arrangeMap(pan, zoom, turn)
                         event.changes.forEach { it.consume() }
                     }
-                } while (event.changes.any { it.pressed })
+                } while (event.changes.any { if (resizing) it.id == down.id && it.pressed else it.pressed })
             } finally {
                 app.mapGrabbed = false
+                if (dragging && app.activeMapPanel === gesturePanel) app.storeMapPanel()
             }
-            if (dragging) app.storeMapPanel()
         }
     }
 }

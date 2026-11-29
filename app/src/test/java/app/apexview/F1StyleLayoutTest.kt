@@ -158,6 +158,23 @@ class F1StyleLayoutTest {
         }
         assertNull(AdaptiveFeedResize.solve(area, Slot(1250f, 0f, 180f), 4, false, listOf(tower), 48f))
     }
+    @Test fun trackResizeHitWinsOverOverlappingControlsAndUsesLiveScale() {
+        val lock = androidx.compose.ui.geometry.Offset(180f, 80f)
+        val move = androidx.compose.ui.geometry.Offset(136f, 80f)
+        val resize = androidx.compose.ui.geometry.Offset(180f, 112f)
+        assertEquals(TrackControlHit.RESIZE, trackControlHit(
+            androidx.compose.ui.geometry.Offset(180f, 98f), lock, move, resize, 44f))
+        assertEquals(TrackControlHit.LOCK, trackControlHit(lock, lock, move, resize, 44f))
+        assertEquals(TrackControlHit.MOVE, trackControlHit(move, lock, move, resize, 44f))
+        assertNull(trackControlHit(androidx.compose.ui.geometry.Offset(20f, 20f), lock, move, resize, 44f))
+        assertEquals(androidx.compose.ui.geometry.Offset(298f, 22f),
+            mapControlCenter(400f, -30f, 320f, 240f, 44f))
+        assertEquals(1.1f, mapHandleScale(15f, 10f, 300f, 200f), 0.0001f)
+        assertEquals(0.9f, mapHandleScale(-15f, -10f, 300f, 200f), 0.0001f)
+        assertEquals(1f, mapHandleScale(10f, 10f, 0f, 200f), 0f)
+        assertEquals(0.5f, mapHandleScale(-1000f, -1000f, 300f, 200f), 0f)
+    }
+
     @Test fun fixedCalloutsAvoidRacingLineOnConcaveMap() {
         val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f,
             160f,240f, 80f,240f)

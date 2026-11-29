@@ -504,6 +504,47 @@ fun TrackMapFill(app: AppState, timing: SessionTiming) {
     }
 }
 
+/** Keep the drawn affordance and the canvas-space gesture hit target identical. */
+internal fun mapControlCenter(x: Float, y: Float, screenW: Float, screenH: Float, control: Float): Offset {
+    val half = control / 2f
+    return Offset(x.coerceIn(half, (screenW - half).coerceAtLeast(half)),
+        y.coerceIn(half, (screenH - half).coerceAtLeast(half)))
+}
+
+internal enum class TrackControlHit { LOCK, MOVE, RESIZE }
+
+internal fun trackControlHit(point: Offset, lock: Offset, move: Offset, resize: Offset,
+    control: Float): TrackControlHit? {
+    val half = control / 2f
+    // Resize is drawn last; use its hit target first if controls overlap.
+    fun hit(center: Offset) = abs(point.x - center.x) <= half && abs(point.y - center.y) <= half
+    return when {
+        hit(resize) -> TrackControlHit.RESIZE
+        hit(move) -> TrackControlHit.MOVE
+        hit(lock) -> TrackControlHit.LOCK
+        else -> null
+    }
+}
+
+/** Center-preserving scale from canvas-space finger travel, not moving-handle local coordinates. */
+internal fun mapHandleScale(dx: Float, dy: Float, w: Float, h: Float): Float {
+    if (!dx.isFinite() || !dy.isFinite() || !w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f) return 1f
+    return (1f + 2f * (dx + dy) / (w + h)).coerceIn(0.5f, 1.5f)
+}
+
+internal fun trackControlAt(app: AppState, timing: SessionTiming, density: androidx.compose.ui.unit.Density,
+    point: Offset): TrackControlHit? {
+    val panel = app.activeMapPanel
+    val bounds = MapFit.of(timing.outline, panel.w, panel.h,
+        exteriorMapMargin(density, panel.w, panel.h, app.mapLabelSizeSp), panel.rotation)?.bounds(timing.outline)
+        ?: return null
+    val control = with(density) { 44.dp.toPx() }
+    val (screenW, screenH) = app.canvasSize
+    fun center(x: Float, y: Float) = mapControlCenter(panel.x + x, panel.y + y, screenW, screenH, control)
+    return trackControlHit(point, center(bounds.right, bounds.top),
+        center(bounds.right - control, bounds.top), center(bounds.right, bounds.bottom), control)
+}
+
 /** Lock, move grip and resize handle, at the corners of the drawn track. */
 @Composable
 private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Boolean) -> Unit) {
@@ -518,9 +559,9 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
         // Each control stays on screen even if that corner of the track is off it.
         val (screenW, screenH) = app.canvasSize
         fun at(x: Float, y: Float) = Modifier.offset {
-            val cx = (panel.x + x).coerceIn(control / 2, (screenW - control / 2).coerceAtLeast(control / 2)) - panel.x
-            val cy = (panel.y + y).coerceIn(control / 2, (screenH - control / 2).coerceAtLeast(control / 2)) - panel.y
-            IntOffset((cx - control / 2).roundToInt(), (cy - control / 2).roundToInt())
+            val center = mapControlCenter(panel.x + x, panel.y + y, screenW, screenH, control)
+            IntOffset((center.x - panel.x - control / 2).roundToInt(),
+                (center.y - panel.y - control / 2).roundToInt())
         }
 
         // Top-right of the track: lock, and the move grip beside it.
@@ -594,9 +635,9 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
                         onDragCancel = { app.mapGrabbed = false },
                     ) { change, drag ->
                         change.consume()
-                        // Read live: the gesture outlives each size it passes through.
-                        val span = (panel.w + panel.h).coerceAtLeast(1f)
-                        app.arrangeMap(Offset.Zero, 1f + (drag.x + drag.y) / span, 0f)
+                        // Fallback for hosts without the canvas gesture owner.
+                        val live = app.activeMapPanel
+                        app.arrangeMap(Offset.Zero, mapHandleScale(drag.x, drag.y, live.w, live.h), 0f)
                     }
                 }
         ) {

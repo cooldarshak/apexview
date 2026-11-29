@@ -81,6 +81,20 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("fun sample(atMs: Long): List<Car>", sampler)
         self.assertIn("updateForDraw(movingCars, timing.geometry)", track)
 
+    def test_track_resize_handle_owns_canvas_gesture_before_line_drag(self):
+        viewer = source("Viewer.kt")
+        track = source("TrackMap.kt")
+        gestures = viewer.split("private fun Modifier.mapGestures(", 1)[1].split("private fun Glyph(", 1)[0]
+        self.assertLess(gestures.index("trackControlAt(app, now, density, down.position)"),
+                        gestures.index("mapLineTouched(app, now"))
+        self.assertIn("val resizing = control == TrackControlHit.RESIZE", gestures)
+        self.assertIn("event.changes.firstOrNull { it.id == down.id }", gestures)
+        self.assertIn("app.arrangeMap(Offset.Zero, mapHandleScale(", gestures)
+        self.assertIn("else event.calculateZoom()", gestures)
+        self.assertIn("app.mapGrabbed = false", gestures)
+        self.assertIn("app.storeMapPanel()", gestures)
+        self.assertIn("mapControlCenter(panel.x + x, panel.y + y", track)
+
     def test_foreground_media_controls_pause_local_playback_without_cast_teardown(self):
         main = source("MainActivity.kt")
         app = source("AppState.kt")
