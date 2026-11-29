@@ -35,6 +35,25 @@ class ProducerRetirementTest {
         }
     }
 
+    @Test fun queuedOverlayRetryCannotAcquireRetiredQueueAndActiveCanvasRetiresExactlyOnce() {
+        val owner = ProducerRetirement()
+        var releases = 0
+        // The producer has not acquired a Canvas yet; a queued retry owns nothing.
+        owner.retire { releases++ }
+        assertEquals(1, releases)
+        assertFalse(owner.attach())
+        owner.detach()
+        assertEquals(1, releases)
+        val active = ProducerRetirement()
+        assertTrue(active.attach())
+        active.retire { releases++ }
+        assertEquals(1, releases)
+        // Main finally runs even when lock/draw/unlock throws.
+        active.detach()
+        assertEquals(2, releases)
+        assertFalse(active.attach())
+    }
+
     @Test fun neverAttachedRetiresImmediately() {
         val owner = ProducerRetirement()
         var released = false

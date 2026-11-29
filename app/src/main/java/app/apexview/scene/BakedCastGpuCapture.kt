@@ -45,7 +45,10 @@ internal class BakedCastGpuCapture(
         var placement: BakedCastVideoPlacement? = null
         lateinit var timeout: Runnable
     }
-    private var pending: Request? = null
+    @Volatile private var pending: Request? = null
+    // The main-thread Canvas producer owns the queue only while it is submitting.
+    // Retirement does not rely on a second main-thread message being accepted.
+    private val overlayProducer = ProducerRetirement()
     private var deliveredFrame = false
     private var completedRequests = 0
     private var maxVideoMs = 0L
@@ -82,19 +85,23 @@ internal class BakedCastGpuCapture(
         // startup admission and this request. Retry only the overlay within
         // the existing per-frame deadline; never submit an invented blank.
         fun submitOverlay() {
-            if (closed) return
+            if (closed || pending !== request || !overlayProducer.attach()) return
             try {
+                // A timeout/close can occur between admission and main dispatch.
+                if (closed || pending !== request) return
                 val elapsed = System.nanoTime() - request.startedNs
                 if (elapsed >= deadlineMs * 1_000_000L) return
                 val placement = overlay.placement()
                 if (!overlay.submit(targetSurface, width, height)) {
-                    main.postDelayed({ submitOverlay() }, 16L)
+                    if (!main.postDelayed({ submitOverlay() }, 16L))
+                        gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
                 } else gl.post { request.placement = placement; complete(request) }
             } catch (error: Exception) {
                 gl.post { fail(request, error) }
-            }
+            } finally { overlayProducer.detach() }
         }
-        main.post { submitOverlay() }
+        if (!main.post { submitOverlay() })
+            fail(request, IllegalStateException("Cast overlay producer queue closed"))
     }
 
     private fun complete(request: Request) {
@@ -158,8 +165,7 @@ internal class BakedCastGpuCapture(
         overlayInput?.let { input ->
             release("overlay-gl") { input.retireGl() }
             release("overlay-queue") {
-                if (!main.post { release("overlay-queue") { input.releaseQueue() } })
-                    android.util.Log.w("PitwallCast", "BAKED_GPU_OVERLAY_OWNER_STOPPED")
+                overlayProducer.retire { release("overlay-queue") { input.releaseQueue() } }
             }
         }
         release("shader") { shader.close() }
@@ -193,6 +199,7 @@ internal class BakedCastGpuCapture(
 
         init {
             var created: SurfaceTexture? = null
+            var createdSurface: Surface? = null
             try {
             check(id != 0)
             GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, id)
@@ -205,11 +212,16 @@ internal class BakedCastGpuCapture(
             actual.setDefaultBufferSize(width, height)
             actual.setOnFrameAvailableListener({ frameAvailable() }, handler)
             frames = actual
-            surface = Surface(actual)
+            surface = Surface(actual).also { createdSurface = it }
             recordGraphicsOwner()
             } catch (error: Exception) {
-                runCatching { created?.release() }
-                deleteTextureOnOwner()
+                retirementSteps.run("partial-surface") { createdSurface?.release() }
+                retirementSteps.run("partial-texture") { created?.release() }
+                retirementSteps.run("partial-gl") {
+                    check(EGL14.eglGetCurrentContext() == ownerContext)
+                    deleteTextureOnOwner()
+                }
+                SceneGraphicsOwners.process.remove(graphicsOwnerId, retirementSteps.failedCount)
                 throw error
             }
         }
