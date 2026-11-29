@@ -841,8 +841,8 @@ private fun Modifier.clear(of: Clearance, base: androidx.compose.ui.unit.Dp): Mo
 @Composable
 private fun TopChromeExtraActions(app: AppState, compact: Boolean) {
     if (compact) {
-        if (app.singleDecoderFailure != null || app.canApplyCompactAtlasTrial) {
-            Glyph(Icons.Rounded.Refresh, if (app.singleDecoderFailure != null) "Retry single decoder" else "Apply atlas A/B setting", onClick = app::retrySingleDecoder)
+        if (app.singleDecoderFailure != null) {
+            Glyph(Icons.Rounded.Refresh, "Retry single decoder", onClick = app::retrySingleDecoder)
         }
         Glyph(Icons.Rounded.GridView, "Layout: ${app.layoutMode.label}",
             modifier = Modifier.helpAnchor(app, "layout")) {
@@ -942,8 +942,8 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
             Glyph(if (app.arranging) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
                 if (app.arranging) "Lock layout" else "Unlock to move and resize",
                 modifier = Modifier.helpAnchor(app, "lock"), onClick = app::toggleArranging)
-            if (app.singleDecoderFailure != null || app.canApplyCompactAtlasTrial) {
-                Glyph(Icons.Rounded.Refresh, if (app.singleDecoderFailure != null) "Retry single decoder" else "Apply atlas A/B setting", onClick = app::retrySingleDecoder)
+            if (app.singleDecoderFailure != null) {
+                Glyph(Icons.Rounded.Refresh, "Retry single decoder", onClick = app::retrySingleDecoder)
             }
             Glyph(Icons.Rounded.Add, "Add a feed",
                 modifier = Modifier.helpAnchor(app, "add")) { app.openPickerForPlaying() }
