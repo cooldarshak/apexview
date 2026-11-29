@@ -158,15 +158,17 @@ class F1StyleLayoutTest {
         }
         assertNull(AdaptiveFeedResize.solve(area, Slot(1250f, 0f, 180f), 4, false, listOf(tower), 48f))
     }
-    @Test fun calloutsAvoidRacingLineAndOtherNamesOnConcaveMap() {
+    @Test fun fixedCalloutsAvoidRacingLineOnConcaveMap() {
         val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f,
             160f,240f, 80f,240f)
         val packing = CircuitLabels(outline, 340f, 300f, 28f, 12f, 4f)
-        assertTrue(packing.capacity >= 22)
         packing.beginFrame()
-        val labels = (1..22).map { requireNotNull(packing.place(it.toString(), 120f, 60f)) }
-        assertEquals(22, labels.distinct().size)
-        labels.forEach { assertTrue(CircuitLabels.clearsTrack(outline, it, 4f)) }
+        val labels = (1..22).mapNotNull { packing.place(it.toString(), 120f, 60f) }
+        assertEquals(22, labels.size)
+        labels.forEach {
+            assertTrue(CircuitLabels.clearsTrack(outline, it, 4f))
+            assertEquals(120f - packing.diagonalX, it.x + it.w, 0.001f)
+        }
         assertTrue(CircuitLabels.clearsTrack(outline, LabelCell(90f, 80f, 28f, 12f), 4f))
         assertFalse(CircuitLabels.clearsTrack(outline, LabelCell(90f, 56f, 28f, 12f), 4f))
     }
@@ -209,16 +211,20 @@ class F1StyleLayoutTest {
         assertNull(AdaptiveFeedResize.solve(area, Slot(0f, 0f, 100f), 25, true, emptyList(), 48f))
     }
 
-    @Test fun exteriorLabelsKeepClearOfStaticAndDynamicText() {
+    @Test fun fixedCalloutsKeepClearOfStaticAndDynamicText() {
         val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f, 160f,240f, 80f,240f)
         val fixed = LabelCell(0f, 0f, 70f, 40f)
         val cells = CircuitLabels(outline, 340f, 300f, 28f, 12f, 4f, listOf(fixed))
         cells.beginFrame()
         cells.block(0f, 260f, 340f, 40f)
-        val results = (1..22).map { requireNotNull(cells.place(it.toString(), 120f, 60f)) }
-        assertEquals(22, results.distinct().size)
+        val results = (1..22).mapNotNull { cells.place(it.toString(), 120f, 60f) }
+        assertEquals(22, results.size)
         assertTrue(results.all { it.y + it.h <= 260f && (it.x >= 70f || it.y >= 40f) })
+        cells.beginFrame()
+        cells.block(0f, 0f, 340f, 300f)
+        assertNull(cells.place("VER", 120f, 60f))
     }
+
     @Test fun restoredFeedGeometryUsesFullCanvasAndActualReservations() {
         val video = Area(0f, 0f, 1600f, 900f)
         val map = Area(1200f, 600f, 400f, 300f)
@@ -256,22 +262,25 @@ class F1StyleLayoutTest {
         }
     }
 
-    @Test fun continuousCalloutsClearRacingLineAroundCornersAndClusters() {
+    @Test fun fixedCalloutsClearRacingLineAroundCornersAndClusters() {
         val outline = floatArrayOf(60f,60f, 260f,60f, 260f,120f, 165f,120f,
             165f,240f, 60f,240f)
         val labels = CircuitLabels(outline, 350f, 310f, 22f, 10f, 4f)
+        var visible = 0
         for (frame in 0..80) {
             labels.beginFrame(frame * 16L)
             val x = minOf(260f, 160f + frame * 2f)
             val y = 60f + maxOf(0, frame - 50) * 2f
-            val placed = (1..22).map { i -> requireNotNull(labels.place(i.toString(), x - i * 0.4f, y)) }
-            placed.forEachIndexed { i, cell ->
+            for (i in 1..22) {
+                val dotX = x - i * 0.4f
+                val cell = labels.place(i.toString(), dotX, y) ?: continue
+                visible++
                 assertTrue("track overlap at frame $frame", CircuitLabels.clearsTrack(outline, cell, 4f))
-                assertTrue(placed.drop(i+1).none { other ->
-                    cell.x < other.x + other.w && other.x < cell.x + cell.w &&
-                        cell.y < other.y + other.h && other.y < cell.y + cell.h })
+                assertEquals(labels.diagonalX, dotX - cell.x - cell.w, 0.001f)
+                assertEquals(labels.diagonalY, kotlin.math.abs(y - (cell.y + cell.h - labels.underlineInset)), 0.001f)
             }
         }
+        assertTrue(visible > 22 * 40)
     }
 
     @Test fun referenceCalloutFollowsDriverInClearInteriorAlongBottomStraight() {
@@ -283,11 +292,10 @@ class F1StyleLayoutTest {
             labels.beginFrame(frame * 16L)
             val cell = requireNotNull(labels.place("VER", x, 170f))
             assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
-            assertTrue(cell.x > 50f && cell.x + cell.w < x)
-            assertTrue(cell.y > 50f && cell.y + cell.h < 170f)
-            assertTrue(x - (cell.x + cell.w) < 12f)
-            assertTrue(170f - (cell.y + cell.h) < 12f)
-            previous?.let { assertTrue(cell.x - it.x in 0.5f..2.5f) }
+            assertTrue(cell.x > 50f && cell.y > 50f)
+            assertEquals(labels.diagonalX, x - cell.x - cell.w, 0.001f)
+            assertEquals(labels.diagonalY, 170f - cell.y - cell.h + labels.underlineInset, 0.001f)
+            previous?.let { assertEquals(1.5f, cell.x - it.x, 0.001f); assertEquals(it.y, cell.y, 0f) }
             previous = cell
         }
     }
@@ -301,11 +309,19 @@ class F1StyleLayoutTest {
             labels.beginFrame(frame * 16L)
             val cell = requireNotNull(labels.place("VER", 250f, y))
             assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
-            assertTrue(cell.x + cell.w < 250f && cell.y + cell.h < y)
-            assertTrue(250f - cell.x - cell.w < 12f)
-            previous?.let { assertTrue(cell.y - it.y in 0.5f..2.5f) }
+            assertEquals(labels.diagonalX, 250f - cell.x - cell.w, 0.001f)
+            previous?.let { assertEquals(1.5f, cell.y - it.y, 0.001f); assertEquals(it.x, cell.x, 0f) }
             previous = cell
         }
+    }
+
+    @Test fun fixedCalloutNeverMovesToRightOrStretchesWhenLeftIsBlocked() {
+        val outline = floatArrayOf(50f, 50f, 250f, 50f, 250f, 220f, 50f, 220f)
+        val labels = CircuitLabels(outline, 310f, 280f, 22f, 12f, 4f)
+        labels.beginFrame()
+        assertNull(labels.place("VER", 10f, 100f))
+        labels.block(0f, 0f, 310f, 280f)
+        assertNull(labels.place("VER", 250f, 150f))
     }
 
     @Test fun dotDampingIsBoundedAndNeverInterpolatesAcrossSeek() {

@@ -406,7 +406,7 @@ fun mapLineTouched(app: AppState, timing: SessionTiming, x: Float, y: Float, mar
 fun mapMarginPx(density: androidx.compose.ui.unit.Density) = with(density) { MAP_MARGIN.toPx() }
 
 internal fun exteriorMapMargin(density: androidx.compose.ui.unit.Density, width: Float, height: Float, labelSp: Float): Float =
-    minOf(minOf(width, height) * 0.30f, maxOf(mapMarginPx(density), with(density) { labelSp.sp.toPx() * 2.6f }))
+    minOf(minOf(width, height) * 0.30f, maxOf(mapMarginPx(density), with(density) { labelSp.sp.toPx() * 3.4f }))
 
 /**
  * Whether the track map should expose its lock/move/resize controls. On touch devices they appear
@@ -756,24 +756,21 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         result
     }
     val underlinePadding = with(density) { 2.dp.toPx() }
-    val (names, exteriorLabels) = remember(fit, timing.drivers, labelSizeSp, measurer, clearance, width, height, fixedLabels, underlinePadding) {
+    val underlineInset = with(density) { 1.dp.toPx() }
+    val diagonalMinimum = with(density) { dotSizeDp.dp.toPx() + 2.dp.toPx() }
+    val (names, exteriorLabels) = remember(fit, timing.drivers, labelSizeSp, measurer, clearance, width, height, fixedLabels, underlinePadding, underlineInset, diagonalMinimum) {
         val outline = timing.outline.copyOf()
         for (i in outline.indices step 2) {
             val p = fit.map(outline[i], outline[i + 1])
             outline[i] = p.x; outline[i + 1] = p.y
         }
-        fun labels(font: Float) = timing.drivers.mapValues { measurer.label(it.value.tla, font.sp) }
-        fun packing(labels: Map<String, TextLayoutResult>) = CircuitLabels(outline, width, height,
-            (labels.values.maxOfOrNull { it.size.width } ?: 1).toFloat(),
-            (labels.values.maxOfOrNull { it.size.height } ?: 1).toFloat() + underlinePadding, clearance, fixedLabels)
-        var names = labels(labelSizeSp)
-        var cells = packing(names)
-        for (scale in listOf(0.85f, 0.70f, 0.55f)) {
-            if (cells.capacity >= timing.drivers.size) break
-            val candidateNames = labels(maxOf(minOf(labelSizeSp, 5f), labelSizeSp * scale))
-            val candidateCells = packing(candidateNames)
-            if (candidateCells.capacity > cells.capacity) { names = candidateNames; cells = candidateCells }
-        }
+        val names = timing.drivers.mapValues { measurer.label(it.value.tla, labelSizeSp.sp) }
+        val labelWidth = (names.values.maxOfOrNull { it.size.width } ?: 1).toFloat()
+        val labelHeight = (names.values.maxOfOrNull { it.size.height } ?: 1).toFloat() + underlinePadding
+        val cells = CircuitLabels(outline, width, height, labelWidth, labelHeight, clearance,
+            fixedLabels, diagonalX = maxOf(diagonalMinimum, labelHeight * 0.65f),
+            diagonalY = maxOf(clearance + underlineInset, labelHeight * 0.55f),
+            underlineInset = underlineInset)
         names to cells
     }
     val labelPaint = remember { DriverLabelPaintBuffer() }
@@ -935,21 +932,18 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             fun driverLabel(number: String, p: Offset, alpha: Float) {
                 val label = names[number] ?: return
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
-                val at = Offset(cell.x + (cell.w - label.size.width) / 2, cell.y)
-                val underlineY = at.y + label.size.height + 0.5.dp.toPx()
-                val left = Offset(at.x, underlineY)
-                val right = Offset(at.x + label.size.width, underlineY)
-                val end = if (p.x >= at.x + label.size.width / 2f) right else left
+                // Reference geometry: fixed horizontal team-colour underline,
+                // left-aligned white text and a fixed white diagonal to the dot.
+                val underlineY = cell.y + cell.h - exteriorLabels.underlineInset
+                val at = Offset(cell.x, underlineY - label.size.height - 0.5.dp.toPx())
+                val left = Offset(cell.x, underlineY)
+                val right = Offset(cell.x + cell.w, underlineY)
                 val color = Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE)
-                // A short diagonal joins the team-coloured underline to the dot.
-                // Reserve the underline in CircuitLabels, and leave the dot centre clear.
-                val dx = end.x - p.x; val dy = end.y - p.y
-                val distance = hypot(dx, dy)
+                val dx = right.x - p.x; val dy = right.y - p.y
+                val distance = hypot(exteriorLabels.diagonalX, exteriorLabels.diagonalY)
                 val radius = dotSizeDp.dp.toPx()
-                if (distance > radius && distance > 0f) {
-                    val start = Offset(p.x + dx * radius / distance, p.y + dy * radius / distance)
-                    drawLine(color, start, end, strokeWidth = 1.dp.toPx(), alpha = alpha)
-                }
+                val start = Offset(p.x + dx * radius / distance, p.y + dy * radius / distance)
+                drawLine(Color.White, start, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
                 drawLine(color, left, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
                 labelPaint.add(label, at, alpha)
             }
