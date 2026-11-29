@@ -228,7 +228,7 @@ class F1StyleLayoutTest {
         assertNull(AdaptiveFeedResize.solve(area, Slot(0f, 0f, 100f), 25, true, emptyList(), 48f))
     }
 
-    @Test fun fixedCalloutsKeepClearOfStaticAndDynamicText() {
+    @Test fun fixedCalloutsIgnoreAnnotationsRatherThanRotateOrDisappear() {
         val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f, 160f,240f, 80f,240f)
         val fixed = LabelCell(0f, 0f, 70f, 40f)
         val cells = CircuitLabels(outline, 340f, 300f, 28f, 12f, 4f, listOf(fixed))
@@ -236,11 +236,12 @@ class F1StyleLayoutTest {
         cells.block(0f, 260f, 340f, 40f)
         val results = (1..22).mapNotNull { cells.place(it.toString(), 120f, 60f) }
         assertEquals(22, results.size)
-        assertTrue(results.all { it.y + it.h <= 260f && (it.x >= 70f || it.y >= 40f) })
         cells.beginFrame()
         cells.block(0f, 0f, 340f, 300f)
         val visible = requireNotNull(cells.place("VER", 120f, 60f))
-        assertTrue(CircuitLabels.clearsTrack(outline, visible, 4f))
+        assertEquals(results.first(), visible)
+        assertEquals(120f - cells.diagonalX, visible.x + visible.w, 0.001f)
+        assertEquals(60f - cells.diagonalY, visible.y + visible.h - cells.underlineInset, 0.001f)
     }
 
     @Test fun restoredFeedGeometryUsesFullCanvasAndActualReservations() {
@@ -280,7 +281,7 @@ class F1StyleLayoutTest {
         }
     }
 
-    @Test fun fixedCalloutsClearRacingLineAroundCornersAndClusters() {
+    @Test fun fixedCalloutsKeepExactDiagonalAroundCornersAndClusters() {
         val outline = floatArrayOf(60f,60f, 260f,60f, 260f,120f, 165f,120f,
             165f,240f, 60f,240f)
         val labels = CircuitLabels(outline, 350f, 310f, 22f, 10f, 4f)
@@ -293,8 +294,8 @@ class F1StyleLayoutTest {
                 val dotX = x - i * 0.4f
                 val cell = requireNotNull(labels.place(i.toString(), dotX, y))
                 visible++
-                assertEquals(kotlin.math.hypot(labels.diagonalX, labels.diagonalY),
-                    kotlin.math.hypot(cell.x + cell.w - dotX, cell.y + cell.h - labels.underlineInset - y), 0.001f)
+                assertEquals(-labels.diagonalX, cell.x + cell.w - dotX, 0.001f)
+                assertEquals(-labels.diagonalY, cell.y + cell.h - labels.underlineInset - y, 0.001f)
                 assertEquals(22f, cell.w, 0f)
                 assertEquals(10f, cell.h, 0f)
             }
@@ -334,14 +335,14 @@ class F1StyleLayoutTest {
         }
     }
 
-    @Test fun blockedLeftCalloutStaysVisibleAndClearOfTrack() {
+    @Test fun blockedLeftCalloutRetainsReferenceGeometry() {
         val outline = floatArrayOf(50f, 50f, 250f, 50f, 250f, 220f, 50f, 220f)
         val labels = CircuitLabels(outline, 310f, 280f, 22f, 12f, 4f)
         labels.beginFrame()
         for ((x, y) in listOf(10f to 100f, 50f to 150f, 250f to 150f, 309f to 279f)) {
             val cell = requireNotNull(labels.place("VER", x, y))
-            assertEquals(kotlin.math.hypot(labels.diagonalX, labels.diagonalY),
-                kotlin.math.hypot(cell.x + cell.w - x, cell.y + cell.h - labels.underlineInset - y), 0.001f)
+            assertEquals(-labels.diagonalX, cell.x + cell.w - x, 0.001f)
+            assertEquals(-labels.diagonalY, cell.y + cell.h - labels.underlineInset - y, 0.001f)
         }
     }
 
@@ -355,7 +356,7 @@ class F1StyleLayoutTest {
         assertEquals(-1, one.read())
     }
 
-    @Test fun calloutRotatesThroughTrackWithoutLengthChangeOrDisappearance() {
+    @Test fun calloutCrossesTrackWithoutAnyAngleChangeOrDisappearance() {
         val outline = floatArrayOf(50f,50f, 250f,50f, 250f,220f, 50f,220f)
         val labels = CircuitLabels(outline, 310f, 280f, 22f, 12f, 4f)
         var previous: Pair<Float, Float>? = null
@@ -366,9 +367,9 @@ class F1StyleLayoutTest {
             val cell = requireNotNull(labels.place("VER", x, y))
             val dx = cell.x + cell.w - x
             val dy = cell.y + cell.h - labels.underlineInset - y
-            val length = kotlin.math.hypot(labels.diagonalX, labels.diagonalY)
-            assertEquals(length, kotlin.math.hypot(dx, dy), 0.001f)
-            previous?.let { assertTrue(kotlin.math.hypot(dx - it.first, dy - it.second) <= length * 0.30f) }
+            assertEquals(-labels.diagonalX, dx, 0.001f)
+            assertEquals(-labels.diagonalY, dy, 0.001f)
+            previous?.let { assertEquals(it.first, dx, 0.001f); assertEquals(it.second, dy, 0.001f) }
             previous = dx to dy
         }
     }
@@ -386,8 +387,8 @@ class F1StyleLayoutTest {
                     val x = outline[segment*2] + (outline[next*2] - outline[segment*2]) * t
                     val y = outline[segment*2+1] + (outline[next*2+1] - outline[segment*2+1]) * t
                     val cell = requireNotNull(labels.place(driver.toString(), x, y))
-                    assertEquals(kotlin.math.hypot(labels.diagonalX, labels.diagonalY),
-                        kotlin.math.hypot(cell.x + cell.w - x, cell.y + cell.h - labels.underlineInset - y), 0.001f)
+                    assertEquals(-labels.diagonalX, cell.x + cell.w - x, 0.001f)
+                    assertEquals(-labels.diagonalY, cell.y + cell.h - labels.underlineInset - y, 0.001f)
                 }
             }
         }

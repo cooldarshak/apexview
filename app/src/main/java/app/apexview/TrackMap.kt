@@ -772,44 +772,15 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val lineMarks = remember(timing.geometry, timing.hasStartFinish, timing.startLine) { LineMarks(timing) }
     val finishText = remember(lineMarks, measurer) { measurer.label(lineMarks.finishLabel, 8.sp) }
     val startText = remember(measurer) { measurer.label("START", 8.sp) }
-    val fixedLabels = remember(fit, timing.corners, turnLabels, lineMarks.start, lineMarks.together,
-        timing.hasStartFinish, nativeGeometry, density, width, height, finishText, startText) {
-        val center = Offset(width / 2, height / 2)
-        val turnGap = with(density) { 14.dp.toPx() }
-        val markGap = with(density) { 20.dp.toPx() }
-        val result = ArrayList<LabelCell>(timing.corners.size + 2)
-        fun add(p: Offset, gap: Float, label: TextLayoutResult) {
-            val at = p + outward(p, center) * gap
-            result.add(LabelCell(at.x - label.size.width / 2f - 1f,
-                at.y - label.size.height / 2f - 1f, label.size.width + 2f, label.size.height + 2f))
-        }
-        timing.corners.forEach { corner -> turnLabels[corner.number]?.let {
-            add(fit.map(corner.x, corner.y), turnGap, it)
-        } }
-        if (timing.hasStartFinish) {
-            val finish = geometryPoint(0f)
-            add(fit.map(finish[0], finish[1]), markGap, finishText)
-            lineMarks.start?.takeIf { !lineMarks.together }?.let { fraction ->
-                val point = geometryPoint(fraction)
-                add(fit.map(point[0], point[1]), markGap, startText)
-            }
-        }
-        result
-    }
     val underlinePadding = with(density) { 2.dp.toPx() }
     val underlineInset = with(density) { 1.dp.toPx() }
     val diagonalMinimum = with(density) { dotSizeDp.dp.toPx() + 2.dp.toPx() }
-    val (names, exteriorLabels) = remember(fit, timing.drivers, labelSizeSp, measurer, clearance, width, height, fixedLabels, underlinePadding, underlineInset, diagonalMinimum) {
-        val outline = timing.outline.copyOf()
-        for (i in outline.indices step 2) {
-            val p = fit.map(outline[i], outline[i + 1])
-            outline[i] = p.x; outline[i + 1] = p.y
-        }
+    val (names, exteriorLabels) = remember(timing.outline, timing.drivers, labelSizeSp, measurer, clearance, width, height, underlinePadding, underlineInset, diagonalMinimum) {
         val names = timing.drivers.mapValues { measurer.label(it.value.tla, labelSizeSp.sp) }
         val labelWidth = (names.values.maxOfOrNull { it.size.width } ?: 1).toFloat()
         val labelHeight = (names.values.maxOfOrNull { it.size.height } ?: 1).toFloat() + underlinePadding
-        val cells = CircuitLabels(outline, width, height, labelWidth, labelHeight, clearance,
-            fixedLabels, diagonalX = maxOf(diagonalMinimum, labelHeight * 0.65f),
+        val cells = CircuitLabels(timing.outline, width, height, labelWidth, labelHeight, clearance,
+            diagonalX = maxOf(diagonalMinimum, labelHeight * 0.65f),
             diagonalY = maxOf(clearance + underlineInset, labelHeight * 0.55f),
             underlineInset = underlineInset)
         names to cells
@@ -953,21 +924,10 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             val mediaTime = motion?.positionMs?.value ?: now
             val movingCars = motion?.let { it.carsAt(mediaTime) }
             dotMotion.beginFrame(mediaTime)
-            exteriorLabels.beginFrame(mediaTime)
             val maxDotLag = 1.5.dp.toPx()
             fun smoothDot(number: String, p: Offset): Offset {
                 val point = dotMotion.sample(number, p.x, p.y, maxDotLag)
                 return Offset(point.x, point.y)
-            }
-            val bottom = height - 4.dp.toPx()
-            caption?.let {
-                exteriorLabels.block(width / 2f - it.size.width / 2f - 4.dp.toPx(),
-                    bottom - it.size.height - 4.dp.toPx(), it.size.width + 8.dp.toPx(), it.size.height + 8.dp.toPx())
-            }
-            stopText?.let {
-                val above = caption?.let { text -> text.size.height + 6.dp.toPx() } ?: 0f
-                exteriorLabels.block(width / 2f - it.size.width / 2f, bottom - above - it.size.height,
-                    it.size.width.toFloat(), it.size.height.toFloat())
             }
             labelPaint.clear()
             fun driverLabel(number: String, p: Offset, alpha: Float) {
@@ -975,13 +935,13 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
                 // Reference geometry: fixed horizontal team-colour underline,
                 // left-aligned white text and a white diagonal to the dot.
-                // The label can cross the racing line while the fixed leader rotates.
+                // The complete callout translates with the same smoothed dot; it never rotates.
                 val underlineY = cell.y + cell.h - exteriorLabels.underlineInset
                 val at = Offset(cell.x, underlineY - label.size.height - 0.5.dp.toPx())
                 val left = Offset(cell.x, underlineY)
                 val right = Offset(cell.x + cell.w, underlineY)
                 val color = Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE)
-                val dx = right.x - p.x; val dy = right.y - p.y
+                val dx = -exteriorLabels.diagonalX; val dy = -exteriorLabels.diagonalY
                 val distance = hypot(dx, dy)
                 val radius = dotSizeDp.dp.toPx()
                 if (distance > radius && distance > 0f) {
