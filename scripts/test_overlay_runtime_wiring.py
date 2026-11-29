@@ -312,7 +312,26 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("remoteFeedEdit(app, tile, resize = false)", viewer)
         self.assertIn("remoteFeedEdit(app, tile, resize = true)", viewer)
         self.assertIn("Layouts.withSnapTower", app)
-        self.assertIn("pushed.all(::allowed)", app)
+        # Auto resize ON packs around fixed overlay obstacles before publishing
+        # any feed positions. OFF uses independent resize and validates only
+        # the selected tile; neighbours must not be pushed as in legacy Snap.
+        arrange = app.split("fun arrangeBy(", 1)[1].split("fun endArrange(", 1)[0]
+        self.assertIn("if (autoResize && arrangeResizedVideo", arrange)
+        self.assertIn("val obstacles = listOfNotNull(tower, dedicatedMap, radioDockArea)", arrange)
+        self.assertIn("AdaptiveFeedResize.solve(area, anchor, targets.size, tile === ordered.first(), obstacles, minimum)", arrange)
+        self.assertIn("if (slots != null)", arrange)
+        self.assertIn("if (slots == null)", arrange)
+        self.assertIn("arrangeRaw = Box16(tile.x, tile.y, tile.w)", arrange)
+        independent = arrange.split("// A move after an automatic pinch", 1)[1]
+        self.assertIn("arranger.resizeIndependent(", independent)
+        self.assertIn("if (allowed(grown)) place(tile, grown)", independent)
+        self.assertIn("if (allowed(moved)) place(tile, moved)", independent)
+        self.assertIn("tower?.overlaps(slot) != true && dedicatedMap?.overlaps(slot) != true", independent)
+        self.assertNotIn("arranger.resize(", independent)
+        self.assertNotIn("pushed", independent)
+        solver = source("AdaptiveFeedResize.kt")
+        self.assertIn("if (obstacles.any { intersects(it, anchorArea) }) return null", solver)
+        self.assertIn("for (obstacle in obstacles) regions = regions.flatMap { subtract(it, obstacle, horizontal) }", solver)
 
 
 if __name__ == "__main__":
