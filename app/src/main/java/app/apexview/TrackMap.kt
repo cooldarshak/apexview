@@ -974,17 +974,20 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val label = names[number] ?: return
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
                 // Reference geometry: fixed horizontal team-colour underline,
-                // left-aligned white text and a fixed white diagonal to the dot.
+                // left-aligned white text and a white diagonal to the dot.
+                // Prefer the reference fixed length; fallback must remain attached.
                 val underlineY = cell.y + cell.h - exteriorLabels.underlineInset
                 val at = Offset(cell.x, underlineY - label.size.height - 0.5.dp.toPx())
                 val left = Offset(cell.x, underlineY)
                 val right = Offset(cell.x + cell.w, underlineY)
                 val color = Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE)
                 val dx = right.x - p.x; val dy = right.y - p.y
-                val distance = hypot(exteriorLabels.diagonalX, exteriorLabels.diagonalY)
+                val distance = hypot(dx, dy)
                 val radius = dotSizeDp.dp.toPx()
-                val start = Offset(p.x + dx * radius / distance, p.y + dy * radius / distance)
-                drawLine(Color.White, start, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
+                if (distance > radius && distance > 0f) {
+                    val start = Offset(p.x + dx * radius / distance, p.y + dy * radius / distance)
+                    drawLine(Color.White, start, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
+                }
                 drawLine(color, left, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
                 labelPaint.add(label, at, alpha)
             }

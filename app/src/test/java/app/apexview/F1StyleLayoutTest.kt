@@ -239,7 +239,8 @@ class F1StyleLayoutTest {
         assertTrue(results.all { it.y + it.h <= 260f && (it.x >= 70f || it.y >= 40f) })
         cells.beginFrame()
         cells.block(0f, 0f, 340f, 300f)
-        assertNull(cells.place("VER", 120f, 60f))
+        val visible = requireNotNull(cells.place("VER", 120f, 60f))
+        assertTrue(CircuitLabels.clearsTrack(outline, visible, 4f))
     }
 
     @Test fun restoredFeedGeometryUsesFullCanvasAndActualReservations() {
@@ -290,14 +291,14 @@ class F1StyleLayoutTest {
             val y = 60f + maxOf(0, frame - 50) * 2f
             for (i in 1..22) {
                 val dotX = x - i * 0.4f
-                val cell = labels.place(i.toString(), dotX, y) ?: continue
+                val cell = requireNotNull(labels.place(i.toString(), dotX, y))
                 visible++
                 assertTrue("track overlap at frame $frame", CircuitLabels.clearsTrack(outline, cell, 4f))
-                assertEquals(labels.diagonalX, dotX - cell.x - cell.w, 0.001f)
-                assertEquals(labels.diagonalY, kotlin.math.abs(y - (cell.y + cell.h - labels.underlineInset)), 0.001f)
+                assertEquals(22f, cell.w, 0f)
+                assertEquals(10f, cell.h, 0f)
             }
         }
-        assertTrue(visible > 22 * 40)
+        assertEquals(22 * 81, visible)
     }
 
     @Test fun referenceCalloutFollowsDriverInClearInteriorAlongBottomStraight() {
@@ -332,13 +333,35 @@ class F1StyleLayoutTest {
         }
     }
 
-    @Test fun fixedCalloutNeverMovesToRightOrStretchesWhenLeftIsBlocked() {
+    @Test fun blockedLeftCalloutStaysVisibleAndClearOfTrack() {
         val outline = floatArrayOf(50f, 50f, 250f, 50f, 250f, 220f, 50f, 220f)
         val labels = CircuitLabels(outline, 310f, 280f, 22f, 12f, 4f)
         labels.beginFrame()
-        assertNull(labels.place("VER", 10f, 100f))
-        labels.block(0f, 0f, 310f, 280f)
-        assertNull(labels.place("VER", 250f, 150f))
+        for ((x, y) in listOf(10f to 100f, 50f to 150f, 250f to 150f, 309f to 279f)) {
+            val cell = requireNotNull(labels.place("VER", x, y))
+            assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
+            assertTrue(cell.x >= 0f && cell.x + cell.w <= 310f)
+            assertTrue(cell.y >= 0f && cell.y + cell.h <= 280f)
+        }
+    }
+
+    @Test fun everyDriverRemainsVisibleAcrossCompleteSyntheticLap() {
+        val outline = floatArrayOf(36f,36f, 145f,36f, 145f,82f, 105f,82f,
+            105f,120f, 205f,120f, 205f,40f, 270f,40f, 270f,190f, 36f,190f)
+        val labels = CircuitLabels(outline, 310f, 230f, 24f, 13f, 4f)
+        for (segment in 0 until outline.size / 2) {
+            val next = (segment + 1) % (outline.size / 2)
+            for (frame in 0..40) {
+                labels.beginFrame((segment * 41L + frame) * 16L)
+                for (driver in 1..22) {
+                    val t = ((frame + driver * 0.1f) / 40f).coerceAtMost(1f)
+                    val x = outline[segment*2] + (outline[next*2] - outline[segment*2]) * t
+                    val y = outline[segment*2+1] + (outline[next*2+1] - outline[segment*2+1]) * t
+                    val cell = requireNotNull(labels.place(driver.toString(), x, y))
+                    assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
+                }
+            }
+        }
     }
 
     @Test fun dotDampingIsBoundedAndNeverInterpolatesAcrossSeek() {
