@@ -173,7 +173,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ComposedCodecBufferFactory(DefaultMediaCodecAdapterFactory(context), outputCadence)", renderer)
         self.assertIn("decoderLowLatencyTrial = initialDecoderLowLatencyTrial", player)
         self.assertIn("initialDecoderLowLatencyTrial = settings.decoderLowLatencyTrial", app)
-        self.assertIn('prefs.getBoolean("decoderLowLatencyTrial", false)', settings)
+        self.assertIn("val decoderLowLatencyTrial: Boolean = false", settings)
         self.assertIn('prefs.getBoolean("independentTextureLatch", true)', settings)
         self.assertEqual(viewer.count("independentLatchEnabled = app.settings.independentTextureLatch"), 2)
         self.assertEqual(browse.count(".memoryCachePolicy(CachePolicy.DISABLED)"), 2)
@@ -571,7 +571,7 @@ class ProductionWiringTests(unittest.TestCase):
         sender = contents(base + "AppState.kt")
         archive = contents(base + "tiled/HevcArchiveVodSession.kt")
         codec = contents(base + "ComposedCodecBufferFactory.kt")
-        self.assertIn('prefs.getBoolean("compactClearAtlasTrial", false)', settings)
+        self.assertIn("val compactClearAtlasTrial: Boolean = false", settings)
         self.assertIn("compactTrialBaseline = compactTrialBaseline", sender)
         self.assertIn("HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec", archive)
         self.assertIn("ClearCompactAtlasTrial.register(atlasDiagnosticSession,it)", archive)
@@ -581,11 +581,35 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("val recoveryGeneration = rolledBack ?: recoverAfterRollback()", sender)
         self.assertIn("if (compactTrialPreparing)", sender)
         self.assertIn("if (compactTrialPreparing || archive.compactTrialActive)", sender)
-        self.assertIn("internal val canApplyCompactAtlasTrial", sender)
-        self.assertIn("settings.diagnosticLogging || settings.compactClearAtlasTrial || session.compactTrialActive", sender)
-        self.assertEqual(contents(base + "Viewer.kt").count("app.singleDecoderFailure != null || app.canApplyCompactAtlasTrial"), 2)
+        self.assertNotIn("canApplyCompactAtlasTrial", sender)
+        viewer = contents(base + "Viewer.kt")
+        self.assertNotIn("Apply atlas A/B setting", viewer)
+        self.assertEqual(viewer.count('Glyph(Icons.Rounded.Refresh, "Retry single decoder", onClick = app::retrySingleDecoder)'), 2)
         self.assertIn("suppressCompactTrial = true", sender)
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
+
+    def test_retired_diagnostics_trials_cannot_reactivate_on_upgrade(self):
+        base = "app/src/main/java/app/apexview/"
+        settings = contents(base + "Settings.kt")
+        sheets = contents(base + "Sheets.kt")
+        for key, declaration in (
+            ("decoderLowLatencyTrial", "val decoderLowLatencyTrial: Boolean = false"),
+            ("compactClearAtlasTrial", "val compactClearAtlasTrial: Boolean = false"),
+            ("archiveSoftBudgetMiB", "val archiveSoftBudgetMiB: Int = 55"),
+            ("archiveInFlightGuardTrial", "val archiveInFlightGuardTrial: Boolean = false"),
+            ("steadyArchiveFreeTrimTrial", "val steadyArchiveFreeTrimTrial: Boolean = false"),
+        ):
+            self.assertIn(declaration, settings)
+            self.assertIn(f'.remove("{key}")', settings)
+            self.assertNotIn(f'prefs.getBoolean("{key}"', settings)
+            self.assertNotIn(f'prefs.getInt("{key}"', settings)
+            self.assertNotIn(f"s.{key}", sheets)
+        self.assertNotIn("Clear archive buffer budget (A/B)", sheets)
+        self.assertNotIn("Apply atlas A/B setting", sheets)
+        self.assertIn('SwitchRow("Clear-video SurfaceView",', sheets)
+        self.assertIn('SwitchRow("Independent texture latch",', sheets)
+        self.assertIn('prefs.getBoolean("clearSceneSurfaceExperiment", false)', settings)
+        self.assertIn('prefs.getBoolean("independentTextureLatch", true)', settings)
 
     def test_architecture_g_requires_explicit_workflow_dispatch(self):
         workflow = contents(".github/workflows/android-debug-apk.yml")
