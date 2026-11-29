@@ -29,6 +29,27 @@ class HeapFragmentStreamTest {
         } finally { reader.close(); owner.close() }
         assertArrayEquals(ByteArray(1024),bytes)
     }
+    @Test fun nativeInitializationBorrowUsesSameBackingAndPinsThroughPublisherRetirement() {
+        val bytes = byteArrayOf(1, 2, 3)
+        val publisher = HeapFragmentLease.take(bytes)
+        val reader = publisher.retain()
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                reader.withReadOnlyBytes { borrowed ->
+                    assertSame(bytes, borrowed)
+                    publisher.close()
+                    assertArrayEquals(byteArrayOf(1, 2, 3), borrowed)
+                    throw IllegalArgumentException("composition failed")
+                }
+            }
+            assertArrayEquals(byteArrayOf(1, 2, 3), bytes)
+        } finally { reader.close(); publisher.close() }
+        assertArrayEquals(ByteArray(3), bytes)
+        assertThrows(IllegalStateException::class.java) {
+            reader.withReadOnlyBytes { it.size }
+        }
+    }
+
     @Test fun failedParserCannotLeaveAnAccessibleStream() {
         val owner = HeapFragmentLease.take(byteArrayOf(1,2,3))
         lateinit var escaped: InputStream
