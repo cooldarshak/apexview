@@ -31,6 +31,23 @@ fun main(args: Array<String>) {
     require(next >= count)
     val native = File(input.parentFile.parentFile, "native")
     val inits = List(count) { File(input, "feed-$it-init.mp4").readBytes() }
+    val writerCells = if (!mixed) {
+        val mapped = HevcUniformArchiveLayout.cells(HevcArchiveAtlasPlan(cols, rows), count, 1, 1)
+        check(mapped == cells) { "Production uniform mapping differs from independent fixture" }
+        if (name == "three_compact") {
+            val sources = inits.map {
+                val cfg = CmafBoxInspector.inspect(it).tracks.single().hevcConfiguration!!
+                HevcMixedArchiveAtlasPlan.Source(cfg.vps.single(), cfg.sps.single(), cfg.pps.single())
+            }
+            val w = sources.first().sps.width
+            val h = sources.first().sps.height
+            check(HevcUniformArchiveLayout.candidate(sources, 2*w, 3*h) { false } == null)
+            val candidate = checkNotNull(HevcUniformArchiveLayout.candidate(sources, 2*w, 3*h) { true })
+            check(candidate.atlas == HevcArchiveAtlasPlan(cols, rows) && candidate.cells == mapped)
+            println("M75_PRODUCTION_UNIFORM case=$name grid=${cols}x$rows independent_admission=true")
+            candidate.cells
+        } else mapped
+    } else cells
     var previousInit: ByteArray? = null
     val nativeInit = File(native, "$name-init.mp4").readBytes()
     val nativeReport = CmafBoxInspector.inspect(nativeInit)
@@ -41,7 +58,7 @@ fun main(args: Array<String>) {
                 listOf(File(input, "feed-$i-fragment-$gop.m4s").readBytes()), "synthetic-$i")
         }
         val result = HevcClearCmafGridComposer.compose(HevcClearCmafGridComposer.Request(
-            feeds, HevcOutputGridDimensions(cols, rows), cells,
+            feeds, HevcOutputGridDimensions(cols, rows), writerCells,
             outputTrackId = 9, firstOutputSequenceNumber = gop + 1L, frameRateNumerator = fps))
         check(result.sampleCount == 12 && result.fragmentCount == 1)
         check(result.codedWidth == nativeSps.width && result.codedHeight == nativeSps.height)

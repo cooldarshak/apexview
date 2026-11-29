@@ -18,7 +18,7 @@ SOURCES = (
     "HevcPictureSequenceAligner HevcSliceHeaderParser HevcSliceHeaderRewriter "
     "HevcSourceCellComposerModel HevcStreamAlignmentAnalyzer HevcTileStreamAssembler "
     "HevcTizenGridComposer ProtectedValueFingerprint ProtectedHevcSampleLayout "
-    "HevcArchiveAtlasPlan HevcRectangleAreaBound HevcMixedArchiveAtlasPlan"
+    "HevcArchiveAtlasPlan HevcRectangleAreaBound HevcMixedArchiveAtlasPlan HevcUniformArchiveLayout"
 ).split()
 
 
