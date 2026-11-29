@@ -309,41 +309,50 @@ object Layouts {
             else -> 2
         }
         var bestShare = 0f
+        var bestMainW = 0f
+        var bestCols = columns
         var bestScore = -1.0
-        for (step in 40..90 step 2) {
-            val share = step / 100f
-            val mainW = if (landscape)
-                minOf(width * share, height * (if (bottom > 0) 0.74f else 1f) * 16f / 9f)
-            else minOf(width, height * share * 16f / 9f)
-            val mainH = mainW * 9f / 16f
-            val sideW = if (landscape) gridWidth(side, columns, width * (1f - share), height)
-                else gridWidth(others, secondaryColumns, width, height - mainH)
-            val bottomW = if (landscape) gridWidth(bottom, bottom.coerceAtLeast(1), width * share, height - mainH) else 0f
-            if (mainW <= 0f || sideW < mainW * 0.17f || sideW > mainW + 0.01f ||
-                landscape && bottom > 0 && (bottomW < mainW * 0.17f || bottomW > mainW + 0.01f)) continue
-            val score = mainW.toDouble() * mainW * 1.25 +
-                (if (landscape) side else others) * sideW.toDouble() * sideW +
-                (if (landscape) bottom else 0) * bottomW.toDouble() * bottomW
-            if (score > bestScore) {
-                bestScore = score
-                bestShare = share
+        // Adapt secondary columns and main height to actual screen and feed count.
+        // Preserve the preset's side/bottom topology. Score only scalar geometry.
+        for (cols in 1..minOf(if (landscape) side else others, 3)) {
+            for (step in 40..90 step 2) {
+                val share = step / 100f
+                val sideW = if (landscape) gridWidth(side, cols, width * (1f - share), height) else 0f
+                val bottomHeight = if (landscape && bottom > 0)
+                    minOf(width * share / bottom * 9f / 16f, height * 0.46f) else 0f
+                val mainW = if (landscape) minOf(width * share, (height - bottomHeight) * 16f / 9f)
+                    else minOf(width, height * share * 16f / 9f)
+                val mainH = mainW * 9f / 16f
+                val otherW = if (landscape) sideW else gridWidth(others, cols, width, height - mainH)
+                val bottomW = if (landscape) gridWidth(bottom, bottom.coerceAtLeast(1), width * share, height - mainH) else 0f
+                if (mainW <= 0f || otherW < mainW * 0.20f || otherW > mainW + 0.01f ||
+                    landscape && bottom > 0 && (bottomW < mainW * 0.20f || bottomW > mainW + 0.01f)) continue
+                val smallest = if (landscape && bottom > 0) minOf(otherW, bottomW) else otherW
+                val area = mainW.toDouble() * mainW +
+                    (if (landscape) side else others) * otherW.toDouble() * otherW +
+                    (if (landscape) bottom else 0) * bottomW.toDouble() * bottomW
+                val topology = if (cols == (if (landscape) columns else secondaryColumns)) 1.0 else 0.985
+                val score = (area + others * smallest.toDouble() * smallest * 0.20) * topology
+                if (score > bestScore) {
+                    bestScore = score
+                    bestShare = share
+                    bestMainW = mainW
+                    bestCols = cols
+                }
             }
         }
         if (bestShare == 0f) return mainStrip(n, width, height, landscape)
-        // No temporary Slot, Area or List per candidate. Materialize the winner only.
+        val mainW = bestMainW
+        val mainH = mainW * 9f / 16f
         if (landscape) {
             val left = width * bestShare
-            val mainW = minOf(left, height * (if (bottom > 0) 0.74f else 1f) * 16f / 9f)
-            val mainH = mainW * 9f / 16f
             val top = if (bottom == 0) (height - mainH) / 2f else 0f
             return listOf(Slot((left - mainW) / 2f, top, mainW)) +
-                fixedGrid(side, columns, Area(left, 0f, width - left, height)) +
+                fixedGrid(side, bestCols, Area(left, 0f, width - left, height)) +
                 fixedGrid(bottom, bottom.coerceAtLeast(1), Area(0f, mainH, left, height - mainH))
         }
-        val mainW = minOf(width, height * bestShare * 16f / 9f)
-        val mainH = mainW * 9f / 16f
         return listOf(Slot((width - mainW) / 2f, 0f, mainW)) +
-            fixedGrid(others, secondaryColumns, Area(0f, mainH, width, height - mainH))
+            fixedGrid(others, bestCols, Area(0f, mainH, width, height - mainH))
     }
 
     internal fun withF1Panels(
@@ -439,7 +448,7 @@ object Layouts {
 
     /** Total picture area, with the main feed counting a little more than the strip. */
     private fun score(mainW: Float, others: Int, otherW: Float) =
-        mainW * mainW + others * otherW * otherW * 0.6f
+        mainW * mainW + others * otherW * otherW
 
     class Arrangement(val slots: List<Slot>, val map: Area?)
 

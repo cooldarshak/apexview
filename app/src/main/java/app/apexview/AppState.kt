@@ -2388,6 +2388,11 @@ class AppState(
     /** While arranging: magnetic edges and no overlaps unless pushed hard (Snap), or Free. */
     var snapMode by mutableStateOf(prefs.getBoolean(PREF_SNAP, true))
         private set
+    /** Auto resize is independent of edge snapping. Existing saved layouts opt in. */
+    var autoResize by mutableStateOf(prefs.getBoolean(PREF_AUTO_RESIZE,
+        !prefs.contains(PREF_DEFAULT_LAYOUT) && !prefs.contains(PREF_NAMED_LAYOUTS) && !prefs.contains(PREF_SNAP))
+        .also { if (!prefs.contains(PREF_AUTO_RESIZE)) prefs.edit().putBoolean(PREF_AUTO_RESIZE, it).apply() })
+        private set
     /** True once feeds have been moved by hand (or put back from a saved session). */
     private var handPlaced = false
     /** What a fresh stream starts in; Save layout makes it the custom one. */
@@ -5483,7 +5488,7 @@ class AppState(
         .put("tvTowerWidthShare", tvTowerWidthShare)
         .put("towerPanel", normalizedTower() ?: JSONObject.NULL)
         .put("overlayMode", overlayLayoutMode.name)
-        .put("snap", snapMode)
+        .put("snap", snapMode).put("autoResize", autoResize)
         .toString()
 
     private fun applyNamedOverlay(json: JSONObject) {
@@ -5527,6 +5532,7 @@ class AppState(
             OverlayLayoutMode.valueOf(json.optString("overlayMode", overlayLayoutMode.name))
         }.getOrDefault(overlayLayoutMode)
         snapMode = json.optBoolean("snap", snapMode)
+        autoResize = json.optBoolean("autoResize", false)
         mapPanel.placed = false
         logoMapPanel.placed = false
         laptopMapPanel.placed = false
@@ -5557,7 +5563,7 @@ class AppState(
             .putFloat(PREF_ONBOARD_BADGE_OPACITY, onboardBadgeOpacity)
             .putFloat(PREF_TV_TOWER_WIDTH, tvTowerWidthShare)
             .putString(PREF_OVERLAY_LAYOUT, overlayLayoutMode.name)
-            .putBoolean(PREF_SNAP, snapMode).apply()
+            .putBoolean(PREF_SNAP, snapMode).putBoolean(PREF_AUTO_RESIZE, autoResize).apply()
     }
 
     /** Apply a saved preset without restarting a live, clear, or protected decoder. */
@@ -5810,6 +5816,12 @@ class AppState(
         prefs.edit().putBoolean(PREF_SNAP, on).apply()
         if (towerOpen && (on || combinedOverlayPlan != null) && !layoutMode.isF1Style &&
             layoutMode != LayoutMode.TV) requestOverlayLayout()
+    }
+
+    fun chooseAutoResize(on: Boolean) {
+        if (autoResize == on) return
+        autoResize = on
+        prefs.edit().putBoolean(PREF_AUTO_RESIZE, on).apply()
     }
 
     /** The big feed (double-tapped in, else the one with the audio) first, then the rest. */
@@ -6773,6 +6785,7 @@ class AppState(
     /** True while a finger holds the track map; the feeds under it stay put. */
     var mapGrabbed = false
 
+    private var arrangeDidAutoResize = false
     private var arrangeRaw: Box16? = null
     private var arrangeOthers: List<Pair<Tile, Box16>> = emptyList()
 
@@ -6786,8 +6799,12 @@ class AppState(
         tile.layoutMotion?.cancel()
         tile.layoutMotion = null
         raise(tile)
+        arrangeDidAutoResize = false
         arrangeRaw = Box16(tile.x, tile.y, tile.w)
-        arrangeOthers = tiles.filter { it !== tile }.map { it to Box16(it.x, it.y, it.w) }
+        arrangeOthers = tiles.filter { it !== tile }.map { other ->
+            if (autoResize) { other.layoutMotion?.cancel(); other.layoutMotion = null }
+            other to Box16(other.x, other.y, other.w)
+        }
     }
 
     /**
@@ -6799,6 +6816,37 @@ class AppState(
         if (mapGrabbed) return
         val raw = (arrangeRaw ?: Box16(tile.x, tile.y, tile.w)).let { it.copy(x = it.x + dx, y = it.y + dy, w = it.w + dw) }
         arrangeRaw = raw
+        if (!arranging) return
+        if (autoResize && dw != 0f && canvasW > 0f && canvasH > 0f &&
+            !laptopActive && focusTileId == null && tiles.size in 2..8 &&
+            tiles.all { it.hasLayoutSlot }) {
+            val area = combinedOverlayPlan?.feeds ?: radioDockArea?.let {
+                Area(0f, 0f, if (canvasW > canvasH) it.x else canvasW,
+                    if (canvasW > canvasH) canvasH else it.y)
+            } ?: Area(0f, 0f, canvasW, canvasH)
+            val tower = towerSpot.takeIf { towerOpen && it.w > 0f && it.h > 0f }
+                ?.let { Area(it.x, it.y, it.w, it.h) }
+            val dedicatedMap = combinedOverlayPlan?.map?.takeIf {
+                mapMode.inWindow && (mapReserve || layoutMode.isF1Style && layoutMode.usesMapSlot) &&
+                    it.w > 0f && it.h > 0f
+            } ?: activeMapPanel.takeIf { mapMode.inWindow && mapReserve && !trackLogoAnchored && it.placed }
+                ?.let { Area(it.x, it.y, it.w, it.h) }
+            val obstacles = listOfNotNull(tower, dedicatedMap, radioDockArea)
+            val ordered = bigFirst()
+            val minimum = minOf(Tile.MIN_WIDTH, tiles.minOf { it.w }).coerceAtLeast(1f)
+            val maxWidth = minOf(area.w, area.h * 16f / 9f).coerceAtLeast(1f)
+            val w = raw.w.coerceIn(minOf(minimum, maxWidth), maxWidth)
+            val anchor = Slot(raw.x.coerceIn(area.x, (area.x + area.w - w).coerceAtLeast(area.x)),
+                raw.y.coerceIn(area.y, (area.y + area.h - w * 9f / 16f).coerceAtLeast(area.y)), w)
+            val targets = listOf(tile) + ordered.filter { it !== tile }
+            val slots = AdaptiveFeedResize.solve(area, anchor, targets.size, tile === ordered.first(), obstacles, minimum)
+            if (slots != null) {
+                targets.zip(slots).forEach { (target, slot) -> target.place(slot) }
+                arrangeDidAutoResize = true
+            }
+            showChrome()
+            return
+        }
         if (!snapMode || canvasW <= 0f) {
             tile.x = raw.x
             tile.y = raw.y
@@ -6827,9 +6875,9 @@ class AppState(
             if (dw != 0f) {
                 val (grown, pushed) = arranger.resize(local(Box16(tile.x, tile.y, tile.w)), raw.w,
                     arrangeOthers.map { local(it.second) })
-                if (allowed(grown) && pushed.all(::allowed)) {
+                // Auto resize OFF: Snap may constrain the selected tile, never push neighbours.
+                if (allowed(grown) && pushed == arrangeOthers.map { local(it.second) }) {
                     place(tile, grown)
-                    arrangeOthers.zip(pushed).forEach { (pair, box) -> place(pair.first, box) }
                 }
             }
             if (dx != 0f || dy != 0f) {
@@ -6845,7 +6893,8 @@ class AppState(
         arrangeOthers = emptyList()
         if (towerColumnActive || tvLandscapeLayout) storeTowerPanel()
         handPlaced = true
-        if (trackLogoAnchored) placeMapIfNeeded(canvasW, canvasH)
+        if (trackLogoAnchored && !arrangeDidAutoResize) placeMapIfNeeded(canvasW, canvasH)
+        arrangeDidAutoResize = false
         saveWatch()
     }
 
@@ -8272,6 +8321,7 @@ class AppState(
         private const val PREF_NAMED_MIGRATED = "namedLayoutLegacyMigratedV1"
         private const val PREF_DEFAULT_LAYOUT = "defaultLayout"
         private const val PREF_SNAP = "snap"
+        private const val PREF_AUTO_RESIZE = "autoResize"
         private const val PREF_MAP_PANEL = "mapPanel"
         private const val PREF_LAPTOP_MAP = "laptopMapPanel"
         /** How much of the width below the hinge the timing tower takes in laptop mode. */

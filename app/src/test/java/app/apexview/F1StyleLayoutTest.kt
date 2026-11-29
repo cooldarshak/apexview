@@ -127,4 +127,23 @@ class F1StyleLayoutTest {
                 }
             }
     }
+    @Test fun autoResizeAnchorsMainAndOnboardWithoutMovingReservations() {
+        val area = Area(0f, 0f, 1440f, 1080f)
+        val tower = Area(1200f, 0f, 240f, 1080f)
+        val map = Area(900f, 700f, 300f, 380f)
+        for (main in listOf(true, false)) {
+            val anchor = Slot(0f, 0f, if (main) 720f else 320f)
+            val result = requireNotNull(AdaptiveFeedResize.solve(area, anchor, 5, main, listOf(tower, map), 48f))
+            assertEquals(anchor, result.first())
+            assertEquals(5, result.size)
+            assertTrue(result.none { tower.overlaps(it) || map.overlaps(it) })
+            result.forEachIndexed { j, s ->
+                assertTrue(s.x >= 0f && s.y >= 0f && s.x + s.w <= 1440.1f && s.y + s.h <= 1080.1f)
+                assertTrue(result.drop(j + 1).none { Area(s.x,s.y,s.w,s.h).overlaps(it) })
+            }
+            val mainIndex = if (main) 0 else 1
+            assertTrue(result.indices.filter { it != mainIndex }.all { result[it].w < result[mainIndex].w })
+        }
+        assertNull(AdaptiveFeedResize.solve(area, Slot(1250f, 0f, 180f), 4, false, listOf(tower), 48f))
+    }
 }

@@ -960,7 +960,7 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
             TopChromeExtraActions(app, compact = false)
         }
     }
-    if (app.layoutMode.isF1Style) F1QuickLayoutBar(app, compact)
+    // Explicit Layout > F1 style gallery replaces obstructive persistent quick bar.
     }
 }
 
@@ -2531,11 +2531,18 @@ private fun LayoutSheet(app: AppState) {
             Text("Arranging", style = Type.headline, modifier = Modifier.padding(top = 24.dp))
             Segments(listOf(true, false), app.snapMode, { if (it) "Snap" else "Free" }, Modifier.padding(top = 10.dp)) { app.chooseSnap(it) }
             Text(
-                if (app.snapMode) "Edges pull together and feeds don't overlap; push hard to go over one. Growing a feed pushes the others into open space."
+                if (app.snapMode) "Edges pull together. Resize independently or enable Auto resize to redistribute other feeds."
                 else "Feeds go exactly where you put them, over each other if you like.",
                 style = Type.footnote,
                 modifier = Modifier.padding(top = 10.dp),
             )
+
+            Column(Modifier.padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+                .background(Ink.background).padding(vertical = 4.dp)) {
+                PlayerSwitchRow("Auto resize", app.autoResize, app::chooseAutoResize)
+            }
+            Text("When unlocked, resizing any video redistributes the other videos. Map and tower sizes stay fixed. Turn off for independent resizing.",
+                style = Type.footnote, modifier = Modifier.padding(top = 8.dp))
 
             if (!app.laptopActive && app.layoutMode != LayoutMode.TV && !app.layoutMode.isF1Style &&
                 app.mapMode.inWindow && app.mapReserve && app.towerOpen && app.towerReserve) {
