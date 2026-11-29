@@ -25,6 +25,7 @@ internal class CircuitLabels(
     private val rows = ceil(rangeY / stepY).toInt().coerceIn(1, 128)
     private val safe = BooleanArray(columns * rows)
     private val runs = ArrayList<Run>()
+    private val rowStarts = IntArray(rows + 1)
     private val occupied = FloatArray(4 * 64)
     private var used = 0
     val capacity get() = cells.size
@@ -85,6 +86,7 @@ internal class CircuitLabels(
         val blocked = BooleanArray(columns)
         val crossings = FloatArray(outline.size / 2)
         for (row in 0 until rows) {
+            rowStarts[row] = runs.size
             blocked.fill(false)
             val top = row * stepY
             val bottom = minOf(rangeY, top + stepY)
@@ -126,6 +128,7 @@ internal class CircuitLabels(
                 }
             }
         }
+        rowStarts[rows] = runs.size
     }
 
     fun beginFrame(mediaTimeMs: Long = Long.MIN_VALUE) {
@@ -186,12 +189,16 @@ internal class CircuitLabels(
         var bestY = Float.NaN
         var best = Float.MAX_VALUE
         fun consider(px: Float, py: Float) {
-            if (!px.isFinite() || !py.isFinite() || !free(px, py)) return
+            if (!px.isFinite() || !py.isFinite()) return
             val dx = px - preferredX; val dy = py - preferredY
             val score = dx * dx + dy * dy
-            if (score < best) { best = score; bestX = px; bestY = py }
+            if (score < best && free(px, py)) { best = score; bestX = px; bestY = py }
         }
-        for (run in runs) {
+        // Search nearby rows first. Once the vertical lower bound exceeds
+        // the best squared distance, farther rows cannot improve the result.
+        fun searchRow(row: Int) {
+            for (r in rowStarts[row] until rowStarts[row + 1]) {
+                val run = runs[r]
             val py = preferredY.coerceIn(run.top, run.bottom)
             val px = preferredX.coerceIn(run.left, run.right)
             val dx = px - preferredX; val dy = py - preferredY
@@ -213,6 +220,22 @@ internal class CircuitLabels(
                     }
                 }
             }
+            }
+        }
+        val centerRow = (preferredY / stepY).toInt().coerceIn(0, rows - 1)
+        var above = centerRow
+        var below = centerRow + 1
+        fun distanceToRow(row: Int): Float {
+            val top = row * stepY
+            val bottom = minOf(rangeY, top + stepY)
+            val dy = preferredY - preferredY.coerceIn(top, bottom)
+            return dy * dy
+        }
+        while (above >= 0 || below < rows) {
+            val upperDistance = if (above >= 0) distanceToRow(above) else Float.MAX_VALUE
+            val lowerDistance = if (below < rows) distanceToRow(below) else Float.MAX_VALUE
+            if (minOf(upperDistance, lowerDistance) >= best) break
+            if (upperDistance <= lowerDistance) searchRow(above--) else searchRow(below++)
         }
         // Safe coarse positions are only a last resort for narrow slivers.
         if (!bestX.isFinite()) for (cell in cells) consider(cell.x, cell.y)

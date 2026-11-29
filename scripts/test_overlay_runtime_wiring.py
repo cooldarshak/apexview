@@ -47,7 +47,18 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertEqual(track.count("rememberOverlayDrawClock(motionOwner,"), 2)
         self.assertNotIn("rememberOverlayDrawClock(timing,", track)
         self.assertEqual(track.count("val drawSampler = remember(timing, app.settings.nativeRustStitching)"), 2)
-        self.assertEqual(track.count("it.carsAt(it.positionMs.value)"), 2)
+        # Circuit draws both the smoothed dot and continuous label from the
+        # same draw-phase media timestamp; the edge ribbon keeps its own path.
+        self.assertEqual(track.count("it.carsAt(it.positionMs.value)"), 1)
+        self.assertIn("val mediaTime = motion?.positionMs?.value ?: now", track)
+        self.assertIn("it.carsAt(mediaTime)", track)
+        self.assertIn("dotMotion.beginFrame(mediaTime)", track)
+        self.assertIn("exteriorLabels.beginFrame(mediaTime)", track)
+        self.assertIn("smoothDot(car.number, fit.map(car.x, car.y))", track)
+        labels = source("CircuitLabels.kt")
+        self.assertIn("buildContinuousRegions(outline, clearance, exclusions)", labels)
+        self.assertIn("safeAt(smoothX, smoothY) && free(smoothX, smoothY)", labels)
+        self.assertIn("val predictedX = old?.let { it.x + x - it.carX }", labels)
         motion = source("OverlayRetainedDrawing.kt")
         self.assertIn("val carsAt: (Long) -> List<OverlayMotionCar>", motion)
         self.assertIn("sampler::sample", source("cast/CastTimingLayer.kt"))
@@ -61,6 +72,26 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("private val drawCars = ArrayList<OverlayDrawCar>(entries.size)", sampler)
         self.assertIn("fun sample(atMs: Long): List<Car>", sampler)
         self.assertIn("updateForDraw(movingCars, timing.geometry)", track)
+
+    def test_foreground_media_controls_pause_local_playback_without_cast_teardown(self):
+        main = source("MainActivity.kt")
+        app = source("AppState.kt")
+        controls = source("ForegroundMediaControls.kt")
+        self.assertIn('MediaSession(context, "PitwallPlayback")', controls)
+        self.assertIn("KEYCODE_HEADSETOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE", controls)
+        self.assertIn("ForegroundMediaPolicy.firstPress(event.action, event.repeatCount)", controls)
+        self.assertIn("visible && interactive && hasFeeds && !remote", controls)
+        self.assertIn("session.release()", controls)
+        self.assertIn("mediaControls?.handleKey(event)", main)
+        off = main.split("Intent.ACTION_SCREEN_OFF -> {", 1)[1].split("Intent.ACTION_SCREEN_ON -> {", 1)[0]
+        self.assertIn("screenInteractive = false", off)
+        self.assertIn("mediaControls?.refresh()", off)
+        self.assertIn("app.pauseForBackground()", off)
+        on = main.split("Intent.ACTION_SCREEN_ON -> {", 1)[1].split("}", 1)[0]
+        self.assertNotIn("togglePlay", on)
+        pause = app.split("fun pauseForBackground() {", 1)[1].split("    /** Moves a tile", 1)[0]
+        self.assertLess(pause.index("if (retainForCast()"), pause.index("togglePlay()"))
+        self.assertIn("if (radioPlaying != null) stopRadio()", pause)
 
     def test_real_clear_protected_and_cast_frame_attribution_with_bounded_draw_ribbon(self):
         timestamp = source("scene/SceneCodecTimestampCorrelation.kt")
