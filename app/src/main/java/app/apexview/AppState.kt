@@ -2053,18 +2053,6 @@ class AppState(
         chooseDecoderMode(mode)
     }
 
-    /** A healthy baseline has no failure banner, so expose the opt-in A/B
-     * action separately from error recovery. OFF can restore an active trial. */
-    internal val canApplyCompactAtlasTrial: Boolean get() {
-        val host = singleDecoderScenePlayer ?: return false
-        val session = host.archiveSceneSession ?: return false
-        return (settings.diagnosticLogging || settings.compactClearAtlasTrial || session.compactTrialActive) &&
-            settings.decoderMode == DecoderMode.SINGLE && !archiveCompositionStarting &&
-            !castingActive && !castPlaybackHandedOff && !castBusy && !externalDisplayActive &&
-            !externalDisplayRequested && !replayClipRequested && !replayClipRunning &&
-            host.hasRenderedFirstFrame && host.activeVideoDecoderHardware == "hardware YES"
-    }
-
     fun retrySingleDecoder() {
         if (settings.decoderMode != DecoderMode.SINGLE || archiveCompositionStarting) return
         val leader = leaderTile() ?: return
