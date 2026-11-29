@@ -2431,6 +2431,7 @@ class AppState(
             else "Drag to move, pinch or use the corner to resize. Tap the lock when done."
         } else null
         if (!arranging) {
+            endArrange()
             storeMapPanel()
             storeTowerPanel()
         }
@@ -6751,16 +6752,22 @@ class AppState(
             }
             transcribing = next.path
             try {
-                val text = transcriber.transcribe(t.radioBase + next.path, radioHints(t)).ifBlank { NO_WORDS }
-                transcripts[next.path] = text
-                failedClips.remove(next.path)
-                retryClipAt.remove(next.path)
-                if (text != NO_WORDS) transcriptStore.edit().putString(next.path, text).apply()
+                val text = transcriber.transcribe(t.radioBase + next.path, radioHints(t))
+                if (text.isBlank()) {
+                    recordRadioFailure(next.path)
+                    if ((failedClips[next.path] ?: 0) >= 2) transcripts[next.path] = NO_WORDS
+                } else {
+                    transcripts[next.path] = text
+                    failedClips.remove(next.path)
+                    retryClipAt.remove(next.path)
+                    transcriptStore.edit().putString(next.path, text).apply()
+                }
                 radioFailuresInRow = 0
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 // A clip that runs too long is skipped. (This was caught as a cancellation
                 // in 0.23, which ended the whole loop: later clips were never transcribed.)
                 android.util.Log.w("ApexviewRadio", "transcribe ${next.path}: timed out")
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 recordRadioFailure(next.path)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -6790,11 +6797,16 @@ class AppState(
     private var radioFailuresInRow = 0
     private var transcribeAgainAt = 0L
 
-    /** After the user allows the permission the recogniser asked for. */
+    /** After permission is granted, or on an explicit retry of unsuccessful clips. */
     fun retryTranscripts() {
         transcriptBlocked = null
         radioFailuresInRow = 0
         transcribeAgainAt = 0L
+        timing?.radio?.forEach { clip ->
+            failedClips.remove(clip.path)
+            retryClipAt.remove(clip.path)
+            if (transcripts[clip.path] == NO_WORDS) transcripts.remove(clip.path)
+        }
     }
 
     private fun retireRadioPlayer() {
@@ -6817,6 +6829,9 @@ class AppState(
     var mapGrabbed = false
 
     private var arrangeResizedVideo = false
+    private var arrangeTileId: Int? = null
+    private var arrangeMinimumWidth = 1f
+    private var arrangeLastAnchor: Slot? = null
     private var arrangeRaw: Box16? = null
     private var arrangeOthers: List<Pair<Tile, Box16>> = emptyList()
 
@@ -6827,6 +6842,11 @@ class AppState(
 
     /** A finger (or two) came down on [tile] to move or resize it. */
     fun beginArrange(tile: Tile) {
+        if (!arranging || tile !in tiles || tile.protectedCompositionHidden) return
+        if (arrangeTileId != null) endArrange()
+        arrangeTileId = tile.id
+        arrangeMinimumWidth = minOf(Tile.MIN_WIDTH, tiles.minOf { it.w }).coerceAtLeast(1f)
+        arrangeLastAnchor = null
         tile.layoutMotion?.cancel()
         tile.layoutMotion = null
         raise(tile)
@@ -6844,32 +6864,36 @@ class AppState(
      */
     fun arrangeBy(tile: Tile, dx: Float, dy: Float, dw: Float) {
         // A finger on the map moves the map only, whatever is under it.
-        if (mapGrabbed) return
+        if (mapGrabbed || !arranging || arrangeTileId != tile.id || tile !in tiles ||
+            !dx.isFinite() || !dy.isFinite() || !dw.isFinite()) return
         val raw = (arrangeRaw ?: Box16(tile.x, tile.y, tile.w)).let { it.copy(x = it.x + dx, y = it.y + dy, w = it.w + dw) }
         arrangeRaw = raw
-        if (!arranging) return
         if (dw != 0f) arrangeResizedVideo = true
         if (autoResize && dw != 0f && canvasW > 0f && canvasH > 0f &&
             !laptopActive && focusTileId == null &&
-            (protectedCompositionHost == null || singleDecoderSceneActive || protectedRollingSceneActive) && tiles.size in 2..8 &&
-            tiles.all { it.hasLayoutSlot }) {
+            (protectedCompositionHost == null || singleDecoderSceneActive || protectedRollingSceneActive ||
+                nativeComposedCast != null) && tiles.size in 2..MAX_SINGLE_DECODER_FEEDS &&
+            tiles.all { it.hasLayoutSlot && !it.protectedCompositionHidden }) {
             val area = combinedOverlayPlan?.feeds ?: radioDockArea?.let {
                 Area(0f, 0f, if (canvasW > canvasH) it.x else canvasW,
                     if (canvasW > canvasH) canvasH else it.y)
             } ?: Area(0f, 0f, canvasW, canvasH)
             val tower = towerSpot.takeIf { towerOpen && it.w > 0f && it.h > 0f }
                 ?.let { Area(it.x, it.y, it.w, it.h) }
-            val dedicatedMap = combinedOverlayPlan?.map?.takeIf {
-                mapMode.inWindow && (mapReserve || layoutMode.isF1Style && layoutMode.usesMapSlot) &&
-                    it.w > 0f && it.h > 0f
-            } ?: activeMapPanel.takeIf { mapMode.inWindow && mapReserve && !trackLogoAnchored && it.placed }
+            // A logo tracker is an overlay, not a phantom dedicated video slot.
+            // Use the current actual reserved map rectangle, never stale plan geometry.
+            val dedicatedMap = activeMapPanel.takeIf { mapMode.inWindow && !trackLogoAnchored &&
+                (mapReserve || layoutMode.isF1Style && layoutMode.usesMapSlot && mapMode == MapMode.TRACK) &&
+                it.placed && it.w > 0f && it.h > 0f }
                 ?.let { Area(it.x, it.y, it.w, it.h) }
             val obstacles = listOfNotNull(tower, dedicatedMap, radioDockArea)
             val ordered = bigFirst()
             if (area.w <= 1f || area.h <= 1f) return
-            val minimum = minOf(Tile.MIN_WIDTH, tiles.minOf { it.w }).coerceAtLeast(1f)
+            val minimum = arrangeMinimumWidth
             val maxWidth = minOf(area.w, area.h * 16f / 9f).coerceAtLeast(1f)
             val w = raw.w.coerceIn(minOf(minimum, maxWidth), maxWidth)
+            // Bound overshoot so reversing direction immediately works at a canvas edge.
+            arrangeRaw = raw.copy(w = w)
             val anchored = Slot(raw.x.coerceIn(area.x, (area.x + area.w - w).coerceAtLeast(area.x)),
                 raw.y.coerceIn(area.y, (area.y + area.h - w * 9f / 16f).coerceAtLeast(area.y)), w)
             val anchor = if (snapMode) {
@@ -6878,6 +6902,9 @@ class AppState(
                     arrangeOthers.map { (_, box) -> box.copy(x = box.x - area.x, y = box.y - area.y) })
                 Slot(snapped.x + area.x, snapped.y + area.y, snapped.w)
             } else anchored
+            // Repeated snap results need no solver or state publication.
+            if (anchor == arrangeLastAnchor) { showChrome(); return }
+            arrangeLastAnchor = anchor
             val targets = listOf(tile) + ordered.filter { it !== tile }
             val slots = AdaptiveFeedResize.solve(area, anchor, targets.size, tile === ordered.first(), obstacles, minimum)
             if (slots != null) {
@@ -6897,9 +6924,16 @@ class AppState(
                     target.place(remaining.removeAt(nearest))
                 }
             }
+            if (slots == null) {
+                // Retain the last valid layout and discard impossible drag overshoot.
+                arrangeRaw = Box16(tile.x, tile.y, tile.w)
+                arrangeLastAnchor = null
+            }
             showChrome()
             return
         }
+        // A move after an automatic pinch can change the next anchor's position.
+        arrangeLastAnchor = null
         if (!snapMode || canvasW <= 0f) {
             tile.x = raw.x
             tile.y = raw.y
@@ -6938,8 +6972,12 @@ class AppState(
         showChrome()
     }
 
-    fun endArrange() {
+    fun endArrange(tileId: Int? = null) {
+        val owner = arrangeTileId ?: return
+        if (tileId != null && tileId != owner) return
+        arrangeTileId = null
         arrangeRaw = null
+        arrangeLastAnchor = null
         arrangeOthers = emptyList()
         if (towerColumnActive || tvLandscapeLayout) storeTowerPanel()
         handPlaced = true
@@ -6978,6 +7016,7 @@ class AppState(
      */
     fun onCanvasResized(width: Float, height: Float) {
         if (width == canvasW && height == canvasH) return
+        endArrange()
         val turned = canvasW > 0f && (canvasW > canvasH) != (width > height)
         val refit = canvasW > 0f && (turned || abs(width - canvasW) > canvasW * 0.1f || abs(height - canvasH) > canvasH * 0.1f)
         if (refit && handPlaced && tiles.isNotEmpty() && focusTileId == null && !laptopActive) {

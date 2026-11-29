@@ -95,17 +95,21 @@ class MapFit private constructor(
          * user's own rotation), still fitted to the box.
          */
         fun of(outline: FloatArray, width: Float, height: Float, margin: Float, turn: Float = 0f): MapFit? {
-            if (outline.size < 4) return null
+            if (outline.size < 4 || outline.size % 2 != 0 || !width.isFinite() || !height.isFinite() ||
+                width <= 0f || height <= 0f || !margin.isFinite() || !turn.isFinite() ||
+                outline.any { !it.isFinite() } ||
+                (0 until outline.size step 2).none { outline[it] != outline[0] || outline[it + 1] != outline[1] }) return null
+            val safeMargin = margin.coerceIn(0f, minOf(width, height) * 0.45f)
             var best: MapFit? = null
             var bestDegrees = 0
             for (degrees in 0 until 180 step 5) {
-                val fit = at(outline, width, height, margin, degrees.toFloat())
+                val fit = at(outline, width, height, safeMargin, degrees.toFloat())
                 if (best == null || fit.scale > best.scale) {
                     best = fit
                     bestDegrees = degrees
                 }
             }
-            return if (turn == 0f) best else at(outline, width, height, margin, bestDegrees + turn)
+            return if (turn == 0f) best else at(outline, width, height, safeMargin, bestDegrees + turn)
         }
 
         private fun at(outline: FloatArray, width: Float, height: Float, margin: Float, degrees: Float): MapFit {
@@ -723,7 +727,35 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     }
     val measurer = rememberTextMeasurer()
     val clearance = with(density) { maxOf(5.dp.toPx(), dotSizeDp.dp.toPx() + 1.dp.toPx()) }
-    val (names, exteriorLabels) = remember(fit, timing.drivers, labelSizeSp, measurer, clearance, width, height) {
+    val turnLabels = remember(timing.corners, measurer) { timing.corners.associate { it.number to measurer.label("${it.number}", 9.sp, bold = false) } }
+    val lineMarks = remember(timing.geometry, timing.hasStartFinish, timing.startLine) { LineMarks(timing) }
+    val finishText = remember(lineMarks, measurer) { measurer.label(lineMarks.finishLabel, 8.sp) }
+    val startText = remember(measurer) { measurer.label("START", 8.sp) }
+    val fixedLabels = remember(fit, timing.corners, turnLabels, lineMarks.start, lineMarks.together,
+        timing.hasStartFinish, nativeGeometry, density, width, height, finishText, startText) {
+        val center = Offset(width / 2, height / 2)
+        val turnGap = with(density) { 14.dp.toPx() }
+        val markGap = with(density) { 20.dp.toPx() }
+        val result = ArrayList<LabelCell>(timing.corners.size + 2)
+        fun add(p: Offset, gap: Float, label: TextLayoutResult) {
+            val at = p + outward(p, center) * gap
+            result.add(LabelCell(at.x - label.size.width / 2f - 1f,
+                at.y - label.size.height / 2f - 1f, label.size.width + 2f, label.size.height + 2f))
+        }
+        timing.corners.forEach { corner -> turnLabels[corner.number]?.let {
+            add(fit.map(corner.x, corner.y), turnGap, it)
+        } }
+        if (timing.hasStartFinish) {
+            val finish = geometryPoint(0f)
+            add(fit.map(finish[0], finish[1]), markGap, finishText)
+            lineMarks.start?.takeIf { !lineMarks.together }?.let { fraction ->
+                val point = geometryPoint(fraction)
+                add(fit.map(point[0], point[1]), markGap, startText)
+            }
+        }
+        result
+    }
+    val (names, exteriorLabels) = remember(fit, timing.drivers, labelSizeSp, measurer, clearance, width, height, fixedLabels) {
         val outline = timing.outline.copyOf()
         for (i in outline.indices step 2) {
             val p = fit.map(outline[i], outline[i + 1])
@@ -732,7 +764,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         fun labels(font: Float) = timing.drivers.mapValues { measurer.label(it.value.tla, font.sp) }
         fun packing(labels: Map<String, TextLayoutResult>) = CircuitLabels(outline, width, height,
             (labels.values.maxOfOrNull { it.size.width } ?: 1).toFloat(),
-            (labels.values.maxOfOrNull { it.size.height } ?: 1).toFloat(), clearance)
+            (labels.values.maxOfOrNull { it.size.height } ?: 1).toFloat(), clearance, fixedLabels)
         var names = labels(labelSizeSp)
         var cells = packing(names)
         for (scale in listOf(0.85f, 0.70f, 0.55f)) {
@@ -743,10 +775,11 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         }
         names to cells
     }
-    val turns = remember(timing.corners, measurer) { timing.corners.associate { it.number to measurer.label("${it.number}", 9.sp, bold = false) } }
-    val marks = remember(timing.geometry, timing.hasStartFinish, timing.startLine) { LineMarks(timing) }
-    val finishLabel = remember(marks, measurer) { measurer.label(marks.finishLabel, 8.sp) }
-    val startLabel = remember(measurer) { measurer.label("START", 8.sp) }
+    val labelPaint = remember { DriverLabelPaintBuffer() }
+    val turns = turnLabels
+    val marks = lineMarks
+    val finishLabel = finishText
+    val startLabel = startText
     fun lapPoint(f: Float) = geometryPoint(f).let { g -> fit.map(g[0], g[1]) }
     val sectors = remember(fit, timing.marshalSectors, nativeGeometry) { sectorPaths(timing, ::progress, ::lapPoint) }
     val scLabel = remember(measurer) { measurer.label("SC", 8.sp) }
@@ -879,6 +912,17 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val movingCars = motion?.let { it.carsAt(it.positionMs.value) }
             exteriorLabels.beginFrame()
+            val bottom = height - 4.dp.toPx()
+            caption?.let {
+                exteriorLabels.block(width / 2f - it.size.width / 2f - 4.dp.toPx(),
+                    bottom - it.size.height - 4.dp.toPx(), it.size.width + 8.dp.toPx(), it.size.height + 8.dp.toPx())
+            }
+            stopText?.let {
+                val above = caption?.let { text -> text.size.height + 6.dp.toPx() } ?: 0f
+                exteriorLabels.block(width / 2f - it.size.width / 2f, bottom - above - it.size.height,
+                    it.size.width.toFloat(), it.size.height.toFloat())
+            }
+            labelPaint.clear()
             fun driverLabel(number: String, p: Offset, alpha: Float) {
                 val label = names[number] ?: return
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
@@ -888,7 +932,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     p.y.coerceIn(at.y, at.y + label.size.height))
                 drawLine(Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE),
                     p, end, strokeWidth = 0.7.dp.toPx(), alpha = alpha * 0.65f)
-                drawText(label, topLeft = at, alpha = alpha)
+                labelPaint.add(label, at, alpha)
             }
             if (movingCars != null) {
                 val radius = dotSizeDp.dp.toPx()
@@ -921,11 +965,33 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 }
                 safetyCar?.let { drawSafetyCar(it, 10.dp.toPx(), scLabel) }
             }
+            for (i in 0 until labelPaint.size) {
+                val label = labelPaint.labels[i] ?: continue
+                drawText(label, topLeft = Offset(labelPaint.x[i], labelPaint.y[i]), alpha = labelPaint.alpha[i])
+            }
             dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: cars.size,
                 movingCars?.size ?: cars.size)
         }
     }
     if (targets != null) targets(remember(cars) { cars.map { (car, p) -> car.number to p } })
+}
+
+private class DriverLabelPaintBuffer {
+    val labels = arrayOfNulls<TextLayoutResult>(32)
+    val x = FloatArray(labels.size)
+    val y = FloatArray(labels.size)
+    val alpha = FloatArray(labels.size)
+    var size = 0
+        private set
+    fun clear() {
+        for (i in 0 until size) labels[i] = null
+        size = 0
+    }
+    fun add(label: TextLayoutResult, at: Offset, opacity: Float) {
+        if (size >= labels.size) return
+        labels[size] = label; x[size] = at.x; y[size] = at.y; alpha[size] = opacity
+        size++
+    }
 }
 
 private val FlagYellow = Color(0xFFFFD60A)

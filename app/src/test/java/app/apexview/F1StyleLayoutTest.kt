@@ -188,4 +188,35 @@ class F1StyleLayoutTest {
         assertEquals(Box16(500f, 0f, 400f), neighbour)
         assertTrue(arranger.resizeIndependent(selected, 300f, listOf(neighbour)).w < selected.w)
     }
+    @Test fun automaticResizeCoversFullSupportedFeedCount() {
+        val area = Area(0f, 0f, 1920f, 1080f)
+        val tower = Area(1600f, 0f, 320f, 1080f)
+        val map = Area(1200f, 780f, 400f, 300f)
+        for (count in listOf(2, 4, 8, 9, 12, 16, 24)) for (main in listOf(true, false)) {
+            val anchor = Slot(0f, 0f, if (main) 640f else 240f)
+            val result = requireNotNull(AdaptiveFeedResize.solve(area, anchor, count, main, listOf(tower, map), 48f))
+            assertEquals(anchor, result.first())
+            assertEquals(count, result.size)
+            assertTrue(result.none { tower.overlaps(it) || map.overlaps(it) })
+            assertTrue(result.all { it.w >= 48f && it.x >= -0.01f && it.y >= -0.01f &&
+                it.x + it.w <= 1920.01f && it.y + it.h <= 1080.01f })
+            result.forEachIndexed { i, slot ->
+                assertTrue(result.drop(i + 1).none { Area(slot.x, slot.y, slot.w, slot.h).overlaps(it) })
+            }
+            val mainIndex = if (main) 0 else 1
+            assertTrue(result.indices.filter { it != mainIndex }.all { result[it].w < result[mainIndex].w })
+        }
+        assertNull(AdaptiveFeedResize.solve(area, Slot(0f, 0f, 100f), 25, true, emptyList(), 48f))
+    }
+
+    @Test fun exteriorLabelsKeepClearOfStaticAndDynamicText() {
+        val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f, 160f,240f, 80f,240f)
+        val fixed = LabelCell(0f, 0f, 70f, 40f)
+        val cells = CircuitLabels(outline, 340f, 300f, 28f, 12f, 4f, listOf(fixed))
+        cells.beginFrame()
+        cells.block(0f, 260f, 340f, 40f)
+        val results = (1..22).map { requireNotNull(cells.place(it.toString(), 120f, 60f)) }
+        assertEquals(22, results.distinct().size)
+        assertTrue(results.all { it.y + it.h <= 260f && (it.x >= 70f || it.y >= 40f) })
+    }
 }

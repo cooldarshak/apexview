@@ -9,6 +9,7 @@ internal data class LabelCell(val x: Float, val y: Float, val w: Float, val h: F
 internal class CircuitLabels(
     outline: FloatArray, width: Float, height: Float,
     private val labelWidth: Float, private val labelHeight: Float, clearance: Float,
+    exclusions: List<LabelCell> = emptyList(),
 ) {
     private val cells: List<LabelCell>
     private val occupied: BooleanArray
@@ -57,11 +58,22 @@ internal class CircuitLabels(
                 }
             }
         }
-        cells = found
+        cells = if (exclusions.isEmpty()) found else found.filter { cell ->
+            exclusions.none { overlaps(cell, it) }
+        }
         occupied = BooleanArray(cells.size)
     }
 
     fun beginFrame() { occupied.fill(false) }
+    fun block(x: Float, y: Float, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f) return
+        for (i in cells.indices) {
+            val c = cells[i]
+            if (c.x < x + w && x < c.x + c.w && c.y < y + h && y < c.y + c.h) occupied[i] = true
+        }
+    }
+    private fun overlaps(a: LabelCell, b: LabelCell): Boolean =
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     fun place(number: String, x: Float, y: Float): LabelCell? {
         if (!x.isFinite() || !y.isFinite()) return null
         var best = -1

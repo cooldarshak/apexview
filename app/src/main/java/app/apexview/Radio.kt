@@ -124,17 +124,18 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val heard by remember(timing.radio) {
         derivedStateOf { RadioUiPolicy.heardCount(timing.radio, now) { it.utc } }
     }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val list = androidx.compose.runtime.key(timing.radioBase) { androidx.compose.foundation.lazy.rememberLazyListState() }
     // Indexed access into timing-owned history. Preserve a user's older-list scroll position.
     var followLatest by remember(timing.radioBase) { mutableStateOf(true) }
     LaunchedEffect(list, timing.radioBase) {
         var wasScrolling = false
         androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && wasScrolling) followLatest = list.firstVisibleItemIndex == 0
+            if (!scrolling && wasScrolling) followLatest =
+                list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
             wasScrolling = scrolling
         }
     }
-    LaunchedEffect(timing.radioBase, heard, app.radioAutoScroll) {
+    LaunchedEffect(timing.radioBase, heard, app.radioAutoScroll, followLatest) {
         if (app.radioAutoScroll && followLatest && heard > 0 && !list.isScrollInProgress) list.scrollToItem(0)
     }
 

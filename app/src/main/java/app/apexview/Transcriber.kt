@@ -64,7 +64,7 @@ class RecogniserError(val code: Int) : IOException("speech recogniser error $cod
  * Phones whose on-device recogniser fails outright fall back to that service the same way.
  */
 class RadioTranscriber(private val context: Context) {
-    private val http = OkHttpClient()
+    private val http = OkHttpClient.Builder().callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
     private val work = File(context.cacheDir, "radio").apply { mkdirs() }
 
     private val onDevice = Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -97,6 +97,7 @@ class RadioTranscriber(private val context: Context) {
         checkedOnDevice = true
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+        try {
         val support = withTimeoutOrNull(5_000) {
             suspendCancellableCoroutine<RecognitionSupport?> { cont ->
                 recognizer.checkRecognitionSupport(intent, context.mainExecutor, object : RecognitionSupportCallback {
@@ -119,7 +120,9 @@ class RadioTranscriber(private val context: Context) {
                 if (hasService) useOnDevice = false
             }
         }
-        recognizer.destroy()
+        } finally {
+            recognizer.destroy()
+        }
     }
 
     /**
@@ -130,8 +133,9 @@ class RadioTranscriber(private val context: Context) {
         if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             throw SpeechPermissionNeeded()
         val mp3 = File.createTempFile("radio-", ".mp3", work)
-        val pcm = File.createTempFile("radio-", ".pcm", work)
+        var temporaryPcm: File? = null
         try {
+            val pcm = File.createTempFile("radio-", ".pcm", work).also { temporaryPcm = it }
             withContext(Dispatchers.IO) {
                 http.newCall(Request.Builder().url(url).build()).execute().use { r ->
                     if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
@@ -157,7 +161,12 @@ class RadioTranscriber(private val context: Context) {
             checkOnDevice()
             return withTimeout(RECOGNISE_TIMEOUT_MS) {
                 try {
-                    recognise(pcm, hints)
+                    val text = recognise(pcm, hints)
+                    if (text.isBlank() && useOnDevice && hasService) {
+                        useOnDevice = false
+                        language = "en-US"
+                        recognise(pcm, hints)
+                    } else text
                 } catch (e: RecogniserError) {
                     if (!useOnDevice || !hasService) throw e
                     useOnDevice = false
@@ -167,86 +176,117 @@ class RadioTranscriber(private val context: Context) {
             }
         } finally {
             mp3.delete()
-            pcm.delete()
+            temporaryPcm?.delete()
         }
     }
 
     /** MP3 to 16-bit mono PCM at 16 kHz, little-endian. */
-    private fun decodeToPcm16k(file: File): ByteArray {
+    private suspend fun decodeToPcm16k(file: File): ByteArray {
         val extractor = MediaExtractor()
-        extractor.setDataSource(file.path)
-        val track = (0 until extractor.trackCount).firstOrNull {
-            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-        } ?: throw IOException("no audio in clip")
-        extractor.selectTrack(track)
-        val format = extractor.getTrackFormat(track)
-        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        codec.configure(format, null, null, 0)
-        codec.start()
-        var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        var samples = ShortArray(rate * 20)
-        var count = 0
-        val info = MediaCodec.BufferInfo()
-        var inputDone = false
+        var codec: MediaCodec? = null
+        var started = false
         try {
+            extractor.setDataSource(file.path)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: throw IOException("no audio in clip")
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            fun checkFormat() {
+                if (rate !in 8_000..96_000 || channels !in 1..8) throw IOException("unsupported radio PCM format")
+            }
+            checkFormat()
+            if (format.containsKey(MediaFormat.KEY_DURATION) &&
+                format.getLong(MediaFormat.KEY_DURATION) > MAX_CLIP_SECONDS * 1_000_000L)
+                throw IOException("radio clip too long")
+            val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            started = true
+            var samples = ShortArray(rate)
+            var count = 0
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
             while (true) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) throw IOException("radio decode timeout")
                 if (!inputDone) {
-                    val i = codec.dequeueInputBuffer(10_000)
+                    val i = decoder.dequeueInputBuffer(10_000)
                     if (i >= 0) {
-                        val n = extractor.readSampleData(codec.getInputBuffer(i)!!, 0)
+                        val n = extractor.readSampleData(requireNotNull(decoder.getInputBuffer(i)), 0)
                         if (n < 0) {
-                            codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            decoder.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
+                            decoder.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
                             extractor.advance()
                         }
                     }
                 }
-                val o = codec.dequeueOutputBuffer(info, 10_000)
+                val o = decoder.dequeueOutputBuffer(info, 10_000)
                 when {
                     o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        rate = codec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        val newRate = decoder.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        val newChannels = decoder.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (count > 0 && (newRate != rate || newChannels != channels))
+                            throw IOException("radio PCM format changed mid-clip")
+                        rate = newRate
+                        channels = newChannels
+                        checkFormat()
                     }
                     o >= 0 -> {
-                        val out = codec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        // Down to mono: average the channels.
-                        val frames = info.size / 2 / channels
-                        for (f in 0 until frames) {
-                            var sum = 0
-                            for (c in 0 until channels) sum += out.get(f * channels + c)
-                            if (count == samples.size) samples = samples.copyOf(count * 2)
-                            samples[count++] = (sum / channels).toShort()
+                        try {
+                            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                val buffer = requireNotNull(decoder.getOutputBuffer(o))
+                                buffer.clear()
+                                if (info.offset < 0 || info.size < 0 || info.offset > buffer.capacity() - info.size ||
+                                    info.size % (2 * channels) != 0) throw IOException("invalid radio PCM buffer")
+                                buffer.position(info.offset)
+                                buffer.limit(info.offset + info.size)
+                                val out = buffer.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                val frames = info.size / (2 * channels)
+                                val maximum = rate * MAX_CLIP_SECONDS
+                                if (frames > maximum - count) throw IOException("radio clip too long")
+                                val needed = count + frames
+                                if (needed > samples.size) samples = samples.copyOf(
+                                    maxOf(needed, samples.size * 2).coerceAtMost(maximum))
+                                for (frame in 0 until frames) {
+                                    var sum = 0
+                                    for (channel in 0 until channels) sum += out.get(frame * channels + channel)
+                                    samples[count++] = (sum / channels).toShort()
+                                }
+                            }
+                        } finally {
+                            decoder.releaseOutputBuffer(o, false)
                         }
-                        codec.releaseOutputBuffer(o, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                     }
                 }
             }
+            if (count == 0) throw IOException("silent clip")
+            var peak = 1
+            for (i in 0 until count) peak = maxOf(peak, kotlin.math.abs(samples[i].toInt()))
+            val gain = (0.9 * Short.MAX_VALUE / peak).coerceIn(0.5, 8.0)
+            val outCount = (count.toLong() * TARGET_RATE / rate).toInt()
+            val bytes = ByteBuffer.allocate(outCount * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until outCount) {
+                if (i % 4096 == 0) kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val pos = i.toDouble() * rate / TARGET_RATE
+                val k = pos.toInt().coerceAtMost(count - 1)
+                val next = (k + 1).coerceAtMost(count - 1)
+                val frac = pos - k
+                bytes.putShort(((samples[k] * (1 - frac) + samples[next] * frac) * gain)
+                    .toInt().coerceIn(-32768, 32767).toShort())
+            }
+            return bytes.array()
         } finally {
-            codec.stop()
-            codec.release()
+            if (started) runCatching { codec?.stop() }
+            runCatching { codec?.release() }
             extractor.release()
         }
-        // Even out the level: the loudest point to about 90% of full scale.
-        var peak = 1
-        for (i in 0 until count) peak = maxOf(peak, kotlin.math.abs(samples[i].toInt()))
-        val gain = (0.9 * Short.MAX_VALUE / peak).coerceIn(0.5, 8.0)
-        for (i in 0 until count) samples[i] = (samples[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
-        // Linear resample to 16 kHz.
-        if (count == 0) throw IOException("silent clip")
-        val outCount = (count.toLong() * TARGET_RATE / rate).toInt()
-        val bytes = ByteBuffer.allocate(outCount * 2).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until outCount) {
-            val pos = i.toDouble() * rate / TARGET_RATE
-            val k = pos.toInt().coerceAtMost(count - 1)
-            val next = (k + 1).coerceAtMost(count - 1)
-            val frac = pos - k
-            bytes.putShort((samples[k] * (1 - frac) + samples[next] * frac).toInt().toShort())
-        }
-        return bytes.array()
     }
 
     /** One recogniser session over the whole file, collecting every segment it hears. */
@@ -254,14 +294,25 @@ class RadioTranscriber(private val context: Context) {
         suspendCancellableCoroutine { cont ->
             val recognizer = if (useOnDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             else SpeechRecognizer.createSpeechRecognizer(context, service)
-            val source = ParcelFileDescriptor.open(pcm, ParcelFileDescriptor.MODE_READ_ONLY)
+            val source = try {
+                ParcelFileDescriptor.open(pcm, ParcelFileDescriptor.MODE_READ_ONLY)
+            } catch (e: Exception) {
+                recognizer.destroy()
+                cont.resumeWithException(e)
+                return@suspendCancellableCoroutine
+            }
             val parts = mutableListOf<String>()
             var done = false
-            fun finish(error: Exception?) {
+            fun close() {
                 if (done) return
                 done = true
-                recognizer.destroy()
-                source.close()
+                runCatching { recognizer.destroy() }
+                runCatching { source.close() }
+            }
+            fun finish(error: Exception?) {
+                if (done) return
+                close()
+                if (!cont.isActive) return
                 if (error != null) cont.resumeWithException(error) else cont.resume(parts.joinToString(" ").trim())
             }
             fun take(results: Bundle?) {
@@ -272,7 +323,9 @@ class RadioTranscriber(private val context: Context) {
                 override fun onSegmentResults(segmentResults: Bundle) = take(segmentResults)
                 override fun onEndOfSegmentedSession() = finish(null)
                 override fun onResults(results: Bundle?) {
-                    take(results)
+                    // Segmented services can also return the whole utterance in onResults.
+                    // Prefer the already-collected segments instead of duplicating the clip.
+                    if (parts.isEmpty()) take(results)
                     finish(null)
                 }
                 override fun onError(error: Int) = when (error) {
@@ -301,19 +354,18 @@ class RadioTranscriber(private val context: Context) {
                 // The session runs until the file ends, not until the first pause.
                 .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
                 .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints.take(MAX_HINTS)))
-            recognizer.startListening(intent)
-            cont.invokeOnCancellation {
-                if (!done) {
-                    done = true
-                    recognizer.destroy()
-                    source.close()
-                }
+            cont.invokeOnCancellation { context.mainExecutor.execute { close() } }
+            try {
+                if (cont.isActive) recognizer.startListening(intent) else close()
+            } catch (e: Exception) {
+                finish(e)
             }
         }
     }
 
     companion object {
         private const val MAX_CLIP_BYTES = 4 * 1024 * 1024
+        private const val MAX_CLIP_SECONDS = 120
         private const val TARGET_RATE = 16_000
         private const val RECOGNISE_TIMEOUT_MS = 45_000L
         private const val MAX_HINTS = 100

@@ -1693,8 +1693,8 @@ private fun TileView(
                     .pointerInput(tile.id) {
                         detectDragGestures(
                             onDragStart = { app.beginArrange(tile) },
-                            onDragEnd = app::endArrange,
-                            onDragCancel = app::endArrange,
+                            onDragEnd = { app.endArrange(tile.id) },
+                            onDragCancel = { app.endArrange(tile.id) },
                         ) { change, drag ->
                             change.consume()
                             // A diagonal drag counts both ways; the tile keeps 16:9.
@@ -1719,7 +1719,7 @@ private fun Modifier.remoteFeedEdit(app: AppState, tile: Tile, resize: Boolean):
     val density = LocalDensity.current
     var editing by remember(tile.id, resize) { mutableStateOf(false) }
     val description = if (resize) "Resize feed" else "Move feed"
-    fun finish() { if (editing) { editing = false; app.endArrange() } }
+    fun finish() { if (editing) { editing = false; app.endArrange(tile.id) } }
     DisposableEffect(tile.id, resize) { onDispose { finish() } }
     return this.onFocusChanged { if (!it.isFocused) finish() }
         .onKeyEvent { event ->
@@ -1784,24 +1784,27 @@ private fun Modifier.arrangeGestures(app: AppState, tile: Tile) = pointerInput(t
         awaitFirstDown(requireUnconsumed = false)
         var moving = false
         var travel = Offset.Zero
-        do {
-            val event = awaitPointerEvent()
-            if (event.changes.any { it.isConsumed }) break
-            val pan = event.calculatePan()
-            val zoom = event.calculateZoom()
-            if (!moving) {
-                travel += pan
-                if (travel.getDistance() > viewConfiguration.touchSlop || zoom != 1f) {
-                    moving = true
-                    app.beginArrange(tile)
+        try {
+            do {
+                val event = awaitPointerEvent()
+                if (event.changes.any { it.isConsumed }) break
+                val pan = event.calculatePan()
+                val zoom = event.calculateZoom()
+                if (!moving) {
+                    travel += pan
+                    if (travel.getDistance() > viewConfiguration.touchSlop || zoom != 1f) {
+                        moving = true
+                        app.beginArrange(tile)
+                    }
                 }
-            }
-            if (moving) {
-                app.arrangeBy(tile, pan.x, pan.y, if (zoom != 1f) tile.w * (zoom - 1f) else 0f)
-                event.changes.forEach { if (it.positionChanged()) it.consume() }
-            }
-        } while (event.changes.any { it.pressed })
-        if (moving) app.endArrange()
+                if (moving) {
+                    app.arrangeBy(tile, pan.x, pan.y, if (zoom != 1f) tile.w * (zoom - 1f) else 0f)
+                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                }
+            } while (event.changes.any { it.pressed })
+        } finally {
+            if (moving) app.endArrange(tile.id)
+        }
     }
 }
 
@@ -2947,6 +2950,9 @@ private fun MapSheet(app: AppState) {
                 } else Text("Drag the header to move or the corner handle to resize. On TV, focus the resize handle and press OK, then use the arrows.", style = Type.footnote)
                 PlayerSwitchRow("Auto-scroll to new radio", app.radioAutoScroll, app::chooseRadioAutoScroll)
                 Text("Radio transcribes automatically while this panel is open. Android speech recognition needs permission and the installed service may process radio audio online. File transcription needs Android 13 or later and a compatible service.", style = Type.caption)
+                if (app.radioTranscriptionAvailable) {
+                    TextButton(onClick = app::retryTranscripts) { Text("Retry missing transcripts") }
+                }
             }
         }
     }

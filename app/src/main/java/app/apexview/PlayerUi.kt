@@ -110,37 +110,6 @@ internal fun LayoutPreview(mode: LayoutMode, n: Int, portrait: Boolean, tower: B
     }
 }
 
-/** Icon selector inspired by the F1 player. It reuses current feeds and never changes their count. */
-@Composable
-internal fun F1QuickLayoutBar(app: AppState, compact: Boolean = false) {
-    val portrait = app.canvasSize.second >= app.canvasSize.first
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Row(Modifier.horizontalScroll(rememberScrollState())
-            .clip(RoundedCornerShape(24.dp)).background(Ink.surface.copy(alpha = 0.93f))
-            .border(1.dp, Ink.outline, RoundedCornerShape(24.dp)).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            F1PresetModes.forEach { mode ->
-                val chosen = app.layoutMode == mode
-                PlayerHint(layoutHint(mode)) { hint ->
-                    Box(Modifier.then(hint)
-                        .semantics { role = Role.RadioButton; selected = chosen; contentDescription = mode.label }
-                        .pressable { app.chooseLayout(mode) }
-                        .size(if (compact) 50.dp else 66.dp, 48.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (chosen) Color(0xFFF6D74A).copy(alpha = 0.16f) else Color.Transparent)
-                        .border(if (chosen) 1.dp else 0.dp,
-                            if (chosen) Color(0xFFF6D74A) else Color.Transparent, RoundedCornerShape(20.dp))
-                        .padding(7.dp), contentAlignment = Alignment.Center) {
-                        LayoutPreview(mode, app.tiles.size, portrait, app.towerOpen,
-                            app.mapMode == MapMode.TRACK, chosen, Modifier.fillMaxSize())
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun F1PresetGallery(app: AppState) {
