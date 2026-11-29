@@ -492,45 +492,9 @@ fun SettingsScreen(app: AppState) {
         item {
             Group("Diagnostics", footer = "Records app and playback logs to Download/Pitwall while the app runs. Files rotate at 5 MB. Full system logs require ADB. Logs stay on this device.") {
                 SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
-                SwitchRow("Experimental clear-video SurfaceView (A/B)",
-                    s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
-                Text(
-                    "OFF keeps the proven TextureView. ON tests independent clear-video SurfaceView. " +
-                        "Cast, replay clipping and external-display capture automatically use TextureView. " +
-                        "Secure Widevine output is unchanged.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-                SwitchRow("Composed HEVC low-latency decoder (A/B)",
-                    s.decoderLowLatencyTrial, s::updateDecoderLowLatencyTrial)
-                SwitchRow("Independent texture latch (A/B)",
-                    s.independentTextureLatch, s::updateIndependentTextureLatch)
-                Text(
-                    "Apply on the next playback. Low latency is tried only on supported clear hardware HEVC; " +
-                        "a rejected configuration retries the original codec. Disabling the independent latch " +
-                        "uses one EGL context with the same renderer and protection. Compare identical feeds and quality.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-                SwitchRow("Compact clear archive atlas (A/B)",
-                    s.compactClearAtlasTrial, s::updateCompactClearAtlasTrial)
-                Text("Experimental. Enable diagnostic logs and choose OFF or ON before opening a replay. On the working local clear single-decoder scene, use the refresh action (Apply atlas A/B setting). " +
-                    "Uses a smaller atlas only with matching source parameter sets and the exact existing hardware codec. " +
-                    "Leave OFF for the baseline. No source quality change.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                SwitchRow("Clear archive in-flight safety guard (A/B)",
-                    s.archiveInFlightGuardTrial, s::updateArchiveInFlightGuardTrial)
-                Text("Next playback only. Restores normal loading when selected delivery becomes stale or slow; " +
-                    "does not lower buffer floors. Leave off for the existing baseline comparison.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                SwitchRow("Steady archive free-block trim (A/B)",
-                    s.steadyArchiveFreeTrimTrial, s::updateSteadyArchiveFreeTrimTrial)
-                Text("Clear archive buffer budget (A/B)", style = Type.footnote,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                for (mib in listOf(36, 48, 55)) {
-                    ChoiceRow("$mib MiB" + if (mib == 55) " (existing default)" else " (trial)",
-                        s.archiveSoftBudgetMiB == mib) { s.updateArchiveSoftBudgetMiB(mib) }
-                }
-                Text("Next playback only. Soft admission threshold; startup, rebuffering, " +
-                    "selected quality and measured safe time coverage take priority.",
+                SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
+                SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
+                Text("Rendering troubleshooting only. Changes apply to the next playback. Keep your current values unless diagnosing a playback issue.",
                     style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 SettingRow("Log status", DiagnosticLogs.status)
             }
