@@ -84,7 +84,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("PITWALL_BUILT_AT",wf)
         self.assertIn("max-parallel: 3",wf)
         self.assertIn("fail-fast: false",wf)
-        self.assertIn("needs: [build, g0_emulator]",wf)
+        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]",wf)
         self.assertIn("success() && needs.g0_emulator.result == 'success'",wf)
         self.assertIn("g0-encrypted-stage-",wf)
         self.assertIn("architecture_g0_stage.py unpack",wf)

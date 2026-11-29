@@ -581,6 +581,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("val recoveryGeneration = rolledBack ?: recoverAfterRollback()", sender)
         self.assertIn("if (compactTrialPreparing)", sender)
         self.assertIn("if (compactTrialPreparing || archive.compactTrialActive)", sender)
+        self.assertIn("internal val canApplyCompactAtlasTrial", sender)
+        self.assertEqual(contents(base + "Viewer.kt").count("app.singleDecoderFailure != null || app.canApplyCompactAtlasTrial"), 2)
         self.assertIn("suppressCompactTrial = true", sender)
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
 
@@ -612,7 +614,9 @@ class ProductionWiringTests(unittest.TestCase):
         for api in (29, 31, 36):
             self.assertIn(f"- api: {api}", matrix)
         self.assertIn("scripts/run_rendernode_instrumentation.sh", matrix)
-        self.assertIn("needs: [build, g0_emulator]", publish)
+        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]", publish)
+        self.assertIn('test "$M75_RESULT" = success', publish)
+        self.assertIn('test "$M66_RESULT" = success', publish)
         self.assertIn("needs.build.result == 'success'", publish)
         self.assertIn('test "$MATRIX_RESULT" = success', publish)
         gate = "success() && needs.g0_emulator.result == 'success'"

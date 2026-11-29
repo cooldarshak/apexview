@@ -2053,6 +2053,18 @@ class AppState(
         chooseDecoderMode(mode)
     }
 
+    /** A healthy baseline has no failure banner, so expose the opt-in A/B
+     * action separately from error recovery. OFF can restore an active trial. */
+    internal val canApplyCompactAtlasTrial: Boolean get() {
+        val host = singleDecoderScenePlayer ?: return false
+        val session = host.archiveSceneSession ?: return false
+        return (settings.compactClearAtlasTrial || session.compactTrialActive) &&
+            settings.decoderMode == DecoderMode.SINGLE && !archiveCompositionStarting &&
+            !castingActive && !castPlaybackHandedOff && !castBusy && !externalDisplayActive &&
+            !externalDisplayRequested && !replayClipRequested && !replayClipRunning &&
+            host.hasRenderedFirstFrame && host.activeVideoDecoderHardware == "hardware YES"
+    }
+
     fun retrySingleDecoder() {
         if (settings.decoderMode != DecoderMode.SINGLE || archiveCompositionStarting) return
         val leader = leaderTile() ?: return
@@ -3565,16 +3577,16 @@ class AppState(
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
                         }
                         try {
-                        session.configureNativeBudget(context)
-                        if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff) {
-                            session.configureNativeClear(context)
-                        } else if (session.nativeStitchingDecision.requested) {
-                            session.disableNativeClear("PREFLIGHT_ROUTE_CHANGED", settings.nativeRustStitching)
-                        }
-                        android.util.Log.i("ApexviewSingleDecoder", "F1_COMPOSITION_QUALITY content=$contentId " +
-                            "feeds=${selected.size} requested=${PerFeedQualityPolicy.description(desired.keys.toList(), selected.map(::qualityFor))} " +
-                            "source=${session.sourceDisplayWidth}x${session.sourceDisplayHeight} mixed=${session.mixedSourceRects.isNotEmpty()} " +
-                            "coded=${session.codedWidth}x${session.codedHeight} fps=${session.frameRate}")
+                            session.configureNativeBudget(context)
+                            if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff) {
+                                session.configureNativeClear(context)
+                            } else if (session.nativeStitchingDecision.requested) {
+                                session.disableNativeClear("PREFLIGHT_ROUTE_CHANGED", settings.nativeRustStitching)
+                            }
+                            android.util.Log.i("ApexviewSingleDecoder", "F1_COMPOSITION_QUALITY content=$contentId " +
+                                "feeds=${selected.size} requested=${PerFeedQualityPolicy.description(desired.keys.toList(), selected.map(::qualityFor))} " +
+                                "source=${session.sourceDisplayWidth}x${session.sourceDisplayHeight} mixed=${session.mixedSourceRects.isNotEmpty()} " +
+                                "coded=${session.codedWidth}x${session.codedHeight} fps=${session.frameRate}")
                             host.feed.requireArchiveHardwareSupport(session.codedWidth, session.codedHeight, session.frameRate * playbackSpeed)
                             validateSelection()
                             if (bakedQualityReplacement) {
@@ -3590,7 +3602,12 @@ class AppState(
                             prepared = session
                             diagnostic()
                             session
-                        } catch (error: Throwable) { session.close(); throw error }
+                        } catch (error: Throwable) {
+                            val retirement = app.apexview.tiled.ArchiveRetirementSteps(error)
+                            retirement.run { session.close() }
+                            retirement.finish()
+                            throw error
+                        }
                     },
                     releaseSources = {
                         // Capture/encoder and audio are tied to the old archive. Keep
@@ -4525,6 +4542,7 @@ class AppState(
         if (message == SINGLE_DECODER_ACTIVATING) message = null
         val wasStarting = archiveCompositionStarting
         archiveCompositionStarting = false
+        compactTrialPreparationOwner = null
         playbackWork.cancelCapture()
         val native = nativeArchiveTiles
         protectedRollingScene = null

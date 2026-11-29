@@ -73,8 +73,10 @@ internal object DmaBufFdInventory {
             }
         }
         val status = when {
-            entries.isEmpty() -> "NO_VISIBLE_IDENTIFIED_BUFFERS"
+            // An incomplete scan with zero valid records is not evidence
+            // that no exported buffers were visible to the full process.
             unreadable > 0 || count > LIMIT -> "PARTIAL"
+            entries.isEmpty() -> "NO_VISIBLE_IDENTIFIED_BUFFERS"
             else -> "VISIBLE_FD_SNAPSHOT"
         }
         return Snapshot(status,scanned,unreadable,entries.values.sortedBy { it.inode })

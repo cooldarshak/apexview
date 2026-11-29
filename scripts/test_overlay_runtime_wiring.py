@@ -212,7 +212,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
     def test_clear_live_and_archive_all_register_host_before_atlas_publication(self):
         app = source("AppState.kt")
         clear = app.split("replaceHost = { session ->", 1)[1].split(
-            "restoreSources = { restore() },", 1
+            "restoreSources = {", 1
         )[0]
         self.assertLess(
             clear.index("showProtectedCompositionPresentation(host, selected, sceneLayout = true)"),
