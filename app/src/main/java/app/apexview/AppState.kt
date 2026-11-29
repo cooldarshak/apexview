@@ -2058,7 +2058,7 @@ class AppState(
     internal val canApplyCompactAtlasTrial: Boolean get() {
         val host = singleDecoderScenePlayer ?: return false
         val session = host.archiveSceneSession ?: return false
-        return (settings.compactClearAtlasTrial || session.compactTrialActive) &&
+        return (settings.diagnosticLogging || settings.compactClearAtlasTrial || session.compactTrialActive) &&
             settings.decoderMode == DecoderMode.SINGLE && !archiveCompositionStarting &&
             !castingActive && !castPlaybackHandedOff && !castBusy && !externalDisplayActive &&
             !externalDisplayRequested && !replayClipRequested && !replayClipRunning &&

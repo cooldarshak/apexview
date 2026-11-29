@@ -512,7 +512,7 @@ fun SettingsScreen(app: AppState) {
                 )
                 SwitchRow("Compact clear archive atlas (A/B)",
                     s.compactClearAtlasTrial, s::updateCompactClearAtlasTrial)
-                Text("Experimental. Return to the same working local clear single-decoder replay and use the refresh action (Apply atlas A/B setting). " +
+                Text("Experimental. Enable diagnostic logs and choose OFF or ON before opening a replay. On the working local clear single-decoder scene, use the refresh action (Apply atlas A/B setting). " +
                     "Uses a smaller atlas only with matching source parameter sets and the exact existing hardware codec. " +
                     "Leave OFF for the baseline. No source quality change.",
                     style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))

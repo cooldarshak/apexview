@@ -582,6 +582,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (compactTrialPreparing)", sender)
         self.assertIn("if (compactTrialPreparing || archive.compactTrialActive)", sender)
         self.assertIn("internal val canApplyCompactAtlasTrial", sender)
+        self.assertIn("settings.diagnosticLogging || settings.compactClearAtlasTrial || session.compactTrialActive", sender)
         self.assertEqual(contents(base + "Viewer.kt").count("app.singleDecoderFailure != null || app.canApplyCompactAtlasTrial"), 2)
         self.assertIn("suppressCompactTrial = true", sender)
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
