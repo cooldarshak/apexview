@@ -45,6 +45,14 @@ internal class HeapFragmentLease private constructor(private val shared: Shared)
     @Synchronized fun matches(bytes: ByteArray): Boolean { check(!closed); return shared.bytes.contentEquals(bytes) }
     @Synchronized fun copyBytes(): ByteArray { check(!closed); return shared.bytes.copyOf() }
 
+    /** Trusted synchronous clear-composition reader only. The callback must not
+     * mutate or retain the backing. The independent lease pins it through the
+     * entire call, including cancellation and concurrent publisher retirement. */
+    @Synchronized fun <T> withReadOnlyBytes(action: (ByteArray) -> T): T {
+        check(!closed)
+        return action(shared.bytes)
+    }
+
     /** Synchronous reader, protected by this independent lease. Never return
      * the stream or expose its byte array. The stream is invalidated in finally. */
     @Synchronized fun <T> readStream(action: (java.io.InputStream) -> T): T {
