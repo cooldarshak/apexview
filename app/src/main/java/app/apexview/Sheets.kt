@@ -54,6 +54,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
@@ -377,157 +397,266 @@ internal fun ChoiceRow(label: String, chosen: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Keep category navigation separate from playback state. Headers stay mounted
+ * while their content is expanded, preserving the remote's focus target. */
+@Composable
+private fun SettingsSection(
+    title: String, summary: String, icon: ImageVector, expanded: Boolean,
+    onExpand: () -> Unit, content: @Composable () -> Unit,
+) {
+    Column(Modifier.widthIn(max = 860.dp).fillMaxWidth()
+        .padding(horizontal = 20.dp, vertical = 5.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(
+            Modifier.fillMaxWidth().padding(4.dp)
+                .pressable(scaleTo = 0.99f, onClick = onExpand)
+                .semantics { role = Role.Button; stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (expanded) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.44f)
+                    else Color.Transparent)
+                .heightIn(min = 76.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(Ink.surfaceHigh), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = Type.headline.copy(color = Ink.primary, fontWeight = FontWeight.SemiBold))
+                Text(summary, style = Type.footnote)
+            }
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                null, tint = Ink.secondary, modifier = Modifier.size(24.dp))
+        }
+        if (expanded) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHint(message: String) {
+    Text(message, style = Type.footnote,
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp))
+}
+
+@Composable
+private fun SettingsSubheading(label: String) {
+    Text(label, style = Type.subhead.copy(fontWeight = FontWeight.SemiBold, color = Ink.primary),
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp))
+}
+
+/** A real compact menu, not a second permanently visible list. Material's
+ * focusable popup handles Back/outside dismissal; one pressable anchor on TV. */
+@Composable
+private fun <T> SettingsDropdown(
+    label: String, options: List<T>, current: T, optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        Box(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                .pressable(scaleTo = 0.99f) { expanded = !expanded }
+                .semantics { role = Role.Button; stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .clip(RoundedCornerShape(12.dp)).background(Ink.surfaceHigh)
+                .heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(label, style = Type.footnote)
+                    Text(optionLabel(current), style = Type.body)
+                }
+                Icon(Icons.Rounded.ExpandMore, null, tint = Ink.secondary)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { option ->
+                    val chosen = option == current
+                    DropdownMenuItem(
+                        text = { Text(optionLabel(option), style = Type.body) },
+                        onClick = { expanded = false; onSelect(option) },
+                        modifier = Modifier.then(if (chosen) Modifier.focusRequester(selectedFocus) else Modifier)
+                            .tvFocusRing().semantics { role = Role.RadioButton; selected = chosen },
+                        trailingIcon = if (chosen) {
+                            { Icon(Icons.Rounded.Check, "Selected", tint = Ink.accent) }
+                        } else null,
+                    )
+                }
+                LaunchedEffect(Unit) {
+                    if (options.contains(current)) runCatching { selectedFocus.requestFocus() }
+                }
+            }
+        }
+    }
+}
+
+private fun streamPlatformLabel(platform: String): String {
+    val name = platform.lowercase().split('_').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+        .replace("Dash", "DASH").replace("Hls", "HLS")
+    return if (platform == "WEB_DASH") "$name (default)" else name
+}
+
 @Composable
 fun SettingsScreen(app: AppState) {
     val s = app.settings
     val list = rememberLazyListState()
     val density = LocalDensity.current
-    // The large title is about 50dp tall: the bar fills over its first half and takes the title over.
+    var openSection by rememberSaveable { mutableStateOf<String?>(null) }
+    fun toggle(section: String) { openSection = if (openSection == section) null else section }
+    fun back() { if (openSection != null) openSection = null else app.back() }
+    BackHandler(enabled = openSection != null) { openSection = null }
     val scrolled by remember {
         derivedStateOf { if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat() }
     }
     val span = with(density) { 50.dp.toPx() }
-    val page = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    val page = remember { androidx.compose.ui.focus.FocusRequester() }
     Box(Modifier.fillMaxSize().background(Ink.background)) {
-    LazyColumn(Modifier.fillMaxSize().underTopBar(page), state = list,
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        item {
-            Spacer(Modifier.statusBarsPadding().height(BrowseLayoutPolicy.topBarHeightDp(density.fontScale).dp))
-            Text("Settings", style = Type.largeTitle,
-                modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
-        }
-        item {
-            Group("Account") {
-                SettingRow("F1 TV", app.tier.lowercase().replaceFirstChar { it.uppercase() })
-                SettingRow("Manage F1 TV account", onClick = app::openAccountPage) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Opens in your browser", tint = Ink.secondary, modifier = Modifier.size(18.dp))
-                }
-                SettingRow("Sign out", onClick = app::signOut, trailing = null)
+        LazyColumn(Modifier.fillMaxSize().underTopBar(page), state = list,
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            item(key = "header") {
+                Spacer(Modifier.statusBarsPadding().height(BrowseLayoutPolicy.topBarHeightDp(density.fontScale).dp))
+                Text("Settings", style = Type.largeTitle,
+                    modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
             }
-        }
-        item {
-            Group("Video decoder", footer = "Your choice is remembered. Single decoder needs compatible archive feeds from one session. If activation fails, source video playback stays stopped until you retry or switch modes.") {
-                DecoderMode.entries.forEach { mode ->
-                    ChoiceRow(mode.label, s.decoderMode == mode) { app.setDecoderPreference(mode) }
-                }
-                if (s.decoderMode == DecoderMode.SINGLE && app.decoderMode == DecoderMode.MULTIPLE && app.tiles.isNotEmpty()) {
-                    Text("The current stream is using normal playback. The saved choice will be tried again for the next compatible selection.",
-                        style = Type.footnote, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+            item(key = "account") {
+                SettingsSection("Account", "Manage your F1 TV subscription and sign-in", Icons.Rounded.AccountCircle,
+                    openSection == "account", { toggle("account") }) {
+                    SettingRow("F1 TV", app.tier.lowercase().replaceFirstChar { it.uppercase() })
+                    SettingsHint("The subscription currently linked to this app.")
+                    SettingRow("Manage F1 TV account", onClick = app::openAccountPage) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Opens in your browser", tint = Ink.secondary, modifier = Modifier.size(18.dp))
+                    }
+                    SettingsHint("Open F1's website to manage your account and subscription.")
+                    SettingRow("Sign out", onClick = app::signOut)
+                    SettingsHint("Disconnect this device from your F1 TV account.")
                 }
             }
-        }
-        item {
-            Group("Playback", footer = "Caption changes apply immediately to the selected feed; available languages depend on F1's source.") {
-                Text("Commentary", style = Type.footnote, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp))
-                Settings.COMMENTARY.forEach { (code, name) ->
-                    ChoiceRow(name, s.commentary == code) { s.updateCommentary(code) }
-                }
-                Spacer(Modifier.height(6.dp))
-                SwitchRow("Closed captions", s.subtitles, app::setCaptionsEnabled)
-                SwitchRow("Stream stats on tiles", s.showStats, s::updateShowStats)
-            }
-        }
-        item {
-            Group("Onboards", footer = "The speed in the corner of each onboard, from F1's car data.") {
-                ChoiceRow("mph", s.speedUnit == Settings.MPH) { s.updateSpeedUnit(Settings.MPH) }
-                ChoiceRow("km/h", s.speedUnit == Settings.KMH) { s.updateSpeedUnit(Settings.KMH) }
-            }
-        }
-        item {
-            Group(
-                "Live races",
-                footer = "With 6 laps to go in a live Grand Prix, a note offers to open F1's Driver of the Day vote.",
-            ) {
-                SwitchRow("Driver of the Day reminder", s.votePrompt, s::updateVotePrompt)
-            }
-        }
-        item {
-            Group(
-                "Track map",
-                footer = "How far the map runs behind the picture. F1 stamps its video about 7 seconds after its timing data.",
-            ) {
-                SwitchRow("Select driver dots", app.settings.mapDriverSelection, app.settings::updateMapDriverSelection)
-                SettingRow("Timing offset", "%+.0f s".format(app.mapOffsetMs / 1000f))
-                SettingRow("Reset to −7 s", onClick = { app.nudgeMapOffset(-7_000L - app.mapOffsetMs) })
-            }
-        }
-        item {
-            Group(
-                "Advanced",
-                footer = if (app.isTv) {
-                    "Software DRM requests Widevine L3. With it off, F1 uses the TV's Widevine hardware security level. " +
-                        "The app keeps each feed on the matching video surface and limits active TV video decoders to the device's reported capacity."
-                } else {
-                    "Software DRM requests Widevine L3. It can allow more simultaneous feeds on some devices; switch it off to use hardware-secure playback."
-                },
-            ) {
-                Text(
-                    if (app.isTv) "For multifeed TV playback, start with one decoder and 540p secondary feeds. If buffering persists, reduce secondary quality first. Try normal DRM negotiation; use L3 only if authorized playback requires it."
-                    else "For multifeed phone playback, try one decoder and 1× first. At 1.5×, higher output cadence depends on the actual display refresh, temperature and rendering health.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-                SwitchRow("Temperature-based playback adjustments", s.thermalPlaybackAdaptation,
-                    app::setThermalPlaybackAdaptation)
-                Text("ON automatically adjusts playback when the device heats up. OFF disables only Pitwall's temperature-based adjustments, and may increase heat and power use. Android hardware thermal protection remains active.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                SwitchRow("Software DRM", s.softwareDrm, s::updateSoftwareDrm)
-                SwitchRow(NativeStitchingSelection.LABEL,
-                    s.nativeRustStitching, app::setNativeStitchingPreference)
-                Text(
-                    if (s.nativeRustStitching)
-                        "Requested: Rust for supported stitching, commentary processing and timing overlays. Existing Android decoding and DRM remain unchanged. Playback diagnostics report actual engines and fallback reasons."
-                    else "OFF uses JVM processing for stitching, commentary and timing overlays. Shared rendering improvements remain active.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-                Text("Stream type", style = Type.footnote, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp))
-                F1TvApi.PLATFORMS.forEach { platform ->
-                    val name = platform.lowercase().split('_').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
-                        .replace("Dash", "DASH").replace("Hls", "HLS")
-                    ChoiceRow(if (platform == "WEB_DASH") "$name (default)" else name, s.platform == platform) {
-                        app.choosePlatform(platform)
+            item(key = "decoder") {
+                SettingsSection("Video decoder", "Choose how multiple feeds are decoded", Icons.Rounded.Memory,
+                    openSection == "decoder", { toggle("decoder") }) {
+                    ChoiceRow("Single decoder", s.decoderMode == DecoderMode.SINGLE) { app.setDecoderPreference(DecoderMode.SINGLE) }
+                    SettingsHint("Combines compatible feeds into one video stream for one hardware decoder. Can reduce decoder overhead, especially on TVs. Requires compatible feeds from the same session; memory still depends on video size.")
+                    ChoiceRow("Multiple decoders", s.decoderMode == DecoderMode.MULTIPLE) { app.setDecoderPreference(DecoderMode.MULTIPLE) }
+                    SettingsHint("Plays feeds independently using separate video decoders. Supports more source combinations but can use more memory, power and decoder capacity.")
+                    SettingsHint("Your choice is remembered. If single-decoder startup fails, retry or choose multiple decoders.")
+                    if (s.decoderMode == DecoderMode.SINGLE && app.decoderMode == DecoderMode.MULTIPLE && app.tiles.isNotEmpty()) {
+                        SettingsHint("The current stream is using normal playback. Your saved choice will be tried again for the next compatible selection.")
                     }
                 }
             }
-        }
-        item {
-            Group("Diagnostics", footer = "Records app and playback logs to Download/Pitwall while the app runs. Files rotate at 5 MB. Full system logs require ADB. Logs stay on this device.") {
-                SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
-                SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
-                SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
-                Text("Rendering troubleshooting only. Changes apply to the next playback. Keep your current values unless diagnosing a playback issue.",
-                    style = Type.footnote, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                SettingRow("Log status", DiagnosticLogs.status)
+            item(key = "playback") {
+                SettingsSection("Playback", "Commentary and language", Icons.Rounded.PlayCircleOutline,
+                    openSection == "playback", { toggle("playback") }) {
+                    SettingsDropdown("Commentary", Settings.COMMENTARY.map { it.first }, s.commentary,
+                        { code -> Settings.COMMENTARY.firstOrNull { it.first == code }?.second ?: code },
+                        s::updateCommentary)
+                    SettingsHint("Preferred commentary language. Available audio depends on the selected F1 broadcast.")
+                    SettingsHint("Closed captions and caption appearance are managed directly in the player.")
+                }
+            }
+            item(key = "onboards") {
+                SettingsSection("Onboard", "Choose the information shown on driver feeds", Icons.Rounded.Speed,
+                    openSection == "onboards", { toggle("onboards") }) {
+                    SettingsSubheading("Speed unit")
+                    SettingsDropdown("Display speed in", listOf(Settings.MPH, Settings.KMH), s.speedUnit,
+                        { if (it == Settings.KMH) "km/h" else "mph" }, s::updateSpeedUnit)
+                    SettingsHint("Controls the units used for the driver's speed.")
+                    SettingsSubheading("Visible metrics")
+                    SettingsHint("Choose which fields appear in the onboard information badge. The driver name and number remain visible; timing data depends on F1's coverage.")
+                    OnboardMetric.entries.forEach { metric ->
+                        SwitchRow(metric.label, metric in s.onboardMetrics) { s.updateOnboardMetric(metric, it) }
+                        SettingsHint(metric.description)
+                    }
+                    SettingsHint("Badge size, position and opacity can be adjusted in the player's timing overlay controls.")
+                }
+            }
+            item(key = "live") {
+                SettingsSection("Live races", "Race reminders", Icons.Rounded.Flag,
+                    openSection == "live", { toggle("live") }) {
+                    SwitchRow("Driver of the Day reminder", s.votePrompt, s::updateVotePrompt)
+                    SettingsHint("With six laps remaining in a live Grand Prix, offers to open F1's Driver of the Day vote. Does not submit a vote automatically.")
+                }
+            }
+            item(key = "map") {
+                SettingsSection("Track map", "Driver selection and timing alignment", Icons.Rounded.Map,
+                    openSection == "map", { toggle("map") }) {
+                    SwitchRow("Select driver dots", s.mapDriverSelection, s::updateMapDriverSelection)
+                    SettingsHint("Allows selecting a car on the map to switch an onboard or inspect its pit-stop position.")
+                    SettingRow("Timing offset", "%+.1f s".format(app.mapOffsetMs / 1000f))
+                    SettingsHint("Aligns the timing data with the video. A negative offset shows earlier timing data; adjust if the cars are ahead of the picture.")
+                    SettingRow("Earlier by 1 second", onClick = { app.nudgeMapOffset(-1_000L) })
+                    SettingRow("Later by 1 second", onClick = { app.nudgeMapOffset(1_000L) })
+                    SettingRow("Reset to −7 s", onClick = { app.nudgeMapOffset(-7_000L - app.mapOffsetMs) })
+                    SettingsHint("Restore the usual timing correction. Map style, placement, opacity and labels remain adjustable per layout from the player.")
+                }
+            }
+            item(key = "advanced") {
+                SettingsSection("Advanced", "Playback, streaming, DRM and rendering", Icons.Rounded.Tune,
+                    openSection == "advanced", { toggle("advanced") }) {
+                    SettingsSubheading("Playback")
+                    SwitchRow("Temperature-based playback adjustments", s.thermalPlaybackAdaptation, app::setThermalPlaybackAdaptation)
+                    SettingsHint("Automatically adjusts supported playback behavior when your device heats up. Turning this off does not disable Android's thermal protection.")
+                    SwitchRow("Stream stats on tiles", s.showStats, s::updateShowStats)
+                    SettingsHint("Show the current stream resolution, bitrate and playback statistics on video tiles.")
+                    SettingsSubheading("Streaming and DRM")
+                    SwitchRow("Software DRM", s.softwareDrm, s::updateSoftwareDrm)
+                    SettingsHint("Requests authorized Widevine L3 playback. Some devices are more stable in this mode. When off, normal hardware-secure negotiation is used. Content availability and capture restrictions still apply.")
+                    SwitchRow(NativeStitchingSelection.LABEL, s.nativeRustStitching, app::setNativeStitchingPreference)
+                    SettingsHint("Uses Rust for supported video stitching, commentary processing and timing overlays. When off, uses JVM processing. Android decoding and DRM are unchanged; unsupported paths retain their safe fallback.")
+                    SettingsDropdown("Streaming type", F1TvApi.PLATFORMS.toList(), s.platform, ::streamPlatformLabel, app::choosePlatform)
+                    SettingsHint("Selects the F1 TV player profile requested for streams. The actual manifest and available qualities depend on the session and account. Web DASH is the default.")
+                    SettingsSubheading("Rendering")
+                    SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
+                    SettingsHint("Experimental independent video surface for compatible clear replays. Turning it off uses the existing TextureView path. Some devices capture independent surfaces differently. Protected video and Cast capture rules are unchanged. Applies to the next playback.")
+                    SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
+                    SettingsHint("Separates decoder texture acquisition from rendering using a shared graphics context. Turning it off uses the original single-context renderer. Change only when troubleshooting; applies to the next playback.")
+                    SettingsHint(if (app.isTv) "On a TV, start with a compatible single-decoder layout and supported secondary feed quality."
+                        else "At faster playback speeds, smoothness depends on the display refresh rate, temperature and rendering capacity.")
+                }
+            }
+            item(key = "diagnostics") {
+                SettingsSection("Diagnostics", "Recording and troubleshooting information", Icons.Rounded.Code,
+                    openSection == "diagnostics", { toggle("diagnostics") }) {
+                    SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
+                    SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
+                    if (s.diagnosticLogging) {
+                        SettingRow("Log status", DiagnosticLogs.status)
+                    }
+                }
+            }
+            item(key = "updates") {
+                SettingsSection("Updates", "Check for a new version", Icons.Rounded.Refresh,
+                    openSection == "updates", { toggle("updates") }) {
+                    SettingRow("Check for updates", onClick = app.updater::checkNow)
+                    SettingsHint("Apexview also checks for updates when it opens.")
+                }
+            }
+            item(key = "help") {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                SettingsSection("Help", "Report a problem", Icons.Rounded.HelpOutline,
+                    openSection == "help", { toggle("help") }) {
+                    SettingRow("Report a problem", onClick = { CrashReports.reportProblem(context) })
+                    SettingsHint("Opens a GitHub issue with the app version and device model. Nothing is sent until you submit it.")
+                }
+            }
+            item(key = "version") {
+                Text("Apexview ${BuildConfig.VERSION_NAME} · built ${BuildConfig.BUILT_AT}",
+                    style = Type.caption,
+                    modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(start = 36.dp, top = 24.dp, bottom = 40.dp))
             }
         }
-        item {
-            Group("Updates", footer = "Apexview checks for a new version each time it opens.") {
-                SettingRow("Check for updates", onClick = app.updater::checkNow)
-            }
-        }
-        item {
-            val context = androidx.compose.ui.platform.LocalContext.current
-            Group(
-                "Help",
-                footer = "Opens a GitHub issue with your app version and phone model filled in. Nothing is sent until you submit it.",
-            ) {
-                SettingRow("Report a problem", onClick = { CrashReports.reportProblem(context) })
-            }
-        }
-        item {
-            Text(
-                "Apexview ${BuildConfig.VERSION_NAME} · built ${BuildConfig.BUILT_AT}",
-                style = Type.caption,
-                modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(start = 36.dp, top = 28.dp, bottom = 40.dp),
-            )
-        }
-    }
-    TopBar(
-        title = "Settings",
-        fill = { (scrolled / span).coerceIn(0f, 1f) },
-        titleIn = { ((scrolled - span * 0.6f) / (span * 0.4f)).coerceIn(0f, 1f) },
-        leading = { backdrop -> GlyphButton(Icons.Rounded.ArrowBackIosNew, "Back", backdrop = backdrop) { app.back() } },
-        below = page,
-    )
+        TopBar(
+            title = "Settings",
+            fill = { (scrolled / span).coerceIn(0f, 1f) },
+            titleIn = { ((scrolled - span * 0.6f) / (span * 0.4f)).coerceIn(0f, 1f) },
+            leading = { backdrop -> GlyphButton(Icons.Rounded.ArrowBackIosNew, "Back", backdrop = backdrop) { back() } },
+            below = page,
+        )
     }
 }
 

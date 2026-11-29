@@ -3,7 +3,7 @@ package app.apexview.tiled
 /** Explicit requested/actual routing. Never treat an archive candidate as
  * verified clear, and never silently change DRM or decoder mode. */
 internal object NativeStitchingSelection {
-    const val LABEL = "Native Zero-Copy On-Device Stitching using Rust"
+    const val LABEL = "Native stitching engine (Rust)"
     enum class Route { JVM, RUST }
     enum class Path { CLEAR_CANDIDATE, VERIFIED_CLEAR, PROTECTED, LIVE, CAST, NON_COMPOSED }
     data class Decision(val requested: Boolean, val actual: Route, val reason: String) {

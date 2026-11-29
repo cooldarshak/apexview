@@ -588,6 +588,34 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("suppressCompactTrial = true", sender)
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
 
+    def test_settings_categories_and_diagnostic_visibility(self):
+        base = "app/src/main/java/app/apexview/"
+        sheets = contents(base + "Sheets.kt")
+        screen = sheets.split("fun SettingsScreen(app: AppState)", 1)[1].split("fun PlanPrompt", 1)[0]
+        for key in ("account", "decoder", "playback", "onboards", "live", "map", "advanced", "diagnostics", "updates", "help"):
+            self.assertIn('item(key = "' + key + '")', screen)
+        self.assertIn("rememberSaveable", screen)
+        self.assertIn("BackHandler(enabled = openSection != null)", screen)
+        playback = screen.split('item(key = "playback")', 1)[1].split('item(key = "onboards")', 1)[0]
+        self.assertIn('SettingsDropdown("Commentary"', playback)
+        self.assertNotIn('SwitchRow("Closed captions"', screen)
+        advanced = screen.split('item(key = "advanced")', 1)[1].split('item(key = "diagnostics")', 1)[0]
+        for label in ("Stream stats on tiles", "Clear-video SurfaceView", "Independent texture latch"):
+            self.assertIn('SwitchRow("' + label + '"', advanced)
+        self.assertIn('SettingsDropdown("Streaming type"', advanced)
+        diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
+        self.assertEqual(diagnostic.count("SwitchRow("), 1)
+        self.assertIn("s::updateDiagnosticLogging", diagnostic)
+        viewer = contents(base + "Viewer.kt")
+        layout = viewer.split("private fun LayoutSheet(app: AppState)", 1)[1].split("private fun MapSheet", 1)[0]
+        gated = layout.split("if (app.settings.diagnosticLogging && app.tiles.isNotEmpty())", 1)[1].split("if (app.canMakeReplayClip", 1)[0]
+        self.assertIn("app.singleDecoderDiagnostic", gated)
+        self.assertIn("app.observedActiveVideoDecoders", gated)
+        self.assertIn("app.chooseLayout(it)", layout)
+        self.assertIn("app.settings.onboardMetrics", contents(base + "DriverCard.kt"))
+        self.assertIn('putStringSet("onboardMetrics"', contents(base + "Settings.kt"))
+        self.assertIn('if (protectedOutput) setSecure(true)', contents(base + "scene/ProtectedDecoderSceneView.kt"))
+
     def test_retired_diagnostics_trials_cannot_reactivate_on_upgrade(self):
         base = "app/src/main/java/app/apexview/"
         settings = contents(base + "Settings.kt")

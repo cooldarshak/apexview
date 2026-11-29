@@ -32,6 +32,16 @@ internal fun isTvDevice(context: Context): Boolean =
         context.getSystemService(android.app.UiModeManager::class.java)?.currentModeType ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
 
+/** User-facing fields already provided by the unified onboard badge.
+ * The driver identity is always visible. Existing installs default to all fields. */
+internal enum class OnboardMetric(val label: String, val description: String) {
+    SPEED("Speed", "Shows the car's speed when telemetry is available."),
+    POSITION("Race position", "Shows the driver's current running position."),
+    LAP_TIME("Lap time", "Shows the running or last lap time, including pit status."),
+    GAP("Gap", "Shows the available timing gap."),
+    SECTORS("Sector colours", "Shows the three sector timing indicators and personal/session best colours."),
+}
+
 /** Choices that live one level down, in Settings, and survive restarts. */
 class Settings(context: Context) {
     private val appContext = context.applicationContext
@@ -204,6 +214,18 @@ class Settings(context: Context) {
     fun updateShowStats(value: Boolean) { showStats = value; prefs.edit().putBoolean("showStats", value).apply() }
     fun updateVotePrompt(value: Boolean) { votePrompt = value; prefs.edit().putBoolean("votePrompt", value).apply() }
     fun updateSpeedUnit(value: String) { speedUnit = value; prefs.edit().putString("speedUnit", value).apply() }
+
+    internal var onboardMetrics by mutableStateOf(
+        prefs.getStringSet("onboardMetrics", null)?.let { saved ->
+            OnboardMetric.entries.filter { it.name in saved }.toSet()
+        } ?: OnboardMetric.entries.toSet()
+    )
+        private set
+
+    internal fun updateOnboardMetric(metric: OnboardMetric, enabled: Boolean) {
+        onboardMetrics = if (enabled) onboardMetrics + metric else onboardMetrics - metric
+        prefs.edit().putStringSet("onboardMetrics", onboardMetrics.map { it.name }.toSet()).apply()
+    }
 
     companion object {
         private const val FEED_QUALITY_PREFIX = "feedVideoQuality/"

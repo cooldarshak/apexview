@@ -203,8 +203,8 @@ fun OnboardInfoBadge(
     availableWidthDp: Float = 250f,
     badgeClock: State<Long>? = null,
 ) {
-    // Speed was previously available independently of lap packets. Retain that
-    // behaviour during partial timing loads, pits and session transitions.
+    // Keep the timing data lifecycle unchanged; visibility only controls the badge.
+    val metrics = app.settings.onboardMetrics
     LaunchedEffect(timing) { app.loadSpeeds(timing) }
     val now = badgeClock?.value ?: rememberMapTime(app)
     val state = timing.laps[number]?.at(now)
@@ -231,11 +231,15 @@ fun OnboardInfoBadge(
     val scale = if (compact) minOf(app.speedReadoutScale, 0.78f * widthFactor)
         else app.speedReadoutScale
     OnboardBadgeContent(
-        number = number, shownName = shownName, position = state?.position,
-        lapClock = lapClock, gapText = state?.gap, speedText = speedText,
-        sectorData = if (completed) state?.lapSectors else state?.sectors,
+        number = number, shownName = shownName,
+        position = state?.position.takeIf { OnboardMetric.POSITION in metrics },
+        lapClock = lapClock.takeIf { OnboardMetric.LAP_TIME in metrics },
+        gapText = state?.gap.takeIf { OnboardMetric.GAP in metrics },
+        speedText = speedText.takeIf { OnboardMetric.SPEED in metrics },
+        sectorData = (if (completed) state?.lapSectors else state?.sectors)
+            .takeIf { OnboardMetric.SECTORS in metrics },
         team = team, scale = scale, compact = compact, opacity = app.onboardBadgeOpacity,
-        modifier = modifier,
+        modifier = modifier, showSectors = OnboardMetric.SECTORS in metrics,
     )
 }
 
@@ -243,12 +247,12 @@ fun OnboardInfoBadge(
  * complete current values readable in a single accessibility node rather than
  * a separate changing text node for each position/name/lap/gap/speed field. */
 internal fun onboardBadgeDescription(number: String, name: String, position: Int?,
-    lapClock: String?, gap: String?, speed: String, sectors: List<SectorCell?>?): String = buildString {
+    lapClock: String?, gap: String?, speed: String?, sectors: List<SectorCell?>?): String = buildString {
     append("Driver $number, $name.")
     position?.let { append(" Position $it.") }
     lapClock?.let { if (it == "PIT") append(" In pit.") else append(" Lap time $it.") }
     gap?.let { append(" Gap $it.") }
-    append(if (speed == "--") " Speed unavailable." else " Speed $speed.")
+    speed?.let { append(if (it == "--") " Speed unavailable." else " Speed $it.") }
     sectors?.take(3)?.forEachIndexed { index, sector ->
         val pace = when (sector?.pace) {
             Pace.PURPLE -> "session best"
@@ -263,8 +267,9 @@ internal fun onboardBadgeDescription(number: String, name: String, position: Int
 @Composable
 internal fun OnboardBadgeContent(
     number: String, shownName: String, position: Int?, lapClock: Pair<String, Color>?,
-    gapText: String?, speedText: String, sectorData: List<SectorCell?>?,
+    gapText: String?, speedText: String?, sectorData: List<SectorCell?>?,
     team: Color, scale: Float, compact: Boolean, opacity: Float, modifier: Modifier = Modifier,
+    showSectors: Boolean = true,
 ) {
     val summary = remember(number, shownName, position, lapClock?.first, gapText, speedText, sectorData) {
         onboardBadgeDescription(number, shownName, position, lapClock?.first, gapText, speedText, sectorData)
@@ -308,12 +313,14 @@ internal fun OnboardBadgeContent(
                     color = Color.White.copy(alpha = 0.8f)), maxLines = 1)
                 Spacer(Modifier.width(gap))
             }
-            Text(speedText, style = digits.copy(fontSize = miniFont.sp,
-                fontWeight = FontWeight.SemiBold), maxLines = 1)
+            speedText?.let { value ->
+                Text(value, style = digits.copy(fontSize = miniFont.sp,
+                    fontWeight = FontWeight.SemiBold), maxLines = 1)
+            }
         }
         // Three genuine timing-sector colours: yellow, personal-best green, session-best
         // purple. No invented sector values or animation on missing timing data.
-        Row(Modifier.fillMaxWidth().padding(top = 3.dp * scale),
+        if (showSectors) Row(Modifier.fillMaxWidth().padding(top = 3.dp * scale),
             horizontalArrangement = Arrangement.spacedBy(3.dp * scale)) {
             repeat(3) { index ->
                 val sector = sectorData?.getOrNull(index)

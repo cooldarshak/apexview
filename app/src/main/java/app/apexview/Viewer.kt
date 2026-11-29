@@ -2392,7 +2392,9 @@ private fun LayoutSheet(app: AppState) {
                 .padding(horizontal = 20.dp).padding(bottom = 24.dp)
         ) {
             Text("Layout", style = Type.title2)
-            if (app.tiles.isNotEmpty()) {
+            // Diagnostics are opt-in. Layout presets and editing stay available
+            // independently of the logger, and playback errors remain visible.
+            if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) {
                 Text("Current feeds: ${app.tiles.size}", style = Type.footnote,
                     modifier = Modifier.padding(top = 12.dp))
                 if (app.tiles.size == 1 && app.singleDecoderDiagnostic == null) {
