@@ -106,48 +106,23 @@ class Settings(context: Context) {
         clearSceneSurfaceExperiment = value
         prefs.edit().putBoolean("clearSceneSurfaceExperiment", value).apply()
     }
-    // The trial settings take effect on the next playback/scene construction.
-    // No persisted default change: compare the exact previous rendering route.
-    var decoderLowLatencyTrial by mutableStateOf(prefs.getBoolean("decoderLowLatencyTrial", false))
-        private set
-    fun updateDecoderLowLatencyTrial(value: Boolean) {
-        decoderLowLatencyTrial = value
-        prefs.edit().putBoolean("decoderLowLatencyTrial", value).apply()
-    }
-    // M75: explicit trial only, baseline route remains the installed default.
-    var compactClearAtlasTrial by mutableStateOf(prefs.getBoolean("compactClearAtlasTrial", false))
-        private set
-    fun updateCompactClearAtlasTrial(value: Boolean) {
-        compactClearAtlasTrial = value
-        prefs.edit().putBoolean("compactClearAtlasTrial",value).apply()
-    }
+    // Retired user-facing trials. Test B did not qualify the guarded loading
+    // policy; mixed atlases cannot use the compact candidate. Keep the tested
+    // baseline regardless of saved experimental values from older installs.
+    val decoderLowLatencyTrial: Boolean = false
+    val compactClearAtlasTrial: Boolean = false
+    val archiveSoftBudgetMiB: Int = 55
+    val archiveInFlightGuardTrial: Boolean = false
+    val steadyArchiveFreeTrimTrial: Boolean = false
 
-    // Independent archive-only admission trial, applied at player creation.
-    // Preserve the existing 55 MiB default and all mandatory time floors.
-    var archiveSoftBudgetMiB by mutableStateOf(
-        prefs.getInt("archiveSoftBudgetMiB", 55).takeIf { it in listOf(36, 48, 55) } ?: 55)
-        private set
-    fun updateArchiveSoftBudgetMiB(value: Int) {
-        require(value in listOf(36, 48, 55))
-        archiveSoftBudgetMiB = value
-        prefs.edit().putInt("archiveSoftBudgetMiB", value).apply()
-    }
-
-    // Independent clear archive risk guard A/B. Default remains the installed
-    // loading policy until adverse-rate and physical playback evidence passes.
-    var archiveInFlightGuardTrial by mutableStateOf(prefs.getBoolean("archiveInFlightGuardTrial", false))
-        private set
-    fun updateArchiveInFlightGuardTrial(value: Boolean) {
-        archiveInFlightGuardTrial = value
-        prefs.edit().putBoolean("archiveInFlightGuardTrial", value).apply()
-    }
-
-    // Independent free-only allocator trial; default remains the installed behavior.
-    var steadyArchiveFreeTrimTrial by mutableStateOf(prefs.getBoolean("steadyArchiveFreeTrimTrial", false))
-        private set
-    fun updateSteadyArchiveFreeTrimTrial(value: Boolean) {
-        steadyArchiveFreeTrimTrial = value
-        prefs.edit().putBoolean("steadyArchiveFreeTrimTrial", value).apply()
+    init {
+        prefs.edit()
+            .remove("decoderLowLatencyTrial")
+            .remove("compactClearAtlasTrial")
+            .remove("archiveSoftBudgetMiB")
+            .remove("archiveInFlightGuardTrial")
+            .remove("steadyArchiveFreeTrimTrial")
+            .apply()
     }
 
     var independentTextureLatch by mutableStateOf(prefs.getBoolean("independentTextureLatch", true))
