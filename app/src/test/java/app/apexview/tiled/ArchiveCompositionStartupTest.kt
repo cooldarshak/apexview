@@ -179,4 +179,30 @@ class ArchiveCompositionStartupTest {
         assertEquals(listOf(1, 2, 3, 4), events)
         assertEquals(listOf(closeFailure, nextFailure), cancelled.suppressed.toList())
     }
+
+    @Test fun synchronousTrialHandoffFailureKeepsNewRecoveryTicketAfterDisposal() = runBlocking {
+        val owner = app.apexview.CompositionDiagnosticOwner()
+        val original = owner.begin()
+        var recovery: Long? = null
+        val events = mutableListOf<String>()
+        val startup = ArchiveCompositionStartup()
+        try {
+            startup.start(preflight = { Unit }, releaseSources = { events += "released" },
+                replaceHost = { throw IOException("codec rejected") },
+                restoreSources = {
+                    assertTrue(it)
+                    recovery = owner.recoverAfterRollback(original) {
+                        events += "rolled back"
+                        owner.invalidate()
+                    }
+                },
+                dispose = { events += "disposed" })
+            fail("Expected codec rejection")
+        } catch (_: IOException) {
+            assertFalse(owner.isOwner(original))
+            assertTrue(owner.isOwner(requireNotNull(recovery)))
+            assertEquals(listOf("released","rolled back","disposed"),events)
+            assertTrue(startup.sourceDecodersTouched)
+        }
+    }
 }

@@ -99,7 +99,7 @@ ATLAS_KEYS = ("feeds", "cells", "mixed", "sourceCoded", "sourceDisplay", "ctb",
 ATLAS_PUBLICATION_KEYS = ("atlasSession", "atlasEpoch", "atlasPublicationElapsedMs",
                           "atlasCoded", "atlasDisplay", "atlasRate", "sourceGeometry")
 ATLAS_RECTANGLE_KEYS = ("atlasRectBoundMax", "atlasRectBoundPixels", "atlasSearchNodes")
-ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS + ("sourceCoding", "atlasParameterSets", "sourceParameterSets")
+ATLAS_KEYS += ATLAS_PUBLICATION_KEYS + ATLAS_RECTANGLE_KEYS + ("sourceCoding", "atlasParameterSets", "sourceParameterSets", "compactTrial")
 ATLAS_FILLER_KEYS = ("atlasSession", "epoch", "number", "elapsedMs", "durationMs", "scope",
                      "samples", "cells", "fillerCells", "uniqueVclBytes", "fillerVclBytes", "containerBytes", "mediaBytes")
 CODEC_ATLAS_KEYS = ("atlasSession", "atlasParameterSets", "elapsedMs", "codec", "canonical", "hardware",
@@ -263,6 +263,8 @@ def inspect_atlas_log(paths, pid):
                     publication = atlas_publication(fields, feeds, decoded, unique)
                     if publication is not None:
                         fields["publication"] = publication
+                    if "compactTrial" in fields:
+                        require(fields["compactTrial"] in ("true", "false"), "Invalid compact trial marker")
                     if "atlasParameterSets" in fields:
                         require(fields["atlasParameterSets"] == "UNKNOWN" or DIGEST.fullmatch(fields["atlasParameterSets"]),
                                 "Invalid clear atlas parameter-set fingerprint")

@@ -163,13 +163,15 @@ def evaluate_atlas_trial(manifest, root):
         ("baseline_commit","baseline_apk_sha256","candidate_commit","candidate_apk_sha256"))
     require(all(isinstance(x,str) for x in identities) and SHA.fullmatch(identities[0])
             and DIGEST.fullmatch(identities[1]) and SHA.fullmatch(identities[2])
-            and DIGEST.fullmatch(identities[3]) and identities[0] != identities[2]
-            and identities[1] != identities[3], "Missing distinct exact trial APK identities")
+            and DIGEST.fullmatch(identities[3]), "Missing exact trial APK identities")
+    same_apk = identities[:2] == identities[2:]
+    require(same_apk or (identities[0] != identities[2] and identities[1] != identities[3]),
+            "Inconsistent trial commit/APK identity")
     require_capture_bindings(manifest,root)
     used_logs, used_presentations, used_atlas = set(), set(), set()
     groups = {}
 
-    def actual(run):
+    def actual(run, candidate):
         scenario = run["scenario"]
         require(scenario["delivery"] in ("PHONE","ANDROID_TV") and scenario["protection"] == "CLEAR_HEVC"
                 and scenario["decoder_mode"] == "SINGLE" and scenario["feed_count"] in (4,8),
@@ -188,30 +190,59 @@ def evaluate_atlas_trial(manifest, root):
             require(log["sha256"] not in used_atlas, "Reused atlas evidence")
             used_atlas.add(log["sha256"])
         inventory=inspect_atlas_log([artifact(root,x) for x in logs],run["pid"])
-        pubs=[x["fields"] for x in inventory["observations"] if x["event"]=="ARCHIVE_VOD_ATLAS"]
-        matches=[x for x in inventory["clear_codec_bindings"] if x["session"]==run["atlas_session"]]
-        # An isolated stable session trial cannot conceal an unrelated atlas
-        # or an unbound codec recreation by taking a convenient match.
-        codec_events=[x["fields"] for x in inventory["observations"] if x["event"]=="CODEC_ATLAS_CONFIGURED"]
-        require(len(pubs)==len(matches)==len(codec_events)==1, "No unambiguous actual codec/atlas binding")
-        pub, match, codec=pubs[0],matches[0],codec_events[0]
-        require(pub["publication"]["session"]==run["atlas_session"]
-                and pub["atlasCoded"]==match["coded"]==run["coded_geometry"]
-                and int(pub["feeds"])==scenario["feed_count"]
-                and codec["hardware"]=="true" and codec["codec"]==scenario["codec"],
-                "Declared trial does not match actual selected hardware codec/atlas")
+        publications=[x for x in inventory["observations"] if x["event"]=="ARCHIVE_VOD_ATLAS"]
+        codec_events=[x for x in inventory["observations"] if x["event"]=="CODEC_ATLAS_CONFIGURED"]
+        bindings=inventory["clear_codec_bindings"]
+        # A same-APK experiment starts with a verified ordinary atlas on BOTH
+        # sides, then restarts via the explicit A/B action. Exactly two
+        # publications/adapter creations, no unbound third restart or reuse.
+        count=2 if same_apk else 1
+        require(len(publications)==len(bindings)==len(codec_events)==count
+                and all(x["count"]==1 for x in publications+codec_events),
+                "No unambiguous actual codec/atlas binding")
         begin,end=run["idle_ms"][1],run["active_ms"][0]
-        require(begin<=match["publication_elapsed_ms"]<=match["codec_elapsed_ms"]<=end,
-                "Atlas/codec creation not bound to this raw trial startup interval")
-        require(all(begin>=0 for begin in (match["publication_elapsed_ms"],match["codec_elapsed_ms"])),
-                "Invalid monotonic atlas timestamps")
-        source_sets=pub.get("sourceParameterSets","").split(",")
-        require(len(source_sets)==scenario["feed_count"] and all(DIGEST.fullmatch(x) for x in source_sets)
-                and pub.get("sourceCoding"), "Missing exact clear source parameter-set/coding identities")
-        return {"coded":pub["atlasCoded"],"area":int(pub["decodedPixels"]),
-                "source_geometry":pub["sourceGeometry"],"source_parameter_sets":source_sets,
-                "source_coding":pub["sourceCoding"],"rate":pub["atlasRate"],"codec":codec["codec"],
-                "canonical":codec["canonical"],"output_parameter_sets":pub["atlasParameterSets"]}
+        def bound(publication):
+            pub=publication["fields"]
+            session=pub["publication"]["session"]
+            matches=[x for x in bindings if x["session"]==session]
+            codecs=[x["fields"] for x in codec_events if int(x["fields"]["atlasSession"])==session]
+            require(len(matches)==len(codecs)==1, "No unambiguous actual codec/atlas binding")
+            match,codec=matches[0],codecs[0]
+            require(pub["atlasCoded"]==match["coded"]
+                    and int(pub["feeds"])==scenario["feed_count"]
+                    and codec["hardware"]=="true" and codec["codec"]==scenario["codec"],
+                    "Declared trial does not match actual selected hardware codec/atlas")
+            require(begin<=match["publication_elapsed_ms"]<=match["codec_elapsed_ms"]<=end,
+                    "Atlas/codec creation not bound to this raw trial startup interval")
+            source_sets=pub.get("sourceParameterSets","").split(",")
+            require(len(source_sets)==scenario["feed_count"] and all(DIGEST.fullmatch(x) for x in source_sets)
+                    and pub.get("sourceCoding"), "Missing exact clear source parameter-set/coding identities")
+            return ({"coded":pub["atlasCoded"],"area":int(pub["decodedPixels"]),
+                    "source_geometry":pub["sourceGeometry"],"source_parameter_sets":source_sets,
+                    "source_coding":pub["sourceCoding"],"rate":pub["atlasRate"],"codec":codec["codec"],
+                    "canonical":codec["canonical"],"output_parameter_sets":pub["atlasParameterSets"]},
+                    pub,match)
+        ordered=sorted((bound(x) for x in publications),key=lambda x:x[2]["publication_elapsed_ms"])
+        final,pub,match=ordered[-1]
+        require(match["session"]==run["atlas_session"] and final["coded"]==run["coded_geometry"],
+                "Declared trial does not match actual selected hardware codec/atlas")
+        if same_apk:
+            warm,warm_pub,warm_match=ordered[0]
+            require(warm_match["session"]!=match["session"] and
+                    warm_match["codec_elapsed_ms"]<match["publication_elapsed_ms"],
+                    "Trial replacement did not follow the ordinary codec startup")
+            require(warm_pub.get("compactTrial")=="false" and
+                    pub.get("compactTrial")==str(candidate).lower(),
+                    "Actual compact A/B setting not verified")
+            for field in ("source_geometry","source_parameter_sets","source_coding","rate","codec","canonical"):
+                require(warm[field]==final[field], "Warm baseline changed actual "+field)
+            if candidate:
+                require(warm["area"]>final["area"] and warm["output_parameter_sets"]!=final["output_parameter_sets"],
+                        "Compact trial did not reduce the warm baseline")
+            else:
+                require(warm==final, "Ordinary A/B restart changed the baseline atlas")
+            return final,warm
+        return final,None
 
     for pair in pairs:
         a,b=pair["baseline"],pair["candidate"]
@@ -223,7 +254,10 @@ def evaluate_atlas_trial(manifest, root):
                 digest=run[key]["sha256"]
                 require(digest not in seen,"Reused geometry trial "+key)
                 seen.add(digest)
-        before,after=actual(a),actual(b)
+        before,warm_a=actual(a,False)
+        after,warm_b=actual(b,True)
+        if same_apk:
+            require(warm_a==warm_b==before, "Same-APK trials used different warm baselines")
         for field in ("source_geometry","source_parameter_sets","source_coding","rate","codec","canonical"):
             require(before[field]==after[field], "Geometry trial changed actual "+field)
         require(after["area"]<before["area"] and after["coded"]!=before["coded"]
@@ -255,6 +289,7 @@ def evaluate_atlas_trial(manifest, root):
                         "issues":sorted(set(issues))})
     return {"scope":"GEOMETRY_EXPERIMENT_DIAGNOSTIC_COMPARISON","physical_release":"NOT_ELIGIBLE",
             "promotion":"PHYSICAL_PRESENTATION_AND_OWNER_ACCEPTANCE_REQUIRED",
+            "trial_mode":"SAME_APK_AB" if same_apk else "DISTINCT_APK",
             "routes":reports,"issues":sum(bool(x["issues"]) for x in reports)}
 
 

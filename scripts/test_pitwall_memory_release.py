@@ -112,6 +112,7 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
                      "scope=ACTUAL_CREATED_CODEC_NOT_PRESENTATION\n")
                 run.update(atlas_logs=[write("-atlas.log",log)],atlas_session=1,coded_geometry=geometry)
         report=evaluate_atlas_trial(manifest,root)
+        self.assertEqual("DISTINCT_APK",report["trial_mode"])
         self.assertEqual("NOT_ELIGIBLE",report["physical_release"])
         self.assertEqual(0,report["issues"])
         self.assertEqual(3,report["routes"][0]["pairs"])
@@ -129,6 +130,54 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
         first["atlas_logs"]=[helper.evidence(logref["path"],log.replace("elapsedMs=35000","elapsedMs=29000").replace("atlasPublicationElapsedMs=31000","atlasPublicationElapsedMs=28000"))]
         with self.assertRaisesRegex(ValueError,"startup interval"):
             evaluate_atlas_trial(manifest,root)
+
+        # Same APK, warm ordinary playback on BOTH sides, then actual A/B
+        # replacement. Keep separate capture/measurement evidence identities.
+        first["atlas_logs"]=[helper.evidence(logref["path"],log)]
+        import copy
+        same=copy.deepcopy(manifest)
+        same["candidate_commit"]=same["baseline_commit"]
+        same["candidate_apk_sha256"]=same["baseline_apk_sha256"]
+        for i,pair in enumerate(same["pairs"]):
+            for side,run in pair.items():
+                candidate=side=="candidate"
+                run["commit"]=same["baseline_commit"]
+                run["apk_sha256"]=same["baseline_apk_sha256"]
+                for field in ("apk_start","apk_end"):
+                    key=run["capture_binding"][field]["path"]
+                    run["capture_binding"][field]=helper.evidence(key,run["apk_sha256"]+"  /data/app/base.apk\n")
+                name=run["atlas_logs"][0]["path"]
+                original=(root/name).read_text()
+                lines=original.splitlines()
+                warm_pub=lines[1].replace("mixed=false","mixed=false compactTrial=false")
+                warm_codec=lines[2]
+                if candidate:
+                    warm_pub=(warm_pub.replace("128x128","256x128")
+                              .replace("decodedPixels=16384","decodedPixels=32768")
+                              .replace("atlasExtraPixels=0","atlasExtraPixels=16384")
+                              .replace("atlasParameterSets="+"a"*64,"atlasParameterSets="+"b"*64))
+                    warm_codec=(warm_codec.replace("128x128","256x128")
+                                .replace("atlasParameterSets="+"a"*64,"atlasParameterSets="+"b"*64))
+                # Fit two ordered startups inside the existing fixture's
+                # idle-to-active interval. These are synthetic unit records.
+                warm_pub=warm_pub.replace("atlasPublicationElapsedMs=31000","atlasPublicationElapsedMs=30500")
+                warm_codec=warm_codec.replace("elapsedMs=35000","elapsedMs=31000")
+                final_pub=lines[1].replace("atlasSession=1","atlasSession=2").replace(
+                    "atlasPublicationElapsedMs=31000","atlasPublicationElapsedMs=32000").replace(
+                    "mixed=false","mixed=false compactTrial="+str(candidate).lower())
+                final_codec=lines[2].replace("atlasSession=1","atlasSession=2")
+                run["atlas_session"]=2
+                run["atlas_logs"]=[helper.evidence(name,"\n".join([lines[0],warm_pub,warm_codec,final_pub,final_codec])+"\n")]
+        report=evaluate_atlas_trial(same,root)
+        self.assertEqual("SAME_APK_AB",report["trial_mode"])
+        self.assertEqual(0,report["issues"])
+        self.assertEqual("NOT_ELIGIBLE",report["physical_release"])
+        bad=same["pairs"][0]["candidate"]
+        path=bad["atlas_logs"][0]["path"]
+        body=(root/path).read_text()
+        bad["atlas_logs"]=[helper.evidence(path,body.replace("compactTrial=true","compactTrial=false"))]
+        with self.assertRaisesRegex(ValueError,"Actual compact A/B"):
+            evaluate_atlas_trial(same,root)
 
     def test_incomplete_matrix_rejected(self):
         with self.assertRaisesRegex(ValueError, "Missing paired route"):
