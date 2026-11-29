@@ -377,6 +377,7 @@ class FeedPlayer(
         return Triple(allocated, archiveOptionalSoftBudgetBytes, (highUs + 999L) / 1000L)
     }
     private var archiveBufferSourceToken: Any? = null
+    private var archiveBufferScheduler: ArchiveForwardBufferPolicy.SchedulerWindow? = null
         set(value) {
             if (field !== value) steadyFreeTrim.reset()
             field = value
@@ -1361,6 +1362,7 @@ class FeedPlayer(
         archiveForwardBuffers.reset(false)
         val previousArchive = archiveVodSession
         val previousBufferSourceToken = archiveBufferSourceToken
+        val previousBufferScheduler = archiveBufferScheduler
         val previousAudio = archiveSelectedAudioUri
         val previousAudioChildren = archiveAudioChildren
         val previousProgramme = archiveProgrammeLabel
@@ -1387,7 +1389,9 @@ class FeedPlayer(
             val children = audioSources + captionChildren
             val token = Any()
             archiveBufferSourceToken = token
-            archiveForwardBuffers.bindProduction(session.bufferProduction)
+            val scheduler = ArchiveForwardBufferPolicy.SchedulerWindow()
+            archiveBufferScheduler = scheduler
+            archiveForwardBuffers.bindProduction(session.bufferProduction,scheduler)
             observeArchiveChild(video, token, 0)
             children.forEachIndexed { index, child -> observeArchiveChild(child, token, index + 1) }
             // A sparse or shorter text rendition must leave the full video timeline seekable.
@@ -1396,7 +1400,8 @@ class FeedPlayer(
             archiveStartupAtMs = android.os.SystemClock.elapsedRealtime()
             archiveStartupSequence++
             playbackEvent("archive-startup-begin", "generation=$archiveStartupSequence targetMs=$positionMs children=${children.size + 1}")
-            player.setMediaSource(MergingMediaSource(true, video, *children.toTypedArray()), positionMs.coerceAtLeast(0))
+            player.setMediaSource(MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
+                video, *children.toTypedArray()), positionMs.coerceAtLeast(0))
             parkedForArchive = false
             updateMemoryOwner()
             archiveAudioChildren = audioChildren
@@ -1409,7 +1414,8 @@ class FeedPlayer(
             if (archiveVodSession === session) {
                 archiveVodSession = previousArchive
                 archiveBufferSourceToken = previousBufferSourceToken
-                if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction)
+                archiveBufferScheduler = previousBufferScheduler
+                if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction,previousBufferScheduler)
                 else archiveForwardBuffers.unbindProduction()
                 archiveSelectedAudioUri = previousAudio
                 archiveAudioChildren = previousAudioChildren
@@ -1506,6 +1512,7 @@ class FeedPlayer(
         pendingSeekReadyAtMs = null
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
+        archiveBufferScheduler = null
         archiveVodSession?.close(); archiveVodSession = null
         archiveSelectedAudioUri = null
         archiveAudioChildren = emptyList()
@@ -1641,6 +1648,7 @@ class FeedPlayer(
     fun stopProtectedComposedPlayback(positionMs: Long? = null, playWhenReady: Boolean = true, enableVideo: Boolean = initialVideoEnabled) {
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
+        archiveBufferScheduler = null
         outputCadence.composedSingle = false
         val priorProtected = protectedLiveDashSource
         val priorArchive = archiveVodSession
@@ -1796,6 +1804,7 @@ class FeedPlayer(
         if (!releaseGate.beginRelease()) return
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
+        archiveBufferScheduler = null
         memoryOwnerRetired = true
         steadyFreeTrim.reset()
         memoryLoads.clearPending()

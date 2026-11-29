@@ -3644,7 +3644,7 @@ class AppState(
                     if (host.feed.hasRenderedFirstFrame && observedActiveVideoDecoders > 1) throw IOException("Expected one active video decoder; callbacks report $observedActiveVideoDecoders")
                     if (host.feed.hasRenderedFirstFrame && host.feed.activeVideoDecoderHardware == "hardware NO") throw IOException("Composed video selected a software decoder")
                     if (host.feed.hasRenderedFirstFrame && prepared?.compactTrialActive == true &&
-                        prepared?.compactTrialCodecConfigured != true)
+                        prepared?.compactTrialCodecConfigured(host.feed.activeVideoDecoderName) != true)
                         throw IOException("Compact atlas codec identity was not independently confirmed")
                     phase = when {
                         host.feed.player.playbackState == Player.STATE_ENDED -> "ENDED"

@@ -222,12 +222,13 @@ class ArchiveMeasuredLoadControlMedia3Test {
         val ledger = Media3SourceAllocationLedger()
         val policy = ArchiveForwardBufferPolicy(guardInFlightService = true)
         val production = ArchiveForwardBufferPolicy.ProductionWindow()
-        policy.bindProduction(production)
+        val scheduler = ArchiveForwardBufferPolicy.SchedulerWindow()
+        policy.bindProduction(production,scheduler)
         policy.select(true, 1, 2)
         ControlledLane(C.TRACK_TYPE_VIDEO, policy, ledger, backing, 2*block, 0, 6_000_000L).use { v ->
             ControlledLane(C.TRACK_TYPE_AUDIO, policy, ledger, backing, block, 1, 6_000_000L).use { a ->
                 ControlledLane(C.TRACK_TYPE_TEXT, policy, ledger, backing, block, 2, 6_000_000L).use { t ->
-                    val loader = CompositeSequenceableLoader(listOf(v,a,t),
+                    val loader = ArchiveSchedulerFactory(scheduler).create(listOf(v,a,t),
                         listOf(listOf(C.TRACK_TYPE_VIDEO),listOf(C.TRACK_TYPE_AUDIO),listOf(C.TRACK_TYPE_TEXT)))
                     val loading = LoadingInfo.Builder().setPlaybackPositionUs(0).setPlaybackSpeed(1.5f).build()
                     repeat(6) {
@@ -242,6 +243,10 @@ class ArchiveMeasuredLoadControlMedia3Test {
                         t.complete(500)
                         production.record(500,6000,SystemClock.elapsedRealtime())
                     }
+                    // Actual scheduler state is refreshed after the last
+                    // independent caption completion, not inferred from A/V.
+                    assertNull(policy.target(SystemClock.elapsedRealtime(),1.5f))
+                    assertFalse(loader.isLoading)
                     assertNotNull(policy.target(SystemClock.elapsedRealtime(),1.5f))
                     val idle = policy.transferForecast(SystemClock.elapsedRealtime())!!
                     assertEquals(0L,idle.pending)
@@ -252,6 +257,7 @@ class ArchiveMeasuredLoadControlMedia3Test {
                     assertEquals(0L,pending.next)
                     val active = backing.totalBytesAllocated
                     ShadowSystemClock.advanceBy(Duration.ofMillis(501))
+                    assertTrue(loader.isLoading)
                     assertNull(policy.target(SystemClock.elapsedRealtime(),1.5f))
                     assertNull(policy.transferForecast(SystemClock.elapsedRealtime()))
                     assertEquals(active,backing.totalBytesAllocated)

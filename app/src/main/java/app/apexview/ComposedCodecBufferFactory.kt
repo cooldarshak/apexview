@@ -37,7 +37,7 @@ internal class ComposedCodecBufferFactory(
                     .filter { it.type in 32..34 }
                     .map { ClearAtlasCodecIdentity.nalFingerprint(it.type,it.bytes) }
             }.getOrDefault(emptyList())
-            require(ClearCompactAtlasTrial.accepts(compactProof,info.name,info.hardwareAccelerated,
+            require(hevc && ClearCompactAtlasTrial.accepts(compactProof,info.name,info.hardwareAccelerated,
                 protected,configuration.surface != null,ClearAtlasCodecIdentity.fingerprint(fingerprints))) {
                 "Compact atlas actual codec or parameter sets differ from preflight"
             }

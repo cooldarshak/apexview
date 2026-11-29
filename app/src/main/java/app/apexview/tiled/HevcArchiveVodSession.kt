@@ -192,7 +192,9 @@ internal class HevcArchiveVodSession(
     @Volatile private var compactCandidate: HevcUniformArchiveLayout.Candidate? = null
     private var compactDecisionMade = false
     val compactTrialActive: Boolean get() = compactCandidate != null
-    val compactTrialCodecConfigured: Boolean get() = ClearCompactAtlasTrial.isConfigured(atlasDiagnosticSession)
+    fun compactTrialCodecConfigured(actualCodec: String?): Boolean =
+        compactTrialBaseline?.codec == actualCodec && actualCodec != null &&
+            ClearCompactAtlasTrial.isConfigured(atlasDiagnosticSession)
 
     private val compactSourceKeys: List<ClearCompactAtlasTrial.SourceKey>? by lazy {
         sourceInputs.mapIndexed { i, input ->
@@ -723,7 +725,8 @@ internal class HevcArchiveVodSession(
                 // Independently validated actual output, not the source SPS
                 // or a geometry-only guess. The candidate must also pass
                 // exact selected-codec capabilities for its emitted profile.
-                val compactProof = if (compact != null) {
+                val compactProof = if (compact != null &&
+                    synchronized(cacheLock) { initialization == null }) {
                     val baseline = requireNotNull(compactTrialBaseline)
                     val cfg = requireNotNull(outputTrack.hevcConfiguration)
                     val sps = cfg.sps.single()

@@ -48,6 +48,38 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         @Synchronized fun cost(now: Long, speed: Float, requireFreshWindow: Boolean = false): Long? =
             if (samples.ready(now, requireFreshWindow) && samples.sustainable(speed)) samples.worstLoad() else null
     }
+    /** Scalar selected-child state from the actual playback-looper scheduler.
+     * One epoch per selected composite; stale retired composites cannot write.
+     * This is NOT a byte reservation: unknown pending bytes remain unknown. */
+    class SchedulerWindow {
+        private var epoch = 0L
+        private var observed = -1L
+        private var present = 0
+        private var loading = 0
+        @Synchronized fun begin(): Long {
+            observed = -1L; present = 0; loading = 0
+            return ++epoch
+        }
+        @Synchronized fun observe(owner: Long, now: Long, selected: Int, active: Int) {
+            if (owner != epoch) return
+            observed = now
+            present = selected
+            loading = active
+        }
+        @Synchronized fun agrees(now: Long, selected: Int, active: Int): Boolean =
+            observed >= 0L && now >= observed && now - observed <= 2_000L &&
+                present == selected && loading == active
+        @Synchronized fun fields(): String =
+            "schedulerEpoch=$epoch schedulerObservedMs=$observed schedulerSelectedMask=$present schedulerLoadingMask=$loading"
+    }
+    private var scheduler: SchedulerWindow? = null
+    private fun schedulerAgrees(now: Long): Boolean {
+        val selected = if (captionChild > 0) 7 else 3
+        var active = 0
+        for (task in pending.values) active = active or (1 shl task.lane.ordinal)
+        return scheduler?.agrees(now,selected,active) ?: true
+    }
+
     private val video = Samples()
     private val audio = Samples()
     private val caption = Samples()
@@ -64,15 +96,18 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
      * ownership or a forecast of outstanding bytes. */
     @Synchronized fun diagnosticFields(): String =
         "policyId=$diagnosticId generation=$generation eligible=$eligible inFlightGuard=$guardInFlightService " +
-            "audioChild=$audioChild captionChild=$captionChild observedPending=${pending.size}"
-    @Synchronized fun bindProduction(window: ProductionWindow) {
+            "audioChild=$audioChild captionChild=$captionChild observedPending=${pending.size} " +
+            (scheduler?.fields() ?: "schedulerScope=UNOBSERVED")
+    @Synchronized fun bindProduction(window: ProductionWindow, schedulerWindow: SchedulerWindow? = null) {
         production = window
+        scheduler = schedulerWindow
         reset(false)
     }
     /** Retire a session-owned production observer only on source ownership
      * retirement, not when changing its captions or selected audio lane. */
     @Synchronized fun unbindProduction() {
         production = null
+        scheduler = null
         reset(false)
     }
     @Synchronized fun select(enabled: Boolean, audioIndex: Int, captionIndex: Int) {
@@ -152,7 +187,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
      * bytes, since a partially read segment may already occupy those blocks.
      * Missing timestamps, bytes, selection or a stale window yield unknown. */
     @Synchronized fun transferForecast(now: Long): TransferForecast? {
-        if (!eligible || !pendingInventoryComplete || audioChild <= 0 || now < 0L) return null
+        if (!eligible || !pendingInventoryComplete || audioChild <= 0 || now < 0L || !schedulerAgrees(now)) return null
         var pendingBytes = 0L
         var nextBytes = 0L
         for (lane in Lane.entries) {
@@ -179,7 +214,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         else targetInternal(nowMs, speed, true, false)
 
     private fun targetInternal(nowMs: Long, speed: Float, strict: Boolean, resetOnOverrun: Boolean): Target? {
-        if (!eligible || (strict && !pendingInventoryComplete) || !speed.isFinite() || speed !in 0.5f..1.5f ||
+        if (!eligible || (strict && (!pendingInventoryComplete || !schedulerAgrees(nowMs))) || !speed.isFinite() || speed !in 0.5f..1.5f ||
             !video.ready(nowMs, strict) || !audio.ready(nowMs, strict) ||
             !video.sustainable(speed) || !audio.sustainable(speed)) return null
         val producer = production?.cost(nowMs, speed, strict) ?: return null

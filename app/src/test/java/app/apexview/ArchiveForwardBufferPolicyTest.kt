@@ -152,6 +152,39 @@ class ArchiveForwardBufferPolicyTest {
         assertEquals(mandatory,policy.target(2501,1.5f))
     }
 
+    @Test fun actualSchedulerInventoryMustAgreeWithSelectedPendingAndRejectRetiredEpoch() {
+        val policy = ArchiveForwardBufferPolicy(guardInFlightService = true)
+        val production = ArchiveForwardBufferPolicy.ProductionWindow()
+        val scheduler = ArchiveForwardBufferPolicy.SchedulerWindow()
+        val epoch = scheduler.begin()
+        repeat(6) { production.record(500,6000,1000L+it) }
+        policy.bindProduction(production,scheduler)
+        policy.select(true,1,-1)
+        for (lane in 0..1) repeat(6) { n ->
+            val id = lane*100L+n
+            policy.startChild(id,lane,startedMs=1000L+n)
+            policy.complete(id,500,6000,1500L+n,1024L)
+        }
+        assertNull(policy.target(2000,1f))
+        scheduler.observe(epoch,2000,3,0)
+        assertNotNull(policy.target(2000,1f))
+        scheduler.observe(epoch,2001,3,1) // playback thread enqueued video; callback not yet delivered
+        assertNull(policy.target(2001,1f))
+        assertNull(policy.transferForecast(2001))
+        policy.startChild(999,0,startedMs=2001)
+        assertNotNull(policy.target(2001,1f))
+        policy.cancel(999)
+        assertNull(policy.target(2001,1f))
+        scheduler.observe(epoch,2002,3,0)
+        assertNotNull(policy.target(2002,1f))
+        assertNull(policy.target(4003,1f))
+        val replacement = scheduler.begin()
+        scheduler.observe(epoch,4003,3,0)
+        assertNull(policy.target(4003,1f))
+        scheduler.observe(replacement,4003,3,0)
+        assertNotNull(policy.target(4003,1f))
+    }
+
     @Test fun guardedTaskCollisionCannotRequalifyFromFreshSamplesUntilLifecycleReset() {
         val policy = ArchiveForwardBufferPolicy(guardInFlightService = true)
         val producer = ArchiveForwardBufferPolicy.ProductionWindow()
