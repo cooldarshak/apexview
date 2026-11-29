@@ -199,6 +199,7 @@ internal class HevcArchiveVodSession(
     private val compactSourceKeys: List<ClearCompactAtlasTrial.SourceKey>? by lazy {
         sourceInputs.mapIndexed { i, input ->
             val format = input.format ?: return@lazy null
+            if (format.width <= 0 || format.height <= 0 || format.bitrate <= 0) return@lazy null
             val config = validatedInitializations[i].tracks.single().hevcConfiguration ?: return@lazy null
             val identity = ClearAtlasCodecIdentity.fingerprint(config.parameterSetFingerprints) ?: return@lazy null
             ClearCompactAtlasTrial.SourceKey(input.label,identity,format.id,format.width,format.height,format.bitrate)
@@ -221,10 +222,18 @@ internal class HevcArchiveVodSession(
         val atlas = uniformAtlasPlan ?: return null
         val sps = sourceTiles.first().sps
         if (!baseline.matches(compactSourceKeys,atlas.columns*sps.width,atlas.rows*sps.height,rate)) return null
-        compactCandidate = HevcUniformArchiveLayout.candidate(sourceTiles,maximumOutputWidth,
-            HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) { candidate ->
-            HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec,
-                candidate.geometry.codedWidth,candidate.geometry.codedHeight,rate*baseline.speed,sps)
+        // A trial must not require a decoder switch when the user changes
+        // from 1x to the existing supported 1.5x playback mode.
+        try {
+            compactCandidate = HevcUniformArchiveLayout.candidate(sourceTiles,maximumOutputWidth,
+                HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) { candidate ->
+                HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec,
+                    candidate.geometry.codedWidth,candidate.geometry.codedHeight,rate*1.5,sps)
+            }
+        } catch (invalid: IllegalArgumentException) {
+            android.util.Log.w("ApexviewSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED reason=INVALID_GRID")
+        } catch (invalid: IllegalStateException) {
+            android.util.Log.w("ApexviewSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED reason=INVALID_GRID_STATE")
         }
         return compactCandidate
     }
@@ -733,7 +742,7 @@ internal class HevcArchiveVodSession(
                     require(!outputTrack.encrypted && sps.width == compact.geometry.codedWidth &&
                         sps.height == compact.geometry.codedHeight &&
                         HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec,
-                            sps.width,sps.height,sourceRate*baseline.speed,sps)) {
+                            sps.width,sps.height,sourceRate*1.5,sps)) {
                         "Compact atlas output is not supported by the exact baseline codec"
                     }
                     ClearCompactAtlasTrial.CodecProof(baseline.codec,

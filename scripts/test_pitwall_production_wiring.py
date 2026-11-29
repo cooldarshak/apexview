@@ -565,6 +565,22 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("path: app/build/outputs/apk/benchmark/*.apk", workflow)
         self.assertIn("name: pitwall-macrobenchmark-instrumentation", workflow)
 
+    def test_m75_trial_is_opt_in_exact_codec_and_retries_baseline(self):
+        base = "app/src/main/java/app/apexview/"
+        settings = contents(base + "Settings.kt")
+        sender = contents(base + "AppState.kt")
+        archive = contents(base + "tiled/HevcArchiveVodSession.kt")
+        codec = contents(base + "ComposedCodecBufferFactory.kt")
+        self.assertIn('prefs.getBoolean("compactClearAtlasTrial", false)', settings)
+        self.assertIn("compactTrialBaseline = compactTrialBaseline", sender)
+        self.assertIn("HevcArchiveDecoderCapability.supportsExactClearAtlas(baseline.codec", archive)
+        self.assertIn("ClearCompactAtlasTrial.register(atlasDiagnosticSession,it)", archive)
+        self.assertIn("ClearCompactAtlasTrial.accepts(compactProof,info.name", codec)
+        self.assertIn("ClearCompactAtlasTrial.configured(trialSession,compactProof)", codec)
+        self.assertIn("val recoveryGeneration = compositionDiagnosticOwner.begin()", sender)
+        self.assertIn("suppressCompactTrial = true", sender)
+        self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
+
     def test_architecture_g_requires_explicit_workflow_dispatch(self):
         workflow = contents(".github/workflows/android-debug-apk.yml")
         push = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:\n", 1)[0]
@@ -685,7 +701,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("private val uniformAtlasPlan:", archive)
         self.assertIn("private val uniformCells:", archive)
         self.assertIn("val mixedInputs = sourceTiles", archive)
-        self.assertIn("val cells = mixedAtlas?.cells ?: uniformCells", archive)
+        self.assertIn("val cells = mixedAtlas?.cells ?: compact?.cells ?: uniformCells", archive)
 
 
     def test_batch12_hardening_media3_source_ownership_is_transactional(self):
@@ -1139,7 +1155,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("preparedSession.installPreparedTracks(stableAudioUris, captionSources)", capture)
         self.assertIn("preparedSession.discoverOptionalTracks(", capture)
         self.assertIn("archiveCaptionChildren[archiveProgrammeLabel]", player)
-        self.assertIn("MergingMediaSource(true, video, *children.toTypedArray())", player)
+        self.assertIn("MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),", player)
+        self.assertIn("video, *children.toTypedArray()", player)
         self.assertIn("CaptionPolicy.castProgramme(group.getTrackFormat(index).id) == programme", receiver)
         self.assertIn("archiveProgrammeLabel = label", player)
         self.assertIn("captionOutputReady", viewer)
@@ -1177,6 +1194,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("canvas.drawRenderNode(content)", overlay)
         self.assertIn("surface.unlockCanvasAndPost(canvas)", overlay)
         self.assertIn("overlay.submit(targetSurface, width, height)", gpu)
+        self.assertIn("overlayProducer.attach()", gpu)
+        self.assertIn("finally { overlayProducer.detach() }", gpu)
+        self.assertIn("overlayProducer.retire {", gpu)
         self.assertNotIn("BakedCastGpuCapture", contents(base + "scene/ProtectedDecoderSceneView.kt"))
         self.assertIn("BakedCastCaptureAndroidTest", contents("scripts/run_rendernode_instrumentation.sh"))
 

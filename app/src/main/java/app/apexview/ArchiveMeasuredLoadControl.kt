@@ -76,6 +76,7 @@ internal class ArchiveMeasuredLoadControl(
             " delegateContinue=$normal actualContinue=$result activeBytes=$bytes" +
             " targetLowUs=${target?.lowUs ?: -1L} targetHighUs=$high scope=SAMPLED_DECISION" +
             " pendingTransferEstimateBytes=${forecast?.pending ?: -1L} nextIdleLaneTransferEstimateBytes=${forecast?.next ?: -1L}" +
+            " declaredPendingRequestBytes=${forecast?.declaredPending ?: -1L}" +
             " transferEstimateScope=OBSERVED_MAX_NOT_ALLOCATOR_OR_ADMISSION")
     }
 

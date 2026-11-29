@@ -172,8 +172,16 @@ class ArchiveForwardBufferPolicyTest {
         assertNull(policy.target(2001,1f))
         assertNull(policy.transferForecast(2001))
         policy.startChild(999,0,startedMs=2001)
-        assertNotNull(policy.target(2001,1f))
+        assertNull(policy.target(2001,1f)) // Unknown HTTP range cannot qualify a guarded hold.
+        assertNull(policy.transferForecast(2001)?.declaredPending)
         policy.cancel(999)
+        policy.startChild(1000,0,startedMs=2001,requestedBytes=4096L)
+        assertNotNull(policy.target(2001,1f))
+        assertEquals(4096L,policy.transferForecast(2001)?.declaredPending)
+        policy.startChild(1001,0,startedMs=2001,requestedBytes=1024L)
+        assertNull(policy.target(2001,1f)) // One loader flag cannot establish two tasks.
+        policy.cancel(1001)
+        policy.cancel(1000)
         assertNull(policy.target(2001,1f))
         scheduler.observe(epoch,2002,3,0)
         assertNotNull(policy.target(2002,1f))

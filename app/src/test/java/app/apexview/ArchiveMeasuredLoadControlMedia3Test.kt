@@ -200,7 +200,8 @@ class ArchiveMeasuredLoadControlMedia3Test {
         override fun continueLoading(loadingInfo: LoadingInfo): Boolean {
             if (pending) return false
             pending = true
-            policy.startChild(++task, child, startedMs = SystemClock.elapsedRealtime())
+            policy.startChild(++task, child, startedMs = SystemClock.elapsedRealtime(),
+                requestedBytes = bytesPerGroup.toLong())
             // Real composite scheduler does not move a frontier until completion.
             return false
         }
@@ -254,6 +255,7 @@ class ArchiveMeasuredLoadControlMedia3Test {
                     loader.continueLoading(loading)
                     val pending = policy.transferForecast(SystemClock.elapsedRealtime())!!
                     assertEquals(4L*block,pending.pending)
+                    assertEquals(4L*block,pending.declaredPending)
                     assertEquals(0L,pending.next)
                     val active = backing.totalBytesAllocated
                     ShadowSystemClock.advanceBy(Duration.ofMillis(501))

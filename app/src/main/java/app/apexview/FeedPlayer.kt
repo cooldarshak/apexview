@@ -1256,7 +1256,7 @@ class FeedPlayer(
             " observedElapsedMs=${android.os.SystemClock.elapsedRealtime()} eventElapsedMs=${info.elapsedRealtimeMs}" +
             " task=${info.loadTaskId} child=$child retry=$retryCount" +
             " mediaStartMs=${data.mediaStartTimeMs} mediaEndMs=${data.mediaEndTimeMs}" +
-            " durationMs=${info.loadDurationMs} bytesLoaded=${info.bytesLoaded}")
+            " durationMs=${info.loadDurationMs} bytesLoaded=${info.bytesLoaded} requestedBytes=${info.dataSpec.length}")
     }
 
     private fun observeArchiveChild(source: androidx.media3.exoplayer.source.MediaSource,
@@ -1269,7 +1269,7 @@ class FeedPlayer(
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
                     if (current() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                         archiveForwardBuffers.startChild(loadEventInfo.loadTaskId, child, retryCount,
-                            loadEventInfo.elapsedRealtimeMs)
+                            loadEventInfo.elapsedRealtimeMs, loadEventInfo.dataSpec.length)
                         logArchiveChildLoad(child, "START", loadEventInfo, mediaLoadData, retryCount)
                     }
                 }

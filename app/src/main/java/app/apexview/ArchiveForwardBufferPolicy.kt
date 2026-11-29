@@ -76,8 +76,14 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     private fun schedulerAgrees(now: Long): Boolean {
         val selected = if (captionChild > 0) 7 else 3
         var active = 0
-        for (task in pending.values) active = active or (1 shl task.lane.ordinal)
-        return scheduler?.agrees(now,selected,active) ?: true
+        if (scheduler == null) return true
+        for (task in pending.values) {
+            val bit = 1 shl task.lane.ordinal
+            // One boolean child loader cannot prove two concurrent tasks.
+            if (active and bit != 0) return false
+            active = active or bit
+        }
+        return scheduler?.agrees(now,selected,active) == true
     }
 
     private val video = Samples()
@@ -88,7 +94,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     private var captionChild = -1
     private var production: ProductionWindow? = null
     private var generation = 0L
-    private data class Pending(val generation: Long, val lane: Lane, val startedMs: Long?)
+    private data class Pending(val generation: Long, val lane: Lane, val startedMs: Long?,
+                               val requestedBytes: Long?)
     private val pending = LinkedHashMap<Long, Pending>()
     private var pendingInventoryComplete = true
     /** Call only for active diagnostics, on either Media3's playback or app looper.
@@ -132,7 +139,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         reset()
         pendingInventoryComplete = complete
     }
-    @Synchronized fun startChild(taskId: Long, child: Int, retryCount: Int = 0, startedMs: Long? = null) {
+    @Synchronized fun startChild(taskId: Long, child: Int, retryCount: Int = 0, startedMs: Long? = null,
+                                 requestedBytes: Long? = null) {
         val lane = when {
             child == 0 -> Lane.VIDEO
             child > 0 && child == audioChild -> Lane.AUDIO
@@ -143,9 +151,9 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         // Media3 1.11.1 reports every retry start. A successful retry is
         // not a clean delivery observation; require fresh selected loads.
         if (retryCount != 0) { invalidateHistory(unknownTask = true); return }
-        start(taskId, lane, startedMs)
+        start(taskId, lane, startedMs, requestedBytes)
     }
-    @Synchronized fun start(taskId: Long, lane: Lane, startedMs: Long? = null) {
+    @Synchronized fun start(taskId: Long, lane: Lane, startedMs: Long? = null, requestedBytes: Long? = null) {
         if (!eligible) return
         if (guardInFlightService && (pending.size >= 128 || pending.containsKey(taskId))) {
             // A collision/overflow destroys exact task identity. Clearing history
@@ -159,7 +167,8 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
             pendingInventoryComplete = false
             pending.remove(pending.keys.first())
         }
-        pending[taskId] = Pending(generation, lane, startedMs)
+        pending[taskId] = Pending(generation, lane, startedMs,
+            requestedBytes?.takeIf { it in 1..Int.MAX_VALUE.toLong() })
     }
     @Synchronized fun cancel(taskId: Long) { pending.remove(taskId) }
     @Synchronized fun failure(taskId: Long) {
@@ -179,7 +188,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         }
         samples.add(loadMs.coerceAtLeast(1), mediaMs, nowMs, transferredBytes)
     }
-    data class TransferForecast(val pending: Long, val next: Long)
+    data class TransferForecast(val pending: Long, val next: Long, val declaredPending: Long? = null)
 
     /** Observed full-segment transfer estimates, NOT exact scheduler reservations,
      * SampleQueue ownership, or a bound on future data. Pending tasks and next
@@ -199,7 +208,11 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
                     now - it.startedMs > 120_000L) }) return null
             if (count == 0) nextBytes += size else pendingBytes += size * count
         }
-        return TransferForecast(pendingBytes, nextBytes)
+        // DataSpec.length is a declared total request range, NOT bytes
+        // remaining, active SampleQueue allocation or future reservation.
+        val declared = if (pending.values.all { it.requestedBytes != null })
+            pending.values.sumOf { requireNotNull(it.requestedBytes) } else null
+        return TransferForecast(pendingBytes, nextBytes, declared)
     }
     data class Target(val lowUs: Long, val highUs: Long, val generation: Long)
     @Synchronized fun target(nowMs: Long, speed: Float): Target? =
@@ -217,6 +230,10 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         if (!eligible || (strict && (!pendingInventoryComplete || !schedulerAgrees(nowMs))) || !speed.isFinite() || speed !in 0.5f..1.5f ||
             !video.ready(nowMs, strict) || !audio.ready(nowMs, strict) ||
             !video.sustainable(speed) || !audio.sustainable(speed)) return null
+        // The real Media3 scheduler can start an unbounded HTTP request.
+        // Without a declared range, do not promote a guarded hold from
+        // historical completed transfer sizes. Baseline policy unchanged.
+        if (strict && scheduler != null && pending.values.any { it.requestedBytes == null }) return null
         val producer = production?.cost(nowMs, speed, strict) ?: return null
         val hasCaption = captionChild > 0
         if (hasCaption && (!caption.ready(nowMs, strict) || !caption.sustainable(speed))) return null

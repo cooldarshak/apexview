@@ -1015,6 +1015,15 @@ class AppState(
             message = castStatus
             return
         }
+        // Compact geometry is a clear-local A/B only. Both Cast routes
+        // keep their already verified baseline geometry and receiver contract.
+        if (singleDecoderScenePlayer?.archiveSceneSession?.compactTrialActive == true) {
+            castStatus = "Restoring the standard atlas before Cast. Retry Cast once local playback is ready."
+            message = castStatus
+            if (!archiveCompositionStarting)
+                startArchiveSingleDecoderComposition(castTiles.first().contentId, suppressCompactTrial = true)
+            return
+        }
         val selectedQualities = castTiles.map(::qualityFor)
         val requestedHeights = castTiles.map { it.feed.sourceStream.profileLabel }
             .zip(selectedQualities.map { it.targetHeight }).toMap()
@@ -3438,7 +3447,6 @@ class AppState(
         var failure: String? = null
         var useExistingBackend = false
         var retryableFailure = false
-        var retryWithoutCompact = false
         fun resumeNativeFallback() {
             if (replacingActiveScene || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
             singleDecoderFallbackTileId = host.id
@@ -3698,8 +3706,8 @@ class AppState(
                 failure = DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(400)
                 val failedAt = phase
                 phase = "FAILED"
-                retryWithoutCompact = transferred && prepared?.compactTrialActive == true
-                retryableFailure = retryWithoutCompact || when (error) {
+                val retryWithoutCompact = prepared?.compactTrialActive == true && startup.sourceDecodersTouched
+                retryableFailure = when (error) {
                     is app.apexview.tiled.ArchiveVodMediaException -> error.retryable
                     else -> app.apexview.tiled.CaptureFailure.from(error).retryable
                 }
@@ -3707,6 +3715,24 @@ class AppState(
                 singleDecoderFailure = failure
                 // Preserve the failure evidence before restore cancels this capture's ownership.
                 diagnostic()
+                if (retryWithoutCompact) {
+                    // restore() revokes the failed publisher and cancels this
+                    // capture. Fence recovery with a NEW generation, never
+                    // allow the failed scene's old callback to start a player.
+                    restore()
+                    val recoveryGeneration = compositionDiagnosticOwner.begin()
+                    val recoveryIds = selected.map { it.id to it.feed }
+                    message = "Compact atlas rejected. Restoring the original atlas."
+                    android.util.Log.w("ApexviewSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED retry=BASELINE_AFTER_HANDOFF")
+                    playbackWork.scheduleRetry(scope,500L) {
+                        if (compositionDiagnosticOwner.isOwner(recoveryGeneration) &&
+                            settings.decoderMode == DecoderMode.SINGLE && playbackWork.capture == null &&
+                            !singleDecoderSceneActive && !castingActive && !castPlaybackHandedOff &&
+                            tiles.map { it.id to it.feed } == recoveryIds)
+                            startArchiveSingleDecoderComposition(contentId, attempt + 1, suppressCompactTrial = true)
+                    }
+                    return@launchCapture
+                }
                 if (startup.sourceDecodersTouched) restore()
                 else if (replacingActiveScene) {
                     // A failed quality preflight must not tear down an already working
@@ -3742,7 +3768,7 @@ class AppState(
                     if (compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
                         settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id } == originalIds && !singleDecoderSceneActive) {
                         startArchiveSingleDecoderComposition(contentId, attempt + 1,
-                            suppressCompactTrial = suppressCompactTrial || retryWithoutCompact)
+                            suppressCompactTrial = suppressCompactTrial)
                     }
                 }
             }
