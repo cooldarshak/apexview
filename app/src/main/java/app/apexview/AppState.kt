@@ -7702,7 +7702,7 @@ class AppState(
             return true
         }
         when (event.keyCode) {
-            android.view.KeyEvent.KEYCODE_HEADSETOOK, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (first) togglePlay()
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (first) togglePlay()
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> if (first && !playing) togglePlay()
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_STOP -> if (first && playing) togglePlay()
             android.view.KeyEvent.KEYCODE_CAPTIONS -> if (first) {

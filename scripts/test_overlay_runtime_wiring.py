@@ -78,7 +78,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         app = source("AppState.kt")
         controls = source("ForegroundMediaControls.kt")
         self.assertIn('MediaSession(context, "PitwallPlayback")', controls)
-        self.assertIn("KEYCODE_HEADSETOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE", controls)
+        self.assertIn("KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE", controls)
         self.assertIn("ForegroundMediaPolicy.firstPress(event.action, event.repeatCount)", controls)
         self.assertIn("visible && interactive && hasFeeds && !remote", controls)
         self.assertIn("session.release()", controls)

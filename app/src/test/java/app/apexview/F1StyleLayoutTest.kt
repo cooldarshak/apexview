@@ -292,7 +292,7 @@ class F1StyleLayoutTest {
         assertFalse(ForegroundMediaPolicy.eligible(true, false, true, false))
         assertFalse(ForegroundMediaPolicy.eligible(true, true, true, true))
         assertFalse(ForegroundMediaPolicy.eligible(true, true, false, false))
-        assertEquals(MediaPlaybackCommand.TOGGLE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_HEADSETOOK))
+        assertEquals(MediaPlaybackCommand.TOGGLE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_HEADSETHOOK))
         assertEquals(MediaPlaybackCommand.TOGGLE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
         assertEquals(MediaPlaybackCommand.PLAY, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
         assertEquals(MediaPlaybackCommand.PAUSE, ForegroundMediaPolicy.command(android.view.KeyEvent.KEYCODE_MEDIA_STOP))

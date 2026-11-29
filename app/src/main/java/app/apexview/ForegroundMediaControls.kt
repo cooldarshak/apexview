@@ -21,7 +21,7 @@ internal object ForegroundMediaPolicy {
     fun eligible(visible: Boolean, interactive: Boolean, hasFeeds: Boolean, remote: Boolean) =
         visible && interactive && hasFeeds && !remote
     fun command(key: Int): MediaPlaybackCommand? = when (key) {
-        KeyEvent.KEYCODE_HEADSETOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> MediaPlaybackCommand.TOGGLE
+        KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> MediaPlaybackCommand.TOGGLE
         KeyEvent.KEYCODE_MEDIA_PLAY -> MediaPlaybackCommand.PLAY
         KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> MediaPlaybackCommand.PAUSE
         else -> null
