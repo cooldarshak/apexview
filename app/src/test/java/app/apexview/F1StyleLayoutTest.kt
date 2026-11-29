@@ -90,4 +90,16 @@ class F1StyleLayoutTest {
             dedicatedMapAllowed = false)
         assertEquals(1920f, host.slots.single().w, 0.1f)
     }
+    @Test fun towerWidthRangePreservesMinimumAndCapsAgainstRemainingWidth() {
+        val (space, radio) = Layouts.radioDock(1920f, 1080f, 0.25f)
+        val range = Layouts.tvTowerWidthRange(space.w, 100f)
+        assertEquals(100f, range.start, 0.01f)
+        assertEquals(864f, range.endInclusive, 0.01f)
+        assertEquals(1152f, Layouts.tvTowerWidthRange(1920f, 100f).endInclusive, 0.01f)
+        val plan = Layouts.withF1Panels(LayoutMode.F1_STACK, 4, space.w, space.h,
+            true, true, 1152f, 100f, landscape = true)
+        assertEquals(range.endInclusive, plan.tower.w, 0.01f)
+        assertEquals(radio.x, plan.tower.x + plan.tower.w, 0.01f)
+        assertTrue(plan.slots.none { radio.overlaps(it) || plan.tower.overlaps(it) })
+    }
 }

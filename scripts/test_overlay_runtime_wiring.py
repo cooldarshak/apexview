@@ -305,7 +305,9 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("if (down) showChrome()", focused)
         self.assertIn("TOWER_MIN_WIDTH_DP = 100f", app)
         width = app.split("internal fun towerWidthRange", 1)[1].split("internal fun tvTowerWidthFor", 1)[0]
-        self.assertIn("Layouts.tvTowerWidthRange(width, TOWER_MIN_WIDTH_DP * density)", width)
+        # A visible radio dock reduces the usable landscape width; portrait/no dock uses full width.
+        self.assertIn("val usableWidth = radioDockArea?.takeIf { canvasW > canvasH }?.x ?: width", width)
+        self.assertIn("Layouts.tvTowerWidthRange(usableWidth, TOWER_MIN_WIDTH_DP * density)", width)
         self.assertIn("minOf(TOWER_MIN_WIDTH_DP * density, maxWidth)", width)
         self.assertIn("remoteFeedEdit(app, tile, resize = false)", viewer)
         self.assertIn("remoteFeedEdit(app, tile, resize = true)", viewer)
