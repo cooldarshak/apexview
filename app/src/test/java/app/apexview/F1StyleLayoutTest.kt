@@ -158,7 +158,7 @@ class F1StyleLayoutTest {
         }
         assertNull(AdaptiveFeedResize.solve(area, Slot(1250f, 0f, 180f), 4, false, listOf(tower), 48f))
     }
-    @Test fun exteriorLabelsAvoidCircuitAndOtherNamesOnConcaveMap() {
+    @Test fun calloutsAvoidRacingLineAndOtherNamesOnConcaveMap() {
         val outline = floatArrayOf(80f,60f, 240f,60f, 240f,120f, 160f,120f,
             160f,240f, 80f,240f)
         val packing = CircuitLabels(outline, 340f, 300f, 28f, 12f, 4f)
@@ -166,9 +166,9 @@ class F1StyleLayoutTest {
         packing.beginFrame()
         val labels = (1..22).map { requireNotNull(packing.place(it.toString(), 120f, 60f)) }
         assertEquals(22, labels.distinct().size)
-        labels.forEach { assertTrue(CircuitLabels.outside(outline, it, 4f)) }
-        assertFalse(CircuitLabels.outside(outline, LabelCell(90f, 80f, 28f, 12f), 4f))
-        assertFalse(CircuitLabels.outside(outline, LabelCell(90f, 56f, 28f, 12f), 4f))
+        labels.forEach { assertTrue(CircuitLabels.clearsTrack(outline, it, 4f)) }
+        assertTrue(CircuitLabels.clearsTrack(outline, LabelCell(90f, 80f, 28f, 12f), 4f))
+        assertFalse(CircuitLabels.clearsTrack(outline, LabelCell(90f, 56f, 28f, 12f), 4f))
     }
 
     @Test fun radioNewestFirstKeepsReplayCutoff() {
@@ -250,13 +250,13 @@ class F1StyleLayoutTest {
         for (frame in 0..60) {
             labels.beginFrame(frame * 16L)
             val cell = requireNotNull(labels.place("VER", 80f + frame * 1.2f, 50f))
-            assertTrue(CircuitLabels.outside(outline, cell, 4f))
+            assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
             before?.let { assertTrue(cell.x - it.x in 0.2f..3f) }
             before = cell
         }
     }
 
-    @Test fun continuousExteriorLabelsStayOutsideAroundCornersAndClusters() {
+    @Test fun continuousCalloutsClearRacingLineAroundCornersAndClusters() {
         val outline = floatArrayOf(60f,60f, 260f,60f, 260f,120f, 165f,120f,
             165f,240f, 60f,240f)
         val labels = CircuitLabels(outline, 350f, 310f, 22f, 10f, 4f)
@@ -266,11 +266,45 @@ class F1StyleLayoutTest {
             val y = 60f + maxOf(0, frame - 50) * 2f
             val placed = (1..22).map { i -> requireNotNull(labels.place(i.toString(), x - i * 0.4f, y)) }
             placed.forEachIndexed { i, cell ->
-                assertTrue("inside at frame $frame", CircuitLabels.outside(outline, cell, 4f))
+                assertTrue("track overlap at frame $frame", CircuitLabels.clearsTrack(outline, cell, 4f))
                 assertTrue(placed.drop(i+1).none { other ->
                     cell.x < other.x + other.w && other.x < cell.x + cell.w &&
                         cell.y < other.y + other.h && other.y < cell.y + cell.h })
             }
+        }
+    }
+
+    @Test fun referenceCalloutFollowsDriverInClearInteriorAlongBottomStraight() {
+        val outline = floatArrayOf(50f, 50f, 250f, 50f, 250f, 170f, 50f, 170f)
+        val labels = CircuitLabels(outline, 310f, 230f, 22f, 12f, 4f)
+        var previous: LabelCell? = null
+        for (frame in 0..60) {
+            val x = 100f + frame * 1.5f
+            labels.beginFrame(frame * 16L)
+            val cell = requireNotNull(labels.place("VER", x, 170f))
+            assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
+            assertTrue(cell.x > 50f && cell.x + cell.w < x)
+            assertTrue(cell.y > 50f && cell.y + cell.h < 170f)
+            assertTrue(x - (cell.x + cell.w) < 12f)
+            assertTrue(170f - (cell.y + cell.h) < 12f)
+            previous?.let { assertTrue(cell.x - it.x in 0.5f..2.5f) }
+            previous = cell
+        }
+    }
+
+    @Test fun referenceCalloutTracksVerticalMotionWithoutStationarySlots() {
+        val outline = floatArrayOf(50f, 50f, 250f, 50f, 250f, 220f, 50f, 220f)
+        val labels = CircuitLabels(outline, 310f, 280f, 22f, 12f, 4f)
+        var previous: LabelCell? = null
+        for (frame in 0..60) {
+            val y = 85f + frame * 1.5f
+            labels.beginFrame(frame * 16L)
+            val cell = requireNotNull(labels.place("VER", 250f, y))
+            assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
+            assertTrue(cell.x + cell.w < 250f && cell.y + cell.h < y)
+            assertTrue(250f - cell.x - cell.w < 12f)
+            previous?.let { assertTrue(cell.y - it.y in 0.5f..2.5f) }
+            previous = cell
         }
     }
 

@@ -5,10 +5,10 @@ import kotlin.math.floor
 
 internal data class LabelCell(val x: Float, val y: Float, val w: Float, val h: Float)
 
-/** Continuous exterior positioning. Cache conservative safe top-left regions, not label slots. */
+/** Driver-relative callouts. Cache conservative track-stroke-clear top-left regions, not label slots. */
 internal class CircuitLabels(
     outline: FloatArray, private val width: Float, private val height: Float,
-    private val labelWidth: Float, private val labelHeight: Float, clearance: Float,
+    private val labelWidth: Float, private val labelHeight: Float, private val clearance: Float,
     exclusions: List<LabelCell> = emptyList(),
 ) {
     private val cells: List<LabelCell>
@@ -40,12 +40,9 @@ internal class CircuitLabels(
             val left = (width - cols * stepX) / 2f + (stepX - labelWidth) / 2f
             val top = (height - rows * stepY) / 2f + (stepY - labelHeight) / 2f
             val blocked = BooleanArray(cols)
-            val crossings = FloatArray(outline.size / 2)
             for (row in 0 until rows) {
                 blocked.fill(false)
-                var crossingCount = 0
                 val y = top + row * stepY
-                val midY = y + labelHeight / 2f
                 var j = outline.size - 2
                 // Scan each segment once per row, rather than once per cell.
                 for (i in outline.indices step 2) {
@@ -58,16 +55,11 @@ internal class CircuitLabels(
                             .toInt().coerceAtMost(cols - 1)
                         for (col in first..last) blocked[col] = true
                     }
-                    if ((ay > midY) != (by > midY)) crossings[crossingCount++] =
-                        (bx - ax) * (midY - ay) / (by - ay) + ax
                     j = i
                 }
-                java.util.Arrays.sort(crossings, 0, crossingCount)
-                var crossing = 0
                 for (col in 0 until cols) {
                     val x = left + col * stepX
-                    while (crossing < crossingCount && crossings[crossing] <= x + labelWidth / 2f) crossing++
-                    if (!blocked[col] && (crossingCount - crossing) % 2 == 0)
+                    if (!blocked[col])
                         found.add(LabelCell(x, y, labelWidth, labelHeight))
                 }
             }
@@ -79,19 +71,17 @@ internal class CircuitLabels(
     }
 
     /** A region is safe only if the union of ALL possible label rectangles
-     * in that region lies outside the outline and static annotations. */
+     * in that region clears the racing line and static annotations. Open space
+     * on either side of the line is valid, including the circuit interior. */
     private fun buildContinuousRegions(outline: FloatArray, clearance: Float, exclusions: List<LabelCell>) {
         if (outline.size < 6 || outline.size % 2 != 0 || width < labelWidth ||
             height < labelHeight || labelWidth <= 0f || labelHeight <= 0f) return
         val blocked = BooleanArray(columns)
-        val crossings = FloatArray(outline.size / 2)
         for (row in 0 until rows) {
             rowStarts[row] = runs.size
             blocked.fill(false)
             val top = row * stepY
             val bottom = minOf(rangeY, top + stepY)
-            val midY = (top + bottom + labelHeight) / 2f
-            var crossingCount = 0
             var j = outline.size - 2
             for (i in outline.indices step 2) {
                 val ax = outline[j]; val ay = outline[j + 1]
@@ -102,21 +92,15 @@ internal class CircuitLabels(
                     val last = floor((maxOf(ax, bx) + clearance) / stepX).toInt().coerceAtMost(columns - 1)
                     for (col in first..last) blocked[col] = true
                 }
-                if ((ay > midY) != (by > midY)) crossings[crossingCount++] =
-                    (bx - ax) * (midY - ay) / (by - ay) + ax
                 j = i
             }
-            java.util.Arrays.sort(crossings, 0, crossingCount)
-            var crossing = 0
             var runStart = -1
             for (col in 0..columns) {
                 var available = false
                 if (col < columns) {
                     val left = col * stepX
                     val right = minOf(rangeX, left + stepX)
-                    val midX = (left + right + labelWidth) / 2f
-                    while (crossing < crossingCount && crossings[crossing] <= midX) crossing++
-                    available = !blocked[col] && (crossingCount - crossing) % 2 == 0 &&
+                    available = !blocked[col] &&
                         exclusions.none { e -> left < e.x + e.w && e.x < right + labelWidth &&
                             top < e.y + e.h && e.y < bottom + labelHeight }
                     safe[row * columns + col] = available
@@ -179,12 +163,16 @@ internal class CircuitLabels(
     fun place(number: String, x: Float, y: Float): LabelCell? {
         if (!x.isFinite() || !y.isFinite()) return null
         val old = previous[number]?.takeIf { it.frame == frame - 1 || it.frame == frame }
-        val targetX = x - labelWidth / 2f
-        val targetY = y - labelHeight / 2f
+        // Reference-style upper-left callout: the underline ends near the dot.
+        // Translate the previous pose with the driver; prefer nearby clear space
+        // rather than anchoring names to the exterior perimeter.
+        val anchorGap = maxOf(2f, clearance * 0.65f)
+        val targetX = x - labelWidth - anchorGap
+        val targetY = y - labelHeight - anchorGap
         val predictedX = old?.let { it.x + x - it.carX } ?: targetX
         val predictedY = old?.let { it.y + y - it.carY } ?: targetY
-        val preferredX = targetX * 0.85f + predictedX * 0.15f
-        val preferredY = targetY * 0.85f + predictedY * 0.15f
+        val preferredX = targetX * 0.80f + predictedX * 0.20f
+        val preferredY = targetY * 0.80f + predictedY * 0.20f
         var bestX = Float.NaN
         var bestY = Float.NaN
         var best = Float.MAX_VALUE
@@ -243,7 +231,7 @@ internal class CircuitLabels(
         if (old != null) {
             val smoothX = predictedX + (bestX - predictedX) * 0.45f
             val smoothY = predictedY + (bestY - predictedY) * 0.45f
-            // Never publish an interpolated position unless it is exterior.
+            // Never publish an interpolated position unless it clears the racing line.
             if (safeAt(smoothX, smoothY) && free(smoothX, smoothY)) {
                 bestX = smoothX; bestY = smoothY
             }
@@ -257,6 +245,23 @@ internal class CircuitLabels(
     }
 
     companion object {
+        /** Conservative full-callout rectangle check, including the underline.
+         * No polygon-interior restriction: only the racing line is forbidden. */
+        fun clearsTrack(outline: FloatArray, cell: LabelCell, clearance: Float): Boolean {
+            if (outline.size < 6 || outline.size % 2 != 0 || cell.w <= 0f || cell.h <= 0f) return false
+            val l = cell.x - clearance; val r = cell.x + cell.w + clearance
+            val t = cell.y - clearance; val b = cell.y + cell.h + clearance
+            var j = outline.size - 2
+            for (i in outline.indices step 2) {
+                val ax = outline[j]; val ay = outline[j + 1]
+                val bx = outline[i]; val by = outline[i + 1]
+                if (maxOf(ax, bx) >= l && minOf(ax, bx) <= r &&
+                    maxOf(ay, by) >= t && minOf(ay, by) <= b) return false
+                j = i
+            }
+            return true
+        }
+
         /** Reject inside labels and any rectangle which a segment may touch.
          * Segment bounding-box rejection is intentionally conservative. */
         fun outside(outline: FloatArray, cell: LabelCell, clearance: Float): Boolean {
