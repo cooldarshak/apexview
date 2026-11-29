@@ -89,6 +89,14 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         video.clear(); audio.clear(); caption.clear()
         if (!enabled) { audioChild = -1; captionChild = -1 }
     }
+    // Internal safety invalidation is not a source/seek lifecycle reset.
+    // If it drops outstanding task identities, clean future completions
+    // cannot establish exact inventory until the next explicit reset.
+    private fun invalidateHistory(unknownTask: Boolean = false) {
+        val complete = pendingInventoryComplete && pending.isEmpty() && !unknownTask
+        reset()
+        pendingInventoryComplete = complete
+    }
     @Synchronized fun startChild(taskId: Long, child: Int, retryCount: Int = 0, startedMs: Long? = null) {
         val lane = when {
             child == 0 -> Lane.VIDEO
@@ -99,7 +107,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         if (!eligible) return
         // Media3 1.11.1 reports every retry start. A successful retry is
         // not a clean delivery observation; require fresh selected loads.
-        if (retryCount != 0) { reset(); return }
+        if (retryCount != 0) { invalidateHistory(unknownTask = true); return }
         start(taskId, lane, startedMs)
     }
     @Synchronized fun start(taskId: Long, lane: Lane, startedMs: Long? = null) {
@@ -108,8 +116,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
             // A collision/overflow destroys exact task identity. Clearing history
             // alone must not allow requalification while a discarded task can
             // still be in flight. Wait for an explicit lifecycle reset.
-            reset()
-            pendingInventoryComplete = false
+            invalidateHistory(unknownTask = true)
             return
         }
         if (pending.containsKey(taskId)) pendingInventoryComplete = false
@@ -121,14 +128,14 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
     }
     @Synchronized fun cancel(taskId: Long) { pending.remove(taskId) }
     @Synchronized fun failure(taskId: Long) {
-        if (pending.containsKey(taskId)) reset()
+        if (pending.remove(taskId) != null) invalidateHistory(unknownTask = true)
     }
     @Synchronized fun complete(taskId: Long, loadMs: Long, mediaMs: Long, nowMs: Long,
                                transferredBytes: Long = -1L) {
         val owner = pending.remove(taskId) ?: return
         if (!eligible || owner.generation != generation) return
         if (loadMs !in 0..60_000 || mediaMs !in 500..15_000 || nowMs < 0) {
-            reset(); return
+            invalidateHistory(); return
         }
         val samples = when (owner.lane) {
             Lane.VIDEO -> video
@@ -189,7 +196,7 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
                 }
                 started == null || started < 0L || nowMs < started || nowMs - started > bound
             }) {
-            if (resetOnOverrun) reset()
+            if (resetOnOverrun) invalidateHistory()
             return null
         }
         val segment = maxOf(video.maxMedia(), audio.maxMedia(), if (hasCaption) caption.maxMedia() else 0L)

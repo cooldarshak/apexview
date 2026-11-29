@@ -44,6 +44,9 @@ fun main() {
                 p.complete(id,500,6000,2000L+n,1024L)
             }
         }
+        p.startChild(2000,0,1,startedMs=2000)
+        p.startChild(2001,1,startedMs=2000)
+        p.failure(2001)
         fresh(3000)
         check(p.target(2100,1.5f)==null)
         check(p.optionalTarget(2100,1.5f)==null)

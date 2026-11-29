@@ -565,6 +565,15 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("path: app/build/outputs/apk/benchmark/*.apk", workflow)
         self.assertIn("name: pitwall-macrobenchmark-instrumentation", workflow)
 
+    def test_architecture_g_requires_explicit_workflow_dispatch(self):
+        workflow = contents(".github/workflows/android-debug-apk.yml")
+        push = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:\n", 1)[0]
+        self.assertNotIn("- feature/architecture-g-rust-stitching", push)
+        self.assertIn("- feature/pitwall-performance-audit-plan", push)
+        self.assertIn("android_unit_proof_only:", workflow)
+        self.assertIn("host_proof_only:", workflow)
+        self.assertIn("inputs.android_unit_proof_only != true", workflow)
+
     def test_ci_never_assembles_or_publishes_an_apk_after_failure(self):
         workflow = contents(".github/workflows/android-debug-apk.yml")
         build, rest = workflow.split("\n  g0_emulator:\n", 1)

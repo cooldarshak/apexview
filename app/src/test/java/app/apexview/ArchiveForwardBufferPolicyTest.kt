@@ -169,6 +169,10 @@ class ArchiveForwardBufferPolicyTest {
         assertNotNull(policy.target(2000, 1f))
         policy.startChild(999L, 0, startedMs = 2000L)
         policy.startChild(999L, 0, startedMs = 2000L)
+        // Internal retry/failure invalidation is not an explicit reset.
+        policy.startChild(800L, 0, retryCount = 1, startedMs = 2000L)
+        policy.startChild(801L, 1, startedMs = 2000L)
+        policy.failure(801L)
         qualify(1000)
         assertNull(policy.target(2001, 1f))
         assertNull(policy.optionalTarget(2001, 1f))
