@@ -18,6 +18,16 @@ internal class CompositionDiagnosticOwner {
 
     fun isOwner(generation: Long): Boolean = activeGeneration == generation
 
+    /** Rollback can invalidate its own publisher before the original failure
+     * reaches the caller. Only a current attempt may reserve recovery, and
+     * never overwrite a newly started attempt. Main-looper confined. */
+    fun recoverAfterRollback(generation: Long, rollback: () -> Unit): Long? {
+        if (!isOwner(generation)) return null
+        rollback()
+        if (activeGeneration != null && !isOwner(generation)) return null
+        return begin()
+    }
+
     fun invalidate() {
         nextGeneration++
         activeGeneration = null

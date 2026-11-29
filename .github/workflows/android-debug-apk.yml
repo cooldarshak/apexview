@@ -194,6 +194,8 @@ jobs:
             --tests app.apexview.tiled.HeapFragmentStreamTest \
             --tests app.apexview.tiled.HevcArchiveAtlasPlanTest \
             --tests app.apexview.tiled.ClearCompactAtlasTrialTest \
+            --tests app.apexview.CompositionDiagnosticOwnerTest \
+            --tests app.apexview.tiled.ArchiveCompositionStartupTest \
             --tests app.apexview.scene.ProducerRetirementTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"

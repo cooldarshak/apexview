@@ -166,6 +166,9 @@ class AppState(
     var decoderMode by mutableStateOf(settings.decoderMode)
         private set
     private var archiveCompositionStarting by mutableStateOf(false)
+    private var compactTrialPreparationOwner: Any? = null
+    private val compactTrialPreparing: Boolean get() =
+        compactTrialPreparationOwner != null && compactTrialPreparationOwner === playbackWork.capture
     private var qualityRestartPending by mutableStateOf(false)
     // Only the short decoder handoff needs immediate supersession. Network
     // preflight can coalesce repeated choices without opening multiple probes.
@@ -1015,6 +1018,11 @@ class AppState(
             message = castStatus
             return
         }
+        if (compactTrialPreparing) {
+            castStatus = "Wait for the local atlas trial to finish, then retry Cast."
+            message = castStatus
+            return
+        }
         // Compact geometry is a clear-local A/B only. Both Cast routes
         // keep their already verified baseline geometry and receiver contract.
         if (singleDecoderScenePlayer?.archiveSceneSession?.compactTrialActive == true) {
@@ -1226,6 +1234,10 @@ class AppState(
         }
         val host = singleDecoderScenePlayer ?: return
         val archive = host.archiveSceneSession ?: return
+        if (compactTrialPreparing || archive.compactTrialActive) {
+            message = "Restore the standard local atlas before starting Cast."
+            return
+        }
         val secureWindow = controllerSecureWindow?.invoke() ?: lastControllerSecure
         if (secureWindow || protectedRollingSceneActive || canvasSize.first <= 0f || canvasSize.second <= 0f) {
             message = "A clear, authorized video scene is required to start baked Cast."
@@ -3420,6 +3432,7 @@ class AppState(
         // baseline decoder identity. No arbitrary codec list selection.
         val compactTrialBaseline = if (settings.compactClearAtlasTrial && !suppressCompactTrial &&
             replacingActiveScene && !bakedQualityReplacement && !castingActive && !castPlaybackHandedOff &&
+            !castBusy && !externalDisplayActive && !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
             host.feed.hasRenderedFirstFrame && host.feed.activeVideoDecoderHardware == "hardware YES" &&
             nativeArchiveTiles.map { it.id } == selected.map { it.id }) {
             host.feed.activeVideoDecoderName?.let { host.feed.archiveSceneSession?.compactBaseline(it,playbackSpeed) }
@@ -3429,6 +3442,7 @@ class AppState(
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
         singleDecoderDiagnostic = null
         playbackWork.prepareCapture(capture)
+        compactTrialPreparationOwner = capture.takeIf { compactTrialBaseline != null }
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
             android.util.Log.i("ApexviewSingleDecoder", "F1_STARTUP_STAGE path=CLEAR content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
         })
@@ -3438,6 +3452,10 @@ class AppState(
                 tiles.map { it.id to it.feed } != sourceIdentity ||
                 selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != desired)
                 throw kotlinx.coroutines.CancellationException("Archive selection superseded")
+            if (compactTrialBaseline != null && (!settings.compactClearAtlasTrial ||
+                    castingActive || castPlaybackHandedOff || castBusy ||
+                    externalDisplayActive || externalDisplayRequested || replayClipRunning || replayClipRequested))
+                throw kotlinx.coroutines.CancellationException("Local compact trial superseded by route change")
         }
         var transferred = false
         var released = 0
@@ -3447,8 +3465,9 @@ class AppState(
         var failure: String? = null
         var useExistingBackend = false
         var retryableFailure = false
+        var startupRollbackGeneration: Long? = null
         fun resumeNativeFallback() {
-            if (replacingActiveScene || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
+            if (singleDecoderSceneActive || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
             singleDecoderFallbackTileId = host.id
             applyVideoBudget()
             selected.forEach { it.feed.player.playWhenReady = playing && it === host }
@@ -3494,6 +3513,9 @@ class AppState(
             if (settings.decoderMode == DecoderMode.SINGLE) resumeNativeFallback()
             layoutRequest++
         }
+        fun recoverAfterRollback(): Long? =
+            if (playbackWork.capture !== capture) null
+            else compositionDiagnosticOwner.recoverAfterRollback(diagnosticGeneration, ::restore)
         val probePositionMs = host.feed.player.currentPosition.coerceAtLeast(0)
         selected.forEach { android.util.Log.i("ApexviewPlaybackOffer", it.feed.sourceStream.offerDiagnostic) }
         // Build 910: 136 provisional decoder timeouts before the first
@@ -3513,6 +3535,7 @@ class AppState(
         message = SINGLE_DECODER_ACTIVATING
         diagnostic()
         playbackWork.launchCapture(scope, onRetirementFailure = {
+            if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
             archiveCompositionStarting = false
             singleDecoderFailure = "Previous composition resources could not be retired safely. Restart Pitwall before retrying single decoder."
             message = singleDecoderFailure
@@ -3541,6 +3564,7 @@ class AppState(
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
                         }
+                        try {
                         session.configureNativeBudget(context)
                         if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff) {
                             session.configureNativeClear(context)
@@ -3551,7 +3575,6 @@ class AppState(
                             "feeds=${selected.size} requested=${PerFeedQualityPolicy.description(desired.keys.toList(), selected.map(::qualityFor))} " +
                             "source=${session.sourceDisplayWidth}x${session.sourceDisplayHeight} mixed=${session.mixedSourceRects.isNotEmpty()} " +
                             "coded=${session.codedWidth}x${session.codedHeight} fps=${session.frameRate}")
-                        try {
                             host.feed.requireArchiveHardwareSupport(session.codedWidth, session.codedHeight, session.frameRate * playbackSpeed)
                             validateSelection()
                             if (bakedQualityReplacement) {
@@ -3630,12 +3653,19 @@ class AppState(
                         host.feed.startArchiveVodPlayback(session, handoffPositionMs, playing, programme)
                         singleDecoderFallbackTileId = null
                         transferred = true
+                        if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
                         archiveCompositionStarting = false
                         host.feed.setAudible(!mutedAll && !castingActive)
                         decoderMode = DecoderMode.SINGLE
                         phase = "BUFFERING"
                     },
-                    restoreSources = { restore() },
+                    restoreSources = {
+                        // Startup rolls back before propagating a synchronous
+                        // handoff failure. Keep its fresh recovery generation.
+                        if (prepared?.compactTrialActive == true)
+                            startupRollbackGeneration = recoverAfterRollback()
+                        else restore()
+                    },
                     dispose = { if (!transferred) it.close() },
                     validatePrepared = ::validateSelection,
                 )
@@ -3699,7 +3729,9 @@ class AppState(
                 diagnostic()
                 throw cancelled
             } catch (error: Exception) {
-                if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) {
+                val rolledBack = startupRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)
+                if (rolledBack == null &&
+                    (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture)) {
                     android.util.Log.i("ApexviewSingleDecoder", "F1_COMPOSITION_IGNORED_OBSOLETE_ERROR path=CLEAR class=${error.javaClass.simpleName}")
                     return@launchCapture
                 }
@@ -3719,16 +3751,16 @@ class AppState(
                     // restore() revokes the failed publisher and cancels this
                     // capture. Fence recovery with a NEW generation, never
                     // allow the failed scene's old callback to start a player.
-                    restore()
-                    val recoveryGeneration = compositionDiagnosticOwner.begin()
+                    val recoveryGeneration = rolledBack ?: recoverAfterRollback() ?: return@launchCapture
                     val recoveryIds = selected.map { it.id to it.feed }
                     message = "Compact atlas rejected. Restoring the original atlas."
                     android.util.Log.w("ApexviewSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED retry=BASELINE_AFTER_HANDOFF")
                     playbackWork.scheduleRetry(scope,500L) {
                         if (compositionDiagnosticOwner.isOwner(recoveryGeneration) &&
                             settings.decoderMode == DecoderMode.SINGLE && playbackWork.capture == null &&
-                            !singleDecoderSceneActive && !castingActive && !castPlaybackHandedOff &&
-                            tiles.map { it.id to it.feed } == recoveryIds)
+                            !singleDecoderSceneActive && !castingActive && !castPlaybackHandedOff && !castBusy &&
+                            tiles.map { it.id to it.feed } == recoveryIds &&
+                            selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } == desired)
                             startArchiveSingleDecoderComposition(contentId, attempt + 1, suppressCompactTrial = true)
                     }
                     return@launchCapture
@@ -3750,6 +3782,7 @@ class AppState(
                     "retryable=$retryableFailure fallback=${singleDecoderFallbackTileId != null} reason=$failure")
             } finally {
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
+                if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
                 if (playbackWork.capture === capture) {
                     archiveCompositionStarting = false
                     // Protected/rolling fallback must get its normal source ownership.

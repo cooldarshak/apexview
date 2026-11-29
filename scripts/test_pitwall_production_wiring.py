@@ -577,7 +577,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ClearCompactAtlasTrial.register(atlasDiagnosticSession,it)", archive)
         self.assertIn("ClearCompactAtlasTrial.accepts(compactProof,info.name", codec)
         self.assertIn("ClearCompactAtlasTrial.configured(trialSession,compactProof)", codec)
-        self.assertIn("val recoveryGeneration = compositionDiagnosticOwner.begin()", sender)
+        self.assertIn("startupRollbackGeneration = recoverAfterRollback()", sender)
+        self.assertIn("val recoveryGeneration = rolledBack ?: recoverAfterRollback()", sender)
+        self.assertIn("if (compactTrialPreparing)", sender)
+        self.assertIn("if (compactTrialPreparing || archive.compactTrialActive)", sender)
         self.assertIn("suppressCompactTrial = true", sender)
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
 

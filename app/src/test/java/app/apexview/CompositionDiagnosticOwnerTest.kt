@@ -60,4 +60,24 @@ class CompositionDiagnosticOwnerTest {
         assertFalse(owner.isOwner(clear))
         assertTrue(owner.isOwner(owner.begin()))
     }
+
+    @org.junit.Test fun rollbackCanRecoverAfterRevokingItsOwnGenerationButNotAfterSupersession() {
+        val owner = CompositionDiagnosticOwner()
+        val original = owner.begin()
+        val recovered = owner.recoverAfterRollback(original) { owner.invalidate() }
+        org.junit.Assert.assertNotNull(recovered)
+        org.junit.Assert.assertFalse(owner.isOwner(original))
+        org.junit.Assert.assertTrue(owner.isOwner(recovered!!))
+        org.junit.Assert.assertNull(owner.recoverAfterRollback(original) { error("stale rollback") })
+        val current = owner.begin()
+        var replacement = 0L
+        org.junit.Assert.assertNull(owner.recoverAfterRollback(current) { replacement = owner.begin() })
+        org.junit.Assert.assertTrue(owner.isOwner(replacement))
+        val failure = runCatching { owner.recoverAfterRollback(replacement) {
+            owner.invalidate()
+            error("rollback failed")
+        } }
+        org.junit.Assert.assertTrue(failure.isFailure)
+        org.junit.Assert.assertFalse(owner.isOwner(replacement))
+    }
 }
