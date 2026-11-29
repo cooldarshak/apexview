@@ -26,4 +26,29 @@ class DecoderModeSettingsTest {
             else prefs.edit().putString("decoderMode", old).commit()
         }
     }
+
+    @Test fun onboardMetricsDefaultToExistingBadgeAndSurviveSettingsRecreation() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)
+        val old = prefs.getStringSet("onboardMetrics", null)?.toSet()
+        try {
+            prefs.edit().remove("onboardMetrics").commit()
+            val settings = Settings(context)
+            assertEquals(OnboardMetric.entries.toSet(), settings.onboardMetrics)
+            settings.updateOnboardMetric(OnboardMetric.SPEED, false)
+            assertEquals(OnboardMetric.entries.toSet() - OnboardMetric.SPEED, Settings(context).onboardMetrics)
+            OnboardMetric.entries.forEach { settings.updateOnboardMetric(it, false) }
+            assertEquals(emptySet<OnboardMetric>(), Settings(context).onboardMetrics)
+            settings.updateOnboardMetric(OnboardMetric.LAP_TIME, true)
+            assertEquals(setOf(OnboardMetric.LAP_TIME), Settings(context).onboardMetrics)
+        } finally {
+            if (old == null) prefs.edit().remove("onboardMetrics").commit()
+            else prefs.edit().putStringSet("onboardMetrics", old).commit()
+        }
+    }
+
+    @Test fun hiddenBadgeMetricsAreNotAnnouncedAsUnavailable() {
+        assertEquals("Driver 1, VER.", onboardBadgeDescription("1", "VER", null, null, null, null, null))
+        assertEquals("Driver 1, VER. Speed unavailable.", onboardBadgeDescription("1", "VER", null, null, null, "--", null))
+    }
 }
