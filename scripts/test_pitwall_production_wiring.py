@@ -611,10 +611,27 @@ class ProductionWiringTests(unittest.TestCase):
         gated = layout.split("if (app.settings.diagnosticLogging && app.tiles.isNotEmpty())", 1)[1].split("if (app.canMakeReplayClip", 1)[0]
         self.assertIn("app.singleDecoderDiagnostic", gated)
         self.assertIn("app.observedActiveVideoDecoders", gated)
-        self.assertIn("app.chooseLayout(it)", layout)
+        self.assertIn("app.chooseLayout(mode)", layout)
+        self.assertIn("role = Role.RadioButton; selected = app.layoutMode == mode", layout)
         self.assertIn("app.settings.onboardMetrics", contents(base + "DriverCard.kt"))
         self.assertIn('putStringSet("onboardMetrics"', contents(base + "Settings.kt"))
         self.assertIn('if (protectedOutput) setSecure(true)', contents(base + "scene/ProtectedDecoderSceneView.kt"))
+
+    def test_player_ui_audit_no_invalid_formats_or_eager_radio_history(self):
+        base = "app/src/main/java/app/apexview/"
+        viewer = contents(base + "Viewer.kt")
+        sheets = contents(base + "Sheets.kt")
+        radio = contents(base + "Radio.kt")
+        app = contents(base + "AppState.kt")
+        self.assertNotRegex(viewer + sheets, r"%\\+?0\\.\\d+f")
+        self.assertNotIn("timing.radio.take(heard)", radio)
+        self.assertNotIn("Animatable(0f)", radio)
+        self.assertIn("RadioUiPolicy.heardCount(timing.radio", radio)
+        self.assertIn("derivedStateOf { RadioUiPolicy.heardCount", radio)
+        self.assertIn("Layouts.savedSlotsFit(positions", app)
+        self.assertIn("items(count = heard", radio)
+        self.assertIn("onValueChangeFinished = app::finishRadioDockResize", viewer)
+        self.assertIn("RadioUiPolicy.nearestEligible(", app)
 
     def test_retired_diagnostics_trials_cannot_reactivate_on_upgrade(self):
         base = "app/src/main/java/app/apexview/"

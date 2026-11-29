@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -30,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableFloatStateOf
@@ -121,12 +121,13 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) app.retryTranscripts() }
-    val heard = timing.radio.count { it.utc <= now }
-    val clips = remember(timing, heard) { timing.radio.take(heard) }
+    val heard by remember(timing.radio) {
+        derivedStateOf { RadioUiPolicy.heardCount(timing.radio, now) { it.utc } }
+    }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    // A new clip brings the list down to it.
-    LaunchedEffect(clips.size, app.radioAutoScroll) {
-        if (app.radioAutoScroll && clips.isNotEmpty()) list.scrollToItem(clips.lastIndex)
+    // Indexed access into the timing-owned list; no prefix copy and no second retained history.
+    LaunchedEffect(timing.radioBase, heard, app.radioAutoScroll) {
+        if (app.radioAutoScroll && heard > 0 && !list.isScrollInProgress) list.scrollToItem(heard - 1)
     }
 
     val dock = app.radioDockArea
@@ -155,7 +156,7 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
                     .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             )
         }
-        if (clips.isEmpty()) {
+        if (heard == 0) {
             Text(
                 if (timing.radio.isEmpty()) "No radio in this session yet." else "Radio shows up here as it happens.",
                 style = Type.footnote,
@@ -164,7 +165,11 @@ fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
             return@FloatingPanel
         }
         LazyColumn(Modifier.padding(bottom = 4.dp), state = list) {
-            items(clips, key = { it.path }) { clip -> RadioRow(app, timing, clip, fresh = now - clip.utc < FRESH_MS, docked = dock != null) }
+            items(count = heard, key = { timing.radio[it].path }, contentType = { dock != null }) { index ->
+                val clip = timing.radio[index]
+                val fresh by remember(clip) { derivedStateOf { now - clip.utc < FRESH_MS } }
+                RadioRow(app, timing, clip, fresh = fresh, docked = dock != null)
+            }
         }
     }
 }
@@ -175,17 +180,9 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
     val playing = app.radioPlaying?.path == clip.path
     val lap = timing.laps[clip.number]?.lapAt(clip.utc)
     val text = app.transcripts[clip.path]
-    // Arriving clips flash once, softly.
-    val flash = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(clip.path) {
-        if (fresh) {
-            flash.animateTo(1f, androidx.compose.animation.core.tween(Motion.FADE_MS, easing = EaseOut))
-            flash.animateTo(0f, androidx.compose.animation.core.tween(Motion.SCREEN_MS * 2, easing = EaseOut))
-        }
-    }
+    // A stable tint indicates recent clips, with no per-row animation object or coroutine.
     if (docked) {
-        PlayerHint(if (playing) "Stop team radio clip" else "Play team radio clip") { hint ->
-            Column(Modifier.fillMaxWidth().then(hint).pressable { app.playRadio(clip) }
+            Column(Modifier.fillMaxWidth().pressable(scaleTo = 1f) { app.playRadio(clip) }
                 .background(Ink.surface.copy(alpha = if (playing) 0.9f else 0.5f))
                 .padding(horizontal = 10.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,7 +200,6 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
                     else -> "Radio clip"
                 }, style = Type.footnote.copy(color = Ink.primary), modifier = Modifier.padding(top = 4.dp))
             }
-        }
         return
     }
     // One line per clip: who and when on the left, what was said beside it.
@@ -212,7 +208,7 @@ private fun RadioRow(app: AppState, timing: SessionTiming, clip: RadioClip, fres
             .fillMaxWidth()
             .height(ROW_HEIGHT)
             .pressable(scaleTo = 0.99f) { app.playRadio(clip) }
-            .background(Color.White.copy(alpha = if (playing) 0.1f else 0.18f * flash.value))
+            .background(Color.White.copy(alpha = if (playing) 0.1f else if (fresh) 0.10f else 0f))
             .padding(start = 16.dp, end = 30.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -285,10 +281,10 @@ internal fun FloatingPanel(
 ) {
     val density = LocalDensity.current
     val panelWidth = with(density) {
-        minOf(maxWidth, bounds?.let { it.w.toDp() } ?: (width.toDp() - 32.dp))
+        minOf(maxWidth, bounds?.let { it.w.toDp() } ?: (width.toDp() - 32.dp)).coerceAtLeast(1.dp)
     }
-    val panelHeight = with(density) { minOf(maxHeight, bounds?.let { it.h.toDp() } ?: maxHeight) }
-    val defaultPanelHeight = minOf(initialHeight, panelHeight)
+    val panelHeight = with(density) { minOf(maxHeight, bounds?.let { it.h.toDp() } ?: height.toDp()).coerceAtLeast(1.dp) }
+    val defaultPanelHeight = minOf(initialHeight, panelHeight).coerceAtLeast(1.dp)
     val defaultPanelWidth = if (tower) minOf(AppState.TOWER_DEFAULT_WIDTH_DP.dp, panelWidth) else panelWidth
     val effectiveMinWidth = minWidth.coerceAtMost(panelWidth)
     val effectiveMinHeight = minHeight.coerceAtMost(panelHeight)
@@ -352,7 +348,7 @@ internal fun FloatingPanel(
         Modifier
             .offset { IntOffset(spot.x.roundToInt(), spot.y.roundToInt()) }
             .then(modifier)
-            .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
+            .then(if (opacity < 1f) Modifier.graphicsLayer { alpha = opacity.coerceIn(0f, 1f) } else Modifier)
             .onSizeChanged { boxW = it.width.toFloat(); boxH = it.height.toFloat() }
     ) {
         Column(
@@ -473,8 +469,8 @@ internal fun FloatingPanel(
                         }
                         val availableWidth = bounds?.let { it.x + it.w - spot.x } ?: (width - spot.x)
                         val availableHeight = bounds?.let { it.y + it.h - spot.y } ?: (height - spot.y)
-                        spot.w = w.coerceIn(minWidthPx, availableWidth.coerceAtLeast(minWidthPx))
-                        spot.h = h.coerceIn(effectiveMinHeight.toPx(), availableHeight.coerceAtLeast(effectiveMinHeight.toPx()))
+                        spot.w = w.coerceIn(minWidthPx, minOf(availableWidth, panelWidth.toPx()).coerceAtLeast(minWidthPx))
+                        spot.h = h.coerceIn(effectiveMinHeight.toPx(), minOf(availableHeight, panelHeight.toPx()).coerceAtLeast(effectiveMinHeight.toPx()))
                     }
                 },
             contentAlignment = Alignment.Center,

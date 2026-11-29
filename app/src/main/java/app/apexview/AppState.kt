@@ -5346,6 +5346,11 @@ class AppState(
 
     /** Lays the feeds out afresh in [mode]. */
     fun chooseLayout(mode: LayoutMode) {
+        if (mode == layoutMode && activeNamedLayoutId == null && !handPlaced && !arranging &&
+            mode != LayoutMode.TILE_TEST && mode != LayoutMode.SINGLE_DECODER_TEST) {
+            showChrome()
+            return
+        }
         mapGrabbed = false
         pendingNamedLayout = null
         activeNamedLayoutId = null
@@ -5399,9 +5404,11 @@ class AppState(
         layoutMode = mode
         if (mode.isF1Style) {
             mapPanel.placed = false
-            defaultLayoutMode = mode
-            defaultNamedLayoutId = null
-            prefs.edit().putString(PREF_DEFAULT_LAYOUT, mode.name).remove(PREF_NAMED_DEFAULT).apply()
+            // Switching a visual preset does not replace an explicitly saved default.
+            if (defaultNamedLayoutId == null) {
+                defaultLayoutMode = mode
+                prefs.edit().putString(PREF_DEFAULT_LAYOUT, mode.name).apply()
+            }
         }
         if (mode == LayoutMode.TV) {
             // TV has its own geometry, but the user's explicit overlay visibility wins.
@@ -5463,6 +5470,7 @@ class AppState(
             JSONObject(logoMapPanel.toJson(canvasW, canvasH, mapOpacity)) else JSONObject.NULL)
         .put("laptopMapPanel", if (laptopMapPanel.placed && canvasW > 0f && canvasH > 0f)
             JSONObject(laptopMapPanel.toJson(canvasW, canvasH, mapOpacity)) else JSONObject.NULL)
+        .put("radioOpen", radioOpen)
         .put("radioDocked", radioDocked).put("radioDockShare", radioDockShare)
         .put("towerOpen", towerOpen).put("towerReserve", towerReserve)
         .put("towerLocked", towerLocked).put("towerOpacity", towerOpacity)
@@ -5490,8 +5498,10 @@ class AppState(
         mapLabelSizeSp = json.optDouble("mapLabelSize", mapLabelSizeSp.toDouble())
             .toFloat().coerceIn(MIN_MAP_LABEL_SIZE, MAX_MAP_LABEL_SIZE)
         mapOffsetMs = json.optLong("mapOffsetMs", mapOffsetMs)
+        radioOpen = json.optBoolean("radioOpen", radioOpen)
+        if (!radioOpen) stopRadio()
         radioDocked = json.optBoolean("radioDocked", false)
-        radioDockShare = json.optDouble("radioDockShare", radioDockShare.toDouble()).toFloat().coerceIn(0.16f, 0.42f)
+        radioDockShare = RadioUiPolicy.dockShare(json.optDouble("radioDockShare", radioDockShare.toDouble()).toFloat())
         towerOpen = json.optBoolean("towerOpen", towerOpen)
         towerReserve = json.optBoolean("towerReserve", towerReserve)
         towerLocked = json.optBoolean("towerLocked", towerLocked)
@@ -5532,6 +5542,7 @@ class AppState(
             .putFloat(PREF_MAP_DOT_SIZE, mapDotSizeDp)
             .putFloat(PREF_MAP_LABEL_SIZE, mapLabelSizeSp)
             .putLong(PREF_MAP_OFFSET, mapOffsetMs)
+            .putBoolean(PREF_RADIO, radioOpen)
             .putBoolean("radioDocked", radioDocked)
             .putFloat("radioDockShare", radioDockShare)
             .putBoolean(PREF_TOWER, towerOpen)
@@ -5736,7 +5747,12 @@ class AppState(
         if (preset.feedCount != tiles.size || preset.landscape != (width > height) ||
             width <= 0f || height <= 0f) return
         val positions = preset.layout.slots(width, height)
-        bigFirst().zip(positions).forEach { (tile, slot) -> tile.place(slot) }
+        val reservation = combinedOverlayPlan
+        val reservedMap = reservation?.map?.takeIf { layoutMode.isF1Style &&
+            (layoutMode.usesMapSlot && mapMode == MapMode.TRACK || mapMode == MapMode.PIT && mapReserve) }
+        val valid = Layouts.savedSlotsFit(positions, width, height, radioDockArea,
+            reservation?.takeUnless { it.floating }?.tower?.takeIf { towerOpen }, reservedMap)
+        if (valid) bigFirst().zip(positions).forEach { (tile, slot) -> tile.place(slot) }
         val snapshot = JSONObject(preset.overlaySnapshot)
         // The on-track logo map, floating map and laptop map have
         // independent positioning lifecycles. Preserving only the active
@@ -5766,7 +5782,7 @@ class AppState(
                 storeTowerPanel()
             }
         }
-        handPlaced = true
+        handPlaced = valid
     }
 
     /**
@@ -5792,8 +5808,8 @@ class AppState(
         if (snapMode == on) return
         snapMode = on
         prefs.edit().putBoolean(PREF_SNAP, on).apply()
-        if (towerOpen && on) requestOverlayLayout()
-        else if (!on && !tvLandscapeLayout && !towerReserve && !mapReserve) combinedOverlayPlan = null
+        if (towerOpen && (on || combinedOverlayPlan != null) && !layoutMode.isF1Style &&
+            layoutMode != LayoutMode.TV) requestOverlayLayout()
     }
 
     /** The big feed (double-tapped in, else the one with the audio) first, then the rest. */
@@ -5820,24 +5836,31 @@ class AppState(
     }
 
     private fun layOut(fullWidth: Float, fullHeight: Float) {
+        val landscape = fullWidth > fullHeight
         val radio = if (canDockRadio() && fullWidth > 0f && fullHeight > 0f)
             Layouts.radioDock(fullWidth, fullHeight, radioDockShare) else null
-        radioDockArea = radio?.second
-        radio?.second?.let(radioDockSpot::place)
+        if (radioDockArea != radio?.second) {
+            radioDockArea = radio?.second
+            radio?.second?.let(radioDockSpot::place)
+        }
         val width = radio?.first?.w ?: fullWidth
         val height = radio?.first?.h ?: fullHeight
-        // Clear a previous screen orientation's reservation before any early-return layout.
-        // The combined plan is rebuilt below only when its two feed-clearance switches apply.
-        combinedOverlayPlan = null
+        // Replace the previous reservation in the chosen layout path. Publishing null and
+        // then a new plan unnecessarily invalidates overlay composition on every relayout.
         val composed = protectedCompositionHost.takeUnless {
             singleDecoderSceneActive || protectedRollingSceneActive
         }
         val ordered = composed?.let { listOf(it) } ?: bigFirst()
         if (composed == null) bigTileId = ordered.firstOrNull()?.id
+        if (ordered.isEmpty()) {
+            combinedOverlayPlan = null
+            return
+        }
 
         // Laptop mode: the main feed fills the screen above the hinge; the rest wait off screen,
         // still playing. Timing and the map take the half below.
         hinge?.takeIf { laptopActive }?.let { (top, bottom) ->
+            combinedOverlayPlan = null
             val main = ordered.first()
             placeLaptopMap(width, height, bottom)
             settle(main, Layouts.place(LayoutMode.GRID, 1, width, top).first())
@@ -5851,11 +5874,12 @@ class AppState(
         // Unfolding to the big screen ends it. When both overlays reserve space, keep the
         // selected main feed in the dedicated feed region instead of bypassing that layout.
         val tvLayoutActive = layoutMode == LayoutMode.TV && !laptopActive &&
-            (towerOpen || height >= width && mapMode.inWindow)
-        val snapColumn = towerColumnFor(width, height) && !tvLayoutActive
+            (towerOpen || !landscape && mapMode.inWindow)
+        val snapColumn = towerColumnFor(fullWidth, fullHeight) && !tvLayoutActive
         val combinedReservationsActive =
-            tvLayoutActive || layoutMode.isF1Style || radio != null || snapColumn || (mapMode.inWindow && mapReserve && !trackLogoAnchored && towerOpen && towerReserve && timing != null && !laptopActive)
+            layoutMode == LayoutMode.TV || layoutMode.isF1Style || radio != null || snapColumn || (mapMode.inWindow && mapReserve && !trackLogoAnchored && towerOpen && towerReserve && timing != null && !laptopActive)
         tiles.firstOrNull { it.id == focusTileId }?.takeIf { composed == null && compactCanvas && !combinedReservationsActive }?.let { focus ->
+            combinedOverlayPlan = null
             focus.place(Layouts.place(LayoutMode.GRID, 1, width, height).first())
             raise(focus)
             tiles.filter { it !== focus }.forEach { it.place(Slot(width * 2, 0f, it.w)) }
@@ -5869,7 +5893,8 @@ class AppState(
         // Coming back to a session puts its feeds back where they were.
         if (composed == null) resumeLayout?.let { (boxes, layout) ->
             resumeLayout = null
-            if (layout.fits(width, height) && ordered.all { it.channel.key() in boxes }) {
+            if (layout.fits(fullWidth, fullHeight) && ordered.all { it.channel.key() in boxes }) {
+                combinedOverlayPlan = null
                 ordered.forEach { tile ->
                     val b = boxes.getValue(tile.channel.key())
                     tile.place(Slot(b[0] * width, b[1] * height, b[2] * width))
@@ -5890,12 +5915,13 @@ class AppState(
         val keepTowerClear = towerOpen && (tvLayoutActive || snapMode || towerReserve && timing != null) && !laptopActive
         if (layoutMode.isF1Style) {
             val density = context.resources.displayMetrics.density
+            val reservePit = mapMode == MapMode.PIT && mapReserve
             val plan = Layouts.withF1Panels(layoutMode, ordered.size, width, height,
-                towerOpen, mapMode == MapMode.TRACK, tvTowerWidthFor(fullWidth), TOWER_MIN_WIDTH_DP * density)
-            if (towerOpen) {
-                combinedOverlayPlan = plan
-                towerSpot.place(plan.tower)
-            }
+                towerOpen, mapMode == MapMode.TRACK || reservePit, tvTowerWidthFor(fullWidth), TOWER_MIN_WIDTH_DP * density,
+                landscape = landscape, dedicatedMapAllowed = composed == null, forceMapSlot = reservePit)
+            combinedOverlayPlan = plan.takeIf { towerOpen || composed == null &&
+                (mapMode == MapMode.TRACK && layoutMode.usesMapSlot || reservePit) }
+            if (towerOpen) towerSpot.place(plan.tower)
             if (composed != null) placeComposedViewport(composed, plan.feeds)
             else plan.slots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
             if (mapMode == MapMode.TRACK) {
@@ -5904,11 +5930,15 @@ class AppState(
                     mapPanel.place(plan.map)
                     mapPanel.placed = true
                 }
+            } else if (reservePit && plan.map.w > 0f) {
+                mapPanel.place(plan.map)
+                mapPanel.placed = true
             } else if (mapMode != MapMode.OFF) placeMapIfNeeded(width, height)
             handPlaced = false
             return
         }
         if (composed != null && !keepMapClear && !keepTowerClear) {
+            combinedOverlayPlan = null
             placeComposedViewport(composed, Area(0f, 0f, width, height))
             placeMapIfNeeded(width, height)
             return
@@ -5921,9 +5951,9 @@ class AppState(
                 tvTowerWidthFor(fullWidth), minimum)
             else Layouts.withCombinedOverlays(panelLayoutMode, ordered.size, width, height,
                 panelOverlayMode, tvTowerWidth = tvTowerWidthFor(fullWidth), minimumTowerPx = minimum,
-                towerVisible = towerOpen, mapVisible = mapMode.inWindow)
+                towerVisible = towerOpen, mapVisible = mapMode.inWindow, portrait = !landscape)
             combinedOverlayPlan = plan
-            if (tvLayoutActive && height >= width) {
+            if (tvLayoutActive && !landscape) {
                 if (towerOpen) towerSpot.place(plan.tower)
                 if (plan.map.w > 0f && mapMode.inWindow) {
                     mapPanel.place(plan.map)
@@ -5934,7 +5964,7 @@ class AppState(
                     mapPanel.place(plan.map)
                     mapPanel.placed = true
                 }
-            } else if (towerColumnFor(width, height)) {
+            } else if (towerColumnFor(fullWidth, fullHeight)) {
                 towerSpot.place(plan.tower)
             } else if (plan.floating) {
                 keepTowerInArea(plan.workspace, width, height)
@@ -5962,10 +5992,10 @@ class AppState(
                 }
             }
             val restored = if (composed == null) reservedResume?.let { (boxes, layout) ->
-                if (!layout.fits(width, height) || !ordered.all { it.channel.key() in boxes }) null
+                if (!layout.fits(fullWidth, fullHeight) || !ordered.all { it.channel.key() in boxes }) null
                 else ordered.map { tile ->
                     val b = boxes.getValue(tile.channel.key())
-                    Slot(b[0] * width, b[1] * height, b[2] * width)
+                    Slot(b[0] * fullWidth, b[1] * fullHeight, b[2] * fullWidth)
                 }.takeIf { slots -> slots.all { s ->
                     s.x >= plan.feeds.x - 1f && s.y >= plan.feeds.y - 1f &&
                         s.x + s.w <= plan.feeds.x + plan.feeds.w + 1f &&
@@ -6054,8 +6084,8 @@ class AppState(
             }
             // The edge ribbon lies over the feeds' outer edges, like the track map, so sessions
             // without a map (F2, F1 Academy) and maps still loading never leave a bare border.
-            else -> Layouts.place(if (layoutMode == LayoutMode.TV && width > height) LayoutMode.FEATURED else layoutMode,
-                ordered.size, width, height)
+            else -> Layouts.place(if (layoutMode == LayoutMode.TV && landscape) LayoutMode.FEATURED else layoutMode,
+                ordered.size, width, height, landscape = landscape)
         }
         slots.zip(ordered).forEach { (slot, tile) -> settle(tile, slot) }
         if (trackLogoAnchored) slots.firstOrNull()?.let(::placeLogoMap)
@@ -6212,7 +6242,7 @@ class AppState(
     }
 
     private fun requestOverlayLayout() {
-        if (canvasW <= 0f || laptopActive) return
+        if (canvasW <= 0f || laptopActive || tiles.isEmpty()) return
         handPlaced = false
         layoutRequest++
     }
@@ -6230,7 +6260,8 @@ class AppState(
             // Overlay reservations take priority over any hand-placed feed layout.
             requestOverlayLayout()
         }
-        if (canvasW > 0f) placeMapIfNeeded(canvasW, canvasH)
+        if (canvasW > 0f && mode.inWindow && !layoutMode.isF1Style && layoutMode != LayoutMode.TV)
+            placeMapIfNeeded(canvasW, canvasH)
     }
 
     fun chooseMapReserve(on: Boolean) {
@@ -6238,7 +6269,7 @@ class AppState(
         mapReserve = on
         prefs.edit().putBoolean(PREF_MAP_RESERVE, on).apply()
         if (on) mapPanel.placed = false
-        requestOverlayLayout()
+        if (mapMode.inWindow && !trackLogoAnchored) requestOverlayLayout()
     }
 
     fun toggleMapLock() {
@@ -6351,7 +6382,7 @@ class AppState(
     internal val radioDockSpot = FloatingSpot(prefs, "radioDockSpot")
     var radioDocked by mutableStateOf(prefs.getBoolean("radioDocked", false))
         private set
-    var radioDockShare by mutableFloatStateOf(prefs.getFloat("radioDockShare", 0.25f).coerceIn(0.16f, 0.42f))
+    var radioDockShare by mutableFloatStateOf(RadioUiPolicy.dockShare(prefs.getFloat("radioDockShare", 0.25f)))
         private set
     var radioAutoScroll by mutableStateOf(prefs.getBoolean("radioAutoScroll", true))
         private set
@@ -6359,23 +6390,30 @@ class AppState(
         private set
 
     private fun canDockRadio() = radioDocked && radioOpen && timing != null &&
-        !laptopActive && !inPip && !castControllerOnly && !externalDisplayActive
+        !laptopActive && !inPip && !castControllerOnly && !externalDisplayActive && tiles.isNotEmpty()
 
     internal fun refreshRadioDock() {
-        if (canDockRadio() != (radioDockArea != null)) requestOverlayLayout()
+        if (canDockRadio() != (radioDockArea != null)) {
+            if (laptopActive || tiles.isEmpty()) radioDockArea = null
+            else requestOverlayLayout()
+        }
     }
 
     fun chooseRadioDock(on: Boolean) {
         if (radioDocked == on) return
+        val wasDocked = radioDockArea != null
         radioDocked = on
         prefs.edit().putBoolean("radioDocked", on).apply()
-        requestOverlayLayout()
+        if (wasDocked != canDockRadio()) requestOverlayLayout()
     }
 
     fun updateRadioDockShare(value: Float) {
-        radioDockShare = value.coerceIn(0.16f, 0.42f)
+        radioDockShare = RadioUiPolicy.dockShare(value)
+    }
+
+    fun finishRadioDockResize() {
         prefs.edit().putFloat("radioDockShare", radioDockShare).apply()
-        if (radioDocked && radioOpen) requestOverlayLayout()
+        if (canDockRadio()) requestOverlayLayout()
     }
 
     fun chooseRadioAutoScroll(on: Boolean) {
@@ -6488,7 +6526,7 @@ class AppState(
         if (towerReserve == on) return
         towerReserve = on
         prefs.edit().putBoolean(PREF_TOWER_RESERVE, on).apply()
-        requestOverlayLayout()
+        if (towerOpen) requestOverlayLayout()
     }
 
     fun chooseOverlayLayoutMode(mode: OverlayLayoutMode) {
@@ -6509,7 +6547,10 @@ class AppState(
 
     internal fun towerWidthRange(width: Float = canvasW, workspace: Area? = combinedOverlayPlan?.workspace): ClosedFloatingPointRange<Float> {
         val density = context.resources.displayMetrics.density
-        if (towerColumnFor(width, canvasH) || tvLandscapeLayout) return Layouts.tvTowerWidthRange(width, TOWER_MIN_WIDTH_DP * density)
+        if (towerColumnFor(width, canvasH) || tvLandscapeLayout) {
+            val usableWidth = radioDockArea?.takeIf { canvasW > canvasH }?.x ?: width
+            return Layouts.tvTowerWidthRange(usableWidth, TOWER_MIN_WIDTH_DP * density)
+        }
         val maxWidth = workspace?.w ?: (width - 32f * density).coerceAtLeast(1f)
         return minOf(TOWER_MIN_WIDTH_DP * density, maxWidth)..maxWidth
     }
@@ -6660,9 +6701,9 @@ class AppState(
             val t = timing
             val now = mapTimeMs()
             val waiting = transcriptBlocked != null || System.currentTimeMillis() < transcribeAgainAt
-            val next = if (t == null || now == null || waiting) null else t.radio
-                .filter { it.path !in transcripts && it.path !in failedClips && it.utc <= now + TRANSCRIBE_AHEAD_MS }
-                .minByOrNull { abs(it.utc - now) }
+            val next = if (t == null || now == null || waiting) null else RadioUiPolicy.nearestEligible(
+                t.radio, now, { it.utc },
+                { it.path !in transcripts && it.path !in failedClips && it.utc <= now + TRANSCRIBE_AHEAD_MS })
             if (next == null || t == null) {
                 kotlinx.coroutines.delay(2_000)
                 continue
@@ -6766,7 +6807,7 @@ class AppState(
                 tile.h = tile.w * 9f / 16f
             }
         } else {
-            val reserved = combinedOverlayPlan?.feeds?.takeIf { towerOpen || mapReserve }
+            val reserved = combinedOverlayPlan?.feeds?.takeIf { towerOpen || mapReserve || layoutMode.isF1Style }
                 ?: radioDockArea?.let { Area(0f, 0f, if (canvasW > canvasH) it.x else canvasW,
                     if (canvasW > canvasH) canvasH else it.y) }
             val area = reserved ?: Area(0f, 0f, canvasW, canvasH)
@@ -6776,7 +6817,13 @@ class AppState(
             val arranger = arranger(area, reserved != null, minWidth)
             val tower = towerSpot.takeIf { towerOpen && it.w > 0f && it.h > 0f }
                 ?.let { Area(it.x, it.y, it.w, it.h) }
-            fun allowed(box: Box16) = tower?.overlaps(Slot(box.x + area.x, box.y + area.y, box.w)) != true
+            val dedicatedMap = combinedOverlayPlan?.map?.takeIf { layoutMode.isF1Style &&
+                (layoutMode.usesMapSlot && mapMode == MapMode.TRACK || mapMode == MapMode.PIT && mapReserve) &&
+                it.w > 0f && it.h > 0f }
+            fun allowed(box: Box16): Boolean {
+                val slot = Slot(box.x + area.x, box.y + area.y, box.w)
+                return tower?.overlaps(slot) != true && dedicatedMap?.overlaps(slot) != true
+            }
             if (dw != 0f) {
                 val (grown, pushed) = arranger.resize(local(Box16(tile.x, tile.y, tile.w)), raw.w,
                     arrangeOthers.map { local(it.second) })
@@ -7399,6 +7446,8 @@ class AppState(
         // Invalidate the timing generation before potentially slow platform retirement.
         timingWork.close()
         timing = null
+        radioDockArea = null
+        combinedOverlayPlan = null
         retirePlaybackOwners(tiles.map { it.feed }, { it.release() }) { error ->
             android.util.Log.w("PitwallPlayback", "TERMINAL_FEED_RELEASE_FAILED type=${error.javaClass.simpleName}")
         }

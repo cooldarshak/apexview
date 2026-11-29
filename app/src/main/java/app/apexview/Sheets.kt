@@ -131,14 +131,18 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                 val columns = FeedPickerLayoutPolicy.columns(maxWidth.value,
                     LocalDensity.current.fontScale)
                 val channels = picker.channels
-                val broadcast = channels?.filter { it.racingNumber == null &&
-                    when (category) {
-                        "Broadcast" -> it.title.uppercase() !in setOf("TRACKER", "DATA")
-                        "Data & tools" -> it.title.uppercase() in setOf("TRACKER", "DATA")
-                        else -> false
-                    } }.orEmpty()
-                val onboards = channels?.filter { it.racingNumber != null && category == "Onboards" }.orEmpty()
-                val onboardRows = onboards.chunked(columns)
+                val broadcast = remember(channels, category) {
+                    channels?.filter { it.racingNumber == null &&
+                        when (category) {
+                            "Broadcast" -> !it.title.equals("TRACKER", true) && !it.title.equals("DATA", true)
+                            "Data & tools" -> it.title.equals("TRACKER", true) || it.title.equals("DATA", true)
+                            else -> false
+                        } }.orEmpty()
+                }
+                val onboardRows = remember(channels, category, columns) {
+                    if (category == "Onboards") channels?.filter { it.racingNumber != null }.orEmpty().chunked(columns)
+                    else emptyList()
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -266,9 +270,8 @@ private fun PickCard(
         if (picked) Ink.accent.copy(alpha = 0.30f)
         else MaterialTheme.colorScheme.surfaceContainerHigh,
         tween(if (reducedMotion) 0 else Motion.PRESS_MS * 2, easing = EaseOut), label = "pick")
-    PlayerHint(if (picked) "Remove ${describe(channel).first} from selection" else "Select ${describe(channel).first}") { hint ->
     Box(
-        modifier.then(hint)
+        modifier
             // F1 feeds are multiselect options. Expose the checked state to
             // TalkBack and keep the existing single D-pad press target.
             .semantics { role = Role.Checkbox; toggleableState = ToggleableState(picked) }
@@ -286,7 +289,6 @@ private fun PickCard(
             picked -> Icon(Icons.Rounded.Check, "Selected feed", tint = Ink.primary,
                 modifier = Modifier.align(Alignment.TopEnd).size(20.dp))
         }
-    }
     }
 }
 
@@ -607,7 +609,7 @@ fun SettingsScreen(app: AppState) {
                     openSection == "map", { toggle("map") }) {
                     SwitchRow("Select driver dots", s.mapDriverSelection, s::updateMapDriverSelection)
                     SettingsHint("Allows selecting a car on the map to switch an onboard or inspect its pit-stop position.")
-                    SettingRow("Timing offset", "%+0.1f s".format(app.mapOffsetMs / 1000f))
+                    SettingRow("Timing offset", "%+.1f s".format(app.mapOffsetMs / 1000f))
                     SettingsHint("Aligns the timing data with the video. A negative offset shows earlier timing data; adjust if the cars are ahead of the picture.")
                     SettingRow("Earlier by 1 second", onClick = { app.nudgeMapOffset(-1_000L) })
                     SettingRow("Later by 1 second", onClick = { app.nudgeMapOffset(1_000L) })

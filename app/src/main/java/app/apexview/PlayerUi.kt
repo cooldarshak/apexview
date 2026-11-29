@@ -52,11 +52,11 @@ internal fun PlayerHint(message: String, content: @Composable (Modifier) -> Unit
     val tv = remember(context) { context.packageManager.hasSystemFeature("android.software.leanback") }
     val state = rememberTooltipState()
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(tv, focused, message) {
-        if (tv && focused) {
+    if (tv) LaunchedEffect(focused, message) {
+        if (focused) {
             delay(850)
             state.show()
-        } else if (tv) state.dismiss()
+        } else state.dismiss()
     }
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -64,7 +64,7 @@ internal fun PlayerHint(message: String, content: @Composable (Modifier) -> Unit
         state = state,
         focusable = false,
     ) {
-        content(Modifier.onFocusChanged { focused = it.isFocused || it.hasFocus })
+        content(if (tv) Modifier.onFocusChanged { focused = it.isFocused || it.hasFocus } else Modifier)
     }
 }
 
@@ -76,9 +76,17 @@ internal fun LayoutPreview(mode: LayoutMode, n: Int, portrait: Boolean, tower: B
     val plan = remember(mode, n, portrait, tower, map) {
         if (mode.isF1Style) Layouts.withF1Panels(mode, n.coerceAtLeast(1), previewW, previewH,
             tower, map, previewW * 0.22f, previewW * 0.15f)
-        else Layouts.withCombinedOverlays(mode, n.coerceAtLeast(1), previewW, previewH,
+        else if (mode == LayoutMode.TV) Layouts.withCombinedOverlays(mode, n.coerceAtLeast(1), previewW, previewH,
             OverlayLayoutMode.DOCKED, previewW * 0.24f, previewW * 0.15f,
             towerVisible = tower, mapVisible = map)
+        else {
+            val empty = Area(0f, 0f, 0f, 0f)
+            val base = if (tower && !portrait) Layouts.withSnapTower(mode, n.coerceAtLeast(1),
+                previewW, previewH, previewW * 0.24f, previewW * 0.15f)
+            else CombinedOverlayPlan(Layouts.place(mode, n.coerceAtLeast(1), previewW, previewH),
+                Area(0f, 0f, previewW, previewH), empty, empty, empty, false)
+            base.copy(map = if (map) base.slots.firstOrNull()?.let(Layouts::logoMapOver) ?: empty else empty)
+        }
     }
     val edge = if (chosen) Color(0xFFF6D74A) else Ink.secondary
     Canvas(modifier) {

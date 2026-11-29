@@ -93,13 +93,13 @@ object Layouts {
         minimumTowerPx: Float = width * 0.20f,
         towerVisible: Boolean = true,
         mapVisible: Boolean = true,
+        portrait: Boolean = height >= width,
     ): CombinedOverlayPlan {
         if (!towerVisible || !mapVisible) {
             val empty = Area(0f, 0f, 0f, 0f)
-            val portrait = height >= width
             if (!towerVisible && (!mapVisible || !portrait)) {
                 val feeds = Area(0f, 0f, width, height)
-                val slots = place(if (mode == LayoutMode.TV && !portrait) LayoutMode.FEATURED else mode, n, width, height)
+                val slots = place(if (mode == LayoutMode.TV && !portrait) LayoutMode.FEATURED else mode, n, width, height, landscape = !portrait)
                 return CombinedOverlayPlan(slots, feeds, empty, empty,
                     if (mapVisible) slots.firstOrNull()?.let(::logoMapOver) ?: empty else empty, false)
             }
@@ -114,7 +114,6 @@ object Layouts {
                 feeds, panel, if (towerVisible) panel else empty,
                 if (mapVisible) panel else empty, false)
         }
-        val portrait = height >= width
         val floating = overlayMode == OverlayLayoutMode.FLOATING
         val feeds: Area
         val workspace: Area
@@ -298,41 +297,62 @@ object Layouts {
                 Slot(area.x + (area.w - rowCount * w) / 2f + i % cols * w, top + row * h, w)
             }
         }
-        var best = emptyList<Slot>()
+        fun gridWidth(count: Int, colsWanted: Int, w: Float, h: Float): Float {
+            if (count == 0) return 0f
+            val cols = minOf(count, colsWanted).coerceAtLeast(1)
+            val rows = (count + cols - 1) / cols
+            return minOf(w / cols, h / rows * 16f / 9f)
+        }
+        val secondaryColumns = if (others <= 2) others else when (mode) {
+            LayoutMode.F1_STACK -> if (others <= 3) 1 else 2
+            LayoutMode.F1_WRAP_SEVEN -> 3
+            else -> 2
+        }
+        var bestShare = 0f
         var bestScore = -1.0
         for (step in 40..90 step 2) {
             val share = step / 100f
-            val candidate = if (landscape) {
-                val left = width * share
-                val mainW = minOf(left, height * (if (bottom > 0) 0.74f else 1f) * 16f / 9f)
-                val mainH = mainW * 9f / 16f
-                val top = if (bottom == 0) (height - mainH) / 2f else 0f
-                listOf(Slot((left - mainW) / 2f, top, mainW)) +
-                    fixedGrid(side, columns, Area(left, 0f, width - left, height)) +
-                    fixedGrid(bottom, bottom.coerceAtLeast(1), Area(0f, mainH, left, height - mainH))
-            } else {
-                val mainW = minOf(width, height * share * 16f / 9f)
-                val mainH = mainW * 9f / 16f
-                val remaining = height - mainH
-                val secondaryColumns = if (others <= 2) others else if (mode == LayoutMode.F1_WRAP_SEVEN) 3 else 2
-                listOf(Slot((width - mainW) / 2f, 0f, mainW)) +
-                    fixedGrid(others, secondaryColumns, Area(0f, mainH, width, remaining))
+            val mainW = if (landscape)
+                minOf(width * share, height * (if (bottom > 0) 0.74f else 1f) * 16f / 9f)
+            else minOf(width, height * share * 16f / 9f)
+            val mainH = mainW * 9f / 16f
+            val sideW = if (landscape) gridWidth(side, columns, width * (1f - share), height)
+                else gridWidth(others, secondaryColumns, width, height - mainH)
+            val bottomW = if (landscape) gridWidth(bottom, bottom.coerceAtLeast(1), width * share, height - mainH) else 0f
+            if (mainW <= 0f || sideW < mainW * 0.17f || sideW > mainW + 0.01f ||
+                landscape && bottom > 0 && (bottomW < mainW * 0.17f || bottomW > mainW + 0.01f)) continue
+            val score = mainW.toDouble() * mainW * 1.25 +
+                (if (landscape) side else others) * sideW.toDouble() * sideW +
+                (if (landscape) bottom else 0) * bottomW.toDouble() * bottomW
+            if (score > bestScore) {
+                bestScore = score
+                bestShare = share
             }
-            if (candidate.size != n || candidate.any { it.w <= 0f }) continue
-            val score = candidate.first().w.toDouble() * candidate.first().w * 1.25 +
-                candidate.drop(1).sumOf { it.w.toDouble() * it.w }
-            // Avoid a huge main feed with unreadably tiny secondary pictures.
-            if (candidate.drop(1).any { it.w < candidate.first().w * 0.17f }) continue
-            if (score > bestScore) { best = candidate; bestScore = score }
         }
-        return best.ifEmpty { mainStrip(n, width, height, landscape) }
+        if (bestShare == 0f) return mainStrip(n, width, height, landscape)
+        // No temporary Slot, Area or List per candidate. Materialize the winner only.
+        if (landscape) {
+            val left = width * bestShare
+            val mainW = minOf(left, height * (if (bottom > 0) 0.74f else 1f) * 16f / 9f)
+            val mainH = mainW * 9f / 16f
+            val top = if (bottom == 0) (height - mainH) / 2f else 0f
+            return listOf(Slot((left - mainW) / 2f, top, mainW)) +
+                fixedGrid(side, columns, Area(left, 0f, width - left, height)) +
+                fixedGrid(bottom, bottom.coerceAtLeast(1), Area(0f, mainH, left, height - mainH))
+        }
+        val mainW = minOf(width, height * bestShare * 16f / 9f)
+        val mainH = mainW * 9f / 16f
+        return listOf(Slot((width - mainW) / 2f, 0f, mainW)) +
+            fixedGrid(others, secondaryColumns, Area(0f, mainH, width, height - mainH))
     }
 
     internal fun withF1Panels(
         mode: LayoutMode, n: Int, width: Float, height: Float,
         towerVisible: Boolean, trackVisible: Boolean, towerWidth: Float, minimumTowerPx: Float,
+        landscape: Boolean = width > height,
+        dedicatedMapAllowed: Boolean = true,
+        forceMapSlot: Boolean = false,
     ): CombinedOverlayPlan {
-        val landscape = width > height
         val empty = Area(0f, 0f, 0f, 0f)
         val tower = when {
             !towerVisible -> empty
@@ -344,7 +364,7 @@ object Layouts {
         }
         val feeds = Area(0f, 0f, width - if (landscape) tower.w else 0f,
             height - if (landscape) 0f else tower.h)
-        val dedicatedMap = trackVisible && mode.usesMapSlot && n > 0
+        val dedicatedMap = trackVisible && (mode.usesMapSlot || forceMapSlot) && n > 0 && dedicatedMapAllowed
         val arranged = f1Slots(mode, n + if (dedicatedMap) 1 else 0, feeds.w, feeds.h, landscape)
         val map = when {
             dedicatedMap -> arranged[1].let { Area(it.x, it.y, it.w, it.h) }
@@ -357,7 +377,7 @@ object Layouts {
 
     /** Dock is a presentation region, not a video feed. Narrow screens reserve a lower band. */
     internal fun radioDock(width: Float, height: Float, share: Float): Pair<Area, Area> {
-        val fraction = share.coerceIn(0.16f, 0.42f)
+        val fraction = RadioUiPolicy.dockShare(share)
         return if (width > height) {
             val panel = width * fraction
             Area(0f, 0f, width - panel, height) to Area(width - panel, 0f, panel, height)
@@ -366,6 +386,16 @@ object Layouts {
             Area(0f, 0f, width, height - panel) to Area(0f, height - panel, width, panel)
         }
     }
+
+    /** Named layouts keep exact geometry unless a newly active reservation would overlap it. */
+    internal fun savedSlotsFit(slots: List<Slot>, width: Float, height: Float,
+                               radio: Area?, tower: Area?, dedicatedMap: Area?): Boolean =
+        slots.all { slot ->
+            slot.w > 0f && slot.x >= -0.5f && slot.y >= -0.5f &&
+                slot.x + slot.w <= width + 0.5f && slot.y + slot.h <= height + 0.5f &&
+                radio?.overlaps(slot) != true && tower?.overlaps(slot) != true &&
+                dedicatedMap?.overlaps(slot) != true
+        }
 
     private fun featured(n: Int, width: Float, height: Float): List<Slot> {
         val others = n - 1
@@ -561,4 +591,28 @@ internal fun Area.adjustTower(
     val top = (y + if (edit == TowerEdit.MOVE) dy else 0f)
         .coerceIn(bounds.y, (bounds.y + bounds.h - height).coerceAtLeast(bounds.y))
     return Area(left, top, width, height)
+}
+
+/** Pure policies shared by the viewer and JVM regression tests. */
+internal object RadioUiPolicy {
+    fun dockShare(value: Float): Float = if (value.isFinite()) value.coerceIn(0.16f, 0.42f) else 0.25f
+    fun <T> heardCount(clips: List<T>, now: Long, timestamp: (T) -> Long): Int {
+        // Timing publishes chronologically ordered clips. No prefix copy or retained second list.
+        var low = 0
+        var high = clips.size
+        while (low < high) {
+            val middle = low + (high - low) / 2
+            if (timestamp(clips[middle]) <= now) low = middle + 1 else high = middle
+        }
+        return low
+    }
+    fun <T> nearestEligible(clips: List<T>, now: Long, timestamp: (T) -> Long, eligible: (T) -> Boolean): T? {
+        var best: T? = null
+        var distance = Long.MAX_VALUE
+        for (clip in clips) if (eligible(clip)) {
+            val next = kotlin.math.abs(timestamp(clip) - now)
+            if (next < distance) { best = clip; distance = next }
+        }
+        return best
+    }
 }

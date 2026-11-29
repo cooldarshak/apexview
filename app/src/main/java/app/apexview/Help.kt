@@ -159,7 +159,7 @@ private fun Legend(compact: Boolean, swapLine: Boolean, radio: Boolean, maxHeigh
         Entry("Tap the picture", "show or hide these controls")
         Group("Player controls")
         Entry("Bottom row", "seek, play, skip, quality, speed, captions and mute")
-        Entry("Hold a button", "show its explanation; on TV, focus the control")
+        Entry("Hold an icon control", "show its explanation; on TV, focus the control")
         Group("Layout")
         Entry("F1 style", "six visual presets; feeds expand when overlays are hidden")
         Entry("Saved", "save, load, rename, export and import layouts")

@@ -46,4 +46,48 @@ class F1StyleLayoutTest {
             assertTrue(if(w>h) radio.x==content.w else radio.y==content.h)
         }
     }
+    @Test fun radioIndexKeepsEntireHistoryWithoutCopyingIt() {
+        val times = listOf(5L, 8L, 8L, 19L, 99L)
+        assertEquals(0, RadioUiPolicy.heardCount(times, 0L) { it })
+        assertEquals(3, RadioUiPolicy.heardCount(times, 8L) { it })
+        assertEquals(5, RadioUiPolicy.heardCount(times, 99L) { it })
+        assertEquals(1, RadioUiPolicy.heardCount(times, 5L) { it })
+        assertEquals(19L, RadioUiPolicy.nearestEligible(times, 17L, { it }) { it != 8L } ?: -1L)
+        assertNull(RadioUiPolicy.nearestEligible(times, 17L, { it }) { false })
+        assertEquals(0.25f, RadioUiPolicy.dockShare(Float.NaN), 0f)
+        assertEquals(0.42f, RadioUiPolicy.dockShare(1f), 0f)
+    }
+    @Test fun landscapeDockDoesNotTurnTowerIntoPortraitBand() {
+        val (space, radio) = Layouts.radioDock(1920f, 1080f, 0.42f)
+        for (mode in LayoutMode.entries.filter { it.isF1Style }) {
+            val plan = Layouts.withF1Panels(mode, 8, space.w, space.h, true, true, 300f, 100f, landscape = true)
+            assertEquals(0f, plan.tower.y, 0f)
+            assertEquals(space.h, plan.tower.h, 0f)
+            assertTrue(plan.slots.none { radio.overlaps(it) || plan.tower.overlaps(it) })
+            assertFalse(radio.overlaps(plan.tower))
+        }
+    }
+    @Test fun settingsNumericFormatsAcceptValues() {
+        assertEquals("12", String.format(java.util.Locale.US, "%.0f", 12f))
+        assertEquals("2.5", String.format(java.util.Locale.US, "%.1f", 2.5f))
+        assertEquals("+2", String.format(java.util.Locale.US, "%+.0f", 2f))
+    }
+    @Test fun savedPositionsAreRestoredOnlyWhenTheyFitActiveReservations() {
+        val left = Slot(0f, 0f, 800f)
+        val right = Slot(1440f, 0f, 400f)
+        val radio = Area(1440f, 0f, 480f, 1080f)
+        assertTrue(Layouts.savedSlotsFit(listOf(left), 1920f, 1080f, radio, null, null))
+        assertFalse(Layouts.savedSlotsFit(listOf(left, right), 1920f, 1080f, radio, null, null))
+        assertFalse(Layouts.savedSlotsFit(listOf(Slot(0f, 0f, 2000f)), 1920f, 1080f, null, null, null))
+        assertTrue(Layouts.savedSlotsFit(listOf(left, right), 1920f, 1080f, null, null, null))
+    }
+    @Test fun dedicatedPitMapAndLegacyComposedHostUseCorrectSlots() {
+        val pit = Layouts.withF1Panels(LayoutMode.F1_GRID_FOUR, 5, 1920f, 1080f, false, true, 300f, 100f,
+            forceMapSlot = true)
+        assertEquals(5, pit.slots.size)
+        assertTrue(pit.map.w > 0f && pit.slots.none { pit.map.overlaps(it) })
+        val host = Layouts.withF1Panels(LayoutMode.F1_MAP_GRID, 1, 1920f, 1080f, false, true, 300f, 100f,
+            dedicatedMapAllowed = false)
+        assertEquals(1920f, host.slots.single().w, 0.1f)
+    }
 }

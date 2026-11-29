@@ -351,7 +351,8 @@ fun ViewerScreen(app: AppState) {
     // Laptop mode keeps the stream still: the controls lie over its top edge instead.
     // SurfaceView is the recommended Android TV output, but scaling its parent while the
     // controls animate can desynchronise its surface from Compose. TV chrome overlays in place.
-    val fixedVideoGeometry = app.isTv || app.layoutMode == LayoutMode.TV || app.layoutMode.isF1Style
+    val fixedVideoGeometry = app.isTv || app.layoutMode == LayoutMode.TV || app.layoutMode.isF1Style ||
+        app.radioDockArea != null
     val lift by animateFloatAsState(
         if (!fixedVideoGeometry && app.chromeVisible && !app.castControllerOnly && !app.arranging && !app.laptopActive) 1f else 0f,
         motion,
@@ -646,14 +647,14 @@ private fun ViewerLayers(
             // Keep the broadcast TV composition visible while the timing endpoint is connecting.
             // A blank reserved sidebar looked like a broken layout and hid the actual failure state.
             val tvPlan = app.combinedOverlayPlan
-            if (!laptop && app.layoutMode == LayoutMode.TV && tvPlan != null) {
+            if (!laptop && (app.layoutMode == LayoutMode.TV || app.layoutMode.isF1Style) && tvPlan != null) {
                 val status = app.mapStatus ?: "Waiting for timing data…"
                 if (app.towerOpen && (app.timing == null || app.timing?.laps?.isEmpty() == true)) {
                     val spot = app.towerSpot
                     val area = if (spot.w > 0f && spot.h > 0f) Area(spot.x, spot.y, spot.w, spot.h) else tvPlan.tower
                     TvOverlayPending(null, area, status, app.timingDiagnostics, app.tvDecoderDiagnostic)
                 }
-                if (app.mapMode == MapMode.TRACK &&
+                if (app.mapMode == MapMode.TRACK && tvPlan.map.w > 0f && tvPlan.map.h > 0f &&
                     (app.timing == null || (app.timing?.outline?.size ?: 0) < 8)
                 ) {
                     TvOverlayPending("TRACK MAP", tvPlan.map, status, app.timingDiagnostics, app.tvDecoderDiagnostic)
@@ -2007,9 +2008,8 @@ internal fun <T> Segments(
         .padding(3.dp)) {
         options.forEach { option ->
             val on = option == chosen
-            PlayerHint(if (option is LayoutMode) layoutHint(option) else "Select ${label(option)}") { hint ->
             Box(
-                Modifier.then(hint)
+                Modifier
                     .then(if (focus != null && (on || chosen !in options && option == options.firstOrNull())) Modifier.focusRequester(focus) else Modifier)
                     .tvFocusRing()
                     .semantics { role = Role.RadioButton; selected = on }
@@ -2026,7 +2026,6 @@ internal fun <T> Segments(
                     color = if (on)
                         androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer
                     else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant))
-            }
             }
         }
     }
@@ -2416,15 +2415,13 @@ private fun LayoutSheet(app: AppState) {
             val n = app.tiles.size
             val hasSaved = app.savedLayout(n) != null
             val modes = LayoutMode.entries.filter { !it.isF1Style && it != LayoutMode.SINGLE_DECODER_TEST && it != LayoutMode.TILE_TEST && (it != LayoutMode.CUSTOM || hasSaved) }
-            Segments(
-                modes, app.layoutMode, { it.label },
-                Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),
-            ) { app.chooseLayout(it) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(top = 12.dp)) {
                 modes.forEach { mode ->
                     PlayerHint(layoutHint(mode)) { hint ->
-                        Column(Modifier.then(hint).width(112.dp).pressable { app.chooseLayout(mode) }
+                        Column(Modifier.then(hint).width(112.dp)
+                            .semantics { role = Role.RadioButton; selected = app.layoutMode == mode }
+                            .pressable { app.chooseLayout(mode) }
                             .clip(RoundedCornerShape(12.dp)).background(Ink.surfaceHigh).padding(8.dp)) {
                             LayoutPreview(mode, n, app.canvasSize.second >= app.canvasSize.first,
                                 app.towerOpen, app.mapMode == MapMode.TRACK, app.layoutMode == mode,
@@ -2540,7 +2537,8 @@ private fun LayoutSheet(app: AppState) {
                 modifier = Modifier.padding(top = 10.dp),
             )
 
-            if (!app.laptopActive && app.mapMode.inWindow && app.mapReserve && app.towerOpen && app.towerReserve) {
+            if (!app.laptopActive && app.layoutMode != LayoutMode.TV && !app.layoutMode.isF1Style &&
+                app.mapMode.inWindow && app.mapReserve && app.towerOpen && app.towerReserve) {
                 val config = LocalConfiguration.current
                 val portrait = config.screenHeightDp >= config.screenWidthDp
                 Text("Map + timing tower", style = Type.headline, modifier = Modifier.padding(top = 24.dp))
@@ -2603,7 +2601,7 @@ private fun MapSheet(app: AppState) {
         val config = LocalConfiguration.current
         val selectedMapMode = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { selectedMapMode.requestFocus() } }
-        val combinedWorkspace = app.combinedOverlayPlan?.workspace
+        val combinedWorkspace = app.combinedOverlayPlan?.workspace?.takeIf { app.towerOpen && it.w > 0f && it.h > 0f }
         val widthRange = with(density) {
             val widthPx = app.canvasSize.first.takeIf { it > 0f } ?: config.screenWidthDp.dp.toPx()
             app.towerWidthRange(widthPx).let { it.start.toDp().value..it.endInclusive.toDp().value }
@@ -2635,7 +2633,8 @@ private fun MapSheet(app: AppState) {
             Row(
                 Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).background(Ink.background).padding(3.dp)
             ) {
-                MapMode.entries.forEach { mode ->
+                (if (app.layoutMode == LayoutMode.TV) listOf(MapMode.TRACK, MapMode.OFF)
+                    else MapMode.entries).forEach { mode ->
                     val chosen = app.mapMode == mode
                     Box(
                         Modifier
@@ -2674,7 +2673,7 @@ private fun MapSheet(app: AppState) {
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Turn", style = Type.headline)
-                            Text("%0.0f°".format(app.activeMapPanel.rotation), style = Type.footnote)
+                            Text("%.0f°".format(app.activeMapPanel.rotation), style = Type.footnote)
                         }
                         listOf("↺" to -15f, "↻" to 15f).forEach { (label, step) ->
                             Text(
@@ -2695,7 +2694,7 @@ private fun MapSheet(app: AppState) {
                     Column(Modifier.weight(1f)) {
                         Text("Timing", style = Type.headline)
                         Text(
-                            "%+0.0f s".format(app.mapOffsetMs / 1000f) +
+                            "%+.0f s".format(app.mapOffsetMs / 1000f) +
                                 if (app.mapClockEstimated) " · estimated, nudge until the dots match" else " · remembered",
                             style = Type.footnote,
                         )
@@ -2710,10 +2709,15 @@ private fun MapSheet(app: AppState) {
                 }
                 if (app.mapMode.inWindow) {
                     Column(Modifier.padding(top = 16.dp).clip(RoundedCornerShape(12.dp)).background(Ink.background).padding(vertical = 4.dp)) {
-                        if (!app.combinedOverlaysDocked) {
+                        if (!app.combinedOverlaysDocked || app.trackLogoAnchored) {
                             PlayerSwitchRow("Lock the map in place", app.mapLocked) { app.toggleMapLock() }
                         }
-                        if (!app.trackLogoAnchored) PlayerSwitchRow("Keep feeds clear of the map", app.mapReserve, app::chooseMapReserve)
+                        val presetMapSlot = app.mapMode == MapMode.TRACK && (app.layoutMode.usesMapSlot || app.layoutMode == LayoutMode.TV)
+                        if (!app.trackLogoAnchored && !presetMapSlot)
+                            PlayerSwitchRow("Keep feeds clear of the map", app.mapReserve, app::chooseMapReserve)
+                        if (presetMapSlot && !app.trackLogoAnchored)
+                            Text("This preset gives the map its own space. Switch the map off to reclaim that space.",
+                                style = Type.footnote, modifier = Modifier.padding(12.dp))
                     }
                     Text(
                         if (app.mapMode == MapMode.TRACK) "Locked, the map stays put while you arrange the feeds under it. Kept clear, the feeds make room for it instead of lying under it."
@@ -2729,7 +2733,7 @@ private fun MapSheet(app: AppState) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Driver dot size", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%0.1f dp".format(app.mapDotSizeDp), style = Type.footnote)
+                            Text("%.1f dp".format(app.mapDotSizeDp), style = Type.footnote)
                         }
                         AppleSlider(
                             value = app.mapDotSizeDp,
@@ -2741,7 +2745,7 @@ private fun MapSheet(app: AppState) {
                     Column(Modifier.padding(top = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Driver abbreviation size", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%0.1f sp".format(app.mapLabelSizeSp), style = Type.footnote)
+                            Text("%.1f sp".format(app.mapLabelSizeSp), style = Type.footnote)
                         }
                         AppleSlider(
                             value = app.mapLabelSizeSp,
@@ -2803,7 +2807,7 @@ private fun MapSheet(app: AppState) {
                 }
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Horizontal offset", style = Type.body, modifier = Modifier.weight(1f))
-                    Text("%0.0f dp".format(app.onboardBadgeXOffsetDp), style = Type.footnote)
+                    Text("%.0f dp".format(app.onboardBadgeXOffsetDp), style = Type.footnote)
                 }
                 AppleSlider(
                     value = app.onboardBadgeXOffsetDp,
@@ -2814,7 +2818,7 @@ private fun MapSheet(app: AppState) {
                 )
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Vertical offset", style = Type.body, modifier = Modifier.weight(1f))
-                    Text("%0.0f dp".format(app.onboardBadgeYOffsetDp), style = Type.footnote)
+                    Text("%.0f dp".format(app.onboardBadgeYOffsetDp), style = Type.footnote)
                 }
                 AppleSlider(
                     value = app.onboardBadgeYOffsetDp,
@@ -2871,7 +2875,7 @@ private fun MapSheet(app: AppState) {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Width", style = Type.body, modifier = Modifier.weight(1f))
-                        Text("%0.0f dp".format(towerWidthDp), style = Type.footnote)
+                        Text("%.0f dp".format(towerWidthDp), style = Type.footnote)
                     }
                     AppleSlider(
                         value = towerWidthDp,
@@ -2883,7 +2887,7 @@ private fun MapSheet(app: AppState) {
                     if (!(app.towerColumnActive || app.tvLandscapeLayout)) {
                         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Height", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%0.0f dp".format(towerHeightDp), style = Type.footnote)
+                            Text("%.0f dp".format(towerHeightDp), style = Type.footnote)
                         }
                         AppleSlider(
                             value = towerHeightDp,
@@ -2909,10 +2913,13 @@ private fun MapSheet(app: AppState) {
                         .background(Ink.background).padding(vertical = 4.dp)
                 ) {
                     PlayerSwitchRow("Lock the timing tower in place", app.towerLocked) { app.toggleTowerLock() }
-                    PlayerSwitchRow("Keep feeds clear of the timing tower", app.towerReserve, app::chooseTowerReserve)
+                    if (!app.layoutMode.isF1Style && app.layoutMode != LayoutMode.TV)
+                        PlayerSwitchRow("Keep feeds clear of the timing tower", app.towerReserve, app::chooseTowerReserve)
                 }
                 Text(
-                    "Turn on Keep feeds clear of the map as well to reserve space for both overlays. The video feeds then stay in their own main area.",
+                    if (app.layoutMode.isF1Style || app.layoutMode == LayoutMode.TV)
+                        "This preset reserves the timing tower area. Hide the tower to reclaim its space."
+                    else "Turn on Keep feeds clear of the map as well to reserve space for both overlays. The video feeds then stay in their own main area.",
                     style = Type.footnote,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
@@ -2928,7 +2935,8 @@ private fun MapSheet(app: AppState) {
                         Text("%d%%".format((app.radioDockShare * 100).toInt()), style = Type.footnote)
                     }
                     AppleSlider(value = app.radioDockShare, onValueChange = app::updateRadioDockShare,
-                        valueRange = 0.16f.. 0.42f, trackColor = Ink.surfaceHigh)
+                        valueRange = 0.16f..0.42f, trackColor = Ink.surfaceHigh,
+                        onValueChangeFinished = app::finishRadioDockResize)
                 } else Text("Drag the header to move or the corner handle to resize. On TV, focus the resize handle and press OK, then use the arrows.", style = Type.footnote)
                 PlayerSwitchRow("Auto-scroll to new radio", app.radioAutoScroll, app::chooseRadioAutoScroll)
                 Text("Transcription uses the existing device speech recogniser and its current permission settings.", style = Type.caption)
