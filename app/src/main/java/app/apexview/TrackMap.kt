@@ -975,7 +975,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
                 // Reference geometry: fixed horizontal team-colour underline,
                 // left-aligned white text and a white diagonal to the dot.
-                // Prefer the reference fixed length; fallback must remain attached.
+                // The label can cross the racing line while the fixed leader rotates.
                 val underlineY = cell.y + cell.h - exteriorLabels.underlineInset
                 val at = Offset(cell.x, underlineY - label.size.height - 0.5.dp.toPx())
                 val left = Offset(cell.x, underlineY)

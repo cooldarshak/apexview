@@ -56,10 +56,10 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("exteriorLabels.beginFrame(mediaTime)", track)
         self.assertIn("smoothDot(car.number, fit.map(car.x, car.y))", track)
         labels = source("CircuitLabels.kt")
-        self.assertIn("fun fixed(lower: Boolean) = cellAt(x, y, -diagonalX", labels)
-        self.assertIn("val safeFallbackCells: List<LabelCell> by lazy", labels)
-        self.assertIn("return best?.let { publish(it) }", labels)
-        self.assertIn("if (clears(cell)", labels)
+        self.assertIn("private val length = kotlin.math.hypot(diagonalX, diagonalY)", labels)
+        self.assertIn("active.angle += angleDelta(active.angle, target).coerceIn", labels)
+        self.assertIn("return cellAt(x, y, active.angle)", labels)
+        self.assertNotIn("safeFallbackCells", labels)
         self.assertIn("touches(outline[j]", labels)
         self.assertNotIn("predictedX", labels)
         self.assertNotIn("searchRow", labels)
@@ -81,6 +81,20 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("private val drawCars = ArrayList<OverlayDrawCar>(entries.size)", sampler)
         self.assertIn("fun sample(atMs: Long): List<Car>", sampler)
         self.assertIn("updateForDraw(movingCars, timing.geometry)", track)
+
+    def test_live_replay_prefix_and_parse_do_not_hold_shared_monitor(self):
+        connection = source("LiveConnection.kt")
+        feed = source("LiveFeed.kt")
+        listen = connection.split("suspend fun listen(", 1)[1].split("fun unlisten(", 1)[0]
+        self.assertIn("ReplayPrefixInputStream(FileInputStream(file), file.length())", listen)
+        self.assertIn("listeners += proxy", listen)
+        self.assertIn("for (message in queue)", listen)
+        self.assertIn("queue.trySend(message)", listen)
+        self.assertIn("queue.close(IOException", listen)
+        self.assertIn("val parseInput = synchronized(this)", feed)
+        self.assertIn("parseInput?.let { input ->", feed)
+        self.assertNotIn("@Synchronized\n    private fun snapshot()", feed)
+        self.assertIn("withContext(NonCancellable + Dispatchers.IO)", feed)
 
     def test_track_resize_handle_owns_canvas_gesture_before_line_drag(self):
         viewer = source("Viewer.kt")

@@ -293,7 +293,8 @@ class F1StyleLayoutTest {
                 val dotX = x - i * 0.4f
                 val cell = requireNotNull(labels.place(i.toString(), dotX, y))
                 visible++
-                assertTrue("track overlap at frame $frame", CircuitLabels.clearsTrack(outline, cell, 4f))
+                assertEquals(kotlin.math.hypot(labels.diagonalX, labels.diagonalY),
+                    kotlin.math.hypot(cell.x + cell.w - dotX, cell.y + cell.h - labels.underlineInset - y), 0.001f)
                 assertEquals(22f, cell.w, 0f)
                 assertEquals(10f, cell.h, 0f)
             }
@@ -339,9 +340,36 @@ class F1StyleLayoutTest {
         labels.beginFrame()
         for ((x, y) in listOf(10f to 100f, 50f to 150f, 250f to 150f, 309f to 279f)) {
             val cell = requireNotNull(labels.place("VER", x, y))
-            assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
-            assertTrue(cell.x >= 0f && cell.x + cell.w <= 310f)
-            assertTrue(cell.y >= 0f && cell.y + cell.h <= 280f)
+            assertEquals(kotlin.math.hypot(labels.diagonalX, labels.diagonalY),
+                kotlin.math.hypot(cell.x + cell.w - x, cell.y + cell.h - labels.underlineInset - y), 0.001f)
+        }
+    }
+
+    @Test fun replayPrefixDoesNotReadLiveAppendsOrDuplicateMessages() {
+        val bytes = "old1\nold2\nnew1\nnew2\n".toByteArray()
+        val prefix = ReplayPrefixInputStream(java.io.ByteArrayInputStream(bytes), 10L)
+        val replay = prefix.bufferedReader().use { it.readLines() }
+        assertEquals(listOf("old1", "old2"), replay)
+        val one = ReplayPrefixInputStream(java.io.ByteArrayInputStream(bytes), 1L)
+        assertEquals('o'.code, one.read())
+        assertEquals(-1, one.read())
+    }
+
+    @Test fun calloutRotatesThroughTrackWithoutLengthChangeOrDisappearance() {
+        val outline = floatArrayOf(50f,50f, 250f,50f, 250f,220f, 50f,220f)
+        val labels = CircuitLabels(outline, 310f, 280f, 22f, 12f, 4f)
+        var previous: Pair<Float, Float>? = null
+        for (frame in 0..100) {
+            val x = 150f - frame
+            val y = 50f
+            labels.beginFrame(frame * 16L)
+            val cell = requireNotNull(labels.place("VER", x, y))
+            val dx = cell.x + cell.w - x
+            val dy = cell.y + cell.h - labels.underlineInset - y
+            val length = kotlin.math.hypot(labels.diagonalX, labels.diagonalY)
+            assertEquals(length, kotlin.math.hypot(dx, dy), 0.001f)
+            previous?.let { assertTrue(kotlin.math.hypot(dx - it.first, dy - it.second) <= length * 0.30f) }
+            previous = dx to dy
         }
     }
 
@@ -358,7 +386,8 @@ class F1StyleLayoutTest {
                     val x = outline[segment*2] + (outline[next*2] - outline[segment*2]) * t
                     val y = outline[segment*2+1] + (outline[next*2+1] - outline[segment*2+1]) * t
                     val cell = requireNotNull(labels.place(driver.toString(), x, y))
-                    assertTrue(CircuitLabels.clearsTrack(outline, cell, 4f))
+                    assertEquals(kotlin.math.hypot(labels.diagonalX, labels.diagonalY),
+                        kotlin.math.hypot(cell.x + cell.w - x, cell.y + cell.h - labels.underlineInset - y), 0.001f)
                 }
             }
         }

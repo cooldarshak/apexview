@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -20,10 +21,31 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.IOException
 import java.io.Writer
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+
+/** A replay reads only bytes present at registration; appends belong to the live queue. */
+internal class ReplayPrefixInputStream(input: InputStream, private var remaining: Long) : FilterInputStream(input) {
+    override fun read(): Int {
+        if (remaining <= 0) return -1
+        val value = `in`.read()
+        if (value >= 0) remaining--
+        return value
+    }
+    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining <= 0) return -1
+        val count = `in`.read(bytes, offset, minOf(length.toLong(), remaining).toInt())
+        if (count > 0) remaining -= count
+        return count
+    }
+}
 
 /**
  * The one connection to F1's live timing (SignalR over a WebSocket), shared by the viewer and
@@ -109,24 +131,69 @@ object LiveConnection {
      * Waits for the connection to say which session that is. Call off the main thread: a long
      * session's recording takes a moment to read.
      */
-    suspend fun listen(listener: Listener) {
-        while (!ready) {
-            listener.onStatus(synchronized(this) { status } ?: "Connecting to live timing…")
-            delay(250)
-        }
-        withContext(Dispatchers.IO) {
-            synchronized(this@LiveConnection) {
-                runCatching { writer?.flush() }
-                var lines = 0
-                runCatching {
-                    recording?.takeIf { it.exists() }?.bufferedReader()?.useLines { all ->
-                        all.forEach { line -> parse(line)?.let { listener.onMessage(it); lines++ } }
-                    }
-                }.onFailure { Log.w(TAG, "reading the recording: ${it.message}") }
-                Log.i(TAG, "listener given $lines kept messages")
-                listener.onStatus(status)
-                listeners += listener
+    suspend fun listen(listener: Listener, onReplayComplete: () -> Unit = {}) = withContext(Dispatchers.IO) {
+        val queue = Channel<Message>(8192)
+        val invalid = AtomicBoolean(false)
+        val proxy = object : Listener {
+            override fun onMessage(message: Message) {
+                if (invalid.get()) return
+                if (queue.trySend(message).isFailure && invalid.compareAndSet(false, true)) {
+                    queue.close(IOException("Live timing catch-up queue full; reconnect required"))
+                }
             }
+            override fun onStatus(status: String?) {
+                if (!invalid.get()) listener.onStatus(status)
+            }
+            override fun onSessionChanged() {
+                invalid.set(true)
+                queue.close(IOException("live timing moved on to another session"))
+                listener.onSessionChanged()
+            }
+        }
+        try {
+            var prefix: ReplayPrefixInputStream? = null
+            var registered = false
+            while (!registered) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                synchronized(this@LiveConnection) {
+                    if (ready) {
+                        writer?.flush()
+                        val file = recording?.takeIf { it.exists() }
+                        if (file != null) prefix = ReplayPrefixInputStream(FileInputStream(file), file.length())
+                        listeners += proxy
+                        registered = true
+                    }
+                }
+                if (!registered) {
+                    listener.onStatus("Connecting to live timing…")
+                    delay(250)
+                }
+            }
+            val replayStarted = android.os.SystemClock.elapsedRealtime()
+            var lines = 0
+            // No connection monitor is held while parsing or delivering the prefix.
+            // Messages arriving after its byte boundary are queued in delivery order.
+            prefix?.bufferedReader()?.use { reader ->
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
+                    val line = reader.readLine() ?: break
+                    parse(line)?.let { listener.onMessage(it); lines++ }
+                }
+            }
+            if (invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
+            Log.i(TAG, "listener given $lines kept messages replayMs=${android.os.SystemClock.elapsedRealtime() - replayStarted}")
+            listener.onStatus(synchronized(this@LiveConnection) { status })
+            onReplayComplete()
+            for (message in queue) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (invalid.get()) throw IOException("Live timing catch-up invalidated; reconnect required")
+                listener.onMessage(message)
+            }
+        } finally {
+            invalid.set(true)
+            queue.cancel()
+            synchronized(this@LiveConnection) { listeners -= proxy }
         }
     }
 

@@ -2,6 +2,7 @@ package app.apexview
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -121,16 +122,16 @@ class LiveTimingFeed(
         }
         try {
             launch {
+                var first = true
                 while (true) {
-                    delay(REFRESH_MS)
+                    delay(if (first) 250L else REFRESH_MS)
                     val timing = withContext(Dispatchers.Default) { snapshot() }
+                    first = timing == null
                     if (timing != null) {
                         onTiming(timing)
                         onStatus(if (timing.outline.size >= 8) null else "Live map: waiting for the circuit…")
-                    } else if (streamStart != null) {
-                        onStatus("Live map: waiting for the circuit…")
                     }
-                    if (tracks.isEmpty() && streamStart != null) onStatus("Live timing is connected, but F1 isn't sending car positions")
+                    if (timing != null && timing.tracks.isEmpty()) onStatus("Live timing is connected, but F1 isn't sending car positions")
                 }
             }
             launch(Dispatchers.IO) { backfill() }
@@ -138,21 +139,24 @@ class LiveTimingFeed(
             // lap since connecting. A traced lap from an earlier session (with its finish line) wins.
             if (corners == null) launch(Dispatchers.IO) {
                 val circuit = ref.circuitKey?.let { runCatching { archive.fetchCircuit(it, ref.year) }.getOrNull() }
-                corners = circuit?.corners.orEmpty()
-                sectors = circuit?.sectors.orEmpty()
-                circuit?.outline?.takeIf { it.size >= 8 }?.let { synchronized(this@LiveTimingFeed) { circuitOutline = it } }
+                synchronized(this@LiveTimingFeed) {
+                    corners = circuit?.corners.orEmpty()
+                    sectors = circuit?.sectors.orEmpty()
+                    circuit?.outline?.takeIf { it.size >= 8 }?.let { circuitOutline = it }
+                }
                 Log.i(TAG, "circuit ${ref.circuitKey}: ${circuit?.outline?.size?.div(2)} outline points, ${corners?.size} corners")
             }
             launch {
-                LiveConnection.listen(listener)
-                // Read it at the next refresh, not whenever the next parse falls due.
-                synchronized(this@LiveTimingFeed) { parsedAt = 0L }
+                LiveConnection.listen(listener) {
+                    // Reparse once the recorded prefix is complete.
+                    synchronized(this@LiveTimingFeed) { parsedAt = 0L }
+                }
             }
             moved.await()
             throw IOException("live timing moved on to another session")
         } finally {
-            LiveConnection.unlisten(listener)
-            handle.close()
+            // Connection cleanup may involve file I/O; never wait on the UI thread.
+            withContext(NonCancellable + Dispatchers.IO) { handle.close() }
         }
     }
 
@@ -272,84 +276,105 @@ class LiveTimingFeed(
         }
     }
 
-    /** Publish timing once the session clock is known; map geometry may arrive later. */
-    @Synchronized
+    private data class SnapshotMeta(
+        val type: String, val name: String, val path: String, val corners: List<Corner>,
+        val sectors: List<Corner>, val radio: List<RadioClip>, val currentLap: Int?,
+        val totalLaps: Int?, val gmtOffset: String?, val status: String,
+        val control: String, val trackStatus: String, val clock: String,
+    )
+
+    /** Only capture mutable inputs under the receive monitor. The expensive
+     * history parsers run on the single snapshot coroutine, outside that monitor. */
     private fun snapshot(): SessionTiming? {
-        val start = streamStart ?: return null
+        val start = synchronized(this) { streamStart } ?: return null
         val now = System.currentTimeMillis()
-        if (now - parsedAt > PARSE_MS) {
-            parsedAt = now
-            val text = timingLines.toString()
+        val parseInput = synchronized(this) {
+            if (now - parsedAt > PARSE_MS) {
+                parsedAt = now
+                listOf(timingLines.toString(), timingF1Lines.toString(), tyreLines.toString(), weatherLines.toString())
+            } else null
+        }
+        val parseStarted = android.os.SystemClock.elapsedRealtime()
+        parseInput?.let { input ->
+            val text = input[0]
             states = runCatching { archive.parseStates(text, start) }.getOrDefault(states)
-            laps = runCatching { DriverTimingParser.parse(text, start, timingF1Lines.toString(), nativeRequested()) }.getOrDefault(laps)
-            tyres = runCatching { TyreParser.parse(tyreLines.toString(), start) }.getOrDefault(tyres)
-            weather = runCatching { WeatherParser.parse(weatherLines.toString(), start) }.getOrDefault(weather)
+            laps = runCatching { DriverTimingParser.parse(text, start, input[1], nativeRequested()) }.getOrDefault(laps)
+            tyres = runCatching { TyreParser.parse(input[2], start) }.getOrDefault(tyres)
+            weather = runCatching { WeatherParser.parse(input[3], start) }.getOrDefault(weather)
             parts = runCatching { archive.parseParts(text, start) }.getOrDefault(parts)
+            Log.i(TAG, "LIVE_HISTORY_PARSE elapsedMs=${android.os.SystemClock.elapsedRealtime() - parseStarted}")
         }
-        val built = (tracks.keys + pastTracks.keys).associateWith { number ->
-            tracks[number]?.build(pastTracks[number]) ?: pastTracks.getValue(number).build()
+        val captureStarted = android.os.SystemClock.elapsedRealtime()
+        val (built, builtSpeeds) = synchronized(this) {
+            (tracks.keys + pastTracks.keys).associateWith { number ->
+                tracks[number]?.build(pastTracks[number]) ?: pastTracks.getValue(number).build()
+            } to speeds.mapValues { it.value.build() }
         }
-        // No track from an earlier session: trace one from a lap driven since connecting.
+        val drivers = synchronized(this) { archive.parseDrivers(driverList) }
+        val meta = synchronized(this) {
+            SnapshotMeta(sessionType, sessionName, sessionPath, corners.orEmpty(), sectors,
+                radio.toList(), currentLap, totalLaps, gmtOffset, statusLines.toString(),
+                controlLines.toString(), trackStatusLines.toString(), clockLines.toString())
+        }
+        // Tracing still needs the mutable track builders. Only do it at the existing
+        // interval; start/finish matching and all other geometry work happen unlocked.
         if (traced == null && now - tracedAt > TRACE_MS) {
             tracedAt = now
-            val loop = archive.traceOutline(tracks.values.toList())
+            val loop = synchronized(this) { archive.traceOutline(tracks.values.toList()) }
             if (loop.isNotEmpty()) {
                 val line = archive.findStartFinish(loop, states.crossings, built)
                 traced = SavedOutline(if (line != null) archive.startAt(loop, line) else loop, line != null)
                 if (line != null) newOutline = traced
             }
         }
-        val outline = traced ?: circuitOutline?.let { shape ->
-            // Turned to start at the finish line once lap crossings show where it is.
-            val line = archive.findStartFinish(shape, states.crossings, built)
-            SavedOutline(if (line != null) archive.startAt(shape, line) else shape, line != null)
+        val shape = synchronized(this) { circuitOutline }
+        val outline = traced ?: shape?.let {
+            val line = archive.findStartFinish(it, states.crossings, built)
+            SavedOutline(if (line != null) archive.startAt(it, line) else it, line != null)
         }
         val points = outline?.outline
-        // Keep circuit geometry and retained render layers stable across live
-        // updates. Position/sector data can change without rebuilding shape.
         val previous = publishedGeometry
         val geometry = if (previous != null &&
             (points === previous.outline || points?.contentEquals(previous.outline) == true ||
                 points == null && previous.outline.isEmpty())) previous
             else TrackGeometry(points ?: FloatArray(0)).also { publishedGeometry = it }
-        val status = statusLines.toString()
-        return SessionTiming(
-            type = sessionType.ifEmpty { ref.title },
-            name = sessionName.ifEmpty { ref.title },
-            drivers = archive.parseDrivers(driverList),
+        val timing = SessionTiming(
+            type = meta.type.ifEmpty { ref.title },
+            name = meta.name.ifEmpty { ref.title },
+            drivers = drivers,
             tracks = built,
             states = states.states,
             outline = geometry.outline,
             hasStartFinish = outline?.hasStartFinish == true,
-            corners = corners.orEmpty(),
+            corners = meta.corners,
             startUtcMs = start + HEAD_START_MS,
             circuitKey = ref.circuitKey,
-            startedUtc = runCatching { archive.parseSessionStarted(status, start) }.getOrNull(),
-            finishedUtc = runCatching { archive.parseChequered(controlLines.toString(), start) }.getOrNull(),
-            marshalSectors = sectors,
-            flags = controlLines.toString().let { control ->
-                TrackFlags(
-                    runCatching { archive.parseSectorFlags(control, start) }.getOrDefault(emptyList()),
-                    runCatching { archive.parseTrackStatus(trackStatusLines.toString(), start) }.getOrDefault(emptyList()),
-                    runCatching { archive.parseSafetyCarIn(control, start) }.getOrDefault(emptyList()),
-                    gmtOffset?.let { runCatching { archive.parseResumptions(control, start, it) }.getOrNull() }.orEmpty(),
-                    runCatching { archive.parseRedFlags(control, start) }.getOrDefault(emptyList()),
-                )
-            },
+            startedUtc = runCatching { archive.parseSessionStarted(meta.status, start) }.getOrNull(),
+            finishedUtc = runCatching { archive.parseChequered(meta.control, start) }.getOrNull(),
+            marshalSectors = meta.sectors,
+            flags = TrackFlags(
+                runCatching { archive.parseSectorFlags(meta.control, start) }.getOrDefault(emptyList()),
+                runCatching { archive.parseTrackStatus(meta.trackStatus, start) }.getOrDefault(emptyList()),
+                runCatching { archive.parseSafetyCarIn(meta.control, start) }.getOrDefault(emptyList()),
+                meta.gmtOffset?.let { runCatching { archive.parseResumptions(meta.control, start, it) }.getOrNull() }.orEmpty(),
+                runCatching { archive.parseRedFlags(meta.control, start) }.getOrDefault(emptyList()),
+            ),
             laps = laps,
-            radio = radio.sortedBy { it.utc },
-            radioBase = LiveTimingArchive.BASE + sessionPath,
+            radio = meta.radio.sortedBy { it.utc },
+            radioBase = LiveTimingArchive.BASE + meta.path,
             tyres = tyres,
-            currentLap = currentLap,
-            totalLaps = totalLaps,
-            clock = runCatching { SessionClock(archive.parseClock(clockLines.toString(), start), parts) }.getOrDefault(SessionClock.NONE),
+            currentLap = meta.currentLap,
+            totalLaps = meta.totalLaps,
+            clock = runCatching { SessionClock(archive.parseClock(meta.clock, start), parts) }.getOrDefault(SessionClock.NONE),
             live = true,
             weather = weather,
             geometry = geometry,
-        ).also { timing ->
-            timing.speeds = speeds.mapValues { it.value.build() }
-            timing.positionsFromUtc = built.values.filter { it.endMs > 0 }.minOfOrNull { it.startMs }
+        ).also {
+            it.speeds = builtSpeeds
+            it.positionsFromUtc = built.values.filter { track -> track.endMs > 0 }.minOfOrNull { track -> track.startMs }
         }
+        Log.i(TAG, "LIVE_SNAPSHOT elapsedMs=${android.os.SystemClock.elapsedRealtime() - captureStarted} cars=${built.size} outline=${geometry.outline.size / 2}")
+        return timing
     }
 
     companion object {
