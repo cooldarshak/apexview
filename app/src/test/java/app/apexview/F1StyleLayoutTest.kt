@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class F1StyleLayoutTest {
+    @Test fun reservedTowerHeightDoesNotChangeWidthOrFeedAndMapReservations() {
+        for (mode in listOf(LayoutMode.TV, LayoutMode.FEATURED, LayoutMode.GRID, LayoutMode.F1_STACK)) {
+            for ((w, h) in listOf(1920f to 1080f, 2316f to 1080f, 1080f to 2400f, 1280f to 720f)) {
+                val plan = if (mode.isF1Style) Layouts.withF1Panels(mode, 4, w, h, true, true, w * 0.34f, 100f)
+                    else Layouts.withCombinedOverlays(mode, 4, w, h, OverlayLayoutMode.DOCKED)
+                val shortened = Layouts.reservedTowerPanel(plan.tower, 0.5f, 100f)
+                assertEquals(plan.tower.x, shortened.x, 0f)
+                assertEquals(plan.tower.y, shortened.y, 0f)
+                assertEquals(plan.tower.w, shortened.w, 0f)
+                assertTrue(shortened.h <= plan.tower.h)
+                assertTrue(shortened.h >= minOf(100f, plan.tower.h))
+                assertTrue(plan.slots.none { shortened.overlaps(it) })
+                assertFalse(shortened.overlaps(plan.map))
+                assertEquals(plan.tower, Layouts.reservedTowerPanel(plan.tower, 1f, 100f))
+            }
+        }
+    }
+
     @Test fun presetGeometryUsesOnlyRequestedFeedsAndVisiblePanels() {
         for (mode in LayoutMode.entries.filter { it.isF1Style })
             for ((w, h) in listOf(1920f to 1080f, 2316f to 1080f, 1080f to 2400f, 1280f to 720f))

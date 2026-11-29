@@ -153,21 +153,18 @@ internal fun countdownDisplay(timing: SessionTiming, now: Long?): CountdownDispl
 @Composable
 fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float, feedScale: Float) {
     val density = LocalDensity.current
-    val plan = app.combinedOverlayPlan
-    val bounds = plan?.workspace
+    val bounds = app.towerHeightBounds()
     val widthRange = app.towerWidthRange(width)
     val maxTowerWidth = with(density) { (if ((app.towerColumnActive || app.tvLandscapeLayout)) bounds?.w ?: width else widthRange.endInclusive).toDp() }
     val minTowerWidth = with(density) { widthRange.start.toDp().coerceAtMost(maxTowerWidth) }
-    val maxTowerHeight = bounds?.let { with(density) { it.h.toDp() } } ?: with(density) {
-        minOf(TOWER_HEIGHT, height.toDp())
-    }
+    val heightRange = app.towerHeightRange(height)
+    val maxTowerHeight = with(density) { heightRange.endInclusive.toDp() }
     TowerTextScale(app) {
         FloatingPanel(
             app, app.towerSpot, "", "Hide timing tower", app::toggleTower, width, height, feedScale,
             maxWidth = maxTowerWidth, maxHeight = maxTowerHeight,
             minWidth = minTowerWidth,
-            minHeight = minOf(AppState.TOWER_MIN_HEIGHT_DP.dp, maxTowerHeight,
-                plan?.takeUnless { it.floating }?.let { with(density) { it.tower.h.toDp() } } ?: maxTowerHeight),
+            minHeight = with(density) { heightRange.start.toDp() },
             bounds = bounds,
             tower = true,
             opacity = app.towerOpacity,

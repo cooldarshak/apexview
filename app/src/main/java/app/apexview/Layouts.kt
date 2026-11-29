@@ -52,6 +52,18 @@ data class CombinedOverlayPlan(
 object Layouts {
     internal const val DEFAULT_TV_TOWER_SHARE = 0.34f
 
+    /** The reservation is unchanged: shorten only the visible panel, from its top. */
+    internal fun reservedTowerHeightRange(slotHeight: Float, minimumPx: Float): ClosedFloatingPointRange<Float> {
+        val maximum = slotHeight.coerceAtLeast(1f)
+        return minimumPx.coerceIn(1f, maximum)..maximum
+    }
+
+    internal fun reservedTowerPanel(slot: Area, fraction: Float, minimumPx: Float): Area {
+        val height = (slot.h * fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f).let { it ?: 1f })
+            .coerceIn(reservedTowerHeightRange(slot.h, minimumPx))
+        return slot.copy(h = height)
+    }
+
     internal fun tvTowerWidthRange(width: Float, minimumPx: Float = width * 0.20f): ClosedFloatingPointRange<Float> {
         val maximum = (width * 0.60f).coerceAtLeast(0f)
         return minimumPx.coerceIn(0f, maximum)..maximum

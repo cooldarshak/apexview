@@ -413,6 +413,10 @@ internal fun FloatingPanel(
                 Icons.Rounded.ZoomOutMap, "Change timing tower width",
                 { Area(spot.x, spot.y, spot.w, spot.h) },
                 { start, delta -> app.updateTowerWidth(start.w - delta.x) }, app::finishTowerResize)
+            TowerEditHandle(Modifier.align(Alignment.BottomCenter), minOf(54.dp, shownWidth / 3f),
+                Icons.Rounded.SwapVert, "Change timing tower height",
+                { Area(spot.x, spot.y, spot.w, spot.h) },
+                { start, delta -> app.updateTowerHeight(start.h + delta.y) }, app::finishTowerResize)
         } else if (tower && !locked && app.arranging) {
             val region = bounds ?: Area(0f, 0f, width, height)
             val maximumWidth = with(density) { panelWidth.toPx() }

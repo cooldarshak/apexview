@@ -99,6 +99,18 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertNotIn("@Synchronized\n    private fun snapshot()", feed)
         self.assertIn("withContext(NonCancellable + Dispatchers.IO)", feed)
 
+    def test_reserved_tower_height_is_independent_and_persisted(self):
+        app = source("AppState.kt")
+        viewer = source("Viewer.kt")
+        radio = source("Radio.kt")
+        laptop = source("Laptop.kt")
+        self.assertIn("app.updateTowerHeight(with(density) { value.dp.toPx() })", viewer)
+        self.assertIn("placeReservedTower(plan.tower)", app)
+        self.assertIn("reservedTowerHeightShare", app)
+        self.assertIn("PREF_RESERVED_TOWER_HEIGHT", app)
+        self.assertIn("app.updateTowerHeight(start.h + delta.y)", radio)
+        self.assertIn("app.towerHeightRange(height)", laptop)
+
     def test_track_resize_handle_owns_canvas_gesture_before_line_drag(self):
         viewer = source("Viewer.kt")
         track = source("TrackMap.kt")

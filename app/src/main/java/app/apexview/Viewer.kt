@@ -2626,15 +2626,16 @@ private fun MapSheet(app: AppState) {
         val config = LocalConfiguration.current
         val selectedMapMode = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { selectedMapMode.requestFocus() } }
-        val combinedWorkspace = app.combinedOverlayPlan?.workspace?.takeIf { app.towerOpen && it.w > 0f && it.h > 0f }
         val widthRange = with(density) {
             val widthPx = app.canvasSize.first.takeIf { it > 0f } ?: config.screenWidthDp.dp.toPx()
             app.towerWidthRange(widthPx).let { it.start.toDp().value..it.endInclusive.toDp().value }
         }
         val maxTowerWidthDp = widthRange.endInclusive
-        val maxTowerHeightDp = combinedWorkspace?.let { with(density) { it.h.toDp().value } }
-            ?: config.screenHeightDp.toFloat()
-        val minTowerHeightDp = minOf(AppState.TOWER_MIN_HEIGHT_DP, maxTowerHeightDp)
+        val heightRange = with(density) {
+            app.towerHeightRange(config.screenHeightDp.dp.toPx()).let { it.start.toDp().value..it.endInclusive.toDp().value }
+        }
+        val maxTowerHeightDp = heightRange.endInclusive
+        val minTowerHeightDp = heightRange.start
         val defaultTowerWidthDp = minOf(AppState.TOWER_DEFAULT_WIDTH_DP, maxTowerWidthDp)
         val defaultTowerHeightDp = minOf(AppState.TOWER_DEFAULT_HEIGHT_DP, maxTowerHeightDp)
         val towerWidthDp = with(density) {
@@ -2909,24 +2910,17 @@ private fun MapSheet(app: AppState) {
                         onValueChangeFinished = app::finishTowerResize,
                         trackColor = Ink.surfaceHigh,
                     )
-                    if (!(app.towerColumnActive || app.tvLandscapeLayout)) {
-                        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Height", style = Type.body, modifier = Modifier.weight(1f))
-                            Text("%.0f dp".format(towerHeightDp), style = Type.footnote)
-                        }
-                        AppleSlider(
-                            value = towerHeightDp,
-                            onValueChange = { value ->
-                                app.updateTowerSize(
-                                    with(density) { towerWidthDp.dp.toPx() },
-                                    with(density) { value.dp.toPx() },
-                                )
-                            },
-                            valueRange = minTowerHeightDp..maxTowerHeightDp,
-                            onValueChangeFinished = app::finishTowerResize,
-                            trackColor = Ink.surfaceHigh,
-                        )
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Height", style = Type.body, modifier = Modifier.weight(1f))
+                        Text("%.0f dp".format(towerHeightDp), style = Type.footnote)
                     }
+                    AppleSlider(
+                        value = towerHeightDp,
+                        onValueChange = { value -> app.updateTowerHeight(with(density) { value.dp.toPx() }) },
+                        valueRange = heightRange,
+                        onValueChangeFinished = app::finishTowerResize,
+                        trackColor = Ink.surfaceHigh,
+                    )
                     Text(
                         "Unlock the layout to use the tower handles. Drag on touch, or press OK on a handle, use the arrows, then press OK to finish.",
                         style = Type.footnote,

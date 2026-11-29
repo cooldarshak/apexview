@@ -5487,6 +5487,7 @@ class AppState(
         .put("onboardBadgeY", onboardBadgeYOffsetDp)
         .put("onboardBadgeOpacity", onboardBadgeOpacity)
         .put("tvTowerWidthShare", tvTowerWidthShare)
+        .put("reservedTowerHeightShare", reservedTowerHeightShare)
         .put("towerPanel", normalizedTower() ?: JSONObject.NULL)
         .put("overlayMode", overlayLayoutMode.name)
         .put("snap", snapMode).put("autoResize", autoResize)
@@ -5529,6 +5530,8 @@ class AppState(
         tvTowerWidthShare = json.optDouble("tvTowerWidthShare",
             tvTowerWidthShare.toDouble()).toFloat().coerceIn(
             0.001f, Layouts.tvTowerWidthRange(1f).endInclusive)
+        reservedTowerHeightShare = json.optDouble("reservedTowerHeightShare", 1.0).toFloat()
+            .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
         overlayLayoutMode = runCatching {
             OverlayLayoutMode.valueOf(json.optString("overlayMode", overlayLayoutMode.name))
         }.getOrDefault(overlayLayoutMode)
@@ -5563,6 +5566,7 @@ class AppState(
             .putFloat(PREF_ONBOARD_BADGE_Y, onboardBadgeYOffsetDp)
             .putFloat(PREF_ONBOARD_BADGE_OPACITY, onboardBadgeOpacity)
             .putFloat(PREF_TV_TOWER_WIDTH, tvTowerWidthShare)
+            .putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare)
             .putString(PREF_OVERLAY_LAYOUT, overlayLayoutMode.name)
             .putBoolean(PREF_SNAP, snapMode).putBoolean(PREF_AUTO_RESIZE, autoResize).apply()
     }
@@ -5975,7 +5979,7 @@ class AppState(
                 landscape = landscape, dedicatedMapAllowed = composed == null, forceMapSlot = reservePit)
             combinedOverlayPlan = plan.takeIf { towerOpen || composed == null &&
                 (mapMode == MapMode.TRACK && layoutMode.usesMapSlot || reservePit) }
-            if (towerOpen) towerSpot.place(plan.tower)
+            if (towerOpen) placeReservedTower(plan.tower)
             if (mapMode == MapMode.TRACK) {
                 if (!trackLogoAnchored && plan.map.w > 0f) {
                     mapPanel.place(plan.map)
@@ -6011,7 +6015,7 @@ class AppState(
                 towerVisible = towerOpen, mapVisible = mapMode.inWindow, portrait = !landscape)
             combinedOverlayPlan = plan
             if (tvLayoutActive && !landscape) {
-                if (towerOpen) towerSpot.place(plan.tower)
+                if (towerOpen) placeReservedTower(plan.tower)
                 if (plan.map.w > 0f && mapMode.inWindow) {
                     mapPanel.place(plan.map)
                     mapPanel.placed = true
@@ -6022,12 +6026,16 @@ class AppState(
                     mapPanel.placed = true
                 }
             } else if (towerColumnFor(fullWidth, fullHeight)) {
-                towerSpot.place(plan.tower)
+                placeReservedTower(plan.tower)
             } else if (plan.floating) {
                 keepTowerInArea(plan.workspace, width, height)
                 placeMapInAreaIfNeeded(plan.workspace, width, height)
             } else {
-                keepTowerInArea(plan.workspace, width, height, defaultBounds = plan.tower)
+                // The stacked map has a separate slot. Preserve its geometry.
+                keepTowerInArea(plan.tower, width, height, defaultBounds = plan.tower)
+                towerSpot.h = Layouts.reservedTowerPanel(plan.tower, reservedTowerHeightShare,
+                    TOWER_MIN_RESERVED_HEIGHT_DP * context.resources.displayMetrics.density).h
+                towerSpot.y = plan.tower.y
                 if (tvLayoutActive && mapMode.inWindow) {
                     if (tvLayoutMapNeedsDefault) {
                         mapPanel.place(plan.map)
@@ -6169,7 +6177,8 @@ class AppState(
             }
         }
         val widthRange = towerWidthRange(width, area)
-        val minHeight = minOf(TOWER_MIN_HEIGHT_DP * density, defaultBounds?.h ?: area.h)
+        val minHeight = minOf((if (defaultBounds != null) TOWER_MIN_RESERVED_HEIGHT_DP else TOWER_MIN_HEIGHT_DP) * density,
+            defaultBounds?.h ?: area.h)
         val defaultWidth = defaultBounds?.w ?: minOf(TOWER_DEFAULT_WIDTH_DP * density, area.w * 0.92f)
         val defaultHeight = defaultBounds?.h ?: minOf(TOWER_DEFAULT_HEIGHT_DP * density, area.h * 0.58f)
         towerSpot.w = (towerSpot.w.takeIf { it > 0f } ?: defaultWidth).coerceIn(widthRange)
@@ -6480,6 +6489,10 @@ class AppState(
     private var tvTowerWidthShare by mutableFloatStateOf(
         prefs.getFloat(PREF_TV_TOWER_WIDTH, Layouts.DEFAULT_TV_TOWER_SHARE),
     )
+    // Independent from width and video reservation. Existing installations default to full height.
+    private var reservedTowerHeightShare by mutableFloatStateOf(
+        prefs.getFloat(PREF_RESERVED_TOWER_HEIGHT, 1f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f,
+    )
     var towerOpacity by mutableFloatStateOf(prefs.getFloat(PREF_TOWER_OPACITY, 0.9f))
         private set
     var towerFontScale by mutableFloatStateOf(prefs.getFloat(PREF_TOWER_FONT_SCALE, 1f))
@@ -6597,6 +6610,42 @@ class AppState(
         if (mapReserve && towerOpen && towerReserve) requestOverlayLayout()
     }
 
+    /** Docked slots have their own vertical limit, independent of the map and video. */
+    internal fun towerHeightBounds(): Area? = combinedOverlayPlan?.let { plan ->
+        (if (plan.floating) plan.workspace else plan.tower).takeIf { it.w > 0f && it.h > 0f }
+    }
+
+    internal fun towerHeightRange(fallbackHeight: Float = canvasH): ClosedFloatingPointRange<Float> {
+        val density = context.resources.displayMetrics.density
+        val bounds = towerHeightBounds()
+        val reserved = combinedOverlayPlan?.floating == false && bounds != null
+        val maxHeight = bounds?.h ?: minOf(fallbackHeight, TOWER_DEFAULT_HEIGHT_DP * density)
+        return Layouts.reservedTowerHeightRange(maxHeight, (if (reserved) TOWER_MIN_RESERVED_HEIGHT_DP else TOWER_MIN_HEIGHT_DP) * density)
+    }
+
+    private fun placeReservedTower(slot: Area) {
+        towerSpot.place(Layouts.reservedTowerPanel(slot, reservedTowerHeightShare,
+            TOWER_MIN_RESERVED_HEIGHT_DP * context.resources.displayMetrics.density))
+    }
+
+    fun updateTowerHeight(heightPx: Float) {
+        if (!heightPx.isFinite()) return
+        val range = towerHeightRange()
+        val height = heightPx.coerceIn(range)
+        val bounds = towerHeightBounds()
+        if (combinedOverlayPlan?.floating == false && bounds != null) {
+            reservedTowerHeightShare = (height / bounds.h).coerceIn(0f, 1f)
+            // Keep the width and reservation unchanged; the docked panel grows downwards.
+            towerSpot.h = height
+            towerSpot.y = bounds.y
+            prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare).apply()
+        } else {
+            val width = towerSpot.w.takeIf { it > 0f }
+                ?: TOWER_DEFAULT_WIDTH_DP * context.resources.displayMetrics.density
+            updateTowerSize(width, height)
+        }
+    }
+
     internal fun towerWidthRange(width: Float = canvasW, workspace: Area? = combinedOverlayPlan?.workspace): ClosedFloatingPointRange<Float> {
         val density = context.resources.displayMetrics.density
         if (towerColumnFor(width, canvasH) || tvLandscapeLayout) {
@@ -6628,7 +6677,11 @@ class AppState(
 
     /** Width and height are in canvas pixels, like [FloatingSpot]. */
     fun updateTowerSize(widthPx: Float, heightPx: Float) {
-        if (towerColumnActive || tvLandscapeLayout) return
+        if (towerColumnActive || tvLandscapeLayout) {
+            updateTowerWidth(widthPx)
+            updateTowerHeight(heightPx)
+            return
+        }
         val panel = towerSpot
         if (canvasW <= 0f || canvasH <= 0f) {
             panel.w = widthPx
@@ -6638,9 +6691,10 @@ class AppState(
         val density = context.resources.displayMetrics.density
         val workspace = combinedOverlayPlan?.workspace
         val widthRange = towerWidthRange()
-        val minHeight = minOf(TOWER_MIN_HEIGHT_DP * density, workspace?.h ?: canvasH)
+        val heightRange = towerHeightRange()
+        val minHeight = heightRange.start
         val maxWidth = widthRange.endInclusive
-        val maxHeight = workspace?.h ?: canvasH
+        val maxHeight = heightRange.endInclusive
         val oldWidth = panel.w.takeIf { it > 0f } ?: minOf(TOWER_DEFAULT_WIDTH_DP * density, maxWidth)
         val oldHeight = panel.h.takeIf { it > 0f } ?: minOf(TOWER_DEFAULT_HEIGHT_DP * density, maxHeight)
         val centerX = if (panel.x >= 0f) panel.x + oldWidth / 2f else canvasW / 2f
@@ -6648,7 +6702,9 @@ class AppState(
         panel.w = widthPx.coerceIn(widthRange)
         panel.h = heightPx.coerceIn(minHeight, maxHeight)
         panel.x = (centerX - panel.w / 2f).coerceIn(workspace?.x ?: 0f, ((workspace?.x ?: 0f) + maxWidth - panel.w).coerceAtLeast(workspace?.x ?: 0f))
-        panel.y = (centerY - panel.h / 2f).coerceIn(workspace?.y ?: 0f, ((workspace?.y ?: 0f) + maxHeight - panel.h).coerceAtLeast(workspace?.y ?: 0f))
+        val verticalBounds = towerHeightBounds()
+        val top = verticalBounds?.y ?: 0f
+        panel.y = (centerY - panel.h / 2f).coerceIn(top, (top + maxHeight - panel.h).coerceAtLeast(top))
         storeTowerPanel()
     }
 
@@ -6669,7 +6725,13 @@ class AppState(
 
     fun storeTowerPanel() {
         if (towerColumnActive || tvLandscapeLayout) prefs.edit().putFloat(PREF_TV_TOWER_WIDTH, tvTowerWidthShare).apply()
-        else if (canvasW > 0f && canvasH > 0f && towerSpot.x >= 0f) towerSpot.store(canvasW, canvasH)
+        if (combinedOverlayPlan?.floating == false) towerHeightBounds()?.let { bounds ->
+            if (towerSpot.h > 0f) {
+                reservedTowerHeightShare = (towerSpot.h / bounds.h).coerceIn(0f, 1f)
+                prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare).apply()
+            }
+        }
+        if (canvasW > 0f && canvasH > 0f && towerSpot.x >= 0f) towerSpot.store(canvasW, canvasH)
     }
 
     /** Feed rectangles, for finding open space. */
@@ -8428,10 +8490,12 @@ class AppState(
         private const val PREF_TOWER_LOCKED = "towerLocked"
         private const val PREF_TOWER_RESERVE = "towerReserve"
         private const val PREF_TV_TOWER_WIDTH = "tvTowerWidthShare"
+        private const val PREF_RESERVED_TOWER_HEIGHT = "reservedTowerHeightShare"
         const val TOWER_DEFAULT_WIDTH_DP = 380f
         const val TOWER_DEFAULT_HEIGHT_DP = 720f
         const val TOWER_MIN_WIDTH_DP = 100f
         const val TOWER_MIN_HEIGHT_DP = 260f
+        const val TOWER_MIN_RESERVED_HEIGHT_DP = 100f
         const val TOWER_MIN_FONT_SCALE = 0.7f
         const val TOWER_MAX_FONT_SCALE = 1.5f
         private const val PREF_SPEED = "playbackSpeed"
