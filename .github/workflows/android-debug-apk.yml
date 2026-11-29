@@ -177,7 +177,7 @@ jobs:
           fi
           test -s "$sdk/platforms/android-36/android.jar"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run exact app Media3 and preview state tests
+      - name: Run exact app Media3, preview state and UI layout tests
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -197,7 +197,13 @@ jobs:
             --tests app.apexview.CompositionDiagnosticOwnerTest \
             --tests app.apexview.tiled.ArchiveCompositionStartupTest \
             --tests app.apexview.scene.ProducerRetirementTest \
-            --tests app.apexview.cast.GoogleReceiverStatsGateTest
+            --tests app.apexview.cast.GoogleReceiverStatsGateTest \
+            --tests app.apexview.LayoutsTest \
+            --tests app.apexview.F1StyleLayoutTest \
+            --tests app.apexview.ChromeLayoutPolicyTest \
+            --tests app.apexview.FeedPickerLayoutPolicyTest \
+            --tests app.apexview.NamedLayoutPresetsTest \
+            --tests app.apexview.ExpressiveUiAccessibilityTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
       - name: Retain JVM proof reports
         if: always()

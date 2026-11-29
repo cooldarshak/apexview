@@ -617,6 +617,19 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('putStringSet("onboardMetrics"', contents(base + "Settings.kt"))
         self.assertIn('if (protectedOutput) setSecure(true)', contents(base + "scene/ProtectedDecoderSceneView.kt"))
 
+    def test_f1_reserved_map_and_no_apk_preflight(self):
+        layout = contents("app/src/main/java/app/apexview/Layouts.kt")
+        workflow = contents(".github/workflows/android-debug-apk.yml")
+        self.assertIn("if (mode.isF1Style) return reservedF1Map(", layout)
+        self.assertIn("val reserved = reservedF1Map(mode, n, feeds.w, feeds.h, landscape)", layout)
+        self.assertIn("width * 0.75f", layout)
+        self.assertIn("height * 0.75f", layout)
+        isolated = workflow.split("  android_unit_proof:", 1)[1].split("  build:", 1)[0]
+        for name in ("LayoutsTest", "F1StyleLayoutTest", "ChromeLayoutPolicyTest",
+                     "FeedPickerLayoutPolicyTest", "NamedLayoutPresetsTest", "ExpressiveUiAccessibilityTest"):
+            self.assertIn("--tests app.apexview." + name, isolated)
+        self.assertIn("test -z", isolated)
+
     def test_player_ui_audit_no_invalid_formats_or_eager_radio_history(self):
         base = "app/src/main/java/app/apexview/"
         viewer = contents(base + "Viewer.kt")

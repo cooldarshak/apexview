@@ -364,7 +364,11 @@ object Layouts {
         }
         val feeds = Area(0f, 0f, width - if (landscape) tower.w else 0f,
             height - if (landscape) 0f else tower.h)
-        val dedicatedMap = trackVisible && (mode.usesMapSlot || forceMapSlot) && n > 0 && dedicatedMapAllowed
+        if (trackVisible && forceMapSlot && dedicatedMapAllowed && n > 0) {
+            val reserved = reservedF1Map(mode, n, feeds.w, feeds.h, landscape)
+            return CombinedOverlayPlan(reserved.slots, feeds, tower, tower, requireNotNull(reserved.map), false)
+        }
+        val dedicatedMap = trackVisible && mode.usesMapSlot && n > 0 && dedicatedMapAllowed
         val arranged = f1Slots(mode, n + if (dedicatedMap) 1 else 0, feeds.w, feeds.h, landscape)
         val map = when {
             dedicatedMap -> arranged[1].let { Area(it.x, it.y, it.w, it.h) }
@@ -439,12 +443,26 @@ object Layouts {
 
     class Arrangement(val slots: List<Slot>, val map: Area?)
 
+    /** Reserve one predictable, non-overlapping map band; one preset solve, no gap search. */
+    private fun reservedF1Map(mode: LayoutMode, n: Int, width: Float, height: Float, landscape: Boolean): Arrangement {
+        val videoWidth = if (landscape) width * 0.75f else width
+        val videoHeight = if (landscape) height else height * 0.75f
+        val map = if (landscape) Area(videoWidth, 0f, width - videoWidth, height)
+            else Area(0f, videoHeight, width, height - videoHeight)
+        return Arrangement(place(mode, n, videoWidth, videoHeight, landscape), map)
+    }
+
     /**
      * Tiles plus room for the track map. Tries the plain layout (map in whatever gap is left) and
      * layouts squeezed to leave a band at the bottom or right, and keeps the one showing the most
      * picture, counting map area the same as video area.
      */
     fun withMap(mode: LayoutMode, n: Int, width: Float, height: Float): Arrangement {
+        // An explicitly reserved F1 map is different from a small logo overlay.
+        // Give it a real band, rather than accepting a thin leftover gap or running
+        // nine expensive free-rectangle searches. The map gets 25% of the canvas
+        // and all selected video feeds retain their aspect ratio and preset.
+        if (mode.isF1Style) return reservedF1Map(mode, n, width, height, width > height)
         val minSide = min(width, height) * 0.22f
         fun score(slots: List<Slot>, map: Area?) =
             slots.sumOf { (it.w * it.h).toDouble() } + (map?.let { (it.w * it.h).toDouble() } ?: 0.0)

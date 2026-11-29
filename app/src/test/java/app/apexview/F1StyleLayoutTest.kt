@@ -102,4 +102,29 @@ class F1StyleLayoutTest {
         assertEquals(radio.x, plan.tower.x + plan.tower.w, 0.01f)
         assertTrue(plan.slots.none { radio.overlaps(it) || plan.tower.overlaps(it) })
     }
+    @Test fun explicitF1MapReservationRemainsReadableAcrossScreenShapes() {
+        val screens = listOf(1890f to 1960f, 2208f to 1840f, 1840f to 2208f,
+            720f to 1600f, 1080f to 2400f, 1280f to 720f, 1920f to 1080f, 2316f to 1080f)
+        for (mode in LayoutMode.entries.filter { it.isF1Style })
+            for ((w, h) in screens) for (n in 1..8) {
+                val reserved = Layouts.withMap(mode, n, w, h)
+                val map = requireNotNull(reserved.map)
+                assertEquals(n, reserved.slots.size)
+                assertTrue("$mode $n $w x $h map too small", map.w * map.h > w * h * 0.15f)
+                assertTrue(minOf(map.w, map.h) >= minOf(w, h) * 0.22f)
+                assertTrue(reserved.slots.none { map.overlaps(it) })
+                for ((i, slot) in reserved.slots.withIndex()) {
+                    assertTrue(slot.w > 0f && slot.x >= -0.5f && slot.y >= -0.5f &&
+                        slot.x + slot.w <= w + 0.5f && slot.y + slot.h <= h + 0.5f)
+                    assertTrue(reserved.slots.drop(i + 1).none { Area(slot.x, slot.y, slot.w, slot.h).overlaps(it) })
+                }
+                for (tower in listOf(false, true)) {
+                    val pit = Layouts.withF1Panels(mode, n, w, h, tower, true, w * 0.25f, 100f, forceMapSlot = true)
+                    assertEquals(n, pit.slots.size)
+                    assertEquals(pit.feeds.w * pit.feeds.h * 0.25f, pit.map.w * pit.map.h, 1f)
+                    assertTrue(pit.slots.none { pit.map.overlaps(it) || pit.tower.overlaps(it) })
+                    assertFalse(pit.map.overlaps(pit.tower))
+                }
+            }
+    }
 }
