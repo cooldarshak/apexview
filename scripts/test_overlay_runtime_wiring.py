@@ -90,7 +90,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         edge = source("TrackMap.kt").split("internal fun EdgeDrawingContent(", 1)[1].split("internal class RetainedEdgeMarkerScene(", 1)[0]
         self.assertEqual(edge.count("foreground(mediaTime,"), 2)
         self.assertEqual(edge.count("movingProjection.updateForDraw(movingCars, timing.geometry)"), 1)
-        self.assertIn("OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source)", edge)
+        self.assertIn('OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "edge")', edge)
         self.assertIn("if (targets != null) targets", edge)
         self.assertIn("RetainedEdgeMarkerScene", edge)
         receiver = source("cast/CastTimingLayer.kt")
@@ -98,12 +98,14 @@ class LiveOverlayWiringTest(unittest.TestCase):
 
     def test_all_map_modes_and_tower_use_panel_level_renderer(self):
         pit = source("PitCircle.kt")
-        self.assertIn("OverlayMarkerHost(rendererMode, layer, source)", pit)
+        self.assertIn('OverlayMarkerHost(rendererMode, layer, source, role = "pit")', pit)
         self.assertIn("Box(Modifier.fillMaxSize().graphicsLayer(alpha = opacity))", pit)
         self.assertIn("pitLabelBox(color, box, name, gap, mine)", pit)
         self.assertIn("PitSpriteCache", pit)
         tower = source("Laptop.kt").split("internal fun TimingTowerContents(", 1)[1].split("private val TOWER_WIND_DIRECTIONS", 1)[0]
         self.assertEqual(tower.count("OverlayMarkerHost("), 1)
+        self.assertIn('role = "tower"', tower)
+        self.assertIn('role = "track"', source("TrackMap.kt"))
         self.assertIn("listState.layoutInfo.visibleItemsInfo", tower)
         self.assertIn("renderContent = !alternate", tower)
         row = source("TvTowerRow.kt")
