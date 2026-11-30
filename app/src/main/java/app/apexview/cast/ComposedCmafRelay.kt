@@ -11,22 +11,33 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Bounded peer-only HTTP publication of unchanged CBCS CMAF and its public DRM metadata. */
 internal class ComposedCmafRelay(address: String, private val peer: InetAddress?, private val liveHls: Boolean = false,
-                                 tls: app.apexview.cast.local.PitwallTls.Session? = null) : AutoCloseable {
+                                 tls: app.apexview.cast.local.PitwallTls.Session? = null,
+                                 private val requestDeadlineMs: Long = 30_000L) : AutoCloseable {
+    init { require(requestDeadlineMs > 0L) }
     private val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val server = tls?.mediaServer(CastRelayBinding.address(address))
         ?: ServerSocket(0, 16, CastRelayBinding.address(address))
     val url = "${if (tls == null) "http" else "https"}://$address:${server.localPort}/p/$token/" + if (liveHls) "live.m3u8" else "manifest.mpd"
     private val accepting = Executors.newSingleThreadExecutor()
     private val workers = ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS, ArrayBlockingQueue(6))
+    // SO_TIMEOUT limits reads, not blocked writes. One watchdog per relay
+    // closes an overdue socket so a stalled peer cannot pin a media lease or
+    // worker forever. At most nine scheduled deadlines; completed ones vanish.
+    private val deadlines = ScheduledThreadPoolExecutor(1).apply {
+        removeOnCancelPolicy = true
+        executeExistingDelayedTasksAfterShutdownPolicy = false
+    }
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val closed = AtomicBoolean(false)
     private val resources = RelayResourceStore()
     private val relayId = java.util.UUID.randomUUID().toString()
     internal val diagnosticRelayId get() = relayId
+    internal fun resourceSnapshot() = resources.snapshot()
     private val relayStartedNs = System.nanoTime()
     private val firstResponses = ConcurrentHashMap.newKeySet<String>()
     internal fun publishResources(
@@ -52,8 +63,19 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
             if (closed.get() || peer != null && socket.inetAddress != peer || sockets.size >= 9) { socket.close(); continue }
             socket.soTimeout = 8_000; sockets += socket
             if (closed.get()) { sockets -= socket; runCatching { socket.close() }; continue }
-            try { workers.execute { try { socket.use { runCatching { serve(it) } } } finally { sockets -= socket } } }
-            catch (_: RuntimeException) { sockets -= socket; runCatching { socket.close() } }
+            val deadline = try {
+                deadlines.schedule({ runCatching { socket.close() } }, requestDeadlineMs, TimeUnit.MILLISECONDS)
+            } catch (_: RuntimeException) {
+                sockets -= socket; runCatching { socket.close() }; continue
+            }
+            try {
+                workers.execute {
+                    try { socket.use { runCatching { serve(it) } } }
+                    finally { deadline.cancel(false); sockets -= socket }
+                }
+            } catch (_: RuntimeException) {
+                deadline.cancel(false); sockets -= socket; runCatching { socket.close() }
+            }
         }
     } }
     private fun serve(socket: Socket) {
@@ -143,6 +165,7 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
         steps.run("server") { server.close() }
         sockets.forEach { runCatching { it.close() } }; sockets.clear()
         steps.run("acceptor") { accepting.shutdownNow() }
+        steps.run("deadlines") { deadlines.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }
         steps.run("media") { resources.close() }
     }

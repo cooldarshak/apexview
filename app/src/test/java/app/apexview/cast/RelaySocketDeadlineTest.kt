@@ -1,0 +1,50 @@
+package app.apexview.cast
+
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import org.junit.Assert.*
+import org.junit.Test
+
+class RelaySocketDeadlineTest {
+    @Test fun blockedResponseReleasesRetiredMediaLeaseAtDeadline() {
+        ComposedCmafRelay("127.0.0.1", InetAddress.getLoopbackAddress(),
+            liveHls = true, requestDeadlineMs = 2_000L).use { relay ->
+            val old = ByteArray(16 * 1024 * 1024) { 7 }
+            relay.publishResources(mapOf("view-0.ts" to old))
+            val url = URL(URL(relay.url), "view-0.ts")
+            Socket().use { client ->
+                client.receiveBufferSize = 1024
+                client.soTimeout = 5_000
+                client.connect(InetSocketAddress(url.host, url.port))
+                client.getOutputStream().apply {
+                    write(("GET ${url.path} HTTP/1.1\r\nHost: ${url.host}\r\n\r\n").toByteArray())
+                    flush()
+                }
+                val header = StringBuilder()
+                val input = client.getInputStream()
+                while (!header.endsWith("\r\n\r\n") && header.length < 4096) {
+                    val byte = input.read()
+                    check(byte >= 0) { "Response ended before headers" }
+                    header.append(byte.toChar())
+                }
+                assertTrue(header.startsWith("HTTP/1.1 200 OK"))
+                assertEquals(1, relay.resourceSnapshot().readers)
+                relay.publishResources(mapOf("view-1.ts" to byteArrayOf(9)))
+                assertEquals(old.size.toLong(), relay.resourceSnapshot().retiredPinnedBytes)
+                assertEquals(7.toByte(), old[0])
+                // Do not drain the 16 MiB response. The watchdog must close
+                // the stalled writer and release its retired backing.
+                val until = System.nanoTime() + 5_000_000_000L
+                while (relay.resourceSnapshot().readers != 0 && System.nanoTime() < until)
+                    Thread.sleep(20)
+                assertEquals(0, relay.resourceSnapshot().readers)
+                assertEquals(0L, relay.resourceSnapshot().retiredPinnedBytes)
+                assertEquals(0.toByte(), old[0])
+                assertEquals(0.toByte(), old.last())
+                assertArrayEquals(byteArrayOf(9), URL(URL(relay.url), "view-1.ts").readBytes())
+            }
+        }
+    }
+}

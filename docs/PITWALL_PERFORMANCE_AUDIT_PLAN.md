@@ -6149,3 +6149,7 @@ Exact source `8fc2bec`, run `46390748760`: Python regression gate and Android/Ko
 
 ### B972-04 / R4-06 replay preview geometry reuse
 Construct at most one retained TrackGeometry per currently published immutable outline in each replay load. Both restored map and asynchronous partial map/tower previews now use that single-entry identity cache from a background dispatcher. Avoid repeated length/direction arrays and spatial-index rebuilds for tower-only publications; never keep a global session cache. Added identity/replacement regression. Run 978 tests the previous commit, so this change requires subsequent exact-source proof.
+
+
+### B972-07/11 bounded relay response lifetime
+`Socket.soTimeout` only bounds blocking reads, so a non-reading receiver could indefinitely pin a retired HLS/CMAF lease and occupy a worker. Add a 30s absolute per-accepted-socket deadline, cancel on completion/rejection, remove canceled timer entries, close on relay retirement; no change to retained media durations or authentication. Added a real loopback slow-reader test that holds a 16 MiB response, republishes the window, verifies pinned bytes stay valid until the deadline, then checks lease retirement and next request recovery. Needs exact-source JVM run; Run 978 does not include this or the prior geometry cache commit.
