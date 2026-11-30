@@ -152,6 +152,12 @@ run_required_instrumentation \
   app.apexview.OverlayRetainedRenderNodeAndroidTest \
   'OK (2 tests)' "$report" || failed_gates+=("OverlayRetainedRenderNodeAndroidTest")
 
+overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-instrumentation.txt"
+run_required_instrumentation \
+  app.apexview.OverlaySpriteRendererAndroidTest \
+  'OK (2 tests)' "$overlay_comparison_report" || failed_gates+=("OverlaySpriteRendererAndroidTest")
+cat "$overlay_comparison_report" >> "$report"
+
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.SurfaceDecoderSceneInstrumentationTest \

@@ -1,0 +1,274 @@
+package app.apexview
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.RenderNode
+import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Log
+import android.view.Choreographer
+import android.view.TextureView
+import android.view.View
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.viewinterop.AndroidView
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+internal const val OVERLAY_SPRITE_BYTE_BUDGET = 4L * 1024 * 1024
+
+internal enum class OverlayRendererMode(val label: String) {
+    COMPOSE("Existing Compose (control)"),
+    NATIVE("Native View + RenderNode (experimental)"),
+    GLES("OpenGL ES render thread (experimental)");
+    companion object {
+        fun fromPreference(value: String?) = entries.firstOrNull { it.name == value } ?: COMPOSE
+    }
+}
+
+/** Identical DrawScope commands for both candidates. Overlay only, no video. */
+internal class OverlaySpriteAsset(
+    val width: Int, val height: Int,
+    private val density: Density, private val direction: LayoutDirection,
+    private val painter: DrawScope.() -> Unit,
+) {
+    init { require(width in 1..1024 && height in 1..1024) }
+    val bytes: Long get() = width.toLong() * height * 4L
+    fun paint(canvas: AndroidCanvas) {
+        CanvasDrawScope().draw(density, direction, Canvas(canvas),
+            Size(width.toFloat(), height.toFloat()), block = painter)
+    }
+    // Main-thread rasterization before publication; GL only reads immutable bitmap.
+    private var raster: Bitmap? = null
+    fun bitmap(): Bitmap = raster ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+        paint(AndroidCanvas(it)); raster = it
+    }
+}
+internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x: Float, val y: Float)
+internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
+internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
+
+internal class OverlayLatestFrame<T : Any> {
+    private val latest = AtomicReference<T?>(null)
+    fun publish(frame: T) { latest.set(frame) }
+    fun take(): T? = latest.getAndSet(null)
+    fun hasFrame(): Boolean = latest.get() != null
+    fun clear() { latest.set(null) }
+}
+
+internal class OverlayFrameTicker(private val view: View,
+    private val present: (OverlaySpriteFrame) -> Unit, owner: String, private val failure: () -> Unit
+) : Choreographer.FrameCallback {
+    private var source: OverlaySpriteSource? = null
+    private var attached = false
+    private var dirty = true
+    private var lastTime = Long.MIN_VALUE
+    private val probe = OverlayPerformanceProbe(owner)
+    fun update(value: OverlaySpriteSource) { source = value; dirty = true }
+    fun attach() {
+        if (attached) return
+        attached = true; dirty = true
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+    fun detach() {
+        attached = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+    fun invalidateScene() { dirty = true }
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!attached) return
+        try {
+            val current = source
+            if (current != null && view.width > 0 && view.height > 0 && view.isShown) {
+                val now = current.clock()
+                if (dirty || now != lastTime) {
+                    val start = System.nanoTime()
+                    val frame = current.build(now, view.width, view.height)
+                    present(frame)
+                    probe.record(System.nanoTime() - start, frame.sprites.size, if (dirty) 1 else 0)
+                    lastTime = now; dirty = false
+                }
+            }
+        } catch (error: Exception) {
+            Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED " + error.javaClass.simpleName)
+            detach(); failure()
+        } finally {
+            if (attached) Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+}
+
+/** Bounded retained native lists. Pure translation never rerecords. */
+internal class OverlayNativeSpriteCache {
+    private val nodes = LinkedHashMap<OverlaySpriteAsset, RenderNode>(128, .75f, true)
+    private var bytes = 0L
+    var recordings = 0L
+        private set
+    fun node(asset: OverlaySpriteAsset): RenderNode {
+        val node = nodes[asset] ?: RenderNode("PitwallMarker").also {
+            it.setPosition(0, 0, asset.width, asset.height)
+            nodes[asset] = it; bytes += asset.bytes
+            while (nodes.size > 128 || (nodes.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
+                val iter = nodes.entries.iterator()
+                val entry = iter.next()
+                bytes -= entry.key.bytes
+                entry.value.discardDisplayList()
+                iter.remove()
+            }
+        }
+        if (!node.hasDisplayList()) {
+            val canvas = node.beginRecording(asset.width, asset.height)
+            try { asset.paint(canvas) } finally { node.endRecording() }
+            recordings++
+        }
+        return node
+    }
+    fun clear() {
+        nodes.values.forEach { it.discardDisplayList() }
+        nodes.clear(); bytes = 0
+    }
+}
+
+internal class OverlayNativeMarkerView(context: Context, private val failed: () -> Unit) : View(context) {
+    private val retained = OverlayNativeSpriteCache()
+    private var frame: OverlaySpriteFrame? = null
+    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "map-native-sample", failed)
+    private val probe = OverlayPerformanceProbe("map-native-record-replay")
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false }
+    fun update(source: OverlaySpriteSource) = ticker.update(source)
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
+    override fun onDetachedFromWindow() {
+        ticker.detach(); retained.clear(); frame = null; super.onDetachedFromWindow()
+    }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh); ticker.invalidateScene()
+    }
+    override fun onDraw(canvas: AndroidCanvas) {
+        val current = frame ?: return
+        val start = System.nanoTime()
+        val before = retained.recordings
+        try {
+            for (sprite in current.sprites) {
+                val saved = canvas.save()
+                canvas.translate(sprite.x, sprite.y)
+                try {
+                    if (canvas.isHardwareAccelerated) canvas.drawRenderNode(retained.node(sprite.asset))
+                    else sprite.asset.paint(canvas)
+                } finally { canvas.restoreToCount(saved) }
+            }
+            probe.record(System.nanoTime() - start, current.sprites.size, (retained.recordings - before).toInt())
+        } catch (error: Exception) {
+            Log.w("PitwallOverlayPerf", "OVERLAY_NATIVE_FAILED " + error.javaClass.simpleName)
+            ticker.detach()
+            post { failed() }
+        }
+    }
+}
+
+/** Transparent overlay-only TextureView. No decoder ownership or video readback. */
+internal class OverlayGlMarkerView(context: Context, private val failed: () -> Unit) :
+    TextureView(context), TextureView.SurfaceTextureListener {
+    private var worker: OverlayGlWorker? = null
+    private val ticker = OverlayFrameTicker(this, { frame ->
+        worker?.let { active ->
+            val assets = frame.sprites.map { it.asset }.distinct()
+            check(assets.sumOf { it.bytes } <= OVERLAY_SPRITE_BYTE_BUDGET)
+            assets.forEach { it.bitmap() }
+            active.submit(frame)
+        }
+    }, "map-gl-sample-submit", failed)
+    init {
+        isOpaque = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        isFocusable = false
+        surfaceTextureListener = this
+    }
+    fun update(source: OverlaySpriteSource) = ticker.update(source)
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
+    override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        worker = OverlayGlWorker(surface, failed); ticker.invalidateScene()
+    }
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        ticker.invalidateScene()
+    }
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        val active = worker ?: return true
+        worker = null
+        active.close()
+        return false
+    }
+}
+
+private class OverlayGlWorker(private val surface: SurfaceTexture, private val failed: () -> Unit) {
+    private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val main = Handler(Looper.getMainLooper())
+    private val mailbox = OverlayLatestFrame<OverlaySpriteFrame>()
+    private val scheduled = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+    private val failureReported = AtomicBoolean(false)
+    private var gl: OverlayGlSprites? = null
+    private val probe = OverlayPerformanceProbe("map-gl-render-swap")
+    fun submit(frame: OverlaySpriteFrame) {
+        if (closed.get() || failureReported.get()) return
+        mailbox.publish(frame); schedule()
+    }
+    private fun schedule() {
+        if (closed.get() || failureReported.get() || !scheduled.compareAndSet(false, true)) return
+        handler.post {
+            try {
+                if (!closed.get()) mailbox.take()?.let { frame ->
+                    val start = System.nanoTime()
+                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height).also { gl = it }
+                    val before = renderer.uploads
+                    renderer.draw(frame)
+                    probe.record(System.nanoTime() - start, frame.sprites.size, (renderer.uploads - before).toInt())
+                }
+            } catch (error: Exception) {
+                Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK " + error.javaClass.simpleName)
+                mailbox.clear(); failureReported.set(true)
+                main.post { if (!closed.get()) failed() }
+            } finally {
+                scheduled.set(false)
+                if (mailbox.hasFrame()) schedule()
+            }
+        }
+    }
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        mailbox.clear()
+        handler.post {
+            try { gl?.close() } catch (error: Exception) {
+                Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
+            } finally { surface.release(); thread.quitSafely() }
+        }
+    }
+}
+
+@Composable
+internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
+    source: OverlaySpriteSource, onNativeFailure: () -> Unit) {
+    var glFailed by remember(mode) { mutableStateOf(false) }
+    if (mode == OverlayRendererMode.GLES && !glFailed) {
+        AndroidView(factory = { OverlayGlMarkerView(it) { glFailed = true } },
+            modifier = modifier, update = { it.update(source) })
+    } else {
+        AndroidView(factory = { OverlayNativeMarkerView(it, onNativeFailure) },
+            modifier = modifier, update = { it.update(source) })
+    }
+}

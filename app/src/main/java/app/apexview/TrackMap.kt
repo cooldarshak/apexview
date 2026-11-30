@@ -50,6 +50,11 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.ceil
+import kotlin.math.floor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -733,7 +738,8 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     TrackDrawingContent(timing, width, height, turn, app.mapOpacity, app.mapDotSizeDp, app.mapLabelSizeSp,
         now, cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
-        } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching)
+        } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
+        rendererMode = app.settings.overlayRendererMode)
 }
 
 /** Pure current-state rendering, shared with the LAN receiver without replay-history parsing. */
@@ -743,6 +749,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     stop: PitStopNow?, flags: FlagPicture, leader: String? = null,
     motion: OverlayMotionSource? = null,
     nativeRequested: Boolean = false,
+    rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     targets: (@Composable (List<Pair<String, Offset>>) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
@@ -794,6 +801,13 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     fun lapPoint(f: Float) = geometryPoint(f).let { g -> fit.map(g[0], g[1]) }
     val sectors = remember(fit, timing.marshalSectors, nativeGeometry) { sectorPaths(timing, ::progress, ::lapPoint) }
     val scLabel = remember(measurer) { measurer.label("SC", 8.sp) }
+    val direction = LocalLayoutDirection.current
+    var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
+    val markerScene = if (rendererMode != OverlayRendererMode.COMPOSE && !nativeMarkerFailed) {
+        remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel) {
+            RetainedMapMarkerScene(timing, names, exteriorLabels, dotSizeDp, density, direction, scLabel)
+        }
+    } else null
     val staticProbe = remember(fit) { OverlayPerformanceProbe("track-static-displaylist") }
     val dynamicProbe = remember(fit) { OverlayPerformanceProbe("track-car-flag-draw") }
     val staticLayer = rememberGraphicsLayer()
@@ -918,7 +932,31 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             drawLayer(eventLayer)
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
-        Canvas(layer) {
+        if (markerScene != null) {
+            val source = OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
+                val moving = motion?.carsAt(mediaTime)
+                dotMotion.beginFrame(mediaTime)
+                val maxLag = with(density) { 1.5.dp.toPx() }
+                val markers = ArrayList<OverlaySpritePlacement>(32)
+                val labels = ArrayList<OverlaySpritePlacement>(32)
+                fun add(number: String, state: LapState, raw: Offset) {
+                    val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
+                    markerScene.add(number, state, Offset(p.x, p.y), number == stop?.number, markers, labels)
+                }
+                if (moving != null) {
+                    moving.forEach { car -> add(car.number, car.state, fit.map(car.x, car.y)) }
+                    if (flags.track.safetyCar) moving.firstOrNull { it.number == currentSafetyLeader }?.let { car ->
+                        markerScene.safety(lapPoint(progress(car.x, car.y) + SAFETY_CAR_AHEAD), markers)
+                    }
+                } else {
+                    cars.forEach { (car, raw) -> add(car.number, car.state, raw) }
+                    safetyCar?.let { markerScene.safety(it, markers) }
+                }
+                markers.addAll(labels) // Original labels are always the final drawing pass.
+                OverlaySpriteFrame(w, h, markers)
+            }
+            OverlayMarkerHost(rendererMode, layer, source) { nativeMarkerFailed = true }
+        } else Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val mediaTime = motion?.positionMs?.value ?: now
@@ -992,6 +1030,94 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         }
     }
     if (targets != null) targets(remember(cars) { cars.map { (car, p) -> car.number to p } })
+}
+
+/** Exact existing marker geometry, split into marker and final label passes.
+ * Only positions change in normal animation; style assets have bounded ownership. */
+private class RetainedMapMarkerScene(
+    private val timing: SessionTiming,
+    private val names: Map<String, TextLayoutResult>,
+    private val cells: CircuitLabels,
+    dotSizeDp: Float,
+    private val density: Density,
+    private val direction: LayoutDirection,
+    private val scLabel: TextLayoutResult,
+) {
+    private data class Key(val number: String, val state: LapState, val stop: Boolean)
+    private data class Mark(val asset: OverlaySpriteAsset, val left: Float, val top: Float)
+    private data class Parts(val marker: Mark, val label: Mark?) {
+        val bytes: Long get() = marker.asset.bytes + (label?.asset?.bytes ?: 0L)
+    }
+    private val radius = with(density) { dotSizeDp.dp.toPx() }
+    private val px = with(density) { 1.dp.toPx() }
+    private val assets = LinkedHashMap<Key, Parts>(96, .75f, true)
+    private var bytes = 0L
+    private fun asset(w: Int, h: Int, painter: DrawScope.() -> Unit) =
+        OverlaySpriteAsset(w, h, density, direction, painter)
+    private fun parts(number: String, state: LapState, stopped: Boolean): Parts {
+        val key = Key(number, state, stopped)
+        assets[key]?.let { return it }
+        val text = names[number]
+        val cell = text?.let { cells.place(number, 0f, 0f) }
+        val pad = maxOf(radius * 1.3f + 4.5f * px, radius + 6f * px)
+        val left = floor(minOf(-pad, cell?.x?.minus(px) ?: 0f))
+        val top = floor(minOf(-pad, -cells.diagonalY - px))
+        val w = (ceil(pad) - left).toInt().coerceAtLeast(1)
+        val h = (ceil(pad) - top).toInt().coerceAtLeast(1)
+        val origin = Offset(-left, -top)
+        val alpha = if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f
+        val marker = Mark(asset(w, h) {
+            drawCar(timing, number, state, origin, radius)
+            if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, style = Stroke(2.dp.toPx()))
+            if (cell != null) {
+                val y = cell.y + cell.h - cells.underlineInset
+                val a = origin + Offset(cell.x, y)
+                val b = origin + Offset(cell.x + cell.w, y)
+                val dx = -cells.diagonalX; val dy = -cells.diagonalY
+                val distance = hypot(dx, dy)
+                if (distance > radius && distance > 0f) {
+                    drawLine(Color.White, origin + Offset(dx * radius / distance, dy * radius / distance),
+                        b, strokeWidth = 1.dp.toPx(), alpha = alpha)
+                }
+                drawLine(Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE),
+                    a, b, strokeWidth = 1.dp.toPx(), alpha = alpha)
+            }
+        }, left, top)
+        val label = if (cell != null && text != null) {
+            val padding = ceil(px).toInt().coerceAtLeast(1)
+            val y = cell.y + cell.h - cells.underlineInset - text.size.height - .5f * px
+            Mark(asset(text.size.width + padding * 2, text.size.height + padding * 2) {
+                drawText(text, topLeft = Offset(padding.toFloat(), padding.toFloat()), alpha = alpha)
+            }, cell.x - padding, y - padding)
+        } else null
+        return Parts(marker, label).also {
+            assets[key] = it; bytes += it.bytes
+            while (assets.size > 96 || (assets.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
+                val iter = assets.entries.iterator()
+                bytes -= iter.next().value.bytes
+                iter.remove()
+            }
+        }
+    }
+    private val safetyMarker by lazy {
+        val r = 10f * px
+        val pad = ceil(maxOf(r + 2f * px, scLabel.size.width / 2f + px, scLabel.size.height / 2f + px))
+        Mark(asset((pad * 2).toInt(), (pad * 2).toInt()) {
+            drawSafetyCar(Offset(pad, pad), r, scLabel)
+        }, -pad, -pad)
+    }
+    fun add(number: String, state: LapState, point: Offset, stopped: Boolean,
+        markers: MutableList<OverlaySpritePlacement>, labels: MutableList<OverlaySpritePlacement>) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        val p = parts(number, state, stopped)
+        markers.add(OverlaySpritePlacement(p.marker.asset, point.x + p.marker.left, point.y + p.marker.top))
+        p.label?.let { labels.add(OverlaySpritePlacement(it.asset, point.x + it.left, point.y + it.top)) }
+    }
+    fun safety(point: Offset, markers: MutableList<OverlaySpritePlacement>) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        val m = safetyMarker
+        markers.add(OverlaySpritePlacement(m.asset, point.x + m.left, point.y + m.top))
+    }
 }
 
 private class DriverLabelPaintBuffer {

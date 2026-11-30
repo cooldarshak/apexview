@@ -5942,3 +5942,34 @@ Owner reports missing height control. Confirmed Viewer hides height for landscap
 ### Build 971 change-contract failure and startup height boundary regression
 
 Build 971 run 46296381187 failed at the pre-Gradle coordinated change contract, not Kotlin compilation. The final guard commit dddc6350 modified production without updating this ledger and automated tests in the same commit; earlier coordinated changes do not satisfy the HEAD-parent check. Preserve the gate unchanged. Cover the startup/no-reservation guard and separate floating geometry with source regressions; normalize the clamped startup height so saved height share matches displayed height, reject invalid dimensions, and never inflate an empty or subpixel reserved slot beyond its bounds. Add direct boundary and round-trip tests. Full APK build required on the new commit; device acceptance remains pending.
+
+
+## B972-R — Deep research implementation and comparative rendering (2026-11-30)
+
+User approved all B972-01..13 and both alternate rendering backends, with extensive automated testing while TV access is unavailable. Build 972 remains the baseline; main unchanged. Preserve all existing video, DRM, captions, audio, layout, map/tower and interaction functionality. No React/Flutter/Vulkan rewrite.
+
+### R1 initial candidates (coding only; CI and physical acceptance pending)
+
+- B972-01: opt-in Native View + retained RenderNode and dedicated-thread GLES2 standard track-map animated foreground implementations. Both share existing sampling, projection, fixed callout geometry, label order, pit marker, safety car, and <=1.5dp smoothing. Static/event/flag layers and hit targets remain existing Compose. Default remains Compose. Diagnostics dropdown selects the candidate locally; receiver uses its own device preference. Separate sample/record/replay/GL swap probes. GLES uses a transparent TextureView overlay, not SurfaceView, for reversible composition; no video textures or protected readback. Existing EGL display registry protects concurrently owned decoder contexts. Cached sprite and texture ownership bounded by count and estimated pixel bytes; latest-frame mailbox prevents backlog. GL scene/worker failure falls back to native; native scene/draw failure falls back to control. No performance/fidelity claim until measured. Edge/pit and tower alternate renderer integration remain pending.
+- B972-05: separate native tower region record and replay probes; no field changes. Whole-tower invalidation and event-driven optimization still pending.
+- Automated regressions: mode defaults and round-trip, 10,000 latest-frame updates, real RenderNode reuse over 22 assets x 600 transforms and eviction, real EGL/GLES pixel/alpha and texture reuse on worker over 22 assets x 120 frames; mandatory instrumentation script includes comparison gate. These are synthetic functional checks, not whole app hardware performance evidence.
+
+### Outstanding gates
+
+| ID | Required work |
+|---|---|
+| B972-01 | Whole-map visual parity/opacity/resize/focus, clear and protected simultaneous-video testing, render frame cadence and RAM measurements, GL atlas/batching if warranted |
+| B972-02 | Bounded ANR trace retrieval and root-cause correction |
+| B972-03 | Receiver-centred clock coverage with epoch/delay/seek tests |
+| B972-04 | Current-position-first replay index/cache and cold/warm timings |
+| B972-05 | Event-driven full tower, parity for any additional backend, dirty-row benchmark |
+| B972-06 | Timestamp-valid seek publication |
+| B972-07 | BehindLiveWindow recovery and measured retention |
+| B972-08 | Foreground Cast lifecycle and connection tests |
+| B972-09 | Custom receiver entitlement/overlay feasibility, no DRM downgrade |
+| B972-10 | Decoder startup stage timings and targeted fixes |
+| B972-11 | BufferQueue ownership and trace evidence |
+| B972-12 | Baked capture pacing/FBO evidence |
+| B972-13 | Connectivity/retry recovery and storm prevention |
+
+Required matched comparisons: same race, time, cache state, feeds, quality, decoder, DRM, refresh rate, layout, map/tower size and opacity. Phone/CI tests are not TCL physical validation. Proposed TCL gates map CPU p95 <=4ms, tower dirty-row p95 <=2ms, no sustained Cast prediction saturation, <=300ms clock p95, no video or RAM regression. Keep baseline as default and do not mark sign-off until physical evidence exists. Consolidate subsequent changes with tests and this master plan.

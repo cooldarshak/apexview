@@ -33,6 +33,8 @@ internal fun TvTowerRow(
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val widthCache = remember { TowerTextWidthCache() }
     val retained = remember(number) { RetainedTowerRowLayers() }
+    val recordProbe = remember { OverlayPerformanceProbe("tower-region-record") }
+    val replayProbe = remember { OverlayPerformanceProbe("tower-region-replay") }
     DisposableEffect(retained) { onDispose { retained.discard() } }
     val currentDensity = LocalDensity.current
     // A tower sample can be republished while this driver's fields stay identical. Keep the
@@ -101,6 +103,7 @@ internal fun TvTowerRow(
                     region, unit)
             else destination
             if (recorded != null) {
+                val recordingStarted = System.nanoTime()
                 changedRegions++
                 val canvas = recorded
                 val saved = canvas.save()
@@ -226,8 +229,13 @@ internal fun TvTowerRow(
                     )
                     if (tracing) Trace.endSection()
                 }
+                recordProbe.record(System.nanoTime() - recordingStarted, 1, 1)
             }
-            if (hardware) destination.drawRenderNode(retainedRegion.node)
+            if (hardware) {
+                val replayStarted = System.nanoTime()
+                destination.drawRenderNode(retainedRegion.node)
+                replayProbe.record(System.nanoTime() - replayStarted, 1, 0)
+            }
         }
         // On hardware, changedRegions=0 means all three RenderNodes were
         // replayed with NO Kotlin text measuring or per-sector draw commands.

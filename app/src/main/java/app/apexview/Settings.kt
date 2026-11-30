@@ -47,6 +47,13 @@ class Settings(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
 
+    internal var overlayRendererMode by mutableStateOf(OverlayRendererMode.fromPreference(prefs.getString("overlayRendererMode", null)))
+        private set
+    internal fun updateOverlayRendererMode(value: OverlayRendererMode) {
+        overlayRendererMode = value
+        prefs.edit().putString("overlayRendererMode", value.name).apply()
+    }
+
     var diagnosticLogging by mutableStateOf(DiagnosticLogs.isEnabled(appContext))
         private set
 

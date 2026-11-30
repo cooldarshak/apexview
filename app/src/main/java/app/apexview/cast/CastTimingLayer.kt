@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -164,7 +165,10 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
             } else TrackDrawingContent(timing, p.width * scale, p.height * scale, frame.mapRotation,
                 frame.mapOpacity, frame.dotSize, frame.labelSize, frame.utcMs + position - frame.positionMs,
                 cars, frame.stop, frame.flags, frame.leader,
-                motion = motion, nativeRequested = nativeRequested) { targets -> DriverTargets(targets) { onDriver(it, false) } }
+                motion = motion, nativeRequested = nativeRequested,
+                rendererMode = OverlayRendererMode.fromPreference(LocalContext.current
+                    .getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)
+                    .getString("overlayRendererMode", null))) { targets -> DriverTargets(targets) { onDriver(it, false) } }
             if (cars.isEmpty() && frame.message != null) {
                 Text(frame.message, style = Type.footnote, modifier = Modifier.align(Alignment.BottomCenter))
             }
