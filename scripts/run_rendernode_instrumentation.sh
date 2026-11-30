@@ -128,6 +128,29 @@ run_g0_gate() {
 }
 
 wait_for_android_services
+# Record actual guest resources, not just the requested AVD configuration.
+# This is a constrained x86 Android TV functional/stress proxy, NOT TCL GPU/codec proof.
+if [[ "${PITWALL_TEST_PROFILE:-}" == "tv31-lowram" ]]; then
+  profile_report="${RUNNER_TEMP:?}/pitwall-emulator-profile.txt"
+  sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+  cpu="$(adb shell cat /sys/devices/system/cpu/online | tr -d '\r')"
+  mem="$(adb shell cat /proc/meminfo | awk '/^MemTotal:/ {print $2; exit}' | tr -d '\r')"
+  features="$(adb shell pm list features | tr -d '\r')"
+  {
+    echo "PROFILE=tv31-lowram API=$sdk ABI=$abi CPU_ONLINE=$cpu MEMTOTAL_KIB=$mem"
+    echo "ACCEL=${RENDERNODE_EMULATOR_ACCEL:-UNKNOWN} GPU=SWIFTSHADER TCL_HARDWARE_PROOF=NO"
+    adb shell wm size
+    adb shell wm density
+    adb shell cat /proc/meminfo
+    adb shell getprop ro.build.fingerprint
+    echo "$features"
+  } | tee "$profile_report"
+  [[ "$sdk" == 31 && "$abi" == x86 ]]
+  [[ "$cpu" == 0-1 || "$cpu" == 0,1 ]]
+  [[ "$mem" =~ ^[0-9]+$ ]] && (( mem >= 1000000 && mem <= 2200000 ))
+  grep -Fxq 'feature:android.software.leanback' <<< "$features"
+fi
 if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   # Fresh hosted emulator only; verify actual signed upgrade and data retention.
   adb install -r "$PITWALL_G0_BASELINE_APK"

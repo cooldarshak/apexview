@@ -28,12 +28,12 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 android {
     namespace = "app.apexview"
     // Compose 1.13 and Material3 1.5 AAR metadata require Android API 37.
-    // Preserve targetSdk 36 and minSdk 29 for phone and TCL parity.
+    // Android 12 (API 31) is the approved minimum for phones and TVs; preserve targetSdk 36.
     compileSdk = 37
 
     defaultConfig {
         applicationId = "app.apexview_custom"
-        minSdk = 29
+        minSdk = 31
         targetSdk = 36
         // CI builds get a monotonically increasing version code so a same-signature APK installs
         // over the previous one instead of being rejected as a downgrade.

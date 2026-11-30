@@ -30,6 +30,54 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertIn("--tests app.apexview.cast.local.CastTimingClockProbeTest", proof)
         self.assertRegex((root / "app/build.gradle.kts").read_text(encoding="utf-8"), r'\bcompileSdk\s*=\s*37\b')
 
+    def test_android12_minimum_and_constrained_tv_matrix(self):
+        root = Path(__file__).resolve().parents[1]
+        for module in ("app", "macrobenchmark"):
+            gradle = (root / module / "build.gradle.kts").read_text(encoding="utf-8")
+            self.assertRegex(gradle, r'\bminSdk\s*=\s*31\b')
+        workflow = (root / ".github/workflows/android-debug-apk.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(workflow, r'(?m)^\s*(?:api-level|api):\s*29\s*
+        self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))
+        self.assertEqual(2, len(validate_change_set([".github/workflows/android-debug-apk.yml"])))
+
+    def test_script_changes_and_test_discovery(self):
+        self.assertTrue(is_production("scripts/pitwall_change_contract.py"))
+        self.assertTrue(is_test("scripts/test_pitwall_change_contract.py"))
+        self.assertTrue(is_test("web/cast/receiver.test.mjs"))
+        self.assertFalse(is_production("scripts/test_pitwall_change_contract.py"))
+
+    def test_doc_only_or_test_only_does_not_trigger_an_apk_contract(self):
+        self.assertEqual([], validate_change_set([PLAN, "README.md"]))
+        self.assertEqual([], validate_change_set(["app/src/test/java/Test.kt"]))
+
+    def test_test_and_plan_without_any_production_change_do_not_fail(self):
+        self.assertEqual([], validate_change_set([PLAN, "scripts/test_other.py"]))
+
+    def test_changes_across_phone_tv_cast_require_one_coordinated_ledger(self):
+        files = ["app/src/main/java/app/apexview/Viewer.kt",
+                 "app/src/main/java/app/apexview/cast/local/PitwallReceiverActivity.kt",
+                 "app/src/test/java/app/apexview/CastTest.kt", PLAN]
+        self.assertEqual([], validate_change_set(files))
+
+
+if __name__ == "__main__":
+    unittest.main()
+)
+        matrix = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
+        tv = matrix.split("- profile_id: tv31-lowram", 1)[1].split("- profile_id:", 1)[0]
+        for expected in ("api: 31", "target: android-tv", "arch: x86", "device: tv_1080p",
+                         "ram: 2048M", "mode: full"):
+            self.assertIn(expected, tv)
+        self.assertIn("profile_id: phone31", matrix)
+        self.assertIn("profile_id: phone36", matrix)
+        self.assertIn("cores: 2", matrix)
+        self.assertIn("matrix.profile_id", matrix)
+        script = (root / "scripts/run_rendernode_instrumentation.sh").read_text(encoding="utf-8")
+        for expected in ("PITWALL_TEST_PROFILE", "MEMTOTAL_KIB", "CPU_ONLINE",
+                         "feature:android.software.leanback", "TCL_HARDWARE_PROOF=NO",
+                         "mem >= 1000000 && mem <= 2200000"):
+            self.assertIn(expected, script)
+
     def test_workflow_changes_are_subject_to_same_contract(self):
         self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))
         self.assertEqual(2, len(validate_change_set([".github/workflows/android-debug-apk.yml"])))

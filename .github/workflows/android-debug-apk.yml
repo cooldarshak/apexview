@@ -683,9 +683,8 @@ jobs:
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && steps.assemble_apks.outcome == 'success'
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          # RenderNode is available from API 29. Use the smallest supported
-          # platform to make unaccelerated emulation on hosted Linux viable.
-          api-level: 29
+          # Android 12 is the minimum supported shipping OS.
+          api-level: 31
           target: google_apis
           arch: x86_64
           profile: pixel_2
@@ -699,22 +698,24 @@ jobs:
           # Emulator runner passes 'script' to /bin/sh -c; keep it one command.
           script: bash scripts/run_rendernode_instrumentation.sh
 
-      - name: Execute Android 12 mutual TLS and key migration instrumentation
+      - name: Execute constrained Android 12 TV instrumentation
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && success() && steps.assemble_apks.outcome == 'success'
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_TEST_PROFILE: tv31-lowram
         with:
           api-level: 31
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
           cores: 2
-          ram-size: 3072M
+          ram-size: 2048M
           heap-size: 256M
           disable-animations: true
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: bash scripts/run_rendernode_instrumentation.sh tls-only
+          script: bash scripts/run_rendernode_instrumentation.sh
 
       - name: Execute Android 16 mutual TLS and key migration instrumentation
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && success() && steps.assemble_apks.outcome == 'success'
@@ -824,7 +825,7 @@ jobs:
           retention-days: 14
 
   g0_emulator:
-    name: G.0 Android API ${{ matrix.api }} instrumentation
+    name: G.0 ${{ matrix.profile_id }} instrumentation
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -834,13 +835,25 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - api: 29
+          - profile_id: phone31
+            api: 31
+            target: google_apis
+            arch: x86_64
+            device: pixel_2
+            ram: 3072M
+            mode: full
+          - profile_id: tv31-lowram
+            api: 31
+            target: android-tv
+            arch: x86
+            device: tv_1080p
             ram: 2048M
             mode: full
-          - api: 31
-            ram: 3072M
-            mode: tls-only
-          - api: 36
+          - profile_id: phone36
+            api: 36
+            target: google_apis
+            arch: x86_64
+            device: pixel_2
             ram: 3072M
             mode: tls-only
     steps:
@@ -879,11 +892,13 @@ jobs:
           fi
       - name: Execute mandatory exact-source Android instrumentation
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_TEST_PROFILE: ${{ matrix.profile_id }}
         with:
           api-level: ${{ matrix.api }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
           cores: 2
           ram-size: ${{ matrix.ram }}
           heap-size: 256M
@@ -896,7 +911,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: g0-instrumentation-api-${{ matrix.api }}
+          name: g0-instrumentation-api-${{ matrix.api }}-${{ matrix.profile_id }}
           path: |
             ${{ runner.temp }}/pitwall-rendernode-instrumentation.txt
             ${{ runner.temp }}/pitwall-tls-api-*-instrumentation.txt
@@ -905,6 +920,8 @@ jobs:
             ${{ runner.temp }}/pitwall-texture-scene-instrumentation.txt
             ${{ runner.temp }}/pitwall-baked-cast-instrumentation.txt
             ${{ runner.temp }}/pitwall-archive-delivery-instrumentation.txt
+            ${{ runner.temp }}/pitwall-emulator-profile.txt
+            ${{ runner.temp }}/pitwall-overlay-comparison-api-*-instrumentation.txt
           if-no-files-found: warn
           retention-days: 14
 
