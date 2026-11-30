@@ -110,6 +110,12 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("PREF_RESERVED_TOWER_HEIGHT", app)
         self.assertIn("app.updateTowerHeight(start.h + delta.y)", radio)
         self.assertIn("app.towerHeightRange(height)", laptop)
+        height = app.split("fun updateTowerHeight(", 1)[1].split("internal fun towerWidthRange(", 1)[0]
+        startup = height.split("else if (towerColumnActive || tvLandscapeLayout)", 1)[1].split("} else {", 1)[0]
+        self.assertIn("Layouts.reservedTowerHeightShare(heightPx, canvasH, minimum) ?: return", startup)
+        self.assertNotIn("updateTowerSize(", startup)
+        store = app.split("fun storeTowerPanel()", 1)[1].split("/** Feed rectangles", 1)[0]
+        self.assertIn("if (!(towerColumnActive || tvLandscapeLayout)", store)
 
     def test_track_resize_handle_owns_canvas_gesture_before_line_drag(self):
         viewer = source("Viewer.kt")

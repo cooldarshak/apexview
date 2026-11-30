@@ -6643,10 +6643,11 @@ class AppState(
             // The reservation may not have been solved yet (startup/layout transition).
             // Store intent without recursing through updateTowerSize.
             if (canvasH > 0f) {
-                reservedTowerHeightShare = (heightPx / canvasH).coerceIn(0f, 1f)
-                prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, reservedTowerHeightShare).apply()
-                towerSpot.h = heightPx.coerceIn(Layouts.reservedTowerHeightRange(canvasH,
-                    TOWER_MIN_RESERVED_HEIGHT_DP * context.resources.displayMetrics.density))
+                val minimum = TOWER_MIN_RESERVED_HEIGHT_DP * context.resources.displayMetrics.density
+                val share = Layouts.reservedTowerHeightShare(heightPx, canvasH, minimum) ?: return
+                reservedTowerHeightShare = share
+                towerSpot.h = canvasH * share
+                prefs.edit().putFloat(PREF_RESERVED_TOWER_HEIGHT, share).apply()
             }
         } else {
             val width = towerSpot.w.takeIf { it > 0f }

@@ -54,13 +54,21 @@ object Layouts {
 
     /** The reservation is unchanged: shorten only the visible panel, from its top. */
     internal fun reservedTowerHeightRange(slotHeight: Float, minimumPx: Float): ClosedFloatingPointRange<Float> {
-        val maximum = slotHeight.coerceAtLeast(1f)
-        return minimumPx.coerceIn(1f, maximum)..maximum
+        val maximum = slotHeight.takeIf { it.isFinite() && it > 0f } ?: 0f
+        val minimum = minimumPx.takeIf { it.isFinite() && it > 0f } ?: 1f
+        return minOf(minimum, maximum)..maximum
+    }
+
+    /** Normalize the clamped height so a saved request exactly matches the visible panel. */
+    internal fun reservedTowerHeightShare(heightPx: Float, slotHeight: Float, minimumPx: Float): Float? {
+        if (!heightPx.isFinite() || !slotHeight.isFinite() || slotHeight <= 0f) return null
+        return heightPx.coerceIn(reservedTowerHeightRange(slotHeight, minimumPx)) / slotHeight
     }
 
     internal fun reservedTowerPanel(slot: Area, fraction: Float, minimumPx: Float): Area {
         val share = fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
-        val height = (slot.h * share).coerceIn(reservedTowerHeightRange(slot.h, minimumPx))
+        val height = if (slot.h.isFinite() && slot.h > 0f)
+            (slot.h * share).coerceIn(reservedTowerHeightRange(slot.h, minimumPx)) else 0f
         return Area(slot.x, slot.y, slot.w, height)
     }
 

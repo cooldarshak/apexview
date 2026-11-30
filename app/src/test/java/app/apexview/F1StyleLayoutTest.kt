@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class F1StyleLayoutTest {
+    @Test fun reservedTowerStartupHeightIsClampedAndRoundTripsWithoutInflatingEmptySlots() {
+        assertNull(Layouts.reservedTowerHeightShare(100f, 0f, 100f))
+        assertNull(Layouts.reservedTowerHeightShare(Float.NaN, 500f, 100f))
+        assertNull(Layouts.reservedTowerHeightShare(100f, Float.POSITIVE_INFINITY, 100f))
+        assertEquals(0.2f, requireNotNull(Layouts.reservedTowerHeightShare(10f, 500f, 100f)), 0.001f)
+        assertEquals(1f, requireNotNull(Layouts.reservedTowerHeightShare(10f, 80f, 100f)), 0.001f)
+        assertEquals(1f, requireNotNull(Layouts.reservedTowerHeightShare(900f, 500f, 100f)), 0.001f)
+        assertEquals(0f, Layouts.reservedTowerPanel(Area(0f, 0f, 0f, 0f), 0.5f, 100f).h, 0f)
+        assertEquals(0.5f, Layouts.reservedTowerPanel(Area(0f, 0f, 100f, 0.5f), 0.5f, 100f).h, 0f)
+        val slot = Area(40f, 10f, 180f, 500f)
+        val share = requireNotNull(Layouts.reservedTowerHeightShare(25f, slot.h, 100f))
+        assertEquals(100f, Layouts.reservedTowerPanel(slot, share, 100f).h, 0.001f)
+    }
+
     @Test fun reservedTowerHeightDoesNotChangeWidthOrFeedAndMapReservations() {
         for (mode in listOf(LayoutMode.TV, LayoutMode.FEATURED, LayoutMode.GRID, LayoutMode.F1_STACK)) {
             for ((w, h) in listOf(1920f to 1080f, 2316f to 1080f, 1080f to 2400f, 1280f to 720f)) {
