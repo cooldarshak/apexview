@@ -6062,3 +6062,10 @@ User expanded authorized scope to all B972-01..13 and R4-01..08. Run 975 passed 
 ### B972-10/11 diagnostic refinement
 
 Capture the elapsed time and terminal reason of failures during archive preflight (before any decoder release). Keep original error and rollback rules. Existing TextureView and SurfaceView cadence logs now include signed observed latch-minus-submit count, explicitly NOT actual queue depth or physical presentation. Add regressions for both. This evidence is diagnostic, not a root-cause fix or a performance claim. B972-09 full Google custom timing delivery, full alternative tower/edge/pit renderers, and outstanding evidence-led R4 manual audit are not coded-complete. No build dispatch.
+
+
+### B972-01 / R4-02 cumulative Edge renderer checkpoint (2026-11-30)
+
+- Share the exact Edge foreground projection, label collision rows, safety car placement, and emission ordering across Compose, Native View+RenderNode and GLES. Native/GLES use bounded local marker/text assets, not full-screen bitmap redraw, and preserve per-primitive alpha, static/flag/pit-event layers and existing hit targets. Use persisted renderer choice locally and on the native Cast receiver. Compose remains default/fallback.
+- Extend the existing actual clear-video paired comparison to Edge as well as standard map, including p99 and per-observation decoder deltas; no emulator performance threshold or physical acceptance claim. Update stale source checks to the actual shared callout painter and tower memoization fields; add Edge binding checks. Tests not yet executed on this source.
+- This is an intermediate cumulative coding checkpoint only. Pit Circle and alternate full tower, the remaining B972/R4 workstreams, full master-plan audit, exact-source CI, physical measurements and custom Google receiver work remain open; no full APK dispatch. No changes to main or DRM.

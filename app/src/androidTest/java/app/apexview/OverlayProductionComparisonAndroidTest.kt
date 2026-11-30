@@ -47,7 +47,7 @@ import org.junit.runner.RunWith
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class OverlayProductionComparisonAndroidTest {
-    private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int)
+    private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int, val edge: Boolean = false)
     private data class FrameSample(val total: Long, val deadline: Long, val gpu: Long)
     private class Measurements {
         private val values = ArrayList<FrameSample>(512)
@@ -104,7 +104,7 @@ class OverlayProductionComparisonAndroidTest {
                     source.outputHeight, 2, listOf(VideoWindow(10, 0, 0f, 0f, 400f, 225f, 0f),
                         VideoWindow(11, 1, 400f, 300f, 400f, 225f, 1f))))
                 overlay = ComposeView(activity).apply {
-                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode) } } }
+                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.edge) } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 source.prepare()
@@ -117,7 +117,7 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            for (candidate in trials) {
+            for (candidate in trials + trials.map { it.copy(ordinal = it.ordinal + trials.size, edge = true) }) {
                 instrumentation.runOnMainSync {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
                     trial.value = candidate
@@ -134,6 +134,11 @@ class OverlayProductionComparisonAndroidTest {
                 val cpu = Process.getElapsedCpuTime()
                 val started = SystemClock.elapsedRealtime()
                 val memoryBefore = memory()
+                var renderedBefore = -1
+                var droppedBefore = -1
+                instrumentation.runOnMainSync {
+                    playback?.player?.videoDecoderCounters?.let { it.ensureUpdated(); renderedBefore = it.renderedOutputBufferCount; droppedBefore = it.droppedBufferCount }
+                }
                 measurement.set(samples)
                 SystemClock.sleep(6_000)
                 measurement.set(null)
@@ -153,12 +158,14 @@ class OverlayProductionComparisonAndroidTest {
                     counters?.ensureUpdated()
                     Log.i("PitwallOverlayTrial", "backend=${candidate.mode} hints=${candidate.hints} trial=${candidate.ordinal} " +
                         "frames=${durations.size} elapsedMs=$elapsed cpuMs=$cpuMs p50Ns=${percentile(durations,50)} " +
-                        "p95Ns=${percentile(durations,95)} maxNs=${durations.last()} deadlineMisses=$deadlineMisses " +
+                        "p95Ns=${percentile(durations,95)} p99Ns=${percentile(durations,99)} maxNs=${durations.last()} deadlineMisses=$deadlineMisses " +
                         "gpuP95Ns=${percentile(gpu,95)} missedReports=$missed pssBeforeKiB=${memoryBefore.first} " +
                         "pssAfterKiB=${memoryAfter.first} graphicsBeforeKiB=${memoryBefore.second} graphicsAfterKiB=${memoryAfter.second} " +
                         "videoRenderedCumulative=${counters?.renderedOutputBufferCount ?: -1} " +
                         "videoDroppedCumulative=${counters?.droppedBufferCount ?: -1} " +
-                        "fixture=22drivers_22rows_clear2tile")
+                        "videoRenderedDelta=${if (renderedBefore >= 0 && counters != null) counters.renderedOutputBufferCount - renderedBefore else -1} " +
+                        "videoDroppedDelta=${if (droppedBefore >= 0 && counters != null) counters.droppedBufferCount - droppedBefore else -1} " +
+                        "map=${if (candidate.edge) "EDGE" else "TRACK"} fixture=22drivers_22rows_clear2tile")
                 }
                 failure.get()?.let { throw AssertionError(it) }
             }
@@ -203,7 +210,7 @@ class OverlayProductionComparisonAndroidTest {
     }
 
     @Composable
-    private fun Fixture(mode: OverlayRendererMode) {
+    private fun Fixture(mode: OverlayRendererMode, edge: Boolean) {
         val timing = remember {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
@@ -252,7 +259,11 @@ class OverlayProductionComparisonAndroidTest {
         Row(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                 val density = LocalDensity.current
-                TrackDrawingContent(timing, with(density) { maxWidth.toPx() },
+                if (edge) EdgeDrawingContent(timing, with(density) { maxWidth.toPx() },
+                    with(density) { maxHeight.toPx() }, with(density) { 30.dp.toPx() }, 0f,
+                    if (tick >= 20) .7f else 1f, tick * 200L, initial, null, flags, leader = "1",
+                    dotSizeDp = 5f, labelSizeSp = 10f, motion = motion, rendererMode = mode)
+                else TrackDrawingContent(timing, with(density) { maxWidth.toPx() },
                     with(density) { maxHeight.toPx() }, if (tick >= 25) 0.15f else 0f,
                     if (tick >= 20) .7f else 1f, 5f, 10f, tick * 200L, initial,
                     null, flags, leader = "1", motion = motion, rendererMode = mode)

@@ -28,7 +28,8 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertRegex(laptop, r"TimingTowerContents\(timing, visible\.rows")
         self.assertIn("TvTowerRow(timing.drivers[number]", laptop)
         row = source("TvTowerRow.kt")
-        self.assertIn("remember(number, driver?.tla, state, kmh, gear, speedUnit, sectorsForDraw)", row)
+        self.assertIn("remember(number, driver?.tla, state.position, state.retired, state.stopped,", row)
+        self.assertIn("kmh, gear, speedUnit, sectorsForDraw)", row)
         self.assertIn("remember(state.sectors, state.lapSectors)", row)
         self.assertNotIn("remember(number, driver?.tla, state, tyre, kmh, gear, speedUnit)", row)
 
@@ -49,7 +50,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertEqual(track.count("val drawSampler = remember(timing, app.settings.nativeRustStitching)"), 2)
         # Circuit draws both the smoothed dot and continuous label from the
         # same draw-phase media timestamp; the edge ribbon keeps its own path.
-        self.assertEqual(track.count("it.carsAt(it.positionMs.value)"), 1)
+        self.assertNotIn("it.carsAt(it.positionMs.value)", track)
         self.assertIn("val mediaTime = motion?.positionMs?.value ?: now", track)
         self.assertIn("it.carsAt(mediaTime)", track)
         self.assertIn("dotMotion.beginFrame(mediaTime)", track)
@@ -61,7 +62,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("y - diagonalY - labelHeight + underlineInset", labels)
         self.assertNotIn("angleDelta", labels)
         self.assertNotIn("val candidates", labels)
-        self.assertIn("val dx = -exteriorLabels.diagonalX; val dy = -exteriorLabels.diagonalY", track)
+        self.assertIn("val dx = -cells.diagonalX; val dy = -cells.diagonalY", track)
         self.assertNotIn("safeFallbackCells", labels)
         self.assertIn("touches(outline[j]", labels)
         self.assertNotIn("predictedX", labels)
@@ -69,7 +70,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("val underlineY = cell.y + cell.h - exteriorLabels.underlineInset", track)
         self.assertIn("val at = Offset(cell.x, underlineY - label.size.height", track)
         self.assertIn("val distance = hypot(dx, dy)", track)
-        self.assertIn("drawLine(Color.White, start, right", track)
+        self.assertIn("drawLine(Color.White, point + Offset(dx * radius / distance, dy * radius / distance),", track)
         self.assertIn("drawLine(color, left, right", track)
         motion = source("OverlayRetainedDrawing.kt")
         self.assertIn("val carsAt: (Long) -> List<OverlayMotionCar>", motion)
@@ -84,6 +85,16 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("private val drawCars = ArrayList<OverlayDrawCar>(entries.size)", sampler)
         self.assertIn("fun sample(atMs: Long): List<Car>", sampler)
         self.assertIn("updateForDraw(movingCars, timing.geometry)", track)
+
+    def test_edge_backends_share_geometry_and_keep_receiver_selection(self):
+        edge = source("TrackMap.kt").split("internal fun EdgeDrawingContent(", 1)[1].split("internal class RetainedEdgeMarkerScene(", 1)[0]
+        self.assertEqual(edge.count("foreground(mediaTime,"), 2)
+        self.assertEqual(edge.count("movingProjection.updateForDraw(movingCars, timing.geometry)"), 1)
+        self.assertIn("OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source)", edge)
+        self.assertIn("if (targets != null) targets", edge)
+        self.assertIn("RetainedEdgeMarkerScene", edge)
+        receiver = source("cast/CastTimingLayer.kt")
+        self.assertIn("motion = motion, nativeRequested = nativeRequested, rendererMode = rendererMode", receiver)
 
     def test_live_replay_prefix_and_parse_do_not_hold_shared_monitor(self):
         connection = source("LiveConnection.kt")

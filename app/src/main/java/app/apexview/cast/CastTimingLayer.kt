@@ -144,11 +144,14 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
     fun panel(p: CastTimingProtocol.Panel) = Modifier
         .offset { IntOffset((p.x * scale).roundToInt(), (p.y * scale).roundToInt()) }
         .requiredSize((p.width / frame.density).dp, (p.height / frame.density).dp)
+    val rendererMode = OverlayRendererMode.fromPreference(LocalContext.current
+        .getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)
+        .getString("overlayRendererMode", null))
     if (frame.mapMode == MapMode.EDGE) {
         EdgeDrawingContent(timing, canvasWidth * scale, canvasHeight * scale,
             with(density) { 30.dp.toPx() }, 0f, frame.mapOpacity, frame.utcMs + position - frame.positionMs,
             cars, frame.stop, frame.flags, frame.leader, frame.dotSize, frame.labelSize,
-            motion = motion, nativeRequested = nativeRequested) {
+            motion = motion, nativeRequested = nativeRequested, rendererMode = rendererMode) {
             targets -> DriverTargets(targets) { onDriver(it, false) }
         }
     }
@@ -166,9 +169,7 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
                 frame.mapOpacity, frame.dotSize, frame.labelSize, frame.utcMs + position - frame.positionMs,
                 cars, frame.stop, frame.flags, frame.leader,
                 motion = motion, nativeRequested = nativeRequested,
-                rendererMode = OverlayRendererMode.fromPreference(LocalContext.current
-                    .getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)
-                    .getString("overlayRendererMode", null))) { targets -> DriverTargets(targets) { onDriver(it, false) } }
+                rendererMode = rendererMode) { targets -> DriverTargets(targets) { onDriver(it, false) } }
             if (cars.isEmpty() && frame.message != null) {
                 Text(frame.message, style = Type.footnote, modifier = Modifier.align(Alignment.BottomCenter))
             }

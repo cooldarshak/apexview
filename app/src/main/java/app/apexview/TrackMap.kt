@@ -1406,7 +1406,8 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
         cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), dotSizeDp = app.mapDotSizeDp, labelSizeSp = app.mapLabelSizeSp,
         targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
-        } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching)
+        } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
+        rendererMode = app.settings.overlayRendererMode)
 }
 
 @Composable
@@ -1416,9 +1417,12 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     dotSizeDp: Float, labelSizeSp: Float,
     motion: OverlayMotionSource? = null,
     nativeRequested: Boolean = false,
+    rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     targets: (@Composable (List<Pair<String, Offset>>) -> Unit)? = null,
 ) {
-    val fallback = with(LocalDensity.current) { 24.dp.toPx() }
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val fallback = with(density) { 24.dp.toPx() }
     // The screen's own corner radius. Up to 0.15 it was concentric (half the inset smaller),
     // which read as a tighter curve than the glass.
     val ribbon = remember(width, height, inset, screenCornerRadius, fallback, timing.geometry.counterClockwise) {
@@ -1516,6 +1520,71 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             }
         }
     }
+    // Layout/projection and draw ordering are identical for all three backends.
+    // The retained assets contain only local glyphs, never the timing archive.
+    fun foreground(mediaTime: Long,
+        marker: (String, LapState, Offset, Boolean) -> Unit,
+        labelAt: (String, LapState, TextLayoutResult, Offset) -> Unit,
+        safety: (Offset) -> Unit): Int = with(density) {
+            val movingCars = motion?.let { it.carsAt(mediaTime) }
+            // Labels step further inward when cars bunch up, so a pack stays readable.
+            reusedCollisionRows.fill(-Float.MAX_VALUE)
+            val lastAt = reusedCollisionRows
+            val motionCount = if (movingCars == null) 0
+                else movingProjection.updateForDraw(movingCars, timing.geometry)
+            val count = if (movingCars == null) cars.size else motionCount
+            val labelGap = 6.dp.toPx()
+            val markGap = 4.dp.toPx()
+            for (index in 0 until count) {
+                val number = if (movingCars == null) cars[index].first.number
+                    else movingProjection.drawCar(index).number
+                val state = if (movingCars == null) cars[index].first.state
+                    else movingProjection.drawCar(index).state
+                val f = if (movingCars == null) cars[index].second
+                    else movingProjection.fraction(index)
+                val p = ribbon.point(f)
+                marker(number, state, p, number == stop?.number)
+                val label = names[number] ?: continue
+                val along = f * ribbon.perimeter
+                val gap = label.size.width + labelGap
+                var nearMark = false
+                for (i in taken.indices) {
+                    val mark = taken[i]
+                    val distance = abs(along - mark.first)
+                    if (minOf(distance, ribbon.perimeter - distance) <
+                        (mark.second + label.size.width) / 2 + markGap) {
+                        nearMark = true
+                        break
+                    }
+                }
+                var level = 2
+                for (row in 0..2) {
+                    if ((row > 0 || !nearMark) && along - lastAt[row] > gap) {
+                        level = row
+                        break
+                    }
+                }
+                lastAt[level] = along
+                val at = p + ribbon.inward(f) * (14 + level * 13).dp.toPx()
+                labelAt(number, state, label, at - Offset(label.size.width / 2f,
+                    label.size.height / 2f))
+            }
+            if (movingCars != null && flags.track.safetyCar) {
+                val safetyLeader = currentSafetyLeader
+                movingCars.firstOrNull { it.number == safetyLeader }?.let { car ->
+                    val f = progress(car.x, car.y) + SAFETY_CAR_AHEAD
+                    safety(ribbon.point(f))
+                }
+            } else safetyCar?.let { safety(ribbon.point(it)) }
+        count
+    }
+    var nativeMarkerFailed by remember(rendererMode, ribbon) { mutableStateOf(false) }
+    val markerScene = if (rendererMode != OverlayRendererMode.COMPOSE && !nativeMarkerFailed) {
+        remember(timing.drivers, timing.showsPushLaps, names, dotSizeDp, density, direction, scLabel, opacity) {
+            RetainedEdgeMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
+                names, dotSizeDp, density, direction, scLabel, opacity)
+        }
+    } else null
     Box(Modifier.fillMaxSize()) {
         val layer = Modifier.fillMaxSize().graphicsLayer {
             alpha = opacity
@@ -1576,66 +1645,89 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             drawLayer(eventLayer)
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
-        Canvas(layer) {
-            val start = System.nanoTime()
-            val movingCars = motion?.let { it.carsAt(it.positionMs.value) }
-            // Labels step further inward when cars bunch up, so a pack stays readable.
-            reusedCollisionRows.fill(-Float.MAX_VALUE)
-            val lastAt = reusedCollisionRows
-            val motionCount = if (movingCars == null) 0
-                else movingProjection.updateForDraw(movingCars, timing.geometry)
-            val count = if (movingCars == null) cars.size else motionCount
-            val radius = dotSizeDp.dp.toPx()
-            val labelGap = 6.dp.toPx()
-            val markGap = 4.dp.toPx()
-            val stopStroke = Stroke(2.dp.toPx())
-            for (index in 0 until count) {
-                val number = if (movingCars == null) cars[index].first.number
-                    else movingProjection.drawCar(index).number
-                val state = if (movingCars == null) cars[index].first.state
-                    else movingProjection.drawCar(index).state
-                val f = if (movingCars == null) cars[index].second
-                    else movingProjection.fraction(index)
-                val p = ribbon.point(f)
-                val alpha = drawCar(timing, number, state, p, radius)
-                if (number == stop?.number) drawCircle(Color.White,
-                    radius + markGap, p, style = stopStroke)
-                val label = names[number] ?: continue
-                val along = f * ribbon.perimeter
-                val gap = label.size.width + labelGap
-                var nearMark = false
-                for (i in taken.indices) {
-                    val mark = taken[i]
-                    val distance = abs(along - mark.first)
-                    if (minOf(distance, ribbon.perimeter - distance) <
-                        (mark.second + label.size.width) / 2 + markGap) {
-                        nearMark = true
-                        break
-                    }
-                }
-                var level = 2
-                for (row in 0..2) {
-                    if ((row > 0 || !nearMark) && along - lastAt[row] > gap) {
-                        level = row
-                        break
-                    }
-                }
-                lastAt[level] = along
-                val at = p + ribbon.inward(f) * (14 + level * 13).dp.toPx()
-                drawText(label, topLeft = at - Offset(label.size.width / 2f,
-                    label.size.height / 2f), alpha = alpha)
+        if (markerScene != null) {
+            val source = OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
+                val sprites = ArrayList<OverlaySpritePlacement>(48)
+                foreground(mediaTime,
+                    { number, state, point, stopped -> markerScene.marker(number, state, point, stopped, sprites) },
+                    { number, state, _, point -> markerScene.label(number, state, point, sprites) },
+                    { point -> markerScene.safety(point, sprites) })
+                OverlaySpriteFrame(w, h, sprites)
             }
-            if (movingCars != null && flags.track.safetyCar) {
-                val safetyLeader = currentSafetyLeader
-                movingCars.firstOrNull { it.number == safetyLeader }?.let { car ->
-                    val f = progress(car.x, car.y) + SAFETY_CAR_AHEAD
-                    drawSafetyCar(ribbon.point(f), 7.5.dp.toPx(), scLabel)
-                }
-            } else safetyCar?.let { drawSafetyCar(ribbon.point(it), 7.5.dp.toPx(), scLabel) }
+            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeMarkerFailed = true }
+        } else Canvas(layer) {
+            val start = System.nanoTime()
+            val mediaTime = motion?.positionMs?.value ?: now
+            val radius = dotSizeDp.dp.toPx()
+            val count = foreground(mediaTime,
+                { number, state, point, stopped ->
+                    drawCar(timing, number, state, point, radius)
+                    if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), point, style = Stroke(2.dp.toPx()))
+                },
+                { _, state, label, point -> drawText(label, topLeft = point,
+                    alpha = if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) },
+                { point -> drawSafetyCar(point, 7.5.dp.toPx(), scLabel) })
             dynamicProbe.record(System.nanoTime() - start, count, count)
         }
     }
     if (targets != null) targets(remember(cars, ribbon) { cars.map { (car, f) -> car.number to ribbon.point(f) } })
+}
+
+/** Translation-only Edge glyphs. Cache keys are visible style fields, never position. */
+internal class RetainedEdgeMarkerScene(
+    private val colors: Map<String, Int>, private val showsPushLaps: Boolean,
+    private val names: Map<String, TextLayoutResult>, dotSizeDp: Float,
+    private val density: Density, private val direction: LayoutDirection,
+    private val scLabel: TextLayoutResult, private val opacity: Float,
+) {
+    private data class Key(val number: String, val state: LapState, val stopped: Boolean, val label: Boolean)
+    private val assets = LinkedHashMap<Key, OverlaySpriteAsset>(96, .75f, true)
+    private var bytes = 0L
+    private val px = with(density) { 1.dp.toPx() }
+    private val radius = dotSizeDp * px
+    private val pad = ceil(maxOf(radius * 1.3f + 4.5f * px, radius + 6f * px)).toInt().coerceAtLeast(1)
+    private val textPad = ceil(px).toInt().coerceAtLeast(1)
+    private fun cached(key: Key, width: Int, height: Int, painter: DrawScope.() -> Unit): OverlaySpriteAsset {
+        assets[key]?.let { return it }
+        val asset = OverlaySpriteAsset(width, height, density, direction, painter)
+        assets[key] = asset
+        bytes += asset.bytes
+        while (assets.size > 96 || (assets.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
+            val iterator = assets.entries.iterator()
+            bytes -= iterator.next().value.bytes
+            iterator.remove()
+        }
+        return asset
+    }
+    fun marker(number: String, state: LapState, point: Offset, stopped: Boolean, out: MutableList<OverlaySpritePlacement>) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        val color = Color(colors[number] ?: android.graphics.Color.WHITE)
+        val origin = Offset(pad.toFloat(), pad.toFloat())
+        val asset = cached(Key(number, state, stopped, false), pad * 2, pad * 2) {
+            drawCarVisual(color, showsPushLaps, state, origin, radius, opacity)
+            if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, alpha = opacity, style = Stroke(2.dp.toPx()))
+        }
+        out.add(OverlaySpritePlacement(asset, point.x - pad, point.y - pad))
+    }
+    fun label(number: String, state: LapState, point: Offset, out: MutableList<OverlaySpritePlacement>) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        val text = names[number] ?: return
+        val alpha = (if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) * opacity
+        val asset = cached(Key(number, state, false, true), text.size.width + textPad * 2, text.size.height + textPad * 2) {
+            drawText(text, topLeft = Offset(textPad.toFloat(), textPad.toFloat()), alpha = alpha)
+        }
+        out.add(OverlaySpritePlacement(asset, point.x - textPad, point.y - textPad))
+    }
+    private val safetyPad = ceil(maxOf(9.5f * px, scLabel.size.width / 2f + px, scLabel.size.height / 2f + px)).toInt().coerceAtLeast(1)
+    private val safetyAsset by lazy {
+        OverlaySpriteAsset(safetyPad * 2, safetyPad * 2, density, direction) {
+            drawSafetyCar(Offset(safetyPad.toFloat(), safetyPad.toFloat()), 7.5.dp.toPx(), scLabel, opacity)
+        }
+    }
+    fun safety(point: Offset, out: MutableList<OverlaySpritePlacement>) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        out.add(OverlaySpritePlacement(safetyAsset, point.x - safetyPad, point.y - safetyPad))
+    }
 }
 
 /**
