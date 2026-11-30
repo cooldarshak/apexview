@@ -171,6 +171,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     var onDisplaySelected: (Int?) -> Unit = {}
     var onFailure: (String) -> Unit = {}
     var onFirstFrame: () -> Unit = {}
+    // Optional instrumentation observer, only invoked for a newly submitted clear video image.
+    @Volatile internal var onClearVideoSubmittedForTest: (() -> Unit)? = null
     var onOutputLost: () -> Unit = {}
     private val outputReadiness = SceneOutputReadiness()
     // Surface lifetime is not the same as encoded-atlas generation. A quality
@@ -269,7 +271,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             val measurement = draw()
             if (measurement != null) {
                 val submittedNewVideo = measurement.newAsyncVideo ?: hasNewVideo
-                if (submittedNewVideo) cadenceGate.onVideoDraw(frameTimeNanos)
+                if (submittedNewVideo) {
+                    cadenceGate.onVideoDraw(frameTimeNanos)
+                    if (!protectedOutput && measurement.submittedVideo) onClearVideoSubmittedForTest?.invoke()
+                }
                 pacing.onDisplayFrame(frameTimeNanos, measurement.swapNs,
                     submittedNewVideo, measurement.drawNs, callbackStartNs)
             } else {
@@ -412,6 +417,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         onDisplaySelected = {}
         onFailure = {}
         onFirstFrame = {}
+        onClearVideoSubmittedForTest = null
         onOutputLost = {}
         onOutputSize = { _, _ -> }
         player = null; gl.removeCallbacks(glQueueProbe); thread.quitSafely()
@@ -620,7 +626,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         intervalSourceTimestampRegressions += stats.regressions
     }
 
-    private data class SurfaceFrameTiming(val drawNs: Long, val swapNs: Long, val newAsyncVideo: Boolean?)
+    private data class SurfaceFrameTiming(val drawNs: Long, val swapNs: Long, val newAsyncVideo: Boolean?,
+        val submittedVideo: Boolean)
 
     private fun draw(): SurfaceFrameTiming? {
         val surfaceEpoch = renderEpoch
@@ -759,7 +766,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             intervalSourceTimestampRegressions = 0
         }
         return SurfaceFrameTiming(swapStartedNs - drawStartNs,
-            swapEndedNs - swapStartedNs, newAsyncVideo)
+            swapEndedNs - swapStartedNs, newAsyncVideo, submittedVideo)
     }
 
     private fun drawVideoGl(model: VideoScene) {

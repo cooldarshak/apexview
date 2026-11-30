@@ -33,6 +33,10 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
+import androidx.media3.common.Format
+import android.media.MediaFormat
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.*
@@ -75,6 +79,9 @@ class OverlayProductionComparisonAndroidTest {
         }
         val failure = AtomicReference<String?>(null)
         val ready = CountDownLatch(1)
+        val codecCallbacks = AtomicLong()
+        val videoSubmissions = AtomicLong()
+        var videoScene: VideoScene? = null
         var playback: HevcComposedPlayback? = null
         var video: ProtectedDecoderSceneView? = null
         var overlay: ComposeView? = null
@@ -91,6 +98,15 @@ class OverlayProductionComparisonAndroidTest {
                 val source = HevcComposedPlayback(activity, full.copyOfRange(0, firstMoof), media)
                 playback = source
                 source.player.repeatMode = Player.REPEAT_MODE_ONE
+                // Media3 DecoderCounters can be replaced at a loop/seek. Count
+                // real codec callbacks and successful new-image EGL submissions
+                // independently across the entire fixture lifetime.
+                source.player.setVideoFrameMetadataListener(object : VideoFrameMetadataListener {
+                    override fun onVideoFrameAboutToBeRendered(presentationTimeUs: Long,
+                        releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?) {
+                        codecCallbacks.incrementAndGet()
+                    }
+                })
                 source.player.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         failure.set(error.errorCodeName); ready.countDown()
@@ -98,12 +114,14 @@ class OverlayProductionComparisonAndroidTest {
                 })
                 video = ProtectedDecoderSceneView(activity, protectedOutput = false).apply {
                     onFirstFrame = { ready.countDown() }
+                    onClearVideoSubmittedForTest = { videoSubmissions.incrementAndGet() }
                     onFailure = { failure.set(it); ready.countDown() }
                 }
                 activity.root.addView(video, FrameLayout.LayoutParams(-1, -1))
-                video!!.bind(source.player, VideoScene(800f, 600f, source.outputWidth,
+                videoScene = VideoScene(800f, 600f, source.outputWidth,
                     source.outputHeight, 2, listOf(VideoWindow(10, 0, 0f, 0f, 400f, 225f, 0f),
-                        VideoWindow(11, 1, 400f, 300f, 400f, 225f, 1f))))
+                        VideoWindow(11, 1, 400f, 300f, 400f, 225f, 1f)))
+                video!!.bind(source.player, requireNotNull(videoScene))
                 overlay = ComposeView(activity).apply {
                     setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map) } } }
                 }
@@ -113,6 +131,41 @@ class OverlayProductionComparisonAndroidTest {
             }
             assertTrue("Clear video never presented", ready.await(30, TimeUnit.SECONDS))
             failure.get()?.let { throw AssertionError(it) }
+            fun startPhase(positionMs: Long, speed: Float): Pair<Long, Long> {
+                var before = 0L to 0L
+                instrumentation.runOnMainSync {
+                    val player = requireNotNull(playback).player
+                    player.pause()
+                    before = codecCallbacks.get() to videoSubmissions.get()
+                    player.seekTo(positionMs)
+                    player.setPlaybackSpeed(speed)
+                    requireNotNull(video).bind(player, requireNotNull(videoScene), speed)
+                    player.play()
+                }
+                return before
+            }
+            fun requireFreshOutput(candidate: Trial, phase: String, before: Pair<Long, Long>): Pair<Long, Long> {
+                val deadline = SystemClock.elapsedRealtime() + 10_000L
+                var codec: Long
+                var submitted: Long
+                do {
+                    failure.get()?.let { throw AssertionError(it) }
+                    codec = codecCallbacks.get() - before.first
+                    submitted = videoSubmissions.get() - before.second
+                    if (codec >= 2L && submitted >= 2L) return codec to submitted
+                    SystemClock.sleep(50L)
+                } while (SystemClock.elapsedRealtime() < deadline)
+                var state = ""
+                instrumentation.runOnMainSync {
+                    val player = requireNotNull(playback).player
+                    state = "state=${player.playbackState} playing=${player.isPlaying} " +
+                        "positionMs=${player.currentPosition} durationMs=${player.duration} speed=${player.playbackParameters.speed}"
+                }
+                val detail = "backend=${candidate.mode} map=${candidate.map} trial=${candidate.ordinal} " +
+                    "phase=$phase codecCallbacks=$codec newVideoSubmissions=$submitted $state"
+                Log.e("PitwallOverlayTrial", "OUTPUT_FAILURE $detail")
+                throw AssertionError("No fresh decoded video submitted during playback phase: $detail")
+            }
             // Reverse the candidate order on the second pass to reduce warm-cache bias.
             val trials = listOf(Trial(OverlayRendererMode.COMPOSE, false, 1),
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
@@ -121,7 +174,7 @@ class OverlayProductionComparisonAndroidTest {
             for (candidate in MapTrial.entries.flatMapIndexed { i, map -> trials.map { it.copy(ordinal = it.ordinal + i * trials.size, map = map) } }) {
                 instrumentation.runOnMainSync {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
-                    playback?.player?.let { it.setPlaybackSpeed(1f); it.seekTo(0L); it.play() }
+                    playback?.player?.pause()
                     trial.value = candidate
                 }
                 SystemClock.sleep(2_000)
@@ -136,19 +189,15 @@ class OverlayProductionComparisonAndroidTest {
                 val cpu = Process.getElapsedCpuTime()
                 val started = SystemClock.elapsedRealtime()
                 val memoryBefore = memory()
-                var renderedBefore = -1
-                var droppedBefore = -1
-                instrumentation.runOnMainSync {
-                    playback?.player?.videoDecoderCounters?.let { it.ensureUpdated(); renderedBefore = it.renderedOutputBufferCount; droppedBefore = it.droppedBufferCount }
-                }
                 measurement.set(samples)
+                val normalBefore = startPhase(0L, 1f)
                 SystemClock.sleep(1_500)
+                val normal = requireFreshOutput(candidate, "1x", normalBefore)
                 instrumentation.runOnMainSync { playback?.player?.pause() }
                 SystemClock.sleep(500)
-                instrumentation.runOnMainSync {
-                    playback?.player?.let { it.seekTo(100L); it.setPlaybackSpeed(1.5f); it.play() }
-                }
+                val fastBefore = startPhase(100L, 1.5f)
                 SystemClock.sleep(4_000)
+                val fast = requireFreshOutput(candidate, "seek_1.5x", fastBefore)
                 measurement.set(null)
                 val elapsed = SystemClock.elapsedRealtime() - started
                 val cpuMs = Process.getElapsedCpuTime() - cpu
@@ -164,9 +213,9 @@ class OverlayProductionComparisonAndroidTest {
                     assertEquals(if (candidate.mode == OverlayRendererMode.GLES) 2 else 0, countViews(root, OverlayGlMarkerView::class.java))
                     val counters = playback?.player?.videoDecoderCounters
                     counters?.ensureUpdated()
+                    // These generation-scoped counters remain diagnostic only.
+                    // Both playback phases independently proved fresh codec and EGL output above.
                     assertNotNull("Missing decoder counters", counters)
-                    assertTrue("No decoded output during trial", renderedBefore >= 0 &&
-                        requireNotNull(counters).renderedOutputBufferCount > renderedBefore)
                     Log.i("PitwallOverlayTrial", "backend=${candidate.mode} hints=${candidate.hints} trial=${candidate.ordinal} " +
                         "frames=${durations.size} elapsedMs=$elapsed cpuMs=$cpuMs p50Ns=${percentile(durations,50)} " +
                         "p95Ns=${percentile(durations,95)} p99Ns=${percentile(durations,99)} maxNs=${durations.last()} deadlineMisses=$deadlineMisses " +
@@ -174,8 +223,8 @@ class OverlayProductionComparisonAndroidTest {
                         "pssAfterKiB=${memoryAfter.first} graphicsBeforeKiB=${memoryBefore.second} graphicsAfterKiB=${memoryAfter.second} " +
                         "videoRenderedCumulative=${counters?.renderedOutputBufferCount ?: -1} " +
                         "videoDroppedCumulative=${counters?.droppedBufferCount ?: -1} " +
-                        "videoRenderedDelta=${if (renderedBefore >= 0 && counters != null) counters.renderedOutputBufferCount - renderedBefore else -1} " +
-                        "videoDroppedDelta=${if (droppedBefore >= 0 && counters != null) counters.droppedBufferCount - droppedBefore else -1} " +
+                        "videoCodecCallbacks1x=${normal.first} videoSubmitted1x=${normal.second} " +
+                        "videoCodecCallbacks15x=${fast.first} videoSubmitted15x=${fast.second} " +
                         "map=${candidate.map} fixture=22drivers_22rows_clear2tile")
                 }
                 failure.get()?.let { throw AssertionError(it) }

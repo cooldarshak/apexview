@@ -197,7 +197,7 @@ adb logcat -c
 run_required_instrumentation \
   app.apexview.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$production_report" || failed_gates+=("OverlayProductionComparisonAndroidTest")
-adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I '*:S' >> "$production_report" || true
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I ApexviewSingleDecoder:I MediaCodecVideoRenderer:I ExoPlayerImplInternal:W '*:S' >> "$production_report" || true
 for map_mode in TRACK EDGE PIT; do
   if [[ "$(grep -c "map=$map_mode fixture=22drivers_22rows_clear2tile" "$production_report" || true)" -ne 6 ]]; then
     echo "Expected six paired production renderer trials for $map_mode" >> "$production_report"
