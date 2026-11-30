@@ -604,7 +604,10 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn('SwitchRow("' + label + '"', advanced)
         self.assertIn('SettingsDropdown("Streaming type"', advanced)
         diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
-        self.assertEqual(diagnostic.count("SwitchRow("), 1)
+        self.assertEqual(diagnostic.count("SwitchRow("), 2)
+        self.assertIn('SettingsDropdown("Overlay renderer (comparison)"', diagnostic)
+        self.assertIn('SwitchRow("Experimental OpenGL performance hints"', diagnostic)
+        self.assertIn("s::updateOverlayPerformanceHints", diagnostic)
         self.assertIn("s::updateDiagnosticLogging", diagnostic)
         viewer = contents(base + "Viewer.kt")
         layout = viewer.split("private fun LayoutSheet(app: AppState)", 1)[1].split("private fun MapSheet", 1)[0]
@@ -694,8 +697,14 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("needs.build.result == 'success'", matrix)
         self.assertIn("fail-fast: false", matrix)
         self.assertIn("max-parallel: 3", matrix)
-        for api in (29, 31, 36):
-            self.assertIn(f"- api: {api}", matrix)
+        for profile in ("phone31", "tv31-lowram", "phone36"):
+            self.assertIn(f"- profile_id: {profile}", matrix)
+        self.assertEqual(len(re.findall(r"^\s+api: 31$", matrix, re.MULTILINE)), 2)
+        self.assertEqual(len(re.findall(r"^\s+api: 36$", matrix, re.MULTILINE)), 1)
+        self.assertNotRegex(matrix, r"(?m)^\s+api: 29$")
+        self.assertIn("target: android-tv", matrix)
+        self.assertIn("arch: x86\n", matrix)
+        self.assertIn("ram: 2048M", matrix)
         self.assertIn("scripts/run_rendernode_instrumentation.sh", matrix)
         self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]", publish)
         self.assertIn('test "$M75_RESULT" = success', publish)
@@ -1385,8 +1394,10 @@ class ProductionWiringTests(unittest.TestCase):
         classes = re.findall(
             r"^\s+(app\.apexview\.[\w.]+)\s+\\\s*\n\s+'OK \((\d+) (tests?)\)'",
             runner, re.MULTILINE)
-        self.assertEqual(len(classes), 10)
-        self.assertEqual(len({name for name, _, _ in classes}), 10)
+        self.assertEqual(len(classes), 12)
+        self.assertEqual(len({name for name, _, _ in classes}), 12)
+        self.assertIn("app.apexview.OverlaySpriteRendererAndroidTest", {name for name, _, _ in classes})
+        self.assertIn("app.apexview.OverlayProductionComparisonAndroidTest", {name for name, _, _ in classes})
         self.assertIn("app.apexview.scene.SceneAsyncTextureLatchAndroidTest", {name for name, _, _ in classes})
         for name, count, noun in classes:
             with self.subTest(class_name=name):

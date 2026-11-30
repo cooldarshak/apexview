@@ -644,9 +644,9 @@ fun SettingsScreen(app: AppState) {
             item(key = "diagnostics") {
                 SettingsSection("Diagnostics", "Recording and troubleshooting information", Icons.Rounded.Code,
                     openSection == "diagnostics", { toggle("diagnostics") }) {
-                    SettingsDropdown("Track map renderer (comparison)", OverlayRendererMode.entries.toList(),
+                    SettingsDropdown("Overlay renderer (comparison)", OverlayRendererMode.entries.toList(),
                         s.overlayRendererMode, { it.label }, s::updateOverlayRendererMode)
-                    SettingsHint("Experimental standard track map foreground only. Existing Compose is the control. Native and OpenGL reuse driver graphics. No video or DRM change. Compare the same race and layout with diagnostics enabled.")
+                    SettingsHint("Experimental track, edge and pit map foregrounds and visible timing tower rows. Compose is the control; native and OpenGL reuse overlay graphics. No video or DRM change. Compare the same race and layout with diagnostics enabled.")
                     SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)
                     SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)

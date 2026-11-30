@@ -6129,3 +6129,7 @@ Owner explicitly authorizes intermediate test APK compilation and emulator execu
 
 ### B972-04/06: independent replay clock and authoritative topic ownership (2026-11-30)
 - Retain the corrected position/cache clock independently of provisional tower timestamps; publish tower only if its actual anchor matches the visible clock. Read measured position prefix before awaiting heartbeat, invalidate stale snapshots during direct cache publication, and republish already staged tower work after the map is visible. Completed indexed topics cannot be replaced by partial retries or stale saved windows, including an authoritative empty result. Added rapid seek, provisional anchor and authoritative empty regression tests. Existing final core clock-shift logic preserved. Intermediate TV proof Run 976 tests the earlier 5425c8d source; these changes require next exact-source proof. No final APK dispatch.
+
+
+### B972/R4 intermediate CI correction — 2026-11-30
+Run 976 (`46389266356`) passed M75 and M66 host proofs but stopped at the Python regression gate before Android compilation. Updated stale API29, matrix profile, diagnostic UI, instrumentation footer and fake-adb evidence expectations to the approved API31+ matrix and mandatory production comparison suite. Added negative missing-map-evidence regression. The diagnostic selector now describes all supported candidate overlay modes. No gate was disabled; rerun intermediate emulator proof, not APK publication. B972-04/06 clock/publication changes in `3221c65` still require exact-source execution.

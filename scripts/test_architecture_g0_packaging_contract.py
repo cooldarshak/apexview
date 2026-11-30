@@ -14,11 +14,12 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("scripts/verify_architecture_g0_apk.sh",wf)
         self.assertIn("cargo test --locked",wf)
         self.assertIn("cargo clippy --locked",wf)
-        for gate in ("Independently decode", "Execute native RenderNode", "Execute Android 12 mutual TLS", "Execute Android 16 mutual TLS"):
+        for gate in ("Independently decode", "Execute native RenderNode", "Execute constrained Android 12 TV instrumentation", "Execute Android 16 mutual TLS"):
             self.assertIn(gate,wf)
         script=(ROOT/"scripts/run_rendernode_instrumentation.sh").read_text()
         self.assertIn("ArchitectureG0AndroidTest",script)
         self.assertIn("ArchitectureGAAndroidTest",script)
+        self.assertIn("PitwallTlsAndroidTest",script)
         self.assertIn("ga-asan-lsan.txt",wf)
         self.assertIn("detect_leaks=1:halt_on_error=1",wf)
         self.assertIn("cargo +nightly-2025-11-15 test --locked --lib",wf)
@@ -72,7 +73,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         for required in ("testDebugUnitTest", ":app:assembleDebugAndroidTest",
                          ":app:assembleBenchmark", ":macrobenchmark:assembleBenchmark",
-                         "api-level: 29", "api-level: 31", "api-level: 36",
+                         "api-level: 31", "api-level: 36", "profile_id: tv31-lowram", "target: android-tv", "ram: 2048M",
                          "generate_hevc_tile_fixtures.py", "generate_hevc_tile_2x2_fixtures.py",
                          "generate_hevc_fixtures.py", "verify_architecture_g0_apk.sh",
                          "cargo test --locked", "cargo clippy --locked", "feasibility_bench"):
@@ -123,7 +124,8 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         import re
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         self.assertRegex(wf,r"host_proof_only:\s*\n\s*description:.*\n\s*type: boolean\n\s*default: false")
-        self.assertIn("inputs.host_proof_only && 'host-proof' || 'apk'",wf)
+        self.assertIn("inputs.host_proof_only && 'host-proof'",wf)
+        self.assertIn("inputs.android_emulator_proof_only && 'emulator-proof' || 'apk'",wf)
         jobs=dict(re.findall(r"^  ([a-z0-9_]+):\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",wf.split("\njobs:\n",1)[1],re.M|re.S))
         for name in ("m75_host_proof","m66_allocator_proof"):
             block=jobs[name]
