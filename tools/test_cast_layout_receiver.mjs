@@ -84,4 +84,10 @@ mediaInfo={contentId:'baked',customData:{playbackId:'baked4'}};
 assert.equal(channel.sampleStats(11249),false);
 assert.equal(channel.sampleStats(11250),true);
 assert.equal(messages.at(-1).seq,1);
+// Malformed or sub-floor explicit crops are rejected before a new CAF load
+// replaces the currently adopted scene.
+const badCrop={...scene,sourceRects:Array.from({length:4},()=>({x:0,y:0,width:1280,height:540}))};
+assert.equal(load({media:{customData:{pitwallScene:badCrop}}}),null);
+assert.match(errors.at(-1),/720p/);
+assert.equal(accepted,baked);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');

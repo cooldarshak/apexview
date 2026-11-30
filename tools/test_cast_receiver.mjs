@@ -21,4 +21,18 @@ const rowQuads=quads(rows);
 assert(rowQuads[0].texture[1]>rowQuads[2].texture[5]); // each row excludes the coded padding
 assert(Math.abs(rowQuads[2].texture[1]-.5/542)<1e-9);
 assert(rowQuads[3].texture[0]>.5);
-console.log('CAST_SCENE_PROTOCOL_PASS: layout, crop boundaries, overlap, portrait and multi-row geometry');
+const mixed={...base,atlasWidth:2880,atlasHeight:1080,
+ sourceRects:[{x:0,y:0,width:1920,height:1080},{x:1920,y:0,width:960,height:540},{x:1920,y:544,width:960,height:536}]};
+const mixedQuads=quads(mixed),near=(a,b)=>assert(Math.abs(a-b)<1e-9);
+near(mixedQuads[0].texture[0],1920/2880+.5/2880);
+near(mixedQuads[1].texture[1],.5/1080);
+near(mixedQuads[2].texture[2],1920/2880-.5/2880);
+for(const rect of [null,{x:-1,y:0,width:100,height:100},{x:0,y:0,width:2881,height:100},
+ {x:0,y:0,width:1,height:100},{x:0,y:0,width:1.5,height:100}])
+ assert.throws(()=>quads({...mixed,sourceRects:[rect,...mixed.sourceRects.slice(1)]}));
+assert.throws(()=>quads({...mixed,sourceRects:mixed.sourceRects.slice(1)}));
+assert.throws(()=>quads({...mixed,atlasWidth:32768,atlasHeight:32768}));
+const {quads:webQuads}=await import('../web/cast/receiver-model.mjs');
+assert.deepEqual(webQuads(mixed),mixedQuads);
+assert.deepEqual(webQuads(rows),rowQuads);
+console.log('CAST_SCENE_PROTOCOL_PASS: layout, crop boundaries, overlap, portrait, mixed and multi-row geometry');

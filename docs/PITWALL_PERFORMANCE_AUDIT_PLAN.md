@@ -6133,3 +6133,7 @@ Owner explicitly authorizes intermediate test APK compilation and emulator execu
 
 ### B972/R4 intermediate CI correction — 2026-11-30
 Run 976 (`46389266356`) passed M75 and M66 host proofs but stopped at the Python regression gate before Android compilation. Updated stale API29, matrix profile, diagnostic UI, instrumentation footer and fake-adb evidence expectations to the approved API31+ matrix and mandatory production comparison suite. Added negative missing-map-evidence regression. The diagnostic selector now describes all supported candidate overlay modes. No gate was disabled; rerun intermediate emulator proof, not APK publication. B972-04/06 clock/publication changes in `3221c65` still require exact-source execution.
+
+
+### B972-09 custom receiver scene geometry correction
+The browser receiver ignored explicit `sourceRects` and could crop mixed-quality video from the wrong atlas cell. Both packaged and hosted model implementations now honor explicit source rectangles, validate bounds and retain half-pixel filtering; CAF validates quads before adopting a load and preserves its existing 720p minimum. Node tests cover mixed crops, malformed bounds, cross-model parity and rejected loads. This is a video-layout fix, not completion of the missing CAF timing-overlay path. No change to protected playback or authorization. Intermediate Run 977 targets the previous commit `8fc2bec`.

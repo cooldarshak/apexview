@@ -1,4 +1,4 @@
-import {validateScene} from './receiver-model.mjs';
+import {validateScene,quads} from './receiver-model.mjs';
 export const NAMESPACE='urn:x-cast:app.pitwall.scene';
 
 /** CAF owns media playback and remote commands; this channel carries layout only. */
@@ -16,7 +16,8 @@ export function attachCastScene(context, framework, video, onScene, onError) {
   };
   const validate=(value,isBaked)=>{
     const scene=validateScene(value);
-    if(!isBaked&&(scene.sourceDisplayHeight??scene.sourceCodedHeight??scene.atlasHeight)<720)
+    if(!isBaked&&((scene.sourceDisplayHeight??scene.sourceCodedHeight??scene.atlasHeight)<720||
+       scene.sourceRects?.some(r=>r.height<720)))
       throw Error('Cast sources must be at least 720p.');
     if(scene.windows.length!==scene.sources||new Set(scene.windows.map(w=>w.source)).size!==scene.sources)
       throw Error('The scene must include every selected source exactly once.');
@@ -27,6 +28,8 @@ export function attachCastScene(context, framework, video, onScene, onError) {
        scene.windows[0].width!==scene.width||scene.windows[0].height!==scene.height||
        scene.atlasWidth!==scene.width||scene.atlasHeight!==scene.height))
       throw Error('Baked Cast requires one full picture.');
+    // Validate all actual sample bounds before CAF adopts the load.
+    quads(scene);
     return scene;
   };
   manager.setMessageInterceptor(framework.messages.MessageType.LOAD,request=>{
