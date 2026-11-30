@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectSurfaceRecoveryTest {
+    @Test fun duplicateCreatedDoesNotInvalidateAnAlreadyAttachedProducer() {
+        val epoch = DirectSurfaceEpoch()
+        assertTrue(epoch.created(100))
+        assertFalse(epoch.created(120))
+        assertTrue(epoch.accepts(true, 110))
+        epoch.rebind(130)
+        assertFalse(epoch.accepts(true, 120))
+        assertFalse(epoch.created(140))
+        assertTrue(epoch.accepts(true, 135))
+        epoch.destroyed()
+        assertTrue(epoch.created(150))
+        assertFalse(epoch.accepts(true, 135))
+    }
     @Test fun destroyedOrReboundSurfaceRejectsOldRendererAcknowledgements() {
         val epoch = DirectSurfaceEpoch()
         assertFalse(epoch.accepts(true, 10))

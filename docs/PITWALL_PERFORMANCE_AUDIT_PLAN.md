@@ -6179,3 +6179,7 @@ Retain original 18 paired BOTH trials, add 18 MAP-only trials (TRACK/EDGE/PIT), 
 
 ### Build 981 verified and Android 12 compatibility cleanup (2026-11-30)
 Exact-source run 981 (46405666263) at 12dd1fe passed both host proofs, JVM/build and mandatory API31 phone, constrained TV and API36 phone instrumentation, including 44 production trials per API31 guest. No physical performance claim. R4-01/04/05: manually reviewed MainActivity PiP, Reminders alarm permissions, clear and protected composed scene frame-rate paths. Remove only unreachable pre-31 branches; retain API33 notification permission, API31+ seamless-only hint with OEM failure handling, and TCL G09-specific API31 workaround. Add Python supported-OS guard regression. No alteration to DRM or decoder allocation. Full remaining inventory, real ANR cause and CAF timing capability remain open. Exact new source CI pending.
+
+
+### R4-05 / B972-11 direct surface callback ownership
+A SurfaceHolder already valid on attach can dispatch a duplicate surfaceCreated. Make the availability epoch idempotent so that callback cannot reset the rebind/first-frame budget. Real destroy/recreate and explicit rebind still advance the acknowledgement boundary. Added JVM duplicate callback regression. No decoder, DRM or surface type changes; exact-source CI required.

@@ -26,9 +26,15 @@ internal class DirectSurfaceRecovery {
 internal class DirectSurfaceEpoch {
     private var startedAtMs: Long? = null
     val available: Boolean get() = startedAtMs != null
-    fun created(nowMs: Long) { startedAtMs = nowMs }
+    /** attach() may observe a valid holder before its initial created callback.
+     * A duplicate callback is not a new producer and must not erase its acknowledgement. */
+    fun created(nowMs: Long): Boolean {
+        if (available) return false
+        startedAtMs = nowMs
+        return true
+    }
     fun destroyed() { startedAtMs = null }
-    fun rebind(nowMs: Long) { if (available) created(nowMs) }
+    fun rebind(nowMs: Long) { if (available) startedAtMs = nowMs }
     fun accepts(sameSurface: Boolean, renderTimeMs: Long): Boolean =
         sameSurface && startedAtMs?.let { renderTimeMs >= it } == true
 }

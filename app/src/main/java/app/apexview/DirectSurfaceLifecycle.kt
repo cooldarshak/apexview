@@ -30,8 +30,7 @@ internal class DirectSurfaceLifecycle {
         next.addCallback(listener)
     }
     private fun created() {
-        epoch.created(SystemClock.elapsedRealtime())
-        recovery.newTarget()
+        if (epoch.created(SystemClock.elapsedRealtime())) recovery.newTarget()
     }
     private fun destroyed() {
         epoch.destroyed()
