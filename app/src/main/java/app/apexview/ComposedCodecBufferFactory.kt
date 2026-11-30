@@ -42,8 +42,7 @@ internal class ComposedCodecBufferFactory(
                 "Compact atlas actual codec or parameter sets differ from preflight"
             }
         }
-        val supported = Build.VERSION.SDK_INT >= 30 &&
-            runCatching { info.capabilities?.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency) == true }
+        val supported = runCatching { info.capabilities?.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency) == true }
                 .getOrDefault(false)
         val enabled = cadence.decoderLowLatencyTrial && !rejected
         val existing = configuration.mediaFormat.containsKey(MediaFormat.KEY_LOW_LATENCY)
@@ -86,8 +85,7 @@ internal class ComposedCodecBufferFactory(
             }
             val envelope = CodecEnvelopeAudit.classify(sps?.width ?: -1, sps?.height ?: -1,
                 configured(MediaFormat.KEY_MAX_WIDTH), configured(MediaFormat.KEY_MAX_HEIGHT))
-            val soc = if (Build.VERSION.SDK_INT >= 31)
-                (Build.SOC_MANUFACTURER + "_" + Build.SOC_MODEL).replace(' ', '_') else "UNREPORTED"
+            val soc = (Build.SOC_MANUFACTURER + "_" + Build.SOC_MODEL).replace(' ', '_')
             Log.i("PitwallGraphics", "CODEC_BUFFER_POLICY codec=${info.name} canonical=$canonical " +
                 "sdk=${Build.VERSION.SDK_INT} device=${Build.DEVICE} model=${Build.MODEL.replace(' ', '_')} hardware=${info.hardwareAccelerated} secureCodec=${info.secure} " +
                 "adaptive=${info.adaptive} envelope=$envelope " +

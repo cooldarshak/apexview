@@ -6,7 +6,7 @@ class Android12AuditTest(unittest.TestCase):
     def test_reviewed_production_paths_have_no_obsolete_guards(self):
         root = Path(__file__).resolve().parents[1] / "app/src/main/java/app/apexview"
         for name in ("MainActivity.kt", "Reminders.kt", "scene/SingleDecoderSceneView.kt",
-                     "scene/ProtectedDecoderSceneView.kt"):
+                     "scene/ProtectedDecoderSceneView.kt", "LiveRecorder.kt", "Viewer.kt", "ComposedCodecBufferFactory.kt"):
             source = (root / name).read_text()
             guards = [h for h in scan_text(name, source) if h["category"] == "api_guard"]
             self.assertTrue(all(h["classification"] == "supported-version-dependent" for h in guards), name)

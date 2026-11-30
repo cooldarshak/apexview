@@ -11,7 +11,6 @@ import app.apexview.scene.recordBakedCastOverlay
 import androidx.compose.ui.draw.drawWithContent
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.os.Build
 import android.view.LayoutInflater
 import android.view.RoundedCorner
 import androidx.compose.animation.AnimatedVisibility
@@ -190,15 +189,13 @@ private fun rememberScreenCornerRadius(): Float {
     val screen = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }
     var radius by remember { mutableStateOf(0f) }
     LaunchedEffect(view, screen) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            // Insets aren't attached on the first frame.
-            repeat(10) {
-                view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.let {
-                    radius = it.radius.toFloat()
-                    return@LaunchedEffect
-                }
-                delay(100)
+        // Insets aren't attached on the first frame.
+        repeat(10) {
+            view.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.let {
+                radius = it.radius.toFloat()
+                return@LaunchedEffect
             }
+            delay(100)
         }
     }
     return radius
