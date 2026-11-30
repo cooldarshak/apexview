@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.os.Trace
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -21,6 +22,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.abs
 
 /** A single draw surface and one remote focus target per driver on Android TV. */
@@ -28,8 +33,18 @@ import kotlin.math.abs
 internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
-    drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null, onClick: () -> Unit,
+    drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
+    renderContent: Boolean = true, onClick: () -> Unit,
 ) {
+    if (!renderContent) {
+        val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
+            state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, tyre?.compound, tyre?.laps) {
+            TowerAccessibilitySummary.prepare(driver?.tla ?: number, state, tyre)
+        }
+        Box(Modifier.fillMaxWidth().height(rowHeight).tvFocusRing().clickable(onClick = onClick)
+            .semantics { contentDescription = summary }.clipToBounds())
+        return
+    }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val widthCache = remember { TowerTextWidthCache() }
     val retained = remember(number) { RetainedTowerRowLayers() }
@@ -51,7 +66,7 @@ internal fun TvTowerRow(
         try { TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, sectorsForDraw) }
         finally { Trace.endSection() }
     }
-    val (name, lastLap, bestLap, position, interval, leader, gearText, speed, sectors) = content
+    val name = content.name
     // Keep dirty-field keys in a testable pure contract: sector-only changes
     // cannot invalidate the speed/position display list, and vice versa.
     val visualKeys = remember(driver?.color, state, content, tyre?.compound, tyre?.laps,
@@ -86,12 +101,6 @@ internal fun TvTowerRow(
         val pixelHeight = size.height.toInt().coerceAtLeast(1)
         val unit = minOf(density, size.width / 361f)
         if (unit <= 0f || size.height <= 0f) return@Canvas
-        val rowVisualHeight = size.height / unit
-        val mid = rowVisualHeight / 2f
-        val upper = rowVisualHeight * .29f
-        val lower = rowVisualHeight * .75f
-        val radius = minOf(7f, rowVisualHeight * .21f)
-        val secondary = Ink.secondary
         val hardware = destination.isHardwareAccelerated
         val tracing = Trace.isEnabled()
         var changedRegions = 0
@@ -113,119 +122,8 @@ internal fun TvTowerRow(
                 val saved = canvas.save()
                 if (tracing) Trace.beginSection("PitwallTowerRowRecord")
                 try {
-                    canvas.scale(unit, unit)
-
-                    fun label(
-                        text: String, x: Float, y: Float, fontSize: Float, width: Float,
-                        color: Color = Color.White, bold: Boolean = false,
-                        centered: Boolean = false
-                    ) {
-                        paint.color = color.toArgb()
-                        paint.style = Paint.Style.FILL
-                        paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        paint.textSize = minOf(fontSize * fontScale, rowVisualHeight * .61f)
-                        paint.textAlign = if (centered) Paint.Align.CENTER else Paint.Align.LEFT
-                        paint.textScaleX = 1f
-                        val measured = widthCache.width(text, paint.textSize, bold) {
-                            paint.measureText(text)
-                        }
-                        if (measured > width) paint.textScaleX = width / measured
-                        canvas.drawText(
-                            text, x, y - (paint.ascent() + paint.descent()) / 2f, paint
-                        )
-                    }
-                    fun ring(x: Float, y: Float, r: Float, color: Color) {
-                        paint.color = color.toArgb()
-                        paint.style = Paint.Style.STROKE
-                        paint.strokeWidth = 1.3f
-                        canvas.drawCircle(x, y, r, paint)
-                        paint.style = Paint.Style.FILL
-                    }
-
-                    when (region) {
-                        0 -> {
-                            if (highlight || state.retired) {
-                                paint.color = Color.White.copy(
-                                    alpha = if (highlight) .12f else .025f
-                                ).toArgb()
-                                paint.style = Paint.Style.FILL
-                                canvas.drawRoundRect(
-                                    0f, 0f, size.width / unit,
-                                    rowVisualHeight, 3f, 3f, paint
-                                )
-                            }
-                            val delta = state.positionChange ?: 0
-                            label(position, 9f, if (delta == 0) mid else upper,
-                                12f, 18f, bold = true, centered = true)
-                            if (delta != 0) {
-                                label((if (delta > 0) "▲" else "▼") + abs(delta),
-                                    9f, lower, 6f, 18f,
-                                    if (delta > 0) Color(0xFF30D158) else Ink.live,
-                                    centered = true)
-                            }
-                            val badge = minOf(11.5f, mid - 1f).coerceAtLeast(0f)
-                            paint.color = driver?.color ?: Color.DarkGray.toArgb()
-                            paint.style = Paint.Style.FILL
-                            canvas.drawRoundRect(
-                                22f, mid - badge, 64f, mid + badge, 3f, 3f, paint
-                            )
-                            label(name, 43f, mid, 10f, 40f, bold = true, centered = true)
-                            ring(79f, upper, radius, Color(0xFF28A8F8))
-                            label(gearText, 79f, upper, 8f, radius * 2,
-                                bold = true, centered = true)
-                            label(speed, 79f, lower, 8f, 29f, secondary, centered = true)
-                            label("LAST", 96f, upper, 6f, 18f, secondary)
-                            label("BEST", 96f, lower, 6f, 18f, secondary)
-                            label(lastLap, 115f, upper, 9f, 40f,
-                                if (state.inPit) Ink.live else lapColor(state.lastLap?.pace),
-                                bold = true)
-                            label(bestLap, 115f, lower, 9f, 40f, lapColor(state.bestLap?.pace))
-                            label("INT", 158f, upper, 6f, 13f, secondary)
-                            label("LDR", 158f, lower, 6f, 13f, secondary)
-                            label(interval, 172f, upper, 8f, 29f)
-                            label(leader, 172f, lower, 8f, 29f, secondary)
-                        }
-                        1 -> {
-                            sectors.forEachIndexed { index, sector ->
-                                val left = 202f + index * 43f
-                                val values = sector?.segments.orEmpty()
-                                val count = if (values.isEmpty()) 5 else values.size
-                                val step = 42f / count
-                                val gap = minOf(step / 2f, 1f)
-                                val halfBar = minOf(3f, upper * .7f)
-                                repeat(count) { i ->
-                                    paint.color = segmentColor(
-                                        values.getOrNull(i) ?: 0
-                                    ).toArgb()
-                                    paint.style = Paint.Style.FILL
-                                    canvas.drawRect(
-                                        left + i * step, upper - halfBar,
-                                        left + (i + 1) * step - gap,
-                                        upper + halfBar, paint
-                                    )
-                                }
-                                label(
-                                    sector?.time?.ifBlank { "–" } ?: "–",
-                                    left + 21f, lower, 8f, 41f,
-                                    lapColor(sector?.pace), centered = true
-                                )
-                            }
-                        }
-                        2 -> {
-                            if (tyre == null) {
-                                label("–", 346f, mid, 9f, 29f, secondary,
-                                    centered = true)
-                            } else {
-                                val colour = TYRE_COLORS[tyre.compound] ?: secondary
-                                ring(346f, upper, radius, colour)
-                                label(tyre.compound.take(1), 346f, upper,
-                                    8f, radius * 2, colour, bold = true,
-                                    centered = true)
-                                label(tyre.laps.toString(), 346f, lower,
-                                    7f, 29f, secondary, centered = true)
-                            }
-                        }
-                    }
+                    drawTowerRegion(canvas, paint, widthCache, region, size.width, size.height,
+                        unit, fontScale, driver, state, tyre, highlight, content)
                 } finally {
                     canvas.restoreToCount(saved)
                     if (hardware) retainedRegion.finish(
@@ -271,6 +169,182 @@ internal data class TowerRowText(
             val sectors = normalizedSectors ?: (0..2).map(state::towerSector)
             // The live TalkBack summary is prepared separately from stable row fields.
             return TowerRowText(name, lastLap, bestLap, position, interval, leader, gearText, speed, sectors)
+        }
+    }
+}
+
+/** One painter for the control and both panel-level candidates. */
+private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, widthCache: TowerTextWidthCache,
+    region: Int, pixelWidth: Float, pixelHeight: Float, unit: Float, fontScale: Float,
+    driver: DriverInfo?, state: CardState, tyre: Tyre?, highlight: Boolean, content: TowerRowText) {
+    val (name, lastLap, bestLap, position, interval, leader, gearText, speed, sectors) = content
+    val rowVisualHeight = pixelHeight / unit
+    val mid = rowVisualHeight / 2f
+    val upper = rowVisualHeight * .29f
+    val lower = rowVisualHeight * .75f
+    val radius = minOf(7f, rowVisualHeight * .21f)
+    val secondary = Ink.secondary
+    canvas.scale(unit, unit)
+
+    fun label(
+        text: String, x: Float, y: Float, fontSize: Float, width: Float,
+        color: Color = Color.White, bold: Boolean = false,
+        centered: Boolean = false
+    ) {
+        paint.color = color.toArgb()
+        paint.style = Paint.Style.FILL
+        paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        paint.textSize = minOf(fontSize * fontScale, rowVisualHeight * .61f)
+        paint.textAlign = if (centered) Paint.Align.CENTER else Paint.Align.LEFT
+        paint.textScaleX = 1f
+        val measured = widthCache.width(text, paint.textSize, bold) {
+            paint.measureText(text)
+        }
+        if (measured > width) paint.textScaleX = width / measured
+        canvas.drawText(
+            text, x, y - (paint.ascent() + paint.descent()) / 2f, paint
+        )
+    }
+    fun ring(x: Float, y: Float, r: Float, color: Color) {
+        paint.color = color.toArgb()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.3f
+        canvas.drawCircle(x, y, r, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    when (region) {
+        0 -> {
+            if (highlight || state.retired) {
+                paint.color = Color.White.copy(
+                    alpha = if (highlight) .12f else .025f
+                ).toArgb()
+                paint.style = Paint.Style.FILL
+                canvas.drawRoundRect(
+                    0f, 0f, pixelWidth / unit,
+                    rowVisualHeight, 3f, 3f, paint
+                )
+            }
+            val delta = state.positionChange ?: 0
+            label(position, 9f, if (delta == 0) mid else upper,
+                12f, 18f, bold = true, centered = true)
+            if (delta != 0) {
+                label((if (delta > 0) "▲" else "▼") + abs(delta),
+                    9f, lower, 6f, 18f,
+                    if (delta > 0) Color(0xFF30D158) else Ink.live,
+                    centered = true)
+            }
+            val badge = minOf(11.5f, mid - 1f).coerceAtLeast(0f)
+            paint.color = driver?.color ?: Color.DarkGray.toArgb()
+            paint.style = Paint.Style.FILL
+            canvas.drawRoundRect(
+                22f, mid - badge, 64f, mid + badge, 3f, 3f, paint
+            )
+            label(name, 43f, mid, 10f, 40f, bold = true, centered = true)
+            ring(79f, upper, radius, Color(0xFF28A8F8))
+            label(gearText, 79f, upper, 8f, radius * 2,
+                bold = true, centered = true)
+            label(speed, 79f, lower, 8f, 29f, secondary, centered = true)
+            label("LAST", 96f, upper, 6f, 18f, secondary)
+            label("BEST", 96f, lower, 6f, 18f, secondary)
+            label(lastLap, 115f, upper, 9f, 40f,
+                if (state.inPit) Ink.live else lapColor(state.lastLap?.pace),
+                bold = true)
+            label(bestLap, 115f, lower, 9f, 40f, lapColor(state.bestLap?.pace))
+            label("INT", 158f, upper, 6f, 13f, secondary)
+            label("LDR", 158f, lower, 6f, 13f, secondary)
+            label(interval, 172f, upper, 8f, 29f)
+            label(leader, 172f, lower, 8f, 29f, secondary)
+        }
+        1 -> {
+            sectors.forEachIndexed { index, sector ->
+                val left = 202f + index * 43f
+                val values = sector?.segments.orEmpty()
+                val count = if (values.isEmpty()) 5 else values.size
+                val step = 42f / count
+                val gap = minOf(step / 2f, 1f)
+                val halfBar = minOf(3f, upper * .7f)
+                repeat(count) { i ->
+                    paint.color = segmentColor(
+                        values.getOrNull(i) ?: 0
+                    ).toArgb()
+                    paint.style = Paint.Style.FILL
+                    canvas.drawRect(
+                        left + i * step, upper - halfBar,
+                        left + (i + 1) * step - gap,
+                        upper + halfBar, paint
+                    )
+                }
+                label(
+                    sector?.time?.ifBlank { "–" } ?: "–",
+                    left + 21f, lower, 8f, 41f,
+                    lapColor(sector?.pace), centered = true
+                )
+            }
+        }
+        2 -> {
+            if (tyre == null) {
+                label("–", 346f, mid, 9f, 29f, secondary,
+                    centered = true)
+            } else {
+                val colour = TYRE_COLORS[tyre.compound] ?: secondary
+                ring(346f, upper, radius, colour)
+                label(tyre.compound.take(1), 346f, upper,
+                    8f, radius * 2, colour, bold = true,
+                    centered = true)
+                label(tyre.laps.toString(), 346f, lower,
+                    7f, 29f, secondary, centered = true)
+            }
+        }
+    }
+}
+
+/** Bounded immutable visual regions for one visible tower panel, not one GL worker per driver. */
+internal class TowerSpriteCache(private val density: Density, private val direction: LayoutDirection) {
+    private data class Key(val visual: Any, val region: Int, val width: Int, val height: Int, val left: Int, val right: Int)
+    private val assets = LinkedHashMap<Key, OverlaySpriteAsset>(128, .75f, true)
+    private var bytes = 0L
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val widthCache = TowerTextWidthCache()
+
+    fun append(out: MutableList<OverlaySpritePlacement>, width: Int, height: Int, top: Int,
+        driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
+        speedUnit: String, highlight: Boolean, normalizedSectors: List<SectorCell?>?) {
+        if (width <= 0 || height <= 0) return
+        val unit = minOf(density.density, width / 361f)
+        if (unit <= 0f) return
+        val content = TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
+        val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
+        val visual = arrayOf(keys.base, keys.sectors, keys.tyre)
+        for (region in 0..2) {
+            val left = when (region) { 0 -> 0; 1 -> floor(200f * unit).toInt(); else -> floor(330f * unit).toInt() }
+            val right = when (region) { 0 -> width; 1 -> ceil(332f * unit).toInt(); else -> ceil(361f * unit).toInt() }.coerceAtMost(width)
+            // Split wide regions so asset dimensions stay bounded, including landscape resize.
+            var x = left
+            while (x < right) {
+                val end = minOf(right, x + 1024)
+                val key = Key(visual[region], region, width, height, x, end)
+                val offset = x
+                val a = assets[key] ?: OverlaySpriteAsset(end - offset, height, density, direction) {
+                    val canvas = drawContext.canvas.nativeCanvas
+                    val saved = canvas.save()
+                    try {
+                        canvas.translate(-offset.toFloat(), 0f)
+                        drawTowerRegion(canvas, paint, widthCache, region, width.toFloat(), height.toFloat(),
+                            unit, density.fontScale, driver, state, tyre, highlight, content)
+                    } finally { canvas.restoreToCount(saved) }
+                }.also {
+                    assets[key] = it
+                    bytes += it.bytes
+                    while (assets.size > 128 || bytes > OVERLAY_SPRITE_BYTE_BUDGET) {
+                        val iterator = assets.entries.iterator()
+                        bytes -= iterator.next().value.bytes
+                        iterator.remove()
+                    }
+                }
+                out += OverlaySpritePlacement(a, x.toFloat(), top.toFloat())
+                x = end
+            }
         }
     }
 }

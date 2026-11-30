@@ -323,8 +323,8 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     val sortedRing = remember(ring) { ring.sortedBy { it.at } }
     val taken = remember { ArrayList<Rect>(24) }
 
-    val direction = LocalLayoutDirection.current
-    val spriteCache = remember(density, direction) { PitSpriteCache(density, direction) }
+    val layoutDirection = LocalLayoutDirection.current
+    val spriteCache = remember(density, layoutDirection) { PitSpriteCache(density, layoutDirection) }
     var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
     fun foreground(lane: (Color, Offset, TextLayoutResult, Offset) -> Unit,
         marker: (Color, Offset, Boolean) -> Unit, connector: (Color, Offset, Offset) -> Unit,

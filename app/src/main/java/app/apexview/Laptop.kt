@@ -35,6 +35,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -247,7 +249,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     val onTop = app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString()
     TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
         onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
-        normalizedSectors = visible.normalizedSectors, onDriver = app::showOnboard)
+        normalizedSectors = visible.normalizedSectors, rendererMode = app.settings.overlayRendererMode, onDriver = app::showOnboard)
 }
 
 /** The phone and TV receiver use this same table; receiver data is already sampled on the phone. */
@@ -256,6 +258,7 @@ internal fun TimingTowerContents(
     timing: SessionTiming, rows: List<Pair<String, CardState>>, header: TowerSessionHeaderData,
     tyres: Map<String, Tyre?>, speeds: Map<String, Pair<Int?, Int?>>, onTop: String?,
     speedUnit: String, tvLayout: Boolean, normalizedSectors: Map<String, List<SectorCell?>> = emptyMap(),
+    rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     onDriver: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -301,7 +304,31 @@ internal fun TimingTowerContents(
             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp)) {
                 TowerSessionHeader(header)
                 TowerHeader()
-                LazyColumn(Modifier.weight(1f), state = listState) {
+                var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
+                val alternate = rendererMode != OverlayRendererMode.COMPOSE && !nativeFailed
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    if (alternate) {
+                        val density = LocalDensity.current
+                        val direction = LocalLayoutDirection.current
+                        val cache = remember(density, direction) { TowerSpriteCache(density, direction) }
+                        val source = OverlaySpriteSource({
+                            val info = listState.layoutInfo
+                            val first = info.visibleItemsInfo.firstOrNull()
+                            (first?.index?.toLong() ?: 0L) shl 32 or ((first?.offset ?: 0).toLong() and 0xffffffffL)
+                        }) { _, width, height ->
+                            val out = ArrayList<OverlaySpritePlacement>()
+                            for (item in listState.layoutInfo.visibleItemsInfo) {
+                                val (number, state) = rows.getOrNull(item.index) ?: continue
+                                if (item.key != number) continue
+                                cache.append(out, width, item.size, item.offset, timing.drivers[number], number,
+                                    state, tyres[number], speeds[number]?.first, speeds[number]?.second,
+                                    speedUnit, number == onTop, normalizedSectors[number])
+                            }
+                            OverlaySpriteFrame(width, height, out)
+                        }
+                        OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeFailed = true }
+                    }
+                LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(rows, key = { it.first }) { (number, state) ->
                         val kmh = speeds[number]?.first
                         val gear = speeds[number]?.second
@@ -310,8 +337,9 @@ internal fun TimingTowerContents(
                         // timing sample. The native row preserves the broadcast columns,
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
-                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number]) { onDriver(number) }
+                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate) { onDriver(number) }
                     }
+                }
                 }
                 if (rows.isNotEmpty()) {
                     Text(

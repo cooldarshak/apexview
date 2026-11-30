@@ -126,10 +126,10 @@ class OverlayProductionComparisonAndroidTest {
                 SystemClock.sleep(2_000)
                 instrumentation.runOnMainSync {
                     val root = requireNotNull(overlay)
-                    val native = containsView(root, OverlayNativeMarkerView::class.java)
-                    val gl = containsView(root, OverlayGlMarkerView::class.java)
-                    assertEquals("Native backend selection or fallback", candidate.mode == OverlayRendererMode.NATIVE, native)
-                    assertEquals("GLES backend selection or fallback", candidate.mode == OverlayRendererMode.GLES, gl)
+                    assertEquals("Native map + tower selection or fallback", if (candidate.mode == OverlayRendererMode.NATIVE) 2 else 0,
+                        countViews(root, OverlayNativeMarkerView::class.java))
+                    assertEquals("GLES map + tower selection or fallback", if (candidate.mode == OverlayRendererMode.GLES) 2 else 0,
+                        countViews(root, OverlayGlMarkerView::class.java))
                 }
                 val samples = Measurements()
                 val cpu = Process.getElapsedCpuTime()
@@ -153,8 +153,8 @@ class OverlayProductionComparisonAndroidTest {
                 val gpu = frames.map { it.gpu }.filter { it >= 0L }.sorted()
                 instrumentation.runOnMainSync {
                     val root = requireNotNull(overlay)
-                    assertEquals(candidate.mode == OverlayRendererMode.NATIVE, containsView(root, OverlayNativeMarkerView::class.java))
-                    assertEquals(candidate.mode == OverlayRendererMode.GLES, containsView(root, OverlayGlMarkerView::class.java))
+                    assertEquals(if (candidate.mode == OverlayRendererMode.NATIVE) 2 else 0, countViews(root, OverlayNativeMarkerView::class.java))
+                    assertEquals(if (candidate.mode == OverlayRendererMode.GLES) 2 else 0, countViews(root, OverlayGlMarkerView::class.java))
                     val counters = playback?.player?.videoDecoderCounters
                     counters?.ensureUpdated()
                     Log.i("PitwallOverlayTrial", "backend=${candidate.mode} hints=${candidate.hints} trial=${candidate.ordinal} " +
@@ -194,8 +194,9 @@ class OverlayProductionComparisonAndroidTest {
     private fun percentile(sorted: List<Long>, percent: Int): Long =
         if (sorted.isEmpty()) -1L else sorted[((sorted.size * percent + 99) / 100 - 1).coerceIn(0, sorted.lastIndex)]
 
-    private fun containsView(view: View, type: Class<*>): Boolean =
-        type.isInstance(view) || (view is ViewGroup && (0 until view.childCount).any { containsView(view.getChildAt(it), type) })
+    private fun countViews(view: View, type: Class<*>): Int =
+        (if (type.isInstance(view)) 1 else 0) + (if (view is ViewGroup)
+            (0 until view.childCount).sumOf { countViews(view.getChildAt(it), type) } else 0)
 
     private fun splitBoxes(bytes: ByteArray): List<Triple<String, Int, Int>> {
         val boxes = mutableListOf<Triple<String, Int, Int>>()
@@ -281,8 +282,7 @@ class OverlayProductionComparisonAndroidTest {
                     null, flags, leader = "1", motion = motion, rendererMode = mode)
             }
             Column(Modifier.width(220.dp).fillMaxHeight()) {
-                val rowHeight = 18.dp
-                for ((index, driver) in timing.drivers.values.withIndex()) key(driver.number) {
+                val rows = timing.drivers.values.mapIndexed { index, driver ->
                     val sectors = remember(index, tick / 2) {
                         List(3) { sector -> SectorCell("28.123", Pace.entries[(sector + index) % Pace.entries.size],
                             List(6) { (it + sector + tick / 2) % 4 }) }
@@ -291,9 +291,12 @@ class OverlayProductionComparisonAndroidTest {
                         SectorCell("1:24.123", Pace.GREEN), "+0.321", index == 2,
                         toLeader = "+${index}.321", ahead = "+0.321", bestLap = SectorCell("1:23.123", Pace.PURPLE),
                         positionChange = index % 3 - 1, stopped = index == 3)
-                    TvTowerRow(driver, driver.number, state, Tyre("SOFT", index + 1),
-                        250 + index + tick % 3, 6, "km/h", index == 0, rowHeight) {}
+                    driver.number to state
                 }
+                val tyres = timing.drivers.keys.mapIndexed { index, number -> number to Tyre("SOFT", index + 1) }.toMap()
+                val speeds = timing.drivers.keys.mapIndexed { index, number -> number to (250 + index + tick % 3 to 6) }.toMap()
+                TimingTowerContents(timing, rows, towerSessionHeader(timing, tick * 200L), tyres, speeds,
+                    "1", "km/h", true, rendererMode = mode) {}
             }
         }
     }

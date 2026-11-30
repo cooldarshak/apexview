@@ -99,7 +99,9 @@ private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (St
                 Text(f.emptyMessage ?: "Waiting for timing rows…", style = Type.footnote, modifier = Modifier.padding(12.dp))
             } else {
                 TimingTowerContents(timing, f.table.rows, f.header, f.table.tyres, f.table.speeds,
-                    f.onTop, f.speedUnit, f.tvLayout) { onDriver(it, false) }
+                    f.onTop, f.speedUnit, f.tvLayout, rendererMode = OverlayRendererMode.fromPreference(
+                        LocalContext.current.getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)
+                            .getString("overlayRendererMode", null))) { onDriver(it, false) }
             }
         }
     }
