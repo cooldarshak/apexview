@@ -109,6 +109,8 @@ class LiveOverlayWiringTest(unittest.TestCase):
         row = source("TvTowerRow.kt")
         self.assertIn("if (!renderContent)", row)
         self.assertEqual(row.count("drawTowerRegion(canvas,"), 2)
+        self.assertIn("val towerFontScale = density.fontScale", row)
+        self.assertIn("unit, towerFontScale, driver, state, tyre, highlight, content)", row)
         renderer = source("OverlaySpriteRenderer.kt")
         self.assertIn("frameAssets.size <= 128 && bytes <= OVERLAY_SPRITE_BYTE_BUDGET", renderer)
         self.assertIn("mailbox.close()", renderer)

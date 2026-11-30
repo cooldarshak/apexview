@@ -312,6 +312,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         speedUnit: String, highlight: Boolean, normalizedSectors: List<SectorCell?>?) {
         if (width <= 0 || height <= 0) return
         val unit = minOf(density.density, width / 361f)
+        val towerFontScale = density.fontScale
         if (unit <= 0f) return
         val content = TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
@@ -331,7 +332,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                     try {
                         canvas.translate(-offset.toFloat(), 0f)
                         drawTowerRegion(canvas, paint, widthCache, region, width.toFloat(), height.toFloat(),
-                            unit, density.fontScale, driver, state, tyre, highlight, content)
+                            unit, towerFontScale, driver, state, tyre, highlight, content)
                     } finally { canvas.restoreToCount(saved) }
                 }.also {
                     assets[key] = it

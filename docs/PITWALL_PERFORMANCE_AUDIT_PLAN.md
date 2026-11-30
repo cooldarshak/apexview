@@ -6087,3 +6087,7 @@ Capture the elapsed time and terminal reason of failures during archive prefligh
 
 ### Build 975 continuation: bounded frame and actual media comparison gates (2026-11-30)
 - R4-02/05/06/08 and B972-01/05/11: common frame validation rejects invalid transforms, dimensions or over-budget unique assets before publication to either backend; preserves in-frame cache residency. Add real offscreen GL connector transform pixel parity with software Canvas, actual clear decoder pause/seek/1.5x in each paired trial, assert rendered output advances, and 30Hz Pit fixture updates. Add static source binding checks. Extend constrained emulator job timeout for expanded mandatory workload, preserving exact-source mandatory gates. Previous source checkpoint e4245d2a8033ef80b3e40f7d8702fdd10457212d passed all 20 existing Python source-wiring tests via exact Git blobs in a cloud test workspace; not an Android compile or emulator result. New changes require rerun.
+
+
+### Build 975 continuation: tower density receiver audit (2026-11-30)
+- Capture font scale from the tower density before entering the DrawScope painter; the implicit DrawScope `density` is a Float, so do not dereference it as a Density object. Keep the shared painter and test its source binding. Android compilation remains pending; no scope-complete or build claim.
