@@ -6,12 +6,26 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.net.UnknownHostException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.io.FileNotFoundException
+import java.io.InterruptedIOException
+import androidx.media3.common.ParserException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 
 /** Only transient network errors. Leave DRM, parser, authorization, HTTP
  * fallback and all local source semantics with the existing Media3 policies. */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal object NetworkRetryBudget {
     fun delayFor(error: Throwable, count: Int): Long? {
-        val transient = generateSequence(error) { it.cause }.take(16).any {
+        val chain = generateSequence(error) { it.cause }.take(16).toList()
+        // Never turn an explicit HTTP response, malformed content, missing local
+        // resource or interrupted operation into a transport retry just because
+        // an incidental inner exception is a timeout.
+        if (chain.any { it is HttpDataSource.InvalidResponseCodeException ||
+                it is ParserException || it is FileNotFoundException ||
+                it is InterruptedException || (it is InterruptedIOException && it !is SocketTimeoutException) })
+            return null
+        val transient = chain.any {
             it is UnknownHostException || it is ConnectException || it is SocketTimeoutException
         }
         if (!transient) return null
@@ -20,6 +34,7 @@ internal object NetworkRetryBudget {
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 internal class BoundedMediaNetworkRetryPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
         NetworkRetryBudget.delayFor(info.exception, info.errorCount) ?: super.getRetryDelayMsFor(info)

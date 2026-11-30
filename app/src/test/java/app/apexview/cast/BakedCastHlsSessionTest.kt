@@ -31,12 +31,12 @@ class BakedCastHlsSessionTest {
                 ), 1_000_000L)
             }
             val playlist = URL(session.url).readText()
-            assertTrue(playlist.contains("#EXT-X-MEDIA-SEQUENCE:20"))
+            assertTrue(playlist.contains("#EXT-X-MEDIA-SEQUENCE:12"))
             assertTrue(playlist.contains("view-31.ts"))
-            assertFalse(playlist.contains("view-19.ts"))
-            assertEquals(12_000_000L, session.advertisedDurationUs)
+            assertFalse(playlist.contains("view-11.ts"))
+            assertEquals(20_000_000L, session.advertisedDurationUs)
             assertTrue(runCatching { URL(URL(session.url), "view-0.ts").readBytes() }.isFailure)
-            val segment = URL(URL(session.url), "view-19.ts").readBytes()
+            val segment = URL(URL(session.url), "view-11.ts").readBytes()
             assertEquals(0, segment.size % 188)
             val pids = (segment.indices step 188).map { offset ->
                 assertEquals(0x47, segment[offset].toInt() and 255)
@@ -45,6 +45,36 @@ class BakedCastHlsSessionTest {
             assertEquals(listOf(0, 0x1000, 0x100, 0x101), pids)
             session.end()
             assertTrue(URL(session.url).readText().contains("#EXT-X-ENDLIST"))
+        }
+    }
+
+    @Test fun endBeforeFirstSegmentCannotBeReopened() {
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress()).use { session ->
+            session.end()
+            session.end()
+            assertEquals(0L, session.advertisedDurationUs)
+            val sample = BakedCastTransportStream.Sample(0, byteArrayOf(0, 0, 0, 1, 0x65), true, true)
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                session.append(listOf(sample), 1_000_000L)
+            }
+        }
+    }
+
+    @Test fun unevenSegmentsRetainAndAdvertiseRoundedWindows() {
+        val video = byteArrayOf(0, 0, 0, 1, 0x65)
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress()).use { session ->
+            var time = 0L
+            repeat(16) {
+                session.append(listOf(BakedCastTransportStream.Sample(time, video, true, true)), 3_000_000L)
+                time += 3_000_000L
+            }
+            val url = URL(session.url)
+            assertEquals(21_000_000L, session.advertisedDurationUs)
+            assertTrue(url.readText().contains("#EXT-X-MEDIA-SEQUENCE:9"))
+            assertTrue(URL(url, "view-6.ts").readBytes().isNotEmpty())
+            assertTrue(runCatching { URL(url, "view-5.ts").readBytes() }.isFailure)
+            session.end()
+            assertTrue(url.readText().contains("#EXT-X-ENDLIST"))
         }
     }
 

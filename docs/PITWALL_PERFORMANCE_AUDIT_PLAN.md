@@ -6078,3 +6078,6 @@ Capture the elapsed time and terminal reason of failures during archive prefligh
 
 ### Build 975 continuation: alternate tower panel candidates (2026-11-30)
 - B972-05/R4-02: extract shared three-region tower paint commands; native/GLES use one retained scene for visible rows per tower (not per-row worker), with bounded visual-key assets and tiled wide regions. Preserve Compose scroll/focus/click/accessibility and headers; default/fallback remains existing control. Wire local and Pitwall receiver mode. Actual paired fixture now uses production TimingTowerContents and asserts two candidate views (map + tower), not just one. Exact-source compile, pixel/focus/scroll/lifecycle and device performance are not yet verified. No full APK dispatched; other B972/R4 coding remains open.
+
+### Build 975 continuation: HLS terminal lifecycle and retry precedence (2026-11-30)
+- B972-07: fix end-before-first-segment reopening; align actual HTTP relay integration expectations with the 20s advertised window and 28s retained window, including non-divisible segment duration and ENDLIST. B972-13: avoid transient classification through explicit HTTP/parser/local-file/cancellation errors, retain Media3 fallback and add precedence/reset regressions. Tests authored, not executed yet. Does not establish slow-client endurance or concurrent-feed storm prevention.

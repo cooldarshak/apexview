@@ -55,10 +55,9 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     }
 
     @Synchronized fun end() {
-        if (!ended && window.isNotEmpty()) {
-            ended = true
-            publish()
-        }
+        if (ended) return
+        ended = true
+        if (window.isNotEmpty()) publish()
     }
 
     private fun publish() {

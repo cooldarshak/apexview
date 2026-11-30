@@ -21,6 +21,14 @@ class B972RemainingPolicyTest {
         assertNull(NetworkRetryBudget.delayFor(IOException("not a classified network failure"), 9))
     }
 
+    @Test fun cancellationAndPermanentErrorsTakePrecedenceOverNestedTimeout() {
+        val timeout = SocketTimeoutException()
+        assertNull(NetworkRetryBudget.delayFor(java.io.InterruptedIOException().apply { initCause(timeout) }, 2))
+        assertNull(NetworkRetryBudget.delayFor(java.io.FileNotFoundException().apply { initCause(timeout) }, 2))
+        assertNull(NetworkRetryBudget.delayFor(InterruptedException().apply { initCause(timeout) }, 2))
+        assertEquals(1000L, NetworkRetryBudget.delayFor(IOException("new load", timeout), 1))
+    }
+
     @Test fun bakedWindowRetainsExistingCeilingAndStartupThreshold() {
         assertEquals(12_000_000L, BakedCastStartupPolicy.STARTUP_MEDIA_US)
         assertEquals(20_000_000L, BakedCastStartupPolicy.ADVERTISED_MEDIA_US)
