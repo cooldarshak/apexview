@@ -6081,3 +6081,6 @@ Capture the elapsed time and terminal reason of failures during archive prefligh
 
 ### Build 975 continuation: HLS terminal lifecycle and retry precedence (2026-11-30)
 - B972-07: fix end-before-first-segment reopening; align actual HTTP relay integration expectations with the 20s advertised window and 28s retained window, including non-divisible segment duration and ENDLIST. B972-13: avoid transient classification through explicit HTTP/parser/local-file/cancellation errors, retain Media3 fallback and add precedence/reset regressions. Tests authored, not executed yet. Does not establish slow-client endurance or concurrent-feed storm prevention.
+
+### Build 975 continuation: Cast service lifecycle (2026-11-30)
+- B972-08: associate FGS requests with generation extras and service-instance ownership; pending replacement survives stale onDestroy/failed start, duplicate/stale commands do not adopt ownership. Foreground start failure stops safely; CPU/Wi-Fi acquisition and release are independently guarded. Added deterministic generation/coalescing/expiry/restart tests. Exact source and Android service integration remain unverified; physical screen-off/reconnect acceptance pending.

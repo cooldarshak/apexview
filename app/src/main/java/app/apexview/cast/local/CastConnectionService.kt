@@ -20,6 +20,8 @@ import app.apexview.R
 class CastConnectionService : Service() {
     private var cpu: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
+    private val owner = Any()
+    private var foregroundReady = false
     override fun onCreate() {
         super.onCreate()
         val notifications = getSystemService(NotificationManager::class.java)
@@ -30,59 +32,106 @@ class CastConnectionService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_pip_play)
             .setContentTitle("Pitwall TV casting").setContentText("Keeping the TV connection and phone controls available")
             .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Stop casting", stop).build()
-        startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        active = true; pendingAt = -1L
-        cpu = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Pitwall:TVConnection").apply {
-            setReferenceCounted(false); acquire()
+        try {
+            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            foregroundReady = true
+        } catch (error: RuntimeException) {
+            android.util.Log.w("PitwallCast", "CAST_BACKGROUND_FOREGROUND_FAILED type=${error.javaClass.simpleName}")
+            stopSelf()
+            return
         }
+        // Each optional lock has independent ownership. A permission/vendor
+        // failure must not leak the other lock or crash the whole service.
+        runCatching {
+            cpu = getSystemService(PowerManager::class.java).newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "Pitwall:TVConnection")
+            cpu?.setReferenceCounted(false)
+            cpu?.acquire()
+        }.onFailure { android.util.Log.w("PitwallCast", "CAST_CPU_LOCK_FAILED type=${it.javaClass.simpleName}") }
         @Suppress("DEPRECATION")
-        wifi = applicationContext.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Pitwall:TVConnection")?.apply {
-            setReferenceCounted(false); acquire()
-        }
+        runCatching {
+            wifi = applicationContext.getSystemService(WifiManager::class.java)?.createWifiLock(
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Pitwall:TVConnection")
+            wifi?.setReferenceCounted(false)
+            wifi?.acquire()
+        }.onFailure { android.util.Log.w("PitwallCast", "CAST_WIFI_LOCK_FAILED type=${it.javaClass.simpleName}") }
         android.util.Log.i("PitwallCast", "CAST_BACKGROUND_SERVICE_STARTED cpuHeld=${cpu?.isHeld == true} wifiHeld=${wifi?.isHeld == true}")
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || intent.action == STOP) {
-            if (intent?.action == STOP && !app.apexview.PlaybackLifetime.stopFromService())
+        if (intent?.action == STOP) {
+            lifecycle.stop()
+            if (!app.apexview.PlaybackLifetime.stopFromService())
                 sendBroadcast(Intent(STOP_CONNECTION).setPackage(packageName))
-            stopSelf()
+            stopSelfResult(startId)
+        } else if (intent == null || !foregroundReady ||
+            !lifecycle.claim(intent.getLongExtra(GENERATION, -1L), owner)) {
+            if (intent != null && !foregroundReady)
+                lifecycle.failed(intent.getLongExtra(GENERATION, -1L))
+            if (!lifecycle.owns(owner)) stopSelfResult(startId)
         }
         return START_NOT_STICKY
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
-        active = false; pendingAt = -1L
-        if (wifi?.isHeld == true) wifi?.release(); wifi = null
-        if (cpu?.isHeld == true) cpu?.release(); cpu = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        android.util.Log.i("PitwallCast", "CAST_BACKGROUND_SERVICE_STOPPED")
-        app.apexview.PlaybackLifetime.serviceRetired()
-        super.onDestroy()
+        try {
+            runCatching { if (wifi?.isHeld == true) wifi?.release() }
+            wifi = null
+            runCatching { if (cpu?.isHeld == true) cpu?.release() }
+            cpu = null
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            android.util.Log.i("PitwallCast", "CAST_BACKGROUND_SERVICE_STOPPED")
+            if (lifecycle.destroy(owner)) app.apexview.PlaybackLifetime.serviceRetired()
+        } finally { super.onDestroy() }
     }
     companion object {
         const val STOP_CONNECTION = "app.apexview.STOP_LOCAL_CAST"
         private const val STOP = "app.apexview.cast.STOP_CONNECTION_SERVICE"
         private const val CHANNEL = "tv-casting"
         private const val ID = 41
-        @Volatile private var active = false
-        @Volatile private var pendingAt = -1L
+        private const val GENERATION = "app.apexview.cast.SERVICE_GENERATION"
+        private val lifecycle = CastServiceLifecycleGate()
         // Call from the activity owner. A relay replacement must not repeatedly
         // request an FGS start from a background callback on Android 12+.
         @Synchronized fun start(context: Context) {
             val now = android.os.SystemClock.elapsedRealtime()
-            if (active || pendingAt >= 0 && now - pendingAt in 0L..5_000L) return
-            pendingAt = now
+            val generation = lifecycle.request(now) ?: return
             try {
-                ContextCompat.startForegroundService(context, Intent(context, CastConnectionService::class.java))
+                ContextCompat.startForegroundService(context, Intent(context, CastConnectionService::class.java)
+                    .putExtra(GENERATION, generation))
             } catch (error: RuntimeException) {
-                pendingAt = -1L
+                lifecycle.failed(generation)
                 throw error
             }
         }
         @Synchronized fun stop(context: Context) {
-            pendingAt = -1L
-            active = false
+            lifecycle.stop()
             context.stopService(Intent(context, CastConnectionService::class.java))
         }
+    }
+}
+
+/** Tracks desired generation independently from Android service instance lifetime.
+ * All mutations are serialized; stale destruction must not retire a newer Cast. */
+internal class CastServiceLifecycleGate {
+    private var sequence = 0L
+    private var pending: Long? = null
+    private var pendingAt = -1L
+    private var activeOwner: Any? = null
+    @Synchronized fun request(now: Long): Long? {
+        if (activeOwner != null || pending != null && now - pendingAt in 0L..5_000L) return null
+        return (++sequence).also { pending = it; pendingAt = now }
+    }
+    @Synchronized fun claim(generation: Long, owner: Any): Boolean {
+        if (generation != pending) return false
+        pending = null
+        activeOwner = owner
+        return true
+    }
+    @Synchronized fun owns(owner: Any): Boolean = activeOwner === owner
+    @Synchronized fun failed(generation: Long) { if (generation == pending) pending = null }
+    @Synchronized fun stop() { pending = null; activeOwner = null }
+    @Synchronized fun destroy(owner: Any): Boolean {
+        if (activeOwner === owner) activeOwner = null
+        return activeOwner == null && pending == null
     }
 }

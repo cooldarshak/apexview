@@ -29,6 +29,38 @@ class B972RemainingPolicyTest {
         assertEquals(1000L, NetworkRetryBudget.delayFor(IOException("new load", timeout), 1))
     }
 
+    @Test fun serviceRestartSurvivesLateDestructionAndStaleStart() {
+        val gate = app.apexview.cast.local.CastServiceLifecycleGate()
+        val first = Any()
+        val second = Any()
+        val old = requireNotNull(gate.request(0))
+        assertNull(gate.request(100))
+        assertTrue(gate.claim(old, first))
+        assertNull(gate.request(6000))
+        gate.stop()
+        val next = requireNotNull(gate.request(7000))
+        assertFalse(gate.destroy(first))
+        assertFalse(gate.claim(old, first))
+        gate.failed(old)
+        assertTrue(gate.claim(next, second))
+        assertFalse(gate.destroy(first))
+        assertTrue(gate.owns(second))
+        assertTrue(gate.destroy(second))
+    }
+
+    @Test fun failedAndExpiredServiceRequestsCannotClearReplacement() {
+        val gate = app.apexview.cast.local.CastServiceLifecycleGate()
+        val old = requireNotNull(gate.request(0))
+        val replacement = requireNotNull(gate.request(6000))
+        gate.failed(old)
+        assertFalse(gate.claim(old, Any()))
+        assertTrue(gate.claim(replacement, Any()))
+        gate.stop()
+        val retry = requireNotNull(gate.request(8000))
+        gate.failed(retry)
+        assertNotNull(gate.request(8001))
+    }
+
     @Test fun bakedWindowRetainsExistingCeilingAndStartupThreshold() {
         assertEquals(12_000_000L, BakedCastStartupPolicy.STARTUP_MEDIA_US)
         assertEquals(20_000_000L, BakedCastStartupPolicy.ADVERTISED_MEDIA_US)
