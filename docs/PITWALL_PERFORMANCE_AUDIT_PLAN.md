@@ -6187,3 +6187,7 @@ A SurfaceHolder already valid on attach can dispatch a duplicate surfaceCreated.
 
 ### B972-02/13 and R4-01/06 live connection ownership
 The live recorder service and viewer acquired the shared connection monitor on Main while recording migration/flush can hold it; recorder destruction also synchronously closed the writer. Move acquisition and release off Main with cancellation cleanup and atomic handle close. Guard recording, status and delivery by connection generation so a canceled socket cannot mutate a replacement. Remove two pre-31 recorder branches, retaining permission and foreground data-sync policy. Replace unlimited SignalR frame queue with 128 items and 8 Mi UTF-16 characters; overflow terminates/reconnects explicitly rather than silently dropping deltas. Add actual channel budget/order regressions. This addresses a source-proven main-thread risk and an unbounded queue, not proof of the historical ANR cause or real F1 network recovery. Exact-source CI pending.
+
+
+### B972-02 / R4-06 diagnostic controls
+Logging start/stop previously acquired the same monitor as MediaStore output, log rotation, disk flush and process retirement from UI settings. Serialize those control transitions on an independent worker with a one-entry latest-request mailbox; retain fatal best-effort synchronous capture and existing disk-generation safeguards. Test coalescing and worker handoff, including final disabled state. No claimed historical ANR root cause without trace. Exact-source CI pending.

@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiagnosticAppendQueueTest {
+    @org.junit.Test fun controlTogglesCoalesceAndHandOffWithoutLosingFinalState() {
+        val queue = DiagnosticControlMailbox<String>()
+        org.junit.Assert.assertTrue(queue.offer("first", true))
+        org.junit.Assert.assertFalse(queue.offer("second", false))
+        org.junit.Assert.assertEquals(DiagnosticControlMailbox.Request("second", false), queue.next())
+        org.junit.Assert.assertFalse(queue.offer("third", true))
+        org.junit.Assert.assertEquals(DiagnosticControlMailbox.Request("third", true), queue.next())
+        org.junit.Assert.assertNull(queue.next())
+        org.junit.Assert.assertTrue(queue.offer("fourth", false))
+        org.junit.Assert.assertEquals(DiagnosticControlMailbox.Request("fourth", false), queue.next())
+        org.junit.Assert.assertNull(queue.next())
+    }
+
     @Test fun boundsCountAndPayloadAndReportsRejectionWithoutDroppingAcceptedRecords() {
         val queue = DiagnosticAppendQueue(2, 8)
         assertFalse(queue.offer("off"))

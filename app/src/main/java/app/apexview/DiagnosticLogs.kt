@@ -29,6 +29,7 @@ object DiagnosticLogs {
     private const val URI = "active_uri"
     private const val MAX_BYTES = 5L * 1024 * 1024
     private val lock = Any()
+    private val controls = DiagnosticControlMailbox<Context>()
     private val main = Handler(Looper.getMainLooper())
     private var worker: Thread? = null
     private var process: java.lang.Process? = null
@@ -48,12 +49,28 @@ object DiagnosticLogs {
     fun isEnabled(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, false)
 
     fun startIfEnabled(context: Context) {
-        if (isEnabled(context)) start(context.applicationContext)
+        if (isEnabled(context)) requestControl(context.applicationContext, true)
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ENABLED, enabled).apply()
-        if (enabled) start(context.applicationContext) else stop(context.applicationContext)
+        requestControl(context.applicationContext, enabled)
+    }
+
+    // UI never waits for the writer/MediaStore lock when logging is toggled.
+    // Coalesce superseded requests; at most one worker and one pending intent.
+    private fun requestControl(context: Context, enabled: Boolean) {
+        if (!controls.offer(context, enabled)) return
+        Thread({
+            while (true) {
+                val request = controls.next() ?: break
+                try {
+                    if (request.enabled) start(request.owner) else stop(request.owner)
+                } catch (error: Exception) {
+                    Log.e("PitwallDiagnostics", "Logging control failed", error)
+                }
+            }
+        }, "PitwallDiagnosticControl").apply { isDaemon = true; start() }
     }
 
     private fun publishStatus(value: String, token: Int) {
@@ -319,5 +336,24 @@ internal object DiagnosticRedaction {
 
     fun redact(text: String): String = patterns.fold(text) { value, (pattern, replacement) ->
         pattern.replace(value, replacement)
+    }
+}
+
+/** One serial control drain; superseded toggles do not accumulate or race disk ownership. */
+internal class DiagnosticControlMailbox<T> {
+    data class Request<T>(val owner: T, val enabled: Boolean)
+    private var pending: Request<T>? = null
+    private var draining = false
+    @Synchronized fun offer(owner: T, enabled: Boolean): Boolean {
+        pending = Request(owner, enabled)
+        if (draining) return false
+        draining = true
+        return true
+    }
+    @Synchronized fun next(): Request<T>? {
+        val result = pending
+        pending = null
+        if (result == null) draining = false
+        return result
     }
 }
