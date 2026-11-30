@@ -32,10 +32,21 @@ internal object NetworkRetryBudget {
         if (count >= 9) return C.TIME_UNSET
         return (1_000L shl (count - 1).coerceIn(0, 4)).coerceAtMost(16_000L)
     }
+
+    /** Media3 assigns each load a process-unique task ID. Dephase concurrent
+     * feed retries without retaining tasks, scheduling jobs, or extending the
+     * existing per-load time/count budget. Keep the earliest retry at 1s. */
+    fun staggeredDelayFor(error: Throwable, count: Int, taskId: Long): Long? {
+        val base = delayFor(error, count) ?: return null
+        if (base == C.TIME_UNSET) return base
+        val offset = Math.floorMod(taskId, 16L) * 50L
+        return if (base >= 16_000L) base - offset else base + offset
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class BoundedMediaNetworkRetryPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
-        NetworkRetryBudget.delayFor(info.exception, info.errorCount) ?: super.getRetryDelayMsFor(info)
+        NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
+            ?: super.getRetryDelayMsFor(info)
 }

@@ -6137,3 +6137,7 @@ Run 976 (`46389266356`) passed M75 and M66 host proofs but stopped at the Python
 
 ### B972-09 custom receiver scene geometry correction
 The browser receiver ignored explicit `sourceRects` and could crop mixed-quality video from the wrong atlas cell. Both packaged and hosted model implementations now honor explicit source rectangles, validate bounds and retain half-pixel filtering; CAF validates quads before adopting a load and preserves its existing 720p minimum. Node tests cover mixed crops, malformed bounds, cross-model parity and rejected loads. This is a video-layout fix, not completion of the missing CAF timing-overlay path. No change to protected playback or authorization. Intermediate Run 977 targets the previous commit `8fc2bec`.
+
+
+### B972-13 concurrent retry dephasing
+Use Media3 load task identity to deterministically stagger classified transient network retries in direct and archive load policies. Twelve distinct consecutive tasks no longer request identical retry instants. Preserve ninth-error stop, 1s minimum, 16s maximum, permanent-error precedence and existing fallback; no retained task map or extra scheduling thread. Added multi-task, task replacement and interrupted/permanent regression tests. This reduces synchronized retry bursts but does not establish a process-wide connection concurrency limit or physical outage recovery. Exact-source CI required.
