@@ -1,9 +1,20 @@
 import unittest
 
-from analyze_pitwall_overlay_ab import Window, percentages, validate_windows
+from analyze_pitwall_overlay_ab import Window, percentages, validate_windows, overlap_sql
+import sqlite3
 
 
 class OverlayABTest(unittest.TestCase):
+    def test_scheduler_intervals_are_clipped_at_both_boundaries(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE sched(ts INTEGER, dur INTEGER)")
+            db.executemany("INSERT INTO sched VALUES(?, ?)",
+                           [(0, 5), (5, 10), (10, 10), (25, 10), (40, 1)])
+            expr = overlap_sql("ts", "dur", 10, 30)
+            self.assertEqual([0, 5, 10, 5, 0],
+                             [x[0] for x in db.execute("SELECT " + expr + " FROM sched")])
+            self.assertEqual(20, db.execute("SELECT SUM(" + expr + ") FROM sched").fetchone()[0])
+
     def test_accepts_valid_windows_and_rejects_unsafe_or_reversed_intervals(self):
         self.assertEqual(Window("MAP", 20.0, 40.0), Window.parse("map:20:40"))
         for value in ("MAP:20:20", "OFF:40:20", "BAD:0:10", "MAP:1", "MAP:-1:20"):

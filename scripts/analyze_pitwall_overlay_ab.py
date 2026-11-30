@@ -53,6 +53,12 @@ def scalar(processor, sql):
     return vars(result[0]) if result else {}
 
 
+# Clip scheduler/slice intervals to the window. Counting the full length of
+# slices that start inside (and omitting those already running) biases A/B.
+def overlap_sql(start, duration, low, high):
+    return f"MAX(0, MIN({start}+{duration}, {high})-MAX({start}, {low}))"
+
+
 def collect(processor, window, trace_origin_ns):
     low = trace_origin_ns + int(window.start * 1e9)
     high = trace_origin_ns + int(window.end * 1e9)
@@ -72,28 +78,34 @@ def collect(processor, window, trace_origin_ns):
          WHERE upid={upid} AND ts >= {low} AND ts < {high}
            AND layer_name LIKE '%app.apexview.MainActivity%'
     """)
+    overlap = overlap_sql("s.ts", "s.dur", low, high)
     cpu = scalar(processor, f"""
-        SELECT ROUND(COALESCE(SUM(s.dur), 0) / 1e9, 3) cpu_seconds
+        SELECT ROUND(COALESCE(SUM({overlap}), 0) / 1e9, 3) cpu_seconds
           FROM sched s JOIN thread t USING (utid)
           JOIN process p USING (upid)
-         WHERE p.upid={upid} AND s.ts >= {low} AND s.ts < {high} AND s.dur > 0
+         WHERE p.upid={upid} AND s.ts < {high} AND s.ts+s.dur > {low} AND s.dur > 0
     """)
     rt = scalar(processor, f"""
-        SELECT ROUND(COALESCE(SUM(s.dur), 0) / 1e9, 3) cpu_seconds
+        SELECT ROUND(COALESCE(SUM({overlap}), 0) / 1e9, 3) cpu_seconds
           FROM sched s JOIN thread t USING (utid)
           JOIN process p USING (upid)
          WHERE p.upid={upid} AND t.name LIKE 'RenderThread%'
-           AND s.ts >= {low} AND s.ts < {high} AND s.dur > 0
+           AND s.ts < {high} AND s.ts+s.dur > {low} AND s.dur > 0
     """)
+    slice_overlap = overlap_sql("s.ts", "s.dur", low, high)
     slices = list(processor.query(f"""
-        SELECT name, COUNT(*) calls, ROUND(SUM(dur) / 1e6, 2) total_ms,
-               ROUND(AVG(dur) / 1e6, 3) average_ms
-          FROM slice
-         WHERE ts >= {low} AND ts < {high}
-           AND name IN ('PitwallMapCars', 'PitwallEdgeCars', 'PitwallTowerRowDraw',
+        SELECT s.name, COUNT(*) calls, ROUND(SUM({slice_overlap}) / 1e6, 2) total_ms,
+               ROUND(AVG({slice_overlap}) / 1e6, 3) average_ms
+          FROM slice s JOIN thread_track tt ON s.track_id=tt.id
+          JOIN thread t USING (utid)
+         WHERE t.upid={upid} AND s.ts < {high} AND s.ts+s.dur > {low} AND s.dur > 0
+           AND (s.name IN ('PitwallMapCars', 'PitwallEdgeCars', 'PitwallTowerRowDraw',
                         'PitwallTowerSampleBuild', 'PitwallGlDraw', 'PitwallEglSwap',
+                        'PitwallOverlayGL.submit', 'PitwallOverlayGL.swap',
                         'flush commands')
-         GROUP BY name
+                OR s.name GLOB 'PitwallOverlayGL.*.submit'
+                OR s.name GLOB 'PitwallOverlayGL.*.swap')
+         GROUP BY s.name
     """))
     measures = {entry.name: {"calls": entry.calls, "total_ms": entry.total_ms,
                               "mean_ms": entry.average_ms} for entry in slices}

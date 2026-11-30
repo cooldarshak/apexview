@@ -6200,3 +6200,7 @@ TV artifact 15375598806: combined mean trial P95 (hints off) Compose 670.7 ms, N
 
 ### R4-02/04: distinguish actual overlay owners
 Previous combined raw reports labeled both candidate map and tower owners as `map-*`, preventing reliable attribution of sample, record, upload and swap costs. Pass stable track/edge/pit/tower roles through the existing candidate views and GL worker, including Perfetto slice names. Preserve rendering, lifecycle and fallback behavior; no new thread or allocation per frame beyond trace strings only during tracing. Exact-source verification pending.
+
+
+### R4-04 matched trace accounting
+Correct Perfetto A/B CPU accounting to clip scheduler intervals at both window boundaries; include role-specific GLES submission/swap slices and restrict named render slices to the actual app's thread tracks. Add SQLite regression for crossing intervals. Average named slice time is clipped exposure, not whole-call latency. No new physical Perfetto run claimed.
