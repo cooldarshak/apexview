@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run_rendernode_instrumentation.sh"
 
 class InstrumentationGateCollectionTest(unittest.TestCase):
-    def run_runner(self, failures, tls_only=False, missing_map=""):
+    def run_runner(self, failures, tls_only=False, missing_map="", missing_long=""):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for path in ("app/build/outputs/apk/debug/app-debug.apk",
@@ -30,7 +30,13 @@ case "$*" in
     if [[ "$name" == "OverlayProductionComparisonAndroidTest" ]]; then
       scope="${6}"
       echo "$scope" > "$CURRENT_SCOPE"
-      echo "$name-$scope" >> "$CALLS"
+      if [[ " $* " == *" -e overlayProof long50 "* ]]; then
+        echo long50 > "$CURRENT_PROOF"
+        echo "$name-$scope-long50" >> "$CALLS"
+      else
+        echo smoke25 > "$CURRENT_PROOF"
+        echo "$name-$scope" >> "$CALLS"
+      fi
     else
       echo "$name" >> "$CALLS"
     fi
@@ -46,6 +52,16 @@ case "$*" in
     esac ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"
+    if [[ "$(cat "$CURRENT_PROOF")" == "long50" ]]; then
+      if [[ "$scope" != "$MISSING_LONG" ]]; then
+        trials="1"
+        if [[ "$scope" == "BOTH" ]]; then trials="1 2 3"; fi
+        for i in $trials; do
+          echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=$scope"
+        done
+      fi
+      exit 0
+    fi
     maps="TRACK EDGE PIT"
     trials="1 2 3 4 5 6"
     if [[ "$scope" == "TOWER" || "$scope" == "OFF" ]]; then maps="TRACK"; fi
@@ -68,7 +84,8 @@ exit 0
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        RUNNER_TEMP=str(root), PITWALL_G0_BASELINE_APK=str(root/"baseline.apk"),
                        CALLS=str(calls), FAILURES=",".join(failures),
-                       MISSING_MAP=missing_map, CURRENT_SCOPE=str(root/"scope"), PITWALL_TEST_PROFILE="")
+                       MISSING_MAP=missing_map, MISSING_LONG=missing_long, CURRENT_SCOPE=str(root/"scope"),
+                       CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="")
             result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else []),
                                     cwd=root, env=env, capture_output=True, text=True, timeout=20)
             return result, calls.read_text().splitlines()
@@ -77,8 +94,8 @@ exit 0
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 15)
-        self.assertEqual(len(set(calls)), 15)
+        self.assertEqual(len(calls), 17)
+        self.assertEqual(len(set(calls)), 17)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -86,7 +103,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 15)
+        self.assertEqual(len(calls), 17)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -97,8 +114,14 @@ exit 0
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 15)
+        self.assertEqual(len(calls), 17)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
+
+    def test_missing_long_evidence_is_fatal(self):
+        result, calls = self.run_runner([], missing_long="BOTH")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OverlayProductionComparisonAndroidTest-BOTH-long50", calls)
+        self.assertIn("Mandatory instrumentation failed: OverlayProductionLong50Evidence-BOTH", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

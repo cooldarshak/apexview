@@ -217,13 +217,16 @@ internal fun pitCircleData(app: AppState, timing: SessionTiming, now: Long, basi
 
     fun tla(number: String) = timing.drivers[number]?.tla ?: number
     fun signed(laps: Float) = "%+.1f".format(laps * referenceMs / 1000f)
-    val gaps = ring.associate { c ->
+    // Only the ahead-on-track mode needs a cyclic neighbour. One sort replaces
+    // a full ring scan per driver; selected/leader distance semantics stay unchanged.
+    val aheadGaps = if (chosen == null && !app.pitGapsToLeader) pitAheadGaps(ring.map { it.at }) else emptyList()
+    val gaps = ring.mapIndexed { index, c ->
         c.car.number to when {
             chosen != null -> if (c === chosen) "" else signed(chosen.distance - c.distance)
             app.pitGapsToLeader -> if (c === front) "Leader" else front?.let { signed(it.distance - c.distance) }.orEmpty()
-            else -> ring.filter { it !== c }.minOfOrNull { (it.at - c.at).mod(1f) }?.let { signed(it) }.orEmpty()
+            else -> aheadGaps[index]?.let { signed(it) }.orEmpty()
         }
-    }
+    }.toMap()
     val ghost = chosen?.let { PitWindow.ghost(it.at, lossMs, referenceMs) }
     val near = ghost?.let { g -> PitWindow.neighbours(g, ring.filter { it !== chosen }.map { it.car.number to it.at }, referenceMs) }
 

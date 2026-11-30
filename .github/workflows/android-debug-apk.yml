@@ -617,6 +617,7 @@ jobs:
           test -s "$OUTPUT_PARAMETER_DIR/hevc_tizen_cmaf_grid.mpd"
           cp "$OUTPUT_PARAMETER_DIR/hevc_tizen_cmaf_grid.mp4" "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
           ls -lh "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
+          python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
 
       - name: Assemble debug APK
         id: assemble_apks

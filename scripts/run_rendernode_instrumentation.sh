@@ -53,6 +53,7 @@ run_required_instrumentation() {
   local output="$3"
   local -a extra=()
   if [[ $# -ge 4 ]]; then extra=(-e overlayScope "$4"); fi
+  if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
   local attempt
   for attempt in 1 2; do
     wait_for_android_services
@@ -219,6 +220,24 @@ run_production_scope BOTH 6 TRACK EDGE PIT
 run_production_scope MAP 6 TRACK EDGE PIT
 run_production_scope TOWER 6 TRACK
 run_production_scope OFF 2 TRACK
+
+# Separate non-looping 50fps proof; the original 44 smoke trials are untouched.
+# Start with OFF and both hybrid directions plus Compose on Track. The
+# full50 instrumentation argument enables the complete long matrix separately.
+run_long50_scope() {
+  local scope="$1" expected="$2"
+  local output="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-50FPS-$scope.txt"
+  adb logcat -c
+  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+    'OK (1 test)' "$output" "$scope" long50 || failed_gates+=("OverlayProductionLong50-$scope")
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$output" || true
+  if [[ "$(grep -c "fixture=22drivers_22rows_clear_atlas50 scope=$scope" "$output" || true)" -ne "$expected" ]]; then
+    failed_gates+=("OverlayProductionLong50Evidence-$scope")
+  fi
+  cat "$output" >> "$report"
+}
+run_long50_scope OFF 1
+run_long50_scope BOTH 3
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \

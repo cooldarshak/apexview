@@ -26,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.apexview.scene.SingleDecoderSceneTestActivity
 import app.apexview.scene.ProtectedDecoderSceneView
+import app.apexview.scene.SceneCodecTimestampCorrelation
 import app.apexview.scene.VideoScene
 import app.apexview.scene.VideoWindow
 import app.apexview.tiled.HevcComposedPlayback
@@ -56,7 +57,11 @@ class OverlayProductionComparisonAndroidTest {
         BOTH(true, true), MAP(true, false), TOWER(false, true), OFF(false, false);
         val panels: Int get() = (if (map) 1 else 0) + (if (tower) 1 else 0)
     }
-    private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int, val map: MapTrial = MapTrial.TRACK)
+    private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int,
+        val map: MapTrial = MapTrial.TRACK, val towerMode: OverlayRendererMode = mode) {
+        fun expected(scope: OverlayScope, backend: OverlayRendererMode): Int =
+            (if (scope.map && mode == backend) 1 else 0) + (if (scope.tower && towerMode == backend) 1 else 0)
+    }
     private data class FrameSample(val total: Long, val deadline: Long, val gpu: Long)
     private class Measurements {
         private val values = ArrayList<FrameSample>(512)
@@ -71,6 +76,11 @@ class OverlayProductionComparisonAndroidTest {
     @Test fun pairedProductionMapAndTowerTrialsWithClearVideo() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
+        val proof = InstrumentationRegistry.getArguments().getString("overlayProof") ?: "smoke25"
+        require(proof in setOf("smoke25", "long50", "full50"))
+        val longProof = proof != "smoke25"
+        val fixtureName = if (longProof) "pitwall_overlay_50fps.mp4" else "hevc_tizen_cmaf_grid.mp4"
+        val fixtureLabel = if (longProof) "22drivers_22rows_clear_atlas50" else "22drivers_22rows_clear2tile"
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext,
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val preferences = activity.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
@@ -86,12 +96,17 @@ class OverlayProductionComparisonAndroidTest {
         val ready = CountDownLatch(1)
         val codecCallbacks = AtomicLong()
         val videoSubmissions = AtomicLong()
+        val latched = AtomicLong()
+        val lastLatchTimestamp = AtomicLong(Long.MIN_VALUE)
+        val correlation = if (longProof) SceneCodecTimestampCorrelation() else null
+        var proofStartedMs = 0L
+        var proofLatchBaseline = 0L
         var videoScene: VideoScene? = null
         var playback: HevcComposedPlayback? = null
         var video: ProtectedDecoderSceneView? = null
         var overlay: ComposeView? = null
         try {
-            val full = instrumentation.context.assets.open("hevc_tizen_cmaf_grid.mp4").use { it.readBytes() }
+            val full = instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
             val boxes = splitBoxes(full)
             val firstMoof = boxes.first { it.first == "moof" }.second
             val media = boxes.filter { it.second >= firstMoof }.chunked(2).map {
@@ -102,13 +117,19 @@ class OverlayProductionComparisonAndroidTest {
                 activity.window.addOnFrameMetricsAvailableListener(frameListener, Handler(metricsThread.looper))
                 val source = HevcComposedPlayback(activity, full.copyOfRange(0, firstMoof), media)
                 playback = source
-                source.player.repeatMode = Player.REPEAT_MODE_ONE
+                source.player.repeatMode = if (longProof) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                if (longProof) {
+                    assertEquals("Verified 50fps fixture sample count", 2600, source.sampleCount)
+                    assertEquals(1920, source.outputWidth)
+                    assertEquals(540, source.outputHeight)
+                }
                 // Media3 DecoderCounters can be replaced at a loop/seek. Count
                 // real codec callbacks and successful new-image EGL submissions
                 // independently across the entire fixture lifetime.
                 source.player.setVideoFrameMetadataListener(object : VideoFrameMetadataListener {
                     override fun onVideoFrameAboutToBeRendered(presentationTimeUs: Long,
                         releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?) {
+                        correlation?.onCodecFrame(presentationTimeUs, releaseTimeNs, System.nanoTime())
                         codecCallbacks.incrementAndGet()
                     }
                 })
@@ -120,15 +141,20 @@ class OverlayProductionComparisonAndroidTest {
                 video = ProtectedDecoderSceneView(activity, protectedOutput = false).apply {
                     onFirstFrame = { ready.countDown() }
                     onClearVideoSubmittedForTest = { videoSubmissions.incrementAndGet() }
+                    if (longProof) onClearVideoLatchedForTest = { timestamp ->
+                        if (timestamp > 0 && lastLatchTimestamp.getAndSet(timestamp) != timestamp) latched.incrementAndGet()
+                    }
                     onFailure = { failure.set(it); ready.countDown() }
                 }
                 activity.root.addView(video, FrameLayout.LayoutParams(-1, -1))
                 videoScene = VideoScene(800f, 600f, source.outputWidth,
                     source.outputHeight, 2, listOf(VideoWindow(10, 0, 0f, 0f, 400f, 225f, 0f),
-                        VideoWindow(11, 1, 400f, 300f, 400f, 225f, 1f)))
-                video!!.bind(source.player, requireNotNull(videoScene))
+                        VideoWindow(11, 1, 400f, 300f, 400f, 225f, 1f)),
+                    sourceFrameRate = if (longProof) 50.0 else 0.0)
+                video!!.bind(source.player, requireNotNull(videoScene), correlation = correlation)
                 overlay = ComposeView(activity).apply {
-                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map, scope) } } }
+                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map, scope, selection.towerMode,
+                        if (longProof) ({ source.player.currentPosition.coerceAtLeast(0L) }) else null) } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 source.prepare()
@@ -144,7 +170,12 @@ class OverlayProductionComparisonAndroidTest {
                     before = codecCallbacks.get() to videoSubmissions.get()
                     player.seekTo(positionMs)
                     player.setPlaybackSpeed(speed)
-                    requireNotNull(video).bind(player, requireNotNull(videoScene), speed)
+                    requireNotNull(video).bind(player, requireNotNull(videoScene), speed, correlation)
+                    if (longProof) {
+                        before = codecCallbacks.get() to videoSubmissions.get()
+                        proofLatchBaseline = latched.get()
+                        proofStartedMs = SystemClock.elapsedRealtime()
+                    }
                     player.play()
                 }
                 return before
@@ -176,7 +207,19 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            val selectedTrials = when (scope) {
+            val selectedTrials = if (longProof) {
+                val candidates = listOf(Trial(OverlayRendererMode.COMPOSE, false, 1),
+                    Trial(OverlayRendererMode.COMPOSE, false, 2, towerMode = OverlayRendererMode.NATIVE),
+                    Trial(OverlayRendererMode.NATIVE, false, 3, towerMode = OverlayRendererMode.COMPOSE),
+                    Trial(OverlayRendererMode.NATIVE, false, 4), Trial(OverlayRendererMode.GLES, false, 5))
+                when (scope) {
+                    OverlayScope.OFF -> listOf(candidates.first())
+                    OverlayScope.BOTH -> if (proof == "long50") candidates.take(3) else
+                        MapTrial.entries.flatMapIndexed { i, map -> candidates.map { it.copy(map = map, ordinal = i * candidates.size + it.ordinal) } }
+                    OverlayScope.MAP, OverlayScope.TOWER -> if (proof == "long50") candidates.filter { it.mode == it.towerMode } else
+                        MapTrial.entries.flatMapIndexed { i, map -> candidates.filter { it.mode == it.towerMode }.map { it.copy(map = map, ordinal = i * candidates.size + it.ordinal) } }
+                }
+            } else when (scope) {
                 OverlayScope.BOTH, OverlayScope.MAP -> MapTrial.entries.flatMapIndexed { i, map ->
                     trials.map { it.copy(ordinal = it.ordinal + i * trials.size, map = map) }
                 }
@@ -192,9 +235,9 @@ class OverlayProductionComparisonAndroidTest {
                 SystemClock.sleep(2_000)
                 instrumentation.runOnMainSync {
                     val root = requireNotNull(overlay)
-                    assertEquals("Native map + tower selection or fallback", if (candidate.mode == OverlayRendererMode.NATIVE) scope.panels else 0,
+                    assertEquals("Native map + tower selection or fallback", candidate.expected(scope, OverlayRendererMode.NATIVE),
                         countViews(root, OverlayNativeMarkerView::class.java))
-                    assertEquals("GLES map + tower selection or fallback", if (candidate.mode == OverlayRendererMode.GLES) scope.panels else 0,
+                    assertEquals("GLES map + tower selection or fallback", candidate.expected(scope, OverlayRendererMode.GLES),
                         countViews(root, OverlayGlMarkerView::class.java))
                 }
                 val samples = Measurements()
@@ -202,18 +245,37 @@ class OverlayProductionComparisonAndroidTest {
                 val started = SystemClock.elapsedRealtime()
                 val memoryBefore = memory()
                 measurement.set(samples)
+                val normalLatchBefore = latched.get()
                 val normalStarted = SystemClock.elapsedRealtime()
                 val normalBefore = startPhase(0L, 1f)
-                SystemClock.sleep(1_500)
-                val normal = requireFreshOutput(candidate, "1x", normalBefore)
-                val normalElapsed = SystemClock.elapsedRealtime() - normalStarted
+                SystemClock.sleep(if (longProof) 30_000L else 1_500L)
+                val normal = if (longProof) {
+                    (codecCallbacks.get() - normalBefore.first to videoSubmissions.get() - normalBefore.second).also {
+                        assertTrue("50fps 1x liveness", it.first >= 2 && it.second >= 2)
+                    }
+                } else requireFreshOutput(candidate, "1x", normalBefore)
+                val normalElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else normalStarted)
+                val normalLatched = latched.get() - (if (longProof) proofLatchBaseline else normalLatchBefore)
                 instrumentation.runOnMainSync { playback?.player?.pause() }
                 SystemClock.sleep(500)
+                val fastLatchBefore = latched.get()
                 val fastStarted = SystemClock.elapsedRealtime()
                 val fastBefore = startPhase(100L, 1.5f)
-                SystemClock.sleep(4_000)
-                val fast = requireFreshOutput(candidate, "seek_1.5x", fastBefore)
-                val fastElapsed = SystemClock.elapsedRealtime() - fastStarted
+                SystemClock.sleep(if (longProof) 30_000L else 4_000L)
+                val fast = if (longProof) {
+                    (codecCallbacks.get() - fastBefore.first to videoSubmissions.get() - fastBefore.second).also {
+                        assertTrue("50fps 1.5x liveness", it.first >= 2 && it.second >= 2)
+                    }
+                } else requireFreshOutput(candidate, "seek_1.5x", fastBefore)
+                val fastElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
+                val fastLatched = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
+                if (longProof) {
+                    assertTrue("No distinct positive latch timestamps", normalLatched >= 2 && fastLatched >= 2)
+                    instrumentation.runOnMainSync {
+                        assertTrue("Non-looping proof unexpectedly ended", playback?.player?.playbackState != Player.STATE_ENDED)
+                        assertTrue("No active correlation owner", correlation?.active == true)
+                    }
+                }
                 measurement.set(null)
                 val elapsed = SystemClock.elapsedRealtime() - started
                 val cpuMs = Process.getElapsedCpuTime() - cpu
@@ -227,8 +289,8 @@ class OverlayProductionComparisonAndroidTest {
                 val gpu = frames.map { it.gpu }.filter { it >= 0L }.sorted()
                 instrumentation.runOnMainSync {
                     val root = requireNotNull(overlay)
-                    assertEquals(if (candidate.mode == OverlayRendererMode.NATIVE) scope.panels else 0, countViews(root, OverlayNativeMarkerView::class.java))
-                    assertEquals(if (candidate.mode == OverlayRendererMode.GLES) scope.panels else 0, countViews(root, OverlayGlMarkerView::class.java))
+                    assertEquals(candidate.expected(scope, OverlayRendererMode.NATIVE), countViews(root, OverlayNativeMarkerView::class.java))
+                    assertEquals(candidate.expected(scope, OverlayRendererMode.GLES), countViews(root, OverlayGlMarkerView::class.java))
                     val counters = playback?.player?.videoDecoderCounters
                     counters?.ensureUpdated()
                     // These generation-scoped counters remain diagnostic only.
@@ -244,7 +306,10 @@ class OverlayProductionComparisonAndroidTest {
                         "videoCodecCallbacks1x=${normal.first} videoSubmitted1x=${normal.second} " +
                         "videoCodecCallbacks15x=${fast.first} videoSubmitted15x=${fast.second} " +
                         "videoPhase1xMs=$normalElapsed videoPhase15xMs=$fastElapsed " +
-                        "map=${candidate.map} fixture=22drivers_22rows_clear2tile scope=$scope")
+                        "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
+                        "proof=$proof sourceFps=${if (longProof) 50 else 0} latch1x=${if (longProof) normalLatched else -1} " +
+                        "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +
+                        "correlationOwned=${correlation?.active == true}")
                 }
                 failure.get()?.let { throw AssertionError(it) }
             }
@@ -290,7 +355,8 @@ class OverlayProductionComparisonAndroidTest {
     }
 
     @Composable
-    private fun Fixture(mode: OverlayRendererMode, map: MapTrial, scope: OverlayScope) {
+    private fun Fixture(mode: OverlayRendererMode, map: MapTrial, scope: OverlayScope,
+        towerMode: OverlayRendererMode = mode, mediaPosition: (() -> Long)? = null) {
         val timing = remember {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
@@ -313,8 +379,9 @@ class OverlayProductionComparisonAndroidTest {
                 if (start < 0L) start = nanos
                 val elapsed = (nanos - start) / 1_000_000L
                 // The same seeded motion, speed change and one backward seek in every trial.
-                position.longValue = if (elapsed < 4_000) elapsed else 1_000L + (elapsed - 4_000) * 3 / 2
-                tick = (elapsed / 200L).toInt()
+                val media = mediaPosition?.invoke()
+                position.longValue = media ?: if (elapsed < 4_000) elapsed else 1_000L + (elapsed - 4_000) * 3 / 2
+                tick = ((media ?: elapsed) / 200L).toInt()
             }
         }
         val motion = remember(timing, position) {
@@ -378,7 +445,7 @@ class OverlayProductionComparisonAndroidTest {
                 val tyres = timing.drivers.keys.mapIndexed { index, number -> number to Tyre("SOFT", index + 1) }.toMap()
                 val speeds = timing.drivers.keys.mapIndexed { index, number -> number to (250 + index + tick % 3 to 6) }.toMap()
                 TimingTowerContents(timing, rows, towerSessionHeader(timing, tick * 200L), tyres, speeds,
-                    "1", "km/h", true, rendererMode = mode) {}
+                    "1", "km/h", true, rendererMode = towerMode) {}
                 }
             }
         }

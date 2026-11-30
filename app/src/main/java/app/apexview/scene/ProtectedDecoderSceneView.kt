@@ -173,6 +173,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     var onFirstFrame: () -> Unit = {}
     // Optional instrumentation observer, only invoked for a newly submitted clear video image.
     @Volatile internal var onClearVideoSubmittedForTest: (() -> Unit)? = null
+    // Diagnostic-only latch timestamp; never observes protected media or pixels.
+    @Volatile internal var onClearVideoLatchedForTest: ((Long) -> Unit)? = null
     var onOutputLost: () -> Unit = {}
     private val outputReadiness = SceneOutputReadiness()
     // Surface lifetime is not the same as encoded-atlas generation. A quality
@@ -418,6 +420,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         onFailure = {}
         onFirstFrame = {}
         onClearVideoSubmittedForTest = null
+        onClearVideoLatchedForTest = null
         onOutputLost = {}
         onOutputSize = { _, _ -> }
         player = null; gl.removeCallbacks(glQueueProbe); thread.quitSafely()
@@ -533,6 +536,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     pacing.onTextureLatched(event.latchedNs, event.latchedNs - event.startedNs,
                         event.timestampNs, callbackArrivalNs = event.lastNs)
                     codecCorrelation?.onTextureLatched(input, event.timestampNs, event.latchedNs)
+                    if (!protectedOutput) onClearVideoLatchedForTest?.invoke(event.timestampNs)
                 }
             }, signal = { guarded(lifetime) {
                 if (asyncInput === independent && decoderTexture === frames) {
@@ -566,6 +570,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     pacing.onTextureLatched(latchedAtNs, latchedAtNs - latchStartNs,
                         timestamp, eglBindNs = bindNs, callbackArrivalNs = lastNs)
                     codecCorrelation?.onTextureLatched(input, timestamp, latchedAtNs)
+                    if (!protectedOutput) onClearVideoLatchedForTest?.invoke(timestamp)
                     if (lastSourceTimestampNs > 0L && timestamp > 0L &&
                         timestamp < lastSourceTimestampNs) {
                         intervalSourceTimestampRegressions++
