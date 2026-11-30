@@ -17,7 +17,6 @@ import android.graphics.drawable.Icon
 import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.graphics.Rect
-import android.os.Build
 import android.util.Rational
 import android.view.LayoutInflater
 import android.os.Bundle
@@ -179,12 +178,6 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Android 12+ pops out on its own (auto-enter); older versions need asking on the way out. */
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && app.canPip) enterPictureInPictureMode(pipParams(this, app.pipTile(), app.canPip, app.playing))
-    }
-
     /**
      * Stopped means nothing of the app is on screen: the pop-out keeps it started while it shows.
      * Dismissing the pop-out stops the app while it still reports picture-in-picture, which 0.13
@@ -282,10 +275,8 @@ fun pipParams(context: Context, tile: Tile?, autoEnter: Boolean, playing: Boolea
         )
         .apply {
             tile?.let { setSourceRectHint(Rect(it.x.toInt(), it.y.toInt(), (it.x + it.w).toInt(), (it.y + it.h).toInt())) }
-            if (Build.VERSION.SDK_INT >= 31) {
-                setAutoEnterEnabled(autoEnter)
-                setSeamlessResizeEnabled(false)
-            }
+            setAutoEnterEnabled(autoEnter)
+            setSeamlessResizeEnabled(false)
         }
         .build()
 

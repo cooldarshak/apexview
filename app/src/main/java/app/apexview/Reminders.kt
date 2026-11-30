@@ -73,7 +73,7 @@ object Reminders {
         val at = s.startMs - LEAD_MS
         val intent = pending(context, s)
         // Exact when Android allows it (sideloaded apps normally may), else close enough.
-        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+        if (alarms.canScheduleExactAlarms()) {
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
         } else {
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)

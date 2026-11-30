@@ -1,7 +1,19 @@
 import unittest
+from pathlib import Path
 from android12_audit import classify, scan_text
 
 class Android12AuditTest(unittest.TestCase):
+    def test_reviewed_production_paths_have_no_obsolete_guards(self):
+        root = Path(__file__).resolve().parents[1] / "app/src/main/java/app/apexview"
+        for name in ("MainActivity.kt", "Reminders.kt", "scene/SingleDecoderSceneView.kt",
+                     "scene/ProtectedDecoderSceneView.kt"):
+            source = (root / name).read_text()
+            guards = [h for h in scan_text(name, source) if h["category"] == "api_guard"]
+            self.assertTrue(all(h["classification"] == "supported-version-dependent" for h in guards), name)
+        self.assertIn("alarms.canScheduleExactAlarms()", (root / "Reminders.kt").read_text())
+        for name in ("scene/SingleDecoderSceneView.kt", "scene/ProtectedDecoderSceneView.kt"):
+            self.assertIn("Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS", (root / name).read_text())
+
     def test_classifies_only_supported_sdk_domain(self):
         self.assertEqual("always-true-on-supported-os", classify(">=", 31))
         self.assertEqual("always-false-on-supported-os", classify("<", 31))

@@ -594,17 +594,12 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         // change Widevine, the secure EGL context or protected buffer handling.
         // L1 surfaces deserve the same seamless-only 50 fps pacing hint as
         // authorized L3 scenes; unsupported OEM surfaces fail harmlessly.
-        if (android.os.Build.VERSION.SDK_INT < 30) return
         val rate = SceneFrameRatePolicy.composedOutputHint(
             scene?.sourceFrameRate ?: 0.0, playbackSpeed, selectedDisplayHz, thermalForOutput(), pipelineHealthy())
         if (rate == appliedFrameRateHint) return
         runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                output.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
-            } else {
-                output.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-            }
+            output.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
             appliedFrameRateHint = rate
             Log.i("ApexviewSingleDecoder",
                 "SURFACE_SCENE_FPS_HINT_APPLIED secure=$protectedOutput fps=$rate")

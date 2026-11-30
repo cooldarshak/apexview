@@ -11,7 +11,6 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -499,18 +498,13 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     /** Allow the display to use a seamless 50/100 Hz mode for 50 fps content when supported.
      * Never request a disruptive/non-seamless switch during playback or rotation. */
     private fun applyOutputFrameRateHint() {
-        if (Build.VERSION.SDK_INT < 30) return
         val surface = outputSurface ?: return
         val fps = SceneFrameRatePolicy.composedOutputHint(
             scene?.sourceFrameRate ?: 0.0, playbackSpeed, selectedDisplayHz, thermalForOutput(), pipelineHealthy())
         if (fps == hintedFrameRate) return
         try {
-            if (Build.VERSION.SDK_INT >= 31) {
-                surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
-            } else {
-                surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-            }
+            surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
             hintedFrameRate = fps
             Log.i("ApexviewSingleDecoder", "SCENE_FRAME_RATE_HINT fps=$fps strategy=SEAMLESS_ONLY " +
                 "displayRefreshRateChange=NOT_VERIFIED")
