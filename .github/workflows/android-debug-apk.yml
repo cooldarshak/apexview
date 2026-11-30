@@ -179,8 +179,17 @@ jobs:
           # Match the green full-APK job: the stable sdkmanager index lacks
           # android-37. AGP resolves compileSdk 37 during Gradle compilation.
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify CI SDK setup contract
-        run: python3 -m unittest discover -s scripts -p 'test_pitwall_change_contract.py' -v
+      - name: Verify CI SDK setup contract and Android 12 audit
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_pitwall_change_contract.py' -v
+          python3 -m unittest discover -s scripts -p 'test_android12_audit.py' -v
+          python3 scripts/android12_audit.py --output "$RUNNER_TEMP/pitwall-android12-audit.json"
+      - name: Retain Android 12 source inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: android12-source-audit-unit
+          path: ${{ runner.temp }}/pitwall-android12-audit.json
+          if-no-files-found: error
       - name: Run exact app Media3, preview state and UI layout tests
         run: |
           set -euo pipefail
@@ -216,7 +225,8 @@ jobs:
             --tests app.apexview.OverlayGeometryParityTest \
             --tests app.apexview.OverlayPositionSamplerTest \
             --tests app.apexview.OverlayTowerSamplerTest \
-            --tests app.apexview.OverlayRetainedDrawingTest
+            --tests app.apexview.OverlayRetainedDrawingTest \
+            --tests app.apexview.B972R4PolicyTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
       - name: Retain JVM proof reports
         if: always()
@@ -813,6 +823,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Generate Android 12 compatibility, surface and release source inventory
+        run: python3 scripts/android12_audit.py --output "$RUNNER_TEMP/pitwall-android12-audit.json"
+      - name: Retain Android 12 source inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: android12-source-audit-full
+          path: ${{ runner.temp }}/pitwall-android12-audit.json
+          if-no-files-found: error
+
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -922,6 +941,7 @@ jobs:
             ${{ runner.temp }}/pitwall-archive-delivery-instrumentation.txt
             ${{ runner.temp }}/pitwall-emulator-profile.txt
             ${{ runner.temp }}/pitwall-overlay-comparison-api-*-instrumentation.txt
+            ${{ runner.temp }}/pitwall-overlay-production-*.txt
           if-no-files-found: warn
           retention-days: 14
 

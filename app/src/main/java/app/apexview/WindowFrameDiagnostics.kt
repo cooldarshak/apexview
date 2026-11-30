@@ -71,7 +71,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
                 lastFrameTimelineVsyncId = id
             }
         }
-        val deadline = if (Build.VERSION.SDK_INT >= 31) metrics.getMetric(FrameMetrics.DEADLINE) else -1L
+        val deadline = metrics.getMetric(FrameMetrics.DEADLINE)
         frames++
         frameDurations.record(duration)
         layoutDurations.record(metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION))
@@ -81,7 +81,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
         syncDurations.record(metrics.getMetric(FrameMetrics.SYNC_DURATION))
         commandDurations.record(metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION))
         swapDurations.record(metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION))
-        if (Build.VERSION.SDK_INT >= 31) gpuDurations.record(metrics.getMetric(FrameMetrics.GPU_DURATION))
+        gpuDurations.record(metrics.getMetric(FrameMetrics.GPU_DURATION))
         if (metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) firstDraws++
         else {
             val budget = deadline.takeIf { it > 0 } ?: fallbackDeadlineNs()
@@ -131,7 +131,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
                 "commandTotalMs=${command.totalMs.toInt()} commandMaxMs=${command.maxMs.toInt()} commandP95UpperMs=${command.percentileUpperMs(95)} " +
                 "swapTotalMs=${swap.totalMs.toInt()} swapMaxMs=${swap.maxMs.toInt()} swapP95UpperMs=${swap.percentileUpperMs(95)} " +
                 "gpuTotalMs=${gpu.totalMs.toInt()} gpuMaxMs=${gpu.maxMs.toInt()} gpuP95UpperMs=${gpu.percentileUpperMs(95)} " +
-                "gpuAvailable=${Build.VERSION.SDK_INT >= 31} " +
+                "gpuMetricApiAvailable=true " +
                 "jvmHeapUsedMiB=$heapUsedMiB jvmHeapCommittedMiB=$heapCommittedMiB " +
                 "jvmHeapMaxMiB=$heapMaxMiB nativeHeapAllocatedMiB=$nativeHeapMiB " +
                 "processGcCount=$gcCount processGcTimeMs=$gcTimeMs " +

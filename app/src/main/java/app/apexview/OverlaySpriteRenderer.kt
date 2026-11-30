@@ -63,7 +63,7 @@ internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int,
 
 internal class OverlayLatestFrame<T : Any> {
     private val latest = AtomicReference<T?>(null)
-    fun publish(frame: T) { latest.set(frame) }
+    fun publish(frame: T): Boolean = latest.getAndSet(frame) != null
     fun take(): T? = latest.getAndSet(null)
     fun hasFrame(): Boolean = latest.get() != null
     fun clear() { latest.set(null) }
@@ -76,11 +76,12 @@ internal class OverlayFrameTicker(private val view: View,
     private var attached = false
     private var dirty = true
     private var lastTime = Long.MIN_VALUE
+    private var lastFrameNs = Long.MIN_VALUE
     private val probe = OverlayPerformanceProbe(owner)
     fun update(value: OverlaySpriteSource) { source = value; dirty = true }
     fun attach() {
         if (attached) return
-        attached = true; dirty = true
+        attached = true; dirty = true; lastFrameNs = Long.MIN_VALUE
         Choreographer.getInstance().postFrameCallback(this)
     }
     fun detach() {
@@ -94,12 +95,12 @@ internal class OverlayFrameTicker(private val view: View,
             val current = source
             if (current != null && view.width > 0 && view.height > 0 && view.isShown) {
                 val now = current.clock()
-                if (dirty || now != lastTime) {
+                if (dirty || (now != lastTime && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
                     present(frame)
                     probe.record(System.nanoTime() - start, frame.sprites.size, if (dirty) 1 else 0)
-                    lastTime = now; dirty = false
+                    lastTime = now; lastFrameNs = frameTimeNanos; dirty = false
                 }
             }
         } catch (error: Exception) {
@@ -182,12 +183,19 @@ internal class OverlayNativeMarkerView(context: Context, private val failed: () 
 internal class OverlayGlMarkerView(context: Context, private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
+    private val assets = HashSet<OverlaySpriteAsset>(64)
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.let { active ->
-            val assets = frame.sprites.map { it.asset }.distinct()
-            check(assets.sumOf { it.bytes } <= OVERLAY_SPRITE_BYTE_BUDGET)
-            assets.forEach { it.bitmap() }
-            active.submit(frame)
+            assets.clear()
+            try {
+                var bytes = 0L
+                for (sprite in frame.sprites) if (assets.add(sprite.asset)) {
+                    bytes += sprite.asset.bytes
+                    check(bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
+                }
+                assets.forEach { it.bitmap() }
+                active.submit(frame)
+            } finally { assets.clear() }
         }
     }, "map-gl-sample-submit", failed)
     init {
@@ -200,7 +208,7 @@ internal class OverlayGlMarkerView(context: Context, private val failed: () -> U
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        worker = OverlayGlWorker(surface, failed); ticker.invalidateScene()
+        worker = OverlayGlWorker(context.applicationContext, surface, failed); ticker.invalidateScene()
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         ticker.invalidateScene()
@@ -214,7 +222,8 @@ internal class OverlayGlMarkerView(context: Context, private val failed: () -> U
     }
 }
 
-private class OverlayGlWorker(private val surface: SurfaceTexture, private val failed: () -> Unit) {
+private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val failed: () -> Unit) {
+    private val hint = OverlayWorkHint(context)
     private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -224,9 +233,13 @@ private class OverlayGlWorker(private val surface: SurfaceTexture, private val f
     private val failureReported = AtomicBoolean(false)
     private var gl: OverlayGlSprites? = null
     private val probe = OverlayPerformanceProbe("map-gl-render-swap")
+    private val submitProbe = OverlayPerformanceProbe("map-gl-render-submit")
+    private val swapProbe = OverlayPerformanceProbe("map-gl-swap")
+    private val overwritten = java.util.concurrent.atomic.AtomicLong()
     fun submit(frame: OverlaySpriteFrame) {
         if (closed.get() || failureReported.get()) return
-        mailbox.publish(frame); schedule()
+        if (mailbox.publish(frame)) overwritten.incrementAndGet()
+        schedule()
     }
     private fun schedule() {
         if (closed.get() || failureReported.get() || !scheduled.compareAndSet(false, true)) return
@@ -236,8 +249,24 @@ private class OverlayGlWorker(private val surface: SurfaceTexture, private val f
                     val start = System.nanoTime()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height).also { gl = it }
                     val before = renderer.uploads
-                    renderer.draw(frame)
-                    probe.record(System.nanoTime() - start, frame.sprites.size, (renderer.uploads - before).toInt())
+                    val renderStarted = System.nanoTime()
+                    val tracing = android.os.Trace.isEnabled()
+                    if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.submit")
+                    try { renderer.draw(frame, swap = false) } finally {
+                        if (tracing) android.os.Trace.endSection()
+                    }
+                    val work = System.nanoTime() - renderStarted
+                    hint.report(work)
+                    val uploads = (renderer.uploads - before).toInt()
+                    submitProbe.record(work, frame.sprites.size, uploads)
+                    val swapStarted = System.nanoTime()
+                    if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.swap")
+                    try { renderer.swap() } finally {
+                        if (tracing) android.os.Trace.endSection()
+                    }
+                    swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
+                        overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    probe.record(System.nanoTime() - start, frame.sprites.size, uploads)
                 }
             } catch (error: Exception) {
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK " + error.javaClass.simpleName)
@@ -255,7 +284,11 @@ private class OverlayGlWorker(private val surface: SurfaceTexture, private val f
         handler.post {
             try { gl?.close() } catch (error: Exception) {
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
-            } finally { surface.release(); thread.quitSafely() }
+            } finally {
+                hint.close()
+                surface.release()
+                thread.quitSafely()
+            }
         }
     }
 }

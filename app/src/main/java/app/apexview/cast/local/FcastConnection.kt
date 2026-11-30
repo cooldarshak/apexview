@@ -41,9 +41,11 @@ internal class FcastConnection(
     @Volatile private var handshakeDone = false
     // Timing is optional. At most one complete timing batch can be queued
     // or in flight; a burst of chunks cannot consume every control slot.
-    private data class Outbound(val packets: List<FcastProtocol.Packet>, val timing: Boolean = false)
+    private data class Outbound(val packets: List<FcastProtocol.Packet>, val timing: Boolean = false,
+        val optionalClock: Boolean = false)
     private val outgoing = Channel<Outbound>(32)
     private val timingPending = AtomicBoolean(false)
+    private val optionalClockPending = AtomicBoolean(false)
     private val timingDropped = java.util.concurrent.atomic.AtomicLong()
     // A framed FCast packet is at most 32KB. Buffering an entire packet
     // prevents five tiny TCP writes for its little-endian header/opcode when
@@ -70,6 +72,7 @@ internal class FcastConnection(
                             }
                         } finally {
                             if (batch.timing) timingPending.set(false)
+                            if (batch.optionalClock) optionalClockPending.set(false)
                         }
                     }
                 }
@@ -108,6 +111,17 @@ internal class FcastConnection(
             finish("CONTROL_QUEUE_FULL")
         }
     }
+    /** Clock probes are optional telemetry, not essential control. A slow
+     * connection may drop one probe without disconnecting video or occupying
+     * all control slots. Ordinary timing batches remain atomic and ordered. */
+    fun sendOptionalClock(body: JSONObject): Boolean {
+        if (closed.get() || !optionalClockPending.compareAndSet(false, true)) return false
+        if (outgoing.trySend(Outbound(listOf(FcastProtocol.Packet(FcastProtocol.TIMING, body)),
+                optionalClock = true)).isSuccess) return true
+        optionalClockPending.set(false)
+        return false
+    }
+
     /** All chunks of a frame/table/geometry batch are accepted together.
      * The caller must schedule a complete refresh after rejection. */
     fun sendTimingBatch(messages: List<JSONObject>): Boolean {
@@ -132,6 +146,7 @@ internal class FcastConnection(
         // close() drains queued items; cancel() discards them when both I/O jobs retire.
         outgoing.cancel()
         timingPending.set(false)
+        optionalClockPending.set(false)
         runCatching { socket.close() }
         reader?.cancel(); writer?.cancel()
         scope.launch { onClosed(reason) }

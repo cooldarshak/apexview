@@ -20,11 +20,19 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
     private var lastLoad = ""
     private var lastEpoch = -1L
 
+    /** Retire both the current sample and any in-flight reply after a
+     * local seek/pause/speed command or a receiver state transition. */
+    fun invalidate() {
+        pending = null
+        sample = null
+        lastSent = Long.MIN_VALUE
+    }
+
     fun request(load: String, epoch: Long): JSONObject? {
         if (load.isEmpty() || epoch < 0L) return null
         val now = nowMs()
         if (load != lastLoad || epoch != lastEpoch) {
-            pending = null; sample = null; lastSent = Long.MIN_VALUE
+            invalidate()
             lastLoad = load; lastEpoch = epoch
         }
         val old = pending
@@ -49,7 +57,7 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
         val position = body.optLong("positionMs", -1L)
         val speed = body.optDouble("speed", Double.NaN).toFloat()
         if (rtt !in 0L..500L || position !in 0L..604_800_000L ||
-            !speed.isFinite() || speed !in .25f..4f || !body.has("running")) return false
+            !speed.isFinite() || speed !in .25f..4f || body.opt("running") !is Boolean) return false
         sample = Sample(load, epoch, position, now, rtt, body.optBoolean("running"), speed)
         return true
     }
@@ -58,11 +66,18 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
         val value = sample ?: return null
         val age = nowMs() - value.received
         if (value.load != load || value.epoch != epoch || value.running != running ||
-            abs(value.speed - speed) > .001f || age !in 0L..1_000L) return null
+            abs(value.speed - speed) > .001f) {
+            sample = null
+            return null
+        }
+        if (age !in 0L..1_000L) { sample = null; return null }
         // Half-RTT estimates transport age; it is bounded and may be asymmetric.
         // This predicts only media clock, never driver coordinates.
         val projected = value.position + if (running) ((age + value.rtt / 2L) * value.speed).toLong() else 0L
-        return projected.coerceIn(0L, duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        // Some live receiver clocks use an absolute stream position while
+        // the reported duration describes a rolling window. Never clamp a
+        // valid authoritative sample back into an unrelated duration.
+        return projected.coerceIn(0L, duration.takeIf { it >= value.position && it > 0L } ?: Long.MAX_VALUE)
     }
 
     companion object {

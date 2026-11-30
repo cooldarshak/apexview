@@ -146,7 +146,12 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
         }
         GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv)
         check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay GLES draw failed" }
-        if (swap) check(EGL14.eglSwapBuffers(display, window))
+        if (swap) swap()
+    }
+
+    fun swap() {
+        check(!closed)
+        check(EGL14.eglSwapBuffers(display, window))
     }
     override fun close() {
         if (closed) return

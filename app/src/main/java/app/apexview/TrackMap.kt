@@ -292,16 +292,22 @@ internal fun DrawScope.drawCar(timing: SessionTiming, car: Car, at: Offset, base
 /** Direct field draw avoids per-frame Car allocation for the 60Hz marker layer. */
 internal fun DrawScope.drawCar(timing: SessionTiming, number: String, state: LapState,
     at: Offset, baseRadius: Float): Float {
-    val color = Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE)
+    return drawCarVisual(Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE),
+        timing.showsPushLaps, state, at, baseRadius)
+}
+
+/** Asset recording must never retain the entire timing archive via a painter closure. */
+private fun DrawScope.drawCarVisual(color: Color, showsPushLaps: Boolean, state: LapState,
+    at: Offset, baseRadius: Float, opacity: Float = 1f): Float {
     val dim = state == LapState.PIT || state == LapState.KNOCKED_OUT
-    val push = timing.showsPushLaps && state == LapState.PUSH
+    val push = showsPushLaps && state == LapState.PUSH
     val radius = when {
         push -> baseRadius * 1.3f
         dim -> baseRadius * 0.7f
         else -> baseRadius
     }
-    val alpha = if (dim) 0.4f else 1f
-    if (push) drawCircle(PUSH_RING, radius + 3.dp.toPx(), at)
+    val alpha = (if (dim) 0.4f else 1f) * opacity
+    if (push) drawCircle(PUSH_RING, radius + 3.dp.toPx(), at, alpha = opacity)
     drawCircle(Color.Black.copy(alpha = alpha), radius + minOf(1.5.dp.toPx(), radius * .45f), at)
     drawCircle(color.copy(alpha = alpha), radius, at)
     return alpha
@@ -804,8 +810,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val direction = LocalLayoutDirection.current
     var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
     val markerScene = if (rendererMode != OverlayRendererMode.COMPOSE && !nativeMarkerFailed) {
-        remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel) {
-            RetainedMapMarkerScene(timing, names, exteriorLabels, dotSizeDp, density, direction, scLabel)
+        remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity) {
+            RetainedMapMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
+                names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity)
         }
     } else null
     val staticProbe = remember(fit) { OverlayPerformanceProbe("track-static-displaylist") }
@@ -955,7 +962,10 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 markers.addAll(labels) // Original labels are always the final drawing pass.
                 OverlaySpriteFrame(w, h, markers)
             }
-            OverlayMarkerHost(rendererMode, layer, source) { nativeMarkerFailed = true }
+            // Alpha is recorded per primitive in the alternate assets, matching
+            // the original ModulateAlpha ordering instead of fading a flattened
+            // TextureView (which changes overlap transparency).
+            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeMarkerFailed = true }
         } else Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
@@ -976,17 +986,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 // The complete callout translates with the same smoothed dot; it never rotates.
                 val underlineY = cell.y + cell.h - exteriorLabels.underlineInset
                 val at = Offset(cell.x, underlineY - label.size.height - 0.5.dp.toPx())
-                val left = Offset(cell.x, underlineY)
-                val right = Offset(cell.x + cell.w, underlineY)
-                val color = Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE)
-                val dx = -exteriorLabels.diagonalX; val dy = -exteriorLabels.diagonalY
-                val distance = hypot(dx, dy)
-                val radius = dotSizeDp.dp.toPx()
-                if (distance > radius && distance > 0f) {
-                    val start = Offset(p.x + dx * radius / distance, p.y + dy * radius / distance)
-                    drawLine(Color.White, start, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
-                }
-                drawLine(color, left, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
+                drawFixedMapCallout(p, cell, exteriorLabels, dotSizeDp.dp.toPx(),
+                    Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE), alpha)
                 labelPaint.add(label, at, alpha)
             }
             if (movingCars != null) {
@@ -1032,16 +1033,34 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     if (targets != null) targets(remember(cars) { cars.map { (car, p) -> car.number to p } })
 }
 
+/** Shared control/retained callout painter. The cell is already translated
+ * to the destination, so the exact same diagonal and underline are recorded. */
+private fun DrawScope.drawFixedMapCallout(point: Offset, cell: LabelCell, cells: CircuitLabels,
+    radius: Float, color: Color, alpha: Float) {
+    val y = cell.y + cell.h - cells.underlineInset
+    val left = Offset(cell.x, y)
+    val right = Offset(cell.x + cell.w, y)
+    val dx = -cells.diagonalX; val dy = -cells.diagonalY
+    val distance = hypot(dx, dy)
+    if (distance > radius && distance > 0f) {
+        drawLine(Color.White, point + Offset(dx * radius / distance, dy * radius / distance),
+            right, strokeWidth = 1.dp.toPx(), alpha = alpha)
+    }
+    drawLine(color, left, right, strokeWidth = 1.dp.toPx(), alpha = alpha)
+}
+
 /** Exact existing marker geometry, split into marker and final label passes.
  * Only positions change in normal animation; style assets have bounded ownership. */
-private class RetainedMapMarkerScene(
-    private val timing: SessionTiming,
+internal class RetainedMapMarkerScene(
+    private val colors: Map<String, Int>,
+    private val showsPushLaps: Boolean,
     private val names: Map<String, TextLayoutResult>,
     private val cells: CircuitLabels,
     dotSizeDp: Float,
     private val density: Density,
     private val direction: LayoutDirection,
     private val scLabel: TextLayoutResult,
+    private val opacity: Float = 1f,
 ) {
     private data class Key(val number: String, val state: LapState, val stop: Boolean)
     private data class Mark(val asset: OverlaySpriteAsset, val left: Float, val top: Float)
@@ -1065,23 +1084,13 @@ private class RetainedMapMarkerScene(
         val w = (ceil(pad) - left).toInt().coerceAtLeast(1)
         val h = (ceil(pad) - top).toInt().coerceAtLeast(1)
         val origin = Offset(-left, -top)
-        val alpha = if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f
+        val color = Color(colors[number] ?: android.graphics.Color.WHITE)
+        val alpha = (if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) * opacity
         val marker = Mark(asset(w, h) {
-            drawCar(timing, number, state, origin, radius)
-            if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, style = Stroke(2.dp.toPx()))
-            if (cell != null) {
-                val y = cell.y + cell.h - cells.underlineInset
-                val a = origin + Offset(cell.x, y)
-                val b = origin + Offset(cell.x + cell.w, y)
-                val dx = -cells.diagonalX; val dy = -cells.diagonalY
-                val distance = hypot(dx, dy)
-                if (distance > radius && distance > 0f) {
-                    drawLine(Color.White, origin + Offset(dx * radius / distance, dy * radius / distance),
-                        b, strokeWidth = 1.dp.toPx(), alpha = alpha)
-                }
-                drawLine(Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE),
-                    a, b, strokeWidth = 1.dp.toPx(), alpha = alpha)
-            }
+            drawCarVisual(color, showsPushLaps, state, origin, radius, opacity)
+            if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, alpha = opacity, style = Stroke(2.dp.toPx()))
+            if (cell != null) drawFixedMapCallout(origin, cell.copy(x = cell.x + origin.x, y = cell.y + origin.y),
+                cells, radius, color, alpha)
         }, left, top)
         val label = if (cell != null && text != null) {
             val padding = ceil(px).toInt().coerceAtLeast(1)
@@ -1103,7 +1112,7 @@ private class RetainedMapMarkerScene(
         val r = 10f * px
         val pad = ceil(maxOf(r + 2f * px, scLabel.size.width / 2f + px, scLabel.size.height / 2f + px))
         Mark(asset((pad * 2).toInt(), (pad * 2).toInt()) {
-            drawSafetyCar(Offset(pad, pad), r, scLabel)
+            drawSafetyCar(Offset(pad, pad), r, scLabel, opacity)
         }, -pad, -pad)
     }
     fun add(number: String, state: LapState, point: Offset, stopped: Boolean,
@@ -1238,10 +1247,10 @@ private fun DrawScope.drawCaption(flags: FlagPicture, caption: TextLayoutResult?
 }
 
 /** The safety car: a yellow dot marked SC. F1 doesn't send its position, so it rides just ahead of the leader. */
-private fun DrawScope.drawSafetyCar(at: Offset, radius: Float, label: TextLayoutResult) {
-    drawCircle(Color.Black, radius + minOf(1.5.dp.toPx(), radius * .45f), at)
-    drawCircle(FlagYellow, radius, at)
-    drawText(label, color = Color.Black, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f))
+private fun DrawScope.drawSafetyCar(at: Offset, radius: Float, label: TextLayoutResult, opacity: Float = 1f) {
+    drawCircle(Color.Black, radius + minOf(1.5.dp.toPx(), radius * .45f), at, alpha = opacity)
+    drawCircle(FlagYellow, radius, at, alpha = opacity)
+    drawText(label, color = Color.Black, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f), alpha = opacity)
 }
 
 /** The race leader's car number at [now], from the timing cards. */

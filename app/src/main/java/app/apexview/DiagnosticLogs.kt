@@ -108,7 +108,12 @@ object DiagnosticLogs {
                 }
             }, 0L, 10_000L)
             publishStatus("Recording to Download/Pitwall", token)
-            if (Build.VERSION.SDK_INT >= 30) {
+            // API31 minimum: ApplicationExitInfo is available on every supported OS.
+            val stallWatch = MainThreadStallMonitor(main)
+            timer.scheduleAtFixedRate(timerTask {
+                if (token == generation) stallWatch.poll()
+            }, 250L, 250L)
+            run {
                 runCatching {
                     val manager = context.getSystemService(android.app.ActivityManager::class.java)
                     manager?.getHistoricalProcessExitReasons(null, 0, 3).orEmpty().forEach { exit ->

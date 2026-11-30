@@ -292,6 +292,7 @@ class AppState(
     private var localLoadId: String
         get() = castCoordinator.playbackId
         set(value) {
+            castTimingClockProbe.invalidate()
             castCoordinator.beginLoad(value)
             watchLocalLoad(value)
             remoteCaptionTracks = emptyList()
@@ -305,6 +306,9 @@ class AppState(
     var castPlaybackHandedOff by mutableStateOf(false)
         private set
     private val remoteCastClock = app.apexview.cast.local.RemotePlaybackClock { android.os.SystemClock.elapsedRealtime() }
+    private val castTimingClockProbe = app.apexview.cast.local.CastTimingClockProbe {
+        android.os.SystemClock.elapsedRealtime()
+    }
     private var castRemoteBuffering = false
     private var googleHasPlayed by mutableStateOf(false)
     private var googleLoadId = ""
@@ -702,7 +706,8 @@ class AppState(
                             val recoveredTableAhead = body.optLong("recoveredTableAhead", 0L)
                             val mapClockDeltaMs = body.optLong("mapClockDeltaMs", -1L)
                             val mapFutureHeadroomMs = body.optLong("mapFutureHeadroomMs", 0L)
-                            val mapPredictionSaturated = body.optBoolean("mapPredictionSaturated", false)
+                            val mapPredictionSaturated = body.optBoolean("mapPredictionSaturated", false) ||
+                                body.optBoolean("mapStartsAhead", false)
                             android.util.Log.i("PitwallCast", "TIMING_REMOTE_HEALTH " +
                                 "frames=$acceptedFrames tables=$acceptedTables " +
                                 "frameAgeMs=$frameAge tableAgeMs=$tableAge " +
@@ -771,7 +776,9 @@ class AppState(
                             null
                         }
                     } else null
+                    val previousClockEpoch = castTimingEpoch
                     if (!castCoordinator.acceptClock(packetId, body.optLong("clockEpoch", 0L))) return
+                    if (previousClockEpoch != castTimingEpoch) castTimingClockProbe.invalidate()
                     val wall = body.optLong("wallClockMs", 0)
                     if (wall in 946684800000L..4102444800000L) remoteWallClockBaseMs = wall - (time * 1000).toLong()
                     if (directCast != null && localDirectQualitySupported && packetId == localLoadId) {
@@ -806,7 +813,11 @@ class AppState(
                         message = castStatus
                     } else if (state in 1..2) {
                         if (duration > 0 && bakedCastSession == null) durationMs = (duration * 1000).toLong()
+                        val wasAdvancing = playing && !castRemoteBuffering
                         castRemoteBuffering = body.optBoolean("buffering")
+                        if (wasAdvancing != (state == 1 && !castRemoteBuffering) ||
+                            kotlin.math.abs(speed.toFloat() - playbackSpeed) > .001f)
+                            castTimingClockProbe.invalidate()
                         bakedCastSession?.updateReceiverBuffering(castRemoteBuffering)
                         remoteCastClock.reconcile((time * 1000).toLong(), state == 1 && !castRemoteBuffering, speed.toFloat(), (duration * 1000).toLong())
                         if (castPlaybackHandedOff) { playing = state == 1; positionMs = remoteCastClock.positionMs() }
@@ -1541,6 +1552,7 @@ class AppState(
             bakedRecoveryPending = false
         }
         if (!preserveQualityRestart) cancelCastQualityRestart()
+        castTimingClockProbe.invalidate()
         castCoordinator.beginPreparation()
         castCoordinator.endLoad()
         localLoadWatchdog?.cancel(); localLoadWatchdog = null
@@ -1869,17 +1881,15 @@ class AppState(
         localConnection?.send(app.apexview.cast.local.FcastProtocol.SCENE, model.put("playbackId", localLoadId))
     }
 
-    private val castTimingClockProbe = app.apexview.cast.local.CastTimingClockProbe {
-        android.os.SystemClock.elapsedRealtime()
-    }
-
     // Only timing publication uses the independent, receiver-sampled clock.
     // Playback controls, handoff, duration, video and wall-clock ownership are unchanged.
     internal fun castTimingFramePositionMs(): Long {
         val fallback = castFramePositionMs
         if (!localChosen || !castPlaybackHandedOff || bakedCastSession != null) return fallback
-        return castTimingClockProbe.position(localLoadId, castTimingEpoch,
-            playing && !castRemoteBuffering, playbackSpeed, durationMs) ?: fallback
+        val advancing = playing && !castRemoteBuffering
+        val estimated = castTimingClockProbe.position(localLoadId, castTimingEpoch,
+            advancing, playbackSpeed, durationMs) ?: return fallback
+        return app.apexview.cast.CastMapCoverage.sampleWindowStart(estimated, advancing, playbackSpeed)
     }
 
     private fun publishLocalCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
@@ -1887,7 +1897,7 @@ class AppState(
         runCatching {
             if (castPlaybackHandedOff && bakedCastSession == null && (mapMode != MapMode.OFF || towerOpen)) {
                 castTimingClockProbe.request(localLoadId, castTimingEpoch)?.let { request ->
-                    localConnection?.send(app.apexview.cast.local.FcastProtocol.TIMING, request)
+                    localConnection?.sendOptionalClock(request)
                 }
             }
             val packets = timing.messages(localLoadId, localMapPredictionSteps)
@@ -7846,6 +7856,7 @@ class AppState(
     fun togglePlay() {
         if (bakedRecoveryPending) releaseCastRelay()
         val bakedWasPlaying = bakedCastSession != null
+        castTimingClockProbe.invalidate()
         playing = !playing
         if (!playing) scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             Media3MemoryOwners.trimUnused()
@@ -8193,6 +8204,7 @@ class AppState(
     }
 
     fun chooseSpeed(value: Float) {
+        if (value != playbackSpeed) castTimingClockProbe.invalidate()
         if (castingActive) {
             remoteCastClock.update(castFramePositionMs, playing && !castRemoteBuffering, value, durationMs)
             if (localChosen) localConnection?.send(app.apexview.cast.local.FcastProtocol.SET_SPEED, JSONObject().put("speed", value))
@@ -8281,6 +8293,7 @@ class AppState(
     }
 
     private fun seekToNow(targetMs: Long) {
+        castTimingClockProbe.invalidate()
         if (bakedRecoveryPending) releaseCastRelay()
         val pendingBakedRestart = playbackWork.castRestartJob?.isActive == true || bakedQualityRestartPending
         cancelCastQualityRestart()

@@ -36,33 +36,7 @@ class CoordinatedChangeContractTests(unittest.TestCase):
             gradle = (root / module / "build.gradle.kts").read_text(encoding="utf-8")
             self.assertRegex(gradle, r'\bminSdk\s*=\s*31\b')
         workflow = (root / ".github/workflows/android-debug-apk.yml").read_text(encoding="utf-8")
-        self.assertNotRegex(workflow, r'(?m)^\s*(?:api-level|api):\s*29\s*
-        self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))
-        self.assertEqual(2, len(validate_change_set([".github/workflows/android-debug-apk.yml"])))
-
-    def test_script_changes_and_test_discovery(self):
-        self.assertTrue(is_production("scripts/pitwall_change_contract.py"))
-        self.assertTrue(is_test("scripts/test_pitwall_change_contract.py"))
-        self.assertTrue(is_test("web/cast/receiver.test.mjs"))
-        self.assertFalse(is_production("scripts/test_pitwall_change_contract.py"))
-
-    def test_doc_only_or_test_only_does_not_trigger_an_apk_contract(self):
-        self.assertEqual([], validate_change_set([PLAN, "README.md"]))
-        self.assertEqual([], validate_change_set(["app/src/test/java/Test.kt"]))
-
-    def test_test_and_plan_without_any_production_change_do_not_fail(self):
-        self.assertEqual([], validate_change_set([PLAN, "scripts/test_other.py"]))
-
-    def test_changes_across_phone_tv_cast_require_one_coordinated_ledger(self):
-        files = ["app/src/main/java/app/apexview/Viewer.kt",
-                 "app/src/main/java/app/apexview/cast/local/PitwallReceiverActivity.kt",
-                 "app/src/test/java/app/apexview/CastTest.kt", PLAN]
-        self.assertEqual([], validate_change_set(files))
-
-
-if __name__ == "__main__":
-    unittest.main()
-)
+        self.assertNotRegex(workflow, r'(?m)^\s*(?:api-level|api):\s*29\s*$')
         matrix = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
         tv = matrix.split("- profile_id: tv31-lowram", 1)[1].split("- profile_id:", 1)[0]
         for expected in ("api: 31", "target: android-tv", "arch: x86", "device: tv_1080p",

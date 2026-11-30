@@ -292,11 +292,13 @@ class PitwallReceiverActivity : ComponentActivity() {
                         val motionFrame = timingState.frame
                         val videoPositionMs = controllerPosition()
                         val mapClockDeltaMs = motionFrame?.let { videoPositionMs - it.positionMs } ?: Long.MIN_VALUE
-                        val mapFutureHeadroomMs = motionFrame?.cars?.firstOrNull()?.let { car ->
-                            (car.later.size + 1) * CastTimingProtocol.POSITION_STEP_MS
-                        } ?: 0L
-                        val mapPredictionSaturated = motionFrame != null &&
-                            mapClockDeltaMs > mapFutureHeadroomMs && mapFutureHeadroomMs > 0L
+                        val coverage = motionFrame?.let { frame ->
+                            app.apexview.cast.CastMapCoverage.coverage(frame.positionMs, videoPositionMs,
+                                frame.cars.minOfOrNull { it.later.size + 1 } ?: 0)
+                        }
+                        val mapFutureHeadroomMs = coverage?.headroomMs ?: 0L
+                        val mapPredictionSaturated = coverage?.expired == true
+                        val mapStartsAhead = coverage?.startsAhead == true
                         Log.i("PitwallReceiver", "TIMING_RX_HEALTH " +
                             "frames=${h.framesAccepted} tables=${h.tablesAccepted} " +
                             "rejected=${h.framesRejected} tableMismatch=${h.tableVersionRejects} " +
@@ -304,7 +306,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                             "staleSequence=${h.sequenceRejects} recoveredTableAhead=${h.aheadTableFramesRecovered} " +
                             "frameAgeMs=${h.lastFrameAgeMs} tableAgeMs=${h.lastTableAgeMs} " +
                             "epoch=${h.clockEpoch} mapClockDeltaMs=${if (motionFrame == null) -1L else mapClockDeltaMs} " +
-                            "mapFutureHeadroomMs=$mapFutureHeadroomMs mapPredictionSaturated=$mapPredictionSaturated")
+                            "mapFutureHeadroomMs=$mapFutureHeadroomMs mapPredictionSaturated=$mapPredictionSaturated mapStartsAhead=$mapStartsAhead")
                         // Optional diagnostic subtype within the already negotiated timing
                         // channel. Older senders ignore it, and no media/DRM wire format changes.
                         connection?.send(FcastProtocol.TIMING, JSONObject()
@@ -318,7 +320,8 @@ class PitwallReceiverActivity : ComponentActivity() {
                             .put("tableAgeMs", h.lastTableAgeMs).put("epoch", h.clockEpoch)
                             .put("mapClockDeltaMs", if (motionFrame == null) -1L else mapClockDeltaMs)
                             .put("mapFutureHeadroomMs", mapFutureHeadroomMs)
-                            .put("mapPredictionSaturated", mapPredictionSaturated))
+                            .put("mapPredictionSaturated", mapPredictionSaturated)
+                            .put("mapStartsAhead", mapStartsAhead))
                         lastTimingHealthAtMs = now
                     }
                 }
@@ -565,7 +568,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                                 if (approved && active && current != null && !loadingRequested) {
                                     CastTimingClockProbe.reply(body, playbackId(), timingState.clockEpoch,
                                         controllerPosition(), current.isPlaying, current.playbackParameters.speed)?.let {
-                                        connection?.send(FcastProtocol.TIMING, it)
+                                        connection?.sendOptionalClock(it)
                                     }
                                 }
                                 return

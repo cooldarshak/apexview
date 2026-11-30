@@ -190,6 +190,20 @@ run_required_instrumentation \
 
 run_overlay_comparison_gate
 
+# Actual production map/tower Compose tree, native/GL foregrounds and clear
+# synthetic two-camera HEVC playback. Relative emulator measurements only.
+production_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}.txt"
+adb logcat -c
+run_required_instrumentation \
+  app.apexview.OverlayProductionComparisonAndroidTest \
+  'OK (1 test)' "$production_report" || failed_gates+=("OverlayProductionComparisonAndroidTest")
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I '*:S' >> "$production_report" || true
+if [[ "$(grep -c 'fixture=22drivers_22rows_clear2tile' "$production_report" || true)" -ne 6 ]]; then
+  echo "Expected six paired production renderer trials" >> "$production_report"
+  failed_gates+=("OverlayProductionComparisonEvidence")
+fi
+cat "$production_report" >> "$report"
+
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.SurfaceDecoderSceneInstrumentationTest \

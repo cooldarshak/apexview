@@ -54,6 +54,13 @@ class Settings(context: Context) {
         prefs.edit().putString("overlayRendererMode", value.name).apply()
     }
 
+    internal var overlayPerformanceHints by mutableStateOf(prefs.getBoolean("overlayPerformanceHints", false))
+        private set
+    internal fun updateOverlayPerformanceHints(value: Boolean) {
+        overlayPerformanceHints = value
+        prefs.edit().putBoolean("overlayPerformanceHints", value).apply()
+    }
+
     var diagnosticLogging by mutableStateOf(DiagnosticLogs.isEnabled(appContext))
         private set
 

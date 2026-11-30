@@ -647,6 +647,8 @@ fun SettingsScreen(app: AppState) {
                     SettingsDropdown("Track map renderer (comparison)", OverlayRendererMode.entries.toList(),
                         s.overlayRendererMode, { it.label }, s::updateOverlayRendererMode)
                     SettingsHint("Experimental standard track map foreground only. Existing Compose is the control. Native and OpenGL reuse driver graphics. No video or DRM change. Compare the same race and layout with diagnostics enabled.")
+                    SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)
+                    SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {
