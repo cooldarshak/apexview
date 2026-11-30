@@ -25,6 +25,20 @@ class ReplayStartupPublicationTest {
 
     private fun video(utc: Long) = ReplayPlayhead(utc - 1000, utc, 0)
 
+    @Test fun previewGeometryReusesOnlyTheCurrentImmutableOutline() {
+        val cache = ReplayPreviewGeometryCache()
+        val first = cache.get(outline)
+        assertSame(first, cache.get(outline))
+        val replacement = outline.copyOf()
+        val second = cache.get(replacement)
+        assertNotSame(first, second)
+        assertSame(replacement, second.outline)
+        assertEquals(first.length, second.length, 0f)
+        assertSame(second, cache.get(replacement))
+        // A different outline replaces rather than accumulating geometry roots.
+        assertNotSame(first, cache.get(outline))
+    }
+
     @Test fun savedRowsSurvivePositionOnlyPublicationsAtThePlayhead() {
         val owner = ReplayStartupPublication()
         val saved = window(ReplayTimingStage.SAVED_WINDOW)

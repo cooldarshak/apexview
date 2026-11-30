@@ -911,6 +911,18 @@ internal class TimingPreviewEpochs {
     @Synchronized fun isCurrent(epoch: Long): Boolean = epoch == latest
 }
 
+/** Per replay-load cache. Preview snapshots borrow immutable outlines.
+ * Build/reuse on the background worker, not on the UI looper. Retains only
+ * the latest geometry; a session replacement drops the entire cache. */
+internal class ReplayPreviewGeometryCache {
+    private var latest: TrackGeometry? = null
+
+    @Synchronized fun get(outline: FloatArray): TrackGeometry {
+        latest?.takeIf { it.outline === outline }?.let { return it }
+        return TrackGeometry(outline).also { latest = it }
+    }
+}
+
 private data class TimingPreviewSnapshot(
     val epoch: Long,
     val tracks: Map<String, DriverTrack>,
@@ -1078,6 +1090,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             // Map/track geometry index initialization must never block TV's UI
             // looper. Drop old previews when positions and tower arrive out of order.
             val previewEpochs = TimingPreviewEpochs()
+            val previewGeometry = ReplayPreviewGeometryCache()
             // Position parser can enqueue several partial updates while the
             // previous Compose/RenderNode publication is suspended. Latest
             // complete preview wins; an older map cannot replace a newer one.
@@ -1109,6 +1122,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         states = snapshot.states, outline = snapshot.outline,
                         hasStartFinish = false, corners = emptyList(), startUtcMs = snapshot.startUtcMs,
                         circuitKey = ref.circuitKey, laps = snapshot.laps, radioBase = BASE + path,
+                        geometry = previewGeometry.get(snapshot.outline),
                     ).apply {
                         archivePartial = true
                         publicationStage = ReplayTimingStage.TOPICS
@@ -1134,7 +1148,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     positionClock.complete(cachedMap.startUtc)
                     // Publish the independently restored map before waiting for
                     // DriverList/heartbeat/network tower history.
-                    val cachedGeometry = withContext(Dispatchers.Default) { TrackGeometry(cachedMap.outline) }
+                    val cachedGeometry = withContext(Dispatchers.Default) { previewGeometry.get(cachedMap.outline) }
                     withContext(Dispatchers.Main.immediate) {
                         val preview = SessionTiming(type, cachedMap.drivers, cachedMap.tracks,
                             cachedMap.states, cachedMap.outline, cachedMap.hasStartFinish,

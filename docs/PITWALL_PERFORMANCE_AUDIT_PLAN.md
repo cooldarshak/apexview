@@ -6145,3 +6145,7 @@ Use Media3 load task identity to deterministically stagger classified transient 
 
 ### Run 977 intermediate proof result
 Exact source `8fc2bec`, run `46390748760`: Python regression gate and Android/Kotlin compilation passed; M75 and M66 host proofs passed; JVM suite executed 1,210 tests with one failure and one skip. The only failure was `BakedCastHlsSessionTest.unevenSegmentsRetainAndAdvertiseRoundedWindows`, because the new fixture omitted mandatory commentary. Added a valid ADTS audio sample to every uneven segment, preserving mux validation and all original retention assertions. Android instrumentation and publication were skipped after the failure. Repeat intermediate proof on the new exact HEAD, including the mixed-atlas crop and retry changes; do not assert TV runtime verification until it executes.
+
+
+### B972-04 / R4-06 replay preview geometry reuse
+Construct at most one retained TrackGeometry per currently published immutable outline in each replay load. Both restored map and asynchronous partial map/tower previews now use that single-entry identity cache from a background dispatcher. Avoid repeated length/direction arrays and spatial-index rebuilds for tower-only publications; never keep a global session cache. Added identity/replacement regression. Run 978 tests the previous commit, so this change requires subsequent exact-source proof.
