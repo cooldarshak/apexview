@@ -849,7 +849,7 @@ jobs:
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 3

@@ -171,7 +171,7 @@ run_overlay_comparison_gate() {
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.apexview.OverlaySpriteRendererAndroidTest \
-    'OK (2 tests)' "$overlay_comparison_report"; then
+    'OK (3 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
   cat "$overlay_comparison_report" >> "$report"

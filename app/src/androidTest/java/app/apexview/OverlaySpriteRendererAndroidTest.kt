@@ -37,6 +37,34 @@ class OverlaySpriteRendererAndroidTest {
             assertEquals(23L, retained.recordings)
         } finally { retained.clear() }
     }
+    @Test fun transformedConnectorHasMatchingOpaqueInteriorAndTransparentExterior() {
+        val asset = OverlaySpriteAsset(8, 4, Density(1f), LayoutDirection.Ltr) { drawRect(Color.Red) }
+        asset.bitmap()
+        val placement = OverlaySpritePlacement(asset, 30f, 10f, scaleX = 2f, rotationDegrees = 90f)
+        val bitmap = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = android.graphics.Canvas(bitmap)
+            placement.transform(canvas)
+            asset.paint(canvas)
+            assertEquals(android.graphics.Color.RED, bitmap.getPixel(28, 20))
+            assertEquals(0, android.graphics.Color.alpha(bitmap.getPixel(31, 20)))
+            val task = FutureTask {
+                OverlayGlSprites(null, 64, 64).use { gl ->
+                    gl.draw(OverlaySpriteFrame(64, 64, listOf(placement)), swap = false)
+                    val pixel = ByteBuffer.allocateDirect(4)
+                    for ((x, y) in listOf(28 to 20, 31 to 20, 28 to 27)) {
+                        pixel.clear()
+                        GL.glReadPixels(x, 63 - y, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixel)
+                        assertEquals(android.graphics.Color.alpha(bitmap.getPixel(x, y)), pixel.get(3).toInt() and 255)
+                        if (x == 28 && y == 20) assertTrue((pixel.get(0).toInt() and 255) > 200)
+                    }
+                }
+            }
+            val thread = Thread(task, "OverlayConnectorPixels").apply { start() }
+            try { task.get(45, TimeUnit.SECONDS) } finally { thread.join(1000) }
+        } finally { bitmap.recycle() }
+    }
+
     @Test fun dedicatedGlesThreadDrawsPixelsAndReusesTextures() {
         val assets = List(22) { sprite().also { it.bitmap() } }
         val task = FutureTask {

@@ -121,6 +121,7 @@ class OverlayProductionComparisonAndroidTest {
             for (candidate in MapTrial.entries.flatMapIndexed { i, map -> trials.map { it.copy(ordinal = it.ordinal + i * trials.size, map = map) } }) {
                 instrumentation.runOnMainSync {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
+                    playback?.player?.let { it.setPlaybackSpeed(1f); it.seekTo(0L); it.play() }
                     trial.value = candidate
                 }
                 SystemClock.sleep(2_000)
@@ -141,7 +142,13 @@ class OverlayProductionComparisonAndroidTest {
                     playback?.player?.videoDecoderCounters?.let { it.ensureUpdated(); renderedBefore = it.renderedOutputBufferCount; droppedBefore = it.droppedBufferCount }
                 }
                 measurement.set(samples)
-                SystemClock.sleep(6_000)
+                SystemClock.sleep(1_500)
+                instrumentation.runOnMainSync { playback?.player?.pause() }
+                SystemClock.sleep(500)
+                instrumentation.runOnMainSync {
+                    playback?.player?.let { it.seekTo(100L); it.setPlaybackSpeed(1.5f); it.play() }
+                }
+                SystemClock.sleep(4_000)
                 measurement.set(null)
                 val elapsed = SystemClock.elapsedRealtime() - started
                 val cpuMs = Process.getElapsedCpuTime() - cpu
@@ -157,6 +164,9 @@ class OverlayProductionComparisonAndroidTest {
                     assertEquals(if (candidate.mode == OverlayRendererMode.GLES) 2 else 0, countViews(root, OverlayGlMarkerView::class.java))
                     val counters = playback?.player?.videoDecoderCounters
                     counters?.ensureUpdated()
+                    assertNotNull("Missing decoder counters", counters)
+                    assertTrue("No decoded output during trial", renderedBefore >= 0 &&
+                        requireNotNull(counters).renderedOutputBufferCount > renderedBefore)
                     Log.i("PitwallOverlayTrial", "backend=${candidate.mode} hints=${candidate.hints} trial=${candidate.ordinal} " +
                         "frames=${durations.size} elapsedMs=$elapsed cpuMs=$cpuMs p50Ns=${percentile(durations,50)} " +
                         "p95Ns=${percentile(durations,95)} p99Ns=${percentile(durations,99)} maxNs=${durations.last()} deadlineMisses=$deadlineMisses " +
@@ -228,6 +238,7 @@ class OverlayProductionComparisonAndroidTest {
         }
         val position = remember { mutableLongStateOf(0L) }
         var tick by remember { mutableIntStateOf(0) }
+        val pitTick by remember { derivedStateOf { position.longValue / 33L } }
         LaunchedEffect(Unit) {
             var start = -1L
             while (true) withFrameNanos { nanos ->
@@ -263,7 +274,7 @@ class OverlayProductionComparisonAndroidTest {
                 val density = LocalDensity.current
                 if (map == MapTrial.PIT) {
                     val w = with(density) { maxWidth.toPx() }; val h = with(density) { maxHeight.toPx() }
-                    val f = (tick * .013f).mod(1f)
+                    val f = (pitTick * .003f).mod(1f)
                     val data = PitCircleData(85_000L, initial.filter { it.number != "3" }.mapIndexed { i, car ->
                         OnCircle(car, (i / 21f + f).mod(1f), i.toFloat())
                     }, mapOf("3" to f), initial.associate { it.number to "+0.321" },

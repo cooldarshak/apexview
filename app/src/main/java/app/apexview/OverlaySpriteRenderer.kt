@@ -58,7 +58,13 @@ internal class OverlaySpriteAsset(
     }
 }
 internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x: Float, val y: Float,
-    val scaleX: Float = 1f, val scaleY: Float = 1f, val rotationDegrees: Float = 0f)
+    val scaleX: Float = 1f, val scaleY: Float = 1f, val rotationDegrees: Float = 0f) {
+    fun transform(canvas: AndroidCanvas) {
+        canvas.translate(x, y)
+        if (rotationDegrees != 0f) canvas.rotate(rotationDegrees)
+        if (scaleX != 1f || scaleY != 1f) canvas.scale(scaleX, scaleY)
+    }
+}
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
 
@@ -94,6 +100,23 @@ internal class OverlayFrameTicker(private val view: View,
     private var lastTime = Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
     private val probe = OverlayPerformanceProbe(owner)
+    private val frameAssets = HashSet<OverlaySpriteAsset>(128)
+    private fun validate(frame: OverlaySpriteFrame) {
+        check(frame.width == view.width && frame.height == view.height)
+        var bytes = 0L
+        frameAssets.clear()
+        try {
+            for (sprite in frame.sprites) {
+                check(sprite.x.isFinite() && sprite.y.isFinite() &&
+                    sprite.scaleX.isFinite() && sprite.scaleX > 0f &&
+                    sprite.scaleY.isFinite() && sprite.scaleY > 0f && sprite.rotationDegrees.isFinite())
+                if (frameAssets.add(sprite.asset)) {
+                    bytes += sprite.asset.bytes
+                    check(frameAssets.size <= 128 && bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
+                }
+            }
+        } finally { frameAssets.clear() }
+    }
     fun update(value: OverlaySpriteSource) { source = value; dirty = true }
     fun attach() {
         if (attached) return
@@ -114,6 +137,7 @@ internal class OverlayFrameTicker(private val view: View,
                 if (dirty || (now != lastTime && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
+                    validate(frame)
                     present(frame)
                     probe.record(System.nanoTime() - start, frame.sprites.size, if (dirty) 1 else 0)
                     lastTime = now; lastFrameNs = frameTimeNanos; dirty = false
@@ -180,9 +204,7 @@ internal class OverlayNativeMarkerView(context: Context, private val failed: () 
         try {
             for (sprite in current.sprites) {
                 val saved = canvas.save()
-                canvas.translate(sprite.x, sprite.y)
-                if (sprite.rotationDegrees != 0f) canvas.rotate(sprite.rotationDegrees)
-                if (sprite.scaleX != 1f || sprite.scaleY != 1f) canvas.scale(sprite.scaleX, sprite.scaleY)
+                sprite.transform(canvas)
                 try {
                     if (canvas.isHardwareAccelerated) canvas.drawRenderNode(retained.node(sprite.asset))
                     else sprite.asset.paint(canvas)
