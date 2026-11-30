@@ -18,7 +18,9 @@ internal object SceneBufferQueueEvidence {
             SceneFrameRatePolicy.isIntegerRefreshMultiple(refreshHz, expectedFps.toDouble()).toString()
         else "UNKNOWN"
         return "cadenceWindowNs=$windowNs observedLatchMilliFps=${rate(latched)} " +
-            "observedSubmitMilliFps=${rate(submitted)} refreshMultiple=$multiple physicalPresentation=NOT_MEASURED"
+            "observedSubmitMilliFps=${rate(submitted)} refreshMultiple=$multiple " +
+            "observedLatchMinusSubmit=${if (latched >= 0L && submitted >= 0L) latched - submitted else Long.MIN_VALUE} " +
+            "latchMinusSubmitIsQueueDepth=false physicalPresentation=NOT_MEASURED"
     }
 
     fun stage(latched: Long, submitted: Long, callbackGaps: Long, slowSwaps: Long,

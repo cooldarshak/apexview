@@ -46,6 +46,22 @@ class ArchiveCompositionStartupTest {
         assertTrue(restored)
     }
 
+    @Test fun preflightFailureRecordsElapsedTimeWithoutTouchingDecoder() = runBlocking {
+        var clock = 0L
+        val stages = mutableListOf<Pair<String, Long>>()
+        val failure = IOException("network")
+        val startup = ArchiveCompositionStartup(stage = { stage, ms -> stages.add(stage to ms) },
+            nowNs = { clock })
+        try {
+            startup.start<Unit>(preflight = { clock = 2_000_000_000L; throw failure },
+                releaseSources = { fail("Decoder touched") }, replaceHost = { fail("Host replaced") },
+                restoreSources = { fail("No rollback necessary") }, dispose = { fail("No output") })
+            fail("Expected preflight failure")
+        } catch (error: IOException) { assertSame(failure, error) }
+        assertEquals(listOf("PREFLIGHT" to 0L, "PREFLIGHT_FAILED" to 2000L), stages)
+        assertFalse(startup.sourceDecodersTouched)
+    }
+
     @Test fun permanentPreflightFailurePreservesPlayingSources() = runBlocking {
         for (reason in listOf("HLS-only offer", "DASH unavailable", "HEVC incompatible", "Fragment alignment failure", "DRM incompatible")) {
             var playingSources = 3

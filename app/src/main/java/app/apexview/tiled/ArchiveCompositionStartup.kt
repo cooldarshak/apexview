@@ -33,7 +33,15 @@ internal class ArchiveCompositionStartup(
             validatePrepared()
         }
         mark("PREFLIGHT")
-        val prepared = preflight() // Failure here must never change a playing source.
+        val prepared = try {
+            preflight()
+        } catch (error: Throwable) {
+            // The most expensive startup stage can fail before any decoder
+            // is touched. Report it without changing rollback semantics.
+            try { mark(if (error is kotlinx.coroutines.CancellationException) "PREFLIGHT_SUPERSEDED" else "PREFLIGHT_FAILED") }
+            catch (diagnosticError: Throwable) { if (diagnosticError !== error) error.addSuppressed(diagnosticError) }
+            throw error
+        }
         var primaryFailure: Throwable? = null
         try {
             mark("VALIDATED")
