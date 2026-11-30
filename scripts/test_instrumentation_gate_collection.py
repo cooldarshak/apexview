@@ -27,7 +27,13 @@ case "$*" in
   'shell am instrument '*)
     while [[ "$1" != "-e" ]]; do shift; done
     name="${3##*.}"
-    echo "$name" >> "$CALLS"
+    if [[ "$name" == "OverlayProductionComparisonAndroidTest" ]]; then
+      scope="${6}"
+      echo "$scope" > "$CURRENT_SCOPE"
+      echo "$name-$scope" >> "$CALLS"
+    else
+      echo "$name" >> "$CALLS"
+    fi
     case ",$FAILURES," in
       *",$name,"*) echo 'FAILURES!!!'; exit 1 ;;
     esac
@@ -39,10 +45,15 @@ case "$*" in
       *) echo 'OK (1 test)' ;;
     esac ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
-    for map in TRACK EDGE PIT; do
-      if [[ "$map" != "$MISSING_MAP" ]]; then
-        for i in 1 2 3 4 5 6; do
-          echo "map=$map fixture=22drivers_22rows_clear2tile"
+    scope="$(cat "$CURRENT_SCOPE")"
+    maps="TRACK EDGE PIT"
+    trials="1 2 3 4 5 6"
+    if [[ "$scope" == "TOWER" || "$scope" == "OFF" ]]; then maps="TRACK"; fi
+    if [[ "$scope" == "OFF" ]]; then trials="1 2"; fi
+    for map in $maps; do
+      if [[ "$scope:$map" != "$MISSING_MAP" ]]; then
+        for i in $trials; do
+          echo "map=$map fixture=22drivers_22rows_clear2tile scope=$scope"
         done
       fi
     done ;;
@@ -57,7 +68,7 @@ exit 0
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        RUNNER_TEMP=str(root), PITWALL_G0_BASELINE_APK=str(root/"baseline.apk"),
                        CALLS=str(calls), FAILURES=",".join(failures),
-                       MISSING_MAP=missing_map, PITWALL_TEST_PROFILE="")
+                       MISSING_MAP=missing_map, CURRENT_SCOPE=str(root/"scope"), PITWALL_TEST_PROFILE="")
             result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else []),
                                     cwd=root, env=env, capture_output=True, text=True, timeout=20)
             return result, calls.read_text().splitlines()
@@ -66,8 +77,8 @@ exit 0
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 12)
-        self.assertEqual(len(set(calls)), 12)
+        self.assertEqual(len(calls), 15)
+        self.assertEqual(len(set(calls)), 15)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -75,7 +86,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 15)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -84,10 +95,10 @@ exit 0
         self.assertIn("Mandatory instrumentation failed: ArchitectureGAAndroidTest", result.stderr)
 
     def test_missing_map_evidence_is_fatal(self):
-        result, calls = self.run_runner([], missing_map="PIT")
+        result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 12)
-        self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-PIT", result.stderr)
+        self.assertEqual(len(calls), 15)
+        self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

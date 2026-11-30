@@ -51,11 +51,13 @@ run_required_instrumentation() {
   local class_name="$1"
   local expected_footer="$2"
   local output="$3"
+  local -a extra=()
+  if [[ $# -ge 4 ]]; then extra=(-e overlayScope "$4"); fi
   local attempt
   for attempt in 1 2; do
     wait_for_android_services
     if adb shell am instrument -w \
-        -e class "$class_name" \
+        -e class "$class_name" "${extra[@]}" \
         app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner \
         > "$output" 2>&1; then
       if grep -Fq "$expected_footer" "$output"; then
@@ -192,19 +194,31 @@ run_overlay_comparison_gate
 
 # Actual production map/tower Compose tree, native/GL foregrounds and clear
 # synthetic two-camera HEVC playback. Relative emulator measurements only.
-production_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}.txt"
-adb logcat -c
-run_required_instrumentation \
-  app.apexview.OverlayProductionComparisonAndroidTest \
-  'OK (1 test)' "$production_report" || failed_gates+=("OverlayProductionComparisonAndroidTest")
-adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I ApexviewSingleDecoder:I MediaCodecVideoRenderer:I ExoPlayerImplInternal:W '*:S' >> "$production_report" || true
-for map_mode in TRACK EDGE PIT; do
-  if [[ "$(grep -c "map=$map_mode fixture=22drivers_22rows_clear2tile" "$production_report" || true)" -ne 6 ]]; then
-    echo "Expected six paired production renderer trials for $map_mode" >> "$production_report"
-    failed_gates+=("OverlayProductionComparisonEvidence-$map_mode")
-  fi
-done
-cat "$production_report" >> "$report"
+run_production_scope() {
+  local scope="$1" expected="$2"
+  shift 2
+  local suffix=""
+  if [[ "$scope" != "BOTH" ]]; then suffix="-$scope"; fi
+  local production_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}$suffix.txt"
+  adb logcat -c
+  run_required_instrumentation \
+    app.apexview.OverlayProductionComparisonAndroidTest \
+    'OK (1 test)' "$production_report" "$scope" || failed_gates+=("OverlayProductionComparisonAndroidTest-$scope")
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I ApexviewSingleDecoder:I MediaCodecVideoRenderer:I ExoPlayerImplInternal:W '*:S' >> "$production_report" || true
+  local map_mode
+  for map_mode in "$@"; do
+    if [[ "$(grep -c "map=$map_mode fixture=22drivers_22rows_clear2tile scope=$scope" "$production_report" || true)" -ne "$expected" ]]; then
+      echo "Expected $expected production renderer trials for $scope/$map_mode" >> "$production_report"
+      failed_gates+=("OverlayProductionComparisonEvidence-$scope-$map_mode")
+    fi
+  done
+  cat "$production_report" >> "$report"
+}
+# Separate invocations retain all raw trial rows even on a small logcat ring.
+run_production_scope BOTH 6 TRACK EDGE PIT
+run_production_scope MAP 6 TRACK EDGE PIT
+run_production_scope TOWER 6 TRACK
+run_production_scope OFF 2 TRACK
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
