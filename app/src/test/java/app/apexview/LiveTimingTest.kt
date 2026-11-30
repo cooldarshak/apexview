@@ -19,6 +19,28 @@ import kotlin.math.sin
  * 7-digit fractional timestamps.
  */
 class LiveTimingTest {
+    @Test fun boundedLiveFrameInboxFailsInsteadOfDroppingDeltas() {
+        val inbox = LiveFrameInbox(2, 8)
+        assertTrue(inbox.offer("abcd"))
+        assertTrue(inbox.offer("efgh"))
+        assertEquals(false, inbox.offer("i"))
+        assertEquals("abcd", inbox.frames.tryReceive().getOrNull())
+        inbox.consumed("abcd")
+        assertEquals("efgh", inbox.frames.tryReceive().getOrNull())
+        inbox.consumed("efgh")
+        assertTrue(inbox.frames.tryReceive().exceptionOrNull() is java.io.IOException)
+        assertEquals(false, inbox.offer("j"))
+        inbox.cancel()
+    }
+    @Test fun liveFrameQueueReleasesBudgetWhenConsumedAndBoundsCount() {
+        val inbox = LiveFrameInbox(1, 4)
+        assertTrue(inbox.offer("abcd"))
+        assertEquals("abcd", inbox.frames.tryReceive().getOrNull())
+        inbox.consumed("abcd")
+        assertTrue(inbox.offer("a"))
+        assertEquals(false, inbox.offer("b"))
+        inbox.cancel()
+    }
     private val archive = LiveTimingArchive("token", "test")
     private val t0 = Instant.parse("2026-10-24T20:00:00Z").toEpochMilli()
 

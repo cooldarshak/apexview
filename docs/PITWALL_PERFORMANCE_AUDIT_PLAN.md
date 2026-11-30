@@ -6183,3 +6183,7 @@ Exact-source run 981 (46405666263) at 12dd1fe passed both host proofs, JVM/build
 
 ### R4-05 / B972-11 direct surface callback ownership
 A SurfaceHolder already valid on attach can dispatch a duplicate surfaceCreated. Make the availability epoch idempotent so that callback cannot reset the rebind/first-frame budget. Real destroy/recreate and explicit rebind still advance the acknowledgement boundary. Added JVM duplicate callback regression. No decoder, DRM or surface type changes; exact-source CI required.
+
+
+### B972-02/13 and R4-01/06 live connection ownership
+The live recorder service and viewer acquired the shared connection monitor on Main while recording migration/flush can hold it; recorder destruction also synchronously closed the writer. Move acquisition and release off Main with cancellation cleanup and atomic handle close. Guard recording, status and delivery by connection generation so a canceled socket cannot mutate a replacement. Remove two pre-31 recorder branches, retaining permission and foreground data-sync policy. Replace unlimited SignalR frame queue with 128 items and 8 Mi UTF-16 characters; overflow terminates/reconnects explicitly rather than silently dropping deltas. Add actual channel budget/order regressions. This addresses a source-proven main-thread risk and an unbounded queue, not proof of the historical ANR cause or real F1 network recovery. Exact-source CI pending.

@@ -75,7 +75,8 @@ object LiveConnection {
         .build()
 
     // Guarded by `this`.
-    private var job: Job? = null
+    @Volatile private var job: Job? = null
+    private var generation = 0L
     private var users = 0
     private val listeners = mutableListOf<Listener>()
     private var writer: Writer? = null
@@ -90,22 +91,37 @@ object LiveConnection {
 
     /** A user of the connection; closing the last one disconnects. */
     class Handle internal constructor() {
-        private var open = true
+        private val open = AtomicBoolean(true)
         fun close() {
-            if (!open) return
-            open = false
-            release()
+            if (open.compareAndSet(true, false)) release()
         }
+        fun closeAsync() { scope.launch(Dispatchers.IO) { close() } }
     }
 
     /** Connects (or joins the connection already up). [token] is used until a newer one is saved. */
+    // The writer monitor can be held during disk flush or recording migration.
+    // Acquire on IO; if dispatch back to the caller is cancelled, retire the
+    // acquired reference instead of leaking the connection.
+    suspend fun open(context: Context, token: String, userAgent: String): Handle {
+        var acquired: Handle? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                acquire(context, token, userAgent).also { acquired = it }
+            }
+        } catch (error: CancellationException) {
+            acquired?.closeAsync()
+            throw error
+        }
+    }
+
     @Synchronized
-    fun open(context: Context, token: String, userAgent: String): Handle {
+    private fun acquire(context: Context, token: String, userAgent: String): Handle {
         users++
         if (job == null) {
             val app = context.applicationContext
             ready = false
-            job = scope.launch { run(app, token, userAgent) }
+            val owner = ++generation
+            job = scope.launch(Dispatchers.IO) { run(app, token, userAgent, owner) }
         }
         return Handle()
     }
@@ -114,6 +130,7 @@ object LiveConnection {
     private fun release() {
         users--
         if (users > 0) return
+        generation++
         job?.cancel()
         job = null
         ready = false
@@ -124,7 +141,7 @@ object LiveConnection {
     }
 
     /** Whether something (the recorder) is keeping the connection up. */
-    val connected: Boolean @Synchronized get() = job != null
+    val connected: Boolean get() = job != null
 
     /**
      * Gives [listener] everything kept for the session live now, then each message as it comes.
@@ -204,37 +221,41 @@ object LiveConnection {
 
     private var recording: File? = null
 
-    private suspend fun run(context: Context, firstToken: String, userAgent: String) = kotlinx.coroutines.coroutineScope {
-        synchronized(this@LiveConnection) { recording = File(context.cacheDir, "live/recording.txt") }
+    private suspend fun run(context: Context, firstToken: String, userAgent: String, owner: Long) = kotlinx.coroutines.coroutineScope {
+        synchronized(this@LiveConnection) {
+            if (owner != generation) return@coroutineScope
+            recording = File(context.cacheDir, "live/recording.txt")
+        }
         launch {
             while (true) {
                 delay(FLUSH_MS)
-                synchronized(this@LiveConnection) { runCatching { writer?.flush() } }
+                synchronized(this@LiveConnection) { if (owner == generation) runCatching { writer?.flush() } }
             }
         }
         while (true) {
             val token = TokenStore.load(context) ?: firstToken
             try {
-                setStatus("Connecting to live timing…")
-                connectOnce(token, userAgent)
+                setStatus("Connecting to live timing…", owner)
+                connectOnce(token, userAgent, owner)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setStatus("Live timing dropped (${e.message}); reconnecting…")
+                setStatus("Live timing dropped (${e.message}); reconnecting…", owner)
             }
             delay(RECONNECT_MS)
         }
     }
 
-    private fun setStatus(text: String?) = synchronized(this) {
+    private fun setStatus(text: String?, owner: Long) = synchronized(this) {
+        if (owner != generation) return@synchronized
         status = text
         listeners.forEach { it.onStatus(text) }
     }
 
     /** One connection, until it closes. */
-    private suspend fun connectOnce(token: String, userAgent: String) {
+    private suspend fun connectOnce(token: String, userAgent: String, owner: Long) {
         val negotiated = withContext(Dispatchers.IO) { negotiate(token, userAgent) }
-        val inbox = Channel<String>(Channel.UNLIMITED)
+        val inbox = LiveFrameInbox()
         // The token goes in the URL too: browsers can't set headers on a WebSocket, so SignalR
         // servers commonly read it from access_token there.
         val request = Request.Builder()
@@ -249,7 +270,7 @@ object LiveConnection {
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                inbox.trySend(text)
+                if (!inbox.offer(text)) webSocket.cancel()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -262,7 +283,9 @@ object LiveConnection {
         })
         try {
             var subscribed = false
-            for (frame in inbox) {
+            for (frame in inbox.frames) {
+                inbox.consumed(frame)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 for (raw in frame.split(RS)) {
                     if (raw.isBlank()) continue
                     val message = JSONObject(raw)
@@ -281,14 +304,14 @@ object LiveConnection {
                         1 -> if (ready && message.optString("target") == "feed") {
                             val args = message.optJSONArray("arguments") ?: continue
                             val data = args.opt(1) ?: continue
-                            deliver(Message(args.optString(0), data, parseUtc(args.optString(2)), false))
+                            deliver(Message(args.optString(0), data, parseUtc(args.optString(2)), false), owner)
                         }
                         3 -> {
                             message.optString("error").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
                             val state = message.optJSONObject("result") ?: continue
                             Log.i(TAG, "subscribed: " + state.keys().asSequence().joinToString())
-                            subscribedTo(state)
-                            setStatus(null)
+                            subscribedTo(state, owner)
+                            setStatus(null, owner)
                         }
                         6 -> socket.send("""{"type":6}""" + RS)
                         7 -> throw IOException(message.optString("error").ifEmpty { "the server closed the connection" })
@@ -296,6 +319,7 @@ object LiveConnection {
                 }
             }
         } finally {
+            inbox.cancel()
             socket.cancel()
         }
     }
@@ -304,10 +328,11 @@ object LiveConnection {
      * The state on subscribing. Carries on the file if it's this session's (the app restarted,
      * or the connection dropped), else starts it afresh.
      */
-    private fun subscribedTo(state: JSONObject) {
+    private fun subscribedTo(state: JSONObject, owner: Long) {
         val path = state.optJSONObject("SessionInfo")?.optString("Path").orEmpty()
         val now = System.currentTimeMillis()
         synchronized(this) {
+            if (owner != generation) return
             val file = recording ?: return
             if (recordedPath == null) {
                 if (!file.exists()) adoptOldRecording(file, path)
@@ -337,7 +362,7 @@ object LiveConnection {
             // drop) are changes like any other.
             val opening = !stateKept
             stateKept = true
-            state.keys().forEach { topic -> state.opt(topic)?.let { deliver(Message(topic, it, now, opening)) } }
+            state.keys().forEach { topic -> state.opt(topic)?.let { deliver(Message(topic, it, now, opening), owner) } }
             ready = true
         }
     }
@@ -365,7 +390,8 @@ object LiveConnection {
         file.parentFile?.listFiles()?.filter { it != file }?.forEach { it.delete() }
     }
 
-    private fun deliver(message: Message) = synchronized(this) {
+    private fun deliver(message: Message, owner: Long) = synchronized(this) {
+        if (owner != generation) return@synchronized
         if (message.topic != "CarData.z" && message.topic != "Heartbeat") writer?.let { out ->
             runCatching {
                 out.write(message.topic + '\t' + message.utc + '\t' + (if (message.opening) '1' else '0') + '\t' + message.data + '\n')
@@ -423,4 +449,25 @@ object LiveConnection {
     )
     private const val RECONNECT_MS = 5_000L
     private const val FLUSH_MS = 2_000L
+}
+
+/** Bound both item count and queued UTF-16 characters. Overflow explicitly
+ * fails the socket; the subscriber reconnects and receives a fresh state.
+ * Never silently drop individual SignalR deltas. One consumer owns decoding. */
+internal class LiveFrameInbox(private val maxFrames: Int = 128, private val maxChars: Long = 8L * 1024 * 1024) {
+    val frames = Channel<String>(maxFrames)
+    private var chars = 0L
+    private var closed = false
+    @Synchronized fun offer(frame: String): Boolean {
+        if (closed) return false
+        if (frame.length.toLong() > maxChars - chars || !frames.trySend(frame).isSuccess) {
+            close(IOException("Live timing frame queue exceeded its bounded budget"))
+            return false
+        }
+        chars += frame.length
+        return true
+    }
+    @Synchronized fun consumed(frame: String) { chars = (chars - frame.length).coerceAtLeast(0L) }
+    @Synchronized fun close(error: IOException) { closed = true; frames.close(error) }
+    @Synchronized fun cancel() { closed = true; frames.cancel(); chars = 0L }
 }

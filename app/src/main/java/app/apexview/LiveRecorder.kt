@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import android.webkit.WebSettings
@@ -94,7 +93,7 @@ object LiveRecording {
         val at = s.startMs - LEAD_MS
         val intent = pending(context, s)
         // Exact, so Android lets the alarm start the recorder from the background.
-        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+        if (alarms.canScheduleExactAlarms()) {
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
         } else {
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
@@ -157,6 +156,7 @@ class RecordingReceiver : BroadcastReceiver() {
 class LiveRecorderService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var handle: LiveConnection.Handle? = null
+    private var opening: Job? = null
     private var stopAt: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -169,20 +169,18 @@ class LiveRecorderService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Live session"
         val until = intent?.getLongExtra(EXTRA_UNTIL, 0L)?.takeIf { it > 0 } ?: (System.currentTimeMillis() + 3 * 3_600_000L)
         val notification = notification(title)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         val token = TokenStore.load(this)
         if (token == null || until <= System.currentTimeMillis()) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (handle == null) {
+        if (handle == null && opening?.isActive != true) {
             val userAgent = runCatching { WebSettings.getDefaultUserAgent(this).replace("; wv", "") }.getOrDefault("Mozilla/5.0")
-            handle = LiveConnection.open(this, token, userAgent)
-            Log.i("ApexviewLive", "recorder started for $title")
+            opening = scope.launch {
+                handle = LiveConnection.open(applicationContext, token, userAgent)
+                Log.i("ApexviewLive", "recorder started for $title")
+            }
         }
         stopAt?.cancel()
         stopAt = scope.launch {
@@ -198,9 +196,10 @@ class LiveRecorderService : Service() {
     }
 
     override fun onDestroy() {
-        handle?.close()
-        handle = null
         scope.cancel()
+        opening = null
+        handle?.closeAsync()
+        handle = null
         Log.i("ApexviewLive", "recorder stopped")
         super.onDestroy()
     }
