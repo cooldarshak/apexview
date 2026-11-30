@@ -213,11 +213,11 @@ internal class OverlayNativeSpriteCache {
     }
 }
 
-internal class OverlayNativeMarkerView(context: Context, private val failed: () -> Unit) : View(context) {
+internal class OverlayNativeMarkerView(context: Context, private val role: String = "map", private val failed: () -> Unit) : View(context) {
     private val retained = OverlayNativeSpriteCache()
     private var frame: OverlaySpriteFrame? = null
-    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "map-native-sample", failed)
-    private val probe = OverlayPerformanceProbe("map-native-record-replay")
+    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "$role-native-sample", failed)
+    private val probe = OverlayPerformanceProbe("$role-native-record-replay")
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false }
     fun update(source: OverlaySpriteSource) = ticker.update(source)
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
@@ -250,7 +250,7 @@ internal class OverlayNativeMarkerView(context: Context, private val failed: () 
 }
 
 /** Transparent overlay-only TextureView. No decoder ownership or video readback. */
-internal class OverlayGlMarkerView(context: Context, private val failed: () -> Unit) :
+internal class OverlayGlMarkerView(context: Context, private val role: String = "map", private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
     private val assets = HashSet<OverlaySpriteAsset>(64)
@@ -267,7 +267,7 @@ internal class OverlayGlMarkerView(context: Context, private val failed: () -> U
                 active.submit(frame)
             } finally { assets.clear() }
         }
-    }, "map-gl-sample-submit", failed)
+    }, "$role-gl-sample-submit", failed)
     init {
         isOpaque = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -278,7 +278,7 @@ internal class OverlayGlMarkerView(context: Context, private val failed: () -> U
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        worker = OverlayGlWorker(context.applicationContext, surface, failed); ticker.invalidateScene()
+        worker = OverlayGlWorker(context.applicationContext, surface, role, failed); ticker.invalidateScene()
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         ticker.invalidateScene()
@@ -292,7 +292,7 @@ internal class OverlayGlMarkerView(context: Context, private val failed: () -> U
     }
 }
 
-private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val failed: () -> Unit) {
+private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val role: String, private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context)
     private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
@@ -302,9 +302,9 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
     private val closed = AtomicBoolean(false)
     private val failureReported = AtomicBoolean(false)
     private var gl: OverlayGlSprites? = null
-    private val probe = OverlayPerformanceProbe("map-gl-render-swap")
-    private val submitProbe = OverlayPerformanceProbe("map-gl-render-submit")
-    private val swapProbe = OverlayPerformanceProbe("map-gl-swap")
+    private val probe = OverlayPerformanceProbe("$role-gl-render-swap")
+    private val submitProbe = OverlayPerformanceProbe("$role-gl-render-submit")
+    private val swapProbe = OverlayPerformanceProbe("$role-gl-swap")
     private val overwritten = java.util.concurrent.atomic.AtomicLong()
     fun submit(frame: OverlaySpriteFrame) {
         if (closed.get() || failureReported.get()) return
@@ -321,7 +321,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                     val before = renderer.uploads
                     val renderStarted = System.nanoTime()
                     val tracing = android.os.Trace.isEnabled()
-                    if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.submit")
+                    if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.submit")
                     try { renderer.draw(frame, swap = false) } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
@@ -330,7 +330,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                     val uploads = (renderer.uploads - before).toInt()
                     submitProbe.record(work, frame.sprites.size, uploads)
                     val swapStarted = System.nanoTime()
-                    if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.swap")
+                    if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.swap")
                     try { renderer.swap() } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
@@ -365,13 +365,13 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
 
 @Composable
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
-    source: OverlaySpriteSource, onNativeFailure: () -> Unit) {
+    source: OverlaySpriteSource, role: String = "map", onNativeFailure: () -> Unit) {
     var glFailed by remember(mode) { mutableStateOf(false) }
     if (mode == OverlayRendererMode.GLES && !glFailed) {
-        AndroidView(factory = { OverlayGlMarkerView(it) { glFailed = true } },
+        AndroidView(factory = { OverlayGlMarkerView(it, role) { glFailed = true } },
             modifier = modifier, update = { it.update(source) })
     } else {
-        AndroidView(factory = { OverlayNativeMarkerView(it, onNativeFailure) },
+        AndroidView(factory = { OverlayNativeMarkerView(it, role, onNativeFailure) },
             modifier = modifier, update = { it.update(source) })
     }
 }

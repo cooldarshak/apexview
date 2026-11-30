@@ -327,7 +327,7 @@ internal fun TimingTowerContents(
                                 OverlaySpriteFrame(width, height, out)
                             }
                         }
-                        OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeFailed = true }
+                        OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "tower") { nativeFailed = true }
                     }
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(rows, key = { it.first }) { (number, state) ->

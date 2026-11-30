@@ -462,7 +462,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             }
             OverlaySpriteFrame(w, h, sprites)
         }
-        OverlayMarkerHost(rendererMode, layer, source) { nativeFailed = true }
+        OverlayMarkerHost(rendererMode, layer, source, role = "pit") { nativeFailed = true }
     }
     }
     // On the circle a tap chooses the car, as holding does on the other maps.

@@ -965,7 +965,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
             // TextureView (which changes overlap transparency).
-            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeMarkerFailed = true }
+            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "track") { nativeMarkerFailed = true }
         } else Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
@@ -1654,7 +1654,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     { point -> markerScene.safety(point, sprites) })
                 OverlaySpriteFrame(w, h, sprites)
             }
-            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeMarkerFailed = true }
+            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "edge") { nativeMarkerFailed = true }
         } else Canvas(layer) {
             val start = System.nanoTime()
             val mediaTime = motion?.positionMs?.value ?: now
