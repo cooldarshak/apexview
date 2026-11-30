@@ -9,6 +9,25 @@ class OverlayRendererComparisonTest {
         assertEquals(OverlayRendererMode.COMPOSE, OverlayRendererMode.fromPreference("unsupported"))
         OverlayRendererMode.entries.forEach { assertEquals(it, OverlayRendererMode.fromPreference(it.name)) }
     }
+    @Test fun terminalMailboxCannotBeReopenedByRacingPublisher() {
+        repeat(50) {
+            val queue = OverlayLatestFrame<Int>()
+            val start = java.util.concurrent.CountDownLatch(1)
+            val writer = Thread {
+                start.await()
+                repeat(1_000) { queue.publish(it) }
+            }
+            writer.start()
+            start.countDown()
+            queue.close()
+            writer.join(2_000)
+            assertFalse(writer.isAlive)
+            queue.clear()
+            assertFalse(queue.publish(5))
+            assertFalse(queue.hasFrame())
+            assertNull(queue.take())
+        }
+    }
     @Test fun latestFrameWinsAndPauseDoesNotReplayOldFrames() {
         val queue = OverlayLatestFrame<Int>()
         repeat(10_000) { queue.publish(it) }

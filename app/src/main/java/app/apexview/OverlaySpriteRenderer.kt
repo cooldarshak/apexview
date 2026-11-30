@@ -62,11 +62,26 @@ internal data class OverlaySpriteFrame(val width: Int, val height: Int, val spri
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
 
 internal class OverlayLatestFrame<T : Any> {
-    private val latest = AtomicReference<T?>(null)
-    fun publish(frame: T): Boolean = latest.getAndSet(frame) != null
-    fun take(): T? = latest.getAndSet(null)
-    fun hasFrame(): Boolean = latest.get() != null
-    fun clear() { latest.set(null) }
+    private val terminal = Any()
+    private val latest = AtomicReference<Any?>(null)
+    fun publish(frame: T): Boolean {
+        while (true) {
+            val previous = latest.get()
+            if (previous === terminal) return false
+            if (latest.compareAndSet(previous, frame)) return previous != null
+        }
+    }
+    @Suppress("UNCHECKED_CAST")
+    fun take(): T? {
+        while (true) {
+            val previous = latest.get()
+            if (previous == null || previous === terminal) return null
+            if (latest.compareAndSet(previous, null)) return previous as T
+        }
+    }
+    fun hasFrame(): Boolean = latest.get().let { it != null && it !== terminal }
+    fun clear() { take() }
+    fun close() { latest.getAndSet(terminal) }
 }
 
 internal class OverlayFrameTicker(private val view: View,
@@ -155,7 +170,7 @@ internal class OverlayNativeMarkerView(context: Context, private val failed: () 
         ticker.detach(); retained.clear(); frame = null; super.onDetachedFromWindow()
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh); ticker.invalidateScene()
+        super.onSizeChanged(w, h, oldw, oldh); frame = null; invalidate(); ticker.invalidateScene()
     }
     override fun onDraw(canvas: AndroidCanvas) {
         val current = frame ?: return
@@ -270,7 +285,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                 }
             } catch (error: Exception) {
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK " + error.javaClass.simpleName)
-                mailbox.clear(); failureReported.set(true)
+                failureReported.set(true); mailbox.close()
                 main.post { if (!closed.get()) failed() }
             } finally {
                 scheduled.set(false)
@@ -280,14 +295,14 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
     }
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        mailbox.clear()
+        mailbox.close()
         handler.post {
             try { gl?.close() } catch (error: Exception) {
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
             } finally {
-                hint.close()
-                surface.release()
-                thread.quitSafely()
+                try { hint.close() } finally {
+                    try { surface.release() } finally { thread.quitSafely() }
+                }
             }
         }
     }

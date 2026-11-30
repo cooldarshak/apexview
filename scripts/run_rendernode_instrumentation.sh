@@ -198,10 +198,12 @@ run_required_instrumentation \
   app.apexview.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$production_report" || failed_gates+=("OverlayProductionComparisonAndroidTest")
 adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I '*:S' >> "$production_report" || true
-if [[ "$(grep -c 'fixture=22drivers_22rows_clear2tile' "$production_report" || true)" -ne 6 ]]; then
-  echo "Expected six paired production renderer trials" >> "$production_report"
-  failed_gates+=("OverlayProductionComparisonEvidence")
-fi
+for map_mode in TRACK EDGE; do
+  if [[ "$(grep -c "map=$map_mode fixture=22drivers_22rows_clear2tile" "$production_report" || true)" -ne 6 ]]; then
+    echo "Expected six paired production renderer trials for $map_mode" >> "$production_report"
+    failed_gates+=("OverlayProductionComparisonEvidence-$map_mode")
+  fi
+done
 cat "$production_report" >> "$report"
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
