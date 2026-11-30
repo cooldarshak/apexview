@@ -1,9 +1,11 @@
 import {quads,fitScene} from './receiver-model.mjs';
-import {attachCastScene} from './cast-scene-controller.mjs';
+import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#scene'),status=document.querySelector('#status');
 const gl=canvas.getContext('webgl',{alpha:false,preserveDrawingBuffer:false});
 let scene=null,geometry=[],reported=false,failed=false,channel=null,loadReady=false;
 let loadEpoch=0, frameSerial=0, uploadedFrame=null, videoCallback=null;
+let layoutRevision=0, uploadedLayout=-1;
+const drawGate=new ReceiverDrawGate();
 const hasVideoCallback=typeof video.requestVideoFrameCallback==='function';
 function watchVideoFrame(epoch){
   if(!hasVideoCallback)return;
@@ -13,12 +15,12 @@ function watchVideoFrame(epoch){
   });
 }
 function resetFrameOwner(){
-  loadEpoch++;frameSerial=0;uploadedFrame=null;loadReady=false;
+  loadEpoch++;frameSerial=0;uploadedFrame=null;loadReady=false;drawGate.invalidate();
   if(videoCallback!==null&&typeof video.cancelVideoFrameCallback==='function')
     video.cancelVideoFrameCallback(videoCallback);
   watchVideoFrame(loadEpoch);
 }
-video.addEventListener('loadeddata',()=>{loadReady=true;uploadedFrame=null;});
+video.addEventListener('loadeddata',()=>{loadReady=true;uploadedFrame=null;drawGate.invalidate();});
 const message=text=>{status.textContent=text;status.hidden=!text;};
 function shader(type,code){
   const s=gl.createShader(type);gl.shaderSource(s,code);gl.compileShader(s);
@@ -47,27 +49,37 @@ function render(){
     try{
       // Logical phone coordinates stay unchanged; the TV's graphics plane sets raster size.
       const fit=fitScene(scene.width,scene.height,innerWidth,innerHeight);
-      for(const k in fit)canvas.style[k]=fit[k]+'px';
+      for(const k in fit){const value=fit[k]+'px';if(canvas.style[k]!==value)canvas.style[k]=value;}
       const w=Math.max(1,Math.round(fit.width)),h=Math.max(1,Math.round(fit.height));
-      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-      gl.viewport(0,0,w,h);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.bindTexture(gl.TEXTURE_2D,resources.texture);
-      // Upload at video cadence, not display cadence. Keep drawing the cached
-      // texture for geometry changes, including paused playback.
       const frame=hasVideoCallback?frameSerial:
         (video.getVideoPlaybackQuality?.().totalVideoFrames??video.currentTime);
-      if(uploadedFrame!==frame){
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
-        uploadedFrame=frame;
+      if(drawGate.needsDraw(frame,layoutRevision,w,h)){
+        if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+        gl.viewport(0,0,w,h);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindTexture(gl.TEXTURE_2D,resources.texture);
+        // Upload at video cadence, not display cadence.
+        if(uploadedFrame!==frame){
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
+          uploadedFrame=frame;
+        }
+        // Geometry changes only with a validated scene message. Pack into two
+        // bounded buffers once rather than uploading each quad each RAF.
+        if(uploadedLayout!==layoutRevision){
+          const positions=new Float32Array(geometry.length*8),uv=new Float32Array(geometry.length*8);
+          geometry.forEach((q,i)=>{positions.set(q.positions,i*8);uv.set(q.texture,i*8);});
+          [positions,uv].forEach((values,i)=>{
+            gl.bindBuffer(gl.ARRAY_BUFFER,resources.buffers[i]);
+            gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
+            gl.vertexAttribPointer(resources.attrs[i],2,gl.FLOAT,false,0,0);
+          });
+          uploadedLayout=layoutRevision;
+        }
+        for(let i=0;i<geometry.length;i++)gl.drawArrays(gl.TRIANGLE_STRIP,i*4,4);
+        if(gl.getError()!==gl.NO_ERROR)throw Error('The TV could not render this HEVC video texture.');
+        drawGate.presented(frame,layoutRevision,w,h);
       }
-      for(const q of geometry){
-        [q.positions,q.texture].forEach((values,i)=>{
-          gl.bindBuffer(gl.ARRAY_BUFFER,resources.buffers[i]);gl.bufferData(gl.ARRAY_BUFFER,values,gl.DYNAMIC_DRAW);
-          gl.vertexAttribPointer(resources.attrs[i],2,gl.FLOAT,false,0,0);
-        });
-        gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-      }
-      if(gl.getError()!==gl.NO_ERROR)throw Error('The TV could not render this HEVC video texture.');
+      // CAF may adopt the load after our first valid draw. Acknowledgement
+      // polling must not depend on another picture being produced.
       if(!reported&&channel?.rendered(scene.sources)){reported=true;message('');}
     }catch(error){failed=true;message(error.message);channel?.failed(error.message);}
   }
@@ -78,7 +90,11 @@ function render(){
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
   if(newLoad){reported=false;resetFrameOwner();}
-  scene=next;geometry=quads(next).map(q=>({positions:new Float32Array(q.positions),texture:new Float32Array(q.texture)}));
+  const nextGeometry=quads(next);
+  if(newLoad||!scene||next.width!==scene.width||next.height!==scene.height||JSON.stringify(nextGeometry)!==JSON.stringify(geometry)){
+    geometry=nextGeometry;layoutRevision++;
+  }
+  scene=next;
   if(!reported)message('Loading video with the phone layout…');
 },message);
 canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});

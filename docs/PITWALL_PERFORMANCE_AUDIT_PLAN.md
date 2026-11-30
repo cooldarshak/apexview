@@ -6204,3 +6204,7 @@ Previous combined raw reports labeled both candidate map and tower owners as `ma
 
 ### R4-04 matched trace accounting
 Correct Perfetto A/B CPU accounting to clip scheduler intervals at both window boundaries; include role-specific GLES submission/swap slices and restrict named render slices to the actual app's thread tracks. Add SQLite regression for crossing intervals. Average named slice time is clipped exposure, not whole-call latency. No new physical Perfetto run claimed.
+
+
+### B972-09 / R4-06 CAF video-layout GPU work
+The existing registered CAF receiver uploaded per-quad geometry and drew every RAF, including unchanged paused video. Keep one bounded packed position/UV buffer pair, upload only on validated layout change, skip redundant unchanged picture draws and preserve exact-load acknowledgement independently of draw cadence. Force redraw on new load, loadeddata, new video frame, layout or viewport change. Add Node draw gate regression. No media entitlement change, no protected readback and no claim of full receiver timing-overlay support. Exact-source CI and registered CAF physical device proof pending.

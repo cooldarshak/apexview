@@ -1,6 +1,18 @@
 import {validateScene,quads} from './receiver-model.mjs';
 export const NAMESPACE='urn:x-cast:app.pitwall.scene';
 
+/** Drawing a cached paused picture at display rate wastes GPU work. Keep the
+ * existing drawing intact for actual frame, layout and viewport changes. */
+export class ReceiverDrawGate {
+  constructor(){this.invalidate();}
+  invalidate(){this.last=null;}
+  needsDraw(frame,layout,width,height){
+    const p=this.last;
+    return !p||p.frame!==frame||p.layout!==layout||p.width!==width||p.height!==height;
+  }
+  presented(frame,layout,width,height){this.last={frame,layout,width,height};}
+}
+
 /** CAF owns media playback and remote commands; this channel carries layout only. */
 export function attachCastScene(context, framework, video, onScene, onError) {
   const manager=context.getPlayerManager();

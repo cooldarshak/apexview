@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
-import {attachCastScene,NAMESPACE} from '../web/cast/cast-scene-controller.mjs';
+import {attachCastScene,NAMESPACE,ReceiverDrawGate} from '../web/cast/cast-scene-controller.mjs';
 import {quads} from '../app/src/main/assets/cast/receiver-model.mjs';
+const drawGate=new ReceiverDrawGate();
+assert.equal(drawGate.needsDraw(1,1,1280,720),true);
+drawGate.presented(1,1,1280,720);
+for(let i=0;i<600;i++)assert.equal(drawGate.needsDraw(1,1,1280,720),false);
+assert.equal(drawGate.needsDraw(2,1,1280,720),true);
+assert.equal(drawGate.needsDraw(1,2,1280,720),true);
+assert.equal(drawGate.needsDraw(1,1,1920,1080),true);
+drawGate.invalidate();
+assert.equal(drawGate.needsDraw(1,1,1280,720),true);
 let load,custom,options,accepted,mediaInfo,loads=0,errors=[],messages=[],mediaQueries=0;
 const video={};
 const framework={messages:{MessageType:{LOAD:'LOAD'}},events:{EventType:{ERROR:'ERROR'}},system:{MessageType:{JSON:'JSON'}}};
