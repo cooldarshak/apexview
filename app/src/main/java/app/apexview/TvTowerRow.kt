@@ -42,7 +42,11 @@ internal fun TvTowerRow(
     val sectorsForDraw = normalizedSectors ?: remember(state.sectors, state.lapSectors) {
         List(3, state::towerSector)
     }
-    val content = remember(number, driver?.tla, state, kmh, gear, speedUnit, sectorsForDraw) {
+    // runningMs changes without changing any tower text. Keep formatting
+    // tied to the exact visible inputs, not the full timing snapshot.
+    val content = remember(number, driver?.tla, state.position, state.retired, state.stopped,
+        state.inPit, state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader,
+        kmh, gear, speedUnit, sectorsForDraw) {
         Trace.beginSection("PitwallTowerTextPrepare")
         try { TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, sectorsForDraw) }
         finally { Trace.endSection() }

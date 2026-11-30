@@ -5,14 +5,16 @@ internal object BakedCastCapturePacing {
     private const val FRAME_NS = 40_000_000L
     /** Back off on sustained capture cost; no overlapping requests. */
     class Controller {
-        private var averageMs = 40.0
+        private var averageMs: Double? = null
         fun nextDelayMs(requestedAtNs: Long, completedAtNs: Long, receiverNeedsCapture: Boolean = false): Long {
             val elapsed = ((completedAtNs - requestedAtNs).coerceAtLeast(0L) / 1_000_000.0).coerceAtMost(250.0)
-            averageMs = averageMs * 0.85 + elapsed * 0.15
-            // Recover only optional pacing delay, never exceed 25 fps or overlap captures.
+            val average = averageMs?.let { it * 0.85 + elapsed * 0.15 } ?: elapsed
+            averageMs = average
+            // No artificial 44ms initial interval on a fast encoder. Never
+            // exceed 25 fps; sustained overload retains the existing backoff.
             if (receiverNeedsCapture) return kotlin.math.ceil(40.0 - elapsed).toLong().coerceAtLeast(0L)
-            val interval = (averageMs * 1.1).coerceIn(40.0, 67.0)
-            return kotlin.math.ceil(interval - elapsed).toLong().coerceAtLeast(if (averageMs > 40.0) 4L else 0L)
+            val interval = if (average <= 40.0) 40.0 else (average * 1.1).coerceAtMost(67.0)
+            return kotlin.math.ceil(interval - elapsed).toLong().coerceAtLeast(if (average > 40.0) 4L else 0L)
         }
     }
     fun delayMs(requestedAtNs: Long, completedAtNs: Long): Long {

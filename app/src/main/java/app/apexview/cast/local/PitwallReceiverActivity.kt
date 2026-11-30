@@ -913,7 +913,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 }
             }
         })
-        var liveWindowRecoveryAttempted = false
+        val liveWindowRecovery = BakedLiveWindowRecoveryBudget()
         next.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 if (player !== next) return
@@ -943,8 +943,7 @@ class PitwallReceiverActivity : ComponentActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== next) return
-                if (shouldRecoverBakedLiveWindow(error.errorCode, isBakedPlayback(), liveWindowRecoveryAttempted)) {
-                    liveWindowRecoveryAttempted = true
+                if (liveWindowRecovery.tryRecover(error.errorCode, isBakedPlayback(), android.os.SystemClock.elapsedRealtime())) {
                     Log.w("PitwallReceiver", "BAKED_LIVE_WINDOW_RECOVERY generation=$generation")
                     next.seekToDefaultPosition()
                     next.prepare()
@@ -966,7 +965,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 Log.i("PitwallReceiver", "GC_RECEIVER_ALLOCATOR generation=$generation state=$state " +
                     "media3InUseBytes=${receiverAllocator.totalBytesAllocated} media3FreePoolBytes=${receiverAllocator.unusedBytesAllocated}")
                 sendPlayback()
-                if (state == Player.STATE_READY) liveWindowRecoveryAttempted = false
+                if (state == Player.STATE_READY) liveWindowRecovery.ready()
                 if (state == Player.STATE_ENDED) stopPlayback()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (player === next) sendPlayback() }

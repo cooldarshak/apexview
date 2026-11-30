@@ -226,7 +226,8 @@ jobs:
             --tests app.apexview.OverlayPositionSamplerTest \
             --tests app.apexview.OverlayTowerSamplerTest \
             --tests app.apexview.OverlayRetainedDrawingTest \
-            --tests app.apexview.B972R4PolicyTest
+            --tests app.apexview.B972R4PolicyTest \
+            --tests app.apexview.B972RemainingPolicyTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
       - name: Retain JVM proof reports
         if: always()

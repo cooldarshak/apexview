@@ -31,6 +31,7 @@ class CastConnectionService : Service() {
             .setContentTitle("Pitwall TV casting").setContentText("Keeping the TV connection and phone controls available")
             .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Stop casting", stop).build()
         startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        active = true; pendingAt = -1L
         cpu = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Pitwall:TVConnection").apply {
             setReferenceCounted(false); acquire()
         }
@@ -50,6 +51,7 @@ class CastConnectionService : Service() {
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
+        active = false; pendingAt = -1L
         if (wifi?.isHeld == true) wifi?.release(); wifi = null
         if (cpu?.isHeld == true) cpu?.release(); cpu = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -62,7 +64,25 @@ class CastConnectionService : Service() {
         private const val STOP = "app.apexview.cast.STOP_CONNECTION_SERVICE"
         private const val CHANNEL = "tv-casting"
         private const val ID = 41
-        fun start(context: Context) { ContextCompat.startForegroundService(context, Intent(context, CastConnectionService::class.java)) }
-        fun stop(context: Context) { context.stopService(Intent(context, CastConnectionService::class.java)) }
+        @Volatile private var active = false
+        @Volatile private var pendingAt = -1L
+        // Call from the activity owner. A relay replacement must not repeatedly
+        // request an FGS start from a background callback on Android 12+.
+        @Synchronized fun start(context: Context) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (active || pendingAt >= 0 && now - pendingAt in 0L..5_000L) return
+            pendingAt = now
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, CastConnectionService::class.java))
+            } catch (error: RuntimeException) {
+                pendingAt = -1L
+                throw error
+            }
+        }
+        @Synchronized fun stop(context: Context) {
+            pendingAt = -1L
+            active = false
+            context.stopService(Intent(context, CastConnectionService::class.java))
+        }
     }
 }

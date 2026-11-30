@@ -1122,6 +1122,24 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 val cachedMap = mapCacheTask.await()
                 if (cachedMap != null) {
                     positionClock.complete(cachedMap.startUtc)
+                    // Publish the independently restored map before waiting for
+                    // DriverList/heartbeat/network tower history.
+                    val cachedGeometry = withContext(Dispatchers.Default) { TrackGeometry(cachedMap.outline) }
+                    withContext(Dispatchers.Main.immediate) {
+                        val preview = SessionTiming(type, cachedMap.drivers, cachedMap.tracks,
+                            cachedMap.states, cachedMap.outline, cachedMap.hasStartFinish,
+                            emptyList(), cachedMap.startUtc, circuitKey = ref.circuitKey,
+                            radioBase = BASE + path, geometry = cachedGeometry).apply {
+                            archivePartial = true
+                            publicationStage = ReplayTimingStage.TOPICS
+                            positionsIndexed = true
+                            towerThroughUtc = Long.MIN_VALUE
+                        }
+                        partialTracks = cachedMap.tracks
+                        partialOutline = cachedMap.outline
+                        positionsIndexed = true
+                        onPartial(preview)
+                    }
                     return@async null
                 }
                 progress("Streaming and parsing Position.z.jsonStream…")
@@ -1667,7 +1685,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             circuitKey = ref.circuitKey, laps = laps, radioBase = BASE + path, geometry = geometry,
         ).apply { archivePartial = true }
         val previewStarted = android.os.SystemClock.elapsedRealtime()
-        replayCache?.readPreview(replayPositionMs, nativeRequested()) { loadJob.ensureActive() }?.let { preview ->
+        replayCache?.readPreview(playhead()?.positionMs ?: replayPositionMs, nativeRequested()) { loadJob.ensureActive() }?.let { preview ->
             publish(preview.partial().apply {
                 publicationStage = ReplayTimingStage.SAVED_WINDOW
                 previewTowerFromUtc = preview.previewTowerFromUtc ?: firstTrackUtc

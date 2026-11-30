@@ -941,6 +941,10 @@ class AppState(
         googleCastRemoteClient?.registerCallback(googleRemoteCallback)
         castDeviceName = session.castDevice?.friendlyName ?: "Google Cast TV"
         if (googleCastRemoteClient == null) return
+        // Start while the selected Cast session is becoming available, rather
+        // than waiting until the relay has completed expensive preparation.
+        runCatching { app.apexview.cast.local.CastConnectionService.start(context) }
+            .onFailure { android.util.Log.w("PitwallCast", "CAST_BACKGROUND_SERVICE_FAILED route=GOOGLE_SESSION type=${it.javaClass.simpleName}") }
         if (usesLayoutCastReceiver) runCatching {
             session.setMessageReceivedCallbacks(app.apexview.cast.CastSceneProtocol.NAMESPACE) { _, _, text ->
                 if (googleCastSession !== session || localChosen) return@setMessageReceivedCallbacks

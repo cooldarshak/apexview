@@ -46,7 +46,7 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         window.addLast(Segment(nextSequence++, durationUs, packed?.let { app.apexview.tiled.HeapFragmentLease.take(it) }, native))
         retainedUs += durationUs
         // Keep at least three target durations advertised, plus retired media for slow clients.
-        while (retainedUs - window.first().durationUs >= 28_000_000L) {
+        while (retainedUs - window.first().durationUs >= BakedCastStartupPolicy.RETAINED_MEDIA_US) {
             val retired = window.removeFirst()
             retainedUs -= retired.durationUs
             retired.close()
@@ -64,7 +64,7 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     private fun publish() {
         var duration = 0L
         val active = window.asReversed().takeWhile {
-            if (duration >= BakedCastStartupPolicy.STARTUP_MEDIA_US) false else {
+            if (duration >= BakedCastStartupPolicy.ADVERTISED_MEDIA_US) false else {
                 duration += it.durationUs
                 true
             }
@@ -118,5 +118,9 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
 internal object BakedCastStartupPolicy {
     const val TARGET_DURATION_SECONDS = 4L
     const val STARTUP_MEDIA_US = 3 * TARGET_DURATION_SECONDS * 1_000_000L
+    // Keep the existing byte/time retention ceiling. Advertise a longer
+    // measured window without retaining any additional transport segments.
+    const val ADVERTISED_MEDIA_US = 20_000_000L
+    const val RETAINED_MEDIA_US = 28_000_000L
     fun ready(segments: Long, mediaUs: Long): Boolean = segments >= 3 && mediaUs >= STARTUP_MEDIA_US
 }

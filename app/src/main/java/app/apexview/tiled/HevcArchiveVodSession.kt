@@ -17,12 +17,15 @@ import kotlin.math.abs
 
 internal open class ArchiveVodBackendRequired(message: String) : IOException(message)
 internal class ProtectedArchiveBackendRequired : ArchiveVodBackendRequired("Protected archive requires the existing Widevine composition backend")
-internal class ArchiveVodMediaException(val reason: String, val retryable: Boolean) : IOException(reason)
+internal class ArchiveVodMediaException(val reason: String, val retryable: Boolean, cause: Throwable? = null) : IOException(reason, cause)
 
 internal class ArchiveVodLoadErrorPolicy : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val failure = generateSequence(info.exception as Throwable) { it.cause }.filterIsInstance<ArchiveVodMediaException>().firstOrNull()
-        return if (failure?.retryable == false) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+        if (failure?.retryable == false) return C.TIME_UNSET
+        val bounded = app.apexview.NetworkRetryBudget.delayFor(info.exception, info.errorCount)
+        if (bounded != null) return bounded
+        return super.getRetryDelayMsFor(info)
     }
 }
 
@@ -963,7 +966,7 @@ internal class HevcArchiveVodSession(
                 app.apexview.DiagnosticRedaction.redact(root.message.orEmpty()).take(220)
                 else CaptureFailure.from(root).reason
             val retryable = root !is IllegalArgumentException && root !is IllegalStateException && CaptureFailure.from(root).retryable
-            throw ArchiveVodMediaException("Archive segment $number: $message", retryable)
+            throw ArchiveVodMediaException("Archive segment $number: $message", retryable, root)
         } finally {
             batches.forEach { batch -> batch.forEach { it.fill(0) } }
             app.apexview.MediaMemoryAccounting.process.record(sourceOwner, app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)

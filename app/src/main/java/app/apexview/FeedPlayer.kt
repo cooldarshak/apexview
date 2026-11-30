@@ -631,9 +631,11 @@ class FeedPlayer(
         } else {
             http
         }
-        val sources = sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager },
+        val sources = sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager }
+            .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy()),
             Media3SourceAllocationLedger.Kind.SOURCE_MIXED)
         archiveAudioSources = DefaultMediaSourceFactory(http).setDrmSessionManagerProvider { drmManager }
+            .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy())
 
         // Starts once a second of picture is in rather than the default 2.5 (2 rather than 5 after
         // a stall): F1's chunks are almost 6 s each, so a feed starting mid-chunk otherwise waits

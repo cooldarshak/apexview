@@ -56,6 +56,8 @@ internal class BakedCastCaptureWorker(
     private var maxCopyMs = 0L
     private var maxEncoderMs = 0L
     private var lastReportNs = 0L
+    private var unchangedClockPolls = 0L
+    private var pacingDelayMs = 0L
 
     fun start() {
         gl.post {
@@ -133,7 +135,10 @@ internal class BakedCastCaptureWorker(
                 when {
                     position == null -> fail(IllegalStateException("Clear Cast playback ended"))
                     mediaClock.canCapture(position) -> requestFrame(position)
-                    else -> gl.postDelayed({ requestNext() }, BakedCastCapturePacing.delayMs(0, 0))
+                    else -> {
+                        unchangedClockPolls++
+                        gl.postDelayed({ requestNext() }, BakedCastCapturePacing.delayMs(0, 0))
+                    }
                 }
             }
         }
@@ -165,15 +170,21 @@ internal class BakedCastCaptureWorker(
             draw(checkNotNull(encoder), mediaClock.timestampNs(position))
             frames++
             maxEncoderMs = maxOf(maxEncoderMs, (System.nanoTime() - layersReadyNs) / 1_000_000L)
-            if (layersReadyNs - lastReportNs >= 5_000_000_000L) {
+            if (lastReportNs == 0L) lastReportNs = requestedAtNs
+            val completedNs = System.nanoTime()
+            val delayMs = adaptivePacing.nextDelayMs(requestedAtNs, completedNs, session.receiverNeedsCapture())
+            pacingDelayMs += delayMs
+            if (completedNs - lastReportNs >= 5_000_000_000L) {
                 val source = "DIRECT_EGL_WITH_VIEWER_OVERLAYS"
                 Log.i("PitwallCast", "BAKED_CAST_CAPTURE_HEALTH source=$source frames=$frames " +
                     "senderVisibleVideoRequested=false maxLayerAcquireMs=$maxCopyMs maxEncodeMs=$maxEncoderMs " +
+                    "windowNs=${completedNs - lastReportNs} captureMilliFps=${frames * 1_000_000_000_000L / (completedNs - lastReportNs)} " +
+                    "unchangedClockPolls=$unchangedClockPolls pacingDelayMs=$pacingDelayMs " +
                     "rendererThread=INDEPENDENT_EGL physicalPresentation=NOT_MEASURED")
-                lastReportNs = layersReadyNs
-                frames = 0; maxCopyMs = 0; maxEncoderMs = 0
+                lastReportNs = completedNs
+                frames = 0; maxCopyMs = 0; maxEncoderMs = 0; unchangedClockPolls = 0; pacingDelayMs = 0
             }
-            gl.postDelayed({ requestNext() }, adaptivePacing.nextDelayMs(requestedAtNs, System.nanoTime(), session.receiverNeedsCapture()))
+            gl.postDelayed({ requestNext() }, delayMs)
         } catch (error: Exception) { fail(error) }
     }
 
