@@ -681,6 +681,12 @@ class AppState(
                 protocol.TIMING -> if (localTimingSupported && body != null &&
                     body.optString("playbackId") == localLoadId) {
                     when (body.optString("kind")) {
+                        "clockReply" -> {
+                            if (castPlaybackHandedOff && bakedCastSession == null &&
+                                castTimingClockProbe.accept(body, localLoadId, castTimingEpoch)) {
+                                android.util.Log.d("PitwallCast", "TIMING_CLOCK_PROBE_ACCEPTED epoch=$castTimingEpoch")
+                            }
+                        }
                         "drawn" -> {
                             android.util.Log.i("PitwallCast", "TIMING_UI_INITIAL_DRAW rows=${body.optInt("rows")} cars=${body.optInt("cars")}")
                             // One initial draw is not evidence that subsequent telemetry
@@ -1863,9 +1869,27 @@ class AppState(
         localConnection?.send(app.apexview.cast.local.FcastProtocol.SCENE, model.put("playbackId", localLoadId))
     }
 
+    private val castTimingClockProbe = app.apexview.cast.local.CastTimingClockProbe {
+        android.os.SystemClock.elapsedRealtime()
+    }
+
+    // Only timing publication uses the independent, receiver-sampled clock.
+    // Playback controls, handoff, duration, video and wall-clock ownership are unchanged.
+    internal fun castTimingFramePositionMs(): Long {
+        val fallback = castFramePositionMs
+        if (!localChosen || !castPlaybackHandedOff || bakedCastSession != null) return fallback
+        return castTimingClockProbe.position(localLoadId, castTimingEpoch,
+            playing && !castRemoteBuffering, playbackSpeed, durationMs) ?: fallback
+    }
+
     private fun publishLocalCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
         if (!localChosen || !localTimingSupported || !castSceneConfirmed || leaderTile()?.contentId != contentId) return
         runCatching {
+            if (castPlaybackHandedOff && bakedCastSession == null && (mapMode != MapMode.OFF || towerOpen)) {
+                castTimingClockProbe.request(localLoadId, castTimingEpoch)?.let { request ->
+                    localConnection?.send(app.apexview.cast.local.FcastProtocol.TIMING, request)
+                }
+            }
             val packets = timing.messages(localLoadId, localMapPredictionSteps)
             if (localConnection?.sendTimingBatch(packets) != true) timing.requestFullRefresh()
         }.onFailure {

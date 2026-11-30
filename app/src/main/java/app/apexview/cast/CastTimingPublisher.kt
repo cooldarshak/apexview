@@ -84,7 +84,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
         val timing = app.timing
         val oldTiming = sourceTiming
         val timingReplaced = timing !== oldTiming
-        val position = app.castFramePositionMs
+        val position = app.castTimingFramePositionMs()
         val now = app.mapTimeAt(position) ?: 0L
         val output = mutableListOf<JSONObject>()
         val nativeRequested = app.settings.nativeRustStitching

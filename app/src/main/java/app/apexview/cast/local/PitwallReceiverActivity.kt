@@ -560,6 +560,16 @@ class PitwallReceiverActivity : ComponentActivity() {
                             }
                         }
                         FcastProtocol.TIMING -> if (timingPeer && body != null) {
+                            if (body.optString("kind") == "clockProbe") {
+                                val current = player
+                                if (approved && active && current != null && !loadingRequested) {
+                                    CastTimingClockProbe.reply(body, playbackId(), timingState.clockEpoch,
+                                        controllerPosition(), current.isPlaying, current.playbackParameters.speed)?.let {
+                                        connection?.send(FcastProtocol.TIMING, it)
+                                    }
+                                }
+                                return
+                            }
                             try { timingState.acceptAsync(body, playbackId()) }
                             catch (error: Exception) { Log.w("PitwallReceiver", "Timing display message rejected: ${error.javaClass.simpleName}") }
                             return // The periodic playback update carries the clock independently of overlay updates.
@@ -900,6 +910,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 }
             }
         })
+        var liveWindowRecoveryAttempted = false
         next.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 if (player !== next) return
@@ -927,7 +938,16 @@ class PitwallReceiverActivity : ComponentActivity() {
                 }
             }
 
-            override fun onPlayerError(error: PlaybackException) { if (player === next) fail("TV playback failed: ${error.errorCodeName}") }
+            override fun onPlayerError(error: PlaybackException) {
+                if (player !== next) return
+                if (shouldRecoverBakedLiveWindow(error.errorCode, isBakedPlayback(), liveWindowRecoveryAttempted)) {
+                    liveWindowRecoveryAttempted = true
+                    Log.w("PitwallReceiver", "BAKED_LIVE_WINDOW_RECOVERY generation=$generation")
+                    next.seekToDefaultPosition()
+                    next.prepare()
+                    sendPlayback()
+                } else fail("TV playback failed: ${error.errorCodeName}")
+            }
             override fun onVideoSizeChanged(size: VideoSize) {
                 if (player !== next || size.width <= 0 || size.height <= 0) return
                 val model = scene ?: return
@@ -943,6 +963,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 Log.i("PitwallReceiver", "GC_RECEIVER_ALLOCATOR generation=$generation state=$state " +
                     "media3InUseBytes=${receiverAllocator.totalBytesAllocated} media3FreePoolBytes=${receiverAllocator.unusedBytesAllocated}")
                 sendPlayback()
+                if (state == Player.STATE_READY) liveWindowRecoveryAttempted = false
                 if (state == Player.STATE_ENDED) stopPlayback()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (player === next) sendPlayback() }

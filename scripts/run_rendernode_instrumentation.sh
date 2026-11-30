@@ -142,7 +142,20 @@ if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   run_g0_gate
 fi
 
+run_overlay_comparison_gate() {
+  local sdk overlay_comparison_report
+  sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
+  if ! run_required_instrumentation \
+    app.apexview.OverlaySpriteRendererAndroidTest \
+    'OK (2 tests)' "$overlay_comparison_report"; then
+    failed_gates+=("OverlaySpriteRendererAndroidTest")
+  fi
+  cat "$overlay_comparison_report" >> "$report"
+}
+
 if [[ "${1:-}" == "tls-only" ]]; then
+  run_overlay_comparison_gate
   run_tls_gate
   finish_gates
   exit 0
@@ -152,11 +165,7 @@ run_required_instrumentation \
   app.apexview.OverlayRetainedRenderNodeAndroidTest \
   'OK (2 tests)' "$report" || failed_gates+=("OverlayRetainedRenderNodeAndroidTest")
 
-overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-instrumentation.txt"
-run_required_instrumentation \
-  app.apexview.OverlaySpriteRendererAndroidTest \
-  'OK (2 tests)' "$overlay_comparison_report" || failed_gates+=("OverlaySpriteRendererAndroidTest")
-cat "$overlay_comparison_report" >> "$report"
+run_overlay_comparison_gate
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \

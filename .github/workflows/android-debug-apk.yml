@@ -176,6 +176,10 @@ jobs:
             sdkmanager "platforms;android-36"
           fi
           test -s "$sdk/platforms/android-36/android.jar"
+          if [ ! -s "$sdk/platforms/android-37/android.jar" ]; then
+            sdkmanager "platforms;android-37"
+          fi
+          test -s "$sdk/platforms/android-37/android.jar"
       - uses: gradle/actions/setup-gradle@v4
       - name: Run exact app Media3, preview state and UI layout tests
         run: |
@@ -203,7 +207,16 @@ jobs:
             --tests app.apexview.ChromeLayoutPolicyTest \
             --tests app.apexview.FeedPickerLayoutPolicyTest \
             --tests app.apexview.NamedLayoutPresetsTest \
-            --tests app.apexview.ExpressiveUiAccessibilityTest
+            --tests app.apexview.ExpressiveUiAccessibilityTest \
+            --tests app.apexview.OverlayRendererComparisonTest \
+            --tests app.apexview.B972RecoveryTest \
+            --tests app.apexview.cast.local.CastTimingClockProbeTest \
+            --tests app.apexview.cast.local.RemotePlaybackClockTest \
+            --tests app.apexview.cast.CastTimingHealthPolicyTest \
+            --tests app.apexview.OverlayGeometryParityTest \
+            --tests app.apexview.OverlayPositionSamplerTest \
+            --tests app.apexview.OverlayTowerSamplerTest \
+            --tests app.apexview.OverlayRetainedDrawingTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
       - name: Retain JVM proof reports
         if: always()

@@ -114,6 +114,17 @@ object DiagnosticLogs {
                     manager?.getHistoricalProcessExitReasons(null, 0, 3).orEmpty().forEach { exit ->
                         append(context, "PREVIOUS_PROCESS_EXIT pid=${exit.pid} time=${Instant.ofEpochMilli(exit.timestamp)} " +
                             "reason=${exit.reason} status=${exit.status} pssKiB=${exit.pss} rssKiB=${exit.rss}")
+                        if (exit.reason == android.app.ApplicationExitInfo.REASON_ANR) {
+                            // This is the existing opt-in background diagnostics worker.
+                            // Limit the total characters even when a trace contains an enormous line.
+                            runCatching {
+                                exit.traceInputStream?.bufferedReader()?.use { trace ->
+                                    val bounded = readBoundedAnrTrace(trace)
+                                    append(context, "ANR_TRACE pid=${exit.pid}\n" + DiagnosticRedaction.redact(bounded))
+                                    append(context, "ANR_TRACE_END pid=${exit.pid} chars=${bounded.length}")
+                                } ?: append(context, "ANR_TRACE_UNAVAILABLE pid=${exit.pid}")
+                            }.onFailure { append(context, "ANR_TRACE_FAILED " + it.javaClass.simpleName) }
+                        }
                     }
                 }.onFailure { append(context, "PROCESS_EXIT_QUERY_FAILED ${it.javaClass.simpleName}") }
             }
