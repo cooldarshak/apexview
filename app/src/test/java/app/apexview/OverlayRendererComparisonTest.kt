@@ -4,6 +4,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayRendererComparisonTest {
+    @Test fun identicalFramesDoNotRequeueButOutputRecreationDoes() {
+        val gate = OverlayFrameDedup<List<Int>>()
+        val original = listOf(1, 2, 3)
+        assertTrue(gate.needsSubmission(original))
+        gate.markSubmitted(original)
+        repeat(1000) { assertFalse(gate.needsSubmission(listOf(1, 2, 3))) }
+        assertTrue(gate.needsSubmission(listOf(3, 2, 1)))
+        assertTrue(gate.needsSubmission(listOf(1, 2)))
+        gate.invalidate()
+        assertTrue(gate.needsSubmission(original))
+    }
+    @Test fun layoutRevisionTracksEmptyToFirstRowAndResizeWithoutScroll() {
+        val clock = OverlayLayoutRevision()
+        val empty = Any(); val first = Any(); val resize = Any()
+        val initial = clock.observe(empty)
+        assertEquals(initial, clock.observe(empty))
+        assertEquals(initial + 1, clock.observe(first))
+        assertEquals(initial + 1, clock.observe(first))
+        assertEquals(initial + 2, clock.observe(resize))
+    }
+    @Test fun ordinaryTowerBaseCropsOnlyTransparentUnusedColumns() {
+        for (width in listOf(181, 361, 722, 1083)) {
+            val unit = width / 361f
+            val right = towerSpriteBaseRight(width, unit, false, false)
+            assertTrue(right >= 201f * unit)
+            assertTrue(right < width)
+            assertEquals(width, towerSpriteBaseRight(width, unit, true, false))
+            assertEquals(width, towerSpriteBaseRight(width, unit, false, true))
+        }
+    }
     @Test fun existingUsersStayOnControlAndAllModesRoundTrip() {
         assertEquals(OverlayRendererMode.COMPOSE, OverlayRendererMode.fromPreference(null))
         assertEquals(OverlayRendererMode.COMPOSE, OverlayRendererMode.fromPreference("unsupported"))

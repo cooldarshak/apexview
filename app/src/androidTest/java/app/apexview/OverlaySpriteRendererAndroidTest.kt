@@ -83,6 +83,26 @@ class OverlaySpriteRendererAndroidTest {
                 assertEquals(22L, gl.uploads)
                 GL.glReadPixels(127, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixel)
                 assertEquals(0, pixel.get(3).toInt() and 255)
+                // Adjacent identical assets batch; intervening assets never reorder.
+                val red = assets[0]
+                val blue = OverlaySpriteAsset(16, 16, Density(1f), LayoutDirection.Ltr) {
+                    drawRect(Color.Blue)
+                }
+                val ordered = listOf(OverlaySpritePlacement(red, 0f, 0f),
+                    OverlaySpritePlacement(red, 16f, 0f),
+                    OverlaySpritePlacement(blue, 0f, 0f),
+                    OverlaySpritePlacement(red, 0f, 0f))
+                gl.draw(OverlaySpriteFrame(128, 128, ordered), swap = false)
+                assertEquals(3, gl.lastDrawCalls)
+                pixel.clear()
+                GL.glReadPixels(1, 126, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixel)
+                assertTrue((pixel.get(0).toInt() and 255) > 200)
+                assertTrue((pixel.get(2).toInt() and 255) < 20)
+                gl.draw(OverlaySpriteFrame(128, 128, emptyList()), swap = false)
+                assertEquals(0, gl.lastDrawCalls)
+                pixel.clear()
+                GL.glReadPixels(1, 126, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixel)
+                assertEquals(0, pixel.get(3).toInt() and 255)
             }
         }
         val thread = Thread(task, "OverlayGlesInstrumentation").apply { start() }

@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 internal const val OVERLAY_SPRITE_BYTE_BUDGET = 4L * 1024 * 1024
+internal const val OVERLAY_MAX_PLACEMENTS = 1024
 
 internal enum class OverlayRendererMode(val label: String) {
     COMPOSE("Existing Compose (control)"),
@@ -68,6 +69,26 @@ internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x:
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
 
+/** Main-owner exact equality, including ordered transforms and immutable asset identity.
+ * Output replacement always resets the gate even if the picture is unchanged. */
+internal class OverlayFrameDedup<T : Any> {
+    private var submitted: T? = null
+    fun needsSubmission(frame: T): Boolean = submitted != frame
+    fun markSubmitted(frame: T) { submitted = frame }
+    fun invalidate() { submitted = null }
+}
+
+/** LazyList layout can transition from empty to row zero at offset zero, or
+ * resize without changing that first offset. Track the actual layout owner. */
+internal class OverlayLayoutRevision {
+    private var owner: Any? = null
+    private var revision = 0L
+    fun observe(layout: Any): Long {
+        if (layout !== owner) { owner = layout; revision++ }
+        return revision
+    }
+}
+
 internal class OverlayLatestFrame<T : Any> {
     private val terminal = Any()
     private val latest = AtomicReference<Any?>(null)
@@ -101,8 +122,10 @@ internal class OverlayFrameTicker(private val view: View,
     private var lastFrameNs = Long.MIN_VALUE
     private val probe = OverlayPerformanceProbe(owner)
     private val frameAssets = HashSet<OverlaySpriteAsset>(128)
+    private val submissions = OverlayFrameDedup<OverlaySpriteFrame>()
     private fun validate(frame: OverlaySpriteFrame) {
         check(frame.width == view.width && frame.height == view.height)
+        check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS)
         var bytes = 0L
         frameAssets.clear()
         try {
@@ -117,17 +140,20 @@ internal class OverlayFrameTicker(private val view: View,
             }
         } finally { frameAssets.clear() }
     }
-    fun update(value: OverlaySpriteSource) { source = value; dirty = true }
+    fun update(value: OverlaySpriteSource) {
+        if (source !== value) { source = value; dirty = true }
+    }
     fun attach() {
         if (attached) return
-        attached = true; dirty = true; lastFrameNs = Long.MIN_VALUE
+        attached = true; invalidateScene(); lastFrameNs = Long.MIN_VALUE
         Choreographer.getInstance().postFrameCallback(this)
     }
     fun detach() {
         attached = false
+        submissions.invalidate()
         Choreographer.getInstance().removeFrameCallback(this)
     }
-    fun invalidateScene() { dirty = true }
+    fun invalidateScene() { dirty = true; submissions.invalidate() }
     override fun doFrame(frameTimeNanos: Long) {
         if (!attached) return
         try {
@@ -138,8 +164,12 @@ internal class OverlayFrameTicker(private val view: View,
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
                     validate(frame)
-                    present(frame)
-                    probe.record(System.nanoTime() - start, frame.sprites.size, if (dirty) 1 else 0)
+                    val changed = submissions.needsSubmission(frame)
+                    if (changed) {
+                        present(frame)
+                        submissions.markSubmitted(frame)
+                    }
+                    probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0)
                     lastTime = now; lastFrameNs = frameTimeNanos; dirty = false
                 }
             }

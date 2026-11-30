@@ -299,6 +299,11 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
     }
 }
 
+/** Ordinary base rows draw no full-width background. Keep a one-column guard
+ * beyond the final 201dp text cell; selected/retired rows still cover the full width. */
+internal fun towerSpriteBaseRight(width: Int, unit: Float, highlight: Boolean, retired: Boolean): Int =
+    if (highlight || retired) width else ceil(203f * unit).toInt().coerceIn(0, width)
+
 /** Bounded immutable visual regions for one visible tower panel, not one GL worker per driver. */
 internal class TowerSpriteCache(private val density: Density, private val direction: LayoutDirection) {
     private data class Key(val visual: Any, val region: Int, val width: Int, val height: Int, val left: Int, val right: Int)
@@ -319,7 +324,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         val visual = arrayOf(keys.base, keys.sectors, keys.tyre)
         for (region in 0..2) {
             val left = when (region) { 0 -> 0; 1 -> floor(200f * unit).toInt(); else -> floor(330f * unit).toInt() }
-            val right = when (region) { 0 -> width; 1 -> ceil(332f * unit).toInt(); else -> ceil(361f * unit).toInt() }.coerceAtMost(width)
+            val right = when (region) { 0 -> towerSpriteBaseRight(width, unit, highlight, state.retired); 1 -> ceil(332f * unit).toInt(); else -> ceil(361f * unit).toInt() }.coerceAtMost(width)
             // Split wide regions so asset dimensions stay bounded, including landscape resize.
             var x = left
             while (x < right) {

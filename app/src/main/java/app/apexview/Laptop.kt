@@ -311,11 +311,11 @@ internal fun TimingTowerContents(
                         val density = LocalDensity.current
                         val direction = LocalLayoutDirection.current
                         val cache = remember(density, direction) { TowerSpriteCache(density, direction) }
-                        val source = OverlaySpriteSource({
-                            val info = listState.layoutInfo
-                            val first = info.visibleItemsInfo.firstOrNull()
-                            (first?.index?.toLong() ?: 0L) shl 32 or ((first?.offset ?: 0).toLong() and 0xffffffffL)
-                        }) { _, width, height ->
+                        // Header-only and unrelated recompositions must not dirty all rows.
+                        val source = remember(cache, listState, timing.drivers, rows, tyres, speeds,
+                            speedUnit, onTop, normalizedSectors, rowHeight) {
+                            val layout = OverlayLayoutRevision()
+                            OverlaySpriteSource({ layout.observe(listState.layoutInfo) }) { _, width, height ->
                             val out = ArrayList<OverlaySpritePlacement>()
                             for (item in listState.layoutInfo.visibleItemsInfo) {
                                 val (number, state) = rows.getOrNull(item.index) ?: continue
@@ -324,7 +324,8 @@ internal fun TimingTowerContents(
                                     state, tyres[number], speeds[number]?.first, speeds[number]?.second,
                                     speedUnit, number == onTop, normalizedSectors[number])
                             }
-                            OverlaySpriteFrame(width, height, out)
+                                OverlaySpriteFrame(width, height, out)
+                            }
                         }
                         OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source) { nativeFailed = true }
                     }
