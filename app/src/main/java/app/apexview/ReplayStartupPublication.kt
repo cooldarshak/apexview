@@ -9,6 +9,7 @@ internal class ReplayStartupPublication {
     private var visible: SessionTiming? = null
     private var shape: TrackGeometry? = null
     private var shapeHasLine = false
+    private var measuredMapClock: Long? = null
     private data class MapPanel(val tracks: Map<String, DriverTrack>, val indexed: Boolean)
     private data class TowerPanel(val laps: Map<String, DriverLaps>, val states: Map<String, StateLog>,
                                   val start: Long, val from: Long?, val through: Long, val indexed: Boolean)
@@ -26,6 +27,7 @@ internal class ReplayStartupPublication {
             clear()
             return next
         }
+        next.previewMapClockUtc?.let { measuredMapClock = it }
         if (next.publicationStage == ReplayTimingStage.SAVED_WINDOW) saved = next else topics = next
         if (shape == null && next.outline.size >= 8) {
             shape = next.geometry
@@ -41,27 +43,33 @@ internal class ReplayStartupPublication {
         // A saved window uses the corrected archive clock. Incoming position
         // samples have absolute timestamps, while the tower may still be
         // anchored to a provisional heartbeat clock.
-        val start = window?.startUtcMs ?: current.startUtcMs
+        val start = measuredMapClock ?: window?.startUtcMs ?: current.startUtcMs
         val utc = playhead.utcAt(start)
         val windowMap = window?.tracks?.values?.any { it.hasPositionAt(utc) } == true
-        val windowTower = window != null &&
+        val windowTower = window != null && (window.previewTowerClockUtc ?: window.startUtcMs) == start &&
             utc >= (window.previewTowerFromUtc ?: window.firstTrackUtc ?: Long.MAX_VALUE) &&
             utc <= (if (window.previewTowerFromUtc == null) window.lastTrackUtc ?: Long.MIN_VALUE else window.towerThroughUtc) &&
             window.laps.values.any { it.hasRankAt(utc) }
         val currentMap = indexed?.let {
             it.positionsIndexed || it.tracks.values.any { track -> track.hasPositionAt(utc) }
         } == true
-        val currentTower = indexed != null && indexed.startUtcMs == start &&
+        val currentTower = indexed != null && (indexed.previewTowerClockUtc ?: indexed.startUtcMs) == start &&
             (indexed.towerIndexed || utc >= (indexed.previewTowerFromUtc ?: Long.MIN_VALUE) &&
                 utc <= indexed.towerThroughUtc && indexed.laps.values.any { it.hasRankAt(utc) })
         // Cold-cache topic publication can arrive in independent batches. Keep
         // the last visible, clock-covered panel only if the new panel is partial.
         // An indexed empty panel is authoritative, never a reason to borrow rows.
-        val priorMap = lastMap?.takeIf { it.tracks.values.any { track -> track.hasPositionAt(utc) } }
-        val priorTower = lastTower?.takeIf { it.start == start && utc >= (it.from ?: Long.MIN_VALUE) &&
-            utc <= it.through && it.laps.values.any { history -> history.hasRankAt(utc) } }
-        val mapSource = if (currentMap) indexed else if (windowMap) window else null
-        val towerSource = if (currentTower) indexed else if (windowTower) window else null
+        val priorMap = lastMap?.takeIf { it.indexed || it.tracks.values.any { track -> track.hasPositionAt(utc) } }
+        val priorTower = lastTower?.takeIf { it.start == start && (it.indexed ||
+            utc >= (it.from ?: Long.MIN_VALUE) && utc <= it.through &&
+                it.laps.values.any { history -> history.hasRankAt(utc) }) }
+        // An already completed topic cannot be displaced by a partial retry or
+        // an old disk preview, even at a true coverage gap. A newer completed
+        // topic remains authoritative, including an empty result.
+        val mapSource = if (indexed?.positionsIndexed == true) indexed
+            else if (priorMap?.indexed == true) null else if (currentMap) indexed else if (windowMap) window else null
+        val towerSource = if (currentTower && indexed?.towerIndexed == true) indexed
+            else if (priorTower?.indexed == true) null else if (currentTower) indexed else if (windowTower) window else null
         val map = mapSource?.let { source ->
             lastMap?.takeIf { it.tracks === source.tracks && it.indexed == source.positionsIndexed }
                 ?: MapPanel(source.tracks, source.positionsIndexed)
@@ -148,6 +156,7 @@ internal class ReplayStartupPublication {
         visible = null
         shape = null
         shapeHasLine = false
+        measuredMapClock = null
         lastMap = null
         lastTower = null
     }

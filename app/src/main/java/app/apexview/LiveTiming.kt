@@ -601,6 +601,9 @@ class SessionTiming(
     internal var previewTowerFromUtc: Long? = null
     internal var towerIndexed = false
     internal var positionsIndexed = false
+    // Position timestamps are absolute; tower rows may still use a provisional heartbeat anchor.
+    internal var previewMapClockUtc: Long? = null
+    internal var previewTowerClockUtc: Long? = null
     val firstTrackUtc: Long? = tracks.values.minOfOrNull { it.startMs }
     val lastTrackUtc: Long? = tracks.values.maxOfOrNull { it.endMs }
     var archivePartial = false
@@ -915,6 +918,8 @@ private data class TimingPreviewSnapshot(
     val states: Map<String, StateLog>,
     val laps: Map<String, DriverLaps>,
     val startUtcMs: Long,
+    val mapClockUtc: Long?,
+    val towerClockUtc: Long?,
     val towerThroughUtc: Long,
     val towerFromUtc: Long?,
     val towerIndexed: Boolean,
@@ -1029,6 +1034,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             val heartbeatTask = async { parseStreamStart(fetchStage(path + "Heartbeat.jsonStream")) }
             val positionClock = CompletableDeferred<Long?>()
             var partialClock: Long? = null
+            var partialMapClock: Long? = null
             var towerThroughUtc = Long.MIN_VALUE
             var towerFromUtc: Long? = null
             var towerIndexed = false
@@ -1086,7 +1092,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         outline = partialOutline,
                         states = partialHistory.states.states,
                         laps = partialHistory.laps,
-                        startUtcMs = partialClock ?: initialStart,
+                        startUtcMs = partialMapClock ?: partialClock ?: initialStart,
+                        mapClockUtc = partialMapClock,
+                        towerClockUtc = partialClock,
                         towerThroughUtc = towerThroughUtc,
                         towerFromUtc = towerFromUtc,
                         towerIndexed = towerIndexed,
@@ -1108,6 +1116,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         this.previewTowerFromUtc = snapshot.towerFromUtc
                         this.towerIndexed = snapshot.towerIndexed
                         this.positionsIndexed = snapshot.positionsIndexed
+                        previewMapClockUtc = snapshot.mapClockUtc
+                        previewTowerClockUtc = snapshot.towerClockUtc
                     }
                 }
                 withContext(Dispatchers.Main.immediate) {
@@ -1134,12 +1144,19 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                             publicationStage = ReplayTimingStage.TOPICS
                             positionsIndexed = true
                             towerThroughUtc = Long.MIN_VALUE
+                            previewMapClockUtc = cachedMap.startUtc
                         }
+                        partialMapClock = cachedMap.startUtc
                         partialTracks = cachedMap.tracks
                         partialOutline = cachedMap.outline
                         positionsIndexed = true
+                        // Invalidate snapshots constructed before the map cache was installed.
+                        previewEpochs.next()
                         onPartial(preview)
                     }
+                    // Republish any tower history that was staged before the independent map.
+                    // The early map has already reached the UI, so this cannot delay it.
+                    if (withContext(Dispatchers.Main.immediate) { partialHistory.laps.isNotEmpty() }) publishTopics()
                     return@async null
                 }
                 progress("Streaming and parsing Position.z.jsonStream…")
@@ -1163,6 +1180,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                 // A seek may occur while a worker builds the preview.
                                 // Never replace any panel with a snapshot that misses the new playhead.
                                 if (snapshot.values.any { it.hasPositionAt(target) }) {
+                                    partialMapClock = start
                                     partialTracks = snapshot
                                     partialOutline = outline
                                     publishTopics()
@@ -1170,10 +1188,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                             }
                         }
                         open(topic).bufferedReader().use { reader ->
-                            val heartbeatStart = heartbeatTask.await()
                             val firstLines = reader.lineSequence().take(100).onEach { job.ensureActive() }.toList()
                             val positionStart = positionsStreamStart(firstLines.joinToString("\n"))
+                            // Make the measured clock available to the tower before waiting for heartbeat.
                             positionClock.complete(positionStart)
+                            val heartbeatStart = heartbeatTask.await()
                             val initialStart = positionStart
                                 ?.takeIf { abs(it - heartbeatStart) > STREAM_START_SLACK_MS } ?: heartbeatStart
                             fun parseFull(lines: Sequence<String>, allowBackgroundPriority: Boolean = true,
@@ -1619,6 +1638,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             withContext(Dispatchers.Main) {
                 positionsIndexed = built.isNotEmpty()
                 if (positionsIndexed) {
+                    partialMapClock = streamStart
                     partialTracks = built
                     if (traced.isNotEmpty()) partialOutline = traced
                     publishTopics()

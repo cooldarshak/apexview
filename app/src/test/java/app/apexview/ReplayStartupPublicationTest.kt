@@ -91,6 +91,47 @@ class ReplayStartupPublicationTest {
         assertSame(corrected, owner.offer(corrected, estimate))
     }
 
+    @Test fun correctedCachedMapClockSurvivesProvisionalTowerAndRapidSeeks() {
+        val owner = ReplayStartupPublication()
+        val corrected = window(ReplayTimingStage.TOPICS, laps = emptyMap()).apply {
+            positionsIndexed = true
+            previewMapClockUtc = 1000
+        }
+        val estimate = ReplayPlayhead(1_000L, null, 0L)
+        assertSame(tracks, owner.offer(corrected, estimate).tracks)
+        val provisional = window(ReplayTimingStage.TOPICS, positions = emptyMap(), start = 60_000L).apply {
+            towerIndexed = true
+            previewTowerClockUtc = 60_000L
+        }
+        val visible = owner.offer(provisional, estimate)
+        assertEquals(1000L, visible.startUtcMs)
+        assertSame(tracks, visible.tracks)
+        assertTrue(visible.laps.isEmpty())
+        assertTrue(owner.at(video(9000))!!.laps.isEmpty())
+        assertSame(tracks, owner.at(video(2000))!!.tracks)
+        val updated = window(ReplayTimingStage.TOPICS, positions = emptyMap()).apply {
+            towerIndexed = true
+            previewTowerClockUtc = 1000L
+        }
+        assertSame(rows, owner.offer(updated, estimate).laps)
+        assertSame(tracks, owner.at(estimate)!!.tracks)
+    }
+
+    @Test fun authoritativeEmptyTopicsCannotResurrectSavedDataAfterRetry() {
+        val owner = ReplayStartupPublication()
+        owner.offer(window(ReplayTimingStage.SAVED_WINDOW), video(2000))
+        owner.offer(window(ReplayTimingStage.TOPICS, emptyMap(), emptyMap()).apply {
+            positionsIndexed = true
+            towerIndexed = true
+        }, video(2000))
+        val retry = window(ReplayTimingStage.TOPICS, tracks, rows - "22")
+        val visible = owner.offer(retry, video(2000))
+        assertTrue(visible.tracks.isEmpty())
+        assertTrue(visible.laps.isEmpty())
+        assertTrue(owner.at(video(9000))!!.tracks.isEmpty())
+        assertTrue(owner.at(video(2000))!!.laps.isEmpty())
+    }
+
     @Test fun temporaryPositionGapDoesNotDropClockCoveredStandings() {
         val owner = ReplayStartupPublication()
         val sparse = DriverTrack(longArrayOf(1_000L, 15_000L), floatArrayOf(1f, 2f), floatArrayOf(1f, 2f), 2)
