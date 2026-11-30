@@ -6153,3 +6153,7 @@ Construct at most one retained TrackGeometry per currently published immutable o
 
 ### B972-07/11 bounded relay response lifetime
 `Socket.soTimeout` only bounds blocking reads, so a non-reading receiver could indefinitely pin a retired HLS/CMAF lease and occupy a worker. Add a 30s absolute per-accepted-socket deadline, cancel on completion/rejection, remove canceled timer entries, close on relay retirement; no change to retained media durations or authentication. Added a real loopback slow-reader test that holds a 16 MiB response, republishes the window, verifies pinned bytes stay valid until the deadline, then checks lease retirement and next request recovery. Needs exact-source JVM run; Run 978 does not include this or the prior geometry cache commit.
+
+
+### R4-07 actual APK footprint and R8 evidence (intermediate CI)
+Retain resolved debug/benchmark runtime dependency graphs, the actual minified benchmark R8 mapping and available shrinker outputs, per-entry compressed/raw APK sizes, per-ABI native library inventory, and SHA-256. Compare against the read-only Build 972 debug artifact (run 46337808172) when available. A missing historical artifact is explicitly recorded as null rather than substituted. No dependency, keep rule, signing, ABI, or DRM change is made without evidence. Benchmark-vs-debug is not a same-variant before/after comparison and APK bytes do not imply process memory. Added ZIP fixture regression; exact-source execution still pending. This does not close manual JNI/reflection/compatibility review.
