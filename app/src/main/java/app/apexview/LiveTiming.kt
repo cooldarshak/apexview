@@ -1203,7 +1203,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         }
                         open(topic).bufferedReader().use { reader ->
                             val firstLines = reader.lineSequence().take(100).onEach { job.ensureActive() }.toList()
-                            val positionStart = positionsStreamStart(firstLines.joinToString("\n"))
+                            val positionStart = positionsStreamStart(firstLines.asSequence())
                             // Make the measured clock available to the tower before waiting for heartbeat.
                             positionClock.complete(positionStart)
                             val heartbeatStart = heartbeatTask.await()
@@ -1290,9 +1290,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                     for (line in incoming) {
                                         job.ensureActive()
                                         index.append(line)
+                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        // Do not query the playback clock or scan all driver windows
+                                        // for records which cannot trigger a new preview attempt.
+                                        if (!index.chronological || now - lastAttemptAt < 400L) continue
                                         val target = targetUtc(initialStart)
                                         val offset = (target - initialStart).coerceAtLeast(0L)
-                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        if (index.throughMs < offset) continue
                                         val covered = preview.values.any { it.hasPositionAt(target) }
                                         // Revisit bytes already spooled, not only future records.
                                         // This handles backward seeks during a slow HTTP download.
@@ -1304,9 +1308,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                             kotlin.math.abs(offset - lastAttemptOffset) >= 10_000L
                                         val grew = lastAttemptThrough == Long.MIN_VALUE ||
                                             index.throughMs - lastAttemptThrough >= 5_000L
-                                        if (!index.chronological || index.throughMs < offset ||
-                                            (covered && target <= coveredThrough - 10_000L) ||
-                                            now - lastAttemptAt < 400L ||
+                                        if ((covered && target <= coveredThrough - 10_000L) ||
                                             (!moved && !grew && covered) ||
                                             (lastAttemptThrough == index.throughMs &&
                                                 lastAttemptOffset == offset)) continue
@@ -1366,11 +1368,16 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             ): Triple<List<Pair<Long, Int>>, DriverTimingParse, Long> {
                 val primaryPreview = CompletableDeferred<Unit>()
                 val supplementUnavailable = java.util.concurrent.atomic.AtomicBoolean(false)
-                val heartbeatStart = heartbeatTask.await()
-                val initialStart = withTimeoutOrNull(4_000L) { positionClock.await() }
-                    ?.takeIf { abs(it - heartbeatStart) > STREAM_START_SLACK_MS } ?: heartbeatStart
-                if (initialStart != heartbeatStart) {
-                    checkpoint("tower-clock", "position clock correctionMs=${initialStart - heartbeatStart}")
+                // Establish the primary HTTP stream while the authoritative archive
+                // clock resolves. Parsing and publication still wait for that clock.
+                val clockTask = async {
+                    val heartbeatStart = heartbeatTask.await()
+                    val start = withTimeoutOrNull(4_000L) { positionClock.await() }
+                        ?.takeIf { abs(it - heartbeatStart) > STREAM_START_SLACK_MS } ?: heartbeatStart
+                    if (start != heartbeatStart) {
+                        checkpoint("tower-clock", "position clock correctionMs=${start - heartbeatStart}")
+                    }
+                    start
                 }
                 val timingTask = async {
                     val topic = path + "TimingData.jsonStream"
@@ -1380,7 +1387,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     try {
                         spool?.bufferedWriter().use { writer ->
                             open(topic).bufferedReader().use { reader ->
-                                val start = initialStart
+                                val start = clockTask.await()
                                 val text = if (writer == null) StringBuilder() else null
                                 var characters = 0L
                                 var chronological = true
@@ -1414,11 +1421,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                     val elapsed = android.os.SystemClock.elapsedRealtime() - started
                                     checkpoint("tower-preview", "drivers=${preview.history.laps.size} throughUtcMs=${preview.throughUtcMs} elapsedMs=$elapsed")
                                     withContext(Dispatchers.Main) {
-                                        val current = targetUtc(initialStart)
+                                        val current = targetUtc(start)
                                         // The worker may have built this window before a seek.
                                         if (current < (preview.fromUtcMs ?: Long.MIN_VALUE) || current > preview.throughUtcMs ||
                                             preview.history.laps.values.none { it.hasRankAt(current) }) return@withContext
-                                        partialClock = initialStart
+                                        partialClock = start
                                         towerThroughUtc = preview.throughUtcMs
                                         towerFromUtc = preview.fromUtcMs
                                         partialHistory = preview.history
@@ -1445,7 +1452,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     }
                 }
                 val timingF1Task = async {
-                    // Let the primary standings and position streams start before optional mini-sectors.
+                    // Keep optional mini-sectors behind the primary clock and standings.
+                    clockTask.await()
                     withTimeoutOrNull(1_500L) { primaryPreview.await() }
                     val topic = path + "TimingDataF1.jsonStream"
                     val job = coroutineContext
@@ -1483,6 +1491,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         null
                     }
                 }
+                val initialStart = clockTask.await()
                 val timingStream = timingTask.await()
                 val timingF1Stream = timingF1Task.await()
                 val completedPrimary = timingStream?.takePrimaryHistory()
@@ -2445,8 +2454,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
      * The stream start the car positions imply: each line's latest sample time less the line's
      * offset (the line goes out a moment after its samples, so this runs a touch early).
      */
-    internal fun positionsStreamStart(stream: String): Long? {
-        val starts = stream.lineSequence().mapNotNull { line ->
+    internal fun positionsStreamStart(stream: String): Long? = positionsStreamStart(stream.lineSequence())
+
+    internal fun positionsStreamStart(lines: Sequence<String>): Long? {
+        val starts = lines.mapNotNull { line ->
             if (line.length <= streamPrefixLength(line)) return@mapNotNull null
             val json = runCatching { JSONObject(inflate(line.substring(streamPrefixLength(line)))) }.getOrNull() ?: return@mapNotNull null
             val samples = json.optJSONArray("Position") ?: return@mapNotNull null

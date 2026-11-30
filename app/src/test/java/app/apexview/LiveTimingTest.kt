@@ -163,6 +163,8 @@ class LiveTimingTest {
         // Each line's newer sample is 220 ms after its offset.
         val start = assertNotNullAndGet(archive.positionsStreamStart(positionStream()))
         assertEquals(t0 + 220, start)
+        assertEquals(start, archive.positionsStreamStart(positionStream().lineSequence()))
+        assertNull(archive.positionsStreamStart(emptySequence()))
     }
 
     @Test
