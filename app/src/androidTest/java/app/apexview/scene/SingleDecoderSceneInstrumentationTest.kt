@@ -47,6 +47,7 @@ class SingleDecoderSceneInstrumentationTest {
         val active = AtomicInteger()
         val maxActive = AtomicInteger()
         val firstFrame = CountDownLatch(1)
+        val recoverySeek = CountDownLatch(1)
         fun scene(windows: List<VideoWindow>) = VideoScene(800f, 600f,
             playback!!.outputWidth, playback!!.outputHeight, 2, windows)
         val a = VideoWindow(10, 0, 0f, 0f, 400f, 225f, 0f)
@@ -66,7 +67,11 @@ class SingleDecoderSceneInstrumentationTest {
             instrumentation.runOnMainSync {
                 playback = HevcComposedPlayback(activity, bytes.copyOfRange(0, firstMoof), fragments)
                 playback!!.player.addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) { failure.set(error.errorCodeName) ; firstFrame.countDown() }
+                    override fun onPlayerError(error: PlaybackException) { failure.set(error.errorCodeName); firstFrame.countDown() }
+                    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo, reason: Int) {
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK) recoverySeek.countDown()
+                    }
                 })
                 playback!!.player.addAnalyticsListener(object : AnalyticsListener {
                     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, name: String,
@@ -76,13 +81,16 @@ class SingleDecoderSceneInstrumentationTest {
                     }
                     override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, name: String) { active.decrementAndGet() }
                     override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
-                        playback!!.pause(); firstFrame.countDown()
+                        // Media3 reports this for EVERY new output surface. Never pause
+                        // recovery playback from this callback.
+                        firstFrame.countDown()
                     }
                 })
                 view = SingleDecoderSceneView(activity).apply { onFailure = { failure.set(it); firstFrame.countDown() } }
                 activity.root.addView(view, FrameLayout.LayoutParams(-1, -1))
                 view!!.bind(playback!!.player, scene(listOf(a, b)))
-                playback!!.prepare()
+                // Render the first picture while paused for deterministic layout pixels.
+                playback!!.prepare(playWhenReady = false)
             }
             assertTrue("No first frame from the scene decoder", firstFrame.await(30, TimeUnit.SECONDS))
             failure.get()?.let { throw AssertionError(it) }
@@ -135,6 +143,7 @@ class SingleDecoderSceneInstrumentationTest {
                 // one-player HEVC archive remains active. This exercises the
                 // TextureView/EGL lifecycle rather than only crop geometry.
                 val recoveredFrame = CountDownLatch(1)
+                val replacementCorrelation = SceneCodecTimestampCorrelation()
                 instrumentation.runOnMainSync {
                     view!!.release()
                     activity.root.removeView(view)
@@ -143,10 +152,23 @@ class SingleDecoderSceneInstrumentationTest {
                         onFailure = { failure.set(it); recoveredFrame.countDown() }
                     }
                     activity.root.addView(view, FrameLayout.LayoutParams(-1, -1))
-                    view!!.bind(playback!!.player, scene(listOf(a, b)))
+                    view!!.bind(playback!!.player, scene(listOf(a, b)), correlation = replacementCorrelation)
+                }
+                // EGL creates and attaches the codec surface asynchronously. Seeking and
+                // playing the short fixture before attachment races its entire timeline.
+                // The correlation becomes active only after Media3 owns the new surface.
+                val attachDeadline = SystemClock.elapsedRealtime() + 30_000L
+                while (!replacementCorrelation.active && SystemClock.elapsedRealtime() < attachDeadline) {
+                    failure.get()?.let { throw AssertionError(it) }
+                    SystemClock.sleep(20)
+                }
+                failure.get()?.let { throw AssertionError(it) }
+                assertTrue("Replacement TextureView did not attach a decoder surface", replacementCorrelation.active)
+                instrumentation.runOnMainSync {
                     playback!!.player.seekTo(0L)
                     playback!!.player.play()
                 }
+                assertTrue("Recovery seek was not delivered", recoverySeek.await(10, TimeUnit.SECONDS))
                 assertTrue("A real clear TextureView must recover after seek and output recreation",
                     recoveredFrame.await(30, TimeUnit.SECONDS))
                 failure.get()?.let { throw AssertionError(it) }
@@ -154,6 +176,18 @@ class SingleDecoderSceneInstrumentationTest {
                     patchBrightness(image, 0, 0) > 30 &&
                         patchBrightness(image, 400, 300) > 30
                 }.recycle()
+                // Require forward playback on the replacement surface, not just a
+                // paused preview or an already-submitted first picture.
+                val advanceDeadline = SystemClock.elapsedRealtime() + 10_000L
+                var advanced = false
+                do {
+                    failure.get()?.let { throw AssertionError(it) }
+                    instrumentation.runOnMainSync {
+                        advanced = playback!!.player.currentPosition > 0L
+                    }
+                    if (!advanced) SystemClock.sleep(20)
+                } while (!advanced && SystemClock.elapsedRealtime() < advanceDeadline)
+                assertTrue("Playback did not advance after replacement and seek", advanced)
                 assertEquals("Clear output recreation must not create parallel video decoders",
                     1, maxActive.get())
                 Log.i("ApexviewSingleDecoder", "SINGLE_DECODER_SCENE_PIXELS_PASS decoder=${decoder.get()} " +
