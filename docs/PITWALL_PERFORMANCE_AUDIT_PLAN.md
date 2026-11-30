@@ -6091,3 +6091,34 @@ Capture the elapsed time and terminal reason of failures during archive prefligh
 
 ### Build 975 continuation: tower density receiver audit (2026-11-30)
 - Capture font scale from the tower density before entering the DrawScope painter; the implicit DrawScope `density` is a Float, so do not dereference it as a Density object. Keep the shared painter and test its source binding. Android compilation remains pending; no scope-complete or build claim.
+
+
+### Build 975 continuation: verified source checkpoint and remaining gates (2026-11-30)
+
+Exact source commit `5f8fc1b978b3f47fb3e46a1eea057bf593c68606`: 21/21 Python source-wiring regressions passed (22.297s); `bash -n scripts/run_rendernode_instrumentation.sh` passed. These are not Kotlin compilation, Android instrumentation, emulator performance, or physical acceptance results. No APK workflow dispatched. Compose remains the default. Candidate map modes use shared foreground geometry, while static layers remain Compose; candidate tower uses a panel renderer for visible rows with Compose headers and accessibility/input controls.
+
+| Requirement | Remaining scope at this checkpoint |
+|---|---|
+| B972-01 | Track/Edge/Pit candidate foreground paths present; compile, full visual parity, hit targets, resize and device acceptance pending. |
+| B972-02 | ANR diagnostics present; complete main-thread audit and evidence-led root-cause correction pending. |
+| B972-03 | Clock/epoch policy present; extended seek/reconnect/drift verification pending. |
+| B972-04 | Independent map publication present; cold startup/spool prioritisation and validation pending. |
+| B972-05 | Alternate tower panel paths present; scrolling/focus/pixel/lifecycle and endurance verification pending. |
+| B972-06 | Rapid seek/preview epoch and independent coverage regression work pending. |
+| B972-07 | HLS terminal lifecycle, segment window and rounding regression authored; actual slow-client/recovery/byte retention verification pending. |
+| B972-08 | FGS generation and lock lifecycle corrected; Android service integration and screen-off/reconnect acceptance pending. |
+| B972-09 | Registered Google custom receiver timing overlay implementation remains open; external receiver registration/entitlement separately gated. Preserve video-only consent and DRM boundaries. |
+| B972-10 | Startup-stage probes present; avoidable delay identification/correction pending. |
+| B972-11 | Overlay queue shutdown/asset ownership corrected; whole media queue ownership and backpressure audit pending. |
+| B972-12 | Capture pacing implementation present; overload/A-V/1.5x verification pending. |
+| B972-13 | Retry classification/backoff corrected; concurrent feed/cancellation integration tests pending. |
+| R4-01 | API31 baseline present; manual API compatibility audit pending. |
+| R4-02 | All three map modes plus tower compared by mandatory authored trials; compile/run, full parity and endurance pending. |
+| R4-03 | Optional ADPF path present, disabled by default; evidence of benefit and thermal/power verification pending. |
+| R4-04 | Frame/cadence metrics present; refresh-rate and Perfetto correlation pending. |
+| R4-05 | Renderer lifecycle and per-frame bounds strengthened; whole media surface lifecycle audit pending. |
+| R4-06 | Bounded candidate caches and latest-frame mailbox; repository-wide allocation and memory audit pending. |
+| R4-07 | R8/dependency/ABI audit and APK comparisons pending. |
+| R4-08 | Source-wiring tests passed; exact-source JVM/Android gates, constrained API31 TV execution and physical acceptance pending. |
+
+This checkpoint is not unconditional coding completion. Maintain the single consolidated plan and leave main/Build 972 unchanged. Do not dispatch the full APK until remaining unconditional coding is complete.
