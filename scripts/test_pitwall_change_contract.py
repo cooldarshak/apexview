@@ -52,6 +52,29 @@ class CoordinatedChangeContractTests(unittest.TestCase):
                          "mem >= 1000000 && mem <= 2200000"):
             self.assertIn(expected, script)
 
+    def test_emulator_proof_runs_gates_but_never_publishes_installable_apks(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-debug-apk.yml").read_text(encoding="utf-8")
+        self.assertIn("android_emulator_proof_only:", workflow)
+        self.assertIn("inputs.android_emulator_proof_only && 'emulator-proof'", workflow)
+        build = workflow.split("  build:\n", 1)[1].split("  g0_emulator:\n", 1)[0]
+        self.assertIn("inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching'", build)
+        self.assertIn(":app:assembleDebugAndroidTest", build)
+        self.assertIn("Upload encrypted internal test bundle", build)
+        emulator = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
+        self.assertIn("needs.build.result == 'success'", emulator)
+        self.assertIn("profile_id: tv31-lowram", emulator)
+        publish = workflow.split("  g0_publish:\n", 1)[1]
+        self.assertIn("Require all three emulator jobs and both M75/M66 host proofs to succeed", publish)
+        self.assertIn("Record test-only completion without APK publication", publish)
+        for step in ("Download approved exact-source encrypted bundle",
+                     "Restore verified APKs only after all gates",
+                     "Upload debug APK", "Upload non-debuggable benchmark target APK",
+                     "Upload physical-device FrameTimingMetric benchmark APK",
+                     "Upload single-decoder instrumentation APK"):
+            stanza = publish.split("- name: " + step, 1)[1].split("- name:", 1)[0]
+            self.assertIn("inputs.android_emulator_proof_only != true", stanza)
+
     def test_workflow_changes_are_subject_to_same_contract(self):
         self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))
         self.assertEqual(2, len(validate_change_set([".github/workflows/android-debug-apk.yml"])))

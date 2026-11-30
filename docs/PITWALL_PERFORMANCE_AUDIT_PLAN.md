@@ -6122,3 +6122,7 @@ Exact source commit `5f8fc1b978b3f47fb3e46a1eea057bf593c68606`: 21/21 Python sou
 | R4-08 | Source-wiring tests passed; exact-source JVM/Android gates, constrained API31 TV execution and physical acceptance pending. |
 
 This checkpoint is not unconditional coding completion. Maintain the single consolidated plan and leave main/Build 972 unchanged. Do not dispatch the full APK until remaining unconditional coding is complete.
+
+### Intermediate Android emulator verification lane (2026-11-30)
+
+Owner explicitly authorizes intermediate test APK compilation and emulator execution throughout development, independently of final distributable APK publication. Add `android_emulator_proof_only` workflow dispatch input for the working branch; retain exact-source signed encrypted internal bundle and all mandatory JVM/native/phone31/TV31/phone36 gates. Explicitly block all six final bundle restore and APK upload steps in proof-only mode; keep evidence and failure gates. Concurrency separates emulator proof from final APK. No main changes. No sign-off implied by a dispatch; use actual job logs and fix failures before full scope closure. Final APK still requires all unconditional coding complete.

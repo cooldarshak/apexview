@@ -27,6 +27,10 @@ on:
         description: "Compile and run selected Android JVM unit tests (no APK, signing or native fixture rerun)"
         type: boolean
         default: false
+      android_emulator_proof_only:
+        description: "Compile internal test APKs and run Android emulator gates; never publish installable APKs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,7 +39,7 @@ permissions:
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
-  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || 'apk' }}
+  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && 'emulator-proof' || 'apk' }}
   cancel-in-progress: true
 
 jobs:
@@ -240,7 +244,7 @@ jobs:
           if-no-files-found: warn
 
   build:
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true) }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -979,20 +983,23 @@ jobs:
           test "$MATRIX_RESULT" = success
           test "$M75_RESULT" = success
           test "$M66_RESULT" = success
+      - name: Record test-only completion without APK publication
+        if: ${{ success() && inputs.android_emulator_proof_only == true }}
+        run: echo 'Intermediate emulator proof passed; no distributable APK published.' >> "$GITHUB_STEP_SUMMARY"
       - name: Download approved exact-source encrypted bundle
-        if: ${{ success() && needs.g0_emulator.result == 'success' }}
+        if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.stage_name }}
           path: ${{ runner.temp }}/g0-stage
       - name: Restore verified APKs only after all gates
-        if: ${{ success() && needs.g0_emulator.result == 'success' }}
+        if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         env:
           STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
           STAGE_NAME: ${{ needs.build.outputs.stage_name }}
         run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - name: Upload debug APK
-        if: ${{ success() && needs.g0_emulator.result == 'success' }}
+        if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
           name: apexview-custom-debug-apk
@@ -1000,7 +1007,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload non-debuggable benchmark target APK
-        if: ${{ success() && needs.g0_emulator.result == 'success' }}
+        if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-benchmark-target-apk
@@ -1008,7 +1015,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload physical-device FrameTimingMetric benchmark APK
-        if: ${{ success() && needs.g0_emulator.result == 'success' }}
+        if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-macrobenchmark-instrumentation
@@ -1016,7 +1023,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload single-decoder instrumentation APK
-        if: ${{ success() && needs.g0_emulator.result == 'success' }}
+        if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
           name: apexview-hevc-single-decoder-instrumentation
