@@ -62,10 +62,14 @@ class BakedCastHlsSessionTest {
 
     @Test fun unevenSegmentsRetainAndAdvertiseRoundedWindows() {
         val video = byteArrayOf(0, 0, 0, 1, 0x65)
+        val audio = BakedAacAdts.wrap(byteArrayOf(1), 48_000, 2)
         BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress()).use { session ->
             var time = 0L
             repeat(16) {
-                session.append(listOf(BakedCastTransportStream.Sample(time, video, true, true)), 3_000_000L)
+                session.append(listOf(
+                    BakedCastTransportStream.Sample(time, video, true, true),
+                    BakedCastTransportStream.Sample(time, audio, false),
+                ), 3_000_000L)
                 time += 3_000_000L
             }
             val url = URL(session.url)

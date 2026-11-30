@@ -6141,3 +6141,7 @@ The browser receiver ignored explicit `sourceRects` and could crop mixed-quality
 
 ### B972-13 concurrent retry dephasing
 Use Media3 load task identity to deterministically stagger classified transient network retries in direct and archive load policies. Twelve distinct consecutive tasks no longer request identical retry instants. Preserve ninth-error stop, 1s minimum, 16s maximum, permanent-error precedence and existing fallback; no retained task map or extra scheduling thread. Added multi-task, task replacement and interrupted/permanent regression tests. This reduces synchronized retry bursts but does not establish a process-wide connection concurrency limit or physical outage recovery. Exact-source CI required.
+
+
+### Run 977 intermediate proof result
+Exact source `8fc2bec`, run `46390748760`: Python regression gate and Android/Kotlin compilation passed; M75 and M66 host proofs passed; JVM suite executed 1,210 tests with one failure and one skip. The only failure was `BakedCastHlsSessionTest.unevenSegmentsRetainAndAdvertiseRoundedWindows`, because the new fixture omitted mandatory commentary. Added a valid ADTS audio sample to every uneven segment, preserving mux validation and all original retention assertions. Android instrumentation and publication were skipped after the failure. Repeat intermediate proof on the new exact HEAD, including the mixed-atlas crop and retry changes; do not assert TV runtime verification until it executes.
