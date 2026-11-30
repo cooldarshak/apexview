@@ -19,6 +19,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.ceil
+import kotlin.math.atan2
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -241,7 +251,7 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
     }
     val data = pitCircleData(app, timing, now, rememberPitBasis(app, timing, now), positionedCars, projection)
     val (centre, radius) = pitCircleFrame(app, with(LocalDensity.current) { LABEL_ROOM.toPx() })
-    PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity) { targets ->
+    PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = app.settings.overlayRendererMode) { targets ->
         CarTargets(app, targets, onTap = { number -> app.pitDriver = if (app.pitDriver == number) null else number })
     }
 }
@@ -249,6 +259,7 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
 @Composable
 internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width: Float, height: Float,
     centre: Offset, radius: Float, opacity: Float,
+    rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     targets: @Composable (List<Pair<String, Offset>>) -> Unit = {},
 ) {
     if (data == null) {
@@ -311,6 +322,57 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     }
     val sortedRing = remember(ring) { ring.sortedBy { it.at } }
     val taken = remember { ArrayList<Rect>(24) }
+
+    val direction = LocalLayoutDirection.current
+    val spriteCache = remember(density, direction) { PitSpriteCache(density, direction) }
+    var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
+    fun foreground(lane: (Color, Offset, TextLayoutResult, Offset) -> Unit,
+        marker: (Color, Offset, Boolean) -> Unit, connector: (Color, Offset, Offset) -> Unit,
+        labelBox: (Color, Rect, TextLayoutResult, TextLayoutResult?, Boolean) -> Unit,
+        ghostMarker: (Offset) -> Unit) = with(density) {
+        // Moving pit-lane dots and labels must not be captured in static geometry.
+        if (laneStart != null && laneSweep != null) {
+            inLane.forEach { (number, along) ->
+                val p = point(laneStart + laneSweep * along, laneRadius)
+                val color = Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE)
+                val label = laneLabels[number] ?: measurer.label(tla(number), 8.sp)
+                lane(color, p, label, p + Offset(-label.size.width / 2f, 6.dp.toPx()))
+            }
+        }
+
+        // Labels sit outside the ring, stepping further out where they'd overlap, with a line back
+        // to the dot when they do.
+        taken.clear()
+        val pad = 4.dp.toPx()
+        sortedRing.forEach { c ->
+            val p = point(c.at)
+            val mine = c === chosen
+            val color = Color(timing.drivers[c.car.number]?.color ?: android.graphics.Color.WHITE)
+            marker(color, p, mine)
+
+            val name = names[c.car.number] ?: return@forEach
+            val gap = measuredGaps[c.car.number]
+            val w = maxOf(name.size.width, gap?.size?.width ?: 0) + pad * 2
+            val h = name.size.height + (gap?.size?.height ?: 0) + pad
+            val u = direction(c.at)
+            val extent = abs(u.x) * w / 2 + abs(u.y) * h / 2
+            var box = Rect.Zero
+            for (level in 0..4) {
+                val middle = p + u * (12.dp.toPx() + level * h * 0.8f + extent)
+                box = Rect(middle - Offset(w / 2, h / 2), Size(w, h))
+                if (taken.none { it.inflate(2.dp.toPx()).overlaps(box) }) break
+            }
+            taken += box
+            if ((box.center - p).getDistance() > 12.dp.toPx() + extent + 1f) connector(color, p, box.center - u * extent)
+            labelBox(color, box, name, gap, mine)
+        }
+
+        ghost?.let { g ->
+            val p = point(g)
+            ghostMarker(p)
+        }
+
+    }
 
     // Apply alpha ONCE to the complete composed circle. Applying it to each
     // retained sublayer would change overlapping colours and create multiple
@@ -376,56 +438,31 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         drawLayer(geometryLayer)
         staticProbe.record(System.nanoTime() - started, 1, changed)
     }
-    Canvas(layer) {
-        val started = System.nanoTime()
-        // Moving pit-lane dots and labels must not be captured in static geometry.
-        if (laneStart != null && laneSweep != null) {
-            inLane.forEach { (number, along) ->
-                val p = point(laneStart + laneSweep * along, laneRadius)
-                drawCircle(Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE), 4.dp.toPx(), p)
-                val label = laneLabels[number] ?: measurer.label(tla(number), 8.sp)
-                drawText(label, topLeft = p + Offset(-label.size.width / 2f, 6.dp.toPx()))
+    if (rendererMode == OverlayRendererMode.COMPOSE || nativeFailed) {
+        Canvas(layer) {
+            val started = System.nanoTime()
+            foreground(
+                { color, p, label, at -> drawCircle(color, 4.dp.toPx(), p); drawText(label, topLeft = at) },
+                { color, p, mine -> pitRingMarker(color, p, mine) },
+                { color, a, b -> drawLine(color, a, b, 1.dp.toPx()) },
+                { color, box, name, gap, mine -> pitLabelBox(color, box, name, gap, mine) },
+                { p -> pitGhostMarker(p) })
+            dynamicProbe.record(System.nanoTime() - started, ring.size, ring.size)
+        }
+    } else {
+        val source = OverlaySpriteSource({ referenceMs }) { _, w, h ->
+            val sprites = ArrayList<OverlaySpritePlacement>(ring.size * 3 + inLane.size * 2 + 1)
+            with(spriteCache) {
+                foreground(
+                    { color, p, label, at -> dot(sprites, color, p); laneLabel(sprites, label, at) },
+                    { color, p, mine -> marker(sprites, color, p, mine) },
+                    { color, a, b -> connector(sprites, color, a, b) },
+                    { color, box, name, gap, mine -> label(sprites, color, box, name, gap, mine) },
+                    { p -> ghost(sprites, p) })
             }
+            OverlaySpriteFrame(w, h, sprites)
         }
-
-        // Labels sit outside the ring, stepping further out where they'd overlap, with a line back
-        // to the dot when they do.
-        taken.clear()
-        val pad = 4.dp.toPx()
-        sortedRing.forEach { c ->
-            val p = point(c.at)
-            val mine = c === chosen
-            val color = Color(timing.drivers[c.car.number]?.color ?: android.graphics.Color.WHITE)
-            drawCircle(Color.Black, 6.5.dp.toPx(), p)
-            drawCircle(color, 5.dp.toPx(), p)
-            if (mine) drawCircle(Color.White, 10.dp.toPx(), p, style = Stroke(2.dp.toPx()))
-
-            val name = names[c.car.number] ?: return@forEach
-            val gap = measuredGaps[c.car.number]
-            val w = maxOf(name.size.width, gap?.size?.width ?: 0) + pad * 2
-            val h = name.size.height + (gap?.size?.height ?: 0) + pad
-            val u = direction(c.at)
-            val extent = abs(u.x) * w / 2 + abs(u.y) * h / 2
-            var box = Rect.Zero
-            for (level in 0..4) {
-                val middle = p + u * (12.dp.toPx() + level * h * 0.8f + extent)
-                box = Rect(middle - Offset(w / 2, h / 2), Size(w, h))
-                if (taken.none { it.inflate(2.dp.toPx()).overlaps(box) }) break
-            }
-            taken += box
-            if ((box.center - p).getDistance() > 12.dp.toPx() + extent + 1f) drawLine(color, p, box.center - u * extent, 1.dp.toPx())
-            drawRoundRect(color, box.topLeft, box.size, CornerRadius(4.dp.toPx()))
-            if (mine) drawRoundRect(Color.White, box.topLeft, box.size, CornerRadius(4.dp.toPx()), style = Stroke(1.5.dp.toPx()))
-            drawText(name, topLeft = Offset(box.center.x - name.size.width / 2f, box.top + pad / 2))
-            gap?.let { drawText(it, topLeft = Offset(box.center.x - it.size.width / 2f, box.top + pad / 2 + name.size.height)) }
-        }
-
-        ghost?.let { g ->
-            val p = point(g)
-            drawCircle(Color.Black.copy(alpha = 0.6f), 8.dp.toPx(), p)
-            drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(2.dp.toPx()))
-        }
-        dynamicProbe.record(System.nanoTime() - started, ring.size, ring.size)
+        OverlayMarkerHost(rendererMode, layer, source) { nativeFailed = true }
     }
     }
     // On the circle a tap chooses the car, as holding does on the other maps.
@@ -535,3 +572,81 @@ private const val LANE_RADIUS = 0.62f
 private const val SAMPLE_MS = 250L
 private val GREEN = Color(0xFF3DAA4F)
 private val YELLOW = Color(0xFFF5C518)
+
+private fun DrawScope.pitRingMarker(color: Color, p: Offset, mine: Boolean) {
+    drawCircle(Color.Black, 6.5.dp.toPx(), p)
+    drawCircle(color, 5.dp.toPx(), p)
+    if (mine) drawCircle(Color.White, 10.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+}
+private fun DrawScope.pitGhostMarker(p: Offset) {
+    drawCircle(Color.Black.copy(alpha = 0.6f), 8.dp.toPx(), p)
+    drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+}
+private fun DrawScope.pitLabelBox(color: Color, box: Rect, name: TextLayoutResult, gap: TextLayoutResult?, mine: Boolean) {
+    val pad = 4.dp.toPx()
+    drawRoundRect(color, box.topLeft, box.size, CornerRadius(4.dp.toPx()))
+    if (mine) drawRoundRect(Color.White, box.topLeft, box.size, CornerRadius(4.dp.toPx()), style = Stroke(1.5.dp.toPx()))
+    drawText(name, topLeft = Offset(box.center.x - name.size.width / 2f, box.top + pad / 2))
+    gap?.let { drawText(it, topLeft = Offset(box.center.x - it.size.width / 2f, box.top + pad / 2 + name.size.height)) }
+}
+
+/** Main-thread bounded glyph cache; only placements change with car motion. */
+private class PitSpriteCache(private val density: Density, private val direction: LayoutDirection) {
+    private val cache = LinkedHashMap<List<Any?>, OverlaySpriteAsset>(128, .75f, true)
+    private var bytes = 0L
+    private fun asset(key: List<Any?>, w: Int, h: Int, paint: DrawScope.() -> Unit): OverlaySpriteAsset {
+        cache[key]?.let { return it }
+        val a = OverlaySpriteAsset(w, h, density, direction, paint)
+        cache[key] = a
+        bytes += a.bytes
+        while (cache.size > 128 || bytes > OVERLAY_SPRITE_BYTE_BUDGET) {
+            val iterator = cache.entries.iterator()
+            bytes -= iterator.next().value.bytes
+            iterator.remove()
+        }
+        return a
+    }
+    private fun px(dp: Float) = with(density) { dp.dp.toPx() }
+    private fun centred(out: MutableList<OverlaySpritePlacement>, key: List<Any?>, p: Offset, radius: Float,
+        paint: DrawScope.(Offset) -> Unit) {
+        val side = ceil(radius * 2 + 4).toInt().coerceAtLeast(1)
+        val local = Offset(side / 2f, side / 2f)
+        val a = asset(key, side, side) { paint(local) }
+        out += OverlaySpritePlacement(a, p.x - local.x, p.y - local.y)
+    }
+    fun dot(out: MutableList<OverlaySpritePlacement>, color: Color, p: Offset) =
+        centred(out, listOf("dot", color), p, px(4f)) { drawCircle(color, 4.dp.toPx(), it) }
+    fun marker(out: MutableList<OverlaySpritePlacement>, color: Color, p: Offset, mine: Boolean) =
+        centred(out, listOf("marker", color, mine), p, px(11f)) { pitRingMarker(color, it, mine) }
+    fun ghost(out: MutableList<OverlaySpritePlacement>, p: Offset) =
+        centred(out, listOf("ghost"), p, px(9f)) { pitGhostMarker(it) }
+    fun laneLabel(out: MutableList<OverlaySpritePlacement>, label: TextLayoutResult, at: Offset) {
+        val a = asset(listOf("lane", label), label.size.width.coerceAtLeast(1), label.size.height.coerceAtLeast(1)) {
+            drawText(label, topLeft = Offset.Zero)
+        }
+        out += OverlaySpritePlacement(a, at.x, at.y)
+    }
+    fun connector(out: MutableList<OverlaySpritePlacement>, color: Color, a: Offset, b: Offset) {
+        val d = b - a
+        val length = d.getDistance()
+        if (!length.isFinite() || length <= 0f) return
+        val h = ceil(px(1f) + 4).toInt().coerceAtLeast(1)
+        val sprite = asset(listOf("line", color), 8, h) {
+            drawLine(color, Offset(0f, h / 2f), Offset(8f, h / 2f), 1.dp.toPx())
+        }
+        val normal = Offset(-d.y / length, d.x / length)
+        val origin = a - normal * (h / 2f)
+        out += OverlaySpritePlacement(sprite, origin.x, origin.y, length / 8f, 1f,
+            Math.toDegrees(atan2(d.y, d.x).toDouble()).toFloat())
+    }
+    fun label(out: MutableList<OverlaySpritePlacement>, color: Color, box: Rect, name: TextLayoutResult, gap: TextLayoutResult?, mine: Boolean) {
+        val dimensions = box.size
+        val pad = ceil(px(1f) + 2).toInt()
+        val origin = Offset(pad.toFloat(), pad.toFloat())
+        val a = asset(listOf("box", color, dimensions, name, gap, mine),
+            ceil(dimensions.width).toInt() + pad * 2, ceil(dimensions.height).toInt() + pad * 2) {
+            pitLabelBox(color, Rect(origin, dimensions), name, gap, mine)
+        }
+        out += OverlaySpritePlacement(a, box.left - pad, box.top - pad)
+    }
+}

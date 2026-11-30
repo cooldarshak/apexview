@@ -6072,3 +6072,6 @@ Capture the elapsed time and terminal reason of failures during archive prefligh
 
 ### Build 975 continuation: renderer shutdown and paired evidence gate (2026-11-30)
 - B972/R4 cumulative checkpoint, not completion: terminal atomic latest-frame mailbox prevents publication after worker close or failure, native resize clears stale frame, nested cleanup preserves thread quit. Added concurrent close regression. Production instrumentation requires six reports per TRACK and EDGE rather than accepting six total. Compilation and instrumentation remain pending consolidated CI; PIT and alternate tower still outstanding.
+
+### Build 975 continuation: Pit Circle candidate foregrounds (2026-11-30)
+- B972-01/R4: shared Pit Circle foreground ordering and geometry now feed Compose, retained native glyphs and dedicated GLES sprites. Native receiver and local preferences share selection. Static geometry/arc and central status retain Compose; complete overlay replacement is not claimed. Bounded glyph cache; connector rotation/scale moves a reusable sprite. Added PIT to production paired fixture and required report gate. Visual opacity/connector parity, compilation and actual emulator execution remain unverified. Alternate tower remains outstanding.

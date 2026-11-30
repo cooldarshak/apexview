@@ -57,7 +57,8 @@ internal class OverlaySpriteAsset(
         paint(AndroidCanvas(it)); raster = it
     }
 }
-internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x: Float, val y: Float)
+internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x: Float, val y: Float,
+    val scaleX: Float = 1f, val scaleY: Float = 1f, val rotationDegrees: Float = 0f)
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
 
@@ -180,6 +181,8 @@ internal class OverlayNativeMarkerView(context: Context, private val failed: () 
             for (sprite in current.sprites) {
                 val saved = canvas.save()
                 canvas.translate(sprite.x, sprite.y)
+                if (sprite.rotationDegrees != 0f) canvas.rotate(sprite.rotationDegrees)
+                if (sprite.scaleX != 1f || sprite.scaleY != 1f) canvas.scale(sprite.scaleX, sprite.scaleY)
                 try {
                     if (canvas.isHardwareAccelerated) canvas.drawRenderNode(retained.node(sprite.asset))
                     else sprite.asset.paint(canvas)

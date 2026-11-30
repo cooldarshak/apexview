@@ -131,12 +131,15 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
         GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv)
         for (sprite in frame.sprites) {
             val x = sprite.x; val y = sprite.y
-            val r = x + sprite.asset.width; val b = y + sprite.asset.height
+            val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
+            val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
+            val w = sprite.asset.width * sprite.scaleX; val h = sprite.asset.height * sprite.scaleY
+            val ux = w * c; val uy = w * s; val vx = -h * s; val vy = h * c
             vertices.clear()
             vertices.put(x).put(y).put(0f).put(0f)
-            vertices.put(r).put(y).put(1f).put(0f)
-            vertices.put(x).put(b).put(0f).put(1f)
-            vertices.put(r).put(b).put(1f).put(1f)
+            vertices.put(x + ux).put(y + uy).put(1f).put(0f)
+            vertices.put(x + vx).put(y + vy).put(0f).put(1f)
+            vertices.put(x + ux + vx).put(y + uy + vy).put(1f).put(1f)
             vertices.position(0)
             GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 16, vertices)
             vertices.position(2)

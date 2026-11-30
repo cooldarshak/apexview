@@ -47,7 +47,8 @@ import org.junit.runner.RunWith
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class OverlayProductionComparisonAndroidTest {
-    private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int, val edge: Boolean = false)
+    private enum class MapTrial { TRACK, EDGE, PIT }
+    private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int, val map: MapTrial = MapTrial.TRACK)
     private data class FrameSample(val total: Long, val deadline: Long, val gpu: Long)
     private class Measurements {
         private val values = ArrayList<FrameSample>(512)
@@ -104,7 +105,7 @@ class OverlayProductionComparisonAndroidTest {
                     source.outputHeight, 2, listOf(VideoWindow(10, 0, 0f, 0f, 400f, 225f, 0f),
                         VideoWindow(11, 1, 400f, 300f, 400f, 225f, 1f))))
                 overlay = ComposeView(activity).apply {
-                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.edge) } } }
+                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map) } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 source.prepare()
@@ -117,7 +118,7 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            for (candidate in trials + trials.map { it.copy(ordinal = it.ordinal + trials.size, edge = true) }) {
+            for (candidate in MapTrial.entries.flatMapIndexed { i, map -> trials.map { it.copy(ordinal = it.ordinal + i * trials.size, map = map) } }) {
                 instrumentation.runOnMainSync {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
                     trial.value = candidate
@@ -165,7 +166,7 @@ class OverlayProductionComparisonAndroidTest {
                         "videoDroppedCumulative=${counters?.droppedBufferCount ?: -1} " +
                         "videoRenderedDelta=${if (renderedBefore >= 0 && counters != null) counters.renderedOutputBufferCount - renderedBefore else -1} " +
                         "videoDroppedDelta=${if (droppedBefore >= 0 && counters != null) counters.droppedBufferCount - droppedBefore else -1} " +
-                        "map=${if (candidate.edge) "EDGE" else "TRACK"} fixture=22drivers_22rows_clear2tile")
+                        "map=${candidate.map} fixture=22drivers_22rows_clear2tile")
                 }
                 failure.get()?.let { throw AssertionError(it) }
             }
@@ -210,7 +211,7 @@ class OverlayProductionComparisonAndroidTest {
     }
 
     @Composable
-    private fun Fixture(mode: OverlayRendererMode, edge: Boolean) {
+    private fun Fixture(mode: OverlayRendererMode, map: MapTrial) {
         val timing = remember {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
@@ -259,7 +260,18 @@ class OverlayProductionComparisonAndroidTest {
         Row(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                 val density = LocalDensity.current
-                if (edge) EdgeDrawingContent(timing, with(density) { maxWidth.toPx() },
+                if (map == MapTrial.PIT) {
+                    val w = with(density) { maxWidth.toPx() }; val h = with(density) { maxHeight.toPx() }
+                    val f = (tick * .013f).mod(1f)
+                    val data = PitCircleData(85_000L, initial.filter { it.number != "3" }.mapIndexed { i, car ->
+                        OnCircle(car, (i / 21f + f).mod(1f), i.toFloat())
+                    }, mapOf("3" to f), initial.associate { it.number to "+0.321" },
+                        "1", (f + .35f).mod(1f), "4" to 500L, 1f, .1f, .2f,
+                        listOf(1 to .2f, 2 to .6f), 15, 3, 22_000L, 2, true, false, flags.track)
+                    PitCircleDrawing(timing, data, w, h, androidx.compose.ui.geometry.Offset(w / 2, h / 2),
+                        (minOf(w, h) / 2 - with(density) { 56.dp.toPx() }).coerceAtLeast(1f),
+                        if (tick >= 20) .7f else 1f, rendererMode = mode)
+                } else if (map == MapTrial.EDGE) EdgeDrawingContent(timing, with(density) { maxWidth.toPx() },
                     with(density) { maxHeight.toPx() }, with(density) { 30.dp.toPx() }, 0f,
                     if (tick >= 20) .7f else 1f, tick * 200L, initial, null, flags, leader = "1",
                     dotSizeDp = 5f, labelSizeSp = 10f, motion = motion, rendererMode = mode)

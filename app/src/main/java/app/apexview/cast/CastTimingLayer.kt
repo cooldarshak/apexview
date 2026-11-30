@@ -164,7 +164,7 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
                 val centre = Offset((left + right) / 2 * scale, (top + bottom) / 2 * scale)
                 val radius = (min(right - left, bottom - top) / 2 - LABEL_ROOM.value * frame.density).coerceAtLeast(1f) * scale
                 PitCircleDrawing(timing, frame.circle, p.width * scale, p.height * scale, centre, radius,
-                    frame.mapOpacity) { targets -> DriverTargets(targets) { onDriver(it, true) } }
+                    frame.mapOpacity, rendererMode = rendererMode) { targets -> DriverTargets(targets) { onDriver(it, true) } }
             } else TrackDrawingContent(timing, p.width * scale, p.height * scale, frame.mapRotation,
                 frame.mapOpacity, frame.dotSize, frame.labelSize, frame.utcMs + position - frame.positionMs,
                 cars, frame.stop, frame.flags, frame.leader,
