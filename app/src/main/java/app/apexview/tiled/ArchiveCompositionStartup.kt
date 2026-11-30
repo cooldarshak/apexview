@@ -6,6 +6,14 @@ internal fun deferColdArchiveFallback(nativeRequested: Boolean,
                                       replacing: Boolean, casting: Boolean, rendered: Boolean): Boolean =
     nativeRequested && !replacing && !casting && !rendered
 
+/** A visible, advancing fallback can cover one current-segment warmup.
+ * Cold starts and existing composition/Cast owners never do speculative work.
+ * The final frozen playhead is still authoritative. */
+internal fun shouldWarmArchiveHandoff(rendered: Boolean, advancing: Boolean,
+    replacing: Boolean, casting: Boolean, initialSegment: Int, currentSegment: Int): Boolean =
+    rendered && advancing && !replacing && !casting &&
+        initialSegment >= 0 && currentSegment >= 0 && initialSegment != currentSegment
+
 /** Keeps validation outside decoder ownership. Also covers cancellation during the handoff. */
 internal class ArchiveCompositionStartup(
     private val stage: (String, Long) -> Unit = { _, _ -> },

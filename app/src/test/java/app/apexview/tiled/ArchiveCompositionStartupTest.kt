@@ -8,6 +8,15 @@ import org.junit.Test
 import java.io.IOException
 
 class ArchiveCompositionStartupTest {
+    @Test fun optionalHandoffWarmupOnlyWhenVisibleAdvancingSourceMovedToAnotherSegment() {
+        assertTrue(shouldWarmArchiveHandoff(true, true, false, false, 0, 1))
+        assertFalse(shouldWarmArchiveHandoff(true, true, false, false, 0, 0))
+        assertFalse(shouldWarmArchiveHandoff(false, true, false, false, 0, 1))
+        assertFalse(shouldWarmArchiveHandoff(true, false, false, false, 0, 1))
+        assertFalse(shouldWarmArchiveHandoff(true, true, true, false, 0, 1))
+        assertFalse(shouldWarmArchiveHandoff(true, true, false, true, 0, 1))
+        assertFalse(shouldWarmArchiveHandoff(true, true, false, false, -1, 1))
+    }
     @Test fun coldNativeProofDoesNotCompeteWithAnUnrenderedFallbackOnAnyDevice() {
         assertTrue(deferColdArchiveFallback(true, false, false, false))
         assertFalse(deferColdArchiveFallback(false, false, false, false))

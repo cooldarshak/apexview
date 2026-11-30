@@ -6208,3 +6208,7 @@ Correct Perfetto A/B CPU accounting to clip scheduler intervals at both window b
 
 ### B972-09 / R4-06 CAF video-layout GPU work
 The existing registered CAF receiver uploaded per-quad geometry and drew every RAF, including unchanged paused video. Keep one bounded packed position/UV buffer pair, upload only on validated layout change, skip redundant unchanged picture draws and preserve exact-load acknowledgement independently of draw cadence. Force redraw on new load, loadeddata, new video frame, layout or viewport change. Add Node draw gate regression. No media entitlement change, no protected readback and no claim of full receiver timing-overlay support. Exact-source CI and registered CAF physical device proof pending.
+
+
+### B972-10 clear archive handoff
+When slow preflight has crossed an archive segment and a visible ordinary source is still advancing, warm at most one current segment before freezing the source. The final frozen playhead remains authoritative and is revalidated through the existing bounded archive cache, selection and decoder release gates; no warmup for cold, paused, replacement or Cast cases. Optional IOException falls through to normal foreground admission, cancellation propagates. Add policy regression and separate warm/frozen elapsed diagnostics. No extra decoder or cache capacity, and no claim of actual F1 startup reduction until matching cold/warm measurements exist.

@@ -3627,6 +3627,33 @@ class AppState(
                                 if (selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != desired)
                                     throw kotlinx.coroutines.CancellationException("Baked source quality superseded")
                             }
+                            // Preflight may have taken several seconds while a visible
+                            // source continued playing. Warm at most one newly current
+                            // segment before freezing or releasing any source decoder.
+                            val warmPosition = host.feed.player.currentPosition.coerceAtLeast(0L)
+                            if (app.apexview.tiled.shouldWarmArchiveHandoff(
+                                    host.feed.hasRenderedFirstFrame,
+                                    host.feed.player.isPlaying && playing,
+                                    replacingActiveScene, castingActive || castPlaybackHandedOff,
+                                    session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(probePositionMs)),
+                                    session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(warmPosition)))) {
+                                val started = android.os.SystemClock.elapsedRealtime()
+                                try {
+                                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                                        session.prepareHandoffAt(warmPosition)
+                                    }
+                                    android.util.Log.i("ApexviewSingleDecoder",
+                                        "ARCHIVE_HANDOFF_WARM elapsedMs=${android.os.SystemClock.elapsedRealtime() - started} result=READY")
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: IOException) {
+                                    // Optional warmup must not replace the actual foreground
+                                    // admission decision or the still-playing source.
+                                    android.util.Log.w("ApexviewSingleDecoder",
+                                        "ARCHIVE_HANDOFF_WARM result=DEFERRED type=${error.javaClass.simpleName}")
+                                }
+                                validateSelection()
+                            }
                             prepared = session
                             diagnostic()
                             session
@@ -3652,12 +3679,18 @@ class AppState(
                             // Freeze only at the actual ownership transition, so the
                             // prepared fragment and the first decoder request agree.
                             val target = host.feed.player.currentPosition.coerceAtLeast(0L)
+                            val freezeStarted = android.os.SystemClock.elapsedRealtime()
                             host.feed.player.playWhenReady = false
-                            kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                session.prepareHandoffAt(target)
+                            try {
+                                kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                                    session.prepareHandoffAt(target)
+                                }
+                                validateSelection()
+                                preparedHandoffPosition = target
+                            } finally {
+                                android.util.Log.i("ApexviewSingleDecoder",
+                                    "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted}")
                             }
-                            validateSelection()
-                            preparedHandoffPosition = target
                         }
                         if (bakedQualityReplacement && bakedCastSession != null)
                             releaseCastRelay(preserveQualityRestart = true)
