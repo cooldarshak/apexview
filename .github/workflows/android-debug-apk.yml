@@ -176,11 +176,11 @@ jobs:
             sdkmanager "platforms;android-36"
           fi
           test -s "$sdk/platforms/android-36/android.jar"
-          if [ ! -s "$sdk/platforms/android-37/android.jar" ]; then
-            sdkmanager "platforms;android-37"
-          fi
-          test -s "$sdk/platforms/android-37/android.jar"
+          # Match the green full-APK job: the stable sdkmanager index lacks
+          # android-37. AGP resolves compileSdk 37 during Gradle compilation.
       - uses: gradle/actions/setup-gradle@v4
+      - name: Verify CI SDK setup contract
+        run: python3 -m unittest discover -s scripts -p 'test_pitwall_change_contract.py' -v
       - name: Run exact app Media3, preview state and UI layout tests
         run: |
           set -euo pipefail

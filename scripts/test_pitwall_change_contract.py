@@ -1,5 +1,7 @@
 """Regression tests for the pre-build coordinated-change contract."""
 import unittest
+import re
+from pathlib import Path
 
 from pitwall_change_contract import is_production, is_test, validate_change_set, PLAN
 
@@ -15,6 +17,18 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertEqual(1, len(validate_change_set([source, PLAN])))
         self.assertEqual(1, len(validate_change_set([source, test])))
         self.assertEqual([], validate_change_set([source, PLAN, test]))
+
+    def test_jvm_proof_uses_same_stable_sdk_setup_as_full_apk(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-debug-apk.yml").read_text(encoding="utf-8")
+        proof = workflow.split("  android_unit_proof:\n", 1)[1].split("\n  build:", 1)[0]
+        self.assertIn('sdkmanager "platforms;android-36"', proof)
+        self.assertNotRegex(proof, r'(?m)^\s*sdkmanager[^\n]*platforms;android-37')
+        self.assertNotRegex(proof, r'(?m)^\s*test -s [^\n]*platforms/android-37')
+        self.assertIn(":app:testDebugUnitTest", proof)
+        self.assertIn("--tests app.apexview.OverlayRendererComparisonTest", proof)
+        self.assertIn("--tests app.apexview.cast.local.CastTimingClockProbeTest", proof)
+        self.assertRegex((root / "app/build.gradle.kts").read_text(encoding="utf-8"), r'\bcompileSdk\s*=\s*37\b')
 
     def test_workflow_changes_are_subject_to_same_contract(self):
         self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))

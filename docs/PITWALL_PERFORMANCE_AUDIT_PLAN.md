@@ -5981,3 +5981,8 @@ Required matched comparisons: same race, time, cache state, feeds, quality, deco
 - B972-02: opt-in background diagnostic worker retrieves a bounded (24Ki characters) redacted ApplicationExitInfo ANR trace on API30+. Unavailable/failure logged. ANR root-cause correction awaits evidence.
 - B972-07: specific Media3 baked BehindLiveWindow seek-to-default/prepare recovery; no generic archive/direct seeking. One attempt before READY; retention, repeated recovery across ready cycles and real receiver tests remain open.
 - Tests added for 10s stale-clock correction, wrong epoch/load/sequence, delayed/replayed packets, pause/speed/seek/expiry, request bounds, legacy fallback, ANR cap/redaction and HLS error-specific recovery. JVM-only proof workflow now includes both candidate tests and relevant existing map/tower tests; installs matching compile SDK. Native and GLES instrumentation mandatory on API29/31/36. These tests must run before claims of passing. No APK publication or baseline promotion from this proof.
+
+
+### R2 CI correction — Run 973 SDK preflight failure
+
+Run 973 (46371562166, source 4a04a6118a6b7f8b9beb447a0df74c726c0caa29) failed at SDK setup before Gradle compilation or tests. Stable sdkmanager index did not contain platforms;android-37. The new unit-proof job incorrectly required direct installation; the green full-APK job already delegates compileSdk 37 to AGP. Restore that same setup contract, retain API36 runtime/test platform, compileSdk37 and all test selectors. Add a Python regression gate executed in JVM proof as well as full script test discovery. No renderer or playback changes; no tests claimed passed until a new exact-source run completes.
