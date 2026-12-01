@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +28,8 @@ import java.io.FileInputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentHashMap
 import java.io.IOException
 import java.io.Writer
 import java.time.Instant
@@ -104,14 +109,18 @@ object LiveConnection {
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
-    // Connection admission never waits for disk IO. The recording lock owns
-    // ordered append, prefix-cut registration and subscriber mailboxes only.
+    // Lifecycle admission never waits for disk IO. One generation owns a
+    // FIFO recording worker and a lifetime mutex serializes file replacement.
     @Volatile private var job: Job? = null
     @Volatile private var generation = 0L
     private var users = 0
-    private val recordingLock = Any()
+    private val recordingLifetime = Mutex()
+    private data class RecordingActor(val owner: Long, val inbox: OrderedLiveRecordingInbox)
+    @Volatile private var recordingActor: RecordingActor? = null
     private var recordingOwner = Long.MIN_VALUE
-    private val listeners = mutableListOf<Listener>()
+    private val subscribers = ConcurrentHashMap<Listener, Subscriber>()
+    private var recordingBroken = false
+    // File state below is accessed only by the recording worker or its joined owner.
     private var writer: Writer? = null
     /** The session the file holds (its folder in F1's archive). */
     private var recordedPath: String? = null
@@ -132,9 +141,8 @@ object LiveConnection {
     }
 
     /** Connects (or joins the connection already up). [token] is used until a newer one is saved. */
-    // The writer monitor can be held during disk flush or recording migration.
-    // Acquire on IO; if dispatch back to the caller is cancelled, retire the
-    // acquired reference instead of leaking the connection.
+    // If dispatch back to the caller is cancelled, retire the acquired
+    // reference instead of leaking the connection.
     suspend fun open(context: Context, token: String, userAgent: String): Handle {
         var acquired: Handle? = null
         try {
@@ -160,34 +168,76 @@ object LiveConnection {
     }
 
     private fun release() {
-        val retired = synchronized(this) {
+        synchronized(this) {
             users--
             if (users > 0) return
-            val owner = generation
             generation++
             job?.cancel()
             job = null
             ready = false
-            owner
         }
-        // No lifecycle monitor is held across a blocking flush/close.
-        synchronized(recordingLock) {
-            if (recordingOwner == retired) retireRecording()
-        }
+        // The retired generation drains and closes its own file on IO.
         Log.i(TAG, "disconnected")
     }
 
-    /** recordingLock only. Old-generation retirement cannot close a new writer. */
+    private fun activeSubscribers(owner: Long) =
+        subscribers.values.filter { it.owner == owner && !it.invalid.get() }
+
     private fun retireRecording() {
-        listeners.forEach { it.onSessionChanged() }
-        listeners.clear()
+        activeSubscribers(recordingOwner).forEach { it.sessionChanged() }
         runCatching { writer?.close() }
         writer = null
         recordedPath = null
         recording = null
         stateKept = false
         status = null
+        recordingBroken = false
         recordingOwner = Long.MIN_VALUE
+    }
+
+    private fun recordingFailed(owner: Long) {
+        if (recordingOwner != owner) return
+        recordingBroken = true
+        if (owner == generation) ready = false
+        // The failed buffered write may have left a partial line. Do not
+        // publish this prefix as authoritative. Reconnect with a fresh state.
+        activeSubscribers(owner).forEach { it.sessionChanged() }
+        runCatching { writer?.close() }
+        writer = null
+        Log.w(TAG, "live recording failed; fresh state required")
+    }
+
+    private class Subscriber {
+        val queue = LiveCatchupInbox()
+        val invalid = AtomicBoolean(false)
+        val moved = AtomicBoolean(false)
+        val prefix = AtomicReference<ReplayPrefixInputStream?>(null)
+        @Volatile var owner = Long.MIN_VALUE
+        fun install(stream: ReplayPrefixInputStream?): Boolean {
+            if (invalid.get()) { runCatching { stream?.close() }; return false }
+            prefix.set(stream)
+            if (invalid.get()) { closePrefix(); return false }
+            return true
+        }
+        fun closePrefix() { runCatching { prefix.getAndSet(null)?.close() } }
+        fun message(message: Message) {
+            if (!invalid.get() && !queue.offer(LiveCatchupEvent.Data(message), message.catchupChars))
+                invalid.set(true)
+        }
+        fun status(status: String?) {
+            if (!invalid.get() && !queue.offer(LiveCatchupEvent.Status(status),
+                    (status?.length ?: 0).toLong() + 16L)) invalid.set(true)
+        }
+        fun sessionChanged() {
+            moved.set(true)
+            invalid.set(true)
+            queue.close(IOException("live timing moved on to another session"))
+        }
+        fun cancel() {
+            invalid.set(true)
+            queue.cancel()
+            closePrefix()
+        }
     }
 
     /** Whether something (the recorder) is keeping the connection up. */
@@ -199,39 +249,41 @@ object LiveConnection {
      * session's recording takes a moment to read.
      */
     suspend fun listen(listener: Listener, onReplayComplete: () -> Unit = {}) = withContext(Dispatchers.IO) {
-        val queue = LiveCatchupInbox()
-        val invalid = AtomicBoolean(false)
-        val moved = AtomicBoolean(false)
-        var prefix: ReplayPrefixInputStream? = null
-        val proxy = object : Listener {
-            override fun onMessage(message: Message) {
-                if (invalid.get()) return
-                if (!queue.offer(LiveCatchupEvent.Data(message), message.catchupChars)) invalid.set(true)
-            }
-            override fun onStatus(status: String?) {
-                if (!invalid.get() && !queue.offer(LiveCatchupEvent.Status(status),
-                        (status?.length ?: 0).toLong() + 16L)) invalid.set(true)
-            }
-            override fun onSessionChanged() {
-                moved.set(true)
-                invalid.set(true)
-                queue.close(IOException("live timing moved on to another session"))
-            }
-        }
+        val subscriber = Subscriber()
+        check(subscribers.putIfAbsent(listener, subscriber) == null) { "Duplicate live timing subscription" }
         try {
             var registered = false
             while (!registered) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                synchronized(recordingLock) {
-                    if (ready && recordingOwner == generation) {
-                        writer?.flush()
-                        if (ready && recordingOwner == generation) {
-                            val file = recording?.takeIf { it.exists() }
-                            if (file != null) prefix = ReplayPrefixInputStream(FileInputStream(file), file.length())
-                            listeners += proxy
-                            proxy.onStatus(status)
-                            registered = true
+                if (subscriber.invalid.get()) throw CancellationException("Live timing listener retired")
+                val actor = recordingActor
+                if (actor != null && ready) {
+                    try {
+                        registered = actor.inbox.call(0L) {
+                            if (!ready || actor.owner != generation || recordingOwner != actor.owner ||
+                                subscriber.invalid.get()) false
+                            else {
+                                try {
+                                    writer?.flush()
+                                    val file = recording?.takeIf { it.exists() }
+                                    val stream = file?.let { ReplayPrefixInputStream(FileInputStream(it), it.length()) }
+                                    if (actor.owner != generation || !ready) {
+                                        runCatching { stream?.close() }
+                                        false
+                                    } else if (!subscriber.install(stream)) false else {
+                                        subscriber.owner = actor.owner
+                                        subscriber.status(status)
+                                        true
+                                    }
+                                } catch (failure: Exception) {
+                                    recordingFailed(actor.owner)
+                                    throw failure
+                                }
+                            }
                         }
+                    } catch (_: LiveRecordingAdmissionException) {
+                        // A full or retiring queue cannot retain an unbounded
+                        // backlog of registrations. Retry with cancellation.
                     }
                 }
                 if (!registered) {
@@ -241,81 +293,100 @@ object LiveConnection {
             }
             val replayStarted = android.os.SystemClock.elapsedRealtime()
             var lines = 0
-            // No connection monitor is held while parsing or delivering the prefix.
-            // Messages arriving after its byte boundary are queued in delivery order.
-            prefix?.bufferedReader()?.use { reader ->
+            subscriber.prefix.get()?.bufferedReader()?.use { reader ->
                 while (true) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
+                    if (subscriber.invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
                     val line = reader.readLine() ?: break
                     parse(line)?.let { listener.onMessage(it); lines++ }
                 }
             }
-            if (invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
+            if (subscriber.invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
             Log.i(TAG, "listener given $lines kept messages replayMs=${android.os.SystemClock.elapsedRealtime() - replayStarted}")
             onReplayComplete()
-            for (entry in queue.events) {
+            for (entry in subscriber.queue.events) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (invalid.get()) throw IOException("Live timing catch-up invalidated; reconnect required")
+                if (subscriber.invalid.get()) throw IOException("Live timing catch-up invalidated; reconnect required")
                 try {
                     when (val event = entry.event) {
                         is LiveCatchupEvent.Data -> listener.onMessage(event.message)
                         is LiveCatchupEvent.Status -> listener.onStatus(event.status)
                     }
-                } finally { queue.consumed(entry) }
+                } finally { subscriber.queue.consumed(entry) }
             }
         } finally {
-            invalid.set(true)
-            queue.cancel()
-            runCatching { prefix?.close() }
-            synchronized(recordingLock) { listeners -= proxy }
-            // External callbacks are delivered on the subscriber, not the recording monitor.
-            if (moved.get()) listener.onSessionChanged()
+            subscribers.remove(listener, subscriber)
+            subscriber.cancel()
+            // All external callbacks run on the subscriber, never the disk owner.
+            if (subscriber.moved.get()) listener.onSessionChanged()
         }
     }
 
     fun unlisten(listener: Listener) {
-        synchronized(recordingLock) { listeners -= listener }
+        subscribers.remove(listener)?.cancel()
     }
 
     private var recording: File? = null
 
-    private suspend fun run(context: Context, firstToken: String, userAgent: String, owner: Long) = kotlinx.coroutines.coroutineScope {
-        synchronized(recordingLock) {
-            if (owner != generation) return@coroutineScope
-            if (recordingOwner != owner) retireRecording()
+    private suspend fun run(context: Context, firstToken: String, userAgent: String, owner: Long): Unit =
+        recordingLifetime.withLock {
+            if (owner != generation) return@withLock
             recordingOwner = owner
             ready = false
             recording = File(context.cacheDir, "live/recording.txt")
-        }
-        launch {
-            while (true) {
-                delay(FLUSH_MS)
-                synchronized(recordingLock) { if (owner == generation && recordingOwner == owner) runCatching { writer?.flush() } }
-            }
-        }
-        while (true) {
-            val token = TokenStore.load(context) ?: firstToken
+            val actor = RecordingActor(owner, OrderedLiveRecordingInbox())
+            // The worker survives cancellation of the network generation only
+            // long enough to drain accepted commands and retire its file.
+            val worker = scope.launch(Dispatchers.IO) { actor.inbox.consume() }
+            recordingActor = actor
             try {
-                setStatus("Connecting to live timing…", owner)
-                connectOnce(token, userAgent, owner)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                setStatus("Live timing dropped (${e.message}); reconnecting…", owner)
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    check(worker.isActive) { "Live recording worker retired unexpectedly" }
+                    val token = TokenStore.load(context) ?: firstToken
+                    try {
+                        setStatus("Connecting to live timing…", actor)
+                        connectOnce(token, userAgent, actor)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Do not expose request URLs, credentials or payloads
+                        // from arbitrary transport exceptions.
+                        val reason = if (e is LiveRecordingAdmissionException)
+                            "Live timing recording overloaded; reconnecting…"
+                        else "Live timing dropped; reconnecting…"
+                        Log.w(TAG, if (e is LiveRecordingAdmissionException)
+                            "live recording admission exceeded bounded budget" else "live timing connection interrupted")
+                        try { setStatus(reason, actor) }
+                        catch (_: LiveRecordingAdmissionException) { }
+                    }
+                    delay(RECONNECT_MS)
+                }
+            } finally {
+                if (recordingActor === actor) recordingActor = null
+                if (owner == generation) ready = false
+                actor.inbox.finish()
+                withContext(NonCancellable) {
+                    worker.join()
+                    retireRecording()
+                }
+                synchronized(this@LiveConnection) {
+                    // Do not clear a newer generation's connection.
+                    if (owner == generation) job = null
+                }
             }
-            delay(RECONNECT_MS)
         }
-    }
 
-    private fun setStatus(text: String?, owner: Long) = synchronized(recordingLock) {
-        if (owner != generation || recordingOwner != owner) return@synchronized
-        status = text
-        listeners.forEach { it.onStatus(text) }
+    private suspend fun setStatus(text: String?, actor: RecordingActor) = actor.inbox.call(0L) {
+        if (actor.owner == generation && recordingOwner == actor.owner) {
+            status = text
+            activeSubscribers(actor.owner).forEach { it.status(text) }
+        }
     }
 
     /** One connection, until it closes. */
-    private suspend fun connectOnce(token: String, userAgent: String, owner: Long) {
+    private suspend fun connectOnce(token: String, userAgent: String, actor: RecordingActor): Unit = kotlinx.coroutines.coroutineScope {
+        val owner = actor.owner
         val negotiated = withContext(Dispatchers.IO) { negotiate(token, userAgent) }
         val inbox = LiveFrameInbox()
         // The token goes in the URL too: browsers can't set headers on a WebSocket, so SignalR
@@ -343,12 +414,27 @@ object LiveConnection {
                 inbox.close(IOException("closed ($code)"))
             }
         })
+        val failed = AtomicBoolean(false)
+        val stateReceived = AtomicBoolean(false)
+        // Flush commands share the same FIFO as append and registration.
+        // A disk failure invalidates subscribers and forces a new snapshot.
+        val flusher = launch {
+            while (true) {
+                delay(FLUSH_MS)
+                if (stateReceived.get()) actor.inbox.call(0L) {
+                    if (recordingBroken) throw IOException("Live recording invalidated")
+                    try { writer?.flush() }
+                    catch (failure: Exception) { recordingFailed(owner); throw failure }
+                }
+            }
+        }
         try {
             var subscribed = false
             for (frame in inbox.frames) {
                 try {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     for (raw in frame.split(RS)) {
+                        if (failed.get()) throw IOException("Live recording failed")
                         if (raw.isBlank()) continue
                         val message = JSONObject(raw)
                         when (message.optInt("type", -1)) {
@@ -363,17 +449,35 @@ object LiveConnection {
                                 socket.send(subscribe.toString() + RS)
                             }
                             // Changes from before the first state are in it.
-                            1 -> if (ready && message.optString("target") == "feed") {
+                            1 -> if (stateReceived.get() && message.optString("target") == "feed") {
                                 val args = message.optJSONArray("arguments") ?: continue
                                 val data = args.opt(1) ?: continue
-                                deliver(Message(args.optString(0), data, parseUtc(args.optString(2)), false), owner)
+                                val update = Message(args.optString(0), data, parseUtc(args.optString(2)), false)
+                                if (!actor.inbox.offer(update.catchupChars) {
+                                    if (!failed.get()) try { deliver(update, owner) }
+                                    catch (failure: Exception) {
+                                        failed.set(true)
+                                        recordingFailed(owner)
+                                        inbox.close(IOException("Live recording failed"))
+                                        socket.cancel()
+                                    }
+                                }) {
+                                    // Previously admitted commands must still drain.
+                                    // Do not accept more deltas from this socket.
+                                    socket.cancel()
+                                    throw LiveRecordingAdmissionException()
+                                }
                             }
                             3 -> {
                                 message.optString("error").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
                                 val state = message.optJSONObject("result") ?: continue
                                 Log.i(TAG, "subscribed: " + state.keys().asSequence().joinToString())
-                                subscribedTo(state, owner)
-                                setStatus(null, owner)
+                                actor.inbox.call(state.toString().length.toLong() + 32L) {
+                                    try { subscribedTo(state, owner) }
+                                    catch (failure: Exception) { recordingFailed(owner); throw failure }
+                                }
+                                stateReceived.set(true)
+                                setStatus(null, actor)
                             }
                             6 -> socket.send("""{"type":6}""" + RS)
                             7 -> throw IOException(message.optString("error").ifEmpty { "the server closed the connection" })
@@ -386,6 +490,7 @@ object LiveConnection {
                 }
             }
         } finally {
+            flusher.cancel()
             inbox.cancel()
             socket.cancel()
         }
@@ -395,43 +500,40 @@ object LiveConnection {
      * The state on subscribing. Carries on the file if it's this session's (the app restarted,
      * or the connection dropped), else starts it afresh.
      */
+    // Recording worker only. Prefix registration cannot interleave with
+    // the opening snapshot or its session-file transition.
     private fun subscribedTo(state: JSONObject, owner: Long) {
+        if (owner != generation || recordingOwner != owner) return
         val path = state.optJSONObject("SessionInfo")?.optString("Path").orEmpty()
         val now = System.currentTimeMillis()
-        synchronized(recordingLock) {
-            if (owner != generation || recordingOwner != owner) return
-            val file = recording ?: return
-            if (recordedPath == null) {
-                if (!file.exists()) adoptOldRecording(file, path)
-                // First since connecting: what the file on disk holds.
-                val kept = runCatching { file.bufferedReader().use { it.readLine() } }.getOrNull()
-                recordedPath = kept?.takeIf { it.startsWith(HEADER) }?.removePrefix(HEADER)
-                stateKept = recordedPath != null
-            }
-            if (recordedPath != path || writer == null) {
-                val fresh = recordedPath != path
-                if (fresh && ready) listeners.forEach { it.onSessionChanged() }
-                if (fresh) listeners.clear()
-                runCatching { writer?.close() }
-                file.parentFile?.mkdirs()
-                writer = runCatching { java.io.BufferedWriter(java.io.FileWriter(file, !fresh)) }.getOrNull()
-                if (fresh) {
-                    runCatching { writer?.write(HEADER + path + '\n') }
-                    stateKept = false
-                    Log.i(TAG, "recording a new session: $path")
-                } else {
-                    Log.i(TAG, "recording on: $path (${file.length() / 1024} KB kept)")
-                }
-                recordedPath = path
-            }
-            // The first state counts from the start of the stream: the picture is behind the
-            // timing, and would otherwise show nothing until it caught up. Later ones (after a
-            // drop) are changes like any other.
-            val opening = !stateKept
-            stateKept = true
-            state.keys().forEach { topic -> state.opt(topic)?.let { deliver(Message(topic, it, now, opening), owner) } }
-            if (owner == generation && recordingOwner == owner) ready = true
+        val file = recording ?: throw IOException("Live recording owner missing")
+        if (recordedPath == null && !recordingBroken) {
+            if (!file.exists()) adoptOldRecording(file, path)
+            val kept = runCatching { file.bufferedReader().use { it.readLine() } }.getOrNull()
+            recordedPath = kept?.takeIf { it.startsWith(HEADER) }?.removePrefix(HEADER)
+            stateKept = recordedPath != null
         }
+        if (recordedPath != path || writer == null || recordingBroken) {
+            val fresh = recordedPath != path || recordingBroken
+            if (fresh) activeSubscribers(owner).forEach { it.sessionChanged() }
+            writer?.close()
+            writer = null
+            file.parentFile?.mkdirs()
+            writer = java.io.BufferedWriter(java.io.FileWriter(file, !fresh))
+            if (fresh) {
+                writer?.write(HEADER + path + '\n')
+                stateKept = false
+                Log.i(TAG, "recording a new session")
+            } else Log.i(TAG, "recording on: ${file.length() / 1024} KB kept")
+            recordedPath = path
+        }
+        recordingBroken = false
+        val opening = !stateKept
+        stateKept = true
+        state.keys().forEach { topic -> state.opt(topic)?.let { deliver(Message(topic, it, now, opening), owner) } }
+        // Commit the opening prefix before exposing it to registrations.
+        writer?.flush()
+        if (owner == generation && recordingOwner == owner) ready = true
     }
 
     /**
@@ -457,14 +559,14 @@ object LiveConnection {
         file.parentFile?.listFiles()?.filter { it != file }?.forEach { it.delete() }
     }
 
-    private fun deliver(message: Message, owner: Long) = synchronized(recordingLock) {
-        if (owner != generation || recordingOwner != owner) return@synchronized
-        if (message.topic != "CarData.z" && message.topic != "Heartbeat") writer?.let { out ->
-            runCatching {
-                out.write(message.topic + '\t' + message.utc + '\t' + (if (message.opening) '1' else '0') + '\t' + message.data + '\n')
-            }
+    private fun deliver(message: Message, owner: Long) {
+        if (recordingOwner != owner) return
+        if (recordingBroken) throw IOException("Live recording invalidated")
+        if (message.topic != "CarData.z" && message.topic != "Heartbeat") {
+            val out = writer ?: throw IOException("Live recording writer unavailable")
+            out.write(message.topic + '\t' + message.utc + '\t' + (if (message.opening) '1' else '0') + '\t' + message.data + '\n')
         }
-        listeners.forEach { it.onMessage(message) }
+        if (owner == generation) activeSubscribers(owner).forEach { it.message(message) }
     }
 
     /** A kept line back into a message; null for the header or anything unreadable. */
