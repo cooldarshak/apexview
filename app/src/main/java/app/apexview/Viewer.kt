@@ -3,6 +3,7 @@ package app.apexview
 import app.apexview.scene.BakedViewerRevisions
 import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
+import app.apexview.scene.BakedLiveLayer
 import app.apexview.scene.BakedVisualText
 import app.apexview.scene.bakedVisual
 import app.apexview.scene.rememberBakedRole
@@ -620,27 +621,28 @@ internal fun ViewerLayers(
             // Tile-test diagnostics belong to the whole test surface, not the first feed.
             // This keeps both selected feed reports readable in side-by-side layouts.
             if (app.layoutMode == LayoutMode.TILE_TEST) {
-                BakedUnknownLayer()
                 val context = LocalContext.current
                 val inspectorText = HevcFeedProfileCapture.diagnostic
+                val inspectorScroll=rememberScrollState()
                 Box(
                     Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .heightIn(max = 220.dp)
                         .zIndex(1.6e9f)
+                        .bakedVisual("inspector:panel",listOf(inspectorText),read={listOf(inspectorScroll.value)})
                         .background(Color.Black.copy(alpha = 0.78f))
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(inspectorScroll)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "F1 STREAM INSPECTOR",
+                            BakedVisualText(
+                                role="inspector:title", text="F1 STREAM INSPECTOR",
                                 style = Type.caption.copy(color = Ink.secondary, fontWeight = FontWeight.Bold)
                             )
                             Spacer(Modifier.weight(1f))
-                            Text(
-                                "COPY REPORT",
+                            BakedVisualText(
+                                role="inspector:copy", text="COPY REPORT",
                                 style = Type.caption.copy(color = Ink.primary, fontWeight = FontWeight.Bold),
                                 modifier = Modifier
                                     .pressable {
@@ -651,8 +653,8 @@ internal fun ViewerLayers(
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                         }
-                        Text(
-                            inspectorText,
+                        BakedVisualText(
+                            role="inspector:report",text=inspectorText,
                             style = Type.caption.copy(color = Ink.primary, shadow = overlayShadow)
                         )
                     }
@@ -1710,7 +1712,7 @@ private fun TileView(
         }
 
         if (presentedFeed.problem == null && !tile.coolingOff && !tile.heldForSpeed && !tile.heldForDecoder) {
-            BufferingRing(presentedFeed, Modifier.align(Alignment.Center))
+            BufferingRing(presentedFeed, Modifier.align(Alignment.Center),"tile:${tile.id}:buffering")
         }
 
         presentedFeed.problem?.let { problem ->
@@ -3037,7 +3039,7 @@ private const val BUFFERING_SHOW_MS = 600L
 
 /** A thin spinning ring while [feed] waits on the stream for longer than a moment. */
 @Composable
-private fun BufferingRing(feed: FeedPlayer, modifier: Modifier) {
+private fun BufferingRing(feed: FeedPlayer, modifier: Modifier, role:String) {
     var shown by remember(feed) { mutableStateOf(false) }
     LaunchedEffect(feed, feed.buffering) {
         if (feed.buffering) {
@@ -3051,7 +3053,7 @@ private fun BufferingRing(feed: FeedPlayer, modifier: Modifier) {
         tween(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut),
         label = "buffering")
     if (alpha > 0f) {
-        BakedUnknownLayer()
+        BakedLiveLayer(role)
         androidx.compose.material3.CircularProgressIndicator(
             modifier = modifier.size(36.dp).graphicsLayer { this.alpha = alpha },
             color = Ink.primary,

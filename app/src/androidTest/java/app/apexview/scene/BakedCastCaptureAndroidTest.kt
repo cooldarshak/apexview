@@ -20,6 +20,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import app.apexview.cast.local.BakedCastPresentationOwner
 import app.apexview.AppState
+import app.apexview.FeedPlayer
+import app.apexview.PlayInfo
+import app.apexview.Channel
+import app.apexview.Tile
+import app.apexview.SpeedLog
+import app.apexview.OnboardMetric
 import app.apexview.AppTheme
 import app.apexview.ViewerLayers
 import app.apexview.offlineHudTiming
@@ -126,6 +132,7 @@ class BakedCastCaptureAndroidTest {
         val ownership=if(production)BakedViewerRevisions()else null
         val appScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
         var app:AppState?=null
+        var offlineFeed:FeedPlayer?=null
         val timing=if(production)offlineHudTiming()else null
         val cueFixture=if(production)OfflineHudCuePlayer()else null
         val videoColor=java.util.concurrent.atomic.AtomicInteger(Color.RED)
@@ -332,8 +339,60 @@ class BakedCastCaptureAndroidTest {
                 assertTrue("Mutable bitmap cue was certified",unknown)
                 val unsupported=read();assertTrue("Unowned cue fresh parity",same(unsupported,read(forceFresh=true)))
                 instrumentation.runOnMainSync{cueFixture!!.publish("")}
-                awaitRevision()
+                revision=awaitRevision()
                 unknownBitmap.recycle()
+                prior=read(forceFresh=true)
+                // Change a real tower field without advancing the media clock.
+                changed("same-clock actual tower speed and gear") {
+                    val session=checkNotNull(app!!.timing)
+                    session.speeds=session.speeds.toMutableMap().apply{
+                        put("1",SpeedLog(longArrayOf(0L,26_000L),shortArrayOf(119,119),2,shortArrayOf(3,3)))
+                    }
+                }
+                // Stop unrelated AppState work before installing the offline feed.
+                // It owns a real, unprepared FeedPlayer; the video texture in this
+                // test remains the clear synthetic surface above.
+                val tile=instrumentation.runOnMainSync {
+                    appScope.cancel()
+                }.let {
+                    val result=AtomicReference<Tile>()
+                    instrumentation.runOnMainSync {
+                        val feed=FeedPlayer(activity,PlayInfo("https://offline.invalid/hud.mpd",null,"DASH"),
+                            "","","PitwallOfflineProof",false,false,"en",startWithVideo=false,offlineHudProof=true)
+                        offlineFeed=feed
+                        result.set(Tile(991,0L,Channel("Offline driver one",1,racingNumber=1,driverName="Driver One"),feed).apply{
+                            x=40f;y=120f;w=560f;h=280f;z=1f
+                        })
+                    }
+                    checkNotNull(result.get())
+                }
+                changed("actual onboard badge and tile") {
+                    app!!.settings.onboardMetrics=OnboardMetric.entries.toSet()
+                    app!!.tiles.add(tile)
+                }
+                changed("same-clock onboard driver change") {
+                    tile.channel=tile.channel.copy(title="Offline driver two",racingNumber=2,driverName="Driver Two")
+                }
+                changed("tile header and chrome") {app!!.showChrome()}
+                changed("tile pin indication") {tile.pinned=true}
+                changed("thermal hold message") {tile.coolingOff=true}
+                changed("decoder hold message") {tile.coolingOff=false;tile.heldForDecoder=true}
+                changed("speed hold message") {tile.heldForDecoder=false;tile.heldForSpeed=true}
+                changed("feed problem") {tile.heldForSpeed=false;offlineFeed!!.publishOfflineHudProofVisual("Offline","Synthetic clear proof error")}
+                changed("statistics text") {app!!.settings.showStats=true;offlineFeed!!.publishOfflineHudProofVisual("Updated proof status")}
+                changed("tile movement and clipping") {tile.x=80f;tile.y=155f;tile.w=460f}
+                instrumentation.runOnMainSync{offlineFeed!!.publishOfflineHudProofVisual("Waiting",waiting=true)}
+                val waitingDeadline=android.os.SystemClock.uptimeMillis()+6_000L
+                var freshOnly=false
+                while(android.os.SystemClock.uptimeMillis()<waitingDeadline){
+                    instrumentation.runOnMainSync{freshOnly=overlay.reusableRevision()==null}
+                    if(freshOnly)break
+                    android.os.SystemClock.sleep(60)
+                }
+                assertTrue("Live buffer indication must submit fresh",freshOnly)
+                read(forceFresh=true);read()
+                instrumentation.runOnMainSync{offlineFeed!!.publishOfflineHudProofVisual("Ready")}
+                awaitRevision()
                 assertEquals(0L,checkNotNull(capture).captureFailureCount)
                 return
             }
@@ -380,7 +439,7 @@ class BakedCastCaptureAndroidTest {
                 } finally { closed.countDown(); thread.quitSafely() }
             }
             closed.await(5, TimeUnit.SECONDS)
-            instrumentation.runOnMainSync { appScope.cancel();app?.close();activity.finish() }
+            instrumentation.runOnMainSync { appScope.cancel();app?.tiles?.clear();offlineFeed?.release();app?.close();activity.finish() }
         }
     }
 }

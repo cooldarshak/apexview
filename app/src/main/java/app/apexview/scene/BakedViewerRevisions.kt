@@ -89,3 +89,17 @@ internal fun BakedUnknownLayer(){
         onDispose{tree.remove(token,admitted)}
     }
 }
+
+
+/** A supported real painter whose independent animation is deliberately
+ * submitted fresh while visible. Never certify unchanged animated pixels.
+ * Leaving the actual visual branch retires the owner and permits reuse. */
+@Composable
+internal fun BakedLiveLayer(role:String){
+    val tree=LocalBakedViewerRevisions.current?:return
+    val token=remember(tree,role){Any()}
+    DisposableEffect(tree,token){
+        val admitted=tree.addSupplemental(token,role){null}
+        onDispose{tree.remove(token,admitted)}
+    }
+}

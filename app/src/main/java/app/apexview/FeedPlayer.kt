@@ -139,6 +139,7 @@ class FeedPlayer(
     initialDecoderLowLatencyTrial: Boolean = false,
     initialArchiveSoftBudgetMiB: Int = 55,
     initialArchiveInFlightGuardTrial: Boolean = false,
+    private val offlineHudProof: Boolean = false,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -551,6 +552,8 @@ class FeedPlayer(
     @Volatile private var drmLevel = ""
 
     init {
+        check(!offlineHudProof || (BuildConfig.DEBUG && stream.url == "https://offline.invalid/hud.mpd" &&
+            stream.licenseUrl == null && ascendon.isEmpty() && entitlement.isEmpty() && !startWithVideo))
         if (stream.allowHevcProfileProbe) {
             HevcFeedProfileCapture.registerFeed(stream.profileGroup, stream.profileLabel)
         }
@@ -1110,9 +1113,15 @@ class FeedPlayer(
             .setMimeType(if (isHls) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD)
             .build()
         originalMediaItem = item
-        if (startMs == C.TIME_UNSET) player.setMediaItem(item) else player.setMediaItem(item, startMs)
-        player.playWhenReady = true
-        player.prepare()
+        if (!offlineHudProof) {
+            if (startMs == C.TIME_UNSET) player.setMediaItem(item) else player.setMediaItem(item, startMs)
+            player.playWhenReady = true
+            player.prepare()
+        } else {
+            // Clear UI fixture only: no item, decoder, license or network request.
+            buffering = false
+            status = "Offline HUD proof"
+        }
     }
 
     internal fun seekFromControls(positionMs: Long) {
@@ -1781,6 +1790,7 @@ class FeedPlayer(
 
     /** Rebuilds the diagnostics line. Called on player events and once a second by the tile. */
     fun refresh() {
+        if (offlineHudProof) return
         checkDirectPresentation()
         val dropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         if (dropped >= lastDropped) dropsPerSecond = dropped - lastDropped
@@ -1800,6 +1810,11 @@ class FeedPlayer(
             driftMs?.let { "sync %+.1fs".format(it / 1000f) },
             if (wallClockMs() == null && state == "Playing") "no stream clock" else null,
         ).joinToString(" · ")
+    }
+
+    internal fun publishOfflineHudProofVisual(statusText: String, errorText: String? = null, waiting: Boolean = false) {
+        check(BuildConfig.DEBUG && offlineHudProof && player.mediaItemCount == 0)
+        status = statusText; problem = errorText; buffering = waiting
     }
 
     fun release() {
