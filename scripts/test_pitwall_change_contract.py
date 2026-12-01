@@ -86,7 +86,13 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertIn("exit \"$TEST_STATUS\"",step)
         receiver = workflow.split("- name: Validate full-scene receiver protocol and JavaScript",1)[1].split("- name:",1)[0]
         self.assertIn("set -euo pipefail",receiver)
-        self.assertIn("run_cast_browser_pixel_proof.py | tee",receiver)
+        self.assertIn("node tools/test_cast_layout_receiver.mjs",receiver)
+        self.assertNotIn("run_cast_browser_pixel_proof.py",receiver)
+        pixel = workflow.split("- name: Verify offline receiver pixels in Chromium",1)[1].split("- name:",1)[0]
+        self.assertIn("!cancelled()",pixel)
+        self.assertIn("set -euo pipefail",pixel)
+        self.assertIn("run_cast_browser_pixel_proof.py --ci-offline-no-sandbox 2>&1 | tee",pixel)
+        self.assertNotIn("continue-on-error",pixel)
         assemble = workflow.split("- name: Assemble debug APK",1)[1].split("- name:",1)[0]
         self.assertIn("--continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark",assemble)
         self.assertIn("PITWALL_MINIFIED_NATIVE_PROOF:",step)

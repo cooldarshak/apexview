@@ -510,7 +510,6 @@ jobs:
           node --check web/cast/receiver.mjs
           python3 tools/package_cast_receiver.py --output-dir "$RUNNER_TEMP/pitwall-cast-receiver"
           node --check app/src/main/assets/cast/receiver.mjs
-          python3 tools/run_cast_browser_pixel_proof.py | tee "$RUNNER_TEMP/pitwall-cast-browser-proof.txt"
 
       - name: Configure persistent APK signing
         id: apk_signing
@@ -588,6 +587,15 @@ jobs:
             echo "::endgroup::"
           fi
           exit "$TEST_STATUS"
+
+      - name: Verify offline receiver pixels in Chromium
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # A hosted Ubuntu worker can deny Chromium's user namespace sandbox.
+          # Use a fresh local profile and an allowlisted loopback fixture only.
+          # This mandatory proof runs even if the Gradle step found errors.
+          python3 tools/run_cast_browser_pixel_proof.py --ci-offline-no-sandbox 2>&1 | tee "$RUNNER_TEMP/pitwall-cast-browser-proof.txt"
 
       - name: Compare native clear CMAF writer with exact JVM fixture bytes
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
