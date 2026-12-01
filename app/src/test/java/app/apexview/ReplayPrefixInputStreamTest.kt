@@ -43,6 +43,16 @@ class ReplayPrefixInputStreamTest {
         }
     }
 
+    @Test fun fileSkipCannotHideTruncatedPrefix() {
+        val file=java.io.File.createTempFile("pitwall-prefix", ".txt")
+        try {
+            file.writeBytes(byteArrayOf(1))
+            ReplayPrefixInputStream(file.inputStream(),2).use { input ->
+                assertThrows(EOFException::class.java) { input.skip(2) }
+            }
+        } finally { file.delete() }
+    }
+
     @Test fun cannotRewindOrReadWithInvalidBoundsAtEof() {
         ReplayPrefixInputStream(ByteArrayInputStream(byteArrayOf(1)),0).use { input ->
             assertFalse(input.markSupported())

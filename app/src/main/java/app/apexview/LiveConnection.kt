@@ -53,9 +53,16 @@ internal class ReplayPrefixInputStream(input: InputStream, private var remaining
     }
     override fun skip(count: Long): Long {
         if (count <= 0L || remaining == 0L) return 0L
-        val skipped = `in`.skip(minOf(count, remaining))
-        remaining -= skipped
-        return skipped
+        // FileInputStream.skip may seek past physical EOF. Consume bytes
+        // instead so a truncated recorded prefix cannot look complete.
+        var left = minOf(count, remaining)
+        val requested = left
+        val scratch = ByteArray(minOf(left, 8192L).toInt())
+        while (left > 0L) {
+            val consumed = read(scratch, 0, minOf(left, scratch.size.toLong()).toInt())
+            if (consumed == 0) { read(); left-- } else left -= consumed
+        }
+        return requested
     }
     override fun available(): Int = minOf(remaining, `in`.available().toLong()).toInt()
     // A caller must not rewind the underlying file without restoring the
