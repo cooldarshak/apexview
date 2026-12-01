@@ -22,14 +22,20 @@ internal class ReplayStartupPublication {
         val old = topics ?: saved
         if (old != null && (old.radioBase != next.radioBase || old.type != next.type ||
                 old.circuitKey != next.circuitKey ||
-                old.radioBase.isEmpty() && old.startUtcMs != next.startUtcMs)) clear()
+                old.radioBase.isEmpty() && old.startUtcMs != next.startUtcMs ||
+                !compatibleReplayDriverIdentity(old.drivers, next.drivers))) clear()
         if (next.publicationStage == ReplayTimingStage.CORE) {
             clear()
             return next
         }
         next.previewMapClockUtc?.let { measuredMapClock = it }
-        if (next.publicationStage == ReplayTimingStage.SAVED_WINDOW) saved = next else topics = next
-        if (shape == null && next.outline.size >= 8) {
+        if (next.publicationStage == ReplayTimingStage.SAVED_WINDOW) saved = next else {
+            topics = next
+            // Once each source is complete, a saved disk window no longer
+            // owns any backing arrays or an older geometry/driver snapshot.
+            if (next.positionsIndexed && next.towerIndexed) saved = null
+        }
+        if ((shape == null || next.positionsIndexed) && next.outline.size >= 8) {
             shape = next.geometry
             shapeHasLine = next.hasStartFinish
         }

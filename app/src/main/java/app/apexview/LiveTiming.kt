@@ -46,6 +46,7 @@ internal data class ReplayPlayhead(
     val videoUtcMs: Long?,
     val offsetMs: Long,
     val cachedVideoClock: Boolean = false,
+    val previewGeneration: Long = 0L,
 ) {
     fun utcAt(archiveStart: Long): Long = (videoUtcMs ?: archiveStart + positionMs) + offsetMs
 }
@@ -965,6 +966,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         replayCache: ReplayCoreCache? = null,
         timingOffsetMs: Long = 0,
         playhead: () -> ReplayPlayhead? = { null },
+        previewGeneration: () -> Long = { 0L },
         traceId: Long = 0,
         onProgress: suspend (String) -> Unit = {},
         onPartial: suspend (SessionTiming) -> Unit = {},
@@ -1729,17 +1731,22 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         ).apply { archivePartial = true }
         val previewStarted = android.os.SystemClock.elapsedRealtime()
         val previewTarget = playhead() ?: ReplayPlayhead(replayPositionMs, watchedUtc, timingOffsetMs)
-        replayCache?.readPreview(previewTarget.positionMs, nativeRequested(), previewTarget) {
-            loadJob.ensureActive()
-        }?.let { preview ->
-            // Recheck on the publication owner, after disk I/O and dispatch to
-            // Main. A seek may invalidate just one panel, not necessarily both.
+        val previewLease = previewTarget.previewGeneration
+        // A user seek/offset change invalidates only this bounded saved
+        // window read. Continue the independent full-history load.
+        class RetiredPreview : RuntimeException()
+        val restored = try {
+            if (previewGeneration() != previewLease) null else
+                replayCache?.readPreview(previewTarget.positionMs, nativeRequested(), previewTarget) {
+                    loadJob.ensureActive()
+                    if (previewGeneration() != previewLease) throw RetiredPreview()
+                }
+        } catch (_: RetiredPreview) { null }
+        restored?.let { preview ->
             val published = withContext(Dispatchers.Main) {
                 loadJob.ensureActive()
                 val latest = playhead() ?: previewTarget
-                // Reject a decoded saved window that was requested at a
-                // different seek target, even if one panel happens to overlap.
-                if (kotlin.math.abs(latest.positionMs - previewTarget.positionMs) > 2_000L)
+                if (previewGeneration() != previewLease || latest.previewGeneration != previewLease)
                     return@withContext false
                 val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext false
                 onPartial(covered.partial().apply {

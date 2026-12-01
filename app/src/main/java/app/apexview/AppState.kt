@@ -2512,6 +2512,17 @@ class AppState(
     private var replayClockKey: String? = null
     private var replayClockBaseMs: Long? = null
     private val replayTransitionClock = ReplayTransitionClock()
+    // Main owns epoch changes; IO readers observe the scalar only. A normal
+    // advancing media clock does not create a new preview generation.
+    private val replayPreviewGeneration = java.util.concurrent.atomic.AtomicLong()
+    private fun invalidateReplayPreviewWork() {
+        replayPreviewGeneration.incrementAndGet()
+        replayPreviewWrite?.cancel()
+        replayPreviewWrite = null
+        replayPreviewContent = null
+        replayPreviewPosition = null
+        replayPreviewSavedCoverage = 0
+    }
 
     private fun replayClockIdentity(tile: Tile): String? {
         val feed = tile.feed
@@ -2530,7 +2541,8 @@ class AppState(
 
     private fun replayPlayhead(contentId: Long, savedPosition: Long?): ReplayPlayhead {
         val tile = leaderTile()?.takeIf { it.contentId == contentId }
-            ?: return ReplayPlayhead(savedPosition ?: 0L, null, mapOffsetMs)
+            ?: return ReplayPlayhead(savedPosition ?: 0L, null, mapOffsetMs,
+                previewGeneration = replayPreviewGeneration.get())
         val position = castFramePositionMs
         val base = if (castPlaybackHandedOff) remoteWallClockBaseMs ?: castSourceWallClockBaseMs
             else tile.feed.windowStartMs()
@@ -2552,7 +2564,8 @@ class AppState(
         // transient anchor, not an archive estimate or a cached preference.
         val transition = replayTransitionClock.resolve(replayClockIdentity(tile), base)
         val resolved = base ?: transition ?: cached
-        return ReplayPlayhead(position, resolved?.plus(position), mapOffsetMs, base == null && resolved != null)
+        return ReplayPlayhead(position, resolved?.plus(position), mapOffsetMs, base == null && resolved != null,
+            replayPreviewGeneration.get())
     }
 
     private fun recordTimingDiagnostic(message: String, reset: Boolean = false) {
@@ -3211,14 +3224,21 @@ class AppState(
         replayPreviewPosition = positionMs
         replayPreviewSavedCoverage = 0
         replayPreviewWrite?.cancel()
+        val previewLease = playhead.previewGeneration
+        val owner = timingWork.sessionOwner
         replayPreviewWrite = scope.launch {
             val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val job = coroutineContext
                 ReplayCoreCache(context.cacheDir, contentId) { detail ->
                     android.util.Log.i("ApexviewTiming", detail)
-                }.writePreview(archive, positionMs, targetUtc) { job.ensureActive() }
+                }.writePreview(archive, positionMs, targetUtc) {
+                    job.ensureActive()
+                    if (replayPreviewGeneration.get() != previewLease || timingWork.sessionOwner !== owner)
+                        throw kotlinx.coroutines.CancellationException("Retired replay preview write")
+                }
             }
-            if (replayPreviewContent == contentId && replayPreviewPosition == positionMs) {
+            if (replayPreviewGeneration.get() == previewLease && timingWork.sessionOwner === owner &&
+                replayPreviewContent == contentId && replayPreviewPosition == positionMs) {
                 replayPreviewSavedCoverage = if (saved) coverage else 0
                 android.util.Log.i("ApexviewTiming", "Replay preview write content=$contentId positionMs=$positionMs saved=$saved coverage=$coverage")
             }
@@ -5003,6 +5023,7 @@ class AppState(
                 },
                 timingOffsetMs = initial.offsetMs,
                 playhead = playhead::get,
+                previewGeneration = replayPreviewGeneration::get,
                 traceId = trace,
                 onProgress = { status ->
                     if (timingWork.owns(timingOwner)) {
@@ -5575,7 +5596,9 @@ class AppState(
             .toFloat().coerceIn(MIN_MAP_DOT_SIZE, MAX_MAP_DOT_SIZE)
         mapLabelSizeSp = json.optDouble("mapLabelSize", mapLabelSizeSp.toDouble())
             .toFloat().coerceIn(MIN_MAP_LABEL_SIZE, MAX_MAP_LABEL_SIZE)
-        mapOffsetMs = json.optLong("mapOffsetMs", mapOffsetMs)
+        val restoredOffset = json.optLong("mapOffsetMs", mapOffsetMs)
+        if (restoredOffset != mapOffsetMs) invalidateReplayPreviewWork()
+        mapOffsetMs = restoredOffset
         radioOpen = json.optBoolean("radioOpen", radioOpen)
         if (!radioOpen) stopRadio()
         radioDocked = json.optBoolean("radioDocked", false)
@@ -7186,6 +7209,7 @@ class AppState(
     }
 
     fun nudgeMapOffset(stepMs: Long) {
+        invalidateReplayPreviewWork()
         mapOffsetMs += stepMs
         prefs.edit().putLong(PREF_MAP_OFFSET, mapOffsetMs).apply()
     }
@@ -8307,6 +8331,7 @@ class AppState(
     }
 
     fun seekTo(targetMs: Long) {
+        invalidateReplayPreviewWork()
         // Coalesce only expensive composition/Cast rebuilds. Native direct
         // playback keeps the immediate exact Media3 seek path. The fixed
         // window is not extended by later requests, so scrubbing cannot starve.

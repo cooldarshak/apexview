@@ -41,7 +41,7 @@ internal fun ReplayCore.previewAt(utc: Long): ReplayCore? {
 private fun ReplayCore.source() = ReplayPreviewSource(path, type, startUtc)
 
 /** Do not combine panels from a changed archive/clock or conflicting driver identity. */
-private fun compatiblePreviewDrivers(left: Map<String, DriverInfo>, right: Map<String, DriverInfo>): Boolean {
+internal fun compatibleReplayDriverIdentity(left: Map<String, DriverInfo>, right: Map<String, DriverInfo>): Boolean {
     val shared = left.keys.intersect(right.keys)
     return shared.isNotEmpty() && shared.all { number ->
         val a = left.getValue(number)
@@ -52,7 +52,7 @@ private fun compatiblePreviewDrivers(left: Map<String, DriverInfo>, right: Map<S
 }
 
 private fun ReplayCore.compatiblePreview(other: ReplayCore): Boolean =
-    source() == other.source() && compatiblePreviewDrivers(drivers, other.drivers)
+    source() == other.source() && compatibleReplayDriverIdentity(drivers, other.drivers)
 
 /** Map and tower readiness are independent, including when one topic is absent. */
 internal object ReplayPreviewCoverage {
@@ -125,7 +125,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
             checkActive()
             val restored = readFile(file, positionMs, nativeStorage, checkActive) ?: continue
             if (expectedSource != null && restored.source() != expectedSource) continue
-            if (expectedDrivers != null && !compatiblePreviewDrivers(restored.drivers, expectedDrivers)) continue
+            if (expectedDrivers != null && !compatibleReplayDriverIdentity(restored.drivers, expectedDrivers)) continue
             if (playhead == null) return restored
             val covered = restored.previewAt(playhead.utcAt(restored.startUtc)) ?: continue
             val anchor = first
