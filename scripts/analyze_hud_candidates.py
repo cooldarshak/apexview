@@ -6,6 +6,7 @@ One screening pair cannot establish causality or sustained performance.
 """
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 from emulator_shards import verify
@@ -39,10 +40,42 @@ def optional_number(row, key):
     n=int(value)
     return None if n < 0 else n
 
+def flow_metrics(row, phase, required=False):
+    if row.get("flowSchema") is None:
+        if required:
+            raise ValueError("missing actual GL flow evidence")
+        return None
+    if row["flowSchema"]!="1":
+        raise ValueError("unknown GL flow schema")
+    keys=("Fresh","LayoutRepeat","PendingRepeat","Deferred","NoImage","Unavailable","LongGaps","MaxGapNs","TailNs")
+    values={k:int(row["flow"+k+phase]) for k in keys}
+    if any(v<0 for v in values.values()) or values["LongGaps"]>max(0,values["Fresh"]-1):
+        raise ValueError("invalid GL flow counters")
+    low,high=(float(row["flow"+k+phase]) for k in ("MinHz","MaxHz"))
+    if not all(math.isfinite(v) for v in (low,high)) or not ((low==high==-1) or 0<low<=high):
+        raise ValueError("invalid measured display range")
+    values["MinHz"],values["MaxHz"]=low,high
+    return values
+
+def matched_flow(a,b):
+    # Missing older data is not zero. Display mode changes within either
+    # phase or a mismatch between paired phases cannot support a win.
+    for phase in ("1x","15x"):
+        x,y=flow_metrics(a,phase),flow_metrics(b,phase)
+        if x is None or y is None:
+            return False
+        if min(x["MinHz"],y["MinHz"])<=0 or max(x["MaxHz"],y["MaxHz"])-min(x["MinHz"],y["MinHz"])>.1:
+            return False
+    return a.get("fixtureSha256")==b.get("fixtureSha256") and bool(re.fullmatch(r"[0-9a-f]{64}",a.get("fixtureSha256","")))
+
 def stats(row):
     result={}
     for phase in ("1x","15x"):
         elapsed=number(row,"videoPhase"+phase+"Ms")
+        flow=flow_metrics(row,phase)
+        if flow is not None:
+            for key in ("Fresh","LayoutRepeat","PendingRepeat","Deferred","NoImage","Unavailable","LongGaps","MaxGapNs","TailNs","MinHz","MaxHz"):
+                result["flow_"+key+"_"+phase]=flow[key]
         if elapsed<=0: raise ValueError("nonpositive measurement")
         result["submitted_"+phase+"_per_s"]=round(number(row,"videoSubmitted"+phase)*1000/elapsed,3)
         result["codec_"+phase+"_per_s"]=round(number(row,"videoCodecCallbacks"+phase)*1000/elapsed,3)
@@ -56,6 +89,8 @@ def stats(row):
     result["window_p95_ms"]=None if number(row,"p95Ns")<0 else round(number(row,"p95Ns")/1e6,3)
     result["window_gpu_p95_ms"]=None if number(row,"gpuP95Ns")<0 else round(number(row,"gpuP95Ns")/1e6,3)
     swaps=number(row,"overlaySwaps")
+    for key in ("overlaySwaps","overlayDrawCalls","overlayUploads","atlasFrames","cpuMs","pssBeforeKiB","pssAfterKiB","videoSubmitted1x","videoSubmitted15x","videoCodecCallbacks1x","videoCodecCallbacks15x"):
+        if number(row,key)<0: raise ValueError("negative observed count: "+key)
     if swaps<=0 and row["proof"] not in ("surface50","surface25"): raise ValueError("missing overlay swap evidence")
     result["draw_calls_per_swap"]=round(number(row,"overlayDrawCalls")/swaps,3) if swaps else None
     result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
@@ -172,6 +207,7 @@ def compare(rows):
             candidate_active_count=number(row,COUNTER[proof,trial]),
             control_physical_presentation=control.get("physicalPresentation","UNAVAILABLE"),
             candidate_physical_presentation=row.get("physicalPresentation","UNAVAILABLE"),
+            flow_and_fixture_matched=matched_flow(control,row),
             conclusion="SCREENING_ONLY_NO_ACCEPTANCE"))
     return result
 

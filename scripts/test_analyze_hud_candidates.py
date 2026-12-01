@@ -1,5 +1,5 @@
 import unittest
-from analyze_hud_candidates import activation, compare, stats
+from analyze_hud_candidates import activation, compare, stats, flow_metrics, matched_flow
 
 def row(trial,**kw):
     r=dict(proof="atlas50",scope="MAP",trial=str(trial),overlaySwaps="100",
@@ -67,3 +67,19 @@ class HudAnalysisTest(unittest.TestCase):
             stats(row(4,peakPssKiB="1"))
         with self.assertRaisesRegex(ValueError,"deadline misses"):
             stats(row(4,frames="10",deadlineMisses="11"))
+
+    def test_actual_flow_separates_repeat_deferral_and_gap(self):
+        r=row(2,flowSchema="1",fixtureSha256="a"*64)
+        for phase in ("1x","15x"):
+            for key,value in dict(Fresh=300,LayoutRepeat=5,PendingRepeat=2,Deferred=20,
+                                  NoImage=0,Unavailable=0,LongGaps=1,MaxGapNs=120000000,
+                                  TailNs=20000000,MinHz=60,MaxHz=60).items():
+                r["flow"+key+phase]=str(value)
+        self.assertEqual(20,stats(r)["flow_Deferred_1x"])
+        self.assertEqual(2,stats(r)["flow_PendingRepeat_1x"])
+        self.assertTrue(matched_flow(r,dict(r)))
+        self.assertFalse(matched_flow(r,dict(r,flowMaxHz1x="120")))
+        with self.assertRaisesRegex(ValueError,"display range"):
+            flow_metrics(dict(r,flowMinHz1x="NaN"),"1x")
+        with self.assertRaisesRegex(ValueError,"flow counters"):
+            flow_metrics(dict(r,flowFresh1x="-1"),"1x")

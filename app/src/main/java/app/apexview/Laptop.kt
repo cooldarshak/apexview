@@ -372,7 +372,7 @@ internal fun TimingTowerContents(
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
                             speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||(rawComplete&&!fullVisible), rowOffscreen = rowOffscreen,
-                            onVisualInteraction={if(rawComplete&&!bakedOwned)rawInteraction=true}) { onDriver(number) }
+                            onVisualInteraction=if(rawComplete&&!bakedOwned)({rawInteraction=true})else null) { onDriver(number) }
                     }
                 }
                 }
@@ -420,7 +420,7 @@ internal fun TimingTowerContents(
                         OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
                     }.withMediaTime{sampleMediaTimeMs}
                 }
-                if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source,onReady={rawPresented=it}){rawPresented=false;nativeFailed=true}
+                if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source,visible=fullVisible,onReady={rawPresented=it}){rawPresented=false;nativeFailed=true}
                 else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){
                     rawPresented=false;nativeFailed=true
                 }

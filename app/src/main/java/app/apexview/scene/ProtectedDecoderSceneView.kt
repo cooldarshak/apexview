@@ -175,6 +175,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     @Volatile internal var onClearVideoSubmittedForTest: (() -> Unit)? = null
     // Diagnostic-only latch timestamp; never observes protected media or pixels.
     @Volatile internal var onClearVideoLatchedForTest: ((Long) -> Unit)? = null
+    // Optional clear proof observer. These are GL outcomes, not screen scanout.
+    @Volatile internal var onClearVideoFlowForTest: ((HudVideoOutcome,Long,Float)->Unit)?=null
     var onOutputLost: () -> Unit = {}
     private val outputReadiness = SceneOutputReadiness()
     // Surface lifetime is not the same as encoded-atlas generation. A quality
@@ -266,6 +268,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 pendingAgeNs = frameDemand.pendingAgeNs(callbackStartNs),
                 coalescedPending = frameDemand.hasCoalescedPendingVideo())) {
                 pacing.onPacingDeferred()
+                if(!protectedOutput)onClearVideoFlowForTest?.invoke(HudVideoOutcome.INTENTIONAL_DEFER,callbackStartNs,refreshHz)
                 displayClock?.postFrameCallback(this)
                 return@guarded
             }
@@ -277,11 +280,19 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     cadenceGate.onVideoDraw(frameTimeNanos)
                     if (!protectedOutput && measurement.submittedVideo) onClearVideoSubmittedForTest?.invoke()
                 }
+                if(!protectedOutput)onClearVideoFlowForTest?.invoke(
+                    when{
+                        !measurement.submittedVideo->HudVideoOutcome.NO_IMAGE_SWAP
+                        submittedNewVideo->HudVideoOutcome.FRESH
+                        hasNewVideo->HudVideoOutcome.REPEAT_PENDING
+                        else->HudVideoOutcome.REPEAT_LAYOUT
+                    },System.nanoTime(),refreshHz)
                 pacing.onDisplayFrame(frameTimeNanos, measurement.swapNs,
                     submittedNewVideo, measurement.drawNs, callbackStartNs)
             } else {
                 frameDemand.onDrawUnavailable(hasNewVideo)
                 pacing.onDrawUnavailable()
+                if(!protectedOutput)onClearVideoFlowForTest?.invoke(HudVideoOutcome.DRAW_UNAVAILABLE,System.nanoTime(),refreshHz)
             }
         }
     }
@@ -421,6 +432,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         onFirstFrame = {}
         onClearVideoSubmittedForTest = null
         onClearVideoLatchedForTest = null
+        onClearVideoFlowForTest = null
         onOutputLost = {}
         onOutputSize = { _, _ -> }
         player = null; gl.removeCallbacks(glQueueProbe); thread.quitSafely()

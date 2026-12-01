@@ -1,6 +1,7 @@
 """Exact-bundle second-stage HUD proof; no new compilation or release."""
 import json
 import math
+from analyze_hud_candidates import flow_metrics, matched_flow
 import contextlib
 import re
 import sys
@@ -144,8 +145,13 @@ def rows_for(root,job):
             require(int(r["seeks"])==(100 if kind=="endurance" else 0),"wrong seek count")
             display=float(r["displayHz"])
             require(math.isfinite(display) and (display==-1 or display>0),"invalid display rate")
+            for phase in ("1x","15x"):
+                flow=flow_metrics(r,phase,required=True)
+                require(flow["Fresh"]>=2,"no actual fresh GL flow")
+            require(bool(re.fullmatch(r"[0-9a-f]{64}",r.get("fixtureSha256",""))),"missing exact fixture digest")
             stats(r)
         if len(rows)==2:
+            require(rows[0]["fixtureSha256"]==rows[1]["fixtureSha256"],"different fixture bytes")
             for phase in ("1x","15x"):
                 a,b=(int(r["videoPhase"+phase+"Ms"]) for r in rows)
                 require(abs(a-b)<=max(1000,min(a,b)*0.05),"unmatched phase duration")
@@ -190,6 +196,14 @@ def summarize(groups,job):
             delta={k:100*(b[k]/a[k]-1) for k in RATE_METRICS}
             deltas.append(delta)
             regressions=[k for k in RATE_METRICS if b[k]<a[k]]
+            if not matched_flow(c,candidate):
+                regressions.append("flow_or_fixture_not_matched")
+            for phase in ("1x","15x"):
+                old,new=flow_metrics(c,phase),flow_metrics(candidate,phase)
+                if old is None or new is None:continue
+                for metric in ("PendingRepeat","NoImage","Unavailable","LongGaps"):
+                    if new[metric]>old[metric]:
+                        regressions.append("flow_"+metric+"_"+phase)
             if entry["peak_pss_kib"]>entry["control_peak_pss_kib"]:
                 regressions.append("peak_pss_kib")
             if int(candidate["pssAfterKiB"])>int(c["pssAfterKiB"]):

@@ -27,6 +27,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.apexview.scene.SingleDecoderSceneTestActivity
 import app.apexview.scene.ProtectedDecoderSceneView
 import app.apexview.scene.SceneCodecTimestampCorrelation
+import app.apexview.scene.HudVideoFlow
 import app.apexview.scene.VideoScene
 import app.apexview.scene.VideoWindow
 import app.apexview.tiled.HevcComposedPlayback
@@ -126,6 +127,7 @@ class OverlayProductionComparisonAndroidTest {
         val codecCallbacks = AtomicLong()
         val videoSubmissions = AtomicLong()
         val latched = AtomicLong()
+        val activeFlow=AtomicReference<HudVideoFlow?>()
         val lastLatchTimestamp = AtomicLong(Long.MIN_VALUE)
         val correlation = if (longProof) SceneCodecTimestampCorrelation() else null
         var proofStartedMs = 0L
@@ -137,6 +139,7 @@ class OverlayProductionComparisonAndroidTest {
         try {
             OverlayAtlasExperiment.recording = atlasProof||rawProof
             val full = instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
+            val fixtureSha=java.security.MessageDigest.getInstance("SHA-256").digest(full).joinToString(""){"%02x".format(it.toInt() and 255)}
             val boxes = splitBoxes(full)
             val firstMoof = boxes.first { it.first == "moof" }.second
             val media = boxes.filter { it.second >= firstMoof }.chunked(2).map {
@@ -171,6 +174,7 @@ class OverlayProductionComparisonAndroidTest {
                 video = ProtectedDecoderSceneView(activity, protectedOutput = false).apply {
                     onFirstFrame = { ready.countDown() }
                     onClearVideoSubmittedForTest = { videoSubmissions.incrementAndGet() }
+                    onClearVideoFlowForTest={outcome,ns,hz->activeFlow.get()?.observe(outcome,ns,hz)}
                     if (longProof) onClearVideoLatchedForTest = { timestamp ->
                         if (timestamp > 0 && lastLatchTimestamp.getAndSet(timestamp) != timestamp) latched.incrementAndGet()
                     }
@@ -208,6 +212,7 @@ class OverlayProductionComparisonAndroidTest {
                         proofLatchBaseline = latched.get()
                         proofStartedMs = SystemClock.elapsedRealtime()
                     }
+                    activeFlow.set(HudVideoFlow(System.nanoTime(),activity.display?.refreshRate?:-1f))
                     player.play()
                 }
                 return before
@@ -376,6 +381,7 @@ class OverlayProductionComparisonAndroidTest {
                 } else requireFreshOutput(candidate, "1x", normalBefore)
                 val normalElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else normalStarted)
                 val normalLatched = latched.get() - (if (longProof) proofLatchBaseline else normalLatchBefore)
+                val normalFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
                 instrumentation.runOnMainSync { playback?.player?.pause() }
                 SystemClock.sleep(500)
                 val fastLatchBefore = latched.get()
@@ -389,6 +395,7 @@ class OverlayProductionComparisonAndroidTest {
                 } else requireFreshOutput(candidate, "seek_1.5x", fastBefore)
                 val fastElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
                 val fastLatched = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
+                val fastFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
                 if (longProof) {
                     assertTrue("No distinct positive latch timestamps", normalLatched >= 2 && fastLatched >= 2)
                     instrumentation.runOnMainSync {
@@ -459,6 +466,7 @@ class OverlayProductionComparisonAndroidTest {
                         "videoCodecCallbacks1x=${normal.first} videoSubmitted1x=${normal.second} " +
                         "videoCodecCallbacks15x=${fast.first} videoSubmitted15x=${fast.second} " +
                         "videoPhase1xMs=$normalElapsed videoPhase15xMs=$fastElapsed " +
+                        "flowSchema=1 fixtureSha256=$fixtureSha ${normalFlow.fields("1x")} ${fastFlow.fields("15x")} " +
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
                         "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
                         "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +

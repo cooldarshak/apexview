@@ -22,6 +22,11 @@ def trial_line(fps, block, trial, *, fixture_fps=None):
         energyDeltaNWh="unavailable", seeks="0", displayHz="60", atlasRequested="true",
         instancingRequested=str(trial == 3).lower(), damageRequested="false", coordinatedRequested="false",
         hints="false", rawRequested="false", swappyRequested="false", fineTower="false")
+    r.update(flowSchema="1",fixtureSha256="a"*64)
+    for phase in ("1x","15x"):
+        for key,value in dict(Fresh=300,LayoutRepeat=0,PendingRepeat=0,Deferred=0,NoImage=0,
+                              Unavailable=0,LongGaps=0,MaxGapNs=40000000,TailNs=20000000,MinHz=60,MaxHz=60).items():
+            r["flow"+key+phase]=str(value)
     return "PitwallOverlayTrial " + " ".join(f"{key}={value}" for key, value in r.items()) + "\n"
 
 

@@ -42,11 +42,11 @@ internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:()->Unit={}, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, onClick: () -> Unit,
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
-    val watch=Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value()}.pointerInput(Unit){
-        awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);visualInteraction.value()}
+    val watch=if(onVisualInteraction==null)Modifier else Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value?.invoke()}.pointerInput(Unit){
+        awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);visualInteraction.value?.invoke()}
     }
     if (!renderContent) {
         val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
