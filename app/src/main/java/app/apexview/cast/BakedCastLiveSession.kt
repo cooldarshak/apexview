@@ -38,7 +38,7 @@ internal class BakedCastLiveSession(
     private val publisherRetired = CompletableDeferred<Boolean>()
     @Volatile private var audioRetirementVerified = false
     @Volatile private var publisherRetirementVerified = false
-    internal fun mediaRetirementVerified(): Boolean = audioRetirementVerified && publisherRetirementVerified
+    internal fun mediaRetirementVerified(): Boolean = audioRetirementVerified && publisherRetirementVerified && hls.retirementVerified()
     private val pending = BakedCastSegmentQueue(nativeRequested = { nativeAudioPreference })
     // A notification is only a wakeup; the bounded queue owns every sample.
     private val publishRequests = Channel<Unit>(Channel.CONFLATED)

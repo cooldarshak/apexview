@@ -37,6 +37,10 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     private val accepting = Executors.newSingleThreadExecutor()
     private val deadlines = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val stopped = AtomicBoolean(false)
+    @Volatile private var releaseFailed = false
+    @Volatile private var releaseCompleted = false
+    internal fun retirementVerified(): Boolean = releaseCompleted && !releaseFailed && server.isClosed &&
+        accepting.isTerminated && workers.isTerminated && deadlines.isTerminated && playlists.retirementVerified()
     private val publicationLock = Any()
     private val relayStartedNs = System.nanoTime()
     private val relayId = java.util.UUID.randomUUID().toString()
@@ -321,10 +325,11 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     override fun close() {
         if (!stopped.compareAndSet(false, true)) return
         val steps = app.apexview.scene.SceneReleaseSteps { step, error ->
+            releaseFailed = true
             android.util.Log.w("PitwallCast", "ARCHIVE_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
         }
         steps.run("server") { server.close() }
-        activeSockets.forEach { runCatching { it.close() } }
+        activeSockets.forEach { socket -> steps.run("admitted-socket") { socket.close() } }
         activeSockets.clear()
         steps.run("acceptor") { accepting.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }
@@ -336,6 +341,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
             captions = emptyList()
             steps.run("playlist-leases") { playlists.close() }
         }
+        releaseCompleted = true
     }
     companion object {
         private const val HLS = "application/vnd.apple.mpegurl"

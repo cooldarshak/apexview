@@ -36,6 +36,10 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val closed = AtomicBoolean(false)
     private val resourcesClosed=AtomicBoolean(false)
+    @Volatile private var releaseFailed = false
+    @Volatile private var releaseCompleted = false
+    internal fun retirementVerified(): Boolean = releaseCompleted && !releaseFailed && server.isClosed &&
+        accepting.isTerminated && workers.isTerminated && deadlines.isTerminated && resources.retirementVerified()
     private val resources = RelayResourceStore(nowUs = nowUs)
     internal fun expireDisk() { if (liveHls) resources.expireDisk() }
     private val relayId = java.util.UUID.randomUUID().toString()
@@ -167,10 +171,11 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
     internal fun revokeServing() {
         if (!closed.compareAndSet(false, true)) return
         val steps = app.apexview.scene.SceneReleaseSteps { step, error ->
+            releaseFailed = true
             android.util.Log.w("PitwallCast", "COMPOSED_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
         }
         steps.run("server") { server.close() }
-        sockets.forEach { runCatching { it.close() } }; sockets.clear()
+        sockets.forEach { socket -> steps.run("admitted-socket") { socket.close() } }; sockets.clear()
         steps.run("acceptor") { accepting.shutdownNow() }
         steps.run("deadlines") { deadlines.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }
@@ -179,9 +184,11 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
         revokeServing()
         if(resourcesClosed.compareAndSet(false,true)) {
             val steps = app.apexview.scene.SceneReleaseSteps { step, error ->
-                android.util.Log.w("PitwallCast", "COMPOSED_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
+                releaseFailed = true
+            android.util.Log.w("PitwallCast", "COMPOSED_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
             }
             steps.run("resources") { resources.close() }
+            releaseCompleted = true
         }
     }
 }

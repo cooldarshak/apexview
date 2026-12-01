@@ -1325,18 +1325,18 @@ class AppState(
                 else loadGoogleCastMedia(requireNotNull(relay), layout)
             } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                 if (relay != null && castRelay === relay) releaseCastRelay()
-                relay?.close(); castStatus = "The selected feeds could not be composed for the TV in time."; message = castStatus
+                castResources.closeArchiveSession(relay); castStatus = "The selected feeds could not be composed for the TV in time."; message = castStatus
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                relay?.close()
+                castResources.closeArchiveSession(relay)
                 if (cancelled.message != "Cast session ended during setup") throw cancelled
             } catch (error: Exception) {
                 if (error is app.apexview.tiled.ProtectedArchiveBackendRequired && localChosen && localWidevineSupported) {
-                    relay?.close(); castBusy = false
+                    castResources.closeArchiveSession(relay); castBusy = false
                     if (castTiles.size == 1) prepareDirectCast(castTiles.single()) else prepareNativeComposedCast(castTiles)
                     return@launch
                 }
                 if (relay != null && castRelay === relay) releaseCastRelay()
-                relay?.close()
+                castResources.closeArchiveSession(relay)
                 android.util.Log.w("PitwallCast", DiagnosticRedaction.redact(error.stackTraceToString()))
                 castStatus = DiagnosticRedaction.redact(error.message ?: "Unable to prepare the selected feeds for casting").take(240)
                 message = castStatus
@@ -1348,7 +1348,7 @@ class AppState(
                         (relay == null || castRelay !== relay))
                         singleDecoderScenePlayer?.archiveSceneSession?.configureNativeClear(context)
                 }
-                if (relay != null && castRelay !== relay) relay?.close()
+                if (relay != null && castRelay !== relay) castResources.closeArchiveSession(relay)
             }
         }
     }
@@ -1949,7 +1949,7 @@ class AppState(
                 }
             } finally {
                 if (preparingNativeCast === owned) preparingNativeCast = null
-                owned?.close()
+                castResources.closeNativeSession(owned)
                 if (generation == castPreparationGeneration) { castBusy = false; castPreparationJob = null }
             }
         }

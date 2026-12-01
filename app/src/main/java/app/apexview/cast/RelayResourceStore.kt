@@ -27,6 +27,10 @@ internal class RelayResourceStore(
     private var readers = 0
     private var pinnedBytes = 0L
     private var closed = false
+    private var retirementFailed = false
+
+    /** Logical emptiness alone is not a successful owner release. */
+    @Synchronized fun retirementVerified(): Boolean = closed && !retirementFailed && current.isEmpty() && readers == 0 && pinned.isEmpty()
 
     class Lease internal constructor(private val heap: ByteArray?, private val release: () -> Unit,
                                      private val native: app.apexview.tiled.FragmentReadLease? = null) : AutoCloseable {
@@ -204,6 +208,7 @@ internal class RelayResourceStore(
     private fun releaseStep(owner: String, action: () -> Unit) {
         try { action() }
         catch (failure: Exception) {
+            retirementFailed = true
             android.util.Log.e("PitwallCast", "RELAY_OWNER_RELEASE_FAILED owner=$owner type=${failure.javaClass.simpleName}")
         }
     }

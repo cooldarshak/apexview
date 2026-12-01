@@ -64,6 +64,9 @@ internal class NativeComposedCastSession(
     private val gate = Mutex()
     private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var closed = false
+    @Volatile private var releaseFailed = false
+    @Volatile private var captureRetired = false
+    internal fun retirementVerified(): Boolean = closed && captureRetired && !releaseFailed && relay.retirementVerified()
     var originMs = 0L
         private set
     var geometry: ProtectedHevcLiveComposition.SourceGeometry? = null
@@ -177,7 +180,8 @@ internal class NativeComposedCastSession(
         closed = true
         fun release(owner: String, action: () -> Unit) {
             try { action() }
-            catch (error: RuntimeException) {
+            catch (error: Exception) {
+                releaseFailed = true
                 android.util.Log.w("PitwallCast", "NATIVE_CAST_RELEASE_FAILED owner=$owner", error)
             }
         }
@@ -197,6 +201,7 @@ internal class NativeComposedCastSession(
                             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
                         }
                     }
+                    captureRetired = true
                 } finally { cleanup.cancel() }
             }
         }

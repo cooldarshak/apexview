@@ -17,4 +17,5 @@ internal class CastRetirementInventory<T:Any>(
         owners += owner
     }
     fun size():Int { prune(); return owners.size }
+    fun pendingOwners(): List<T> { prune(); return owners.toList() }
 }

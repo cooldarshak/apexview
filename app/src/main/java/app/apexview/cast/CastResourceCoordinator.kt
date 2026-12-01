@@ -40,8 +40,11 @@ internal class CastResourceCoordinator {
     private val closingBaked = CastRetirementInventory<BakedCastLiveSession>(2) { owner ->
         owner.mediaRetirementVerified() && app.apexview.scene.SceneGraphicsOwners.process.snapshot().values.none { it.castGroup == owner.graphicsGroup }
     }
+    private val closingArchive = CastRetirementInventory<SceneCastRelay>(2) { it.retirementVerified() }
+    private val closingNative = CastRetirementInventory<NativeComposedCastSession>(2) { it.retirementVerified() }
     val active get() = archive != null || baked != null || native != null || direct != null
-    val hasRetiredMedia get() = retiredArchive.isNotEmpty() || retiredNative.isNotEmpty() || retiredBaked.isNotEmpty() || closingBaked.hasPending()
+    val hasRetiredMedia get() = retiredArchive.isNotEmpty() || retiredNative.isNotEmpty() ||
+        retiredBaked.isNotEmpty() || closingBaked.hasPending() || closingArchive.hasPending() || closingNative.hasPending()
 
     /** A second replacement before confirmation would accumulate unbounded media. */
     fun ensureReplacementCapacity() {
@@ -69,9 +72,25 @@ internal class CastResourceCoordinator {
         try { owner.close() } finally { closingBaked.track(owner) }
     }
 
+    fun closeArchiveSession(owner: SceneCastRelay?) {
+        if (owner == null) return
+        try { owner.close() } finally { closingArchive.track(owner) }
+    }
+
+    fun closeNativeSession(owner: NativeComposedCastSession?) {
+        if (owner == null) return
+        try { owner.close() } finally { closingNative.track(owner) }
+    }
+
     private fun closeOwner(owner: AutoCloseable?) {
-        try { if (owner is BakedCastLiveSession) closeBakedSession(owner) else owner?.close() }
-        catch (failure: Exception) { android.util.Log.e("PitwallCast", "CAST_OWNER_RELEASE_FAILED type=${failure.javaClass.simpleName}") }
+        try {
+            when (owner) {
+                is BakedCastLiveSession -> closeBakedSession(owner)
+                is SceneCastRelay -> closeArchiveSession(owner)
+                is NativeComposedCastSession -> closeNativeSession(owner)
+                else -> owner?.close()
+            }
+        } catch (failure: Exception) { android.util.Log.e("PitwallCast", "CAST_OWNER_RELEASE_FAILED type=${failure.javaClass.simpleName}") }
     }
 
     fun confirmRendering() {
@@ -87,6 +106,7 @@ internal class CastResourceCoordinator {
         native?.let { add(it.compositionGroup) }
         preparingNative?.let { add(it.compositionGroup) }
         retiredNative.forEach { add(it.compositionGroup) }
+        closingNative.pendingOwners().forEach { add(it.compositionGroup) }
     }
 
     fun releaseMedia() {
@@ -96,10 +116,12 @@ internal class CastResourceCoordinator {
         stopBakedProducer()
         val oldBaked = baked; baked = null
         val oldNative = native; native = null
+        val oldPreparing = preparingNative; preparingNative = null
         val oldArchive = archive; archive = null
         direct = null
         closeOwner(oldBaked)
         closeOwner(oldNative)
+        if (oldPreparing !== oldNative) closeOwner(oldPreparing)
         closeOwner(oldArchive)
         confirmRendering()
     }
