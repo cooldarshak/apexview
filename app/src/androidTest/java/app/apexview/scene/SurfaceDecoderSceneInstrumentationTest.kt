@@ -66,7 +66,7 @@ class SurfaceDecoderSceneInstrumentationTest {
         val failureBaseline = SceneGraphicsOwners.process.retirementFailureCount()
         val attempted = java.util.concurrent.ConcurrentLinkedQueue<String>()
         var injected = false
-        val faultObserved = CountDownLatch(1)
+        val faultObserved = CountDownLatch(2)
         // The renderer owns and periodically drains interval correlation metrics.
         // Capture real callback evidence independently for each surface generation.
         val initialCodecFrame = CountDownLatch(1)
@@ -245,11 +245,11 @@ class SurfaceDecoderSceneInstrumentationTest {
                 instrumentation.runOnMainSync {
                     checkNotNull(surface).installClearRetirementProof { step ->
                         attempted.add(step)
-                        if (step == "decoder-surface") {
+                        if (step == "decoder-surface" || step == "egl-window") {
                             // Surface.release really executed. Simulate an
                             // uncertain vendor acknowledgement after release.
                             faultObserved.countDown()
-                            throw IllegalStateException("offline decoder surface release acknowledgement lost")
+                            throw IllegalStateException("offline $step release acknowledgement lost")
                         }
                     }
                     injected = true

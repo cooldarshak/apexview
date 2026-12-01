@@ -56,7 +56,7 @@ class CastLifecycleAndroidTest {
         val phoneIdentity = PitwallTls.identity()
         val trust = PitwallRememberedPeers.key(phoneIdentity.certificate.encoded, tvIdentity.certificate.encoded)
         val loopback = InetAddress.getByName("127.0.0.1")
-        val server = PitwallTls.controlServer(tvIdentity, 0).apply { soTimeout = 15000 }
+        val server = PitwallTls.controlServer(tvIdentity, 0, arrayOf("TLSv1.2")).apply { soTimeout = 15000 }
         var first: Socket? = null
         var second: Socket? = null
         fun <T> main(action: () -> T): T {
@@ -124,6 +124,7 @@ class CastLifecycleAndroidTest {
             until("Actual first load handoff") { main { app?.castPlaybackHandedOff == true && app?.castFramePositionMs == 123450L } }
             until("Actual connected-device service active") { CastConnectionService.activeGenerationForProof() != null }
             val serviceGeneration = CastConnectionService.activeGenerationForProof()
+            val retirementBaseline = CastConnectionService.retirementCountForProof()
             assertSuspended()
             main { checkNotNull(app).pauseForBackground() } // exact MainActivity screen-off/onStop handler
             assertSuspended()
@@ -155,7 +156,10 @@ class CastLifecycleAndroidTest {
             assertEquals(serviceGeneration,CastConnectionService.activeGenerationForProof())
             assertSuspended()
             main { checkNotNull(app).stopFullSceneCast() }
-            until("Service stopped") { CastConnectionService.activeGenerationForProof() == null }
+            until("Service stopped and actual foreground/lock retirement verified") {
+                CastConnectionService.activeGenerationForProof() == null &&
+                    CastConnectionService.retirementCountForProof() > retirementBaseline
+            }
             assertFalse(main { checkNotNull(app).retainForCast() })
             assertFalse(main { checkNotNull(app).castPlaybackHandedOff })
             assertTrue(main { checkNotNull(feed).castSenderFields().contains("remoteSuspended=false") })
@@ -164,8 +168,8 @@ class CastLifecycleAndroidTest {
             reconnected.socket.soTimeout = 5000
             var eof = false
             try {
-                repeat(100) {
-                    if (FcastProtocol.read(reconnected.socket.getInputStream()) == null) { eof = true; return@repeat }
+                for (i in 0 until 100) {
+                    if (FcastProtocol.read(reconnected.socket.getInputStream()) == null) { eof = true; break }
                 }
             } catch (_: java.net.SocketException) { eof = true }
             assertTrue("TV transport did not close",eof)

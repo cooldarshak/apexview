@@ -90,11 +90,13 @@ class CastConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         try {
-            runCatching { if (wifi?.isHeld == true) wifi?.release() }
+            val wifiRetired = runCatching { if (wifi?.isHeld == true) wifi?.release(); wifi?.isHeld != true }.getOrDefault(false)
             wifi = null
-            runCatching { if (cpu?.isHeld == true) cpu?.release() }
+            val cpuRetired = runCatching { if (cpu?.isHeld == true) cpu?.release(); cpu?.isHeld != true }.getOrDefault(false)
             cpu = null
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            val foregroundRetired = runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }.isSuccess
+            if (app.apexview.BuildConfig.DEBUG && foregroundReady && wifiRetired && cpuRetired && foregroundRetired)
+                verifiedRetirementsForProof++
             android.util.Log.i("PitwallCast", "CAST_BACKGROUND_SERVICE_STOPPED")
             if (lifecycle.destroy(owner)) app.apexview.PlaybackLifetime.serviceRetired()
         } finally { super.onDestroy() }
@@ -118,6 +120,11 @@ class CastConnectionService : Service() {
                 lifecycle.failed(generation)
                 throw error
             }
+        }
+        @Volatile private var verifiedRetirementsForProof = 0L
+        internal fun retirementCountForProof(): Long {
+            check(app.apexview.BuildConfig.DEBUG)
+            return verifiedRetirementsForProof
         }
         internal fun activeGenerationForProof(): Long? {
             check(app.apexview.BuildConfig.DEBUG)

@@ -254,6 +254,7 @@ class ArchiveStartupPlaybackAndroidTest {
                     }
                     watch(owner.player)
                     owner.setVideoSurface(checkNotNull(sink).surface)
+                    owner.player.repeatMode = Player.REPEAT_MODE_ONE
                     owner.player.seekTo(position)
                     owner.prepare()
                 }
@@ -302,7 +303,7 @@ class ArchiveStartupPlaybackAndroidTest {
                                 // Sample the actually rendered fallback after preflight.
                                 instrument.runOnMainSync {
                                     target = checkNotNull(fallback).player.currentPosition
-                                        .coerceIn(0L, (archive.durationUs / 1000L - 1L).coerceAtLeast(0L))
+                                        .coerceIn(0L, (archive.durationUs / 1000L - 100L).coerceAtLeast(0L))
                                     checkNotNull(fallback).pause()
                                 }
                                 archive.prepareHandoffAt(target, true)
@@ -366,6 +367,171 @@ class ArchiveStartupPlaybackAndroidTest {
                 sink?.setOnImageAvailableListener(null,null)
             }
             thread.quitSafely(); thread.join(5000L); sink?.close()
+            dir.deleteRecursively()
+        }
+    }
+
+
+    /**
+     * Installs real offline route owners at the existing AppState coordinator
+     * boundary. No protected samples, licensed media, or remote decoder are
+     * needed to exercise sender ownership and terminal retirement.
+     */
+    @Test fun appScreenOffAndStopRetireArchiveNativeAndBakedOwnersEvenOnProducerFailure() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val context = instrument.targetContext
+        val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "cast-cross-route").toFile()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+        val address = java.net.InetAddress.getByName("127.0.0.1")
+        val aliasA = "pitwall_tls_test_route_a_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val aliasB = "pitwall_tls_test_route_b_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        var stateUnderTest: app.apexview.AppState? = null
+        var feed: app.apexview.FeedPlayer? = null
+        var archive: HevcArchiveVodSession? = null
+        var relay: app.apexview.cast.SceneCastRelay? = null
+        var native: app.apexview.cast.NativeComposedCastSession? = null
+        var baked: app.apexview.cast.BakedCastLiveSession? = null
+        val producerCloses = AtomicInteger()
+        val unexpectedFailure = AtomicReference<String?>(null)
+        fun <T> main(action: () -> T): T {
+            val result = AtomicReference<T>()
+            instrument.runOnMainSync { result.set(action()) }
+            return result.get()
+        }
+        fun until(label: String, condition: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15000L
+            while (!condition() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(25)
+            assertTrue(label,condition())
+        }
+        fun listening(url: String): Boolean {
+            val port = java.net.URI(url).port
+            return runCatching {
+                java.net.Socket().use { it.connect(java.net.InetSocketAddress(address,port),1000) }
+            }.isSuccess
+        }
+        try {
+            val data = fixture(dir)
+            val factory = FileDataSource.Factory()
+            val reader = CmafHttpReader(factory)
+            val session = HevcArchiveVodSession(reader,listOf(
+                HevcArchiveVodSession.Input("fixture",data.playlist,null,data.init.copyOf(),
+                    CmafBoxInspector.inspect(data.init),requireNotNull(data.playlist.segments.first().initializationSegment))
+            ),"fixture")
+            archive = session
+            session.prepare(0L)
+            val archiveRoute = app.apexview.cast.SceneCastRelay(session,reader,"127.0.0.1",address)
+            relay = archiveRoute
+            // Session base releases independently; the actual relay owns a lease.
+            session.close()
+            val localIdentity = app.apexview.cast.local.PitwallTls.identityForAlias(aliasA)
+            val peerIdentity = app.apexview.cast.local.PitwallTls.identityForAlias(aliasB)
+            val tls = app.apexview.cast.local.PitwallTls.Session(localIdentity,peerIdentity.certificate,"000000","TLSv1.2")
+            val nativeRoute = app.apexview.cast.NativeComposedCastSession(
+                listOf(F1DashFeedCapture.Feed("fixture",Uri.fromFile(File(dir,"fixture.mpd")).toString()),
+                    F1DashFeedCapture.Feed("second",Uri.fromFile(File(dir,"second.mpd")).toString())),
+                "PitwallOfflineProof","","",factory,"127.0.0.1",address,720,"en",false,
+                session.durationUs / 1000L,0L,0L,"fixture",tls=tls,nativeContext=context)
+            native = nativeRoute
+            val bakedRoute = app.apexview.cast.BakedCastLiveSession("127.0.0.1",address,reader,
+                Uri.fromFile(File(dir,"unused-audio.m3u8")),"fixture",1,scope,onFailure={unexpectedFailure.set(it)})
+            baked = bakedRoute
+            val coordinator = main {
+                val owner = app.apexview.FeedPlayer(context,app.apexview.PlayInfo("https://offline.invalid/hud.mpd",null,"DASH"),
+                    "","","PitwallOfflineProof",false,false,"en",startWithVideo=false,offlineHudProof=true)
+                feed = owner
+                val state = app.apexview.AppState(context,scope,"PitwallOfflineProof","0") {}
+                stateUnderTest = state
+                state.installOfflineCastProof(app.apexview.Tile(992,999999992L,app.apexview.Channel("Offline",1),owner))
+            }
+            main {
+                coordinator.ensureReplacementCapacity()
+                coordinator.archive = archiveRoute
+                checkNotNull(stateUnderTest).pauseForBackground()
+                assertTrue(checkNotNull(stateUnderTest).retainForCast())
+                assertFalse(archiveRoute.retirementVerified())
+            }
+            assertTrue(listening(archiveRoute.googleCastMediaUrl))
+            // Keep an admitted real reader blocked in the HTTP header parser.
+            java.net.Socket(address,java.net.URI(archiveRoute.googleCastMediaUrl).port).use { oldReader ->
+                oldReader.soTimeout = 5000
+                oldReader.getOutputStream().apply { write("GET ".toByteArray());flush() }
+                main {
+                    coordinator.retireArchive()
+                    coordinator.native = nativeRoute
+                    assertTrue(coordinator.hasRetiredMedia)
+                    assertThrows(IllegalStateException::class.java) { coordinator.ensureReplacementCapacity() }
+                    checkNotNull(stateUnderTest).pauseForBackground()
+                    assertTrue(checkNotNull(stateUnderTest).retainForCast())
+                    // A replacement request is not a receiver acknowledgement.
+                    assertFalse(archiveRoute.retirementVerified())
+                }
+                assertTrue(listening(archiveRoute.googleCastMediaUrl))
+                main { coordinator.confirmRendering() }
+                until("Old archive reader and lease retired") { archiveRoute.retirementVerified() }
+                assertFalse(listening(archiveRoute.googleCastMediaUrl))
+                val closed = try { oldReader.getInputStream().read() == -1 }
+                    catch (_: java.net.SocketException) { true }
+                assertTrue("Retired archive socket not closed",closed)
+            }
+            main {
+                coordinator.ensureReplacementCapacity()
+                assertTrue(nativeRoute.compositionGroup in coordinator.retainedCompositionGroups())
+                assertTrue(checkNotNull(stateUnderTest).castingActive)
+                checkNotNull(stateUnderTest).pauseForBackground()
+                assertFalse(nativeRoute.retirementVerified())
+                coordinator.retireNative()
+                coordinator.baked = bakedRoute
+                coordinator.installBakedProducer(bakedRoute,AutoCloseable {
+                    producerCloses.incrementAndGet()
+                    // Simulate an uncertain producer-close result: the real
+                    // relay/publisher/audio/native owners must still retire.
+                    throw IllegalStateException("offline producer close acknowledgement lost")
+                })
+                assertTrue(checkNotNull(stateUnderTest).castControllerOnly)
+                checkNotNull(stateUnderTest).pauseForBackground()
+                assertTrue(bakedRoute.acceptingCapture())
+                assertTrue(coordinator.hasRetiredMedia)
+                assertTrue(nativeRoute.compositionGroup in coordinator.retainedCompositionGroups())
+            }
+            assertTrue(listening(nativeRoute.mediaUrl))
+            assertTrue(listening(bakedRoute.url))
+            // Explicit stop during unconfirmed native -> baked replacement.
+            main { checkNotNull(stateUnderTest).stopFullSceneCast() }
+            until("Actual native capture and TLS relay retired") { nativeRoute.retirementVerified() }
+            until("Actual baked audio, publisher and relay retired") { bakedRoute.mediaRetirementVerified() }
+            assertTrue(bakedRoute.graphicsRetirementVerified())
+            assertFalse(listening(nativeRoute.mediaUrl))
+            assertFalse(listening(bakedRoute.url))
+            assertEquals(1,producerCloses.get())
+            assertNull(unexpectedFailure.get())
+            main {
+                assertFalse(coordinator.active)
+                assertFalse(checkNotNull(stateUnderTest).retainForCast())
+                assertFalse(bakedRoute.acceptingCapture())
+                assertFalse(nativeRoute.compositionGroup in coordinator.retainedCompositionGroups())
+                // An injected producer failure remains fail-closed even
+                // though the independent media owners actually retired.
+                assertTrue(coordinator.hasRetiredMedia)
+                assertThrows(IllegalStateException::class.java) { coordinator.ensureReplacementCapacity() }
+                checkNotNull(stateUnderTest).stopFullSceneCast()
+                assertEquals(1,producerCloses.get())
+            }
+        } finally {
+            main {
+                stateUnderTest?.close()
+                stateUnderTest?.tiles?.clear()
+                feed?.release()
+            }
+            runCatching { relay?.close() }
+            runCatching { native?.close() }
+            runCatching { baked?.close() }
+            runCatching { archive?.close() }
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            runCatching {
+                java.security.KeyStore.getInstance("AndroidKeyStore").apply {
+                    load(null);deleteEntry(aliasA);deleteEntry(aliasB)
+                }
+            }
             dir.deleteRecursively()
         }
     }
