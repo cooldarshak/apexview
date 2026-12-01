@@ -102,7 +102,7 @@ internal class HudCombinedRawCoordinator {
             }
         }
         OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
-    }
+    }.withMediaTime{entries["map"]?.let{it.source.mediaTime(it.time)}}
 }
 internal val LocalHudCombinedRaw=compositionLocalOf<HudCombinedRawCoordinator?>{null}
 

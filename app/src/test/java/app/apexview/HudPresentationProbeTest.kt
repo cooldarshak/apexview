@@ -1,0 +1,50 @@
+package app.apexview
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class HudPresentationProbeTest {
+    @Test fun pendingInvalidAndCompletedAreSeparate(){
+        var now=100L
+        var next=0L
+        val values=mutableMapOf<Long,Long>()
+        val traces=mutableListOf<String>()
+        val probe=HudPresentationProbe(7,{next++},{values[it]?:-2L},{now},{traces+=it})
+        val stamp=HudFrameStamp(1,1000,2,3000)
+        probe.afterSwap(probe.beforeSwap(),stamp)
+        assertEquals(1L,probe.take().presentRequested)
+        values[0]=140;now=150
+        probe.poll()
+        val done=probe.take()
+        assertEquals(1L,done.presentCompleted)
+        assertEquals(40L,done.maxPresentDelayNs)
+        assertTrue(traces.single().contains("mediaTimeMs=3000"))
+        probe.afterSwap(probe.beforeSwap(),stamp)
+        values[1]=-1
+        probe.poll()
+        assertEquals(1L,probe.take().presentInvalid)
+    }
+    @Test fun queueAndFinalWaitAreBounded(){
+        var now=1L
+        var next=0L
+        val probe=HudPresentationProbe(1,{next++},{-2},{now},{})
+        repeat(12){probe.afterSwap(probe.beforeSwap(),null)}
+        assertEquals(4L,probe.take().presentExpired)
+        now+=500_000_000
+        probe.poll()
+        assertEquals(8L,probe.take().presentExpired)
+        assertFalse(probe.hasPending())
+        probe.beforeSwap();probe.failedSwap()
+        assertEquals(0L,probe.take().presentRequested)
+        probe.close()
+    }
+    @Test fun unknownAndInconsistentTimesNeverBecomeCompleted(){
+        var result=-4L
+        val probe=HudPresentationProbe(1,{1},{result},{100},{})
+        probe.afterSwap(probe.beforeSwap(),null)
+        assertEquals(1L,probe.take().presentQueryFailed)
+        result=99L
+        probe.afterSwap(probe.beforeSwap(),null)
+        assertEquals(1L,probe.take().presentQueryFailed)
+    }
+}

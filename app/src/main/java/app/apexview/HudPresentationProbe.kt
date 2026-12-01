@@ -1,0 +1,81 @@
+package app.apexview
+
+/** A stamp describes the main-thread source sample of an actual HUD frame.
+ * Some producers use a scene revision instead of media UTC as their clock. */
+internal data class HudFrameStamp(val sequence:Long,val sceneClock:Long,val revision:Long,val mediaTimeMs:Long?)
+
+/** Bounded, nonwaiting query of compositor-reported presentation for one
+ * independent clear window. Frame IDs are never reused across EGL owners.
+ * Pending/invalid/expired/failed are distinct from completed. */
+internal class HudPresentationProbe(private val owner:Long,
+    private val nextId:()->Long,private val query:(Long)->Long,
+    private val now:()->Long=System::nanoTime,
+    private val trace:(String)->Unit={android.util.Log.i("PitwallHudPresent",it)}):AutoCloseable {
+    private data class Pending(val id:Long,val submitted:Long,val stamp:HudFrameStamp?)
+    private val pending=ArrayDeque<Pending>(8)
+    private var requested=0L
+    private var completed=0L
+    private var invalid=0L
+    private var failed=0L
+    private var expired=0L
+    private var idFailed=0L
+    private var maxDelay=0L
+    private var allCompleted=0L
+    private var closed=false
+    private var start=0L
+    fun beforeSwap():Long? {
+        if(closed)return null
+        poll()
+        start=now()
+        val id=nextId()
+        if(id<0){idFailed++;return null}
+        return id
+    }
+    fun afterSwap(id:Long?,stamp:HudFrameStamp?){
+        if(closed||id==null)return
+        requested++
+        if(pending.size>=8){pending.removeFirst();expired++}
+        pending.addLast(Pending(id,start,stamp))
+        poll()
+    }
+    fun failedSwap(){ /* The frame ID was not committed. Never query it. */ }
+    fun hasPending()=pending.isNotEmpty()
+    fun poll(){
+        if(closed)return
+        val count=pending.size
+        repeat(count){
+            val frame=pending.removeFirst()
+            val value=query(frame.id)
+            when {
+                value==-2L && now()-frame.submitted<500_000_000L -> pending.addLast(frame)
+                value==-2L -> expired++
+                value==-1L -> invalid++
+                value<0L -> failed++
+                // These times share Android CLOCK_MONOTONIC. A timestamp
+                // before the swap request is inconsistent with this frame.
+                value<frame.submitted -> failed++
+                else -> {
+                    completed++;allCompleted++
+                    maxDelay=maxOf(maxDelay,value-frame.submitted)
+                    // Retain bounded sampled attribution plus full counters.
+                    if(allCompleted==1L||allCompleted%32L==0L)
+                        trace("owner=$owner frameId=${frame.id} sequence=${frame.stamp?.sequence?:-1} "+
+                            "sceneClock=${frame.stamp?.sceneClock?:-1} revision=${frame.stamp?.revision?:-1} "+
+                            "mediaTimeMs=${frame.stamp?.mediaTimeMs?:-1} submitNs=${frame.submitted} presentNs=$value")
+                }
+            }
+        }
+    }
+    fun take():OverlayAtlasProof {
+        val proof=OverlayAtlasProof(presentSupported=1,presentRequested=requested,presentCompleted=completed,
+            presentInvalid=invalid,presentQueryFailed=failed,presentExpired=expired,presentIdFailed=idFailed,
+            maxPresentDelayNs=maxDelay)
+        requested=0;completed=0;invalid=0;failed=0;expired=0;idFailed=0;maxDelay=0
+        return proof
+    }
+    override fun close(){
+        if(closed)return
+        poll()
+        expired+=pending.size;pending.clear();closed=true
+    }
+}

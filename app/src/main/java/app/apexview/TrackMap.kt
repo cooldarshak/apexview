@@ -1002,7 +1002,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 markers.addAll(labels) // Original labels are always the final drawing pass.
                 baseAsset?.let{markers.add(0,OverlaySpritePlacement(it,0f,0f))}
                 OverlaySpriteFrame(w, h, markers)
-            }.withRevision{sharedClock?.epoch?.value?:0L}
+            }.withRevision{sharedClock?.epoch?.value?:0L}.withMediaTime{it}
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
             // TextureView (which changes overlap transparency).
@@ -1746,7 +1746,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     { point -> markerScene.safety(point, sprites) })
                 baseAsset?.let{sprites.add(0,OverlaySpritePlacement(it,0f,0f))}
                 OverlaySpriteFrame(w, h, sprites)
-            }.withRevision{sharedClock?.epoch?.value?:0L}
+            }.withRevision{sharedClock?.epoch?.value?:0L}.withMediaTime{it}
             if(bakedOwned&&completeRaw)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
             else key(completeRaw){
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,

@@ -1433,6 +1433,8 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeReplayComplex
 #[link(name="EGL")]
 unsafe extern "C" {
     fn eglGetCurrentDisplay() -> *mut std::ffi::c_void;
+    fn eglGetCurrentContext() -> *mut std::ffi::c_void;
+    fn eglGetError() -> i32;
     fn eglGetCurrentSurface(which: i32) -> *mut std::ffi::c_void;
     fn eglGetProcAddress(name: *const std::ffi::c_char) -> Option<unsafe extern "C" fn()>;
 }
@@ -1457,5 +1459,55 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayDamage
         let call:Damage=std::mem::transmute(proc);
         let rect=[x,y,w,h];
         if call(display,surface,rect.as_ptr(),1)!=0 {1} else {-1}
+    }
+}
+
+
+// EGL_ANDROID_get_frame_timestamps; use only current owner-thread handles.
+// No stored EGL object, blocking fence wait, protected pixel readback or
+// inferred physical timestamp. The caller explicitly enables timestamps on
+// its independently hosted clear HUD window before requesting capability.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresentation(
+    _env:JNIEnv<'_>,_class:JClass<'_>,op:jint,frame_id:jni::sys::jlong,
+)->jni::sys::jlong {
+    const UNSUPPORTED:i64=-4;
+    const FAILED:i64=-3;
+    const PRESENT:i32=0x343A;
+    type Handle=*mut std::ffi::c_void;
+    type Supported=unsafe extern "C" fn(Handle,Handle,i32)->u32;
+    type Next=unsafe extern "C" fn(Handle,Handle,*mut u64)->u32;
+    type Query=unsafe extern "C" fn(Handle,Handle,u64,i32,*const i32,*mut i64)->u32;
+    // SAFETY: EGL provides current thread handles; extension signatures match
+    // Khronos EGL_ANDROID_get_frame_timestamps and NDK eglext.h.
+    unsafe {
+        let display=eglGetCurrentDisplay();
+        let surface=eglGetCurrentSurface(0x3059);
+        if display.is_null()||surface.is_null()||eglGetCurrentContext().is_null(){return UNSUPPORTED;}
+        match op {
+            0=>{
+                let Some(s)=eglGetProcAddress(c"eglGetFrameTimestampSupportedANDROID".as_ptr()) else{return UNSUPPORTED;};
+                if eglGetProcAddress(c"eglGetNextFrameIdANDROID".as_ptr()).is_none()||
+                    eglGetProcAddress(c"eglGetFrameTimestampsANDROID".as_ptr()).is_none(){return UNSUPPORTED;}
+                let call:Supported=std::mem::transmute(s);
+                if call(display,surface,PRESENT)!=0 {1} else {eglGetError();UNSUPPORTED}
+            }
+            1=>{
+                let Some(s)=eglGetProcAddress(c"eglGetNextFrameIdANDROID".as_ptr()) else{return UNSUPPORTED;};
+                let call:Next=std::mem::transmute(s);
+                let mut id=0u64;
+                if call(display,surface,&mut id)!=0 {i64::try_from(id).unwrap_or(FAILED)}
+                else {eglGetError();FAILED}
+            }
+            2 if frame_id>=0=>{
+                let Some(s)=eglGetProcAddress(c"eglGetFrameTimestampsANDROID".as_ptr()) else{return UNSUPPORTED;};
+                let call:Query=std::mem::transmute(s);
+                let mut value=-1i64;
+                if call(display,surface,frame_id as u64,1,&PRESENT,&mut value)!=0 {
+                    if value>=0||value==-1||value==-2 {value} else {FAILED}
+                } else {eglGetError();FAILED}
+            }
+            _=>FAILED,
+        }
     }
 }

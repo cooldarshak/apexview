@@ -61,6 +61,31 @@ def stats(row):
     result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
     result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4) if swaps else None
     result["overlay_swaps"]=swaps
+    # Independent HUD producer timestamps, not video/display FPS. Older
+    # artifacts and unsupported devices have no usable physical HUD evidence.
+    supported=optional_number(row,"hudPresentSupported")
+    result["hud_present_supported"]=supported
+    if supported is not None and supported not in (0,1):
+        raise ValueError("invalid HUD present capability")
+    counts={key:optional_number(row,"hudPresent"+key) for key in
+            ("Requested","Completed","Invalid","QueryFailed","Expired","IdFailed","MaxDelayNs")}
+    if supported==1:
+        if any(v is None for v in counts.values()):
+            raise ValueError("missing HUD presentation evidence")
+        terminal=sum(counts[k] for k in ("Completed","Invalid","QueryFailed","Expired"))
+        if counts["Requested"]>swaps or terminal>counts["Requested"]:
+            raise ValueError("inconsistent HUD presentation attribution")
+        result["hud_present_completed"]=counts["Completed"]
+        result["hud_present_unresolved"]=counts["Requested"]-terminal
+        result["hud_present_invalid"]=counts["Invalid"]
+        result["hud_present_failed"]=counts["QueryFailed"]+counts["IdFailed"]
+        result["hud_present_expired"]=counts["Expired"]
+        result["hud_present_max_delay_ms"]=round(counts["MaxDelayNs"]/1e6,3) if counts["Completed"] else None
+    else:
+        if any(v for v in counts.values() if v is not None):
+            raise ValueError("unsupported HUD reported presentation counts")
+        for key in ("completed","unresolved","invalid","failed","expired","max_delay_ms"):
+            result["hud_present_"+key]=None
     for counter,metric in (("damagedFrames","damage_fraction"),("instancedFrames","instanced_fraction"),
                            ("hintedFrames","hinted_fraction"),("swappyFrames","swappy_fraction")):
         count=optional_number(row,counter)

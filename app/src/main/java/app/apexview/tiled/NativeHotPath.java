@@ -480,4 +480,13 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException unavailable) { return 0; }
     }
     private static native int nativeOverlayDamage(boolean swap,int x,int y,int width,int height);
+    /** Proof-only current clear-window compositor timestamps.
+     * op 0 capability (1 supported), op 1 next frame ID, op 2 present time.
+     * -1 invalid, -2 pending, -3 failed query, -4 unsupported. */
+    public static long overlayPresentation(int op,long frameId) {
+        if (!available()) return -4;
+        try { return nativeOverlayPresentation(op,frameId); }
+        catch (LinkageError | RuntimeException unavailable) { return -4; }
+    }
+    private static native long nativeOverlayPresentation(int op,long frameId);
 }

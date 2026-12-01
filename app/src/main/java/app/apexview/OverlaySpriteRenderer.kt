@@ -89,11 +89,14 @@ internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x:
 }
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>,
     // Incomplete layout/capture is not an intentional transparent picture.
-    val ready: Boolean = true)
+    val ready: Boolean = true, val stamp:HudFrameStamp?=null)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame) {
     var contentRevision:()->Long={0L}
         private set
-    fun withRevision(read:()->Long)=OverlaySpriteSource(clock,build).also{it.contentRevision=read}
+    var mediaTime:(Long)->Long?={null}
+        private set
+    fun withRevision(read:()->Long)=OverlaySpriteSource(clock,build).also{it.contentRevision=read;it.mediaTime=mediaTime}
+    fun withMediaTime(read:(Long)->Long?)=OverlaySpriteSource(clock,build).also{it.contentRevision=contentRevision;it.mediaTime=read}
 }
 
 /** Main-owner exact equality, including ordered transforms and immutable asset identity.
@@ -158,6 +161,7 @@ internal class OverlayFrameTicker(private val view: View,
     private var lastFrameNs = Long.MIN_VALUE
     private var unchangedFrames = 0
     private val readiness=HudFrameReadiness()
+    private var frameSequence=0L
     private val coordinated=OverlayAtlasExperiment.coordinated
     private var scheduler:OverlayHudScheduler?=null
     var coordinatedTicks=0L
@@ -244,7 +248,9 @@ internal class OverlayFrameTicker(private val view: View,
                     }
                     val changed = submissions.needsSubmission(frame)
                     if (changed) {
-                        present(frame)
+                        val stamped=if(OverlayAtlasExperiment.recording)
+                            frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
+                        present(stamped)
                         submissions.markSubmitted(frame)
                     }
                     probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0)
@@ -433,6 +439,15 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private var initializationRetirementFailed=false
     @Volatile private var retiredSuccessfully=false
     private var presented=false
+    private val pollPresentation=object:Runnable {
+        override fun run(){
+            if(closed.get()||failureReported.get())return
+            val renderer=gl?:return
+            renderer.pollPresentation()
+            proof.set(proof.get()+renderer.takePresentationProof())
+            if(renderer.hasPendingPresentation())handler.postDelayed(this,48L)
+        }
+    }
     private val probe = OverlayPerformanceProbe("$role-gl-render-swap")
     private val submitProbe = OverlayPerformanceProbe("$role-gl-render-submit")
     private val swapProbe = OverlayPerformanceProbe("$role-gl-swap")
@@ -456,7 +471,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                 if (!closed.get()) mailbox.take()?.use { retained ->
                     val frame=retained.frame
                     val start = System.nanoTime()
-                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity).also { gl = it }
+                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
+                        presentationEligible=surfaceOwnerThread!=null).also { gl = it }
                     val before = renderer.uploads
                     val incrementalBefore=renderer.incrementalUploads
                     val renderStarted = System.nanoTime()
@@ -471,7 +487,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     submitProbe.record(work, frame.sprites.size, uploads)
                     val swapStarted = System.nanoTime()
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.swap")
-                    try { renderer.swap() } finally {
+                    try { renderer.swap(frame.stamp) } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
                     if(!presented && renderer.lastDrawCalls>0) { presented=true;main.post { if(!closed.get() && !failureReported.get()) firstPresented() } }
@@ -486,7 +502,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             fineFrames=if(frame.sprites.any{it.asset.fineTowerRegion})1L else 0L,
                             incrementalUploads=renderer.incrementalUploads-incrementalBefore,
                             maxWorkerTextureBytes=renderer.peakLogicalTextureBytes,
-                            maxWorkerUploadScratchBytes=renderer.peakUploadScratchBytes)+renderer.takeFenceProof())
+                            maxWorkerUploadScratchBytes=renderer.peakUploadScratchBytes)+renderer.takeFenceProof()+renderer.takePresentationProof())
+                    }
+                    if(renderer.hasPendingPresentation()){
+                        handler.removeCallbacks(pollPresentation)
+                        handler.postDelayed(pollPresentation,48L)
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())

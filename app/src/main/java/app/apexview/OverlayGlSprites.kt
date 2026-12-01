@@ -21,7 +21,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val atlasRequested: Boolean = false,
     private val instancingRequested: Boolean = false,
     private val damageRequested: Boolean = false,
-    swappyActivity:android.app.Activity?=null) : AutoCloseable {
+    swappyActivity:android.app.Activity?=null,
+    presentationEligible:Boolean=false) : AutoCloseable {
     private val gpuAdmission = OverlayGpuAdmission.acquire()
     private val lease = try { SceneEglDisplays.acquire() }
         catch(error:Throwable){OverlayGpuAdmission.release(gpuAdmission);throw error}
@@ -62,6 +63,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private var instanced: OverlayInstancedSprites? = null
     private var fenceProbe:HudGpuFenceProbe?=null
     fun takeFenceProof()=fenceProbe?.take()?:OverlayAtlasProof()
+    private var presentation:HudPresentationProbe?=null
+    fun takePresentationProof()=presentation?.take()?:OverlayAtlasProof()
+    fun pollPresentation(){presentation?.poll()}
+    fun hasPendingPresentation()=presentation?.hasPending()==true
     private var legacyVbo = 0
     var lastUsedInstancing = false
         private set
@@ -176,6 +181,21 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
             GL.glClearColor(0f, 0f, 0f, 0f)
+            // Only actual independent clear SurfaceView producers are eligible.
+            // A TextureView/pbuffer/ImageReader is not physical display evidence.
+            if(presentationEligible && surface!=null && OverlayAtlasExperiment.recording){
+                val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
+                if("EGL_ANDROID_get_frame_timestamps" in extensions &&
+                    EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
+                    if(app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)==1L){
+                        presentation=HudPresentationProbe(graphicsId,
+                            nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
+                            query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)})
+                    }else EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
+                }
+                // Capability errors never contaminate the ordinary swap path.
+                EGL14.eglGetError()
+            }
             if(swappyActivity!=null && surface is android.view.Surface && !damageRequested)
                 swappy=HudSwappy.open(swappyActivity,surface)
         } catch (error: Exception) {
@@ -364,7 +384,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             return
         }
         check(retained.frame===frame)
-        check(!closed)
+        check(!closed && frame.ready)
         GL.glViewport(0, 0, frame.width, frame.height)
         beginDamage(frame)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
@@ -465,12 +485,13 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         if (swap) swap()
     }
 
-    fun swap() {
+    fun swap(stamp:HudFrameStamp?=null) {
         check(!closed)
         val plan=pendingDamage
         lastUsedSwappy=false
         val pacing=swappy
         fenceProbe?.beforeSwap()
+        val presentId=presentation?.beforeSwap()
         try {
         if(pacing!=null) {
             check(pacing.swap()) { "HUD Swappy swap failed" }
@@ -482,9 +503,11 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             check(app.apexview.tiled.NativeHotPath.overlayDamage(true,x,y,w,h)==1) { "HUD damage swap failed" }
         } else check(EGL14.eglSwapBuffers(display, window))
         plan?.let { damageHistory?.committed(it) }
+        presentation?.afterSwap(presentId,stamp)
         fenceProbe?.poll()
         }catch(error:Throwable){
             damageHistory?.reset();lastUsedDamage=false
+            presentation?.failedSwap()
             throw error
         }finally{pendingDamage=null}
     }
@@ -500,6 +523,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         if(context!=EGL14.EGL_NO_CONTEXT && window!=EGL14.EGL_NO_SURFACE)
             steps.run("make-current") { check(EGL14.eglMakeCurrent(display,window,window,context));current=true }
         if(current) {
+            steps.run("presentation") {
+                presentation?.close()
+                if(presentation!=null)EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
+            };presentation=null
             steps.run("fence") { fenceProbe?.close() };fenceProbe=null
             steps.run("textures") { clearIndividualTextures() }
             steps.run("atlas") { clearAtlas() }

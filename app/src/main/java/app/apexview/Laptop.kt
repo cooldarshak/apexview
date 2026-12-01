@@ -378,7 +378,7 @@ internal fun TimingTowerContents(
                 val keys=listOf("session","track","counter")+header.weather.indices.map{"weather-$it"}+
                     (0..7).map{"heading-$it"}+(if(rows.isNotEmpty())listOf("scroll")else emptyList())
                 val source=remember(cache,capture,listState,timing.drivers,rows,tyres,speeds,speedUnit,onTop,
-                    normalizedSectors,rowHeight,keys) {
+                    normalizedSectors,rowHeight,keys,now) {
                     val layout=OverlayLayoutRevision()
                     var lastLayout=-1L;var lastText=-1L;var revision=0L
                     OverlaySpriteSource({
@@ -405,7 +405,7 @@ internal fun TimingTowerContents(
                             rowSprites.forEach{out+=it.copy(x=it.x+bounds.left,y=it.y+bounds.top,clip=bounds)}
                         }
                         OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
-                    }
+                    }.withMediaTime{now}
                 }
                 if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source){nativeFailed=true}
                 else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true){
