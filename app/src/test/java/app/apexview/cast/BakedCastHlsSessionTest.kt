@@ -88,14 +88,14 @@ class BakedCastHlsSessionTest {
     @Test fun promisedLifetimeUsesWallClockAndAllowsNewRangeReaders() {
         val samples = listOf(BakedCastTransportStream.Sample(0, byteArrayOf(0, 0, 0, 1, 0x65), true, true),
             BakedCastTransportStream.Sample(0, BakedAacAdts.wrap(byteArrayOf(1), 48_000, 2), false))
-        var clock = 0L
-        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = { clock }).use { session ->
+        val clock = java.util.concurrent.atomic.AtomicLong(0L)
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = clock::get).use { session ->
             fun append() = session.append(samples, 1_000_000L)
-            repeat(20) { clock = it * 666_667L; append() }
+            repeat(20) { clock.set(it * 666_667L); append() }
             val uri = URL(URL(session.url), "view-0.ts")
             val expected = uri.readBytes()
-            clock = 14_000_000L; append() // remove first URI at this serving-clock instant
-            clock = 34_999_999L; append()
+            clock.set(14_000_000L); append() // remove first URI at this serving-clock instant
+            clock.set(34_999_999L); append()
             assertTrue(uri.readBytes().contentEquals(expected))
             val range = uri.openConnection() as java.net.HttpURLConnection
             try {
@@ -103,7 +103,7 @@ class BakedCastHlsSessionTest {
                 assertEquals(206, range.responseCode)
                 assertTrue(range.inputStream.use { it.readBytes() }.contentEquals(expected.copyOfRange(1, 6)))
             } finally { range.disconnect() }
-            clock = 35_000_000L
+            clock.set(35_000_000L)
             // No subsequent playlist publication is necessary for expiry.
             assertTrue(runCatching { uri.readBytes() }.isFailure)
             append()
@@ -116,15 +116,15 @@ class BakedCastHlsSessionTest {
         val samples = listOf(BakedCastTransportStream.Sample(0, byteArrayOf(0,0,0,1,0x65), true,true),
             BakedCastTransportStream.Sample(0,BakedAacAdts.wrap(byteArrayOf(1),48_000,2),false))
         val size = BakedCastTransportStream().segment(samples).size.toLong()
-        var clock = 0L
+        val clock = java.util.concurrent.atomic.AtomicLong(0L)
         val disk = BakedCastDiskStore(parent, maxBytes = size, maxFiles = 1)
         try {
-            BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = { clock }, diskStore = disk).use { session ->
+            BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = clock::get, diskStore = disk).use { session ->
                 repeat(21) { session.append(samples, 1_000_000L) }
                 assertEquals(size, disk.bytesInUse())
                 val playlist = URL(session.url)
                 assertTrue(URL(playlist,"view-0.ts").readBytes().isNotEmpty())
-                clock = 21_000_000L
+                clock.set(21_000_000L)
                 // Quota is exactly one retired URI. Its expiry must be
                 // reclaimed before writing the next retired URI.
                 session.append(samples,1_000_000L)

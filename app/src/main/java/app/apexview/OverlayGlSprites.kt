@@ -179,6 +179,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             bytes -= entry.value.bytes
             iter.remove()
         }
+        textureId[0] = 0
         GL.glGenTextures(1, textureId, 0)
         val id = textureId[0]
         check(id != 0)
@@ -280,6 +281,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         if (layout == null) return false
         clearIndividualTextures()
         try {
+            textureId[0] = 0
             GL.glGenTextures(1,textureId,0); atlasTexture = textureId[0]
             check(atlasTexture != 0)
             GL.glBindTexture(GL.GL_TEXTURE_2D,atlasTexture)

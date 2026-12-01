@@ -58,9 +58,18 @@ internal class OverlaySpriteAsset(
             Size(width.toFloat(), height.toFloat()), block = painter)
     }
     // Main-thread rasterization before publication; GL only reads immutable bitmap.
-    private var raster: Bitmap? = null
-    fun bitmap(): Bitmap = raster ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-        paint(AndroidCanvas(it)); raster = it
+    @Volatile private var raster: Bitmap? = null
+    fun bitmap(): Bitmap = raster ?: synchronized(this) {
+        raster ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).let { created ->
+            try {
+                paint(AndroidCanvas(created))
+                raster = created
+                created
+            } catch (failure: Throwable) {
+                created.recycle()
+                throw failure
+            }
+        }
     }
 }
 internal data class OverlaySpriteClip(val left:Float,val top:Float,val right:Float,val bottom:Float) {
