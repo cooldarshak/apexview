@@ -26,22 +26,40 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 }
 
 val hudSwappyProof = System.getenv("PITWALL_ENABLE_HUD_SWAPPY") == "1"
-val hudSwappyAssets = layout.buildDirectory.dir("generated/hudSwappyAssets")
 val hudSwappyAar = if (hudSwappyProof) configurations.detachedConfiguration(
     dependencies.create("androidx.games:games-frame-pacing:2.1.3@aar")
 ).apply { isTransitive = false } else null
-val prepareHudSwappyAttribution = if (hudSwappyProof) tasks.register<Exec>("prepareHudSwappyAttribution") {
-    val script = rootProject.file("scripts/prepare_hud_swappy_attribution.py")
-    inputs.file(script)
-    inputs.files(checkNotNull(hudSwappyAar))
-    outputs.dir(hudSwappyAssets)
-    doFirst {
-        commandLine("python3",script.absolutePath,checkNotNull(hudSwappyAar).singleFile.absolutePath,
-            hudSwappyAssets.get().asFile.absolutePath)
+
+// AGP 9 rejects a Provider passed to the legacy Android SourceSet API.
+// A typed output property lets the Variant API wire both the generated
+// directory and its producer into asset merging, lint and packaging.
+abstract class PrepareHudSwappyAttribution : Exec() {
+    @get:org.gradle.api.tasks.OutputDirectory
+    abstract val generatedAssets: org.gradle.api.file.DirectoryProperty
+}
+
+androidComponents {
+    onVariants { variant ->
+        if (hudSwappyProof) {
+            val script = rootProject.file("scripts/prepare_hud_swappy_attribution.py")
+            val aar = checkNotNull(hudSwappyAar)
+            val suffix = variant.name.replaceFirstChar { it.uppercaseChar() }
+            val producer = tasks.register<PrepareHudSwappyAttribution>("prepare${suffix}HudSwappyAttribution") {
+                inputs.file(script)
+                inputs.files(aar)
+                // Each variant has a distinct output: debug and benchmark may
+                // be assembled concurrently without writing the same files.
+                generatedAssets.set(layout.buildDirectory.dir("generated/hudSwappyAssets/${variant.name}"))
+                doFirst {
+                    commandLine("python3", script.absolutePath, aar.singleFile.absolutePath,
+                        generatedAssets.get().asFile.absolutePath)
+                }
+            }
+            checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(
+                producer, PrepareHudSwappyAttribution::generatedAssets
+            )
+        }
     }
-} else null
-if (prepareHudSwappyAttribution != null) {
-    tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareHudSwappyAttribution) }
 }
 
 android {
@@ -186,7 +204,6 @@ android {
     sourceSets.getByName("benchmark").java.srcDir("src/debug/java")
     if (hudSwappyProof) {
         sourceSets.getByName("main").assets.srcDir("src/hudSwappyProof/assets")
-        sourceSets.getByName("main").assets.srcDir(hudSwappyAssets)
         ndkVersion = "28.2.13676358"
         externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
         defaultConfig {

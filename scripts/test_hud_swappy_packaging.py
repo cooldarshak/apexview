@@ -7,6 +7,21 @@ from verify_minified_native_packaging import swappy_inventory, swappy_notices, A
 from prepare_hud_swappy_attribution import verify_blob, blob_id, BLOBS, PREFIX
 
 class HudSwappyPackagingTest(unittest.TestCase):
+    def test_generated_assets_use_agp_variant_task_outputs(self):
+        root = Path(__file__).resolve().parents[1]
+        gradle = (root / "app/build.gradle.kts").read_text()
+        self.assertIn("abstract class PrepareHudSwappyAttribution : Exec()", gradle)
+        self.assertIn("@get:org.gradle.api.tasks.OutputDirectory", gradle)
+        self.assertIn("abstract val generatedAssets: org.gradle.api.file.DirectoryProperty", gradle)
+        self.assertIn("onVariants { variant ->", gradle)
+        self.assertIn('generated/hudSwappyAssets/${variant.name}', gradle)
+        self.assertIn("addGeneratedSourceDirectory(", gradle)
+        self.assertIn("producer, PrepareHudSwappyAttribution::generatedAssets", gradle)
+        self.assertIn("inputs.files(aar)", gradle)
+        self.assertNotIn('assets.srcDir(hudSwappyAssets)', gradle)
+        self.assertNotIn('android.sourceset.disallowProvider=false', (root / "gradle.properties").read_text())
+        self.assertIn('if (hudSwappyProof)', gradle)
+
     def test_four_abis_and_wrong_architecture(self):
         machines={"arm64-v8a":183,"armeabi-v7a":40,"x86":3,"x86_64":62}
         symbols=b"\0".join(b"Java_app_apexview_HudSwappy_native"+s for s in (b"Open",b"Swap",b"Close"))+b"\0"
