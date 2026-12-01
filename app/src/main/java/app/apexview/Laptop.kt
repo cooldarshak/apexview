@@ -222,6 +222,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     val sessionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
         timing.live, timing.startUtcMs)
     var sample by remember(app, sessionOwner) { mutableStateOf<TowerSample?>(null) }
+    var sampleMediaTime by remember(app, sessionOwner) { mutableStateOf<Long?>(null) }
     val currentTiming by rememberUpdatedState(timing)
     val sharedHudClock=LocalHudMediaClock.current
     LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock) {
@@ -246,8 +247,11 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
             // If a newer immutable timing publication arrived during sampling,
             // do not publish the superseded result over its current state.
             // The existing display survives until the next complete sample.
-            if (app.hudClockEpoch==sampleEpoch && currentTiming === source && (sample == null || !sample!!.visuallyEquals(next))) {
-                sample = next
+            if (app.hudClockEpoch==sampleEpoch && (sharedHudClock==null || sharedHudClock.epoch.value==sampleEpoch) && currentTiming === source && (sample == null || !sample!!.visuallyEquals(next))) {
+                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                    sample = next
+                    sampleMediaTime = now
+                }
             }
             delay(if (app.isTv) 250L else 500L)
         }
@@ -256,7 +260,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     val onTop = app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString()
     TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
         onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
-        normalizedSectors = visible.normalizedSectors, rendererMode = app.settings.overlayRendererMode, onDriver = app::showOnboard)
+        normalizedSectors = visible.normalizedSectors, rendererMode = app.settings.overlayRendererMode, sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
 }
 
 /** The phone and TV receiver use this same table; receiver data is already sampled on the phone. */
@@ -267,6 +271,7 @@ internal fun TimingTowerContents(
     speedUnit: String, tvLayout: Boolean, normalizedSectors: Map<String, List<SectorCell?>> = emptyMap(),
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     rowOffscreen: Boolean = true,
+    sampleMediaTimeMs: Long? = null,
     onDriver: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -332,7 +337,7 @@ internal fun TimingTowerContents(
                     if (alternate && !rawComplete && cache!=null) {
                         // Header-only and unrelated recompositions must not dirty all rows.
                         val source = remember(cache, listState, timing.drivers, rows, tyres, speeds,
-                            speedUnit, onTop, normalizedSectors, rowHeight) {
+                            speedUnit, onTop, normalizedSectors, rowHeight, sampleMediaTimeMs) {
                             val layout = OverlayLayoutRevision()
                             OverlaySpriteSource({ layout.observe(listState.layoutInfo) }) { _, width, height ->
                             val out = ArrayList<OverlaySpritePlacement>()
@@ -346,7 +351,7 @@ internal fun TimingTowerContents(
                             }
                             cache.endFrame()
                                 OverlaySpriteFrame(width, height, out)
-                            }
+                            }.withMediaTime{sampleMediaTimeMs}
                         }
                         OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "tower") { nativeFailed = true }
                     }
@@ -378,7 +383,7 @@ internal fun TimingTowerContents(
                 val keys=listOf("session","track","counter")+header.weather.indices.map{"weather-$it"}+
                     (0..7).map{"heading-$it"}+(if(rows.isNotEmpty())listOf("scroll")else emptyList())
                 val source=remember(cache,capture,listState,timing.drivers,rows,tyres,speeds,speedUnit,onTop,
-                    normalizedSectors,rowHeight,keys,now) {
+                    normalizedSectors,rowHeight,keys,sampleMediaTimeMs) {
                     val layout=OverlayLayoutRevision()
                     var lastLayout=-1L;var lastText=-1L;var revision=0L
                     OverlaySpriteSource({
@@ -405,7 +410,7 @@ internal fun TimingTowerContents(
                             rowSprites.forEach{out+=it.copy(x=it.x+bounds.left,y=it.y+bounds.top,clip=bounds)}
                         }
                         OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
-                    }.withMediaTime{now}
+                    }.withMediaTime{sampleMediaTimeMs}
                 }
                 if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source){nativeFailed=true}
                 else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true){

@@ -268,7 +268,7 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
     }
     val data = pitCircleData(app, timing, now, basis, positionedCars, projection, corners)
     val (centre, radius) = pitCircleFrame(app, with(LocalDensity.current) { LABEL_ROOM.toPx() })
-    PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = app.settings.overlayRendererMode) { targets ->
+    PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = app.settings.overlayRendererMode, mediaTimeMs = now) { targets ->
         CarTargets(app, targets, onTap = { number -> app.pitDriver = if (app.pitDriver == number) null else number })
     }
 }
@@ -277,6 +277,7 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
 internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width: Float, height: Float,
     centre: Offset, radius: Float, opacity: Float,
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
+    mediaTimeMs: Long? = null,
     targets: @Composable (List<Pair<String, Offset>>) -> Unit = {},
 ) {
     if (data == null) {
@@ -512,7 +513,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                     { p -> ghost(sprites, p) })
             }
             OverlaySpriteFrame(w, h, sprites)
-        }
+        }.withMediaTime{mediaTimeMs}
         OverlayMarkerHost(rendererMode, layer, source, role = "pit") { nativeFailed = true }
     }
     }
@@ -609,7 +610,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                 out.addAll(labels)
             }
             OverlaySpriteFrame(w,h,out,ready=out.isNotEmpty())
-        }.withRevision{textCapture.revision}
+        }.withRevision{textCapture.revision}.withMediaTime{mediaTimeMs}
         if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeFailed=true}
         else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true){nativeFailed=true}
     }
