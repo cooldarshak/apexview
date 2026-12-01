@@ -27,19 +27,30 @@ internal object TimingMessageChunks {
         private var bytes = ByteArrayOutputStream()
         fun clear() { id = ""; expected = 0; count = 0; bytes = ByteArrayOutputStream() }
         fun accept(message: JSONObject): JSONObject? {
-            if (message.optString("kind") != "chunk") return message
-            val nextId = message.getString("id").also { require(it.length <= 64) }
-            val index = message.getInt("index")
-            val nextCount = message.getInt("count").also { require(it in 1..8) }
+            if (message.optString("kind") != "chunk") {
+                require(message.toString().toByteArray(Charsets.UTF_8).size<=30_000)
+                clear();return message
+            }
+            try {
+            val nextId = (message.opt("id") as? String).also { require(!it.isNullOrBlank() && it.length <= 64) }!!
+            val index = exactInt(message,"index")
+            val nextCount = exactInt(message,"count").also { require(it in 1..8) }
+            require(index in 0 until nextCount)
             if (index == 0) { clear(); id = nextId; count = nextCount; started = nowMs() }
             require(id == nextId && count == nextCount && index == expected && nowMs() - started in 0..5_000) { "Stale or incomplete timing message" }
             val encoded = message.getString("data").also { require(it.length <= 21_336) }
             val part = Base64.getDecoder().decode(encoded)
-            require(part.size <= CHUNK_BYTES && bytes.size() + part.size <= MAX_BYTES)
+            require(part.isNotEmpty() && part.size <= CHUNK_BYTES && bytes.size() + part.size <= MAX_BYTES)
             bytes.write(part); expected++
             if (expected != count) return null
             val result = JSONObject(bytes.toString("UTF-8")); clear()
             return result
+            } catch(error:RuntimeException){clear();throw error}
+        }
+        private fun exactInt(message:JSONObject,key:String):Int{
+            val value=(message.opt(key) as? Number)?.toDouble()?:throw IllegalArgumentException("Invalid chunk identity")
+            require(value.isFinite()&&value in 0.0..8.0&&value==kotlin.math.floor(value))
+            return value.toInt()
         }
     }
 }

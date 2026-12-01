@@ -317,6 +317,7 @@ class AppState(
     private var googleTimingNegotiationJob: Job? = null
     private var googleTimingLoadId: String? = null
     private var googleTimingAckId: String? = null
+    private val googleTimingDrawGate=app.apexview.cast.GoogleTimingDrawGate()
     private var googleTimingEpoch = 0L
     private var googleTimingSendSerial = 0L
     private var googleTimingSending = false
@@ -328,6 +329,7 @@ class AppState(
     private fun clearGoogleTimingLoad() {
         googleTimingLoadId = null
         googleTimingAckId = null
+        googleTimingDrawGate.clear()
         googleTimingEpoch = 0L
         googleTimingLastResyncMs = Long.MIN_VALUE
         googleTimingSendSerial++
@@ -977,14 +979,8 @@ class AppState(
                 when (event.optString("type")) {
                     "timingCapabilities" -> googleTimingNegotiation.accept(event)
                     "timingDrawn" -> {
-                        if (googleTimingLoadId == googleLoadId && googleLoadId.isNotEmpty() &&
-                            event.optString("playbackId") == googleLoadId &&
-                            event.optLong("epoch", -1L) == googleTimingEpoch &&
-                            event.optInt("version", -1) == 1 &&
-                            event.optLong("sequence", -1L) > 0L &&
-                            event.optInt("rows", -1) in 0..24 && event.optInt("cars", -1) in 0..24 &&
-                            (!towerOpen || event.optBoolean("towerDrawn")) &&
-                            (mapMode==MapMode.OFF || event.optBoolean("mapDrawn"))) {
+                        if (googleTimingLoadId == googleLoadId &&
+                            googleTimingDrawGate.accept(event,googleLoadId,googleTimingEpoch,mapMode!=MapMode.OFF,towerOpen)) {
                             googleTimingAckId = googleLoadId
                             googleRemoteCallback.onStatusUpdated()
                         }
@@ -994,9 +990,9 @@ class AppState(
                             val now=android.os.SystemClock.elapsedRealtime()
                             if(googleTimingLastResyncMs!=Long.MIN_VALUE && now-googleTimingLastResyncMs<250L) return@setMessageReceivedCallbacks
                             googleTimingLastResyncMs=now
-                            val minimum=event.optLong("minimumEpoch",googleTimingEpoch)
+                            val minimum=app.apexview.cast.GoogleTimingDrawGate.integer(event,"minimumEpoch") ?: return@setMessageReceivedCallbacks
                             if(minimum !in 0L..(googleTimingEpoch+1L))return@setMessageReceivedCallbacks
-                            if(minimum>googleTimingEpoch){googleTimingEpoch=minimum;googleTimingAckId=null}
+                            if(minimum>googleTimingEpoch){googleTimingEpoch=minimum;googleTimingAckId=null;googleTimingDrawGate.clear()}
                             googleTimingSendSerial++
                             googleTimingSending = false
                             googleTimingRefresh?.invoke()
@@ -2027,19 +2023,24 @@ class AppState(
         catch (_: Exception) { timing.requestFullRefresh(); return }
         if (packets.isEmpty()) return
         val serial = ++googleTimingSendSerial
+        val epoch=googleTimingEpoch
+        val sequence=timing.lastIssuedSequence
+        val mapRequested=mapMode!=MapMode.OFF
+        val towerRequested=towerOpen
         googleTimingSending = true
         fun valid() = serial == googleTimingSendSerial && googleTimingLoadId == id &&
-            googleCastSession === session && !localChosen
+            googleCastSession === session && !localChosen && googleTimingEpoch==epoch
         fun finish(success: Boolean) {
             if (!valid()) return
             googleTimingSending = false
-            if (!success) timing.requestFullRefresh()
+            if (!success) {googleTimingDrawGate.retire(serial);timing.requestFullRefresh()}
         }
         fun send(index: Int) {
             if (!valid()) return
             if (index == packets.size) { finish(true); return }
             try {
-                val body = JSONObject().put("type","timing").put("playbackId",id).put("epoch",googleTimingEpoch).put("packet",packets[index])
+                val body = JSONObject().put("type","timing").put("playbackId",id).put("epoch",epoch).put("packet",packets[index])
+                if(index==packets.lastIndex)googleTimingDrawGate.issue(id,epoch,sequence,serial,mapRequested,towerRequested)
                 session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,body.toString())
                     .setResultCallback { result ->
                         if (valid()) {
@@ -2053,6 +2054,7 @@ class AppState(
             kotlinx.coroutines.delay(2_000L)
             if (valid() && googleTimingSending) {
                 // Retire this serial before admitting a replacement batch.
+                googleTimingDrawGate.retire(serial)
                 googleTimingSendSerial++
                 googleTimingSending = false
                 timing.requestFullRefresh()
@@ -8517,6 +8519,7 @@ class AppState(
         if (googleTimingLoadId != null) {
             googleTimingEpoch++
             googleTimingAckId = null
+            googleTimingDrawGate.clear()
             googleTimingSendSerial++
             googleTimingSending = false
             googleTimingRefresh?.invoke()
