@@ -59,6 +59,10 @@ case "$*" in
       elif [[ " $* " == *" -e overlayProof atlas50 "* ]]; then
         echo atlas50 > "$CURRENT_PROOF"
         echo "$name-$scope-atlas50" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof full25 "* || " $* " == *" -e overlayProof full50 "* ]]; then
+        family="${9}"
+        echo "$family" > "$CURRENT_PROOF"
+        echo "$name-$scope-$family" >> "$CALLS"
       elif [[ " $* " == *" -e overlayProof long50 "* ]]; then
         echo long50 > "$CURRENT_PROOF"
         echo "$name-$scope-long50" >> "$CALLS"
@@ -90,6 +94,14 @@ case "$*" in
       if [[ "$scope" == BOTH ]]; then max=3; fi
       for ordinal in $(seq 1 "$max"); do
         echo "trial=$ordinal map=TRACK fixture=clear scope=$scope proof=$family fullRawViews=1"
+      done
+      exit 0
+    fi
+    if [[ "$(cat "$CURRENT_PROOF")" == full25 || "$(cat "$CURRENT_PROOF")" == full50 ]]; then
+      family="$(cat "$CURRENT_PROOF")"
+      max=9; [[ "$scope" == BOTH ]] && max=15; [[ "$scope" == OFF ]] && max=1
+      for ordinal in $(seq 1 "$max"); do
+        echo "trial=$ordinal fixture=22drivers_22rows_clear_atlas${family:4} scope=$scope proof=$family "
       done
       exit 0
     fi
@@ -212,7 +224,7 @@ exit 0
                        CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="",
                        PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0")
             result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else [mode]),
-                                    cwd=root, env=env, capture_output=True, text=True, timeout=20)
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=60)
             if hang_gate:
                 timings=(root/"pitwall-gate-timings.tsv").read_text()
                 self.assertIn("TIMEOUT",timings)
@@ -225,7 +237,8 @@ exit 0
         result, serial = self.run_runner([], minified=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         combined = []
-        for mode in ("integration", "smoke25", "long50", "history50", "cadence50", "hud-map50", "hud-tower50", "hud-combined50", "hud-map25", "hud-tower25", "hud-combined25", "raw50", "raw25", "minified"):
+        from emulator_shards import shards
+        for mode in shards(True):
             result, calls = self.run_runner([], minified=True, mode=mode)
             self.assertEqual(result.returncode, 0, result.stderr)
             combined.extend(calls)
@@ -249,8 +262,8 @@ exit 0
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 39)
-        self.assertEqual(len(set(calls)), 39)
+        self.assertEqual(len(calls), 52)
+        self.assertEqual(len(set(calls)), 52)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -266,7 +279,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 39)
+        self.assertEqual(len(calls), 52)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -277,7 +290,7 @@ exit 0
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 39)
+        self.assertEqual(len(calls), 52)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
 
     def test_missing_track_ablation_evidence_is_fatal(self):

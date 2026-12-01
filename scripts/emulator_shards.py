@@ -14,6 +14,9 @@ PROFILES = {
 SHARDS = ("integration", "smoke25", "long50", "history50", "cadence50",
           "hud-map50", "hud-tower50", "hud-combined50",
           "hud-map25", "hud-tower25", "hud-combined25", "raw50", "raw25")
+FULL_SCOPES = ("BOTH", "MAP", "TOWER", "OFF")
+FULL_SHARDS = tuple(f"full{fps}-{scope.lower()}" for fps in (25,50) for scope in FULL_SCOPES)
+SHARDS += FULL_SHARDS
 HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50", "raw50",
               "hud-map25", "hud-tower25", "hud-combined25", "raw25")
 
@@ -41,6 +44,9 @@ def gate(name, count, scope="", proof=""):
     return f"{name}|{scope}|{proof}|OK ({count} {'test' if count == 1 else 'tests'})"
 
 def expected_gates(mode, proof):
+    if mode in FULL_SHARDS:
+        family,scope=mode.split("-")
+        return [gate("OverlayProductionComparisonAndroidTest",1,scope.upper(),family)]
     g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
           gate("ArchitectureGBAndroidTest",15)]
     sprite = gate("OverlaySpriteRendererAndroidTest",11)
@@ -66,13 +72,17 @@ def expected_gates(mode, proof):
         return [g.replace("atlas50|","atlas25|").replace("coord50|","coord25|").replace("surface50|","surface25|") for g in gates]
     raw50=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw50") for s in ("MAP","TOWER","BOTH")]
     raw25=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw25") for s in ("MAP","TOWER","BOTH")]
-    return {"full":integration+smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+minified, "integration":integration,
+    return {"full":integration+smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[g for shard in FULL_SHARDS for g in expected_gates(shard,proof)]+minified, "integration":integration,
             "smoke25":smoke,"long50":long,"history-cadence":history,"history50":[history[0]],"cadence50":[history[1]],"hud50":hud,"surface50":surfaces,
             "hud-map50":[hud[0]],"hud-tower50":[hud[1]],"hud-combined50":[hud[2]]+surfaces,
             "hud-map25":at25([hud[0]]),"hud-tower25":at25([hud[1]]),"hud-combined25":at25([hud[2]]+surfaces),
             "raw50":raw50,"raw25":raw25,"minified":minified}[mode]
 
 def expected_trials(mode):
+    if mode in FULL_SHARDS:
+        family,scope=mode.split("-"); scope=scope.upper()
+        indices=range(1,16) if scope=="BOTH" else (1,) if scope=="OFF" else (1,4,5,6,9,10,11,14,15)
+        return [(family,scope,i) for i in indices]
     smoke = [( "smoke25",scope,i) for scope,n in (("BOTH",18),("MAP",18),("TOWER",6)) for i in range(1,n+1)]
     smoke += [("smoke25","OFF",i) for i in (1,6)]
     long = [("long50",scope,i) for scope,n in (("OFF",1),("BOTH",3),("MAP",4),("TOWER",2)) for i in range(1,n+1)]
@@ -84,7 +94,7 @@ def expected_trials(mode):
         return [(family.replace("50","25"),scope,i) for family,scope,i in trials]
     raw50=[("raw50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
     raw25=at25(raw50)
-    return {"full":smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25,"smoke25":smoke,"long50":long,"history-cadence":history,
+    return {"full":smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[t for shard in FULL_SHARDS for t in expected_trials(shard)],"smoke25":smoke,"long50":long,"history-cadence":history,
             "history50":[t for t in history if t[0]=="history50"],"cadence50":[t for t in history if t[0]=="cadence50"],
             "hud50":hud,"surface50":surfaces,
             "hud-map50":[t for t in hud if t[:2]==("atlas50","MAP")],
@@ -154,6 +164,11 @@ def raw_trials(root):
                         "wrong complete raw request")
                 require(int(d["fullRawViews"])==expected and int(d["overlaySwaps"])>0,"complete raw not presented")
                 fields+=("fullRawRequested","combinedRaw")
+            if d["proof"] in ("full25","full50"):
+                index=int(d["trial"])-1
+                backends=(("COMPOSE","COMPOSE"),("COMPOSE","NATIVE"),("NATIVE","COMPOSE"),("NATIVE","NATIVE"),("GLES","GLES"))
+                require(0<=index<15 and d["map"]==("TRACK","EDGE","PIT")[index//5],"wrong full-matrix map")
+                require((d["mapBackend"],d["towerBackend"])==backends[index%5] and d["hints"]=="false","wrong full-matrix backend")
             key = [d[k] for k in fields]
             long = d["proof"] != "smoke25"
             fps=25 if d["proof"].endswith("25") and long else 50

@@ -7,11 +7,11 @@ from emulator_shards import matrix, expected_gates, expected_trials, shards, sea
 
 class ShardsTest(unittest.TestCase):
     def test_layouts(self):
-        for layout,n in (("serial",3),("parallel",29),("equivalence",31)):
+        for layout,n in (("serial",3),("parallel",45),("equivalence",47)):
             rows=matrix(layout,True)["include"]
             self.assertEqual(len(rows),n)
             self.assertEqual(len({r["artifact_id"] for r in rows}),n)
-        self.assertEqual(len(matrix("parallel",False)["include"]),27)
+        self.assertEqual(len(matrix("parallel",False)["include"]),43)
         self.assertFalse(any(r["mode"]=="minified" for r in matrix("parallel",False)["include"]))
         with self.assertRaises(ValueError): matrix("equivalence",False)
     def test_priority_keeps_critical_gates_early(self):
@@ -23,8 +23,8 @@ class ShardsTest(unittest.TestCase):
                 Counter(g for s in shards(proof) for g in expected_gates(s,proof)))
         self.assertEqual(Counter(expected_trials("full")),
             Counter(t for s in shards(True) for t in expected_trials(s)))
-        self.assertEqual(len(expected_trials("full")),123)
-        self.assertEqual(len(set(expected_trials("full"))),123)
+        self.assertEqual(len(expected_trials("full")),191)
+        self.assertEqual(len(set(expected_trials("full"))),191)
     def test_unknown_layout(self):
         with self.assertRaises(ValueError): matrix("invalid",True)
 
@@ -68,6 +68,10 @@ class ShardsTest(unittest.TestCase):
                         strategy=int(line.split(" trial=")[1].split()[0])
                         active=0 if strategy==1 else 2 if strategy==2 and "scope=BOTH " in line else 1
                         line+=f" fullRawRequested={str(strategy!=1).lower()} combinedRaw={str(strategy==3).lower()} fullRawViews={active} overlaySwaps=20"
+                    if any(f"proof=full{n} " in line for n in (25,50)):
+                        i=int(line.split(" trial=")[1].split()[0])-1
+                        a,b=(("COMPOSE","COMPOSE"),("COMPOSE","NATIVE"),("NATIVE","COMPOSE"),("NATIVE","NATIVE"),("GLES","GLES"))[i%5]
+                        line=line.replace("map=TRACK ",f"map={('TRACK','EDGE','PIT')[i//5]} ").replace("mapBackend=COMPOSE towerBackend=COMPOSE",f"mapBackend={a} towerBackend={b}")
                     enriched.append(line)
                 lines=enriched
                 (d/"pitwall-overlay-production-test.txt").write_text("\n".join(lines)+"\n")

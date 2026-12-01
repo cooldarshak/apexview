@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -71,7 +71,7 @@ run_required_instrumentation() {
   if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
-    *OverlayProductionComparisonAndroidTest) limit=1200 ;;
+    *OverlayProductionComparisonAndroidTest) limit=1200; if [[ "${5:-}" == full25 || "${5:-}" == full50 ]]; then limit=1800; fi ;;
     *ArchiveStartupPlaybackAndroidTest) limit=900 ;;
     *SurfaceDecoderSceneInstrumentationTest) limit=600 ;;
     *MinifiedNativeRuntimeAndroidTest) limit=180 ;;
@@ -441,6 +441,25 @@ for scope in MAP TOWER BOTH; do
   done
   cat "$panel_report" >> "$report"
 done
+fi
+
+# Full matched pure and mixed renderer matrix, including all map shapes.
+if [[ "$mode" == full || "$mode" == full25-* || "$mode" == full50-* ]]; then
+  for family in full25 full50; do
+    for scope in BOTH MAP TOWER OFF; do
+      if [[ "$mode" != full && "$mode" != "$family-${scope,,}" ]]; then continue; fi
+      output="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-$family-$scope.txt"
+      adb logcat -c
+      run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest 'OK (1 test)' "$output" "$scope" "$family" || failed_gates+=("FullRendererMatrix-$family-$scope")
+      adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$output" || true
+      expected=9
+      if [[ "$scope" == BOTH ]]; then expected=15; elif [[ "$scope" == OFF ]]; then expected=1; fi
+      if [[ "$(grep -c "fixture=22drivers_22rows_clear_atlas${family:4} scope=$scope .*proof=$family " "$output" || true)" -ne "$expected" ]]; then
+        failed_gates+=("FullRendererMatrixEvidence-$family-$scope")
+      fi
+      cat "$output" >> "$report"
+    done
+  done
 fi
 
 # Complete opaque clear panel comparisons at both verified frame rates.
