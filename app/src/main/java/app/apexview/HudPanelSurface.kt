@@ -33,10 +33,13 @@ internal class HudPanelSurfaceView(context:Context,
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
     private var host:SurfaceControlViewHost?=null
     private var embedded:ComposeView?=null
+    private var admitted=false
+    private var epoch=0L
+    private var quarantined=false
     private var w=0;private var h=0
     var draws=0L
         private set
-    val active:Boolean get()=host!=null && draws>0
+    val active:Boolean get()=!quarantined && host!=null && draws>0
     val area:Long get()=w.toLong()*h
     init {
         setZOrderOnTop(true)
@@ -48,12 +51,15 @@ internal class HudPanelSurfaceView(context:Context,
         if(!isAttachedToWindow || width<=0 || height<=0)return
         // Full panel may not allocate an atlas-sized padded target. Bound
         // area to 1080p, and count actual dimensions in evidence.
-        if(width.toLong()*height>1920L*1080L) { post{failed()};return }
+        if(width.toLong()*height>1920L*1080L || quarantined) { failCurrent();return }
         if(host!=null && w==width && h==height)return
         try {
             val current=host
             if(current!=null)current.relayout(width,height)
             else {
+                if(!HudRawSurfaceAdmission.acquire()){failCurrent();return}
+                admitted=true
+                val generation=++epoch
                 val lifecycle=checkNotNull(findViewTreeLifecycleOwner())
                 val saved=checkNotNull(findViewTreeSavedStateRegistryOwner())
                 val actual=SurfaceControlViewHost(context,checkNotNull(display),checkNotNull(hostToken))
@@ -63,28 +69,47 @@ internal class HudPanelSurfaceView(context:Context,
                     setViewTreeSavedStateRegistryOwner(saved)
                     setParentCompositionContext(parentComposition)
                     setContent(content)
-                    viewTreeObserver.addOnDrawListener { draws++ }
+                    viewTreeObserver.addOnDrawListener { if(epoch==generation&&host===actual)draws++ }
                 }
                 embedded=view
                 val params=WindowManager.LayoutParams(width,height,
                     WindowManager.LayoutParams.TYPE_APPLICATION,0,PixelFormat.TRANSLUCENT)
                 actual.setView(view,params)
-                setChildSurfacePackage(checkNotNull(actual.surfacePackage))
+                val pkg=checkNotNull(actual.surfacePackage)
+                try{setChildSurfacePackage(pkg)}catch(error:RuntimeException){pkg.release();throw error}
             }
             w=width;h=height
         } catch(error:RuntimeException) {
             android.util.Log.w("PitwallOverlayPerf","HUD_PANEL_SURFACE_FALLBACK",error)
-            retire();post{failed()}
+            retire();failCurrent()
         }
     }
     override fun surfaceDestroyed(holder:SurfaceHolder)=retire()
     override fun onDetachedFromWindow() {retire();super.onDetachedFromWindow()}
+    private fun failCurrent(){
+        val generation=epoch
+        post{if(generation==epoch&&isAttachedToWindow)failed()}
+    }
     private fun retire() {
-        val old=host.also{host=null}
-        try {embedded?.disposeComposition()} finally {
-            embedded=null
-            old?.release()
-            w=0;h=0;draws=0
+        ++epoch
+        if(quarantined)return
+        val old=host
+        val view=embedded
+        var safe=true
+        try{view?.disposeComposition()}catch(error:RuntimeException){
+            safe=false;android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_COMPOSITION_RETIRE_FAILED",error)
+        }
+        try{old?.release()}catch(error:RuntimeException){
+            safe=false;android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_HOST_RETIRE_FAILED",error)
+        }
+        w=0;h=0;draws=0
+        if(safe){
+            host=null;embedded=null
+            if(admitted){admitted=false;HudRawSurfaceAdmission.release()}
+        }else{
+            quarantined=true
+            if(admitted)HudRawSurfaceAdmission.quarantine(this)
+            app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
         }
     }
 }

@@ -12,8 +12,10 @@ internal class MapDotMotion {
     private var time = Long.MIN_VALUE
     private var alphaDt = Long.MIN_VALUE
     private var alphaValue = 0f
-    fun beginFrame(mediaTimeMs: Long) {
-        if (time != Long.MIN_VALUE && (mediaTimeMs < time || mediaTimeMs - time > 350L)) points.clear()
+    private var epoch=Long.MIN_VALUE
+    fun beginFrame(mediaTimeMs: Long,mediaEpoch:Long=0L) {
+        if (epoch!=mediaEpoch || time != Long.MIN_VALUE && (mediaTimeMs < time || mediaTimeMs - time > 350L)) points.clear()
+        epoch=mediaEpoch
         time = mediaTimeMs
         frame++
     }

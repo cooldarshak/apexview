@@ -806,6 +806,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         names to cells
     }
     val labelPaint = remember { DriverLabelPaintBuffer() }
+    val sharedClock=LocalHudMediaClock.current
     val dotMotion = remember(fit, timing.radioBase, timing.startUtcMs) { MapDotMotion() }
     val turns = turnLabels
     val marks = lineMarks
@@ -974,7 +975,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         if (foregroundMode != TrackForegroundMode.STATIC_ONLY && markerScene != null) {
             val source = OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
                 val moving = motion?.carsAt(mediaTime)
-                dotMotion.beginFrame(mediaTime)
+                dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
                 val maxLag = with(density) { 1.5.dp.toPx() }
                 val markers = ArrayList<OverlaySpritePlacement>(32)
                 val labels = ArrayList<OverlaySpritePlacement>(32)
@@ -994,7 +995,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 markers.addAll(labels) // Original labels are always the final drawing pass.
                 baseAsset?.let{markers.add(0,OverlaySpritePlacement(it,0f,0f))}
                 OverlaySpriteFrame(w, h, markers)
-            }
+            }.withRevision{sharedClock?.epoch?.value?:0L}
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
             // TextureView (which changes overlap transparency).
@@ -1024,7 +1025,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val mediaTime = motion?.positionMs?.value ?: now
             val movingCars = motion?.let { it.carsAt(mediaTime) }
-            dotMotion.beginFrame(mediaTime)
+            dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
             val maxDotLag = 1.5.dp.toPx()
             fun smoothDot(number: String, p: Offset): Offset {
                 val point = dotMotion.sample(number, p.x, p.y, maxDotLag)
@@ -1647,12 +1648,44 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 names, dotSizeDp, density, direction, scLabel, opacity)
         }
     } else null
+    val events: DrawScope.() -> Unit = remember(eventKey) {
+        {
+        if (!flags.track.ending) drawFlags(flags, line, sectors, 2.5.dp.toPx(), 1f)
+        drawSectorGlyphs(flags, sectors, 12.dp.toPx()) { f ->
+            ribbon.point(f) + ribbon.inward(f) * 12.dp.toPx()
+        }
+        if (!flags.track.ending) drawCaption(flags, caption, width / 2,
+            height - inset / 2 - 56.dp.toPx(), 1f)
+        stopText?.let { text ->
+            val above = caption?.let { it.size.height + 6.dp.toPx() } ?: 0f
+            drawText(text, topLeft = Offset(width / 2 - text.size.width / 2f,
+                height - inset / 2 - 56.dp.toPx() - above - text.size.height))
+        }
+        stop?.let {
+            drawPitStop(it, Color(timing.drivers[it.number]?.color
+                ?: android.graphics.Color.WHITE), pitLabel, ribbon::point)
+        }
+        }
+    }
+    val rasterWidth=width.roundToInt()
+    val rasterHeight=height.roundToInt()
+    // Exact static/flag painters, never flatten fractional ModulateAlpha or
+    // animated ending flags. Oversize/raw-ineligible panels keep all original
+    // layers and the supported marker-only renderer.
+    val completeRaw=OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+        rendererMode==OverlayRendererMode.GLES && markerScene!=null && opacity==1f &&
+        !flags.track.ending && rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
+        rasterWidth.toLong()*rasterHeight*4L<=OVERLAY_SPRITE_BYTE_BUDGET/2L
+    val baseAsset=if(completeRaw)remember(circuit,events,rasterWidth,rasterHeight,density,direction){
+        OverlaySpriteAsset(rasterWidth,rasterHeight,density,direction){circuit();events()}
+    }else null
+    val sharedClock=LocalHudMediaClock.current
     Box(Modifier.fillMaxSize()) {
         val layer = Modifier.fillMaxSize().graphicsLayer {
             alpha = opacity
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-        Canvas(layer) {
+        if(!completeRaw) Canvas(layer) {
             val start = System.nanoTime()
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -1677,7 +1710,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 pulseProbe.record(System.nanoTime() - started, 1, 1)
             }
         }
-        Canvas(layer) {
+        if(!completeRaw) Canvas(layer) {
             val start = System.nanoTime()
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
@@ -1685,21 +1718,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             if (eventValidity.needsRecord(eventKey, w, h)) {
                 eventLayer.record(density = this, layoutDirection = layoutDirection,
                     size = IntSize(w, h)) {
-                    if (!flags.track.ending) drawFlags(flags, line, sectors, 2.5.dp.toPx(), 1f)
-                    drawSectorGlyphs(flags, sectors, 12.dp.toPx()) { f ->
-                        ribbon.point(f) + ribbon.inward(f) * 12.dp.toPx()
-                    }
-                    if (!flags.track.ending) drawCaption(flags, caption, width / 2,
-                        height - inset / 2 - 56.dp.toPx(), 1f)
-                    stopText?.let { text ->
-                        val above = caption?.let { it.size.height + 6.dp.toPx() } ?: 0f
-                        drawText(text, topLeft = Offset(width / 2 - text.size.width / 2f,
-                            height - inset / 2 - 56.dp.toPx() - above - text.size.height))
-                    }
-                    stop?.let {
-                        drawPitStop(it, Color(timing.drivers[it.number]?.color
-                            ?: android.graphics.Color.WHITE), pitLabel, ribbon::point)
-                    }
+                    events()
                 }
                 eventValidity.markRecorded(eventKey, w, h)
                 changed = 1
@@ -1714,9 +1733,13 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     { number, state, point, stopped -> markerScene.marker(number, state, point, stopped, sprites) },
                     { number, state, _, point -> markerScene.label(number, state, point, sprites) },
                     { point -> markerScene.safety(point, sprites) })
+                baseAsset?.let{sprites.add(0,OverlaySpritePlacement(it,0f,0f))}
                 OverlaySpriteFrame(w, h, sprites)
+            }.withRevision{sharedClock?.epoch?.value?:0L}
+            key(completeRaw){
+                OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,
+                    role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw){nativeMarkerFailed=true}
             }
-            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "edge") { nativeMarkerFailed = true }
         } else Canvas(layer) {
             val start = System.nanoTime()
             val mediaTime = motion?.positionMs?.value ?: now

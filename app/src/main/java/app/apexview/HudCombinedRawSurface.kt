@@ -26,27 +26,35 @@ internal class HudCombinedRawCoordinator {
     private val entries=LinkedHashMap<String,Entry>(2)
     private var origin:Offset?=null
     private var revision=0L
-    private val roles=listOf("track-full-raw","tower-full-raw")
+    private val roles=listOf("map","tower-full-raw")
+    private fun slot(role:String):String=when(role){
+        "track-full-raw","edge-full-raw","pit-full-raw"->"map"
+        "tower-full-raw"->role
+        else->error("Unknown full HUD role")
+    }
+    private var fullyBuilt=false
+    private var missingSince=Long.MIN_VALUE
     fun origin(c:LayoutCoordinates) {
         val p=c.positionInRoot()
         if(origin!=p){origin=p;revision++}
     }
     fun update(role:String,token:Any,source:OverlaySpriteSource) {
-        check(role in roles)
-        val previous=entries[role]
+        val key=slot(role)
+        val previous=entries[key]
         if(previous==null||previous.token!==token){
-            entries[role]=Entry(token,source);revision++
+            entries[key]=Entry(token,source);revision++
         }else if(previous.source!==source){previous.source=source;revision++}
     }
     fun position(role:String,token:Any,c:LayoutCoordinates) {
-        val entry=entries[role]?.takeIf{it.token===token}?:return
+        val entry=entries[slot(role)]?.takeIf{it.token===token}?:return
         val p=c.positionInRoot()
         if(entry.position!=p || entry.width!=c.size.width || entry.height!=c.size.height){
             entry.position=p;entry.width=c.size.width;entry.height=c.size.height;revision++
         }
     }
     fun remove(role:String,token:Any){
-        if(entries[role]?.token===token){entries.remove(role);revision++}
+        val key=slot(role)
+        if(entries[key]?.token===token){entries.remove(key);revision++}
     }
     val source=OverlaySpriteSource({
         for(entry in entries.values){
@@ -54,6 +62,15 @@ internal class HudCombinedRawCoordinator {
             val content=entry.source.contentRevision()
             if(next!=entry.time||content!=entry.contentRevision){entry.time=next;entry.contentRevision=content;revision++}
         }
+        val complete=origin!=null&&roles.all{role->entries[role]?.let{it.position!=null&&it.width>0&&it.height>0}==true}
+        if(!complete&&fullyBuilt){
+            val now=android.os.SystemClock.uptimeMillis()
+            if(missingSince==Long.MIN_VALUE)missingSince=now
+            // Recomposition and layout may briefly replace one panel; never
+            // leave a previously complete combined surface blank indefinitely.
+            if(now-missingSince>=500L)error("Combined HUD panel retired")
+            revision++
+        }else missingSince=Long.MIN_VALUE
         revision
     }){_,width,height ->
         val o=origin
@@ -83,6 +100,7 @@ internal class HudCombinedRawCoordinator {
                 }
             }
         }
+        if(out.isNotEmpty())fullyBuilt=true
         OverlaySpriteFrame(width,height,out)
     }
 }
