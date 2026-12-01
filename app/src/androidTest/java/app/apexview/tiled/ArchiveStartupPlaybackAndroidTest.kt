@@ -201,18 +201,33 @@ class ArchiveStartupPlaybackAndroidTest {
     @Test fun visibleFallbackHandoffAndCancellationRestoreRealMedia3Decoder() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val dir = java.nio.file.Files.createTempDirectory(instrument.targetContext.cacheDir.toPath(), "archive-fallback").toFile()
-        val thread = HandlerThread("PitwallVisibleFallback").apply { start() }
+        val activity = instrument.startActivitySync(android.content.Intent(instrument.targetContext,
+            app.apexview.scene.SingleDecoderSceneTestActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as app.apexview.scene.SingleDecoderSceneTestActivity
+        val surfaceReady = CountDownLatch(1)
+        val surfaceView = AtomicReference<android.view.SurfaceView>()
+        val firstAt = AtomicLong()
         val active = AtomicInteger()
         val peak = AtomicInteger()
         var fallback: HevcComposedPlayback? = null
         var replacement: ExoPlayer? = null
-        var sink: ImageReader? = null
         var first = CountDownLatch(1)
         val fault = AtomicReference<String?>(null)
         var releaseEvent = CountDownLatch(1)
         var oldReleased = false
         var resumedAt = 0L
         try {
+            instrument.runOnMainSync {
+                val view = android.view.SurfaceView(activity)
+                surfaceView.set(view)
+                view.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: android.view.SurfaceHolder) { surfaceReady.countDown() }
+                    override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+                    override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {}
+                })
+                activity.root.addView(view, android.widget.FrameLayout.LayoutParams(320,180))
+            }
+            assertTrue("Real visible fallback SurfaceView not created",surfaceReady.await(10,TimeUnit.SECONDS))
             val data = fixture(dir)
             fun createArchive() = HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()), listOf(
                 HevcArchiveVodSession.Input("fixture", data.playlist, null, data.init.copyOf(),
@@ -223,7 +238,10 @@ class ArchiveStartupPlaybackAndroidTest {
                     override fun onPlayerError(error: PlaybackException) {
                         fault.set(error.errorCodeName); first.countDown()
                     }
-                    override fun onRenderedFirstFrame() { first.countDown() }
+                    override fun onRenderedFirstFrame() {
+                        firstAt.compareAndSet(0L,SystemClock.elapsedRealtime())
+                        first.countDown()
+                    }
                 })
                 player.addAnalyticsListener(object : AnalyticsListener {
                     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
@@ -239,40 +257,62 @@ class ArchiveStartupPlaybackAndroidTest {
             fun waitFrame() {
                 assertTrue("Actual first frame not rendered", first.await(30, TimeUnit.SECONDS))
                 fault.get()?.let { throw AssertionError(it) }
+                // A decoder callback alone is not evidence of visible output.
+                // Read only this synthetic clear fixture, never a protected path.
+                val until = SystemClock.elapsedRealtime() + 5000L
+                var visible = false
+                do {
+                    val bitmap = android.graphics.Bitmap.createBitmap(320,180,android.graphics.Bitmap.Config.ARGB_8888)
+                    val copied = CountDownLatch(1)
+                    val result = AtomicInteger(-1)
+                    try {
+                        instrument.runOnMainSync {
+                            android.view.PixelCopy.request(checkNotNull(surfaceView.get()),bitmap,
+                                { code -> result.set(code); copied.countDown() },Handler(android.os.Looper.getMainLooper()))
+                        }
+                        assertTrue("Visible fallback PixelCopy timed out",copied.await(5,TimeUnit.SECONDS))
+                        if (result.get() == android.view.PixelCopy.SUCCESS) {
+                            visible = (1..7).any { x -> (1..4).any { y ->
+                                val pixel = bitmap.getPixel(x*40,y*36)
+                                android.graphics.Color.red(pixel) + android.graphics.Color.green(pixel) +
+                                    android.graphics.Color.blue(pixel) > 60
+                            } }
+                        }
+                    } finally { bitmap.recycle() }
+                    if (!visible) SystemClock.sleep(50)
+                } while (!visible && SystemClock.elapsedRealtime() < until)
+                assertTrue("Actual SurfaceView picture must contain visible clear pixels",visible)
             }
             fun startFallback(position: Long) {
                 first = CountDownLatch(1)
+                firstAt.set(0L)
                 releaseEvent = CountDownLatch(1)
                 instrument.runOnMainSync {
                     val owner = HevcComposedPlayback(instrument.targetContext, data.init, data.media)
                     fallback = owner
-                    if (sink == null) sink = ImageReader.newInstance(owner.outputWidth, owner.outputHeight,
-                        ImageFormat.YUV_420_888, 3).apply {
-                        setOnImageAvailableListener({ reader ->
-                            while (true) { val image = reader.acquireNextImage() ?: break; image.close() }
-                        }, Handler(thread.looper))
-                    }
                     watch(owner.player)
-                    owner.setVideoSurface(checkNotNull(sink).surface)
+                    owner.setVideoSurface(checkNotNull(surfaceView.get()).holder.surface)
                     owner.player.repeatMode = Player.REPEAT_MODE_ONE
                     owner.player.seekTo(position)
                     owner.prepare()
                 }
             }
             fun releaseFallback() {
-                instrument.runOnMainSync { fallback?.release(); fallback = null }
+                instrument.runOnMainSync { checkNotNull(fallback).player.stop() }
                 assertTrue("Old MediaCodec release callback missing", releaseEvent.await(10, TimeUnit.SECONDS))
                 assertEquals(0,active.get())
+                instrument.runOnMainSync { fallback?.release(); fallback = null }
                 oldReleased = true
             }
             fun startReplacement(archive: HevcArchiveVodSession, target: Long) {
                 first = CountDownLatch(1)
+                firstAt.set(0L)
                 releaseEvent = CountDownLatch(1)
                 instrument.runOnMainSync {
                     val player = ExoPlayer.Builder(instrument.targetContext).build()
                     replacement = player
                     watch(player)
-                    player.setVideoSurface(checkNotNull(sink).surface)
+                    player.setVideoSurface(checkNotNull(surfaceView.get()).holder.surface)
                     player.setMediaSource(DashMediaSource.Factory(archive.dataSourceFactory())
                         .createMediaSource(MediaItem.fromUri(HevcArchiveVodSession.MANIFEST_URI)))
                     player.seekTo(target)
@@ -281,9 +321,10 @@ class ArchiveStartupPlaybackAndroidTest {
             }
             fun releaseReplacement() {
                 if (replacement == null) return
-                instrument.runOnMainSync { replacement?.release(); replacement = null }
+                instrument.runOnMainSync { checkNotNull(replacement).stop() }
                 assertTrue("Replacement decoder did not retire", releaseEvent.await(10, TimeUnit.SECONDS))
                 assertEquals(0,active.get())
+                instrument.runOnMainSync { replacement?.release(); replacement = null }
             }
             // Exercise success, cancellation before old decoder release,
             // cancellation after release, and failure after new host installation.
@@ -336,7 +377,7 @@ class ArchiveStartupPlaybackAndroidTest {
                         "SUCCESS" -> {
                             outcome.getOrThrow()
                             assertTrue(startup.hostReplaced)
-                            Log.i("PitwallArchiveProof","ARCHIVE_VISIBLE_HANDOFF targetMs=$target blankMs=${SystemClock.elapsedRealtime()-releasedAt} peakDecoders=${peak.get()}")
+                            Log.i("PitwallArchiveProof","ARCHIVE_VISIBLE_HANDOFF targetMs=$target blankMs=${firstAt.get()-releasedAt} peakDecoders=${peak.get()}")
                             releaseReplacement()
                         }
                         "PREFLIGHT_CANCEL" -> {
@@ -364,9 +405,8 @@ class ArchiveStartupPlaybackAndroidTest {
         } finally {
             instrument.runOnMainSync {
                 replacement?.release(); fallback?.release()
-                sink?.setOnImageAvailableListener(null,null)
+                activity.finish()
             }
-            thread.quitSafely(); thread.join(5000L); sink?.close()
             dir.deleteRecursively()
         }
     }
