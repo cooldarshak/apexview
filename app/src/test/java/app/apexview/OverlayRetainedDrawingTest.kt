@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayRetainedDrawingTest {
+    @Test fun pausedCoordinateCorrectionAndInvalidPositionRecoverWithoutStaleMarker() {
+        val motion = MapDotMotion()
+        motion.beginFrame(1000L)
+        motion.sample("1", 10f, 20f, 1.5f)
+        motion.beginFrame(1020L)
+        val moving = motion.sample("1", 20f, 30f, 1.5f)
+        val x = moving.x
+        val y = moving.y
+        motion.beginFrame(1020L)
+        val identical = motion.sample("1", 20f, 30f, 1.5f)
+        assertEquals(x, identical.x, 0f)
+        assertEquals(y, identical.y, 0f)
+        motion.beginFrame(1020L)
+        val corrected = motion.sample("1", 40f, 50f, 1.5f)
+        assertEquals(40f, corrected.x, 0f)
+        assertEquals(50f, corrected.y, 0f)
+        motion.beginFrame(1040L)
+        motion.sample("1", Float.NaN, 0f, 1.5f)
+        motion.beginFrame(1060L)
+        val recovered = motion.sample("1", 60f, 70f, 1.5f)
+        assertEquals(60f, recovered.x, 0f)
+        assertEquals(70f, recovered.y, 0f)
+        motion.beginFrame(900L)
+        assertEquals(7f, motion.sample("1", 7f, 8f, 1.5f).x, 0f)
+    }
+
     @Test fun retainedDisplayListIsNotReRecordedForVideoOnlyFrames() {
         val validity = OverlayRecordingValidity()
         val key = Any()

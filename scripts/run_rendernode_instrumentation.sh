@@ -250,6 +250,20 @@ for offscreen in true false; do
     failed_gates+=("OverlayProductionTowerOffscreenEvidence-$offscreen")
   fi
 done
+# Separate source-history proof: actual production samplers, not generated
+# draw-time trigonometry or synthetic preformatted tower rows.
+history_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-HISTORY50-BOTH.txt"
+adb logcat -c
+run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  'OK (1 test)' "$history_report" BOTH history50 || failed_gates+=("OverlayProductionHistory50")
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I ApexviewSingleDecoder:I '*:S' >> "$history_report" || true
+for pair in "FULL true" "RETAINED false"; do
+  read -r foreground offscreen <<< "$pair"
+  if [[ "$(grep -c "scope=BOTH .*foreground=$foreground rowOffscreen=$offscreen proof=history50" "$history_report" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionHistory50Evidence-$foreground")
+  fi
+done
+cat "$history_report" >> "$report"
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \

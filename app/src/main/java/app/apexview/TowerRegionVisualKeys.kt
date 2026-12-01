@@ -40,7 +40,10 @@ internal fun towerRegionVisualKeys(
         density = density, fontScale = fontScale,
     ),
     sectors = TowerRegionVisualKeys.Sector(
-        prepared.sectors, density, fontScale,
+        // Previous-lap text is used elsewhere, never painted by this row.
+        // A previousTime-only update must not re-record visible mini-sectors.
+        prepared.sectors.map { cell -> if (cell == null || cell.previousTime.isEmpty()) cell else cell.copy(previousTime = "") },
+        density, fontScale,
     ),
     tyre = TowerRegionVisualKeys.TyreRegion(
         tyre?.compound, tyre?.laps, density, fontScale,

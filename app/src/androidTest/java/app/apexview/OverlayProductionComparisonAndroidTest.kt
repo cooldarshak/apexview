@@ -40,6 +40,9 @@ import android.media.MediaFormat
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,7 +81,9 @@ class OverlayProductionComparisonAndroidTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
         val proof = InstrumentationRegistry.getArguments().getString("overlayProof") ?: "smoke25"
-        require(proof in setOf("smoke25", "long50", "full50"))
+        require(proof in setOf("smoke25", "long50", "full50", "history50"))
+        val historyProof = proof == "history50"
+        require(!historyProof || scope == OverlayScope.BOTH)
         val longProof = proof != "smoke25"
         val fixtureName = if (longProof) "pitwall_overlay_50fps.mp4" else "hevc_tizen_cmaf_grid.mp4"
         val fixtureLabel = if (longProof) "22drivers_22rows_clear_atlas50" else "22drivers_22rows_clear2tile"
@@ -156,7 +161,7 @@ class OverlayProductionComparisonAndroidTest {
                 overlay = ComposeView(activity).apply {
                     setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map, scope, selection.towerMode,
                         if (longProof) ({ source.player.currentPosition.coerceAtLeast(0L) }) else null,
-                        selection.foreground, selection.rowOffscreen) } } }
+                        selection.foreground, selection.rowOffscreen, historyProof) } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 source.prepare()
@@ -209,7 +214,11 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            val selectedTrials = if (longProof) {
+            val selectedTrials = if (historyProof) listOf(
+                Trial(OverlayRendererMode.COMPOSE, false, 1),
+                Trial(OverlayRendererMode.COMPOSE, false, 2, foreground = TrackForegroundMode.RETAINED,
+                    rowOffscreen = false)
+            ) else if (longProof) {
                 val candidates = listOf(Trial(OverlayRendererMode.COMPOSE, false, 1),
                     Trial(OverlayRendererMode.COMPOSE, false, 2, towerMode = OverlayRendererMode.NATIVE),
                     Trial(OverlayRendererMode.NATIVE, false, 3, towerMode = OverlayRendererMode.COMPOSE),
@@ -362,7 +371,8 @@ class OverlayProductionComparisonAndroidTest {
     @Composable
     private fun Fixture(mode: OverlayRendererMode, map: MapTrial, scope: OverlayScope,
         towerMode: OverlayRendererMode = mode, mediaPosition: (() -> Long)? = null,
-        foreground: TrackForegroundMode = TrackForegroundMode.FULL, rowOffscreen: Boolean = true) {
+        foreground: TrackForegroundMode = TrackForegroundMode.FULL, rowOffscreen: Boolean = true,
+        historyProof: Boolean = false) {
         val timing = remember {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
@@ -372,9 +382,46 @@ class OverlayProductionComparisonAndroidTest {
                 number.toString() to DriverInfo(number.toString(), "D" + number.toString().padStart(2, '0'),
                     android.graphics.Color.HSVToColor(floatArrayOf(number * 15f, .8f, .95f)))
             }
-            SessionTiming("Qualifying", drivers, emptyMap(), emptyMap(), outline, true,
+            val historyTimes = LongArray(209) { it * 250L }
+            val tracks = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                val xs = FloatArray(historyTimes.size) { i ->
+                    (cos(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 5000).toFloat()
+                }
+                val ys = FloatArray(historyTimes.size) { i ->
+                    (sin(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 3500).toFloat()
+                }
+                number to DriverTrack(historyTimes, xs, ys, historyTimes.size)
+            }
+            val states = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                number to StateLog(longArrayOf(0L, 8_000L, 24_000L), arrayOf(
+                    if (index == 2) LapState.PIT else LapState.OUT_LAP, LapState.PUSH, LapState.COOL_DOWN))
+            }
+            val laps = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                val times = LongArray(105) { it * 500L }
+                val snapshots = times.indices.map { sample ->
+                    val sectors = List(3) { sector -> SectorCell("28.123",
+                        Pace.entries[(sector + index) % Pace.entries.size],
+                        List(6) { (it + sector + sample) % 4 }) }
+                    DriverLaps.Snapshot(position = index + 1, sectors = sectors, lapSectors = sectors,
+                        lastLap = SectorCell("1:24.123", Pace.GREEN), gap = "+0.321",
+                        inPit = index == 2 && sample < 16, toLeader = "+${index}.321", ahead = "+0.321",
+                        bestLap = SectorCell("1:23.123", Pace.PURPLE))
+                }
+                number to DriverLaps(times, snapshots, longArrayOf())
+            }
+            val tyres = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                number to TyreLog(longArrayOf(0L, 25_000L), listOf(Tyre("SOFT", index + 1), Tyre("MEDIUM", 1)))
+            }
+            SessionTiming("Qualifying", drivers, tracks, states, outline, true,
                 listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f)), 0L,
-                marshalSectors = listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f), Corner(3, -5000f, 0f)))
+                laps = laps, tyres = tyres,
+                marshalSectors = listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f), Corner(3, -5000f, 0f))).also {
+                if (historyProof) it.speeds = drivers.keys.withIndex().associate { (index, number) ->
+                    number to SpeedLog(historyTimes,
+                        ShortArray(historyTimes.size) { i -> (250 + index + i % 3).toShort() },
+                        historyTimes.size, ShortArray(historyTimes.size) { i -> (6 + i % 2).toShort() })
+                }
+            }
         }
         val position = remember { mutableLongStateOf(0L) }
         var tick by remember { mutableIntStateOf(0) }
@@ -391,6 +438,10 @@ class OverlayProductionComparisonAndroidTest {
             }
         }
         val motion = remember(timing, position) {
+            if (historyProof) {
+                val sampler = OverlayPositionSampler(timing, nativeRequested = true)
+                return@remember OverlayMotionSource(position, sampler::sampleForDraw)
+            }
             val cars = timing.drivers.keys.map { OverlayDrawCar(it) }
             OverlayMotionSource(position) { time ->
                 cars.forEachIndexed { index, car ->
@@ -402,6 +453,17 @@ class OverlayProductionComparisonAndroidTest {
             }
         }
         val initial = remember(motion) { motion.carsAt(0L).map { Car(it.number, it.x, it.y, it.state) } }
+        var historyTower by remember(timing) { mutableStateOf<TowerSample?>(null) }
+        if (historyProof) LaunchedEffect(timing) {
+            val sampler = OverlayTowerSampler(timing, OverlayPerformanceProbe("history50-tower"), nativeRequested = true)
+            val speeds = timing.speeds
+            while (true) {
+                val at = position.longValue
+                val next = withContext(Dispatchers.Default) { sampler.sample(at, speeds) }
+                if (historyTower !== next) historyTower = next
+                delay(250L)
+            }
+        }
         Row(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                 if (scope.map) {
@@ -436,7 +498,13 @@ class OverlayProductionComparisonAndroidTest {
                 }
             }
             Column(Modifier.width(220.dp).fillMaxHeight()) {
-                if (scope.tower) {
+                if (scope.tower && historyProof) {
+                    historyTower?.let { sample ->
+                        TimingTowerContents(timing, sample.rows, sample.header, sample.tyres, sample.speeds,
+                            "1", "km/h", true, normalizedSectors = sample.normalizedSectors,
+                            rendererMode = towerMode, rowOffscreen = rowOffscreen) {}
+                    }
+                } else if (scope.tower) {
                 val rows = timing.drivers.values.mapIndexed { index, driver ->
                     val sectors = remember(index, tick / 2) {
                         List(3) { sector -> SectorCell("28.123", Pace.entries[(sector + index) % Pace.entries.size],

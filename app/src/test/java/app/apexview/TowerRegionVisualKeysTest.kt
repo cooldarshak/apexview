@@ -42,6 +42,13 @@ class TowerRegionVisualKeysTest {
         assertNotEquals(original.sectors, updated.sectors)
         assertEquals(original.tyre, updated.tyre)
     }
+    @Test fun previousSectorTimeOnlyDoesNotInvalidateAnyVisibleRegion() {
+        val original = keys()
+        val later = keys(state.copy(sectors = state.sectors.map { it?.copy(previousTime = "27.100") }))
+        assertEquals(original, later)
+        val changed = keys(state.copy(sectors = state.sectors.map { it?.copy(time = "27.100") }))
+        assertNotEquals(original.sectors, changed.sectors)
+    }
     @Test fun tyreAgeAndCompoundDoNotReRecordOtherColumns() {
         val original = keys()
         val later = keys(tyre = Tyre("MEDIUM", 5))

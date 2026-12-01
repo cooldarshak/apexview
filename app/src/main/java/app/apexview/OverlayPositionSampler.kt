@@ -103,6 +103,7 @@ internal class NativePositionBatch(timing: SessionTiming) {
     private val metadataHandles = LongArray(metadataOwners.size) { metadataOwners[it].handle }
     private val metadataCounts = IntArray(metadataOwners.size) { metadataOwners[it].size }
     private val metadataIndices = IntArray(metadataTimes.size)
+    private val metadataWindow = OverlayMetadataWindow(metadataTimes, metadataCounts)
     fun state(index: Int): LapState =
         states[index]?.s?.getOrNull(metadataIndices[index]) ?: LapState.UNKNOWN
     fun retired(index: Int): Boolean =
@@ -132,8 +133,12 @@ internal class NativePositionBatch(timing: SessionTiming) {
             java.lang.ref.Reference.reachabilityFence(timeOwners)
             java.lang.ref.Reference.reachabilityFence(pointOwners)
         }
-        val metadataOk = if (!includeMetadata) true else try {
+        // Live prefixes have exact JVM timestamp boundaries. For completed
+        // compact archives, keep the original batched JNI call: do not expand
+        // native histories or replace it with per-timestamp JNI reads.
+        val metadataOk = if (!includeMetadata || metadataWindow.contains(now)) true else try {
             NativeHotPath.floorIndicesWithCompactTimes(metadataTimes, metadataCounts, metadataHandles, now, metadataIndices)
+                .also { if (it) metadataWindow.record(now, metadataIndices) }
         } finally { java.lang.ref.Reference.reachabilityFence(metadataOwners) }
         if (!positionOk || !metadataOk) {
             failed = true
@@ -159,12 +164,17 @@ internal class OverlayPositionSampler(
     private val probe: OverlayPerformanceProbe? = null,
     nativeRequested: Boolean = false,
 ) {
-    private class Entry(val id: String, val cursor: OverlayPositionCursor) {
+    private class Entry(val id: String, val cursor: OverlayPositionCursor,
+        private val states: StateLog?, private val laps: DriverLaps?) {
         var previousCar: Car? = null
         val drawCar = OverlayDrawCar(id)
+        private val stateCursor = OverlayMetadataCursor(states?.timeline)
+        private val lapCursor = OverlayMetadataCursor(laps?.snapshotTimeline)
+        fun retired(now: Long): Boolean = laps?.retiredAtSnapshot(lapCursor.sample(now)) == true
+        fun state(now: Long): LapState = states?.s?.getOrNull(stateCursor.sample(now)) ?: LapState.UNKNOWN
     }
     private val entries = timing.tracks.map { (id, track) ->
-        Entry(id, OverlayPositionCursor(track))
+        Entry(id, OverlayPositionCursor(track), timing.states[id], timing.laps[id])
     }
     private val native = if (nativeRequested) NativePositionBatch(timing) else null
     private var lastMs = Long.MIN_VALUE
@@ -192,14 +202,14 @@ internal class OverlayPositionSampler(
         val sampledNative = native?.sample(atMs) == true
         for (index in entries.indices) {
             val entry = entries[index]
-            if (if (sampledNative) native!!.retired(index) else timing.laps[entry.id]?.retiredAt(atMs) == true) continue
+            if (if (sampledNative) native!!.retired(index) else entry.retired(atMs)) continue
             if (sampledNative) {
                 if (native!!.active[index] == 0) continue
             } else if (!entry.cursor.sample(atMs)) continue
             val car = entry.drawCar
             car.x = if (sampledNative) native!!.xy[2 * index] else entry.cursor.x
             car.y = if (sampledNative) native!!.xy[2 * index + 1] else entry.cursor.y
-            car.state = if (sampledNative) native!!.state(index) else timing.states[entry.id]?.at(atMs) ?: LapState.UNKNOWN
+            car.state = if (sampledNative) native!!.state(index) else entry.state(atMs)
             drawCars.add(car)
         }
         return drawCars
@@ -224,13 +234,13 @@ internal class OverlayPositionSampler(
         val sampledNative = native?.sample(atMs) == true
         for (index in entries.indices) {
             val entry = entries[index]
-            if (if (sampledNative) native!!.retired(index) else timing.laps[entry.id]?.retiredAt(atMs) == true) continue
+            if (if (sampledNative) native!!.retired(index) else entry.retired(atMs)) continue
             if (sampledNative) {
                 if (native!!.active[index] == 0) continue
             } else if (!entry.cursor.sample(atMs)) continue
             val x = if (sampledNative) native!!.xy[2 * index] else entry.cursor.x
             val y = if (sampledNative) native!!.xy[2 * index + 1] else entry.cursor.y
-            val state = if (sampledNative) native!!.state(index) else timing.states[entry.id]?.at(atMs) ?: LapState.UNKNOWN
+            val state = if (sampledNative) native!!.state(index) else entry.state(atMs)
             // The published list is compacted when earlier drivers retire or
             // leave position history, so its indices cannot key source drivers.
             val old = entry.previousCar

@@ -30,7 +30,10 @@ case "$*" in
     if [[ "$name" == "OverlayProductionComparisonAndroidTest" ]]; then
       scope="${6}"
       echo "$scope" > "$CURRENT_SCOPE"
-      if [[ " $* " == *" -e overlayProof long50 "* ]]; then
+      if [[ " $* " == *" -e overlayProof history50 "* ]]; then
+        echo history50 > "$CURRENT_PROOF"
+        echo "$name-$scope-history50" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof long50 "* ]]; then
         echo long50 > "$CURRENT_PROOF"
         echo "$name-$scope-long50" >> "$CALLS"
       else
@@ -52,6 +55,13 @@ case "$*" in
     esac ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"
+    if [[ "$(cat "$CURRENT_PROOF")" == "history50" ]]; then
+      if [[ "$MISSING_LONG" != "HISTORY" ]]; then
+        echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=BOTH mapBackend=COMPOSE towerBackend=COMPOSE foreground=FULL rowOffscreen=true proof=history50"
+        echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=BOTH mapBackend=COMPOSE towerBackend=COMPOSE foreground=RETAINED rowOffscreen=false proof=history50"
+      fi
+      exit 0
+    fi
     if [[ "$(cat "$CURRENT_PROOF")" == "long50" ]]; then
       if [[ "$scope" != "$MISSING_LONG" ]]; then
         trials="1"
@@ -104,8 +114,8 @@ exit 0
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 19)
-        self.assertEqual(len(set(calls)), 19)
+        self.assertEqual(len(calls), 20)
+        self.assertEqual(len(set(calls)), 20)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -113,7 +123,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 19)
+        self.assertEqual(len(calls), 20)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -124,7 +134,7 @@ exit 0
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 19)
+        self.assertEqual(len(calls), 20)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
 
     def test_missing_track_ablation_evidence_is_fatal(self):
@@ -138,6 +148,12 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("OverlayProductionComparisonAndroidTest-TOWER-long50", calls)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionTowerOffscreenEvidence-false", result.stderr)
+
+    def test_missing_history_proof_evidence_is_fatal(self):
+        result, calls = self.run_runner([], missing_long="HISTORY")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OverlayProductionComparisonAndroidTest-BOTH-history50", calls)
+        self.assertIn("Mandatory instrumentation failed: OverlayProductionHistory50Evidence-RETAINED", result.stderr)
 
     def test_missing_long_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_long="BOTH")

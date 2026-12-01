@@ -4,6 +4,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayPositionSamplerTest {
+    @Test fun exactMetadataWindowHonorsDuplicatesSeeksAndLogicalPrefix() {
+        val sources = arrayOf<LongArray?>(longArrayOf(10, 20, 20, 90, 999),
+            longArrayOf(15, 50), longArrayOf())
+        val counts = intArrayOf(4, 2, 0)
+        val indices = IntArray(counts.size)
+        val window = OverlayMetadataWindow(sources, counts)
+        var refreshes = 0
+        val moments = (0L..110L).toList() + listOf(20L, 19L, 50L, 15L, 90L, Long.MAX_VALUE, Long.MIN_VALUE)
+        for (now in moments) {
+            val expected = IntArray(counts.size) { i ->
+                (0 until counts[i]).lastOrNull { requireNotNull(sources[i])[it] <= now } ?: -1
+            }
+            if (!window.contains(now)) {
+                refreshes++
+                expected.copyInto(indices)
+                window.record(now, indices)
+            }
+            assertArrayEquals("metadata floor at $now", expected, indices)
+            assertTrue(window.contains(now))
+        }
+        assertTrue("unchanged frame must skip many JNI calls", refreshes < 20)
+        val compact = OverlayMetadataWindow(arrayOf<LongArray?>(null), intArrayOf(3))
+        compact.record(10, intArrayOf(1))
+        assertFalse(compact.contains(10))
+        val maximum = OverlayMetadataWindow(arrayOf<LongArray?>(longArrayOf(Long.MAX_VALUE)), intArrayOf(1))
+        maximum.record(0L, intArrayOf(-1))
+        assertFalse(maximum.contains(Long.MAX_VALUE))
+        maximum.record(Long.MAX_VALUE, intArrayOf(0))
+        assertTrue(maximum.contains(Long.MAX_VALUE))
+    }
+
+    @Test fun fallbackMetadataCursorMatchesFloorIndicesAcrossDenseFramesAndSeeks() {
+        val data = longArrayOf(10, 20, 20, 50, Long.MAX_VALUE, 0)
+        val times = TimingTimestamps.jvm(data, 5)
+        val cursor = OverlayMetadataCursor(times)
+        for (now in (0L..100L).toList() + listOf(20L, 19L, Long.MAX_VALUE, Long.MIN_VALUE)) {
+            assertEquals(times.floorIndex(now), cursor.sample(now))
+        }
+    }
+
     private val times = longArrayOf(1_000L, 1_200L, 1_400L, 6_600L, 6_900L, 7_200L)
     private val xs = floatArrayOf(0f, 10f, 20f, 30f, 50f, 80f)
     private val ys = floatArrayOf(0f, 4f, 8f, 12f, 20f, 32f)
