@@ -72,7 +72,8 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         val display=display
         val token=hostToken
         if(display==null || token==null || width.toLong()*height>1024L*1024L || !HudRawSurfaceAdmission.acquire()){
-            post{failed()};return
+            val failedEpoch=epoch
+            post{if(epoch==failedEpoch&&isAttachedToWindow)failed()};return
         }
         val generation=++epoch
         try {
@@ -170,10 +171,15 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
     fun atlasProof()=worker?.atlasProof()?:OverlayAtlasProof()
     fun close(){
         if(!closing.compareAndSet(false,true))return
-        handler.post{
+        if(!handler.post{
             try{worker?.close();worker=null}finally{
                 try{host?.release();host=null}finally{HudRawSurfaceAdmission.release();thread.quitSafely()}
             }
+        }) {
+            // Retain admission for an unverified retiring owner instead of
+            // opening unlimited new windows over a stalled/closed Looper.
+            app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
+            android.util.Log.w("PitwallOverlayPerf","HUD_RAW_RELEASE_QUEUE_CLOSED")
         }
     }
 }

@@ -220,7 +220,8 @@ internal class OverlayFrameTicker(private val view: View,
         if (!attached) return
         try {
             val current = source
-            if (current != null && view.width > 0 && view.height > 0 && view.isShown) {
+            if (current != null && view.width > 0 && view.height > 0 && view.isShown &&
+                view.windowVisibility == View.VISIBLE) {
                 val now = current.clock()
                 unchangedFrames = if (dirty || now != lastTime) 0 else (unchangedFrames + 1).coerceAtMost(4)
                 if (dirty || (now != lastTime && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
@@ -235,7 +236,13 @@ internal class OverlayFrameTicker(private val view: View,
                     probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0)
                     lastTime = now; lastFrameNs = frameTimeNanos; dirty = false
                 }
-            } else unchangedFrames = 4
+            } else {
+                // Visibility/zero-size transitions invalidate the last picture.
+                // A stationary playhead must redraw once when visible again.
+                if (!dirty) submissions.invalidate()
+                dirty = true
+                unchangedFrames = 4
+            }
         } catch (error: Exception) {
             Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED " + error.javaClass.simpleName)
             detach(); failure()
@@ -324,6 +331,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val swappyRequested:Boolean=OverlayAtlasExperiment.swappy, private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
+    private var activeSurface: SurfaceTexture? = null
+    private var surfaceEpoch = 0L
     private val assets = HashSet<OverlaySpriteAsset>(64)
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.let { active ->
@@ -349,22 +358,39 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        if (activeSurface === surface) return
+        // Do not overwrite an owner whose SurfaceTexture has not reached
+        // its destruction callback. An unexpected overlap falls back.
+        if (activeSurface != null) { failed(); return }
+        val epoch = ++surfaceEpoch
         val activity=if(swappyRequested)HudSwappy.activity(context)else null
         val window=if(activity!=null)android.view.Surface(surface)else null
-        worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
-            releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,failed=failed)
-        ticker.invalidateScene()
+        try {
+            worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
+                releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
+                failed={ if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
+            activeSurface = surface
+            ticker.invalidateScene()
+        } catch (error: RuntimeException) {
+            window?.release()
+            if (surfaceEpoch == epoch) failed()
+        }
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        ticker.invalidateScene()
+        if (activeSurface === surface) ticker.invalidateScene()
     }
     fun atlasProof(): OverlayAtlasProof = (worker?.atlasProof() ?: OverlayAtlasProof()).copy(
         coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        val active = worker ?: return true
-        worker = null
+        if (activeSurface !== surface) return true
+        ++surfaceEpoch
+        activeSurface = null
+        val active = worker.also { worker = null } ?: return true
+        // EGL retirement owns the SurfaceTexture release. No stale failure
+        // from this worker may replace the new generation's renderer.
         active.close()
+        ticker.invalidateScene()
         return false
     }
 }
@@ -399,7 +425,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     }
     private fun schedule() {
         if (closed.get() || failureReported.get() || !scheduled.compareAndSet(false, true)) return
-        handler.post {
+        val accepted = handler.post {
             try {
                 if (!closed.get()) mailbox.take()?.let { frame ->
                     val start = System.nanoTime()
@@ -448,6 +474,13 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                 if (mailbox.hasFrame()) schedule()
             }
         }
+        if (!accepted) {
+            scheduled.set(false)
+            mailbox.close()
+            if (!closed.get() && failureReported.compareAndSet(false,true)) {
+                main.post { if (!closed.get()) failed() }
+            }
+        }
     }
     fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -465,7 +498,12 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
         // same owner Looper. surfaceDestroyed can synchronously retire EGL
         // before returning without ever blocking the Activity/main thread.
         if(surfaceOwnerThread!=null && Looper.myLooper()===thread.looper)release.run()
-        else handler.post(release)
+        else if (!handler.post(release)) {
+            // The GL owner cannot safely be released by the caller's
+            // thread. Preserve failure evidence; do not fake retirement.
+            app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
+            Log.w("PitwallOverlayPerf", "GL_OVERLAY_RELEASE_QUEUE_CLOSED")
+        }
     }
 }
 
