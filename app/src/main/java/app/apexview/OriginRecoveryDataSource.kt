@@ -81,7 +81,7 @@ internal class OriginRecoveryDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        check(permit == null) { "Media origin request not closed" }
+        check(permit == null && upstreamClosed) { "Media origin request not closed" }
         reachable = false;terminal=null;upstreamClosed=true
         origin(dataSpec)?.let { permit = gate.acquire(it, observation, speculative) }
         try {
@@ -109,11 +109,11 @@ internal class OriginRecoveryDataSource(
 
     override fun close() {
         if(upstreamClosed){finish(terminal?:OriginRecoveryGate.Outcome.CANCELLED);return}
-        try { upstream.close();upstreamClosed=true }
-        finally {
-            // On a failed close do not claim successful recovery. Retain the
-            // original transport failure classification, otherwise cancel.
-            finish(terminal?:if (upstreamClosed&&reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED)
-        }
+        // A failed close leaves socket ownership unverified. Retain the permit
+        // until a subsequent successful close or a real network generation
+        // change; never let another elected probe overlap this one.
+        upstream.close()
+        upstreamClosed=true
+        finish(terminal?:if (reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED)
     }
 }

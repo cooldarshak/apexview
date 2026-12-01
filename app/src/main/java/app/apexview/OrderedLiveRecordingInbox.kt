@@ -16,7 +16,8 @@ internal class OrderedLiveRecordingInbox(
 ) {
     init { require(maxItems > 0 && maxChars > 0L) }
     private data class Command(val weight: Long,val enqueuedNs:Long,val action: () -> Unit, val discard: () -> Unit)
-    private val commands = Channel<Command>(maxItems)
+    private val commands = ArrayDeque<Command>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
     private var items = 0
     private var chars = 0L
     private var closed = false
@@ -30,15 +31,18 @@ internal class OrderedLiveRecordingInbox(
 
     fun offer(weight: Long, action: () -> Unit): Boolean = admit(weight, {}, action)
 
-    @Synchronized private fun admit(weight: Long, discard: () -> Unit, action: () -> Unit): Boolean {
+    private fun admit(weight: Long, discard: () -> Unit, action: () -> Unit): Boolean {
         require(weight >= 0L)
-        if (closed || items >= maxItems || weight > maxChars - chars) {rejected++;return false}
-        // Charge before publishing: a resumed consumer can run immediately.
-        items++;chars+=weight
-        val next=Command(weight,nowNs(),action,discard)
-        peakItems=maxOf(peakItems,items);peakChars=maxOf(peakChars,chars)
-        if (!commands.trySend(next).isSuccess) {items--;chars-=weight;rejected++;return false}
-        admitted++
+        synchronized(this) {
+            if (closed || items >= maxItems || weight > maxChars - chars) {rejected++;return false}
+            items++;chars+=weight
+            commands.addLast(Command(weight,nowNs(),action,discard))
+            peakItems=maxOf(peakItems,items);peakChars=maxOf(peakChars,chars)
+            admitted++
+        }
+        // Even an undispatched/unconfined receiver must not execute user
+        // work under the admission monitor. FIFO order is established above.
+        wake.trySend(Unit)
         return true
     }
 
@@ -65,7 +69,14 @@ internal class OrderedLiveRecordingInbox(
 
     suspend fun consume() {
         try {
-            for (command in commands) {
+            while (true) {
+                val command = synchronized(this) {
+                    commands.removeFirstOrNull() ?: if (closed) return else null
+                }
+                if (command == null) {
+                    wake.receiveCatching()
+                    continue
+                }
                 val started=nowNs()
                 try { command.action() }
                 finally { consumed(command,started) }
@@ -73,7 +84,7 @@ internal class OrderedLiveRecordingInbox(
         } finally {
             finish()
             while (true) {
-                val pending = commands.tryReceive().getOrNull() ?: break
+                val pending = synchronized(this) { commands.removeFirstOrNull() } ?: break
                 try { pending.discard() }
                 finally { consumed(pending) }
             }
@@ -86,6 +97,6 @@ internal class OrderedLiveRecordingInbox(
     fun finish() {
         synchronized(this){closed=true}
         // Wake suspended receivers outside the admission monitor.
-        commands.close()
+        wake.close()
     }
 }

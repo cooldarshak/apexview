@@ -63,6 +63,19 @@ class OrderedLiveRecordingInboxTest {
         assertEquals(listOf(1, 2, 3), seen)
     }
 
+    @Test fun unconfinedConsumerCannotRunCallbackUnderAdmissionMonitor() = runBlocking {
+        val inbox=OrderedLiveRecordingInbox()
+        val worker=launch(Dispatchers.Unconfined) { inbox.consume() }
+        var executed=false
+        assertTrue(inbox.offer(1) {
+            check(!Thread.holdsLock(inbox))
+            executed=true
+            inbox.finish()
+        })
+        worker.join()
+        assertTrue(executed)
+    }
+
     @Test fun failedBarrierDoesNotPreventRetirementOrNextCommand() = runBlocking {
         val inbox=OrderedLiveRecordingInbox()
         val worker=launch(Dispatchers.IO) { inbox.consume() }

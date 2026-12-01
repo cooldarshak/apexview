@@ -7,7 +7,7 @@ import app.apexview.TimingBuckets
  * Never interprets swap submission as physical SurfaceFlinger presentation.
  * Only timestamps are retained, no protected samples or DRM data.
  */
-internal class SceneCodecTimestampCorrelation {
+internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = System::nanoTime) {
     private companion object {
         const val CAPACITY = 128
         // Even with reordered looper callbacks, metadata whose *planned* codec
@@ -19,6 +19,7 @@ internal class SceneCodecTimestampCorrelation {
     private var surfaceOwner: Any? = null
     private val pipelineHealth = ScenePipelineHealth()
     private var pipelineRevision = 0L
+    private var epochStartedNs = Long.MIN_VALUE
 
     fun allowsAcceleratedOutput(nowNs: Long): Boolean = active && pipelineHealth.allows(nowNs)
 
@@ -70,7 +71,7 @@ internal class SceneCodecTimestampCorrelation {
     /** The independent input may latch a newer image while the sampled image is swapping. */
     @Synchronized fun onSampledSwapSubmitted(owner: Any?, nowNs: Long, sampledLatchNs: Long) {
         if (owner == null || surfaceOwner !== owner || !active || sampledLatchNs <= 0L ||
-            sampledLatchNs <= lastSubmittedLatchNs || nowNs < sampledLatchNs) return
+            sampledLatchNs < epochStartedNs || sampledLatchNs <= lastSubmittedLatchNs || nowNs < sampledLatchNs) return
         latchToSwap.record(nowNs - sampledLatchNs)
         submitted++
         lastSubmittedLatchNs = sampledLatchNs
@@ -81,7 +82,7 @@ internal class SceneCodecTimestampCorrelation {
     private val pts = LongArray(CAPACITY) { Long.MIN_VALUE }
     private val releases = LongArray(CAPACITY)
     private val callbacks = LongArray(CAPACITY)
-    private var next = 0
+    private var next = 0L
     private var pendingLatch = 0L
     private var lastSubmittedLatchNs = 0L
     // Media3 frame metadata and the SurfaceTexture listener run on different
@@ -89,7 +90,7 @@ internal class SceneCodecTimestampCorrelation {
     // Retain bounded unmatched PTS and reconcile the later callback exactly.
     private val earlyLatchPts = LongArray(CAPACITY) { Long.MIN_VALUE }
     private val earlyLatchTimes = LongArray(CAPACITY)
-    private var nextEarlyLatch = 0
+    private var nextEarlyLatch = 0L
     private var codecCount = 0L
     private var matched = 0L
     private var unmatched = 0L
@@ -120,15 +121,15 @@ internal class SceneCodecTimestampCorrelation {
     private val latchToSwap = TimingBuckets()
 
     @Synchronized fun onCodecFrame(ptsUs: Long, plannedNs: Long, callbackNs: Long) {
-        if (!active || ptsUs < 0 || ptsUs > Long.MAX_VALUE / 1000L) return
+        if (!active || callbackNs < epochStartedNs || ptsUs < 0 || ptsUs > Long.MAX_VALUE / 1000L) return
         val ptsNs = ptsUs * 1000L
         codecCount++
         // Accept only an exact, unique candidate across both timestamp domains.
         // Never infer an offset or pair by callback arrival order.
         var candidateIndex = -1
         var candidateCount = 0
-        for (offset in 0 until minOf(nextEarlyLatch, CAPACITY)) {
-            val index = (nextEarlyLatch - 1 - offset) % CAPACITY
+        for (offset in 0 until minOf(nextEarlyLatch, CAPACITY.toLong()).toInt()) {
+            val index = ((nextEarlyLatch - 1 - offset) % CAPACITY).toInt()
             if (!candidate(earlyLatchPts[index], ptsNs, plannedNs, earlyLatchTimes[index])) continue
             candidateIndex = index
             candidateCount++
@@ -143,7 +144,7 @@ internal class SceneCodecTimestampCorrelation {
             return
         }
         if (candidateCount > 1) ambiguous++
-        val slot = next % CAPACITY
+        val slot = (next % CAPACITY).toInt()
         pts[slot] = ptsNs
         releases[slot] = plannedNs
         callbacks[slot] = callbackNs
@@ -151,7 +152,7 @@ internal class SceneCodecTimestampCorrelation {
     }
 
     @Synchronized fun onTextureLatched(timestampNs: Long, nowNs: Long) {
-        if (!active) return
+        if (!active || nowNs < epochStartedNs) return
         // SurfaceTexture may deliver the same image more than once. A repeat
         // of an already matched timestamp cannot claim another queued frame.
         if (timestampNs > 0 && timestampNs == lastMatchedTimestamp) {
@@ -163,8 +164,8 @@ internal class SceneCodecTimestampCorrelation {
         pendingLatch = nowNs
         var candidateSlot = -1
         var candidateCount = 0
-        if (timestampNs > 0) for (offset in 0 until minOf(next, CAPACITY)) {
-            val slot = (next - 1 - offset) % CAPACITY
+        if (timestampNs > 0) for (offset in 0 until minOf(next, CAPACITY.toLong()).toInt()) {
+            val slot = ((next - 1 - offset) % CAPACITY).toInt()
             if (pts[slot] == Long.MIN_VALUE ||
                 !candidate(timestampNs, pts[slot], releases[slot], nowNs)) continue
             candidateSlot = slot
@@ -187,7 +188,7 @@ internal class SceneCodecTimestampCorrelation {
         // separate from successful late matches and outstanding PTS.
         unmatched++
         if (timestampNs > 0) {
-            val slot = nextEarlyLatch % CAPACITY
+            val slot = (nextEarlyLatch % CAPACITY).toInt()
             earlyLatchPts[slot] = timestampNs
             earlyLatchTimes[slot] = nowNs
             nextEarlyLatch++
@@ -229,6 +230,7 @@ internal class SceneCodecTimestampCorrelation {
 
     /** A seek, rendition change or EGL epoch must never reuse old PTS mappings. */
     @Synchronized fun reset() {
+        epochStartedNs = clockNs()
         pipelineRevision++
         pipelineHealth.reset()
         pts.fill(Long.MIN_VALUE)
