@@ -97,6 +97,35 @@ class ReplayCoreCacheTest {
         assertEquals(1, restored.laps.getValue("1").at(141_000L)?.position)
     }
 
+    @Test fun writingSkipsAConflictingNearestCheckpointToFindAnOlderValidPanel() {
+        val cache = ReplayCoreCache(temporary.root, 816)
+        val times = LongArray(61) { 91_000L + it * 1000L }
+        val track = DriverTrack(times, FloatArray(times.size), FloatArray(times.size), times.size)
+        val outline = floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f)
+        val row = DriverLaps.Snapshot(1, List(3) { null }, List(3) { null }, null, null, false, null, null)
+        val correct = mapOf("1" to DriverInfo("1", "VER", 42))
+        val wrong = mapOf("1" to DriverInfo("1", "LEC", 42))
+        val laps = mapOf("1" to DriverLaps(longArrayOf(91_000L), listOf(row), longArrayOf()))
+        val map = SessionTiming("Race", correct, mapOf("1" to track), emptyMap(), outline, true,
+            emptyList(), 1000L, radioBase = LiveTimingArchive.BASE + "2026/Race/")
+        fun tower(drivers: Map<String, DriverInfo>) = SessionTiming("Race", drivers, emptyMap(), emptyMap(),
+            FloatArray(0), false, emptyList(), 1000L, laps = laps,
+            radioBase = LiveTimingArchive.BASE + "2026/Race/").apply {
+            archivePartial = true
+            previewTowerFromUtc = 91_000L
+            towerThroughUtc = 250_000L
+        }
+        assertTrue(cache.writePreview(map, 100_000L, 101_000L) {})
+        assertTrue(cache.writePreview(tower(wrong), 180_000L, 181_000L) {})
+        // Make the incompatible checkpoint unambiguously the nearest one.
+        assertTrue(cache.writePreview(tower(correct), 145_000L, 146_000L) {})
+        val restored = requireNotNull(cache.readPreview(145_000L,
+            playhead = ReplayPlayhead(145_000L, 146_000L, 0L)) {})
+        assertTrue(restored.tracks.isNotEmpty())
+        assertEquals("VER", restored.drivers.getValue("1").tla)
+        assertEquals(1, restored.laps.getValue("1").at(146_000L)?.position)
+    }
+
     @Test fun distantCheckpointsRemainAvailableAndCorruptNewestDoesNotDestroyOlder() {
         val cache = ReplayCoreCache(temporary.root, 802)
         val times = LongArray(601) { 1000L + it * 1000L }

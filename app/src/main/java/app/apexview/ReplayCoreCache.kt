@@ -105,6 +105,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     fun readPreview(positionMs: Long, nativeStorage: Boolean = false,
                     playhead: ReplayPlayhead? = null, expectedSource: ReplayPreviewSource? = null,
+                    expectedDrivers: Map<String, DriverInfo>? = null,
                     checkActive: () -> Unit): ReplayCore? {
         if (positionMs < 0L) return null
         // Small header scan; the existing global 16MiB/12-file budget still applies.
@@ -121,6 +122,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
             checkActive()
             val restored = readFile(file, positionMs, nativeStorage, checkActive) ?: continue
             if (expectedSource != null && restored.source() != expectedSource) continue
+            if (expectedDrivers != null && !compatiblePreviewDrivers(restored.drivers, expectedDrivers)) continue
             if (playhead == null) return restored
             val covered = restored.previewAt(playhead.utcAt(restored.startUtc)) ?: continue
             val anchor = first
@@ -314,8 +316,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         // empty index. Do not decode an old snapshot when both panels are ready.
         val prior = if ((!hasMap && !session.positionsIndexed) || (!hasTower && !session.towerIndexed))
             readPreview(positionMs, false, ReplayPlayhead(positionMs, utcMs, 0L),
-                ReplayPreviewSource(path, session.type, session.startUtcMs), checkActive)
-                ?.takeIf { compatiblePreviewDrivers(it.drivers, session.drivers) } else null
+                ReplayPreviewSource(path, session.type, session.startUtcMs), session.drivers, checkActive) else null
         val priorMap = prior?.takeIf { !hasMap && !session.positionsIndexed &&
             it.outline.size >= 8 && it.tracks.values.any { track -> track.hasPositionAt(utcMs) } }
         val priorTower = prior?.takeIf { !hasTower && !session.towerIndexed &&
