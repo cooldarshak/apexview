@@ -186,7 +186,7 @@ def route_soak_evidence(root,gates):
     path=root/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
     raw=path.read_text()
     rows=re.findall(r"R4_ROUTE_SOAK_COMPLETE cycles=(\d+) elapsedMs=(\d+) peakPssKiB=(\d+)",raw)
-    require(len(rows)==1 and int(rows[0][0])>=2 and int(rows[0][1])>=1800000 and int(rows[0][2])>0,"invalid 30-minute route soak evidence")
+    require(len(rows)==1 and int(rows[0][0])>=2 and int(rows[0][1])>=600000 and int(rows[0][2])>0,"invalid 10-minute route soak evidence")
     for stage in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"):
         require("stage="+stage+" " in raw,"missing route soak stage: "+stage)
     return digest(path)

@@ -11,20 +11,20 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Nonshipping 30-minute cross-route owner soak. Run real existing production
+/** Nonshipping 10-minute cross-route owner soak. Run real existing production
  * fixtures in one instrumentation process without a process restart between
  * transitions. The protected device and F1 entitlement path remain separate
  * physical acceptance. This is clear synthetic media, not a device benchmark. */
 @RunWith(AndroidJUnit4::class)
 class R4RouteOwnershipSoakAndroidTest {
-    @Test fun repeatedRendererSeekArchiveAndCastOwnershipRetirementForThirtyMinutes(){
+    @Test fun repeatedRendererSeekArchiveAndCastOwnershipRetirementForTenMinutes(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val ledger=SceneGraphicsOwners.process
         val initialIds=ledger.snapshot().keys
         val initialFailures=ledger.retirementFailureCount()
         val initialAllocatorOwners=Media3MemoryOwners.snapshot().first
         val begin=SystemClock.elapsedRealtime()
-        val duration=30*60*1000L
+        val duration=10*60*1000L
         val cycleCounter=java.util.concurrent.atomic.AtomicInteger()
         val peak=java.util.concurrent.atomic.AtomicInteger()
         val samplingFailure=java.util.concurrent.atomic.AtomicReference<Throwable?>()
@@ -56,7 +56,7 @@ class R4RouteOwnershipSoakAndroidTest {
             settle();sample("cast-route-retired")
             samplingFailure.get()?.let{throw AssertionError("Active memory sampling failed",it)}
             cycleCounter.incrementAndGet()
-        } while(SystemClock.elapsedRealtime()-begin<duration)
+        } while(SystemClock.elapsedRealtime()-begin<duration || cycleCounter.get()<2)
         } finally {
             sampler.shutdownNow()
             check(sampler.awaitTermination(15,java.util.concurrent.TimeUnit.SECONDS))

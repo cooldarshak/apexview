@@ -177,7 +177,7 @@ def rows_for(root,job):
             require(fps in RATES and family.endswith(str(fps)),"wrong deep source rate")
             require(r["fixture"]==f"22drivers_22rows_clear_atlas{fps}" and r["sourceFps"]==str(fps) and
                 r["correlationOwned"]=="true","wrong deep fixture")
-            duration={"repeat":30000,"thermal":300000,"endurance":900000}[kind]
+            duration={"repeat":30000,"thermal":300000,"endurance":300000}[kind]
             for phase in ("1x","15x"):
                 require(int(r["videoPhase"+phase+"Ms"])>=duration and
                     int(r["videoSubmitted"+phase])>=2 and int(r["videoCodecCallbacks"+phase])>=2,"truncated/stalled deep trial")

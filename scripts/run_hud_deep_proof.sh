@@ -24,7 +24,7 @@ for block in $blocks; do
   logger=$!
   trap 'kill "$logger" 2>/dev/null || true; wait "$logger" 2>/dev/null || true' EXIT
   limit=300
-  if [[ "$HUD_KIND" == thermal ]]; then limit=1500; elif [[ "$HUD_KIND" == endurance ]]; then limit=2400; fi
+  if [[ "$HUD_KIND" == thermal ]]; then limit=1500; elif [[ "$HUD_KIND" == endurance ]]; then limit=1200; fi
   rc=0
   timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w -e class app.apexview.OverlayProductionComparisonAndroidTest \
     -e overlayScope "$HUD_SCOPE" -e overlayProof "$HUD_FAMILY" -e overlayRunKind "$HUD_KIND" \

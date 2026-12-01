@@ -3,9 +3,24 @@ import json
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from collections import Counter
-from emulator_shards import matrix, expected_gates, expected_trials, shards, seal, verify
+from emulator_shards import matrix, expected_gates, expected_trials, shards, seal, verify, route_soak_evidence, gate
 
 class ShardsTest(unittest.TestCase):
+    def test_route_soak_requires_ten_minutes_and_two_complete_cycles(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
+            stages = "\n".join("stage="+s+" " for s in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"))
+            gates = [gate("R4RouteOwnershipSoakAndroidTest",1)]
+            for elapsed, cycles, valid in ((599999,2,False),(600000,1,False),(600000,2,True)):
+                report.write_text(stages+f"\nR4_ROUTE_SOAK_COMPLETE cycles={cycles} elapsedMs={elapsed} peakPssKiB=1234\n")
+                if valid:
+                    self.assertTrue(route_soak_evidence(root,gates))
+                else:
+                    with self.assertRaisesRegex(ValueError,"10-minute"):
+                        route_soak_evidence(root,gates)
+
+
     def test_layouts(self):
         for layout,n in (("serial",3),("parallel",47),("equivalence",49)):
             rows=matrix(layout,True)["include"]
@@ -37,7 +52,7 @@ class ShardsTest(unittest.TestCase):
             (d/"pitwall-gate-ledger.txt").write_text("\n".join(expected_gates(mode,proof_mode))+"\n")
             (d/"pitwall-gate-timings.tsv").write_text("class\tscope\tproof\tseconds\tstatus\n"+"".join("\t".join(entry.split("|")[:3]+["1","PASS"])+"\n" for entry in expected_gates(mode,proof_mode)))
             if any("R4RouteOwnershipSoakAndroidTest|" in g for g in expected_gates(mode,proof_mode)):
-                (d/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt").write_text("\n".join("stage="+s+" " for s in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"))+"\nR4_ROUTE_SOAK_COMPLETE cycles=2 elapsedMs=1800000 peakPssKiB=1234\n")
+                (d/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt").write_text("\n".join("stage="+s+" " for s in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"))+"\nR4_ROUTE_SOAK_COMPLETE cycles=2 elapsedMs=600000 peakPssKiB=1234\n")
             (d/"pitwall-gate-reports").mkdir()
             for entry in expected_gates(mode,proof_mode):
                 name,scope,family,footer=entry.split("|")

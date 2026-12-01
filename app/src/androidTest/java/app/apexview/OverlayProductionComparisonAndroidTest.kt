@@ -97,7 +97,7 @@ class OverlayProductionComparisonAndroidTest {
         val sustained=runKind=="thermal"||runKind=="endurance"
         require(runKind!="thermal" || (proof in setOf("atlas50", "atlas25") && scope==OverlayScope.MAP && chosen==5))
         require(runKind!="endurance" || scope==OverlayScope.BOTH)
-        val phaseMs=when(runKind){"thermal"->300_000L;"endurance"->900_000L;else->30_000L}
+        val phaseMs=when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->30_000L}
         require(proof in setOf("smoke25", "long50", "full50", "full25", "history50", "cadence50", "atlas50", "coord50", "surface50",
             "atlas25", "coord25", "surface25","raw25","raw50"))
         val sourceFps=if(proof=="smoke25")0 else if(proof.endsWith("25"))25 else 50

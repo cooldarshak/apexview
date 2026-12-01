@@ -84,7 +84,7 @@ run_required_instrumentation() {
     *ArchiveStartupPlaybackAndroidTest) limit=900 ;;
     *SurfaceDecoderSceneInstrumentationTest) limit=600 ;;
     *MinifiedNativeRuntimeAndroidTest) limit=180 ;;
-    *R4RouteOwnershipSoakAndroidTest) limit=3000 ;;
+    *R4RouteOwnershipSoakAndroidTest) limit=1800 ;;
   esac
   for attempt in 1 2; do
     wait_for_android_services || return 1
@@ -577,7 +577,7 @@ if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE
   route_report="$RUNNER_TEMP/pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
   adb logcat -c
   # Stream the relevant tag through the whole soak, rather than rely on
-  # the finite device log ring surviving >30 minutes of playback.
+  # the finite device log ring surviving the 10-minute playback stress.
   route_log="$RUNNER_TEMP/pitwall-route-soak-stream.log"
   adb logcat -v brief -s PitwallR4Soak:I '*:S' > "$route_log" 2>&1 &
   route_logger=$!

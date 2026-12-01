@@ -37,6 +37,18 @@ def trial_line(fps, block, trial, *, fixture_fps=None):
 
 
 class DeepProofTest(unittest.TestCase):
+    def test_endurance_phase_duration_and_seek_count_preserved(self):
+        root = Path(__file__).resolve().parents[1]
+        kotlin = (root / "app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt").read_text()
+        parser = (root / "scripts/hud_deep_proof.py").read_text()
+        self.assertIn('"endurance"->300_000L',kotlin)
+        self.assertIn('"endurance":300000',parser)
+        self.assertIn('if(runKind=="endurance")50 else 60',kotlin)
+        self.assertIn('assertEquals(100,seeks)',kotlin)
+        self.assertIn('100 if kind=="endurance" else 0',parser)
+        self.assertIn('"thermal"->300_000L',kotlin)
+
+
     def test_missing_blocks_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError,"block inventory"):
