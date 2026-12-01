@@ -154,7 +154,7 @@ export class ReceiverTimingState {
       };
       return {number:c[0],x:interpolate(0),y:interpolate(1),state:c[5]};
     });
-    const saturated=f.mapMode!=='OFF'&&cars.length>0&&f.cars.some(c=>steps>(c.length-4)/2);
+    const saturated=f.mapMode!=='OFF'&&cars.length>0&&(position-f.position < -300||f.cars.some(c=>steps>(c.length-4)/2));
     return {frame:f,geometry:this.geometry,table,cars,revision:this.revision,saturated,position};
   }
 }

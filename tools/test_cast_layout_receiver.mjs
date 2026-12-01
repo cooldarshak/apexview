@@ -99,4 +99,23 @@ const badCrop={...scene,sourceRects:Array.from({length:4},()=>({x:0,y:0,width:12
 assert.equal(load({media:{customData:{pitwallScene:badCrop}}}),null);
 assert.match(errors.at(-1),/720p/);
 assert.equal(accepted,baked);
+// Real controller transport fixture: capability, adopted load and clock
+// reply are tied to the negotiating sender and current media.
+custom({senderId:'phone',data:{type:'timingHello',version:1,nonce:'probe'}});
+assert.equal(messages.at(-1).clockProbe,true);
+assert.equal(messages.at(-1).drawIdentity,true);
+const timingRequest={senderId:'phone',media:{contentId:'timed',customData:{
+  playbackId:'timed1',pitwallScene:scene,pitwallTiming:{version:1,nonce:'probe',clockProbe:true,drawIdentity:true}}}};
+assert.equal(load(timingRequest),timingRequest);
+mediaInfo={contentId:'timed',customData:{playbackId:'timed1'}};
+Object.assign(video,{currentTime:12.345,playbackRate:1.5,readyState:4,paused:false,seeking:false});
+const probe={type:'clockProbe',kind:'clockProbe',playbackId:'timed1',clockEpoch:0,probeSequence:1};
+let before=messages.length;
+custom({senderId:'other',data:probe});assert.equal(messages.length,before);
+custom({senderId:'phone',data:{...probe,probeSequence:1.5}});assert.equal(messages.length,before);
+custom({senderId:'phone',data:probe});
+assert.deepEqual(messages.at(-1),{type:'clockReply',kind:'clockReply',playbackId:'timed1',clockEpoch:0,
+  probeSequence:1,positionMs:12345,running:true,speed:1.5});
+video.seeking=true;before=messages.length;
+custom({senderId:'phone',data:probe});assert.equal(messages.length,before);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');

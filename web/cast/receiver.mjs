@@ -35,7 +35,7 @@ function renderTiming(fit){
     c.hidden=false;
     if(panel.kind==='tower'){rows=panel.count;towerDrawn=true;}else{cars=panel.count;mapDrawn=true;}
   }
-  if(complete)channel?.timingDrawn({version:1,epoch:f.clockEpoch,sequence:f.sequence,rows,cars,towerDrawn,mapDrawn});
+  if(complete)channel?.timingDrawn({version:1,epoch:f.clockEpoch,sequence:f.sequence,geometry:f.geometry,tableId:f.tableId,rows,cars,towerDrawn,mapDrawn});
 }
 let scene=null,geometry=[],reported=false,failed=false,channel=null,loadReady=false;
 let loadEpoch=0, frameSerial=0, uploadedFrame=null, videoCallback=null;

@@ -8,14 +8,14 @@ import org.json.JSONObject
 internal class GoogleTimingDrawGate(private val limit:Int=16){
     init{require(limit in 1..64)}
     private data class Issued(val id:String,val epoch:Long,val sequence:Long,val serial:Long,
-        val map:Boolean,val tower:Boolean)
+        val map:Boolean,val tower:Boolean,val geometry:String,val table:Long)
     private val issued=ArrayDeque<Issued>()
     private var lastAccepted=0L
     fun clear(){issued.clear();lastAccepted=0L}
-    fun issue(id:String,epoch:Long,sequence:Long,serial:Long,map:Boolean,tower:Boolean){
-        require(id.isNotBlank()&&epoch>=0&&sequence>0)
+    fun issue(id:String,epoch:Long,sequence:Long,serial:Long,map:Boolean,tower:Boolean,geometry:String,table:Long){
+        require(id.isNotBlank()&&epoch>=0&&sequence>0&&table>=0)
         if(issued.size==limit)issued.removeFirst()
-        issued.addLast(Issued(id,epoch,sequence,serial,map,tower))
+        issued.addLast(Issued(id,epoch,sequence,serial,map,tower,geometry,table))
     }
     fun retire(serial:Long){issued.removeAll{it.serial==serial}}
     fun accept(packet:JSONObject,id:String,epoch:Long,map:Boolean,tower:Boolean):Boolean{
@@ -25,7 +25,7 @@ internal class GoogleTimingDrawGate(private val limit:Int=16){
             (integer(packet,"rows")?:-1L) !in 0L..24L||
             (integer(packet,"cars")?:-1L) !in 0L..24L)return false
         val sent=issued.firstOrNull{it.id==id&&it.epoch==epoch&&it.sequence==seq}?:return false
-        if(sent.map!=map||sent.tower!=tower)return false
+        if(sent.map!=map||sent.tower!=tower||packet.opt("geometry")!=sent.geometry||integer(packet,"tableId")!=sent.table)return false
         if(map&&packet.opt("mapDrawn")!=true||tower&&packet.opt("towerDrawn")!=true)return false
         lastAccepted=seq
         issued.removeAll{it.sequence<=seq}

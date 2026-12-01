@@ -28,7 +28,8 @@ internal class GoogleTimingNegotiation {
             message.optString("nonce") != nonce ||
             (message.opt("version") as? Number)?.toDouble() != 1.0) return false
         val values = message.optJSONArray("modes") ?: return false
-        if (values.length() !in 1..4 || message.opt("tower") != true) return false
+        if (values.length() !in 1..4 || message.opt("tower") != true ||
+            message.opt("drawIdentity") != true || message.opt("clockProbe") != true) return false
         val accepted = (0 until values.length()).mapNotNull { i ->
             (values.opt(i) as? String)?.let { name -> MapMode.entries.firstOrNull { it.name == name } }
         }.toSet()
@@ -39,5 +40,5 @@ internal class GoogleTimingNegotiation {
     }
     fun supports(mode: MapMode) = version == 1 && mode in modes
     fun loadDescriptor(mode: MapMode): JSONObject? =
-        if (supports(mode)) JSONObject().put("version",version).put("nonce",nonce) else null
+        if (supports(mode)) JSONObject().put("version",version).put("nonce",nonce).put("drawIdentity",true).put("clockProbe",true) else null
 }

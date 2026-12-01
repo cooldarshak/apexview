@@ -57,7 +57,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
       if(typeof id!=='string'||id.length>80)throw Error('Invalid Cast playback identity.');
       const descriptor=data?.pitwallTiming;
       if(descriptor!==undefined){
-        if(isBaked||!id||descriptor?.version!==1||
+        if(isBaked||!id||descriptor?.version!==1||descriptor.drawIdentity!==true||descriptor.clockProbe!==true||
           capabilities.get(request.senderId)!==descriptor.nonce)throw Error('Timing capability was not negotiated for this load.');
       }
       playbackId=id; contentId=request.media?.contentId??''; baked=isBaked;
@@ -75,7 +75,20 @@ export function attachCastScene(context, framework, video, onScene, onError) {
         if(!capabilities.has(event.senderId)&&capabilities.size>=4)capabilities.delete(capabilities.keys().next().value);
         capabilities.set(event.senderId,data.nonce);
         context.sendCustomMessage(NAMESPACE,event.senderId,{type:'timingCapabilities',version:1,
-          nonce:data.nonce,modes:['OFF','TRACK','EDGE','PIT'],tower:true});
+          nonce:data.nonce,modes:['OFF','TRACK','EDGE','PIT'],tower:true,drawIdentity:true,clockProbe:true});
+      }else if(data?.type==='clockProbe'){
+        // The CAF media element is the authoritative clock; sender RTT uses
+        // only its own elapsed timestamps. No cross-device time arithmetic.
+        const position=Math.round(video.currentTime*1000),speed=video.playbackRate;
+        if(adopted()&&timing.id&&event.senderId===timing.sender&&data.playbackId===timing.id&&
+          Number.isSafeInteger(data.clockEpoch)&&data.clockEpoch>=timing.minimumEpoch&&
+          data.clockEpoch>=timing.epoch&&Number.isSafeInteger(data.probeSequence)&&data.probeSequence>0&&
+          Number.isSafeInteger(position)&&position>=0&&position<=604800000&&
+          Number.isFinite(speed)&&speed>=.25&&speed<=4&&video.readyState>=2&&!video.seeking){
+          context.sendCustomMessage(NAMESPACE,timing.sender,{type:'clockReply',kind:'clockReply',
+            playbackId:timing.id,clockEpoch:data.clockEpoch,probeSequence:data.probeSequence,
+            positionMs:position,running:!video.paused&&video.readyState>=3,speed});
+        }
       }else if(data?.type==='timing'){
         if(adopted()&&timing.accept(data,event.senderId,performance.now()))lastGoodTiming=performance.now();
       }else if(data?.type==='scene'&&(!playbackId||data.playbackId===playbackId)&&!baked)
@@ -105,7 +118,8 @@ export function attachCastScene(context, framework, video, onScene, onError) {
       return current;
     },
     timingDrawn:result=>{
-      if(!result||!timing.id||!adopted()||result.epoch!==timing.epoch||result.sequence!==timing.sequence)return;
+      if(!result||!timing.id||!adopted()||result.epoch!==timing.epoch||result.sequence!==timing.sequence||
+        result.geometry!==timing.frame?.geometry||result.tableId!==timing.frame?.tableId)return;
       const key=result.epoch+':'+result.sequence;
       if(key===timingAck)return;
       timingAck=key;

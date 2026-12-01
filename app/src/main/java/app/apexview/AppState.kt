@@ -293,6 +293,7 @@ class AppState(
         get() = castCoordinator.playbackId
         set(value) {
             castTimingClockProbe.invalidate()
+        googleTimingClockProbe.invalidate()
             castCoordinator.beginLoad(value)
             watchLocalLoad(value)
             remoteCaptionTracks = emptyList()
@@ -318,6 +319,7 @@ class AppState(
     private var googleTimingLoadId: String? = null
     private var googleTimingAckId: String? = null
     private val googleTimingDrawGate=app.apexview.cast.GoogleTimingDrawGate()
+    private val googleTimingClockProbe=app.apexview.cast.local.CastTimingClockProbe { android.os.SystemClock.elapsedRealtime() }
     private var googleTimingEpoch = 0L
     private var googleTimingSendSerial = 0L
     private var googleTimingSending = false
@@ -330,6 +332,7 @@ class AppState(
         googleTimingLoadId = null
         googleTimingAckId = null
         googleTimingDrawGate.clear()
+        googleTimingClockProbe.invalidate()
         googleTimingEpoch = 0L
         googleTimingLastResyncMs = Long.MIN_VALUE
         googleTimingSendSerial++
@@ -842,6 +845,7 @@ class AppState(
                         if (wasAdvancing != (state == 1 && !castRemoteBuffering) ||
                             kotlin.math.abs(speed.toFloat() - playbackSpeed) > .001f)
                             castTimingClockProbe.invalidate()
+        googleTimingClockProbe.invalidate()
                         bakedCastSession?.updateReceiverBuffering(castRemoteBuffering)
                         remoteCastClock.reconcile((time * 1000).toLong(), state == 1 && !castRemoteBuffering, speed.toFloat(), (duration * 1000).toLong())
                         if (castPlaybackHandedOff) { playing = state == 1; positionMs = remoteCastClock.positionMs() }
@@ -978,6 +982,9 @@ class AppState(
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return@setMessageReceivedCallbacks
                 when (event.optString("type")) {
                     "timingCapabilities" -> googleTimingNegotiation.accept(event)
+                    "clockReply" -> if(googleTimingLoadId==googleLoadId) {
+                        googleTimingClockProbe.accept(event,googleLoadId,googleTimingEpoch)
+                    }
                     "timingDrawn" -> {
                         if (googleTimingLoadId == googleLoadId &&
                             googleTimingDrawGate.accept(event,googleLoadId,googleTimingEpoch,mapMode!=MapMode.OFF,towerOpen)) {
@@ -992,7 +999,8 @@ class AppState(
                             googleTimingLastResyncMs=now
                             val minimum=app.apexview.cast.GoogleTimingDrawGate.integer(event,"minimumEpoch") ?: return@setMessageReceivedCallbacks
                             if(minimum !in 0L..(googleTimingEpoch+1L))return@setMessageReceivedCallbacks
-                            if(minimum>googleTimingEpoch){googleTimingEpoch=minimum;googleTimingAckId=null;googleTimingDrawGate.clear()}
+                            if(minimum>googleTimingEpoch){googleTimingEpoch=minimum;googleTimingAckId=null;googleTimingDrawGate.clear();googleTimingClockProbe.invalidate()}
+                            googleTimingDrawGate.retire(googleTimingSendSerial)
                             googleTimingSendSerial++
                             googleTimingSending = false
                             googleTimingRefresh?.invoke()
@@ -1642,6 +1650,7 @@ class AppState(
         }
         if (!preserveQualityRestart) cancelCastQualityRestart()
         castTimingClockProbe.invalidate()
+        googleTimingClockProbe.invalidate()
         castCoordinator.beginPreparation()
         castCoordinator.endLoad()
         localLoadWatchdog?.cancel(); localLoadWatchdog = null
@@ -1977,8 +1986,11 @@ class AppState(
         val fallback = castFramePositionMs
         if (!localChosen && googleTimingLoadId == googleLoadId && googleLoadId.isNotEmpty()) {
             val remote = ownedGoogleRemoteClient()
-            if (remote != null && !googleLoading) return app.apexview.cast.CastMapCoverage.sampleWindowStart(
-                remote.approximateStreamPosition.coerceAtLeast(0L), remote.isPlaying, playbackSpeed)
+            if (remote != null && !googleLoading) {
+                val sampled=googleTimingClockProbe.position(googleLoadId,googleTimingEpoch,remote.isPlaying,playbackSpeed,remote.streamDuration)
+                return app.apexview.cast.CastMapCoverage.sampleWindowStart(
+                    sampled?:remote.approximateStreamPosition.coerceAtLeast(0L),remote.isPlaying,playbackSpeed)
+            }
         }
         if (!localChosen || !castPlaybackHandedOff || bakedCastSession != null) return fallback
         val advancing = playing && !castRemoteBuffering
@@ -2019,12 +2031,18 @@ class AppState(
         }
         if (googleTimingSending) return
         googleTimingRefresh = timing::requestFullRefresh
+        googleTimingClockProbe.request(id,googleTimingEpoch)?.let { request ->
+            try { session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,request.put("type","clockProbe").toString()) }
+            catch (_:Exception){googleTimingClockProbe.invalidate()}
+        }
         val packets = try { timing.messages(id, app.apexview.cast.CastTimingProtocol.MAX_PREDICTION_STEPS) }
         catch (_: Exception) { timing.requestFullRefresh(); return }
         if (packets.isEmpty()) return
         val serial = ++googleTimingSendSerial
         val epoch=googleTimingEpoch
         val sequence=timing.lastIssuedSequence
+        val geometry=timing.lastIssuedGeometry
+        val table=timing.lastIssuedTable
         val mapRequested=mapMode!=MapMode.OFF
         val towerRequested=towerOpen
         googleTimingSending = true
@@ -2040,7 +2058,7 @@ class AppState(
             if (index == packets.size) { finish(true); return }
             try {
                 val body = JSONObject().put("type","timing").put("playbackId",id).put("epoch",epoch).put("packet",packets[index])
-                if(index==packets.lastIndex)googleTimingDrawGate.issue(id,epoch,sequence,serial,mapRequested,towerRequested)
+                if(index==packets.lastIndex)googleTimingDrawGate.issue(id,epoch,sequence,serial,mapRequested,towerRequested,geometry,table)
                 session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,body.toString())
                     .setResultCallback { result ->
                         if (valid()) {
@@ -8102,6 +8120,7 @@ class AppState(
         if (bakedRecoveryPending) releaseCastRelay()
         val bakedWasPlaying = bakedCastSession != null
         castTimingClockProbe.invalidate()
+        googleTimingClockProbe.invalidate()
         playing = !playing
         if (!playing) scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             Media3MemoryOwners.trimUnused()
@@ -8520,6 +8539,7 @@ class AppState(
             googleTimingEpoch++
             googleTimingAckId = null
             googleTimingDrawGate.clear()
+            googleTimingClockProbe.invalidate()
             googleTimingSendSerial++
             googleTimingSending = false
             googleTimingRefresh?.invoke()
@@ -8548,6 +8568,7 @@ class AppState(
 
     private fun seekToNow(targetMs: Long) {
         castTimingClockProbe.invalidate()
+        googleTimingClockProbe.invalidate()
         if (bakedRecoveryPending) releaseCastRelay()
         val pendingBakedRestart = playbackWork.castRestartJob?.isActive == true || bakedQualityRestartPending
         cancelCastQualityRestart()

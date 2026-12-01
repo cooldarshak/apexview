@@ -28,6 +28,8 @@ internal class CastTimingPublisher(private val context: Context, private val app
     private var profile = LapProfile.EVEN
     private var sequence = 0L
     internal val lastIssuedSequence get()=sequence
+    internal val lastIssuedGeometry get()=geometryId
+    internal val lastIssuedTable get()=rowsId
     private var lastPlaybackId = ""
     private val publicationEpoch = CastTimingPublicationEpoch()
     private var lastFullSnapshotAt = Long.MIN_VALUE
