@@ -38,8 +38,13 @@ internal class BakedCastDiskDirectory private constructor(
                 Files.deleteIfExists(path)
             }
         } finally {
-            try { if (ownerLock.isValid) ownerLock.release() }
-            finally { channel.close() }
+            synchronized(processInventory) {
+                try { if (ownerLock.isValid) ownerLock.release() }
+                finally {
+                    try { channel.close() }
+                    finally { processOwners.remove(path) }
+                }
+            }
         }
     }
 
@@ -51,6 +56,10 @@ internal class BakedCastDiskDirectory private constructor(
         private val sessionName = Regex("session-[0-9]+")
         private val segmentName = Regex("segment-[0-9]+\\.ts")
         private val processInventory = Any()
+        // POSIX record locks can be released by closing another descriptor
+        // for the same inode in this process. Never open our own active
+        // marker during scavenging, even to attempt an overlapping lock.
+        private val processOwners = HashSet<Path>()
 
         private fun <T> withInventory(root: Path, action: () -> T): T =
             synchronized(processInventory) {
@@ -77,6 +86,7 @@ internal class BakedCastDiskDirectory private constructor(
         }
 
         private fun scavenge(path: Path): Boolean {
+            if (path in processOwners) return false
             // The root inventory lock excludes directory creation/deletion
             // races, including a crash between mkdir and creating .owner.
             FileChannel.open(path.resolve(OWNER), CREATE, WRITE, NOFOLLOW_LINKS).use { file ->
@@ -91,9 +101,10 @@ internal class BakedCastDiskDirectory private constructor(
         }
 
         fun open(parent: File?): BakedCastDiskDirectory {
-            val root = (parent ?: File(System.getProperty("java.io.tmpdir"))).toPath().resolve(ROOT)
-            Files.createDirectories(root)
-            check(Files.isDirectory(root, NOFOLLOW_LINKS)) { "Invalid baked Cast storage root" }
+            val requestedRoot = (parent ?: File(System.getProperty("java.io.tmpdir"))).toPath().resolve(ROOT)
+            Files.createDirectories(requestedRoot)
+            check(Files.isDirectory(requestedRoot, NOFOLLOW_LINKS)) { "Invalid baked Cast storage root" }
+            val root = requestedRoot.toRealPath()
             return withInventory(root) {
                 val sessions = ArrayList<Path>()
                 Files.newDirectoryStream(root).use { entries ->
@@ -114,7 +125,9 @@ internal class BakedCastDiskDirectory private constructor(
                 try {
                     val opened = FileChannel.open(directory.resolve(OWNER), CREATE, WRITE, NOFOLLOW_LINKS)
                     file = opened
-                    BakedCastDiskDirectory(root, directory, opened, opened.lock())
+                    BakedCastDiskDirectory(root, directory, opened, opened.lock()).also {
+                        check(processOwners.add(directory))
+                    }
                 } catch (failure: Throwable) {
                     try { file?.close() }
                     finally {
