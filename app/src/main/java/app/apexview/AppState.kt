@@ -579,7 +579,7 @@ class AppState(
                         castAwaitingTvApprovalCode = null
                         localConnectionJob?.cancel(); localConnectionJob = null
                         castPreparationJob?.cancel(); castPreparationJob = null
-                        releaseCastRelay(); castBusy = false
+                        releaseCastRelay(retainConnectionService=retry); castBusy = false
                         if (retry) {
                             castBusy = true
                             castStatus = "TV connection interrupted. Reconnecting securely…"; message = castStatus
@@ -1643,7 +1643,7 @@ class AppState(
         message = reason
     }
     private fun releaseCastRelay(resumeLocal: Boolean = true, preserveQualityRestart: Boolean = false,
-                                 preserveBakedRecovery: Boolean = false) {
+                                 preserveBakedRecovery: Boolean = false,retainConnectionService:Boolean=false) {
         if (!preserveBakedRecovery) {
             bakedRecoveryJob?.cancel(); bakedRecoveryJob = null
             bakedRecoveryPending = false
@@ -1673,7 +1673,7 @@ class AppState(
         googleLoadId = ""
         googleRenderingAckId = null; googleSettingsAppliedId = null
         googlePendingControls.begin(googleLoadId)
-        if (localConnection == null && !preserveBakedRecovery) app.apexview.cast.local.CastConnectionService.stop(context)
+        if (localConnection == null && !preserveBakedRecovery && !retainConnectionService) app.apexview.cast.local.CastConnectionService.stop(context)
         if (resumeLocal) {
             returnCastPlayback()
             if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff)

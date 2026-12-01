@@ -155,6 +155,10 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         }
     }
 
+    // No HLS monitor: explicit stop must withdraw access even if a disk
+    // publication currently owns the mux and playlist transaction.
+    internal fun revokeServing(){relay.revokeServing()}
+
     @Synchronized override fun close() {
         ended = true
         try { relay.close() } finally {

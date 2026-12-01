@@ -35,6 +35,7 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
     }
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val closed = AtomicBoolean(false)
+    private val resourcesClosed=AtomicBoolean(false)
     private val resources = RelayResourceStore(nowUs = nowUs)
     internal fun expireDisk() { if (liveHls) resources.expireDisk() }
     private val relayId = java.util.UUID.randomUUID().toString()
@@ -161,7 +162,9 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
             }
         } finally { body.close() }
     }
-    override fun close() {
+    /** Authorization revocation is independent of publisher retirement.
+     * Close the listening and admitted sockets before waiting for any mux/disk owner. */
+    internal fun revokeServing() {
         if (!closed.compareAndSet(false, true)) return
         val steps = app.apexview.scene.SceneReleaseSteps { step, error ->
             android.util.Log.w("PitwallCast", "COMPOSED_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
@@ -171,6 +174,9 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
         steps.run("acceptor") { accepting.shutdownNow() }
         steps.run("deadlines") { deadlines.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }
-        steps.run("media") { resources.close() }
+    }
+    override fun close() {
+        revokeServing()
+        if(resourcesClosed.compareAndSet(false,true))resources.close()
     }
 }

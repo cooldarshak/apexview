@@ -975,7 +975,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 Log.i("PitwallReceiver", "GC_RECEIVER_ALLOCATOR generation=$generation state=$state " +
                     "media3InUseBytes=${receiverAllocator.totalBytesAllocated} media3FreePoolBytes=${receiverAllocator.unusedBytesAllocated}")
                 sendPlayback()
-                if (state == Player.STATE_READY) liveWindowRecovery.ready()
+                if (state == Player.STATE_READY) liveWindowRecovery.ready() else liveWindowRecovery.notReady()
                 if (state == Player.STATE_ENDED) stopPlayback()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (player === next) sendPlayback() }

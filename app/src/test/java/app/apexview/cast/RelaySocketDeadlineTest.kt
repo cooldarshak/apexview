@@ -47,4 +47,21 @@ class RelaySocketDeadlineTest {
             }
         }
     }
+
+    @Test fun authorizationRevocationWithdrawsServingBeforeResourceRetirement(){
+        val relay=ComposedCmafRelay("127.0.0.1",InetAddress.getLoopbackAddress(),liveHls=true)
+        val old=ByteArray(64){7}
+        try{
+            relay.publishResources(mapOf("view-0.ts" to old))
+            val url=URL(URL(relay.url),"view-0.ts")
+            assertArrayEquals(old,url.readBytes())
+            relay.revokeServing()
+            // The old immutable storage can still exist while the producer
+            // retires, but no new reader may connect or publish.
+            assertThrows(java.io.IOException::class.java){url.openConnection().apply{connectTimeout=1000;readTimeout=1000}.getInputStream().use{it.read()}}
+            assertThrows(IllegalStateException::class.java){relay.publishResources(mapOf("view-1.ts" to byteArrayOf(1)))}
+            assertEquals(7.toByte(),old[0])
+        }finally{relay.close();relay.close()}
+        assertTrue(old.all{it==0.toByte()})
+    }
 }

@@ -263,6 +263,7 @@ internal class BakedCastLiveSession(
             pending.clear()
             publishRequests.close()
         }
+        hls.revokeServing()
         failureRetirement?.cancel()
         audioJob.cancel()
         expiryJob.cancel()

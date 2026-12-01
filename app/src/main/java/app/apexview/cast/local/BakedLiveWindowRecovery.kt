@@ -9,8 +9,12 @@ internal fun shouldRecoverBakedLiveWindow(errorCode: Int, baked: Boolean, alread
  * window cannot repeatedly seek/prepare in a tight loop. */
 internal class BakedLiveWindowRecoveryBudget {
     private var attempted = false
+    private var inReady=false
+    private var lastNow=-1L
     private val recoveryTimes = ArrayDeque<Long>(3)
     fun tryRecover(error: Int, baked: Boolean, nowMs: Long): Boolean {
+        if (nowMs<0||nowMs<lastNow)return false
+        lastNow=nowMs
         if (!shouldRecoverBakedLiveWindow(error, baked, attempted)) return false
         while (recoveryTimes.isNotEmpty() && nowMs - recoveryTimes.first() >= 60_000L)
             recoveryTimes.removeFirst()
@@ -19,5 +23,6 @@ internal class BakedLiveWindowRecoveryBudget {
         attempted = true
         return true
     }
-    fun ready() { attempted = false }
+    fun ready() { if(!inReady){inReady=true;attempted=false} }
+    fun notReady(){inReady=false}
 }
