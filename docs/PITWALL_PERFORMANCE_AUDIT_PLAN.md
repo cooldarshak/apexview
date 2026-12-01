@@ -6243,3 +6243,8 @@ Pre-dispatch checks: exact Git blob hashes for MapDotMotion.kt and OverlayMetada
 
 ### Build 986 verified isolation and coding follow-up (2026-12-01)
 See `docs/PITWALL_BUILD_986_EVIDENCE_AND_988_CONTINUATION_2026-12-01.md` for verified 108-trial evidence, no renderer promotion, map cadence/idle scheduling proof, catch-up mailbox and per-origin retry reservation changes, their tests and explicit remaining gaps. Build 987 JVM green is not performance proof.
+
+
+### Build 988 evidence and consolidated 989 candidate (2026-12-01)
+
+See [coding ledger](PITWALL_BUILD_988_EVIDENCE_AND_989_CODING_LEDGER_2026-12-01.md) for all 21 requirements, exact raw comparison, implementation changes and remaining code/device gates. No renderer default or acceptance claim follows from the emulator comparison.

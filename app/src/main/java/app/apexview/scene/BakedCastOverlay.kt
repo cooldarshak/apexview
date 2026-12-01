@@ -29,8 +29,13 @@ internal data class BakedCastVideoPlacement(val left: Float, val top: Float, val
 internal class BakedCastOverlay(
     val placement: () -> BakedCastVideoPlacement,
     val backgroundArgb: Int,
+    // A root RenderNode may reference independently changing child layers.
+    // Enable only for an explicitly owned immutable/simple overlay proof.
+    private val exactRevisionReuse: Boolean = false,
 ) {
     private val content = RenderNode("PitwallCastViewerLayers")
+    private var revision = 0L
+    fun reusableRevision(): Long? = revision.takeIf { exactRevisionReuse && hasRecordedFrame() }
 
     fun record(scope: ContentDrawScope, showOnSender: Boolean = true) {
         val context = scope.drawContext
@@ -50,6 +55,7 @@ internal class BakedCastOverlay(
         } finally {
             context.canvas = display
             content.endRecording()
+            revision++
         }
         if (showOnSender) display.nativeCanvas.drawRenderNode(content)
     }
@@ -71,7 +77,7 @@ internal class BakedCastOverlay(
         return true
     }
 
-    fun clear() { content.discardDisplayList() }
+    fun clear() { revision++; content.discardDisplayList() }
 }
 
 @Composable

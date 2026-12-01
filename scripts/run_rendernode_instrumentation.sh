@@ -316,4 +316,23 @@ run_required_instrumentation \
 cat "$delivery_report" >> "$report"
 
 run_tls_gate
+# Only the non-distributable proof job includes native libraries in benchmark.
+# Run last: the minified target replaces debug, never the other way around.
+if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == "1" ]]; then
+  minified_report="${RUNNER_TEMP:?}/pitwall-minified-native-runtime.txt"
+  benchmark="app/build/outputs/apk/benchmark/app-benchmark.apk"
+  if [[ ! -s "$benchmark" ]] ||
+     ! adb install -r "$benchmark" >> "$report" 2>&1; then
+    failed_gates+=("MinifiedNativeRuntimeInstall")
+  else
+    adb logcat -c
+    run_required_instrumentation app.apexview.tiled.MinifiedNativeRuntimeAndroidTest \
+      'OK (1 test)' "$minified_report" || failed_gates+=("MinifiedNativeRuntimeAndroidTest")
+    adb logcat -d -s PitwallMinifiedProof:I '*:S' >> "$minified_report" || true
+    if ! grep -q 'MINIFIED_NATIVE_RUNTIME_OK' "$minified_report"; then
+      failed_gates+=("MinifiedNativeRuntimeEvidence")
+    fi
+    cat "$minified_report" >> "$report"
+  fi
+fi
 finish_gates

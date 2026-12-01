@@ -967,6 +967,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           PITWALL_TEST_PROFILE: ${{ matrix.profile_id }}
+          PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -996,6 +997,7 @@ jobs:
             ${{ runner.temp }}/pitwall-emulator-profile.txt
             ${{ runner.temp }}/pitwall-overlay-comparison-api-*-instrumentation.txt
             ${{ runner.temp }}/pitwall-overlay-production-*.txt
+            ${{ runner.temp }}/pitwall-minified-native-runtime.txt
           if-no-files-found: warn
           retention-days: 14
 

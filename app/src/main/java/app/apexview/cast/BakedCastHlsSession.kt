@@ -60,9 +60,21 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     }
 
     @Synchronized fun end() {
-        if (ended || publicationFailed) return
+        if (ended) return
+        // The rejected append left the last advertised window authoritative.
         ended = true
-        if (window.isNotEmpty()) publish()
+        try { if (window.isNotEmpty()) publish() }
+        catch (failure: Throwable) { ended = false; throw failure }
+    }
+
+    /** Explicit owner stop and authorization loss still close immediately. */
+    @Synchronized fun terminalHoldMs(): Long {
+        check(ended)
+        val now = nowUs()
+        val outstanding = retired.values.maxOfOrNull {
+            (it.lifetimeUs - (now - it.removedAtUs).coerceAtLeast(0L)).coerceAtLeast(0L)
+        } ?: 0L
+        return (maxOf(activeUs, outstanding) + 999L) / 1000L
     }
 
     private fun publish() {

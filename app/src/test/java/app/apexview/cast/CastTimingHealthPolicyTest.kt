@@ -5,6 +5,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CastTimingHealthPolicyTest {
+    @Test fun sustainedSaturationCountsOnlyContinuousObservedCoverageAfterSettling() {
+        val tracker = CastTimingSaturationTracker()
+        for (now in 0L..5_000L step 1_000L)
+            tracker.observe("load", 1, now, true, true, true)
+        val first = tracker.snapshot()
+        org.junit.Assert.assertEquals(4L, first.measured)
+        org.junit.Assert.assertEquals(4L, first.saturated)
+        org.junit.Assert.assertEquals(3_000L, first.longestMs)
+        org.junit.Assert.assertEquals(1L, first.sustainedEpisodes)
+        tracker.observe("load", 1, 6_000, true, true, false)
+        tracker.observe("load", 1, 7_000, true, true, null)
+        tracker.observe("load", 1, 10_000, true, true, null)
+        org.junit.Assert.assertTrue(tracker.snapshot().missing >= 2L)
+        org.junit.Assert.assertEquals(1L, tracker.snapshot().sustainedEpisodes)
+        tracker.observe("load", 2, 11_000, true, true, true)
+        org.junit.Assert.assertEquals(0L, tracker.snapshot().measured)
+    }
+
     @Test fun detectsMapStallWithoutBlamingHealthyTower() {
         assertTrue(CastTimingHealthPolicy.healthy(250, 3_000, true, true, true))
         assertFalse(CastTimingHealthPolicy.healthy(2_000, 3_000, true, true, true))

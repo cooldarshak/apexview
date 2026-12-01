@@ -1728,7 +1728,19 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             circuitKey = ref.circuitKey, laps = laps, radioBase = BASE + path, geometry = geometry,
         ).apply { archivePartial = true }
         val previewStarted = android.os.SystemClock.elapsedRealtime()
-        replayCache?.readPreview(playhead()?.positionMs ?: replayPositionMs, nativeRequested()) { loadJob.ensureActive() }?.let { preview ->
+        val previewTarget = playhead()
+        replayCache?.readPreview(previewTarget?.positionMs ?: replayPositionMs, nativeRequested(), previewTarget) {
+            loadJob.ensureActive()
+        }?.let { preview ->
+            // Disk IO may finish after another seek. Check the latest clock
+            // before publication, in addition to the UI owner's generation gate.
+            val latest = playhead() ?: previewTarget
+            val utc = latest?.utcAt(preview.startUtc)
+            val covered = utc == null || preview.tracks.values.any { it.hasPositionAt(utc) } ||
+                utc >= (preview.previewTowerFromUtc ?: Long.MAX_VALUE) &&
+                utc <= (preview.previewTowerThroughUtc ?: Long.MIN_VALUE) &&
+                preview.laps.values.any { it.hasRankAt(utc) }
+            if (!covered) return@let
             publish(preview.partial().apply {
                 publicationStage = ReplayTimingStage.SAVED_WINDOW
                 previewTowerFromUtc = preview.previewTowerFromUtc ?: firstTrackUtc

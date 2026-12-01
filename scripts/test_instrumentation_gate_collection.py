@@ -9,11 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run_rendernode_instrumentation.sh"
 
 class InstrumentationGateCollectionTest(unittest.TestCase):
-    def run_runner(self, failures, tls_only=False, missing_map="", missing_long=""):
+    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for path in ("app/build/outputs/apk/debug/app-debug.apk",
                          "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
+                         "app/build/outputs/apk/benchmark/app-benchmark.apk",
                          "baseline.apk"):
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +57,7 @@ case "$*" in
       ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|BakedCastCaptureAndroidTest) echo 'OK (2 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;
+  'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"
     if [[ "$(cat "$CURRENT_PROOF")" == "cadence50" ]]; then
@@ -117,7 +119,8 @@ exit 0
                        RUNNER_TEMP=str(root), PITWALL_G0_BASELINE_APK=str(root/"baseline.apk"),
                        CALLS=str(calls), FAILURES=",".join(failures),
                        MISSING_MAP=missing_map, MISSING_LONG=missing_long, CURRENT_SCOPE=str(root/"scope"),
-                       CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="")
+                       CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="",
+                       PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0")
             result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else []),
                                     cwd=root, env=env, capture_output=True, text=True, timeout=20)
             return result, calls.read_text().splitlines()
@@ -131,6 +134,14 @@ exit 0
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
+
+    def test_minified_native_runtime_is_independently_mandatory(self):
+        result, calls = self.run_runner([], minified=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], "MinifiedNativeRuntimeAndroidTest")
+        result, calls = self.run_runner(["MinifiedNativeRuntimeAndroidTest"], minified=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Mandatory instrumentation failed: MinifiedNativeRuntimeAndroidTest", result.stderr)
 
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])

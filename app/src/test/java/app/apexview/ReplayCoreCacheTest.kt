@@ -2,6 +2,7 @@ package app.apexview
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -10,6 +11,44 @@ import org.junit.rules.TemporaryFolder
 
 class ReplayCoreCacheTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun distantCheckpointsRemainAvailableAndCorruptNewestDoesNotDestroyOlder() {
+        val cache = ReplayCoreCache(temporary.root, 802)
+        val times = LongArray(601) { 1000L + it * 1000L }
+        val outline = floatArrayOf(0f,0f,0f,5f,5f,5f,5f,0f)
+        val driver = mapOf("1" to DriverInfo("1", "VER", 42))
+        val track = DriverTrack(times, FloatArray(times.size) { it.toFloat() },
+            FloatArray(times.size) { it.toFloat() }, times.size)
+        val timing = SessionTiming("Race", driver, mapOf("1" to track), emptyMap(),
+            outline, true, emptyList(), 1000L, radioBase = LiveTimingArchive.BASE + "2026/Race/")
+        assertTrue(cache.writePreview(timing, 100_000L, 101_000L) {})
+        assertTrue(cache.writePreview(timing, 400_000L, 401_000L) {})
+        assertTrue(requireNotNull(cache.readPreview(100_000L) {}).tracks.getValue("1").hasPositionAt(101_000L))
+        assertTrue(requireNotNull(cache.readPreview(400_000L) {}).tracks.getValue("1").hasPositionAt(401_000L))
+        assertNotNull(cache.readPreview(100_000L, playhead = ReplayPlayhead(100_000L, 101_000L, 0L)) {})
+        assertNull(cache.readPreview(100_000L, playhead = ReplayPlayhead(100_000L, 999_999L, 0L)) {})
+        assertNull(cache.readPreview(250_000L) {})
+        temporary.root.resolve("replay-previews/802.bin").writeBytes(byteArrayOf(1,2,3))
+        assertTrue(requireNotNull(cache.readPreview(100_000L) {}).tracks.isNotEmpty())
+        assertNull(cache.readPreview(400_000L) {})
+        cache.deletePreview()
+        assertNull(cache.readPreview(100_000L) {})
+    }
+
+    @Test fun invalidCachedCoordinatesAndUnorderedHistoriesAreRejected() {
+        val cache = ReplayCoreCache(temporary.root, 803)
+        val driver = mapOf("1" to DriverInfo("1", "VER", 42))
+        val outline = floatArrayOf(0f,0f,0f,5f,5f,5f,5f,0f)
+        val row = DriverLaps.Snapshot(1, List(3) { null }, List(3) { null },
+            null, null, false, null, null)
+        fun core(times: LongArray, xs: FloatArray) = ReplayCore("2026/Race/", "Race", driver,
+            mapOf("1" to DriverTrack(times, xs, FloatArray(times.size), times.size)), emptyMap(),
+            outline, true, 1000L, mapOf("1" to DriverLaps(longArrayOf(1000L), listOf(row), longArrayOf())), emptyList())
+        assertTrue(cache.write(core(longArrayOf(1000, 2000), floatArrayOf(Float.NaN, 2f))) {})
+        assertNull(cache.read {})
+        assertTrue(cache.write(core(longArrayOf(2000, 1000), floatArrayOf(1f, 2f))) {})
+        assertNull(cache.read {})
+    }
 
     @Test
     fun cacheRoundTripSharesIdenticalPositionTimesWithoutSharingCoordinates() {

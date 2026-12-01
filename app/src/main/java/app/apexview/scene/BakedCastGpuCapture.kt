@@ -42,6 +42,8 @@ internal class BakedCastGpuCapture(
         var overlayReadyNs = 0L
         var videoReady = false
         var uiReady = false
+        var overlayRevision: Long? = null
+        var reuseOverlay = false
         var placement: BakedCastVideoPlacement? = null
         lateinit var timeout: Runnable
     }
@@ -50,6 +52,11 @@ internal class BakedCastGpuCapture(
     // Retirement does not rely on a second main-thread message being accepted.
     private val overlayProducer = ProducerRetirement()
     private var deliveredFrame = false
+    @Volatile private var latchedOverlayRevision: Long? = null
+    private var nextOverlayRevision: Long? = null
+    private var nextReuseOverlay = false
+    internal var overlayReuseCount = 0L
+        private set
     private var completedRequests = 0
     private var maxVideoMs = 0L
     private var maxOverlayMs = 0L
@@ -92,10 +99,28 @@ internal class BakedCastGpuCapture(
                 val elapsed = System.nanoTime() - request.startedNs
                 if (elapsed >= deadlineMs * 1_000_000L) return
                 val placement = overlay.placement()
+                val revision = overlay.reusableRevision()
+                if (revision != null && revision == latchedOverlayRevision) {
+                    gl.post {
+                        if (pending !== request) return@post
+                        request.placement = placement
+                        request.overlayRevision = revision
+                        request.reuseOverlay = true
+                        request.uiReady = true
+                        request.overlayReadyNs = System.nanoTime()
+                        complete(request)
+                    }
+                    return
+                }
                 if (!overlay.submit(targetSurface, width, height)) {
                     if (!main.postDelayed({ submitOverlay() }, 16L))
                         gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
-                } else gl.post { request.placement = placement; complete(request) }
+                } else gl.post {
+                    if (pending !== request) return@post
+                    request.placement = placement
+                    request.overlayRevision = revision
+                    complete(request)
+                }
             } catch (error: Exception) {
                 gl.post { fail(request, error) }
             } finally { overlayProducer.detach() }
@@ -110,6 +135,8 @@ internal class BakedCastGpuCapture(
         pending = null
         gl.removeCallbacks(request.timeout)
         deliveredFrame = true
+        nextOverlayRevision = request.overlayRevision
+        nextReuseOverlay = request.reuseOverlay
         maxVideoMs = maxOf(maxVideoMs, (request.videoReadyNs - request.startedNs) / 1_000_000L)
         maxOverlayMs = maxOf(maxOverlayMs, (request.overlayReadyNs - request.startedNs) / 1_000_000L)
         if (++completedRequests % 100 == 0) {
@@ -131,13 +158,16 @@ internal class BakedCastGpuCapture(
         val video = checkNotNull(video)
         val ui = checkNotNull(ui)
         video.latch()
-        ui.latch()
+        if (!nextReuseOverlay) ui.latch() else overlayReuseCount++
         shader.draw(video.id, video.matrix, ui.id, ui.matrix, placement)
+        latchedOverlayRevision = nextOverlayRevision
+        nextReuseOverlay = false
     }
 
     override fun close() {
         if (closed) return
         closed = true
+        latchedOverlayRevision = null
         pending?.let { gl.removeCallbacks(it.timeout) }
         pending = null
         val target = videoTarget.also { videoTarget = null }

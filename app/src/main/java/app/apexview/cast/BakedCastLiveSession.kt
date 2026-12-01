@@ -7,8 +7,10 @@ import java.net.InetAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
@@ -17,7 +19,7 @@ import kotlinx.coroutines.ensureActive
 /** One continuously captured, baked phone picture + original authorized AAC commentary. */
 internal class BakedCastLiveSession(
     address: String, peer: InetAddress?, reader: CmafHttpReader, audioUri: Uri,
-    val programmeLabel: String, val feeds: Int, scope: CoroutineScope,
+    val programmeLabel: String, val feeds: Int, private val scope: CoroutineScope,
     tls: app.apexview.cast.local.PitwallTls.Session? = null,
     nativeAudioRequested: Boolean = false,
     nativeContext: android.content.Context? = null,
@@ -104,7 +106,8 @@ internal class BakedCastLiveSession(
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { fail("Baked Cast publication: ${error.javaClass.simpleName}") }
+        catch (error: Exception) { fail("Baked Cast publication: ${error.javaClass.simpleName}",
+            orderlyQuotaRefusal = error is BakedDiskQuotaException) }
     }
 
     private val audioJob: Job = scope.launch(Dispatchers.IO) {
@@ -197,19 +200,51 @@ internal class BakedCastLiveSession(
 
     fun captureFailed(reason: String) = fail("Visible scene capture: $reason", captureFailure = true)
 
-    private fun fail(reason: String, captureFailure: Boolean = false) {
-        synchronized(this) {
+    private var failureRetirement: Job? = null
+
+    private fun fail(reason: String, captureFailure: Boolean = false, orderlyQuotaRefusal: Boolean = false) {
+        val drain = synchronized(this) {
             if (stopped || (captureFailure && captureRetiring)) return
             stopped = true
             pending.clear()
             publishRequests.close()
+            val canDrain = orderlyQuotaRefusal && playable
             if (!firstSegment.isCompleted) firstSegment.completeExceptionally(IllegalStateException(reason))
+            canDrain
         }
         Log.w("PitwallCast", "BAKED_CAST_FAILURE ${reason.take(160)}")
-        // Terminal producer failure cannot retain the relay if the notification
-        // throws or a superseded UI owner discards it.
-        close()
-        onFailure(reason)
+        if (!drain) {
+            close()
+            onFailure(reason)
+            return
+        }
+        // Only local disk quota refusal drains already authorized clear media.
+        // Explicit stop/replacement cancels this grace owner.
+        val task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            var notify = false
+            try {
+                publisherJob.join()
+                hls.end()
+                val hold = hls.terminalHoldMs()
+                Log.i("PitwallCast", "BAKED_CAST_TERMINAL_DRAIN holdMs=$hold")
+                delay(hold)
+                notify = true
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { notify = true }
+            finally {
+                val stillOwned = synchronized(this@BakedCastLiveSession) { !closed }
+                close()
+                if (notify && stillOwned) onFailure(reason)
+            }
+        }
+        val accepted = synchronized(this) {
+            if (closed) false else { failureRetirement = task; true }
+        }
+        if (accepted) {
+            audioJob.cancel()
+            task.invokeOnCompletion { close() }
+            task.start()
+        } else task.cancel()
     }
 
     private var closed = false
@@ -223,12 +258,18 @@ internal class BakedCastLiveSession(
             pending.clear()
             publishRequests.close()
         }
+        failureRetirement?.cancel()
         audioJob.cancel()
         // Cancel first, then close after actual publisher retirement. Calling
         // synchronized HLS close on Main could wait for the complete mux.
         publisherJob.invokeOnCompletion {
-            val closed = runCatching { hls.close() }.isSuccess
-            publisherRetired.complete(closed && synchronized(this) { pending.bytesInFlight == 0L })
+            // A completion handler may run synchronously on Main when the
+            // publisher is already finished. Relay/disk retirement stays on IO,
+            // even during cancellation of the enclosing Activity scope.
+            scope.launch(Dispatchers.IO + NonCancellable) {
+                val retired = runCatching { hls.close() }.isSuccess
+                publisherRetired.complete(retired && synchronized(this@BakedCastLiveSession) { pending.bytesInFlight == 0L })
+            }
         }
         publisherJob.cancel()
     }

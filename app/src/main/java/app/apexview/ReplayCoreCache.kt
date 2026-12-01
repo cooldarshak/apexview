@@ -54,12 +54,48 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
     fun writeMap(core: ReplayCore, checkActive: () -> Unit): Boolean =
         writeFile(mapFile, core, null, checkActive, mapOnly = true)
 
-    fun deletePreview() {
-        preview.delete()
+    private fun isOwnPreview(candidate: File): Boolean =
+        candidate.name == preview.name || candidate.name.startsWith("$contentId-") && candidate.extension == "bin"
+
+    private fun previewCenter(candidate: File): Long? = try {
+        if (!candidate.isFile || candidate.length() !in 24..MAX_PREVIEW_BYTES ||
+            System.currentTimeMillis() - candidate.lastModified() > MAX_AGE_MS) null
+        else DataInputStream(candidate.inputStream().buffered(64)).use {
+            if (it.readInt() != PREVIEW_VERSION || it.readLong() != contentId) null
+            else it.readLong().takeIf { center -> center >= 0L }
+        }
+    } catch (_: IOException) { null }
+
+    fun deletePreview() = synchronized(commitLock) {
+        preview.parentFile?.listFiles()?.filter(::isOwnPreview)?.forEach { it.delete() }
+        Unit
     }
 
-    fun readPreview(positionMs: Long, nativeStorage: Boolean = false, checkActive: () -> Unit): ReplayCore? =
-        readFile(preview, positionMs, nativeStorage, checkActive)
+    fun readPreview(positionMs: Long, nativeStorage: Boolean = false,
+                    playhead: ReplayPlayhead? = null, checkActive: () -> Unit): ReplayCore? {
+        if (positionMs < 0L) return null
+        // Small header scan; the existing global 16MiB/12-file budget still applies.
+        val candidates = preview.parentFile?.listFiles()?.filter(::isOwnPreview).orEmpty()
+            .mapNotNull { file ->
+                val center = previewCenter(file) ?: return@mapNotNull null
+                val distance = kotlin.math.abs(center - positionMs)
+                if (distance <= PREVIEW_REUSE_MS) Triple(file, distance, file.lastModified()) else null
+            }.sortedWith(compareBy<Triple<File, Long, Long>> { it.second }.thenByDescending { it.third })
+        for ((file, _, _) in candidates) {
+            checkActive()
+            val restored = readFile(file, positionMs, nativeStorage, checkActive) ?: continue
+            if (playhead != null) {
+                val utc = playhead.utcAt(restored.startUtc)
+                val map = restored.tracks.values.any { it.hasPositionAt(utc) }
+                val tower = utc >= (restored.previewTowerFromUtc ?: Long.MAX_VALUE) &&
+                    utc <= (restored.previewTowerThroughUtc ?: Long.MIN_VALUE) &&
+                    restored.laps.values.any { it.hasRankAt(utc) }
+                if (!map && !tower) continue
+            }
+            return restored
+        }
+        return null
+    }
 
     private fun readFile(file: File, previewPositionMs: Long?, nativeStorage: Boolean, checkActive: () -> Unit,
                          mapOnly: Boolean = false): ReplayCore? {
@@ -81,14 +117,17 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 if (version != (if (previewPositionMs == null) VERSION else PREVIEW_VERSION))
                     return miss("rebuild-version-$version")
                 if (input.readLong() != contentId) return miss("wrong-content")
-                if (previewPositionMs != null &&
-                    kotlin.math.abs(input.readLong() - previewPositionMs) > PREVIEW_REUSE_MS
-                ) return miss("outside-window")
+                if (previewPositionMs != null) {
+                    val center = input.readLong()
+                    if (center < 0L || previewPositionMs < 0L ||
+                        kotlin.math.abs(center - previewPositionMs) > PREVIEW_REUSE_MS) return miss("outside-window")
+                }
                 val path = input.readUTF()
                 val type = input.readUTF()
                 val startUtc = input.readLong()
                 val hasStartFinish = input.readBoolean()
                 val outline = FloatArray(input.count(8192)) { input.readFloat() }
+                if (outline.any { !it.isFinite() }) return miss("invalid-outline")
                 val drivers = input.readByDriver {
                     DriverInfo(readUTF(), readUTF(), readInt(), readUTF(), readUTF(), readUTF())
                 }
@@ -110,6 +149,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                             t[i] = samples.long
                             x[i] = samples.float
                             y[i] = samples.float
+                            if (!x[i].isFinite() || !y[i].isFinite() || (i > 0 && t[i] < t[i - 1]))
+                                throw IOException("Invalid replay position sample")
                         }
                     }
                     DriverTrack(timestamps.freezeTimeline(t, n), timestamps.freezeCoordinates(x, y, n), n)
@@ -190,7 +231,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     fun writePreview(session: SessionTiming, positionMs: Long, utcMs: Long, checkActive: () -> Unit): Boolean {
         val path = session.radioBase.removePrefix(LiveTimingArchive.BASE)
-        if (path == session.radioBase || path.isBlank() || session.live) return false
+        if (path == session.radioBase || path.isBlank() || session.live || positionMs < 0L) return false
         val coverage = ReplayPreviewCoverage.at(session, utcMs)
         if (coverage == 0) return false
         val hasMap = coverage and ReplayPreviewCoverage.MAP != 0
@@ -226,7 +267,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         // Never borrow from a different archive, corrected clock or authoritative
         // empty index. Do not decode an old snapshot when both panels are ready.
         val prior = if ((!hasMap && !session.positionsIndexed) || (!hasTower && !session.towerIndexed))
-            readPreview(positionMs, false, checkActive)?.takeIf {
+            readPreview(positionMs, false, checkActive = checkActive)?.takeIf {
                 it.path == path && it.type == session.type && it.startUtc == session.startUtcMs
             } else null
         val priorMap = prior?.takeIf { !hasMap && !session.positionsIndexed &&
@@ -360,7 +401,19 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     diagnostic("Replay cache content=$contentId write=oversize")
                     return false
                 }
+                // Retain a distant prior checkpoint without copying data. The
+                // existing global eviction runs immediately after commit.
+                var previous: File? = null
+                if (previewPositionMs != null) {
+                    val center = previewCenter(file)
+                    if (center != null && kotlin.math.abs(center - previewPositionMs) > PREVIEW_REUSE_MS) {
+                        val older = File(destination, "$contentId-$center.bin")
+                        if (!file.renameTo(older)) return false
+                        previous = older
+                    }
+                }
                 if (!temporary.renameTo(file)) {
+                    previous?.renameTo(file)
                     diagnostic("Replay cache content=$contentId write=rename-failed")
                     return false
                 }
@@ -388,7 +441,14 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         if (it !in 0..max || it > available() / minBytes) throw IOException("Invalid replay cache count")
     }
 
-    private fun DataInputStream.readTimes() = LongArray(count(MAX_SAMPLES, Long.SIZE_BYTES)) { readLong() }
+    private fun DataInputStream.readTimes(): LongArray {
+        val result = LongArray(count(MAX_SAMPLES, Long.SIZE_BYTES))
+        for (i in result.indices) {
+            result[i] = readLong()
+            if (i > 0 && result[i] < result[i - 1]) throw IOException("Unordered replay timestamps")
+        }
+        return result
+    }
 
     private fun DataOutputStream.writeTimes(times: TimingTimestamps) {
         writeInt(times.size)

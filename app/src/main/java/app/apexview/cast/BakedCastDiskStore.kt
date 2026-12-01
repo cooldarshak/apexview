@@ -6,6 +6,8 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
 
+internal class BakedDiskQuotaException : IllegalArgumentException("Baked Cast retired media exceeds bounded disk budget")
+
 /** Session-private clear TS only. The disk quota includes retired files with
  * in-flight readers. No full-segment copy or memory mapping on a GET. */
 internal class BakedCastDiskStore(
@@ -75,9 +77,8 @@ internal class BakedCastDiskStore(
     // Called by the single publisher, never the UI or socket acquisition path.
     @Synchronized fun put(source: FragmentReadLease): Lease {
         check(!closed)
-        require(source.size > 0 && source.size.toLong() <= maxBytes - bytes && files < maxFiles) {
-            "Baked Cast retired media exceeds bounded disk budget"
-        }
+        require(source.size > 0)
+        if (source.size.toLong() > maxBytes - bytes || files >= maxFiles) throw BakedDiskQuotaException()
         val dir = directory ?: (if (parent == null) Files.createTempDirectory("pitwall-baked-")
             else Files.createTempDirectory(parent.toPath(), "pitwall-baked-")).toFile().also { directory = it }
         val file = File.createTempFile("segment-", ".ts", dir)

@@ -265,6 +265,7 @@ class PitwallReceiverActivity : ComponentActivity() {
     private var controlsJob: kotlinx.coroutines.Job? = null
 
     private var frameDiagnostics: app.apexview.WindowFrameDiagnostics? = null
+    private val timingSaturation = app.apexview.cast.CastTimingSaturationTracker()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -287,15 +288,19 @@ class PitwallReceiverActivity : ComponentActivity() {
                 if (active) checkStandardTarget()
                 if (approved && timingPeer && active) {
                     val now = android.os.SystemClock.elapsedRealtime()
+                    val motionFrame = timingState.frame
+                    val videoPositionMs = controllerPosition()
+                    val coverage = motionFrame?.let { frame ->
+                        app.apexview.cast.CastMapCoverage.coverage(frame.positionMs, videoPositionMs,
+                            frame.cars.minOfOrNull { it.later.size + 1 } ?: 0)
+                    }
+                    timingSaturation.observe(playbackId(), timingState.clockEpoch, now,
+                        player?.isPlaying == true, motionFrame?.let { it.map != null },
+                        coverage?.let { if (it.headroomMs == 0L) null else it.expired || it.startsAhead })
                     if (lastTimingHealthAtMs < 0L || now - lastTimingHealthAtMs >= 5_000L) {
                         val h = timingState.health(now)
-                        val motionFrame = timingState.frame
-                        val videoPositionMs = controllerPosition()
                         val mapClockDeltaMs = motionFrame?.let { videoPositionMs - it.positionMs } ?: Long.MIN_VALUE
-                        val coverage = motionFrame?.let { frame ->
-                            app.apexview.cast.CastMapCoverage.coverage(frame.positionMs, videoPositionMs,
-                                frame.cars.minOfOrNull { it.later.size + 1 } ?: 0)
-                        }
+                        val saturation = timingSaturation.snapshot()
                         val mapFutureHeadroomMs = coverage?.headroomMs ?: 0L
                         val mapPredictionSaturated = coverage?.expired == true
                         val mapStartsAhead = coverage?.startsAhead == true
@@ -306,7 +311,9 @@ class PitwallReceiverActivity : ComponentActivity() {
                             "staleSequence=${h.sequenceRejects} recoveredTableAhead=${h.aheadTableFramesRecovered} " +
                             "frameAgeMs=${h.lastFrameAgeMs} tableAgeMs=${h.lastTableAgeMs} " +
                             "epoch=${h.clockEpoch} mapClockDeltaMs=${if (motionFrame == null) -1L else mapClockDeltaMs} " +
-                            "mapFutureHeadroomMs=$mapFutureHeadroomMs mapPredictionSaturated=$mapPredictionSaturated mapStartsAhead=$mapStartsAhead")
+                            "mapFutureHeadroomMs=$mapFutureHeadroomMs mapPredictionSaturated=$mapPredictionSaturated mapStartsAhead=$mapStartsAhead " +
+                            "coverageMeasured=${saturation.measured} coverageMissing=${saturation.missing} " +
+                            "coverageSaturated=${saturation.saturated} coverageLongestMs=${saturation.longestMs} coverageEpisodes=${saturation.sustainedEpisodes}")
                         // Optional diagnostic subtype within the already negotiated timing
                         // channel. Older senders ignore it, and no media/DRM wire format changes.
                         connection?.send(FcastProtocol.TIMING, JSONObject()
@@ -321,7 +328,10 @@ class PitwallReceiverActivity : ComponentActivity() {
                             .put("mapClockDeltaMs", if (motionFrame == null) -1L else mapClockDeltaMs)
                             .put("mapFutureHeadroomMs", mapFutureHeadroomMs)
                             .put("mapPredictionSaturated", mapPredictionSaturated)
-                            .put("mapStartsAhead", mapStartsAhead))
+                            .put("mapStartsAhead", mapStartsAhead)
+                            .put("coverageMeasured", saturation.measured).put("coverageMissing", saturation.missing)
+                            .put("coverageSaturated", saturation.saturated).put("coverageLongestMs", saturation.longestMs)
+                            .put("coverageEpisodes", saturation.sustainedEpisodes))
                         lastTimingHealthAtMs = now
                     }
                 }

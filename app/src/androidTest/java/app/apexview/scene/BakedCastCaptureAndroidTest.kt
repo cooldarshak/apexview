@@ -97,7 +97,7 @@ class BakedCastCaptureAndroidTest {
             Intent(instrumentation.targetContext, SingleDecoderSceneTestActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ) as SingleDecoderSceneTestActivity
-        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0.25f, 0.25f, 0.5f) }, Color.rgb(20, 30, 40))
+        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0.25f, 0.25f, 0.5f) }, Color.rgb(20, 30, 40), exactRevisionReuse = true)
         val moved = mutableStateOf(false)
         val firstOverlay = CountDownLatch(1)
         val nextOverlay = CountDownLatch(1)
@@ -190,6 +190,13 @@ class BakedCastCaptureAndroidTest {
             assertPixel(first, 36, 30, 255, 0, 0)
             assertPixel(first, 20, 20, 127, 128, 0)
             assertPixel(first, 20, 10, 10, 143, 20)
+            repeat(3) {
+                instrumentation.waitForIdleSync()
+                val reused = read()
+                assertPixel(reused, 20, 20, 127, 128, 0)
+                assertPixel(reused, 20, 10, 10, 143, 20)
+            }
+            assertTrue("Completed unchanged overlay was not reused", capture!!.overlayReuseCount >= 1L)
             instrumentation.runOnMainSync { moved.value = true }
             assertTrue(nextOverlay.await(10, TimeUnit.SECONDS))
             val next = read()

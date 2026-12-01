@@ -79,10 +79,13 @@ object LiveConnection {
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
-    // Guarded by `this`.
+    // Connection admission never waits for disk IO. The recording lock owns
+    // ordered append, prefix-cut registration and subscriber mailboxes only.
     @Volatile private var job: Job? = null
-    private var generation = 0L
+    @Volatile private var generation = 0L
     private var users = 0
+    private val recordingLock = Any()
+    private var recordingOwner = Long.MIN_VALUE
     private val listeners = mutableListOf<Listener>()
     private var writer: Writer? = null
     /** The session the file holds (its folder in F1's archive). */
@@ -131,18 +134,35 @@ object LiveConnection {
         return Handle()
     }
 
-    @Synchronized
     private fun release() {
-        users--
-        if (users > 0) return
-        generation++
-        job?.cancel()
-        job = null
-        ready = false
+        val retired = synchronized(this) {
+            users--
+            if (users > 0) return
+            val owner = generation
+            generation++
+            job?.cancel()
+            job = null
+            ready = false
+            owner
+        }
+        // No lifecycle monitor is held across a blocking flush/close.
+        synchronized(recordingLock) {
+            if (recordingOwner == retired) retireRecording()
+        }
+        Log.i(TAG, "disconnected")
+    }
+
+    /** recordingLock only. Old-generation retirement cannot close a new writer. */
+    private fun retireRecording() {
+        listeners.forEach { it.onSessionChanged() }
+        listeners.clear()
         runCatching { writer?.close() }
         writer = null
         recordedPath = null
-        Log.i(TAG, "disconnected")
+        recording = null
+        stateKept = false
+        status = null
+        recordingOwner = Long.MIN_VALUE
     }
 
     /** Whether something (the recorder) is keeping the connection up. */
@@ -177,14 +197,16 @@ object LiveConnection {
             var registered = false
             while (!registered) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                synchronized(this@LiveConnection) {
-                    if (ready) {
+                synchronized(recordingLock) {
+                    if (ready && recordingOwner == generation) {
                         writer?.flush()
-                        val file = recording?.takeIf { it.exists() }
-                        if (file != null) prefix = ReplayPrefixInputStream(FileInputStream(file), file.length())
-                        listeners += proxy
-                        proxy.onStatus(status)
-                        registered = true
+                        if (ready && recordingOwner == generation) {
+                            val file = recording?.takeIf { it.exists() }
+                            if (file != null) prefix = ReplayPrefixInputStream(FileInputStream(file), file.length())
+                            listeners += proxy
+                            proxy.onStatus(status)
+                            registered = true
+                        }
                     }
                 }
                 if (!registered) {
@@ -221,28 +243,30 @@ object LiveConnection {
             invalid.set(true)
             queue.cancel()
             runCatching { prefix?.close() }
-            synchronized(this@LiveConnection) { listeners -= proxy }
+            synchronized(recordingLock) { listeners -= proxy }
             // External callbacks are delivered on the subscriber, not the recording monitor.
             if (moved.get()) listener.onSessionChanged()
         }
     }
 
-    @Synchronized
     fun unlisten(listener: Listener) {
-        listeners -= listener
+        synchronized(recordingLock) { listeners -= listener }
     }
 
     private var recording: File? = null
 
     private suspend fun run(context: Context, firstToken: String, userAgent: String, owner: Long) = kotlinx.coroutines.coroutineScope {
-        synchronized(this@LiveConnection) {
+        synchronized(recordingLock) {
             if (owner != generation) return@coroutineScope
+            if (recordingOwner != owner) retireRecording()
+            recordingOwner = owner
+            ready = false
             recording = File(context.cacheDir, "live/recording.txt")
         }
         launch {
             while (true) {
                 delay(FLUSH_MS)
-                synchronized(this@LiveConnection) { if (owner == generation) runCatching { writer?.flush() } }
+                synchronized(recordingLock) { if (owner == generation && recordingOwner == owner) runCatching { writer?.flush() } }
             }
         }
         while (true) {
@@ -259,8 +283,8 @@ object LiveConnection {
         }
     }
 
-    private fun setStatus(text: String?, owner: Long) = synchronized(this) {
-        if (owner != generation) return@synchronized
+    private fun setStatus(text: String?, owner: Long) = synchronized(recordingLock) {
+        if (owner != generation || recordingOwner != owner) return@synchronized
         status = text
         listeners.forEach { it.onStatus(text) }
     }
@@ -344,8 +368,8 @@ object LiveConnection {
     private fun subscribedTo(state: JSONObject, owner: Long) {
         val path = state.optJSONObject("SessionInfo")?.optString("Path").orEmpty()
         val now = System.currentTimeMillis()
-        synchronized(this) {
-            if (owner != generation) return
+        synchronized(recordingLock) {
+            if (owner != generation || recordingOwner != owner) return
             val file = recording ?: return
             if (recordedPath == null) {
                 if (!file.exists()) adoptOldRecording(file, path)
@@ -376,7 +400,7 @@ object LiveConnection {
             val opening = !stateKept
             stateKept = true
             state.keys().forEach { topic -> state.opt(topic)?.let { deliver(Message(topic, it, now, opening), owner) } }
-            ready = true
+            if (owner == generation && recordingOwner == owner) ready = true
         }
     }
 
@@ -403,8 +427,8 @@ object LiveConnection {
         file.parentFile?.listFiles()?.filter { it != file }?.forEach { it.delete() }
     }
 
-    private fun deliver(message: Message, owner: Long) = synchronized(this) {
-        if (owner != generation) return@synchronized
+    private fun deliver(message: Message, owner: Long) = synchronized(recordingLock) {
+        if (owner != generation || recordingOwner != owner) return@synchronized
         if (message.topic != "CarData.z" && message.topic != "Heartbeat") writer?.let { out ->
             runCatching {
                 out.write(message.topic + '\t' + message.utc + '\t' + (if (message.opening) '1' else '0') + '\t' + message.data + '\n')

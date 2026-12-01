@@ -127,8 +127,30 @@ class BakedCastHlsSessionTest {
                 assertEquals(before, url.readText())
                 assertTrue(URL(url, "view-0.ts").readBytes().isNotEmpty())
                 assertEquals(0L, disk.bytesInUse())
+                session.end()
+                val terminal = url.readText()
+                assertEquals(before + "#EXT-X-ENDLIST\n", terminal)
+                assertEquals(20_000L, session.terminalHoldMs())
+                session.end()
+                assertEquals(terminal, url.readText())
+                assertTrue(URL(url, "view-0.ts").readBytes().isNotEmpty())
             }
         } finally { parent.deleteRecursively() }
+    }
+
+    @Test fun terminalHoldIncludesPreviouslyRemovedUriPromises() {
+        var clock = 0L
+        val samples = listOf(BakedCastTransportStream.Sample(0, byteArrayOf(0,0,0,1,0x65), true, true),
+            BakedCastTransportStream.Sample(0, BakedAacAdts.wrap(byteArrayOf(1),48_000,2),false))
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = { clock }).use { session ->
+            repeat(20) { session.append(samples, 1_000_000L) }
+            clock = 5_000_000L
+            session.append(samples, 1_000_000L)
+            session.end()
+            assertEquals(21_000L, session.terminalHoldMs())
+            clock += 10_000_000L
+            assertEquals(20_000L, session.terminalHoldMs())
+        }
     }
 
     @Test fun invalidAdtsLengthIsRejectedBeforeMux() {

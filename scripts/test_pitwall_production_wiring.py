@@ -1394,6 +1394,8 @@ class ProductionWiringTests(unittest.TestCase):
         classes = re.findall(
             r"^\s+(app\.apexview\.[\w.]+)\s+\\\s*\n\s+'OK \((\d+) (tests?)\)'",
             runner, re.MULTILINE)
+        self.assertIn("run_required_instrumentation app.apexview.tiled.MinifiedNativeRuntimeAndroidTest", runner)
+        self.assertIn("MINIFIED_NATIVE_RUNTIME_OK", runner)
         self.assertEqual(len(classes), 12)
         self.assertEqual(len({name for name, _, _ in classes}), 12)
         self.assertIn("app.apexview.OverlaySpriteRendererAndroidTest", {name for name, _, _ in classes})

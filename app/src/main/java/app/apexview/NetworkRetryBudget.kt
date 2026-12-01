@@ -58,7 +58,13 @@ internal class SharedOriginRetrySlots(
     private val maxOrigins: Int = 32,
 ) {
     private val next = linkedMapOf<String, Long>()
-    @Synchronized fun reserve(origin: String, baseDelay: Long): Long? {
+    private var networkHandle: Long? = null
+    @Synchronized fun reserve(origin: String, baseDelay: Long, observedNetwork: Long? = null): Long? {
+        if (observedNetwork != null && observedNetwork != networkHandle) {
+            // A changed default network must not inherit the old outage's delay.
+            next.clear()
+            networkHandle = observedNetwork
+        }
         require(baseDelay >= 0L)
         val now = nowMs()
         next.entries.removeAll { it.value <= now }
@@ -72,7 +78,9 @@ internal class SharedOriginRetrySlots(
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class BoundedMediaNetworkRetryPolicy : DefaultLoadErrorHandlingPolicy() {
+internal class BoundedMediaNetworkRetryPolicy(private val context: android.content.Context? = null) : DefaultLoadErrorHandlingPolicy() {
+    private val connectivity = context?.applicationContext?.getSystemService(android.net.ConnectivityManager::class.java)
+    private fun networkHandle(): Long? = runCatching { connectivity?.let { it.activeNetwork?.networkHandle ?: 0L } }.getOrNull()
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val delay = NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
             ?: return super.getRetryDelayMsFor(info)
@@ -82,7 +90,7 @@ internal class BoundedMediaNetworkRetryPolicy : DefaultLoadErrorHandlingPolicy()
         val scheme = uri.scheme ?: return delay
         if (scheme != "http" && scheme != "https") return delay
         val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
-        return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay)
+        return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay, networkHandle())
             ?: C.TIME_UNSET
     }
 }

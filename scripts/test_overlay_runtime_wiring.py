@@ -127,6 +127,11 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("for (entry in queue.events)", listen)
         self.assertIn("queue.offer(LiveCatchupEvent.Data(message)", listen)
         self.assertIn("queue.consumed(entry)", listen)
+        self.assertIn("synchronized(recordingLock)", listen)
+        self.assertNotIn("synchronized(this@LiveConnection)", listen)
+        release = connection.split("private fun release()", 1)[1].split("private fun retireRecording()", 1)[0]
+        self.assertIn("val retired = synchronized(this)", release)
+        self.assertIn("if (recordingOwner == retired) retireRecording()", release)
         proxy = listen.split("val proxy = object : Listener", 1)[1].split("        try {", 1)[0]
         self.assertNotIn("listener.onStatus(", proxy)
         self.assertNotIn("listener.onSessionChanged(", proxy)
