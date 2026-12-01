@@ -477,11 +477,15 @@ object DriverTimingParser {
      */
     private data class TimedLine(val time: Long, val source: Int, val line: String, val prefix: Int)
 
-    private fun timedLines(lines: Sequence<String>, source: Int, streamStart: Long): Sequence<TimedLine> =
+    private fun timedLines(lines: Sequence<String>, source: Int, streamStart: Long,
+                           invalid:()->Unit={}): Sequence<TimedLine> =
         lines.mapNotNull { line ->
             val prefix = streamPrefixLength(line)
-            if (line.length <= prefix) null
-            else runCatching { TimedLine(streamStart + streamOffsetMs(line, prefix), source, line, prefix) }.getOrNull()
+            if (line.length <= prefix) {
+                if(line.trim().trim('\uFEFF').isNotEmpty())invalid()
+                null
+            } else runCatching { TimedLine(streamStart + streamOffsetMs(line, prefix), source, line, prefix) }
+                .onFailure{invalid()}.getOrNull()
         }
 
     private fun materialize(drivers: Map<String, Live>, nativeRequested: Boolean): Map<String, DriverLaps> {
@@ -641,6 +645,7 @@ object DriverTimingParser {
         checkpoint: ((String) -> Unit)? = null,
         checkActive: () -> Unit = {},
         progressWindow: ((Long) -> LongRange)? = null,
+        onPrimaryCoverage: ((Boolean) -> Unit)? = null,
         onProgress: ((Long, () -> Map<String, DriverLaps>) -> Unit)? = null,
     ): Map<String, DriverLaps> {
         val statusPolicy = RetirementStatusPolicy(nativeRequested)
@@ -650,6 +655,8 @@ object DriverTimingParser {
         var records = 0
         var invalidJson = 0
         var missingLines = 0
+        var primaryValid=0
+        var primaryInvalid=0
         fun consume(event: TimedLine) {
             checkActive()
             records++
@@ -658,8 +665,8 @@ object DriverTimingParser {
             }
             val payload = event.line.substring(event.prefix)
             if (!simpleDecoder.apply(payload, event.time, drivers, stateHistory, statusPolicy, event.source)) {
-                val json = runCatching { JSONObject(payload) }.getOrNull() ?: run { invalidJson++; return }
-                val lines = json.optJSONObject("Lines") ?: run { missingLines++; return }
+                val json = runCatching { JSONObject(payload) }.getOrNull() ?: run { invalidJson++;if(event.source==0)primaryInvalid++;return }
+                val lines = json.optJSONObject("Lines") ?: run { missingLines++;if(event.source==0)primaryInvalid++;return }
                 if (event.source == 0) stateHistory?.accept(lines, event.time)
                 lines.keys().forEach { number ->
                     val d = lines.optJSONObject(number) ?: return@forEach
@@ -668,6 +675,7 @@ object DriverTimingParser {
                     live.snap(event.time)
                 }
             }
+            if(event.source==0)primaryValid++
             if (records == 1 || records % 128 == 0) onProgress?.invoke(event.time) {
                 val window = progressWindow?.invoke(event.time)
                 if (window == null) materialize(drivers, nativeRequested)
@@ -679,7 +687,7 @@ object DriverTimingParser {
             checkpoint?.invoke("merging chronological streams")
             // Merge the two sorted topics with one pending line per source. This avoids creating
             // and sorting a large in-memory Event list on Android TV for multi-megabyte archives.
-            val primary = timedLines(primaryLines, 0, streamStart).iterator()
+            val primary = timedLines(primaryLines, 0, streamStart){primaryInvalid++}.iterator()
             val supplement = timedLines(supplementLines, 1, streamStart).iterator()
             var a = if (primary.hasNext()) primary.next() else null
             var b = if (supplement.hasNext()) supplement.next() else null
@@ -697,12 +705,14 @@ object DriverTimingParser {
         } else {
             checkpoint?.invoke("sorting out-of-order streams")
             // Preserve the previous defensive behaviour for malformed/out-of-order archives.
-            timedLines(primaryLines, 0, streamStart)
+            timedLines(primaryLines, 0, streamStart){primaryInvalid++}
                 .plus(timedLines(supplementLines, 1, streamStart))
                 .sortedWith(compareBy<TimedLine> { it.time }.thenBy { it.source })
                 .forEach(::consume)
         }
 
+        checkActive()
+        onPrimaryCoverage?.invoke(primaryValid>0&&primaryInvalid==0)
         checkpoint?.invoke("building history records=$records invalidJson=$invalidJson missingLines=$missingLines drivers=${drivers.size} nativeEnvelopeRecords=${simpleDecoder.accepted} nativeComplexRows=${simpleDecoder.nativeComplexRows} referenceComplexRows=${simpleDecoder.referenceComplexRows}")
         return materialize(drivers, nativeRequested)
     }

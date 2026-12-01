@@ -368,6 +368,7 @@ object LiveConnection {
                 actor.inbox.finish()
                 withContext(NonCancellable) {
                     worker.join()
+                    Log.i(TAG,"LIVE_RECORDING_RETIRE "+actor.inbox.fields())
                     retireRecording()
                 }
                 synchronized(this@LiveConnection) {
@@ -514,7 +515,7 @@ object LiveConnection {
     private fun subscribedTo(state: JSONObject, owner: Long) {
         if (owner != generation || recordingOwner != owner) return
         val path = state.optJSONObject("SessionInfo")?.optString("Path").orEmpty()
-        require(path.isNotBlank()&&path.length<=512&&path.none{it=='\\n'||it=='\\r'||it=='\\t'}){"Invalid live session path"}
+        require(path.isNotBlank()&&path.length<=512&&path.none{it=='\n'||it=='\r'||it=='\t'}){"Invalid live session path"}
         val now = System.currentTimeMillis()
         val file = recording ?: throw IOException("Live recording owner missing")
         ready=false
@@ -527,7 +528,7 @@ object LiveConnection {
             if(file.exists())repairLiveRecordingTail(file)
             val kept=if(file.exists())file.bufferedReader().use{it.readLine()}else null
             recordedPath=kept?.takeIf{it.startsWith(HEADER)}?.removePrefix(HEADER)
-            stateKept=recordedPath==path&&file.length()>(HEADER+path+'\\n').toByteArray().size
+            stateKept=recordedPath==path&&file.length()>(HEADER+path+'\n').toByteArray().size
         }
         val fresh=recordedPath!=path||!file.exists()||file.length()==0L||!stateKept
         if(fresh||recordingBroken)activeSubscribers(owner).forEach{it.sessionChanged()}
@@ -543,7 +544,7 @@ object LiveConnection {
             }
         }
         if(fresh){
-            transaction.fresh(HEADER+path+'\\n',::keptSnapshot)
+            transaction.fresh(HEADER+path+'\n',::keptSnapshot)
             Log.i(TAG,"recording a new session")
         }else{
             transaction.begin(file.length())
@@ -572,7 +573,7 @@ object LiveConnection {
         }
     }
     private fun writeRecord(out:Writer,message:Message){
-        out.write(message.topic+'\\t'+message.utc+'\\t'+(if(message.opening)'1' else '0')+'\\t'+message.data+'\\n')
+        out.write(message.topic+'\t'+message.utc+'\t'+(if(message.opening)'1' else '0')+'\t'+message.data+'\n')
     }
 
     /**

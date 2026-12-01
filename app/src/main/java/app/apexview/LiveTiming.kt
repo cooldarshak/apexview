@@ -1037,14 +1037,18 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             val (path, type) = archiveSession()
             progress("Archive session resolved: $path · type=$type")
             val cacheJob = coroutineContext
+            val driverTask = async { parseDrivers(JSONObject(fetchStage(path + "DriverList.json"))) }
             // A slow map cache restore must not prevent the independent tower stream from starting.
             val mapCacheTask = async(Dispatchers.IO) {
                 val readJob = coroutineContext
                 replayCache?.readMap(nativeRequested()) { readJob.ensureActive() }
                     ?.takeIf { it.path == path && it.type == type }
+                    ?.takeIf { core ->
+                        val drivers=driverTask.await()
+                        compatibleReplayDriverIdentity(core.drivers,drivers)&&drivers.keys.containsAll(core.tracks.keys)
+                    }
                     ?.also { progress("Completed map index restored · cars=${it.tracks.size}") }
             }
-            val driverTask = async { parseDrivers(JSONObject(fetchStage(path + "DriverList.json"))) }
             val heartbeatTask = async { parseStreamStart(fetchStage(path + "Heartbeat.jsonStream")) }
             val positionClock = CompletableDeferred<Long?>()
             var partialClock: Long? = null
@@ -1186,9 +1190,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         // can publish again after the current handoff completes.
                         val positionPreviewPending = java.util.concurrent.atomic.AtomicBoolean(false)
                         suspend fun publishTracks(snapshot: Map<String, DriverTrack>, outline: FloatArray,
-                                                  start: Long, previewEpoch: Long) {
+                                                  start: Long, previewEpoch: Long,seekEpoch:Long) {
                             withContext(Dispatchers.Main.immediate) {
-                                if (positionsIndexed || !positionPreviewEpochs.isCurrent(previewEpoch)) {
+                                if (positionsIndexed || !positionPreviewEpochs.isCurrent(previewEpoch) || previewGeneration()!=seekEpoch) {
                                     checkpoint("map-position-preview", "discarded stale preview epoch=$previewEpoch")
                                     return@withContext
                                 }
@@ -1224,6 +1228,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                 try {
                                     return parsePositionLines(lines, { job.ensureActive() }, report) { builders ->
                                         val now = android.os.SystemClock.elapsedRealtime()
+                                        val seekEpoch=previewGeneration()
                                         val target = targetUtc(initialStart)
                                         val coveredAhead = publishedThrough?.let {
                                             target >= it - 120_000 && target <= it - 10_000 &&
@@ -1263,7 +1268,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                             report("position preview targetUtcMs=$target cars=${covering.size} throughUtcMs=$publishedThrough")
                                             val previewEpoch = positionPreviewEpochs.next()
                                             launch {
-                                                try { publishTracks(snapshot, outline, initialStart, previewEpoch) }
+                                                try { publishTracks(snapshot, outline, initialStart, previewEpoch,seekEpoch) }
                                                 finally { positionPreviewPending.set(false) }
                                             }
                                         }
@@ -1296,6 +1301,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                         // Do not query the playback clock or scan all driver windows
                                         // for records which cannot trigger a new preview attempt.
                                         if (!index.chronological || now - lastAttemptAt < 400L) continue
+                                        val seekEpoch=previewGeneration()
                                         val target = targetUtc(initialStart)
                                         val offset = (target - initialStart).coerceAtLeast(0L)
                                         if (index.throughMs < offset) continue
@@ -1337,11 +1343,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                             }.toMap()
                                             val current = targetUtc(initialStart)
                                             val covering = snapshot.values.filter { it.hasPositionAt(current) }
-                                            if (covering.isEmpty()) continue
+                                            if (covering.isEmpty() || previewGeneration()!=seekEpoch) continue
                                             preview = snapshot
                                             coveredThrough = covering.minOf { it.endMs }
                                             report("indexed position preview targetUtcMs=$current cars=${covering.size} throughUtcMs=$coveredThrough spoolThroughMs=${index.throughMs}")
-                                            publishTracks(snapshot, previewOutline, initialStart, positionPreviewEpochs.next())
+                                            publishTracks(snapshot, previewOutline, initialStart, positionPreviewEpochs.next(),seekEpoch)
                                             indexedPreview = snapshot
                                             indexedOutline = previewOutline
                                         } finally {
@@ -1360,7 +1366,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     throw e
                 } catch (e: Exception) {
                     progress("PARSE FAIL positions · ${e.javaClass.simpleName}: ${e.message}")
-                    PositionParseReport(emptyMap(), 0, 0, 0, 0)
+                    null
                 } finally {
                     positionClock.complete(null)
                 }
@@ -1497,10 +1503,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 val timingStream = timingTask.await()
                 val timingF1Stream = timingF1Task.await()
                 val completedPrimary = timingStream?.takePrimaryHistory()
+                var primaryVerifiedEmpty=false
                 val history = if (timingStream == null) {
                     progress("TimingData unavailable; timing tower history could not be loaded")
                     DriverTimingParse(emptyMap(), StateParse(emptyMap(), emptyList()))
-                } else if (timingF1Stream == null && completedPrimary != null) {
+                } else if (timingF1Stream == null && completedPrimary != null && completedPrimary.laps.isNotEmpty()) {
                     checkpoint("tower-history", "reused ordered primary index; supplement unavailable")
                     completedPrimary
                 } else withContext(Dispatchers.Default) {
@@ -1527,7 +1534,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                     (timingF1Stream?.reader() ?: "".reader().buffered()).useLines { supplement ->
                                     DriverTimingParser.parseArchiveLines(lines, supplement, initialStart,
                                         ordered, accumulator, nativeRequested(), report, checkActive = { job.ensureActive() },
-                                        progressWindow = { previewRange }) { through, buildLaps ->
+                                        progressWindow = { previewRange },
+                                        onPrimaryCoverage={primaryVerifiedEmpty=it}) { through, buildLaps ->
                                         val target = targetUtc(initialStart)
                                         val from = (target - 90_000L).coerceAtLeast(0L)
                                         val until = minOf(through, target + 120_000L)
@@ -1543,6 +1551,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                         if (!towerPreviewPending.get() && through >= target &&
                                             (!coversTarget || publishedThrough?.let { until - it >= 30_000L && target > it - 10_000L } == true)) {
                                             previewRange = from..until
+                                            val seekEpoch=previewGeneration()
                                             val laps = buildLaps()
                                             if (laps.values.any { it.hasRankAt(target) }) {
                                                 if (towerPreviewPending.compareAndSet(false, true)) {
@@ -1559,7 +1568,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                                             val current = targetUtc(initialStart)
                                                             val currentCovered = current >= (towerFromUtc ?: Long.MIN_VALUE) &&
                                                                 current <= towerThroughUtc && partialHistory.laps.values.any { it.hasRankAt(current) }
-                                                            if (towerIndexed || current !in from..until ||
+                                                            if (towerIndexed || previewGeneration()!=seekEpoch || current !in from..until ||
                                                                 (currentCovered && until < towerThroughUtc)) return@launch
                                                             partialClock = initialStart
                                                             towerThroughUtc = until
@@ -1584,13 +1593,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        primaryVerifiedEmpty=false
                         progress("PARSE FAIL timing history · ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
                         DriverTimingParse(emptyMap(), StateParse(emptyMap(), emptyList()))
                     }
                 }
                 withContext(Dispatchers.Main) {
                     partialClock = initialStart
-                    towerIndexed = history.laps.isNotEmpty()
+                    towerIndexed = history.laps.isNotEmpty() || primaryVerifiedEmpty
                     // Failed full parse is not authoritative empty data. Keep only
                     // the existing clock-covered preview while the owner retries.
                     if (towerIndexed) {
@@ -1661,7 +1671,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             val streamStart = cachedMap?.startUtc ?: positionReport?.streamStart
                 ?.takeIf { abs(it - initialStart) > STREAM_START_SLACK_MS } ?: initialStart
             withContext(Dispatchers.Main) {
-                positionsIndexed = built.isNotEmpty()
+                positionsIndexed = cachedMap!=null || built.isNotEmpty() ||
+                    positionReport?.let{it.inputRecords>0&&it.decodedRecords==it.inputRecords&&it.malformedRecords==0}==true
                 if (positionsIndexed) {
                     partialMapClock = streamStart
                     partialTracks = built
@@ -1685,7 +1696,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             // Never publish/cache an incomplete core as authoritative. The existing
             // TimingWorkCoordinator retries with backoff; the same publication
             // owner retains only genuinely covered panels in the meantime.
-            if (built.isEmpty() || initialHistory.laps.isEmpty()) {
+            val complete=withContext(Dispatchers.Main.immediate){positionsIndexed&&towerIndexed}
+            if (!complete) {
                 throw IOException("Incomplete replay topics: map=${built.isNotEmpty()} tower=${initialHistory.laps.isNotEmpty()}")
             }
             // Heartbeat anchors the stream clock. Some sessions have bad offsets; the cars' own
@@ -1728,7 +1740,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             type = type, drivers = drivers, tracks = tracks, states = states, outline = outline,
             hasStartFinish = hasStartFinish, corners = emptyList(), startUtcMs = startUtc,
             circuitKey = ref.circuitKey, laps = laps, radioBase = BASE + path, geometry = geometry,
-        ).apply { archivePartial = true }
+        ).apply { archivePartial = true; positionsIndexed=true;towerIndexed=true }
         val previewStarted = android.os.SystemClock.elapsedRealtime()
         val previewTarget = playhead() ?: ReplayPlayhead(replayPositionMs, watchedUtc, timingOffsetMs)
         val previewLease = previewTarget.previewGeneration
@@ -1751,6 +1763,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext false
                 onPartial(covered.partial().apply {
                     publicationStage = ReplayTimingStage.SAVED_WINDOW
+                    positionsIndexed=false;towerIndexed=false
                     previewTowerFromUtc = covered.previewTowerFromUtc ?: firstTrackUtc
                     towerThroughUtc = covered.previewTowerThroughUtc ?: lastTrackUtc ?: Long.MIN_VALUE
                 })

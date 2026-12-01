@@ -29,7 +29,10 @@ internal class ReplayStartupPublication {
             return next
         }
         next.previewMapClockUtc?.let { measuredMapClock = it }
-        if (next.publicationStage == ReplayTimingStage.SAVED_WINDOW) saved = next else {
+        if (next.publicationStage == ReplayTimingStage.SAVED_WINDOW) {
+            // Do not keep an old disk owner over two completed topics.
+            if(topics?.positionsIndexed!=true||topics?.towerIndexed!=true)saved=next
+        } else {
             topics = next
             // Once each source is complete, a saved disk window no longer
             // owns any backing arrays or an older geometry/driver snapshot.
