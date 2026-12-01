@@ -54,15 +54,23 @@ internal class CastTimingSaturationTracker {
             reset(now)
         }
         if (!advancing || !requestedMap) { reset(now); last = now; return }
+        // A repeated observation in the same scheduler tick cannot add coverage.
+        if (now == last) return
         if (last != Long.MIN_VALUE && now - last > 1_500L) {
             missing++
             badSince = Long.MIN_VALUE; reported = false
         }
         last = now
         if (now < settleUntil) return
-        if (invalidCoverage == null) missing++ else measured++
-        if (invalidCoverage == true) saturated++
-        if (invalidCoverage == false) { badSince = Long.MIN_VALUE; reported = false; return }
+        if (invalidCoverage == null) {
+            missing++
+            // Unknown coverage breaks the run of measured saturation.
+            badSince = Long.MIN_VALUE; reported = false
+            return
+        }
+        measured++
+        if (invalidCoverage) saturated++
+        else { badSince = Long.MIN_VALUE; reported = false; return }
         if (badSince == Long.MIN_VALUE) badSince = now
         val age = now - badSince
         longest = maxOf(longest, age)

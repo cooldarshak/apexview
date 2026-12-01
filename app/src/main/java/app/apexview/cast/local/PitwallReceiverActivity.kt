@@ -266,6 +266,7 @@ class PitwallReceiverActivity : ComponentActivity() {
 
     private var frameDiagnostics: app.apexview.WindowFrameDiagnostics? = null
     private val timingSaturation = app.apexview.cast.CastTimingSaturationTracker()
+    private val receiverClockProbeGate = ReceiverClockProbeGate()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -575,10 +576,12 @@ class PitwallReceiverActivity : ComponentActivity() {
                         FcastProtocol.TIMING -> if (timingPeer && body != null) {
                             if (body.optString("kind") == "clockProbe") {
                                 val current = player
-                                if (approved && active && current != null && !loadingRequested) {
-                                    CastTimingClockProbe.reply(body, playbackId(), timingState.clockEpoch,
+                                val transport = connection
+                                if (approved && active && transport != null && current != null &&
+                                    !loadingRequested && current.playbackState == Player.STATE_READY) {
+                                    receiverClockProbeGate.reply(transport, body, playbackId(), timingState.clockEpoch,
                                         controllerPosition(), current.isPlaying, current.playbackParameters.speed)?.let {
-                                        connection?.sendOptionalClock(it)
+                                        transport.sendOptionalClock(it)
                                     }
                                 }
                                 return
@@ -1083,7 +1086,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         controlsJob?.cancel(); controlsJob = null
         receiverControlsFocused = false; captionSettingsMenu = false
         active = false
-        timingState.clear(); timingReported = false; lastTimingHealthAtMs = -1L
+        timingState.clear(); receiverClockProbeGate.clear(); timingReported = false; lastTimingHealthAtMs = -1L
         receiverCaptionTracks = emptyList(); receiverCaptionTrackCount = 0
         directQuality = VideoQuality.AUTO; directQualityOffers = org.json.JSONArray(); directActualInput = null
         pendingNativeAudio = null; submittedNativeAudio = null

@@ -111,3 +111,24 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
         }
     }
 }
+
+/** Receiver-side replay fence. A probe has meaning only for its current
+ * authenticated transport, load and clock epoch. Invalid samples never advance it. */
+internal class ReceiverClockProbeGate {
+    private var owner: Any? = null
+    private var loadId = ""
+    private var revision = -1L
+    private var sequence = 0L
+    fun clear() { owner = null; loadId = ""; revision = -1L; sequence = 0L }
+
+    fun reply(transport: Any, body: JSONObject, load: String, epoch: Long,
+              position: Long, running: Boolean, speed: Float): JSONObject? {
+        val result = CastTimingClockProbe.reply(body, load, epoch, position, running, speed) ?: return null
+        val next = result.getLong("probeSequence")
+        if (owner === transport && loadId == load) {
+            if (epoch < revision || (epoch == revision && next <= sequence)) return null
+        }
+        owner = transport; loadId = load; revision = epoch; sequence = next
+        return result
+    }
+}

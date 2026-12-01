@@ -85,6 +85,46 @@ class FcastProtocolTest {
             }
         }
     }
+    @Test fun optionalClockRoundTripUsesReceiverTruthAndRejectsReplayedWireSamples() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var now = 1000L
+        val sender = CastTimingClockProbe { now }
+        val receiver = ReceiverClockProbeGate()
+        val owner = Any()
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            Socket(server.inetAddress, server.localPort).use { phone ->
+                val tv = server.accept()
+                val requests = LinkedBlockingQueue<JSONObject>()
+                val connection = FcastConnection(scope, tv, { packet ->
+                    if (packet.opcode == FcastProtocol.TIMING) packet.body?.let { requests.add(it) }
+                }, {})
+                connection.start()
+                phone.soTimeout = 3000
+                try {
+                    val request = requireNotNull(sender.request("load", 3))
+                    FcastProtocol.write(phone.getOutputStream(), FcastProtocol.Packet(FcastProtocol.TIMING, request))
+                    val received = requireNotNull(requests.poll(3, TimeUnit.SECONDS))
+                    val reply = requireNotNull(receiver.reply(owner, received, "load", 3, 20_000, true, 1.5f))
+                    assertTrue(connection.sendOptionalClock(reply))
+                    now += 100
+                    val packet = requireNotNull(FcastProtocol.read(phone.getInputStream()))
+                    assertEquals(FcastProtocol.TIMING, packet.opcode)
+                    assertTrue(sender.accept(requireNotNull(packet.body), "load", 3))
+                    assertEquals(20_075L, sender.position("load", 3, true, 1.5f, 0))
+                    repeat(600) { assertNull(receiver.reply(owner, received, "load", 3, 20_001, true, 1.5f)) }
+                    assertFalse(sender.accept(requireNotNull(packet.body), "load", 3))
+                    now += 1_001
+                    assertNull(sender.position("load", 3, true, 1.5f, 0))
+                    val seek = requireNotNull(sender.request("load", 4))
+                    assertNull(receiver.reply(owner, received, "load", 4, 7_000, false, 1f))
+                    val fresh = requireNotNull(receiver.reply(owner, seek, "load", 4, 7_000, false, 1f))
+                    assertTrue(sender.accept(fresh, "load", 4))
+                    assertEquals(7_000L, sender.position("load", 4, false, 1f, 0))
+                } finally { connection.close(); scope.cancel() }
+            }
+        }
+    }
+
     @Test fun controlsAndLayoutTravelInOrderOverARealSocketAndClosingReleasesReader() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val messages = LinkedBlockingQueue<FcastProtocol.Packet>()

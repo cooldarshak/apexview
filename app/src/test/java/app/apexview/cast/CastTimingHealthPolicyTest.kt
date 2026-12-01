@@ -1,5 +1,6 @@
 package app.apexview.cast
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,20 @@ class CastTimingHealthPolicyTest {
         org.junit.Assert.assertEquals(1L, tracker.snapshot().sustainedEpisodes)
         tracker.observe("load", 2, 11_000, true, true, true)
         org.junit.Assert.assertEquals(0L, tracker.snapshot().measured)
+    }
+
+    @Test fun repeatedAndMissingSamplesCannotManufactureMeasuredSaturation() {
+        val tracker = CastTimingSaturationTracker()
+        for (now in 0L..2_000L step 1_000L) tracker.observe("load", 1, now, true, true, true)
+        repeat(600) { tracker.observe("load", 1, 2_000, true, true, true) }
+        assertEquals(1L, tracker.snapshot().measured)
+        tracker.observe("load", 1, 3_000, true, true, null)
+        tracker.observe("load", 1, 4_000, true, true, true)
+        tracker.observe("load", 1, 5_000, true, true, true)
+        assertEquals(3L, tracker.snapshot().measured)
+        assertEquals(1L, tracker.snapshot().missing)
+        assertEquals(1_000L, tracker.snapshot().longestMs)
+        assertEquals(0L, tracker.snapshot().sustainedEpisodes)
     }
 
     @Test fun detectsMapStallWithoutBlamingHealthyTower() {

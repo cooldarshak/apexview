@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {attachCastScene,NAMESPACE,ReceiverDrawGate} from '../web/cast/cast-scene-controller.mjs';
 import {quads} from '../app/src/main/assets/cast/receiver-model.mjs';
+import {TimingChunks} from '../web/cast/timing-receiver.mjs';
 const drawGate=new ReceiverDrawGate();
 assert.equal(drawGate.needsDraw(1,1,1280,720),true);
 drawGate.presented(1,1,1280,720);
@@ -142,4 +143,18 @@ assert.equal(messages.length,before+2);
 mediaInfo={contentId:'timed',customData:{playbackId:'timed1'}};
 custom({senderId:'phone',data:{...nextEpoch,probeSequence:2}});
 assert.equal(messages.length,before+3);
+// Chunk bytes from different clock epochs cannot be assembled as one message.
+const assembly=new TimingChunks();
+const payload=Buffer.from(JSON.stringify({kind:'geometry',id:'fixture'}));
+const cut=8;
+const piece=(i,data)=>({kind:'chunk',id:'same',index:i,count:2,data:data.toString('base64')});
+assert.equal(assembly.accept(piece(0,payload.subarray(0,cut)),0,1),null);
+assert.throws(()=>assembly.accept(piece(1,payload.subarray(cut)),1,2));
+assembly.clear();
+assert.equal(assembly.accept(piece(0,payload.subarray(0,cut)),2,2),null);
+assert.deepEqual(assembly.accept(piece(1,payload.subarray(cut)),3,2),{kind:'geometry',id:'fixture'});
+mediaInfo={contentId:'timed',customData:{playbackId:'previous'}};
+assert.equal(channel.isAdopted(),false);
+mediaInfo={contentId:'timed',customData:{playbackId:'timed1'}};
+assert.equal(channel.isAdopted(),true);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');
