@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.LayoutDirection
  * Text layout, semantics and focus remain in Compose, visual draw suppressed
  * only for the explicit clear raw panel candidate. */
 internal class HudTowerTextCapture(private val density:Density,private val direction:LayoutDirection) {
-    var suppressVisuals by mutableStateOf(true)
+    var suppressVisuals by mutableStateOf(false)
     private data class Item(val token:Any,var layout:TextLayoutResult?=null,var position:Offset?=null,
         var asset:OverlaySpriteAsset?=null)
     private val items=LinkedHashMap<String,Item>()

@@ -25,6 +25,10 @@ import app.apexview.ViewerLayers
 import app.apexview.offlineHudTiming
 import app.apexview.MapMode
 import app.apexview.CaptionAppearance
+import app.apexview.TrackFlags
+import app.apexview.LocalHudProofFlagAlpha
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.media3.common.Player
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
@@ -125,6 +129,7 @@ class BakedCastCaptureAndroidTest {
         val timing=if(production)offlineHudTiming()else null
         val cueFixture=if(production)OfflineHudCuePlayer()else null
         val videoColor=java.util.concurrent.atomic.AtomicInteger(Color.RED)
+        val flagAlpha=mutableFloatStateOf(.35f)
         var childRevision=0L
         var childKnown=true
         var child:RenderNode?=null
@@ -230,11 +235,11 @@ class BakedCastCaptureAndroidTest {
                 }}
                 val view = ComposeView(activity).apply {
                     setContent {
-                        if(production){AppTheme {
+                        if(production){AppTheme { CompositionLocalProvider(LocalHudProofFlagAlpha provides flagAlpha){
                             ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
                                 emptyList(),false,true,overlay,true,ownership)
                             SideEffect{firstOverlay.countDown()}
-                        }}else Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
+                        }}}else Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
                             val isMoved = moved.value
                             if(nested) drawContext.canvas.nativeCanvas.drawRenderNode(checkNotNull(child))
                             else drawRect(androidx.compose.ui.graphics.Color.Green.copy(alpha = 0.5f),
@@ -311,6 +316,9 @@ class BakedCastCaptureAndroidTest {
                 changed("pit travel direction") {app!!.pitCircleFlipped=!app!!.pitCircleFlipped}
                 changed("pit gap selection") {app!!.pitGapsToLeader=!app!!.pitGapsToLeader}
                 changed("visibility") {app!!.installOfflineHudProof(current,25_000L,640f,400f,mode=MapMode.OFF,withTower=true)}
+                val ending=offlineHudTiming(fixtureFlags=TrackFlags(emptyList(),listOf(0L to 4),safetyCarIn=listOf(1L)))
+                changed("flag publication") {app!!.installOfflineHudProof(ending,25_000L,640f,400f)}
+                changed("same-clock ending pulse") {flagAlpha.floatValue=.9f}
                 changed("source replacement",requirePixels=false) {app!!.installOfflineHudProof(offlineHudTiming(),25_000L,640f,400f)}
                 // Unknown cue ownership must allow a real fresh draw, never reuse.
                 val unknownBitmap=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888).apply{eraseColor(Color.GREEN)}
@@ -325,6 +333,7 @@ class BakedCastCaptureAndroidTest {
                 val unsupported=read();assertTrue("Unowned cue fresh parity",same(unsupported,read(forceFresh=true)))
                 instrumentation.runOnMainSync{cueFixture!!.publish("")}
                 awaitRevision()
+                unknownBitmap.recycle()
                 assertEquals(0L,checkNotNull(capture).captureFailureCount)
                 return
             }
@@ -378,6 +387,7 @@ class BakedCastCaptureAndroidTest {
 
 /** In-process synthetic Player cue publication; no media/network/DRM access.
  * The real ComposedCaptionOverlay installs and removes its real listener. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private class OfflineHudCuePlayer {
     private val listeners=LinkedHashSet<Player.Listener>()
     private var group=CueGroup(emptyList(),0L)

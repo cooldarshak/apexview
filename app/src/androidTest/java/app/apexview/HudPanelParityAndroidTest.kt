@@ -1,0 +1,282 @@
+package app.apexview
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.apexview.scene.SingleDecoderSceneTestActivity
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.math.abs
+
+/** Actual clear production map/tower painters, embedded hardware surfaces
+ * and window input. Screen readback exists ONLY in this synthetic offline
+ * instrumentation fixture; never on an entitled or protected video surface. */
+@RunWith(AndroidJUnit4::class)
+class HudPanelParityAndroidTest {
+    private enum class Host { CONTROL, RAW, COMBINED_RAW, HWUI, COMBINED_HWUI }
+    private data class Fixture(val epoch:Int,val host:Host,val map:MapMode,val alpha:Float,
+        val both:Boolean=false,val ending:Boolean=false,val overlap:Boolean=false,
+        val time:Long=8_000L,val width:Int=440,val height:Int=300,val interactive:Boolean=false)
+
+    private class Harness:AutoCloseable {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,
+            SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
+        val baseline=HudRawSurfaceAdmission.count()
+        val current=mutableStateOf(Fixture(0,Host.CONTROL,MapMode.TRACK,1f))
+        val pulse=mutableFloatStateOf(.35f)
+        val selected=java.util.concurrent.atomic.AtomicReference<String?>()
+        val held=java.util.concurrent.atomic.AtomicReference<String?>()
+        val timing=offlineHudTiming()
+        private val old=listOf(OverlayAtlasExperiment.rawSurface,OverlayAtlasExperiment.completeRawMap,
+            OverlayAtlasExperiment.completeRawTower,OverlayAtlasExperiment.recording,OverlayAtlasExperiment.requested,
+            OverlayAtlasExperiment.instancing,OverlayAtlasExperiment.damage)
+        lateinit var view:ComposeView
+        var epoch=0
+        init {
+            instrumentation.runOnMainSync{
+                view=ComposeView(activity).apply{
+                    setContent { AppTheme {
+                        val f=current.value
+                        key(f.epoch) {
+                            CompositionLocalProvider(LocalHudProofFlagAlpha provides pulse){
+                                Box(Modifier.fillMaxSize().background(Color.Black)){
+                                    val content:@Composable ()->Unit={
+                                        val map:@Composable (Modifier)->Unit={modifier->
+                                            BoxWithConstraints(modifier){
+                                                if(f.map!=MapMode.OFF){
+                                                    val d=LocalDensity.current
+                                                    val w=with(d){maxWidth.toPx()};val h=with(d){maxHeight.toPx()}
+                                                    val backend=if(f.host==Host.RAW||f.host==Host.COMBINED_RAW)OverlayRendererMode.GLES else OverlayRendererMode.COMPOSE
+                                                    val cars=remember(f.time){timing.tracks.entries.mapNotNull{(n,tr)->
+                                                        tr.at(f.time)?.let{(x,y)->Car(n,x,y,LapState.PUSH)}
+                                                    }}
+                                                    val flags=FlagPicture(if(f.ending)TrackCondition.SAFETY_CAR_ENDING else TrackCondition.CLEAR,mapOf(2 to 2))
+                                                    val targets:(@Composable (List<Pair<String,Offset>>)->Unit)?=if(f.interactive)
+                                                        ({points->DriverFocusTargets(points,20f,{selected.set(it)},{held.set(it)})}) else null
+                                                    // The raw candidate deliberately returns to control for independently
+                                                    // drawn controls/focus. HWUI retains real interaction in its host.
+                                                    val mode=hudPanelMode(backend,f.alpha,f.interactive)
+                                                    when(f.map){
+                                                        MapMode.TRACK->TrackDrawingContent(timing,w,h,0f,f.alpha,5f,8f,f.time,cars,
+                                                            null,flags,leader="1",rendererMode=mode,targets=targets)
+                                                        MapMode.EDGE->EdgeDrawingContent(timing,w,h,26f,8f,f.alpha,f.time,cars,
+                                                            null,flags,leader="1",dotSizeDp=5f,labelSizeSp=8f,rendererMode=mode,targets=targets)
+                                                        MapMode.PIT->{
+                                                            val data=PitCircleData(85_000L,cars.filter{it.number!="3"}.mapIndexed{i,c->
+                                                                OnCircle(c,(i/21f+.01f).mod(1f),i.toFloat())
+                                                            },mapOf("3" to .1f),cars.associate{it.number to "+0.321"},
+                                                                "1",.35f,"4" to 500L,1f,.1f,.2f,listOf(1 to .2f,2 to .6f),
+                                                                15,3,22_000L,2,true,false,flags.track)
+                                                            PitCircleDrawing(timing,data,w,h,Offset(w/2,h/2),
+                                                                (minOf(w,h)/2-40f).coerceAtLeast(5f),f.alpha,mode,f.time){
+                                                                points->targets?.invoke(points)
+                                                            }
+                                                        }
+                                                        MapMode.OFF->Unit
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        val tower:@Composable (Modifier)->Unit={modifier->
+                                            Box(modifier){
+                                                val sample=remember(f.time){OverlayTowerSampler(timing).sample(f.time)}
+                                                val backend=if(f.host==Host.RAW||f.host==Host.COMBINED_RAW)OverlayRendererMode.GLES else OverlayRendererMode.COMPOSE
+                                                TimingTowerContents(timing,sample.rows,sample.header,sample.tyres,sample.speeds,
+                                                    "1","km/h",false,normalizedSectors=sample.normalizedSectors,
+                                                    rendererMode=backend,sampleMediaTimeMs=f.time){selected.set(it)}
+                                            }
+                                        }
+                                        if(f.both&&f.overlap){
+                                            Box(Modifier.fillMaxSize()){
+                                                map(Modifier.fillMaxSize())
+                                                tower(Modifier.fillMaxSize().padding(start=30.dp))
+                                            }
+                                        }else if(f.both){
+                                            Row(Modifier.fillMaxSize()){
+                                                val mm=Modifier.weight(1.25f).fillMaxHeight()
+                                                val tm=Modifier.weight(1f).fillMaxHeight()
+                                                if(f.host==Host.HWUI){HudPanelSurface(mm,true){map(Modifier.fillMaxSize())}
+                                                    HudPanelSurface(tm,true){tower(Modifier.fillMaxSize())}}
+                                                else {map(mm);tower(tm)}
+                                            }
+                                        }else if(f.host==Host.HWUI)HudPanelSurface(Modifier.fillMaxSize(),true){map(Modifier.fillMaxSize())}
+                                        else map(Modifier.fillMaxSize())
+                                    }
+                                    when(f.host){
+                                        Host.COMBINED_RAW->HudCombinedRawSurface(Modifier.fillMaxSize(),content)
+                                        Host.COMBINED_HWUI->HudPanelSurface(Modifier.fillMaxSize(),true,content)
+                                        else->content()
+                                    }
+                                }
+                            }
+                        }
+                    }}
+                }
+                activity.root.addView(view,FrameLayout.LayoutParams(current.value.width,current.value.height))
+            }
+        }
+        private fun <T> main(block:()->T):T {
+            val result=java.util.concurrent.atomic.AtomicReference<T>()
+            instrumentation.runOnMainSync{result.set(block())}
+            return result.get()
+        }
+        private fun allViews(root:View):List<View> = buildList {
+            add(root)
+            if(root is ViewGroup)for(i in 0 until root.childCount)addAll(allViews(root.getChildAt(i)))
+        }
+        fun rawCount()=main{allViews(view).filterIsInstance<OverlayRawMarkerView>().count{it.presented&&it.rawRole.endsWith("-full-raw")}}
+        fun hwuiCount()=main{allViews(view).filterIsInstance<HudPanelSurfaceView>().count{it.active}}
+        fun rawHosts()=main{allViews(view).filterIsInstance<OverlayRawMarkerView>().size}
+        fun await(label:String,condition:()->Boolean){
+            val deadline=SystemClock.uptimeMillis()+12_000
+            while(SystemClock.uptimeMillis()<deadline){
+                if(condition()){instrumentation.waitForIdleSync();SystemClock.sleep(200);return}
+                SystemClock.sleep(35)
+            }
+            error("Timed out: $label")
+        }
+        fun set(f:Fixture,raw:Int,hwui:Int){
+            main{
+                OverlayAtlasExperiment.rawSurface=f.host==Host.RAW||f.host==Host.COMBINED_RAW
+                OverlayAtlasExperiment.completeRawMap=OverlayAtlasExperiment.rawSurface
+                OverlayAtlasExperiment.completeRawTower=OverlayAtlasExperiment.rawSurface
+                OverlayAtlasExperiment.recording=true
+                OverlayAtlasExperiment.requested=false
+                OverlayAtlasExperiment.instancing=false
+                OverlayAtlasExperiment.damage=false
+                view.layoutParams=FrameLayout.LayoutParams(f.width,f.height)
+                current.value=f.copy(epoch=++epoch)
+            }
+            await("panel activation ${f.host}/${f.map}/${f.alpha}"){rawCount()==raw&&hwuiCount()==hwui&&
+                main{view.width==f.width&&view.height==f.height}&&
+                (raw>0||rawHosts()==0)}
+        }
+        fun picture():IntArray {
+            val bounds=main{val xy=IntArray(2);view.getLocationOnScreen(xy);intArrayOf(xy[0],xy[1],view.width,view.height)}
+            val bitmap=checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try{
+                check(bounds[0]>=0&&bounds[1]>=0&&bounds[0]+bounds[2]<=bitmap.width&&bounds[1]+bounds[3]<=bitmap.height)
+                return IntArray(bounds[2]*bounds[3]).also{bitmap.getPixels(it,0,bounds[2],bounds[0],bounds[1],bounds[2],bounds[3])}
+            }finally{bitmap.recycle()}
+        }
+        fun alpha(value:Float){main{pulse.floatValue=value};SystemClock.sleep(400)}
+        fun touch(x:Float,y:Float,long:Boolean=false,endY:Float=y){
+            val xy=main{IntArray(2).also{view.getLocationOnScreen(it)}}
+            val down=SystemClock.uptimeMillis()
+            fun event(action:Int,px:Float,py:Float){
+                val e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,xy[0]+px,xy[1]+py,0)
+                e.source=InputDevice.SOURCE_TOUCHSCREEN
+                try{assertTrue(instrumentation.uiAutomation.injectInputEvent(e,true))}finally{e.recycle()}
+            }
+            event(MotionEvent.ACTION_DOWN,x,y)
+            if(long)SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout()+150L)
+            if(endY!=y)repeat(10){i->SystemClock.sleep(16);event(MotionEvent.ACTION_MOVE,x,y+(endY-y)*(i+1)/10)}
+            event(MotionEvent.ACTION_UP,x,endY)
+            instrumentation.waitForIdleSync()
+        }
+        fun key(code:Int){instrumentation.sendKeyDownUpSync(code);instrumentation.waitForIdleSync()}
+        override fun close(){
+            main{
+                activity.root.removeView(view)
+                OverlayAtlasExperiment.rawSurface=old[0];OverlayAtlasExperiment.completeRawMap=old[1]
+                OverlayAtlasExperiment.completeRawTower=old[2];OverlayAtlasExperiment.recording=old[3]
+                OverlayAtlasExperiment.requested=old[4];OverlayAtlasExperiment.instancing=old[5];OverlayAtlasExperiment.damage=old[6]
+                activity.finish()
+            }
+            await("all raw/HWUI owners retired"){HudRawSurfaceAdmission.count()==baseline}
+        }
+    }
+    // Compare actual composited RGB over the same black clear host. Raster
+    // antialiasing differences are tolerated at a small bounded fraction;
+    // no average-only test can hide a blank candidate or missing panel.
+    private fun parity(label:String,a:IntArray,b:IntArray,allowInvisible:Boolean=false){
+        assertEquals(a.size,b.size)
+        val visible=a.count{(it and 0xffffff)!=0}
+        if(!allowInvisible)assertTrue("$label control is blank",visible>100)
+        var different=0;var total=0L
+        for(i in a.indices){
+            val d=maxOf(abs((a[i] shr 16 and 255)-(b[i] shr 16 and 255)),
+                abs((a[i] shr 8 and 255)-(b[i] shr 8 and 255)),abs((a[i] and 255)-(b[i] and 255)))
+            total+=d;if(d>36)different++
+        }
+        assertTrue("$label widespread pixel difference $different/${a.size}",different<=a.size*.045)
+        assertTrue("$label mean channel difference ${total.toDouble()/a.size}",total.toDouble()/a.size<=4.5)
+        if(!allowInvisible)assertTrue("$label candidate blank",b.count{(it and 0xffffff)!=0}>100)
+    }
+
+    @Test fun actualTrackEdgePitFullRawAndHwuiAlphaAndEndingParity(){
+        Harness().use{h->
+            for(map in listOf(MapMode.TRACK,MapMode.EDGE,MapMode.PIT))for(alpha in listOf(0f,.55f,1f)){
+                val f=Fixture(0,Host.CONTROL,map,alpha,ending=map!=MapMode.PIT)
+                h.set(f,0,0);val expected=h.picture()
+                h.set(f.copy(host=Host.RAW),1,0)
+                parity("$map raw alpha $alpha",expected,h.picture(),alpha==0f&&map!=MapMode.PIT)
+                h.set(f.copy(host=Host.HWUI),0,1)
+                parity("$map HWUI alpha $alpha",expected,h.picture(),alpha==0f&&map!=MapMode.PIT)
+            }
+            val f=Fixture(0,Host.CONTROL,MapMode.TRACK,.65f,both=true,ending=true)
+            h.set(f,0,0);val control=h.picture()
+            h.set(f.copy(host=Host.RAW),2,0);parity("two independent",control,h.picture())
+            h.set(f.copy(host=Host.COMBINED_RAW),1,0);parity("one combined raw",control,h.picture())
+            val before=h.picture();h.alpha(.85f)
+            assertFalse("Paused ending pulse did not redraw",before.contentEquals(h.picture()))
+            h.set(f.copy(host=Host.COMBINED_HWUI),0,1)
+            h.set(f,0,0);val pulseControl=h.picture()
+            h.set(f.copy(host=Host.COMBINED_HWUI),0,1);parity("combined HWUI",pulseControl,h.picture())
+            h.set(f.copy(overlap=true),0,0);val overlapControl=h.picture()
+            h.set(f.copy(host=Host.COMBINED_RAW,overlap=true),0,0)
+            parity("overlapping combined fallback",overlapControl,h.picture())
+        }
+    }
+
+    @Test fun actualTowerScrollMapTapHoldDpadAndPanelRecreation(){
+        Harness().use{h->
+            // One real Edge target at a known perimeter: verify actual tap
+            // and hold using the existing driver target composable.
+            val f=Fixture(0,Host.CONTROL,MapMode.EDGE,.7f,both=true,interactive=true)
+            h.set(f,0,0);val before=h.picture()
+            // Tower occupies the right half. A row tap must still reach its
+            // original LazyColumn through the raw-to-control handoff.
+            h.touch(350f,70f)
+            h.await("driver selection"){h.selected.get()!=null}
+            h.selected.set(null)
+            h.touch(350f,235f,endY=75f)
+            assertFalse("Tower scroll did not change visible rows",before.contentEquals(h.picture()))
+            h.touch(350f,70f);h.await("scrolled driver selection"){h.selected.get()!=null}
+            // The exact same production targets remain focusable by a D-pad.
+            h.key(KeyEvent.KEYCODE_DPAD_DOWN);h.key(KeyEvent.KEYCODE_DPAD_CENTER)
+            h.set(f.copy(host=Host.HWUI),0,2)
+            h.selected.set(null);h.touch(350f,70f)
+            h.await("embedded tower tap"){h.selected.get()!=null}
+            // Recreate geometry while the media time is unchanged.
+            h.set(f.copy(host=Host.HWUI,width=400,height=280),0,2)
+            assertTrue(h.picture().any{it and 0xffffff!=0})
+            // Interactive raw map does not install a topmost raw map plane;
+            // tower raw owner retires on the first real touch.
+            h.set(f.copy(host=Host.RAW),1,0)
+            h.touch(350f,70f,long=true)
+            h.await("raw tower interaction returned to Compose"){h.rawHosts()==0}
+            h.set(f.copy(host=Host.CONTROL,time=25_000),0,0)
+            assertTrue(h.picture().any{it and 0xffffff!=0})
+        }
+    }
+}

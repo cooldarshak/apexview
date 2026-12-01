@@ -50,6 +50,7 @@ def expected_gates(mode, proof):
     integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,
         gate("SurfaceDecoderSceneInstrumentationTest",1),gate("SingleDecoderSceneInstrumentationTest",1),
         gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",4),
+        gate("HudPanelParityAndroidTest",2),
         gate("ArchiveSegmentDeliveryAndroidTest",2),tls]
     minified = [gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]

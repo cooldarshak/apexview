@@ -18,6 +18,7 @@ internal class BakedViewerRevisions {
     private var rootKey:List<Any?>?=null
     private var expected:Set<String> = emptySet()
     private var recorded:List<Long>?=null
+    private var recordedGeneration=-1L
     private val rootWake=mutableLongStateOf(0L)
     private var wakeSerial=0L
     // Observed in the actual root draw, not in composition. A changed child
@@ -27,7 +28,7 @@ internal class BakedViewerRevisions {
     fun childChanged(){recorded=null;rootWake.longValue=++wakeSerial}
     // Unknown-but-drawn content can submit fresh. An incomplete replacement
     // sprite plane cannot submit even a fresh partial frame.
-    fun captureReady():Boolean=children.values.all{try{it.ready()}catch(_:RuntimeException){false}}
+    fun captureReady():Boolean=rootKey!=null&&recordedGeneration==generation&&children.values.all{try{it.ready()}catch(_:RuntimeException){false}}
     private var nextRole=0L
     fun allocateRole(prefix:String):String="$prefix:${++nextRole}"
     fun configure(key:List<Any?>,roles:Set<String>){
@@ -42,7 +43,8 @@ internal class BakedViewerRevisions {
     fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read,{true})
     private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?,ready:()->Boolean):Boolean{
         check(token !in children)
-        if(children.size>=MAX_BAKED_VISUAL_OWNERS){overflow++;generation++;childChanged();return false}
+        val required=role!=null&&!supplemental&&role in expected
+        if(children.size>=MAX_BAKED_VISUAL_OWNERS||(!required&&children.size>=MAX_BAKED_VISUAL_OWNERS-2)){overflow++;generation++;childChanged();return false}
         children[token]=Child(role,supplemental,read,ready);generation++;childChanged();return true
     }
     fun remove(token:Any,admitted:Boolean){
@@ -70,8 +72,8 @@ internal class BakedViewerRevisions {
         }
         return result.takeIf{required==expected}
     }
-    fun invalidate(){recorded=null}
-    fun recorded(){recorded=current()}
+    fun invalidate(){recorded=null;recordedGeneration=-1L}
+    fun recorded(){recordedGeneration=generation;recorded=current()}
     fun revision():List<Long>?=current()?.takeIf{it==recorded}
 }
 internal val LocalBakedViewerRevisions=compositionLocalOf<BakedViewerRevisions?>{null}

@@ -42,6 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -336,7 +340,10 @@ internal fun TimingTowerContents(
             val fullVisible=rawComplete&&rawPresented
             val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
             androidx.compose.runtime.SideEffect{capture?.suppressVisuals=fullVisible}
-            Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)
+                .then(if(rawComplete&&!bakedOwned)Modifier.pointerInput(Unit){
+                    awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);rawInteraction=true}
+                }else Modifier)) {
             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp)) {
                 TowerSessionHeader(header,capture)
                 TowerHeader(capture)
