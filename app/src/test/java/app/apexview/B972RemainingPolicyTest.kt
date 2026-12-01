@@ -36,6 +36,36 @@ class B972RemainingPolicyTest {
         assertEquals(1_000L, slots.reserve("https://a:443", 1_000L))
     }
 
+    @Test fun concludedRetryTasksReleaseFutureTailWithoutMovingOtherDeadlines() {
+        var now = 1000L
+        val slots = SharedOriginRetrySlots({ now }, spacingMs = 250L, horizonMs = 3000L, maxOrigins = 1)
+        assertEquals(1000L, slots.reserve("https://a:443", 1000L, 1L, 11L))
+        assertEquals(1250L, slots.reserve("https://a:443", 1000L, 1L, 12L))
+        assertEquals(1500L, slots.reserve("https://a:443", 1000L, 1L, 13L))
+        slots.conclude(12L)
+        assertEquals(1750L, slots.reserve("https://a:443", 1000L, 1L, 14L))
+        slots.conclude(14L)
+        slots.conclude(13L)
+        assertEquals(1250L, slots.reserve("https://a:443", 1000L, 1L, 15L))
+        now = 2000L
+        slots.conclude(11L)
+        slots.conclude(15L)
+        assertEquals(250L, slots.reserve("https://a:443", 0L, 1L, 16L))
+        slots.conclude(16L)
+        now = 2250L
+        assertEquals(0L, slots.reserve("https://b:443", 0L, 1L, 17L))
+    }
+
+    @Test fun conclusionFromOldNetworkCannotClearReplacementTask() {
+        val slots = SharedOriginRetrySlots({ 1000L }, maxOrigins = 1)
+        assertEquals(1000L, slots.reserve("https://a:443", 1000L, 1L, 11L))
+        assertEquals(1000L, slots.reserve("https://b:443", 1000L, 2L, 12L))
+        slots.conclude(11L)
+        assertNull(slots.reserve("https://a:443", 1000L, 2L, 13L))
+        slots.conclude(12L)
+        assertEquals(1000L, slots.reserve("https://a:443", 1000L, 2L, 13L))
+    }
+
     @Test fun liveCatchupCountsInFlightCharactersAndPreservesDataStatusOrder() {
         val inbox = LiveCatchupInbox(maxItems = 4, maxChars = 12L)
         val data = LiveCatchupEvent.Data(LiveConnection.Message("TimingData", "value", 100L, false))

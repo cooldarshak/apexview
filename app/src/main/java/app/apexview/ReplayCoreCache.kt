@@ -420,10 +420,21 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 val maxFiles = if (previewPositionMs == null) 6 else 12
                 val budget = if (previewPositionMs == null) 192L * 1024 * 1024 else 16L * 1024 * 1024
                 var bytes = file.length()
+                var kept = 1
                 destination.listFiles { entry -> entry != file && entry.extension == "bin" }
-                    ?.sortedByDescending { it.lastModified() }?.forEachIndexed { index, entry ->
-                        bytes += entry.length()
-                        if (index >= maxFiles - 1 || bytes > budget) entry.delete()
+                    ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenBy { it.name })
+                    ?.forEach { entry ->
+                        val length = entry.length()
+                        if (kept < maxFiles && length <= budget - bytes) {
+                            bytes += length
+                            kept++
+                        } else if (!entry.delete() && entry.exists()) {
+                            // Failed removal still owns space. Do not pretend it
+                            // was evicted or admit more checkpoints past budget.
+                            bytes += length
+                            kept++
+                            diagnostic("Replay cache eviction failed content=$contentId")
+                        }
                     }
             }
             return true

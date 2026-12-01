@@ -35,6 +35,26 @@ class ReplayCoreCacheTest {
         assertNull(cache.readPreview(100_000L) {})
     }
 
+    @Test fun rejectedLargePreviewDoesNotConsumeBudgetOfSmallerOlderCheckpoint() {
+        val cache = ReplayCoreCache(temporary.root, 804)
+        val folder = temporary.root.resolve("replay-previews").apply { mkdirs() }
+        val tooLarge = folder.resolve("900.bin")
+        java.io.RandomAccessFile(tooLarge, "rw").use { it.setLength(16L * 1024 * 1024) }
+        val smaller = folder.resolve("901.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val now = System.currentTimeMillis()
+        assertTrue(tooLarge.setLastModified(now - 1000))
+        assertTrue(smaller.setLastModified(now - 2000))
+        val times = longArrayOf(1000L, 2000L, 3000L)
+        val timing = SessionTiming("Race", mapOf("1" to DriverInfo("1", "VER", 42)),
+            mapOf("1" to DriverTrack(times, floatArrayOf(0f, 1f, 2f), floatArrayOf(0f, 1f, 2f), 3)),
+            emptyMap(), floatArrayOf(0f,0f,0f,5f,5f,5f,5f,0f), true, emptyList(), 1000L,
+            radioBase = LiveTimingArchive.BASE + "2026/Race/")
+        assertTrue(cache.writePreview(timing, 1000L, 2000L) {})
+        assertTrue(!tooLarge.exists())
+        assertTrue(smaller.exists())
+        assertNotNull(cache.readPreview(1000L) {})
+    }
+
     @Test fun invalidCachedCoordinatesAndUnorderedHistoriesAreRejected() {
         val cache = ReplayCoreCache(temporary.root, 803)
         val driver = mapOf("1" to DriverInfo("1", "VER", 42))

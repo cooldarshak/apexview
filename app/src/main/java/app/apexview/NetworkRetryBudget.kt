@@ -47,9 +47,10 @@ internal object NetworkRetryBudget {
 /**
  * Bound reserved retry deadlines across all Media3 policies and replacement task
  * IDs sharing an origin. No sockets, coroutine jobs, credentials or callbacks
- * are retained. Reservations expire naturally, even when a task is cancelled.
- * This is admission/dephasing, not a guarantee about OS dispatch or initial
- * requests. Actual network generation and one-probe recovery remain separate.
+ * are retained. Concluded tasks release future reservations; already-due slots
+ * retain their short spacing guard. Expiry also bounds abandoned reservations.
+ * This is deadline admission, not a guarantee about OS dispatch, initial
+ * requests or one-probe recovery.
  */
 internal class SharedOriginRetrySlots(
     private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
@@ -57,21 +58,41 @@ internal class SharedOriginRetrySlots(
     private val horizonMs: Long = 30_000L,
     private val maxOrigins: Int = 32,
 ) {
-    private val next = linkedMapOf<String, Long>()
+    private data class Slot(val due: Long, val taskId: Long?)
+    private val slots = linkedMapOf<String, MutableList<Slot>>()
     private var networkHandle: Long? = null
-    @Synchronized fun reserve(origin: String, baseDelay: Long, observedNetwork: Long? = null): Long? {
+
+    private fun prune(now: Long) {
+        slots.values.forEach { list -> list.removeAll { it.due + spacingMs <= now } }
+        slots.entries.removeAll { it.value.isEmpty() }
+    }
+
+    @Synchronized fun conclude(taskId: Long) {
+        val now = nowMs()
+        prune(now)
+        // A retry whose deadline passed may already be on the wire. Preserve
+        // the spacing guard for that slot, but release cancelled future slots.
+        slots.values.forEach { list -> list.removeAll { it.taskId == taskId && it.due > now } }
+        slots.entries.removeAll { it.value.isEmpty() }
+    }
+
+    @Synchronized fun reserve(origin: String, baseDelay: Long, observedNetwork: Long? = null,
+                              taskId: Long? = null): Long? {
         if (observedNetwork != null && observedNetwork != networkHandle) {
-            // A changed default network must not inherit the old outage's delay.
-            next.clear()
+            slots.clear()
             networkHandle = observedNetwork
         }
         require(baseDelay >= 0L)
+        require(spacingMs > 0L)
         val now = nowMs()
-        next.entries.removeAll { it.value <= now }
-        if (origin !in next && next.size >= maxOrigins) return null
-        val due = maxOf(now + baseDelay, next[origin] ?: now)
+        prune(now)
+        if (origin !in slots && slots.size >= maxOrigins) return null
+        // Keep already scheduled slots fixed: only reclaim the tail, not holes
+        // that would require changing another Media3 loader's posted deadline.
+        val next = slots[origin]?.lastOrNull()?.let { it.due + spacingMs } ?: now
+        val due = maxOf(now + baseDelay, next)
         if (due - now > horizonMs) return null
-        next[origin] = due + spacingMs
+        slots.getOrPut(origin) { mutableListOf() }.add(Slot(due, taskId))
         return due - now
     }
     companion object { val process = SharedOriginRetrySlots() }
@@ -90,7 +111,12 @@ internal class BoundedMediaNetworkRetryPolicy(private val context: android.conte
         val scheme = uri.scheme ?: return delay
         if (scheme != "http" && scheme != "https") return delay
         val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
-        return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay, networkHandle())
-            ?: C.TIME_UNSET
+        return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay,
+            networkHandle(), info.loadEventInfo.loadTaskId) ?: C.TIME_UNSET
+    }
+
+    override fun onLoadTaskConcluded(loadTaskId: Long) {
+        SharedOriginRetrySlots.process.conclude(loadTaskId)
+        super.onLoadTaskConcluded(loadTaskId)
     }
 }
