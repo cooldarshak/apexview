@@ -20,6 +20,37 @@ class HudDamageHistoryTest {
         assertEquals(HudDamageRect(19,29,51,39),h.plan(listOf(car(40f)),200,100,1).repaint)
         h.reset(); assertEquals(full,h.plan(listOf(car(20f)),200,100,1).repaint)
     }
+    @Test fun stationarySwapDoesNotPolluteLaterBufferAgeDamage() {
+        val h=HudDamageHistory()
+        val full=HudDamageRect(0,0,200,100)
+        h.committed(h.plan(listOf(car(10f)),200,100,0))
+        val move=h.plan(listOf(car(20f)),200,100,1)
+        h.committed(move)
+        val still=h.plan(listOf(car(20f)),200,100,1)
+        assertEquals(0L,still.logical.area)
+        assertEquals(full,still.repaint)
+        h.committed(still)
+        val next=h.plan(listOf(car(30f)),200,100,2)
+        assertEquals(HudDamageRect(19,29,41,39),next.repaint)
+        val older=h.plan(listOf(car(30f)),200,100,3)
+        assertEquals(HudDamageRect(9,29,41,39),older.repaint)
+    }
+    @Test fun committedSnapshotDoesNotAliasMutableInput() {
+        val h=HudDamageHistory()
+        val input=mutableListOf(car(10f))
+        val first=h.plan(input,200,100,0)
+        input[0]=car(20f)
+        h.committed(first)
+        assertEquals(HudDamageRect(9,29,31,39),h.plan(input,200,100,1).repaint)
+    }
+    @Test fun offscreenChangesDoNotCreateFullLogicalDamage() {
+        val h=HudDamageHistory()
+        h.committed(h.plan(listOf(car(-100f)),200,100,0))
+        val outside=h.plan(listOf(car(-90f)),200,100,1)
+        assertEquals(0L,outside.logical.area)
+        h.committed(outside)
+        assertEquals(HudDamageRect(9,29,21,39),h.plan(listOf(car(10f)),200,100,2).repaint)
+    }
     @Test fun transformsAndIdentityChangesDamageOldAndNew() {
         val h=HudDamageHistory()
         h.committed(h.plan(listOf(car(40f)),200,100,0))

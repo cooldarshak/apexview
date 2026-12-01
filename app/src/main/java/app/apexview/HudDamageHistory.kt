@@ -5,8 +5,12 @@ import kotlin.math.*
 /** Lightweight immutable bounds; never retains bitmap/texture leases. */
 internal data class HudDamageRect(val left:Int,val top:Int,val right:Int,val bottom:Int) {
     val area:Long get()=(right-left).toLong()*(bottom-top)
-    fun union(other:HudDamageRect)=HudDamageRect(min(left,other.left),min(top,other.top),
-        max(right,other.right),max(bottom,other.bottom))
+    fun union(other:HudDamageRect):HudDamageRect = when {
+        area==0L -> other
+        other.area==0L -> this
+        else -> HudDamageRect(min(left,other.left),min(top,other.top),
+            max(right,other.right),max(bottom,other.bottom))
+    }
     fun egl(height:Int)=intArrayOf(left,height-bottom,right-left,bottom-top)
 }
 internal data class HudDamageSprite(val assetId:Long,val x:Float,val y:Float,val width:Float,
@@ -40,12 +44,18 @@ internal class HudDamageHistory {
             for(bounds in listOfNotNull(old[i].bounds(w,h),next[i].bounds(w,h)))
                 delta=delta?.union(bounds)?:bounds
         }
-        val logical=delta?:full
+        // A stationary frame (or a change entirely outside the viewport)
+        // adds no logical damage. Do not poison future buffer-age unions
+        // with a fictitious full-screen delta.
+        val logical=delta?:HudDamageRect(0,0,0,0)
         var repaint=logical
         if(width!=w || height!=h || age !in 1..(history.size+1)) repaint=full
         else for(i in 0 until age-1) repaint=repaint.union(history[i])
-        if(repaint.area*10>=full.area*7) repaint=full
-        return Plan(logical,repaint,next,w,h)
+        // EGL partial-update rectangles must be nonempty. When no repaint
+        // is required, use the ordinary full draw/swap but retain zero
+        // logical damage for subsequent aged buffers.
+        if(repaint.area==0L || repaint.area*10>=full.area*7) repaint=full
+        return Plan(logical,repaint,next.toList(),w,h)
     }
     fun committed(plan:Plan) {
         if(width!=plan.width || height!=plan.height) history.clear()

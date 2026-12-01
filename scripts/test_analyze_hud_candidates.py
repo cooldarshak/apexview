@@ -1,5 +1,5 @@
 import unittest
-from analyze_hud_candidates import compare
+from analyze_hud_candidates import activation, compare
 
 def row(trial,**kw):
     r=dict(proof="atlas50",scope="MAP",trial=str(trial),overlaySwaps="100",
@@ -27,3 +27,18 @@ class HudAnalysisTest(unittest.TestCase):
         self.assertEqual(b["activation"],"CONTROL_NOT_FULLY_ACTIVE")
     def test_duplicate_rejected(self):
         with self.assertRaises(ValueError): compare([row(1),row(1)])
+
+    def test_complete_panel_activation_requires_every_owner(self):
+        for fps in (25, 50):
+            with self.subTest(fps=fps):
+                raw=f"raw{fps}"
+                panel=f"surface{fps}"
+                self.assertEqual("MIXED_ACTIVATION",activation(row(2,scope="BOTH",fullRawViews="1"),raw,2))
+                self.assertEqual("ACTIVE_COMPLETE_RAW",activation(row(2,scope="BOTH",fullRawViews="2"),raw,2))
+                self.assertEqual("MIXED_ACTIVATION",activation(row(3,scope="BOTH",fullRawViews="2"),raw,3))
+                self.assertEqual("ACTIVE_COMPLETE_RAW",activation(row(3,scope="BOTH",fullRawViews="1"),raw,3))
+                self.assertEqual("MIXED_ACTIVATION",activation(row(2,scope="BOTH",panelDraws="5",panelActive="1",panelArea="100"),panel,2))
+                self.assertEqual("ACTIVE_EMBEDDED_PANEL",activation(row(2,scope="BOTH",panelDraws="5",panelActive="2",panelArea="100"),panel,2))
+                self.assertEqual("MIXED_ACTIVATION",activation(row(3,scope="BOTH",panelDraws="5",panelActive="1",panelArea="0"),panel,3))
+                with self.assertRaises(ValueError):
+                    activation(row(3,scope="MAP",fullRawViews="1"),raw,3)

@@ -59,8 +59,20 @@ def activation(row,proof,trial):
             return "MIXED_ATLAS_FALLBACK"
         return "CONTROL"
     count=number(row,COUNTER[proof,trial])
-    if proof in ("surface50","surface25"): return "ACTIVE_EMBEDDED_PANEL" if count>0 else "NOT_ACTIVE"
-    if proof in ("raw50","raw25"): return "ACTIVE_COMPLETE_RAW" if count>0 else "NOT_ACTIVE"
+    if proof in ("surface50","surface25","raw50","raw25"):
+        # Match the instrumentation's complete-panel owner inventory. A
+        # positive draw count from only one panel is not a BOTH activation.
+        scope=row["scope"]
+        if scope not in ("MAP","TOWER","BOTH"):
+            raise ValueError("invalid panel scope")
+        if trial==3 and scope!="BOTH":
+            raise ValueError("combined panel requires BOTH scope")
+        expected=2 if scope=="BOTH" and trial==2 else 1
+        if count<=0: return "NOT_ACTIVE"
+        if proof.startswith("surface"):
+            owners=number(row,"panelActive")
+            return "ACTIVE_EMBEDDED_PANEL" if owners==expected and number(row,"panelArea")>0 else "MIXED_ACTIVATION"
+        return "ACTIVE_COMPLETE_RAW" if count==expected and swaps>0 else "MIXED_ACTIVATION"
     if count<=0: return "NOT_ACTIVE"
     # A partial update is expected only on frames with a small changed region.
     # Even then, report duty cycle; no inference from presence alone.
