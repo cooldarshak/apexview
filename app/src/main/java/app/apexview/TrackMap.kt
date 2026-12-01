@@ -928,6 +928,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES)) &&
         markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity==1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
+    var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
+    val fullVisible=completeRaw&&(bakedOwned||rawPresented)
+    val pendingMotion=if(completeRaw&&!fullVisible)remember{MapDotMotion()}else dotMotion
     if(bakedOwned&&!completeRaw)BakedUnknownLayer()
     val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending) {
         HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending) { alpha ->
@@ -940,7 +943,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             alpha = opacity
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-        if(!completeRaw) Canvas(layer) {
+        if(!fullVisible) Canvas(layer) {
             val start = System.nanoTime()
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -956,7 +959,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         }
         // The transient flag remains BELOW pit annotations and moving cars.
         // The retained circuit and event lists never re-record for a pulse frame.
-        if (!completeRaw && flags.track.ending) {
+        if (!fullVisible && flags.track.ending) {
             val pulseProbe = remember(fit) { OverlayPerformanceProbe("track-flag-pulse-draw") }
             Canvas(layer) {
                 val started = System.nanoTime()
@@ -966,7 +969,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 pulseProbe.record(System.nanoTime() - started, 1, 1)
             }
         }
-        if(!completeRaw) Canvas(layer) {
+        if(!fullVisible) Canvas(layer) {
             val start = System.nanoTime()
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
@@ -1035,17 +1038,18 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
             } else key(completeRaw) {
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = if(completeRaw)"track-full-raw" else "track",
-                    rawRequired=completeRaw) { nativeMarkerFailed = true }
+                    rawRequired=completeRaw,onRawPresented={rawPresented=it}) { rawPresented=false;nativeMarkerFailed = true }
             }
-        } else if (foregroundMode != TrackForegroundMode.STATIC_ONLY) Canvas(layer) {
+        }
+        if ((markerScene==null||(completeRaw&&!fullVisible)) && foregroundMode != TrackForegroundMode.STATIC_ONLY) Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val mediaTime = motion?.positionMs?.value ?: now
             val movingCars = motion?.let { it.carsAt(mediaTime) }
-            dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
+            pendingMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
             val maxDotLag = 1.5.dp.toPx()
             fun smoothDot(number: String, p: Offset): Offset {
-                val point = dotMotion.sample(number, p.x, p.y, maxDotLag)
+                val point = pendingMotion.sample(number, p.x, p.y, maxDotLag)
                 return Offset(point.x, point.y)
             }
             if (foregroundMode == TrackForegroundMode.SAMPLE_ONLY) {
@@ -1692,6 +1696,8 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
         rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity==1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
+    var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
+    val fullVisible=completeRaw&&(bakedOwned||rawPresented)
     if(bakedOwned&&!completeRaw)BakedUnknownLayer()
     val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending){
         HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending){alpha->
@@ -1705,7 +1711,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             alpha = opacity
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-        if(!completeRaw) Canvas(layer) {
+        if(!fullVisible) Canvas(layer) {
             val start = System.nanoTime()
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -1719,7 +1725,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             drawLayer(staticLayer)
             staticProbe.record(System.nanoTime() - start, timing.corners.size, changed)
         }
-        if (!completeRaw && flags.track.ending) {
+        if (!fullVisible && flags.track.ending) {
             val pulseProbe = remember(ribbon) { OverlayPerformanceProbe("edge-flag-pulse-draw") }
             Canvas(layer) {
                 val started = System.nanoTime()
@@ -1730,7 +1736,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 pulseProbe.record(System.nanoTime() - started, 1, 1)
             }
         }
-        if(!completeRaw) Canvas(layer) {
+        if(!fullVisible) Canvas(layer) {
             val start = System.nanoTime()
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
@@ -1764,9 +1770,10 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             if(bakedOwned&&completeRaw)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
             else key(completeRaw){
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,
-                    role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw){nativeMarkerFailed=true}
+                    role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw,onRawPresented={rawPresented=it}){rawPresented=false;nativeMarkerFailed=true}
             }
-        } else Canvas(layer) {
+        }
+        if(markerScene==null||(completeRaw&&!fullVisible)) Canvas(layer) {
             val start = System.nanoTime()
             val mediaTime = motion?.positionMs?.value ?: now
             val radius = dotSizeDp.dp.toPx()

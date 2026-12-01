@@ -4,6 +4,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
  * Text layout, semantics and focus remain in Compose, visual draw suppressed
  * only for the explicit clear raw panel candidate. */
 internal class HudTowerTextCapture(private val density:Density,private val direction:LayoutDirection) {
+    var suppressVisuals by mutableStateOf(true)
     private data class Item(val token:Any,var layout:TextLayoutResult?=null,var position:Offset?=null,
         var asset:OverlaySpriteAsset?=null)
     private val items=LinkedHashMap<String,Item>()
@@ -114,7 +118,7 @@ internal fun TowerCapturedText(text:String,style:TextStyle,modifier:Modifier=Mod
             onDispose{capture.remove(captureKey,token)}
         }
         Text(text=text,style=style,textAlign=textAlign,maxLines=maxLines,
-            modifier=modifier.onGloballyPositioned{capture.position(captureKey,token,it)}.drawWithContent{},
+            modifier=modifier.onGloballyPositioned{capture.position(captureKey,token,it)}.drawWithContent{if(!capture.suppressVisuals)drawContent()},
             onTextLayout={capture.layout(captureKey,token,it)})
     }
 }

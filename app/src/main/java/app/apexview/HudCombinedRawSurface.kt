@@ -21,11 +21,19 @@ import kotlin.math.abs
  * renderer receives one immutable frame, with both panel clocks captured
  * once. No new video producer, no drawing into the video decoder surface. */
 internal class HudCombinedRawCoordinator {
-    private class Entry(val token:Any,var source:OverlaySpriteSource,
+    private class Entry(val token:Any,var source:OverlaySpriteSource,var onPresented:(Boolean)->Unit,
         var position:Offset?=null,var width:Int=0,var height:Int=0,var time:Long=0L,var contentRevision:Long=Long.MIN_VALUE)
     private val entries=LinkedHashMap<String,Entry>(2)
     private var origin:Offset?=null
     private var revision=0L
+    private var presented=false
+    var onLayoutInvalidated:()->Unit={}
+    fun presentation(value:Boolean){
+        presented=value;entries.values.toList().forEach{it.onPresented(value)}
+    }
+    private fun invalidateLayout(){
+        if(presented){presentation(false);onLayoutInvalidated()}
+    }
     private val roles=listOf("map","tower-full-raw")
     private fun slot(role:String):String=when(role){
         "track-full-raw","edge-full-raw","pit-full-raw"->"map"
@@ -45,25 +53,28 @@ internal class HudCombinedRawCoordinator {
     }
     fun origin(c:LayoutCoordinates) {
         val p=axisAlignedOrigin(c)
-        if(origin!=p){origin=p;revision++}
+        if(origin!=p){invalidateLayout();origin=p;revision++}
     }
-    fun update(role:String,token:Any,source:OverlaySpriteSource) {
+    fun update(role:String,token:Any,source:OverlaySpriteSource,onPresented:(Boolean)->Unit) {
         val key=slot(role)
         val previous=entries[key]
         if(previous==null||previous.token!==token){
-            entries[key]=Entry(token,source);revision++
-        }else if(previous.source!==source){previous.source=source;revision++}
+            invalidateLayout();entries[key]=Entry(token,source,onPresented);revision++
+        }else {
+            previous.onPresented=onPresented
+            if(previous.source!==source){previous.source=source;revision++}
+        }
     }
     fun position(role:String,token:Any,c:LayoutCoordinates) {
         val entry=entries[slot(role)]?.takeIf{it.token===token}?:return
         val p=axisAlignedOrigin(c)
         if(entry.position!=p || entry.width!=c.size.width || entry.height!=c.size.height){
-            entry.position=p;entry.width=c.size.width;entry.height=c.size.height;revision++
+            invalidateLayout();entry.position=p;entry.width=c.size.width;entry.height=c.size.height;revision++
         }
     }
     fun remove(role:String,token:Any){
         val key=slot(role)
-        if(entries[key]?.token===token){entries.remove(key);revision++}
+        if(entries[key]?.token===token){invalidateLayout();entries.remove(key);revision++}
     }
     val source=OverlaySpriteSource({
         for(entry in entries.values){
@@ -108,9 +119,9 @@ internal val LocalHudCombinedRaw=compositionLocalOf<HudCombinedRawCoordinator?>{
 
 @Composable
 internal fun HudCombinedRawMember(coordinator:HudCombinedRawCoordinator,role:String,
-    modifier:Modifier,source:OverlaySpriteSource){
+    modifier:Modifier,source:OverlaySpriteSource,onPresented:(Boolean)->Unit){
     val token=remember(coordinator,role){Any()}
-    SideEffect{coordinator.update(role,token,source)}
+    SideEffect{coordinator.update(role,token,source,onPresented)}
     DisposableEffect(coordinator,role,token){onDispose{coordinator.remove(role,token)}}
     // Geometry callbacks cannot register a member. A callback queued by a
     // removed/replaced member is ignored by the token check.
@@ -121,9 +132,10 @@ internal fun HudCombinedRawMember(coordinator:HudCombinedRawCoordinator,role:Str
 internal fun HudCombinedRawSurface(modifier:Modifier=Modifier,content:@Composable ()->Unit){
     var fallback by remember{mutableStateOf(false)}
     val coordinator=remember{HudCombinedRawCoordinator()}
+    SideEffect{coordinator.onLayoutInvalidated={fallback=true}}
     Box(modifier.onGloballyPositioned{coordinator.origin(it)}){
         CompositionLocalProvider(LocalHudCombinedRaw provides if(fallback)null else coordinator){content()}
         if(!fallback)OverlayMarkerHost(OverlayRendererMode.GLES,Modifier.fillMaxSize(),coordinator.source,
-            role="combined-full-raw",rawRequired=true){fallback=true}
+            role="combined-full-raw",rawRequired=true,onRawPresented=coordinator::presentation){coordinator.presentation(false);fallback=true}
     }
 }

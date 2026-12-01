@@ -574,10 +574,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
 
 @Composable
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
-    source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false, onNativeFailure: () -> Unit) {
+    source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
+    onRawPresented:(Boolean)->Unit={}, onNativeFailure: () -> Unit) {
     val combined=LocalHudCombinedRaw.current
     if(rawRequired && combined!=null){
-        HudCombinedRawMember(combined,role,modifier,source)
+        HudCombinedRawMember(combined,role,modifier,source,onRawPresented)
         return
     }
     var glFailed by remember(mode) { mutableStateOf(false) }
@@ -586,7 +587,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
         AndroidView(factory={ OverlayRawMarkerView(it,role) {
             if(rawRequired)onNativeFailure() else rawFailed=true
         } },
-            modifier=modifier,update={it.update(source)})
+            modifier=modifier,update={it.onPresentationChanged=onRawPresented;it.update(source)})
     } else if (mode == OverlayRendererMode.GLES && !glFailed) {
         AndroidView(factory = { OverlayGlMarkerView(it, role) { glFailed = true } },
             modifier = modifier, update = { it.update(source) })

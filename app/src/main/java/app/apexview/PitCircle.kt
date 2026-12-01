@@ -401,7 +401,10 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
         rasterWidth.toLong()*rasterHeight*4L*(if(chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L
     if(bakedOwned&&!completeRaw)BakedUnknownLayer()
+    var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
+    val fullVisible=completeRaw&&(bakedOwned||rawPresented)
     val textCapture=if(completeRaw)remember(density,layoutDirection){HudTowerTextCapture(density,layoutDirection)}else null
+    androidx.compose.runtime.SideEffect{textCapture?.suppressVisuals=fullVisible}
     val geometryPaint:DrawScope.()->Unit=remember(geometryKey){
         {
                 drawCircle(Color.White.copy(alpha = 0.35f), radius, centre,
@@ -452,7 +455,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     // Apply alpha ONCE to the complete composed circle. Applying it to each
     // retained sublayer would change overlapping colours and create multiple
     // full-panel offscreen buffers. Preserve the original single-group blend.
-    if(!completeRaw) Box(Modifier.fillMaxSize().graphicsLayer(alpha = opacity)) {
+    if(!fullVisible) Box(Modifier.fillMaxSize().graphicsLayer(alpha = opacity)) {
     val layer = Modifier.fillMaxSize()
     Canvas(layer) {
         val w = size.width.toInt().coerceAtLeast(1)
@@ -490,7 +493,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         drawLayer(geometryLayer)
         staticProbe.record(System.nanoTime() - started, 1, changed)
     }
-    if (rendererMode == OverlayRendererMode.COMPOSE || nativeFailed) {
+    if (rendererMode == OverlayRendererMode.COMPOSE || nativeFailed || completeRaw) {
         Canvas(layer) {
             val started = System.nanoTime()
             foreground(
@@ -551,7 +554,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                 status,
                 style = Type.caption.copy(color = if (statusColor == YELLOW) Color.Black else Color.White, fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.padding(top = 2.dp)
-                    .then(if(textCapture==null)Modifier.background(statusColor,RoundedCornerShape(3.dp))else Modifier)
+                    .then(if(!fullVisible)Modifier.background(statusColor,RoundedCornerShape(3.dp))else Modifier)
                     .padding(horizontal = 8.dp, vertical = 1.dp),
                 capture=textCapture,captureKey="status",maxLines=Int.MAX_VALUE,
             )
@@ -612,7 +615,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             OverlaySpriteFrame(w,h,out,ready=out.isNotEmpty())
         }.withRevision{textCapture.revision}.withMediaTime{mediaTimeMs}
         if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeFailed=true}
-        else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true){nativeFailed=true}
+        else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){rawPresented=false;nativeFailed=true}
     }
     }
 }

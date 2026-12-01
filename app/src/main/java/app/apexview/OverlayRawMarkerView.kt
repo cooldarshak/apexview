@@ -39,6 +39,7 @@ internal object HudRawSurfaceAdmission {
  * A windowless root may consume extra buffers; this is a candidate, not HWC proof. */
 internal class OverlayRawMarkerView(context:Context,private val role:String,
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
+    var onPresentationChanged:(Boolean)->Unit={}
     private var owner:HostedHudOwner?=null
     private var epoch=0L
     private var child:SurfaceControl?=null
@@ -82,13 +83,24 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                     else try{
                         child=pkg.surfaceControl
                         setChildSurfacePackage(pkg)
+                        child?.takeIf{it.isValid}?.let{layer->
+                            SurfaceControl.Transaction().use{transaction->
+                                if(presented)transaction.show(layer)else transaction.hide(layer)
+                                transaction.apply()
+                            }
+                        }
                     }catch(error:RuntimeException){
                         child=null
                         pkg.release();retire();failed()
                     }
                 },
                 ready={if(epoch==generation)ticker.invalidateScene()},
-                first={if(epoch==generation)presented=true},
+                first={if(epoch==generation){
+                    try{
+                        child?.takeIf{it.isValid}?.let{layer->SurfaceControl.Transaction().use{it.show(layer).apply()}}
+                        presented=true;onPresentationChanged(true)
+                    }catch(error:RuntimeException){retire();failed()}
+                }},
                 failed={if(epoch==generation){retire();failed()}})
             owner=created
             created.start()
@@ -104,7 +116,8 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     }
     override fun surfaceDestroyed(holder:SurfaceHolder)=retire()
     private fun retire(){
-        ++epoch;presented=false
+        ++epoch
+        if(presented){presented=false;onPresentationChanged(false)}
         val old=owner.also{owner=null}
         val layer=child.also{child=null}
         // SurfaceView owns the attached package reference. Only detach its

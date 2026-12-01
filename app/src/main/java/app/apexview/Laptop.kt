@@ -330,7 +330,10 @@ internal fun TimingTowerContents(
                 OverlayAtlasExperiment.rawSurface && OverlayAtlasExperiment.completeRawTower)) &&
                 panelWidth>0f && panelHeight>0f && panelWidth*panelHeight<=1024f*1024f
             if(bakedOwned&&!rawComplete)BakedUnknownLayer()
+            var rawPresented by remember(rawComplete,LocalHudCombinedRaw.current){mutableStateOf(false)}
+            val fullVisible=rawComplete&&(bakedOwned||rawPresented)
             val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
+            androidx.compose.runtime.SideEffect{capture?.suppressVisuals=fullVisible}
             Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)) {
             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp)) {
                 TowerSessionHeader(header,capture)
@@ -367,7 +370,7 @@ internal fun TimingTowerContents(
                         // timing sample. The native row preserves the broadcast columns,
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
-                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate, rowOffscreen = rowOffscreen) { onDriver(number) }
+                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||(rawComplete&&!fullVisible), rowOffscreen = rowOffscreen) { onDriver(number) }
                     }
                 }
                 }
@@ -416,8 +419,8 @@ internal fun TimingTowerContents(
                     }.withMediaTime{sampleMediaTimeMs}
                 }
                 if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source){nativeFailed=true}
-                else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true){
-                    nativeFailed=true
+                else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){
+                    rawPresented=false;nativeFailed=true
                 }
             }
             }
