@@ -43,6 +43,8 @@ internal class BakedCastOverlay(
     private val content = RenderNode("PitwallCastViewerLayers")
     private var revision = 0L
     private var recorded = false
+    private data class SealedPicture(val width:Int,val height:Int,val children:List<Long>)
+    private var lastSealed:SealedPicture?=null
     fun reusableRevision(): BakedOverlayRevision? {
         if ((!exactRevisionReuse && viewerRevisions==null) || !hasRecordedFrame()) return null
         // Root-only reuse is reserved for the direct immutable fixture. A
@@ -65,7 +67,6 @@ internal class BakedCastOverlay(
         }
         recorded = false
         viewerRevisions?.invalidate()
-        revision++
         try {
             content.setPosition(0, 0, width, height)
             val recording = content.beginRecording(width, height)
@@ -78,9 +79,15 @@ internal class BakedCastOverlay(
             }
             recorded = true
             viewerRevisions?.recorded()
+            val next=viewerRevisions?.revision()?.let{SealedPicture(width,height,it.toList())}
+            // Direct fixture revisions still advance on every recording.
+            // A certified actual scene may reuse only the same complete vector.
+            if(next==null||next!=lastSealed)revision++
+            lastSealed=next
         } catch (failure: Throwable) {
             // An interrupted recording may still have a valid-looking native
             // display list. It is not a complete frame or reusable revision.
+            lastSealed=null;revision++
             content.discardDisplayList()
             throw failure
         }
@@ -104,7 +111,7 @@ internal class BakedCastOverlay(
         return true
     }
 
-    fun clear() { recorded = false; viewerRevisions?.invalidate(); revision++; content.discardDisplayList() }
+    fun clear() { recorded = false; viewerRevisions?.invalidate(); lastSealed=null; revision++; content.discardDisplayList() }
 }
 
 @Composable

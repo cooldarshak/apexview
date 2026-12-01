@@ -96,7 +96,10 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
             // must not leave the original painter suppressed forever.
             postDelayed({if(epoch==generation&&!presented){retire();failed()}},10_000L)
         }catch(error:RuntimeException){
-            owner=null;HudRawSurfaceAdmission.release();post{if(epoch==generation)failed()}
+            // If creation reached the assigned owner, its Looper still owns
+            // retirement. Do not return the admission twice or leak the host.
+            if(owner!=null){retire();val failedEpoch=epoch;post{if(epoch==failedEpoch)failed()}}
+            else {HudRawSurfaceAdmission.release();post{if(epoch==generation)failed()}}
         }
     }
     override fun surfaceDestroyed(holder:SurfaceHolder)=retire()

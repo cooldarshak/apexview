@@ -608,7 +608,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                 }
                 out.addAll(labels)
             }
-            OverlaySpriteFrame(w,h,out)
+            OverlaySpriteFrame(w,h,out,ready=out.isNotEmpty())
         }.withRevision{textCapture.revision}
         if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeFailed=true}
         else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true){nativeFailed=true}

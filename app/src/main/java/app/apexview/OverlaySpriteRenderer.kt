@@ -87,7 +87,9 @@ internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x:
         } finally { canvas.restoreToCount(saved) }
     }
 }
-internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
+internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>,
+    // Incomplete layout/capture is not an intentional transparent picture.
+    val ready: Boolean = true)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame) {
     var contentRevision:()->Long={0L}
         private set
@@ -155,6 +157,7 @@ internal class OverlayFrameTicker(private val view: View,
     private var lastRevision=Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
     private var unchangedFrames = 0
+    private val readiness=HudFrameReadiness()
     private val coordinated=OverlayAtlasExperiment.coordinated
     private var scheduler:OverlayHudScheduler?=null
     var coordinatedTicks=0L
@@ -186,7 +189,7 @@ internal class OverlayFrameTicker(private val view: View,
     }
     fun attach() {
         if (attached) return
-        attached = true; lastFrameNs = Long.MIN_VALUE
+        attached = true; lastFrameNs = Long.MIN_VALUE; readiness.reset()
         if(coordinated) scheduler=OverlayHudScheduler.forView(view)
         invalidateScene()
     }
@@ -232,6 +235,13 @@ internal class OverlayFrameTicker(private val view: View,
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
                     validate(frame)
+                    if (!readiness.observe(frame.ready, android.os.SystemClock.uptimeMillis())) {
+                        // Never post a transparent replacement for an incomplete scene.
+                        // Keep the last successful frame and retry even at a paused clock.
+                        dirty = true
+                        unchangedFrames = 4
+                        return
+                    }
                     val changed = submissions.needsSubmission(frame)
                     if (changed) {
                         present(frame)
@@ -245,6 +255,7 @@ internal class OverlayFrameTicker(private val view: View,
                 // A stationary playhead must redraw once when visible again.
                 if (!dirty) submissions.invalidate()
                 dirty = true
+                readiness.reset()
                 unchangedFrames = 4
             }
         } catch (error: Exception) {
@@ -429,7 +440,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val proof = AtomicReference(OverlayAtlasProof())
     fun atlasProof(): OverlayAtlasProof = proof.get()
     fun submit(frame: OverlaySpriteFrame) {
-        if (closed.get() || failureReported.get()) return
+        if (!frame.ready || closed.get() || failureReported.get()) return
         val retained=try { OverlayRasterFrame.acquire(frame) } catch(error:Exception) {
             Log.w("PitwallOverlayPerf","HUD_RASTER_ADMISSION_FAILED",error)
             if(failureReported.compareAndSet(false,true)){mailbox.close();main.post{if(!closed.get())failed()}}

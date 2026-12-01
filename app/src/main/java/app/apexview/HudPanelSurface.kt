@@ -72,11 +72,17 @@ internal class HudPanelSurfaceView(context:Context,
                     viewTreeObserver.addOnDrawListener { if(epoch==generation&&host===actual)draws++ }
                 }
                 embedded=view
+                draws=0
                 val params=WindowManager.LayoutParams(width,height,
                     WindowManager.LayoutParams.TYPE_APPLICATION,0,PixelFormat.TRANSLUCENT)
                 actual.setView(view,params)
                 val pkg=checkNotNull(actual.surfacePackage)
                 try{setChildSurfacePackage(pkg)}catch(error:RuntimeException){pkg.release();throw error}
+                // A host that never produces a draw must fall back, including
+                // failed initial layout or a stalled windowless renderer.
+                postDelayed({
+                    if(epoch==generation&&host===actual&&draws==0L){retire();failCurrent()}
+                },10_000L)
             }
             w=width;h=height
         } catch(error:RuntimeException) {

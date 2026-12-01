@@ -404,7 +404,7 @@ internal fun TimingTowerContents(
                             cache.endFrame()
                             rowSprites.forEach{out+=it.copy(x=it.x+bounds.left,y=it.y+bounds.top,clip=bounds)}
                         }
-                        OverlaySpriteFrame(width,height,out)
+                        OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
                     }
                 }
                 if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source){nativeFailed=true}

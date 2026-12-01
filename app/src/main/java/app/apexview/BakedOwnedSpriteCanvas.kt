@@ -15,18 +15,28 @@ import app.apexview.scene.LocalBakedViewerRevisions
 
 /** No extra bitmap, EGL target or nested retained node. The actual clear
  * presentation records exactly the ordered sprite commands into its canvas. */
-private class OwnedSpriteRevision {
+internal class OwnedSpriteRevision {
     var source:OverlaySpriteSource?=null
     var geometry:List<Float>?=null
     private var drawnSource:OverlaySpriteSource?=null
     private var drawnGeometry:List<Float>?=null
     private var clock=Long.MIN_VALUE
     private var content=Long.MIN_VALUE
+    // Retain only immutable command identities, not raster assets or bitmaps.
+    private data class Command(val id:Long,val x:Float,val y:Float,val sx:Float,val sy:Float,
+        val rotation:Float,val clip:OverlaySpriteClip?)
+    private data class Picture(val geometry:List<Float>,val width:Int,val height:Int,val commands:List<Command>)
+    private var picture:Picture?=null
     private var serial=0L
     private var valid=false
     fun invalidate(){valid=false}
-    fun drawn(s:OverlaySpriteSource,t:Long,c:Long){
-        drawnSource=s;drawnGeometry=geometry;clock=t;content=c;serial++;valid=true
+    fun drawn(s:OverlaySpriteSource,t:Long,c:Long,frame:OverlaySpriteFrame){
+        val g=geometry?:return
+        val next=Picture(g.toList(),frame.width,frame.height,frame.sprites.map{
+            Command(it.asset.damageId,it.x,it.y,it.scaleX,it.scaleY,it.rotationDegrees,it.clip)
+        })
+        if(next!=picture){picture=next;serial++}
+        drawnSource=s;drawnGeometry=g;clock=t;content=c;valid=true
     }
     fun revision():Long?{
         val s=source?:return null
@@ -39,6 +49,7 @@ private class OwnedSpriteRevision {
 internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:OverlaySpriteSource,failed:()->Unit){
     val tree=checkNotNull(LocalBakedViewerRevisions.current)
     val owned=remember(tree,role){OwnedSpriteRevision()}
+    val readiness=remember(owned){HudFrameReadiness()}
     val current=rememberUpdatedState(source)
     val failure=rememberUpdatedState(failed)
     val view=LocalView.current
@@ -59,12 +70,17 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
             val s=current.value
             val t=s.clock();val c=s.contentRevision()
             val frame=s.build(t,size.width.toInt(),size.height.toInt())
+            if(!readiness.observe(frame.ready&&frame.sprites.isNotEmpty(),android.os.SystemClock.uptimeMillis())){
+                // A missing text layout is not a certified transparent frame.
+                view.postInvalidateOnAnimation()
+                return@Canvas
+            }
             require(frame.sprites.size<=1024)
             val assets=frame.sprites.map{it.asset}.distinct()
             require(assets.size<=128&&assets.sumOf{it.bytes}<=OVERLAY_SPRITE_BYTE_BUDGET)
             val canvas=drawContext.canvas.nativeCanvas
             frame.sprites.forEach{it.draw(canvas)}
-            if(frame.sprites.isNotEmpty()&&s.clock()==t&&s.contentRevision()==c)owned.drawn(s,t,c)
+            if(frame.sprites.isNotEmpty()&&s.clock()==t&&s.contentRevision()==c)owned.drawn(s,t,c,frame)
         }catch(error:RuntimeException){
             android.util.Log.w("PitwallCast","BAKED_OWNED_SPRITE_FALLBACK",error)
             view.post{failure.value()}

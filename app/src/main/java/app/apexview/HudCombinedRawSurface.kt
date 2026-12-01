@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import kotlin.math.abs
 
 /** Main-thread owner of exactly two bounded panel sources. The registered
  * renderer receives one immutable frame, with both panel clocks captured
@@ -32,10 +32,19 @@ internal class HudCombinedRawCoordinator {
         "tower-full-raw"->role
         else->error("Unknown full HUD role")
     }
-    private var fullyBuilt=false
-    private var missingSince=Long.MIN_VALUE
+    // Independent windows cannot reproduce arbitrary Compose scale/rotation.
+    // Reject them instead of quietly drawing the wrong panel coordinates.
+    private fun axisAlignedOrigin(c:LayoutCoordinates):Offset? {
+        if(!c.isAttached)return null
+        val p=c.localToRoot(Offset.Zero)
+        val x=c.localToRoot(Offset(c.size.width.toFloat(),0f))-p
+        val y=c.localToRoot(Offset(0f,c.size.height.toFloat()))-p
+        return p.takeIf{p.x.isFinite()&&p.y.isFinite()&&
+            abs(x.x-c.size.width)<0.01f&&abs(x.y)<0.01f&&
+            abs(y.y-c.size.height)<0.01f&&abs(y.x)<0.01f}
+    }
     fun origin(c:LayoutCoordinates) {
-        val p=c.positionInRoot()
+        val p=axisAlignedOrigin(c)
         if(origin!=p){origin=p;revision++}
     }
     fun update(role:String,token:Any,source:OverlaySpriteSource) {
@@ -47,7 +56,7 @@ internal class HudCombinedRawCoordinator {
     }
     fun position(role:String,token:Any,c:LayoutCoordinates) {
         val entry=entries[slot(role)]?.takeIf{it.token===token}?:return
-        val p=c.positionInRoot()
+        val p=axisAlignedOrigin(c)
         if(entry.position!=p || entry.width!=c.size.width || entry.height!=c.size.height){
             entry.position=p;entry.width=c.size.width;entry.height=c.size.height;revision++
         }
@@ -62,15 +71,6 @@ internal class HudCombinedRawCoordinator {
             val content=entry.source.contentRevision()
             if(next!=entry.time||content!=entry.contentRevision){entry.time=next;entry.contentRevision=content;revision++}
         }
-        val complete=origin!=null&&roles.all{role->entries[role]?.let{it.position!=null&&it.width>0&&it.height>0}==true}
-        if(!complete&&fullyBuilt){
-            val now=android.os.SystemClock.uptimeMillis()
-            if(missingSince==Long.MIN_VALUE)missingSince=now
-            // Recomposition and layout may briefly replace one panel; never
-            // leave a previously complete combined surface blank indefinitely.
-            if(now-missingSince>=500L)error("Combined HUD panel retired")
-            revision++
-        }else missingSince=Long.MIN_VALUE
         revision
     }){_,width,height ->
         val o=origin
@@ -88,7 +88,8 @@ internal class HudCombinedRawCoordinator {
                 check(rect.left>=0&&rect.top>=0&&rect.right<=width&&rect.bottom<=height)
                 val frame=entry.source.build(entry.time,entry.width,entry.height)
                 check(frame.width==entry.width&&frame.height==entry.height)
-                if(frame.sprites.isEmpty()){out.clear();break}
+                if(!frame.ready||frame.sprites.isEmpty())
+                    return@OverlaySpriteSource OverlaySpriteFrame(width,height,emptyList(),ready=false)
                 for(sprite in frame.sprites){
                     val moved=sprite.copy(x=sprite.x+rect.left,y=sprite.y+rect.top)
                     val old=sprite.clip
@@ -100,8 +101,7 @@ internal class HudCombinedRawCoordinator {
                 }
             }
         }
-        if(out.isNotEmpty())fullyBuilt=true
-        OverlaySpriteFrame(width,height,out)
+        OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
     }
 }
 internal val LocalHudCombinedRaw=compositionLocalOf<HudCombinedRawCoordinator?>{null}
@@ -112,10 +112,9 @@ internal fun HudCombinedRawMember(coordinator:HudCombinedRawCoordinator,role:Str
     val token=remember(coordinator,role){Any()}
     SideEffect{coordinator.update(role,token,source)}
     DisposableEffect(coordinator,role,token){onDispose{coordinator.remove(role,token)}}
-    Box(modifier.onGloballyPositioned{
-        coordinator.update(role,token,source)
-        coordinator.position(role,token,it)
-    })
+    // Geometry callbacks cannot register a member. A callback queued by a
+    // removed/replaced member is ignored by the token check.
+    Box(modifier.onGloballyPositioned{coordinator.position(role,token,it)})
 }
 
 @Composable
