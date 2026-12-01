@@ -1,28 +1,41 @@
 import {quads,fitScene} from './receiver-model.mjs';
 import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
-import {paintTiming} from './timing-receiver.mjs';
+import {panelBounds,panelKey,paintTimingPanel} from './timing-receiver.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#scene'),status=document.querySelector('#status');
 const gl=canvas.getContext('webgl',{alpha:false,preserveDrawingBuffer:false});
-const hud=document.querySelector('#timing');let hudContext=null;
-hud.width=1;hud.height=1;hud.hidden=true;
-let hudKey='',hudLastAt=-1;
+const hudPanels=['tower','map'].map(kind=>({kind,canvas:document.querySelector('#timing-'+kind),ctx:null,key:'',count:null,last:-1}));
+function hideHud(panel){
+  const c=panel.canvas;if(!c)return;
+  if(!c.hidden){c.hidden=true;c.width=1;c.height=1;}
+  panel.key='';panel.count=null;panel.last=-1;
+}
 function renderTiming(fit){
   const now=performance.now(),snapshot=channel?.timingSnapshot(now);
-  if(!snapshot){
-    if(!hud.hidden){hud.hidden=true;hud.width=1;hud.height=1;hudKey='';}
-    return;
+  if(!snapshot){hudPanels.forEach(hideHud);return;}
+  const f=snapshot.frame;
+  let rows=0,cars=0,towerDrawn=false,mapDrawn=false,complete=true;
+  for(const panel of hudPanels){
+    const bounds=panelBounds(snapshot,scene,panel.kind),required=panel.kind==='tower'?!!f.tower:f.mapMode!=='OFF';
+    if(!bounds){hideHud(panel);if(required)complete=false;continue;}
+    const [x,y,w,h]=bounds,c=panel.canvas;
+    if(!c){complete=false;continue;}
+    if(!panel.ctx)panel.ctx=c.getContext('2d');
+    if(!panel.ctx){complete=false;continue;}
+    const sx=fit.width/scene.width,sy=fit.height/scene.height,cssW=w*sx,cssH=h*sy;
+    const scale=Math.min(1,Math.sqrt(1048576/Math.max(1,cssW*cssH)),1920/cssW,1080/cssH);
+    const rw=Math.max(1,Math.round(cssW*scale)),rh=Math.max(1,Math.round(cssH*scale));
+    for(const [k,v] of Object.entries({left:fit.left+x*sx,top:fit.top+y*sy,width:cssW,height:cssH}))if(c.style[k]!==v+'px')c.style[k]=v+'px';
+    const key=loadEpoch+':'+panelKey(snapshot,panel.kind)+':'+rw+':'+rh;
+    if(key!==panel.key&&(panel.kind==='tower'||panel.last<0||now-panel.last>=16)){
+      if(c.width!==rw||c.height!==rh){c.width=rw;c.height=rh;}
+      panel.count=paintTimingPanel(panel.ctx,snapshot,scene,panel.kind,bounds,rw,rh);
+      panel.key=key;panel.last=now;
+    }
+    if(panel.count===null||panel.key!==key){complete=false;if(panel.count===null)c.hidden=true;continue;}
+    c.hidden=false;
+    if(panel.kind==='tower'){rows=panel.count;towerDrawn=true;}else{cars=panel.count;mapDrawn=true;}
   }
-  if(!hudContext)hudContext=hud.getContext('2d');
-  if(!hudContext)return;
-  hud.hidden=false;
-  const scale=Math.min(1,1920/fit.width,1080/fit.height),w=Math.max(1,Math.round(fit.width*scale)),h=Math.max(1,Math.round(fit.height*scale));
-  for(const k in fit){const value=fit[k]+'px';if(hud.style[k]!==value)hud.style[k]=value;}
-  const key=snapshot?loadEpoch+':'+snapshot.revision+':'+Math.round(video.currentTime*1000)+':'+w+':'+h:'empty';
-  if(key===hudKey||snapshot&&hudLastAt>=0&&now-hudLastAt<16)return;
-  if(hud.width!==w||hud.height!==h){hud.width=w;hud.height=h;}
-  const result=paintTiming(hudContext,snapshot,scene,w,h);
-  hudKey=key;hudLastAt=now;
-  if(result)channel?.timingDrawn(result);
+  if(complete)channel?.timingDrawn({version:1,epoch:f.clockEpoch,sequence:f.sequence,rows,cars,towerDrawn,mapDrawn});
 }
 let scene=null,geometry=[],reported=false,failed=false,channel=null,loadReady=false;
 let loadEpoch=0, frameSerial=0, uploadedFrame=null, videoCallback=null;
@@ -112,7 +125,7 @@ function render(){
 }
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
-  if(newLoad){reported=false;resetFrameOwner();hudKey='';hudLastAt=-1;hudContext?.clearRect(0,0,hud.width,hud.height);}
+  if(newLoad){reported=false;resetFrameOwner();hudPanels.forEach(hideHud);}
   const nextGeometry=quads(next);
   if(newLoad||!scene||next.width!==scene.width||next.height!==scene.height||JSON.stringify(nextGeometry)!==JSON.stringify(geometry)){
     geometry=nextGeometry;layoutRevision++;

@@ -136,7 +136,8 @@ internal object CastTimingProtocol {
             .put("outline", Base64.getEncoder().encodeToString(buffer.array())).put("corners", corners).put("sectors", sectors)
             .put("finish", timing.hasStartFinish).put("startLine", timing.startLine ?: JSONObject.NULL)
         // Stable across live SessionTiming replacements, unlike object identity.
-        body.put("id", Integer.toHexString(body.toString().hashCode()))
+        body.put("id", java.security.MessageDigest.getInstance("SHA-256")
+            .digest(body.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) })
         return body
     }
     fun decodeGeometry(j: JSONObject): Geometry {

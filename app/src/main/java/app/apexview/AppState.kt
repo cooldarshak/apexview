@@ -982,7 +982,9 @@ class AppState(
                             event.optLong("epoch", -1L) == googleTimingEpoch &&
                             event.optInt("version", -1) == 1 &&
                             event.optLong("sequence", -1L) > 0L &&
-                            event.optInt("rows", -1) in 0..24 && event.optInt("cars", -1) in 0..24) {
+                            event.optInt("rows", -1) in 0..24 && event.optInt("cars", -1) in 0..24 &&
+                            (!towerOpen || event.optBoolean("towerDrawn")) &&
+                            (mapMode==MapMode.OFF || event.optBoolean("mapDrawn"))) {
                             googleTimingAckId = googleLoadId
                             googleRemoteCallback.onStatusUpdated()
                         }
@@ -992,8 +994,9 @@ class AppState(
                             val now=android.os.SystemClock.elapsedRealtime()
                             if(googleTimingLastResyncMs!=Long.MIN_VALUE && now-googleTimingLastResyncMs<250L) return@setMessageReceivedCallbacks
                             googleTimingLastResyncMs=now
-                            googleTimingEpoch++
-                            googleTimingAckId = null
+                            val minimum=event.optLong("minimumEpoch",googleTimingEpoch)
+                            if(minimum !in 0L..(googleTimingEpoch+1L))return@setMessageReceivedCallbacks
+                            if(minimum>googleTimingEpoch){googleTimingEpoch=minimum;googleTimingAckId=null}
                             googleTimingSendSerial++
                             googleTimingSending = false
                             googleTimingRefresh?.invoke()
@@ -1154,7 +1157,7 @@ class AppState(
             message = castStatus
             return
         }
-        if (verifiedClear) {
+        if (verifiedClear && !googleTimingCandidate()) {
             // The composed VIDEO track has passed the clear-CMAF gate. Source-player
             // DRM keys or a licence URL do not retroactively encrypt these samples.
             // PixelCopy separately refuses a FLAG_SECURE window.

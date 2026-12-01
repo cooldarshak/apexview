@@ -19,7 +19,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
   const manager=context.getPlayerManager();
   let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1, lastAdoptionProbeMs=-1;
   const timing=new ReceiverTimingState(), capabilities=new Map();
-  let timingAck='', lastResync=-1;
+  let timingAck='', lastResync=-1,lastGoodTiming=-1;
   const adopted=()=>{
     const current=manager.getMediaInformation();
     return (!contentId||current?.contentId===contentId)&&(!playbackId||current?.customData?.playbackId===playbackId);
@@ -61,7 +61,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
           capabilities.get(request.senderId)!==descriptor.nonce)throw Error('Timing capability was not negotiated for this load.');
       }
       playbackId=id; contentId=request.media?.contentId??''; baked=isBaked;
-      timing.reset();timingAck='';lastResync=-1;
+      timing.reset();timingAck='';lastResync=-1;lastGoodTiming=-1;
       if(descriptor!==undefined)timing.begin(id,request.senderId);
       statsSequence=0;lastStatsMs=-1;lastAdoptionProbeMs=-1;
       onScene(next,true);
@@ -75,9 +75,9 @@ export function attachCastScene(context, framework, video, onScene, onError) {
         if(!capabilities.has(event.senderId)&&capabilities.size>=4)capabilities.delete(capabilities.keys().next().value);
         capabilities.set(event.senderId,data.nonce);
         context.sendCustomMessage(NAMESPACE,event.senderId,{type:'timingCapabilities',version:1,
-          nonce:data.nonce,modes:['OFF','TRACK'],tower:true});
+          nonce:data.nonce,modes:['OFF','TRACK','EDGE','PIT'],tower:true});
       }else if(data?.type==='timing'){
-        if(adopted())timing.accept(data,event.senderId,performance.now());
+        if(adopted()&&timing.accept(data,event.senderId,performance.now()))lastGoodTiming=performance.now();
       }else if(data?.type==='scene'&&(!playbackId||data.playbackId===playbackId)&&!baked)
         onScene(validate(data.scene,false),false);
     } catch(error){report(error.message,event.senderId);}
@@ -89,13 +89,21 @@ export function attachCastScene(context, framework, video, onScene, onError) {
     const now=performance.now();
     if(lastResync<0||now-lastResync>=250){
       lastResync=now;
-      context.sendCustomMessage(NAMESPACE,timing.sender,{type:'timingResync',playbackId:timing.id});
+      context.sendCustomMessage(NAMESPACE,timing.sender,{type:'timingResync',playbackId:timing.id,minimumEpoch:timing.minimumEpoch});
     }
   });
   context.start({mediaElement:video,customNamespaces:{[NAMESPACE]:framework.system.MessageType.JSON}});
   return {
-    timingSnapshot:now=>timing.id&&adopted()&&video.readyState>=2&&!video.seeking?
-      timing.snapshot(now,video.currentTime*1000,!video.paused):null,
+    timingSnapshot:now=>{
+      if(!timing.id||!adopted()||video.readyState<2||video.seeking)return null;
+      const current=timing.snapshot(now,video.currentTime*1000,!video.paused);
+      if((!current||current.saturated)&&!video.paused&&
+          (lastResync<0||now-lastResync>=2000)&&(lastGoodTiming<0||now-lastGoodTiming>=1000||current?.saturated)){
+        lastResync=now;
+        context.sendCustomMessage(NAMESPACE,timing.sender,{type:'timingResync',playbackId:timing.id,minimumEpoch:timing.minimumEpoch});
+      }
+      return current;
+    },
     timingDrawn:result=>{
       if(!result||!timing.id||!adopted()||result.epoch!==timing.epoch||result.sequence!==timing.sequence)return;
       const key=result.epoch+':'+result.sequence;
