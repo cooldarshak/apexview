@@ -6248,3 +6248,8 @@ See `docs/PITWALL_BUILD_986_EVIDENCE_AND_988_CONTINUATION_2026-12-01.md` for ver
 ### Build 988 evidence and consolidated 989 candidate (2026-12-01)
 
 See [coding ledger](PITWALL_BUILD_988_EVIDENCE_AND_989_CODING_LEDGER_2026-12-01.md) for all 21 requirements, exact raw comparison, implementation changes and remaining code/device gates. No renderer default or acceptance claim follows from the emulator comparison.
+
+
+## Approved independent overlay surfaces, bounded storage and full-coverage CI acceleration — 2026-12-01
+
+See [consolidated B972/R4 amendment](PITWALL_B972_R4_CONSOLIDATED_SURFACE_STORAGE_CI_PLAN_2026-12-01.md) for all 21 IDs, option 3 independent/combined raw SurfaceView candidate and tests, selective Blobasaur bounded asynchronous I/O principles (B972-02/04/06), and measured critical-path CI sharding/cache work with no testing or feature reductions. Existing master requirements, control/default, Architecture G, DRM and full gates remain binding. Documentation only; implementation and exact-source verification pending.

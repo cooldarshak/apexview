@@ -316,3 +316,8 @@ The isolated stage figures use only emitted `OVERLAY_5S` records preceding their
 [track]: https://github.com/cooldarshak/apexview/blob/2e8df08a41663b810876eaf2734ae015b02ae550/app/src/main/java/app/apexview/TrackMap.kt
 [tv983]: https://github.com/cooldarshak/apexview/actions/runs/46417279046/artifacts/15379785397
 [vec]: https://doc.rust-lang.org/std/vec/struct.Vec.html#guarantees
+
+
+## Approved independent overlay surfaces, bounded storage and full-coverage CI acceleration — 2026-12-01
+
+See [consolidated B972/R4 amendment](PITWALL_B972_R4_CONSOLIDATED_SURFACE_STORAGE_CI_PLAN_2026-12-01.md) for all 21 IDs, option 3 independent/combined raw SurfaceView candidate and tests, selective Blobasaur bounded asynchronous I/O principles (B972-02/04/06), and measured critical-path CI sharding/cache work with no testing or feature reductions. Existing master requirements, control/default, Architecture G, DRM and full gates remain binding. Documentation only; implementation and exact-source verification pending.
