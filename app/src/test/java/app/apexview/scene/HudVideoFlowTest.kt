@@ -24,4 +24,17 @@ class HudVideoFlowTest {
         f.observe(HudVideoOutcome.FRESH,2L,60f)
         assertEquals(-1f,f.finish(3L).refreshMax,0f)
     }
+    @org.junit.Test fun compositorObservationsArePhaseBoundAndNotScanout() {
+        val flow=HudVideoFlow(100L,60f)
+        flow.observePresentation(99,110)
+        flow.observePresentation(130,120)
+        flow.observePresentation(110,170)
+        flow.observePresentation(160,190)
+        val result=flow.finish(200)
+        org.junit.Assert.assertEquals(2L,result.compositorPresentations)
+        org.junit.Assert.assertEquals(60L,result.maxCompositorDelayNs)
+        flow.observePresentation(210,220)
+        org.junit.Assert.assertTrue(result.fields("1x").contains("CLEAR_EGL_TIMESTAMP"))
+        org.junit.Assert.assertTrue(HudVideoFlow(100,60f).finish(200).fields("1x").contains("UNAVAILABLE"))
+    }
 }

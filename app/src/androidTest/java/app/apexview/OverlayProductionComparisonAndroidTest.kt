@@ -175,6 +175,7 @@ class OverlayProductionComparisonAndroidTest {
                     onFirstFrame = { ready.countDown() }
                     onClearVideoSubmittedForTest = { videoSubmissions.incrementAndGet() }
                     onClearVideoFlowForTest={outcome,ns,hz->activeFlow.get()?.observe(outcome,ns,hz)}
+                    onClearVideoPresentedForTest={submit,present->activeFlow.get()?.observePresentation(submit,present)}
                     if (longProof) onClearVideoLatchedForTest = { timestamp ->
                         if (timestamp > 0 && lastLatchTimestamp.getAndSet(timestamp) != timestamp) latched.incrementAndGet()
                     }

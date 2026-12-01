@@ -10,7 +10,8 @@ internal data class HudFrameStamp(val sequence:Long,val sceneClock:Long,val revi
 internal class HudPresentationProbe(private val owner:Long,
     private val nextId:()->Long,private val query:(Long)->Long,
     private val now:()->Long=System::nanoTime,
-    private val trace:(String)->Unit={android.util.Log.i("PitwallHudPresent",it)}):AutoCloseable {
+    private val trace:(String)->Unit={android.util.Log.i("PitwallHudPresent",it)},
+    private val observed:((Long,Long)->Unit)?=null):AutoCloseable {
     private data class Pending(val id:Long,val submitted:Long,val stamp:HudFrameStamp?)
     private val pending=ArrayDeque<Pending>(8)
     private var requested=0L
@@ -56,6 +57,7 @@ internal class HudPresentationProbe(private val owner:Long,
                 value<frame.submitted -> failed++
                 else -> {
                     completed++;allCompleted++
+                    observed?.invoke(frame.submitted,value)
                     maxDelay=maxOf(maxDelay,value-frame.submitted)
                     // Retain bounded sampled attribution plus full counters.
                     if(allCompleted==1L||allCompleted%32L==0L)

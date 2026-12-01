@@ -176,6 +176,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     // Diagnostic-only latch timestamp; never observes protected media or pixels.
     @Volatile internal var onClearVideoLatchedForTest: ((Long) -> Unit)? = null
     // Optional clear proof observer. These are GL outcomes, not screen scanout.
+    @Volatile internal var onClearVideoPresentedForTest: ((Long,Long)->Unit)?=null
     @Volatile internal var onClearVideoFlowForTest: ((HudVideoOutcome,Long,Float)->Unit)?=null
     var onOutputLost: () -> Unit = {}
     private val outputReadiness = SceneOutputReadiness()
@@ -442,6 +443,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         onClearVideoSubmittedForTest = null
         onClearVideoLatchedForTest = null
         onClearVideoFlowForTest = null
+        onClearVideoPresentedForTest = null
         onOutputLost = {}
         onOutputSize = { _, _ -> }
         player = null; gl.removeCallbacks(glQueueProbe); thread.quitSafely()
@@ -678,12 +680,13 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     clearPresentation=app.apexview.HudPresentationProbe(graphicsOwnerId,
                         nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
-                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))})
+                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))},
+                        observed={submit,present->onClearVideoPresentedForTest?.invoke(submit,present)})
                 } else EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
             }
             EGL14.eglGetError()
         }
-        val presentProbe=clearPresentation.takeIf { app.apexview.DiagnosticLogs.recording && submittedVideo }
+        val presentProbe=clearPresentation.takeIf { (app.apexview.DiagnosticLogs.recording || onClearVideoPresentedForTest!=null) && submittedVideo }
         val presentId=presentProbe?.beforeSwap()
         val swapStartedNs = System.nanoTime()
         Trace.beginSection("PitwallSurfaceSceneSwap")

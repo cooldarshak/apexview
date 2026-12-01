@@ -12,8 +12,9 @@ internal class OverlayWorkHint(context: Context) : AutoCloseable {
         .getBoolean("overlayPerformanceHints", false)
     private val controller = HudHintSession(enabled, { Process.myTid().toLong() }, {
         val manager = context.getSystemService(PerformanceHintManager::class.java)
-        val session = manager?.createHintSession(intArrayOf(Process.myTid()), TARGET_NS)
-        Log.i("PitwallOverlayPerf", "OVERLAY_ADPF enabled=true available=" + (session != null))
+        val tid=Process.myTid()
+        val session = manager?.createHintSession(intArrayOf(tid), TARGET_NS)
+        Log.i("PitwallOverlayPerf", "OVERLAY_ADPF tid=$tid targetNs=$TARGET_NS enabled=true available=" + (session != null))
         session?.let { platform ->
             object : HudHintSession.Session {
                 override fun report(workNs: Long) = platform.reportActualWorkDuration(workNs)
