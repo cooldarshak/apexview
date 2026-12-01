@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal const val OVERLAY_SPRITE_BYTE_BUDGET = 4L * 1024 * 1024
 internal const val OVERLAY_MAX_PLACEMENTS = 1024
+private val nextOverlayAssetId = java.util.concurrent.atomic.AtomicLong()
 
 internal enum class OverlayRendererMode(val label: String) {
     COMPOSE("Existing Compose (control)"),
@@ -48,6 +49,7 @@ internal class OverlaySpriteAsset(
 ) {
     init { require(width in 1..1024 && height in 1..1024) }
     val bytes: Long get() = width.toLong() * height * 4L
+    val damageId: Long = nextOverlayAssetId.incrementAndGet()
     fun paint(canvas: AndroidCanvas) {
         CanvasDrawScope().draw(density, direction, Canvas(canvas),
             Size(width.toFloat(), height.toFloat()), block = painter)
@@ -121,6 +123,12 @@ internal class OverlayFrameTicker(private val view: View,
     private var lastTime = Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
     private var unchangedFrames = 0
+    private val coordinated=OverlayAtlasExperiment.coordinated
+    private var scheduler:OverlayHudScheduler?=null
+    var coordinatedTicks=0L
+        private set
+    var sharedTicks=0L
+        private set
     private val probe = OverlayPerformanceProbe(owner)
     private val frameAssets = HashSet<OverlaySpriteAsset>(128)
     private val submissions = OverlayFrameDedup<OverlaySpriteFrame>()
@@ -146,19 +154,35 @@ internal class OverlayFrameTicker(private val view: View,
     }
     fun attach() {
         if (attached) return
-        attached = true; lastFrameNs = Long.MIN_VALUE; invalidateScene()
+        attached = true; lastFrameNs = Long.MIN_VALUE
+        if(coordinated) scheduler=OverlayHudScheduler.forView(view)
+        invalidateScene()
     }
     fun detach() {
         attached = false
         submissions.invalidate()
+        scheduler?.cancel(this); scheduler=null
         Choreographer.getInstance().removeFrameCallback(this)
+    }
+    private fun schedule(delayMs:Long) {
+        val shared=scheduler
+        if(shared!=null) shared.schedule(this,delayMs)
+        else {
+            val choreographer=Choreographer.getInstance()
+            choreographer.removeFrameCallback(this)
+            if(delayMs>0L) choreographer.postFrameCallbackDelayed(this,delayMs)
+            else choreographer.postFrameCallback(this)
+        }
+    }
+    fun onCoordinatedFrame(frameTimeNanos:Long,shared:Boolean) {
+        if(!attached || scheduler==null) return
+        coordinatedTicks++
+        if(shared) sharedTicks++
+        doFrame(frameTimeNanos)
     }
     private fun wake() {
         unchangedFrames = 0
-        if (attached) {
-            Choreographer.getInstance().removeFrameCallback(this)
-            Choreographer.getInstance().postFrameCallback(this)
-        }
+        if (attached) schedule(0L)
     }
     fun invalidateScene() { dirty = true; submissions.invalidate(); wake() }
     override fun doFrame(frameTimeNanos: Long) {
@@ -185,12 +209,7 @@ internal class OverlayFrameTicker(private val view: View,
             Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED " + error.javaClass.simpleName)
             detach(); failure()
         } finally {
-            if (attached) {
-                val choreographer = Choreographer.getInstance()
-                choreographer.removeFrameCallback(this)
-                if (unchangedFrames >= 4) choreographer.postFrameCallbackDelayed(this, 48L)
-                else choreographer.postFrameCallback(this)
-            }
+            if (attached) schedule(if (unchangedFrames >= 4) 48L else 0L)
         }
     }
 }
@@ -264,7 +283,9 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
 
 /** Transparent overlay-only TextureView. No decoder ownership or video readback. */
 internal class OverlayGlMarkerView(context: Context, private val role: String = "map",
-    private val atlasRequested: Boolean = OverlayAtlasExperiment.requested, private val failed: () -> Unit) :
+    private val atlasRequested: Boolean = OverlayAtlasExperiment.requested,
+    private val instancingRequested: Boolean = OverlayAtlasExperiment.instancing,
+    private val damageRequested: Boolean = OverlayAtlasExperiment.damage, private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
     private val assets = HashSet<OverlaySpriteAsset>(64)
@@ -292,12 +313,13 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        worker = OverlayGlWorker(context.applicationContext, surface, role, atlasRequested, failed); ticker.invalidateScene()
+        worker = OverlayGlWorker(context.applicationContext, surface, role, atlasRequested, instancingRequested, damageRequested, failed); ticker.invalidateScene()
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         ticker.invalidateScene()
     }
-    fun atlasProof(): OverlayAtlasProof = worker?.atlasProof() ?: OverlayAtlasProof()
+    fun atlasProof(): OverlayAtlasProof = (worker?.atlasProof() ?: OverlayAtlasProof()).copy(
+        coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         val active = worker ?: return true
@@ -308,7 +330,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
 }
 
 private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val role: String,
-    private val atlasRequested: Boolean, private val failed: () -> Unit) {
+    private val atlasRequested: Boolean, private val instancingRequested: Boolean,
+    private val damageRequested: Boolean, private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context)
     private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
@@ -335,7 +358,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
             try {
                 if (!closed.get()) mailbox.take()?.let { frame ->
                     val start = System.nanoTime()
-                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested).also { gl = it }
+                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested).also { gl = it }
                     val before = renderer.uploads
                     val renderStarted = System.nanoTime()
                     val tracing = android.os.Trace.isEnabled()
@@ -357,7 +380,9 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                     if (OverlayAtlasExperiment.recording && renderer.lastDrawCalls > 0) {
                         val atlas = renderer.lastUsedAtlas
                         proof.set(proof.get() + OverlayAtlasProof(1L, if (atlas) 1L else 0L,
-                            if (atlasRequested && !atlas) 1L else 0L, renderer.lastDrawCalls.toLong(), uploads.toLong()))
+                            if (atlasRequested && !atlas) 1L else 0L, renderer.lastDrawCalls.toLong(), uploads.toLong(),
+                            if(renderer.lastUsedInstancing) 1L else 0L, if(renderer.lastUsedDamage) 1L else 0L,
+                            hintedFrames=if(hint.active) 1L else 0L))
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())

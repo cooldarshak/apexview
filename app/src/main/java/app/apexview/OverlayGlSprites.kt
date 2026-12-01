@@ -1,6 +1,5 @@
 package app.apexview
 
-import android.graphics.SurfaceTexture
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
@@ -16,8 +15,10 @@ import java.nio.ByteOrder
 
 /** GLES2 compatibility baseline. Overlay only; pbuffer is test-only.
  * Lease registry prevents termination of a display still used by video. */
-internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: Int,
-    private val atlasRequested: Boolean = false) : AutoCloseable {
+internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
+    private val atlasRequested: Boolean = false,
+    private val instancingRequested: Boolean = false,
+    private val damageRequested: Boolean = false) : AutoCloseable {
     private val lease = SceneEglDisplays.acquire()
     private val display = lease.display
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -40,6 +41,17 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
     private val atlasRegions = LinkedHashMap<OverlaySpriteAsset, OverlayAtlasRegion>()
     var lastUsedAtlas = false
         private set
+    private var instanced: OverlayInstancedSprites? = null
+    private var legacyVbo = 0
+    var lastUsedInstancing = false
+        private set
+    val instancingAvailable: Boolean get() = instanced != null
+    private val damageHistory=if(damageRequested && surface!=null) HudDamageHistory() else null
+    private var damageAvailable=false
+    private val bufferAge=IntArray(1)
+    private var pendingDamage:HudDamageHistory.Plan?=null
+    var lastUsedDamage=false
+        private set
     private var closed = false
     var uploads = 0L
         private set
@@ -49,24 +61,46 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
         try {
             require(width > 0 && height > 0)
             check(EGL14.eglBindAPI(EGL14.EGL_OPENGL_ES_API))
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val count = IntArray(1)
-            val attrs = intArrayOf(EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
-                EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                EGL14.EGL_DEPTH_SIZE, 0, EGL14.EGL_STENCIL_SIZE, 0,
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                EGL14.EGL_SURFACE_TYPE, if (surface == null) EGL14.EGL_PBUFFER_BIT else EGL14.EGL_WINDOW_BIT,
-                EGL14.EGL_NONE)
-            check(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, count, 0) && count[0] > 0)
-            val config = checkNotNull(configs[0])
-            context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
-                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
-            check(context != EGL14.EGL_NO_CONTEXT)
-            window = if (surface == null) EGL14.eglCreatePbufferSurface(display, config,
-                intArrayOf(EGL14.EGL_WIDTH, width, EGL14.EGL_HEIGHT, height, EGL14.EGL_NONE), 0)
-            else EGL14.eglCreateWindowSurface(display, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
-            check(window != EGL14.EGL_NO_SURFACE)
-            check(EGL14.eglMakeCurrent(display, window, window, context))
+            fun open(version:Int):Boolean {
+                val configs=arrayOfNulls<EGLConfig>(1)
+                val count=IntArray(1)
+                val attrs=intArrayOf(EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,
+                    EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_ALPHA_SIZE,8,
+                    EGL14.EGL_DEPTH_SIZE,0,EGL14.EGL_STENCIL_SIZE,0,
+                    EGL14.EGL_RENDERABLE_TYPE,if(version==3) 0x40 else EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_SURFACE_TYPE,if(surface==null) EGL14.EGL_PBUFFER_BIT else EGL14.EGL_WINDOW_BIT,
+                    EGL14.EGL_NONE)
+                if(!EGL14.eglChooseConfig(display,attrs,0,configs,0,1,count,0) || count[0]==0) return false
+                val config=checkNotNull(configs[0])
+                context=EGL14.eglCreateContext(display,config,EGL14.EGL_NO_CONTEXT,
+                    intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION,version,EGL14.EGL_NONE),0)
+                if(context==EGL14.EGL_NO_CONTEXT) return false
+                window=if(surface==null) EGL14.eglCreatePbufferSurface(display,config,
+                    intArrayOf(EGL14.EGL_WIDTH,width,EGL14.EGL_HEIGHT,height,EGL14.EGL_NONE),0)
+                else EGL14.eglCreateWindowSurface(display,config,surface,intArrayOf(EGL14.EGL_NONE),0)
+                if(window!=EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(display,window,window,context)) return true
+                if(window!=EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display,window)
+                EGL14.eglDestroyContext(display,context)
+                window=EGL14.EGL_NO_SURFACE; context=EGL14.EGL_NO_CONTEXT
+                EGL14.eglGetError()
+                return false
+            }
+            val es3=instancingRequested && atlasRequested && open(3)
+            if(!es3) { EGL14.eglGetError(); check(open(2)) }
+            if(es3) {
+                instanced=OverlayInstancedSprites.create()
+                val ids=IntArray(1)
+                android.opengl.GLES30.glGenBuffers(1,ids,0); legacyVbo=ids[0]
+                check(legacyVbo!=0)
+                android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
+                android.opengl.GLES30.glBufferData(GL.GL_ARRAY_BUFFER,vertices.capacity()*4,null,GL.GL_STREAM_DRAW)
+                android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+            }
+            if(damageHistory!=null) {
+                val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ')?.toSet().orEmpty()
+                damageAvailable="EGL_EXT_buffer_age" in extensions && "EGL_KHR_partial_update" in extensions &&
+                    "EGL_KHR_swap_buffers_with_damage" in extensions && app.apexview.tiled.NativeHotPath.available()
+            }
             vertexShader = shader(GL.GL_VERTEX_SHADER, """
                 attribute vec2 aPosition;
                 attribute vec2 aUv;
@@ -202,17 +236,60 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
             return false
         }
     }
+    private fun beginDamage(frame:OverlaySpriteFrame) {
+        lastUsedDamage=false; pendingDamage=null
+        val history=damageHistory ?: return
+        GL.glDisable(GL.GL_SCISSOR_TEST)
+        if(!damageAvailable) return
+        val age=if(EGL14.eglQuerySurface(display,window,0x313D,bufferAge,0)) bufferAge[0]
+            else { EGL14.eglGetError(); 0 }
+        val plan=history.plan(frame.sprites.map { HudDamageSprite(it.asset.damageId,it.x,it.y,
+            it.asset.width*it.scaleX,it.asset.height*it.scaleY,it.rotationDegrees) },frame.width,frame.height,age)
+        pendingDamage=plan
+        val rect=plan.repaint
+        if(rect.area >= frame.width.toLong()*frame.height) return
+        val (x,y,w,h)=rect.egl(frame.height)
+        val status=app.apexview.tiled.NativeHotPath.overlayDamage(false,x,y,w,h)
+        if(status!=1) {
+            EGL14.eglGetError(); damageAvailable=false; history.reset(); pendingDamage=null
+            return
+        }
+        GL.glEnable(GL.GL_SCISSOR_TEST); GL.glScissor(x,y,w,h)
+        lastUsedDamage=true
+    }
     fun draw(frame: OverlaySpriteFrame, swap: Boolean = true) {
         check(!closed)
         GL.glViewport(0, 0, frame.width, frame.height)
+        beginDamage(frame)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
         GL.glUseProgram(program)
         GL.glUniform2f(viewport, frame.width.toFloat(), frame.height.toFloat())
         GL.glActiveTexture(GL.GL_TEXTURE0)
-        GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv)
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS)
         lastDrawCalls = 0
         lastUsedAtlas = prepareAtlas(frame)
+        lastUsedInstancing = false
+        val instanceRenderer=instanced
+        if(lastUsedAtlas && instanceRenderer!=null) {
+            // If an ES3 draw fails, redraw the complete frame using the original
+            // atlas shader. The device is not counted as instanced thereafter.
+            try {
+                instanceRenderer.draw(frame,atlasTexture,atlasSide,atlasRegions)
+                lastUsedInstancing=true
+                lastDrawCalls=1
+            } catch (failure:Exception) {
+                instanceRenderer.close(); instanced=null
+                repeat(8) { GL.glGetError() }
+                GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+                GL.glUseProgram(program)
+            }
+            if(lastUsedInstancing) {
+                if(swap) swap()
+                return
+            }
+        }
+        GL.glUseProgram(program)
+        GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv)
         vertices.clear()
         for (sprite in frame.sprites) {
             val x = sprite.x; val y = sprite.y
@@ -233,10 +310,19 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
             vertices.put(x + ux + vx).put(y + uy + vy).put(u1).put(v1)
         }
         if (frame.sprites.isNotEmpty()) {
-            vertices.position(0)
-            GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 16, vertices)
-            vertices.position(2)
-            GL.glVertexAttribPointer(aUv, 2, GL.GL_FLOAT, false, 16, vertices)
+            if(legacyVbo!=0) {
+                val used=vertices.position()*4
+                vertices.flip()
+                android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
+                android.opengl.GLES30.glBufferSubData(GL.GL_ARRAY_BUFFER,0,used,vertices)
+                android.opengl.GLES30.glVertexAttribPointer(aPosition,2,GL.GL_FLOAT,false,16,0)
+                android.opengl.GLES30.glVertexAttribPointer(aUv,2,GL.GL_FLOAT,false,16,8)
+            } else {
+                vertices.position(0)
+                GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 16, vertices)
+                vertices.position(2)
+                GL.glVertexAttribPointer(aUv, 2, GL.GL_FLOAT, false, 16, vertices)
+            }
             // Never regroup non-adjacent sprites: overlapping premultiplied
             // translucent markers must keep the original painter order.
             if (lastUsedAtlas) {
@@ -257,13 +343,22 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
             }
         }
         GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv)
+        if(legacyVbo!=0) android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
         check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay GLES draw failed" }
         if (swap) swap()
     }
 
     fun swap() {
         check(!closed)
-        check(EGL14.eglSwapBuffers(display, window))
+        val plan=pendingDamage
+        if(lastUsedDamage && plan!=null) {
+            val (x,y,w,h)=plan.repaint.egl(plan.height)
+            // A failed damage swap cannot be retried as a second ordinary swap;
+            // the worker's established fallback retires this EGL owner.
+            check(app.apexview.tiled.NativeHotPath.overlayDamage(true,x,y,w,h)==1) { "HUD damage swap failed" }
+        } else check(EGL14.eglSwapBuffers(display, window))
+        plan?.let { damageHistory?.committed(it) }
+        pendingDamage=null
     }
     override fun close() {
         if (closed) return
@@ -273,6 +368,9 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
                 EGL14.eglMakeCurrent(display, window, window, context)) {
                 clearIndividualTextures()
                 clearAtlas()
+                instanced?.close(); instanced=null
+                if(legacyVbo!=0) android.opengl.GLES30.glDeleteBuffers(1,intArrayOf(legacyVbo),0)
+                legacyVbo=0
                 if (program != 0) GL.glDeleteProgram(program)
                 if (vertexShader != 0) GL.glDeleteShader(vertexShader)
                 if (fragmentShader != 0) GL.glDeleteShader(fragmentShader)

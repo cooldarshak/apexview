@@ -149,4 +149,103 @@ class OverlaySpriteRendererAndroidTest {
         val thread = Thread(task,"OverlayAtlasParity").apply { start() }
         try { task.get(45,TimeUnit.SECONDS) } finally { thread.join(1000) }
     }
+
+    @Test fun es3InstanceCandidateMatchesAtlasOrReportsFallback() {
+        val assets=List(22) { i ->
+            OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr) {
+                drawRect(if(i%2==0) Color.Red.copy(alpha=.6f) else Color.Blue.copy(alpha=.7f))
+                drawCircle(Color.White,3f,Offset(7f,8f))
+            }.also { it.bitmap() }
+        }
+        val frame=OverlaySpriteFrame(128,128,assets.mapIndexed { i,a ->
+            OverlaySpritePlacement(a,(i%6*12).toFloat()+.25f,(i/6*12).toFloat()+.5f,
+                rotationDegrees=if(i%3==0) 9f else 0f)
+        })
+        val task=FutureTask {
+            fun pixels():ByteArray {
+                val buffer=ByteBuffer.allocateDirect(128*128*4)
+                GL.glReadPixels(0,0,128,128,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,buffer)
+                return ByteArray(128*128*4).also { buffer.get(it) }
+            }
+            val reference=OverlayGlSprites(null,128,128,atlasRequested=true).use { gl ->
+                gl.draw(frame,swap=false); assertTrue(gl.lastUsedAtlas); pixels()
+            }
+            OverlayGlSprites(null,128,128,atlasRequested=true,instancingRequested=true).use { gl ->
+                val capable=gl.instancingAvailable
+                gl.draw(frame,swap=false); assertTrue(gl.lastUsedAtlas)
+                if(capable) assertTrue("ES3 available but instance draw fell back",gl.lastUsedInstancing)
+                assertEquals(1,gl.lastDrawCalls)
+                val actual=pixels()
+                for(i in actual.indices) assertTrue("ES3 atlas pixel $i",
+                    kotlin.math.abs((actual[i].toInt() and 255)-(reference[i].toInt() and 255))<=3)
+                android.util.Log.i("PitwallOverlayPerf","HUD_ES3_PBUFFER_ACTIVE="+gl.lastUsedInstancing)
+                val wide=OverlaySpriteAsset(1024,4,Density(1f),LayoutDirection.Ltr) { drawRect(Color.Green) }
+                gl.draw(OverlaySpriteFrame(128,128,listOf(OverlaySpritePlacement(wide,0f,0f))),swap=false)
+                assertFalse(gl.lastUsedInstancing); assertFalse(gl.lastUsedAtlas)
+                assertTrue((pixels()[(126*128+1)*4+1].toInt() and 255)>200)
+            }
+        }
+        val thread=Thread(task,"OverlayInstancingParity").apply { start() }
+        try { task.get(45,TimeUnit.SECONDS) } finally { thread.join(1000) }
+    }
+
+    @Test fun windowDamageCandidateMatchesFullRedrawAcrossBufferReuse() {
+        // ImageReader is an independently owned CLEAR RGBA buffer queue, not the
+        // player surface. Compare every delivered pixel, including removed trails.
+        val red = OverlaySpriteAsset(12, 12, Density(1f), LayoutDirection.Ltr) {
+            drawRect(Color.Red.copy(alpha=.7f))
+        }.also { it.bitmap() }
+        val blue = OverlaySpriteAsset(16, 16, Density(1f), LayoutDirection.Ltr) {
+            drawRect(Color.Blue.copy(alpha=.6f))
+        }.also { it.bitmap() }
+        val size = 64
+        val frames = (0 until 12).map { n ->
+            OverlaySpriteFrame(size,size, listOf(
+                OverlaySpritePlacement(blue,20f,20f),
+                OverlaySpritePlacement(red,(8+(n%6)*4).toFloat(),(10+(n%4)*4).toFloat())))
+        } + OverlaySpriteFrame(size,size,emptyList())
+        val task = FutureTask {
+            fun render(damage:Boolean): Pair<List<ByteArray>,Int> {
+                val reader = android.media.ImageReader.newInstance(size,size,
+                    android.graphics.PixelFormat.RGBA_8888,3)
+                try {
+                    val out = ArrayList<ByteArray>()
+                    var active = 0
+                    OverlayGlSprites(reader.surface,size,size,atlasRequested=true,
+                        damageRequested=damage).use { gl ->
+                        for (frame in frames) {
+                            gl.draw(frame)
+                            if (gl.lastUsedDamage) active++
+                            val deadline = android.os.SystemClock.elapsedRealtime()+3000L
+                            var image = reader.acquireNextImage()
+                            while(image==null && android.os.SystemClock.elapsedRealtime()<deadline) {
+                                android.os.SystemClock.sleep(2)
+                                image=reader.acquireNextImage()
+                            }
+                            requireNotNull(image) { "No clear window buffer delivered" }.use { acquired ->
+                                val plane=acquired.planes.single()
+                                check(plane.pixelStride==4)
+                                val pixels=ByteArray(size*size*4)
+                                val bytes=plane.buffer
+                                for(y in 0 until size) for(x in 0 until size) for(c in 0..3)
+                                    pixels[(y*size+x)*4+c]=bytes.get(y*plane.rowStride+x*plane.pixelStride+c)
+                                out.add(pixels)
+                            }
+                        }
+                    }
+                    return out to active
+                } finally { reader.close() }
+            }
+            val (reference,baselineDamage)=render(false)
+            val (candidate,active)=render(true)
+            assertEquals(0,baselineDamage)
+            assertEquals(reference.size,candidate.size)
+            assertTrue("No visible marker in reference",reference.first().any { it.toInt()!=0 })
+            for(i in reference.indices) assertArrayEquals("window frame $i",reference[i],candidate[i])
+            assertTrue("Stale trails in final frame",candidate.last().all { it.toInt()==0 })
+            android.util.Log.i("PitwallOverlayPerf","HUD_WINDOW_DAMAGE_ACTIVE=$active")
+        }
+        val thread=Thread(task,"OverlayDamageWindowParity").apply { start() }
+        try { task.get(90,TimeUnit.SECONDS) } finally { thread.join(1000) }
+    }
 }

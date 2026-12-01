@@ -63,7 +63,7 @@ class OverlayProductionComparisonAndroidTest {
     private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int,
         val map: MapTrial = MapTrial.TRACK, val towerMode: OverlayRendererMode = mode,
         val foreground: TrackForegroundMode = TrackForegroundMode.FULL, val rowOffscreen: Boolean = true,
-        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false, val atlas: Boolean = false) {
+        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false, val atlas: Boolean = false, val instancing: Boolean = false, val damage: Boolean = false, val coordinated:Boolean=false) {
         fun expected(scope: OverlayScope, backend: OverlayRendererMode): Int =
             (if (scope.map && mode == backend) 1 else 0) + (if (scope.tower && towerMode == backend) 1 else 0)
     }
@@ -82,9 +82,10 @@ class OverlayProductionComparisonAndroidTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
         val proof = InstrumentationRegistry.getArguments().getString("overlayProof") ?: "smoke25"
-        require(proof in setOf("smoke25", "long50", "full50", "history50", "cadence50", "atlas50"))
-        val atlasProof = proof == "atlas50"
-        require(!atlasProof || scope == OverlayScope.MAP || scope == OverlayScope.TOWER)
+        require(proof in setOf("smoke25", "long50", "full50", "history50", "cadence50", "atlas50", "coord50"))
+        val coordProof=proof=="coord50"
+        val atlasProof = proof == "atlas50" || coordProof
+        require(if(coordProof) scope==OverlayScope.BOTH else !atlasProof || scope == OverlayScope.MAP || scope == OverlayScope.TOWER)
         val cadenceProof = proof == "cadence50"
         val historyProof = proof == "history50" || cadenceProof
         require(!historyProof || scope == OverlayScope.BOTH)
@@ -220,9 +221,15 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            val selectedTrials = if (atlasProof) listOf(
+            val selectedTrials = if(coordProof) listOf(
+                Trial(OverlayRendererMode.GLES,false,1,atlas=true),
+                Trial(OverlayRendererMode.GLES,false,2,atlas=true,coordinated=true)
+            ) else if (atlasProof) listOf(
                 Trial(OverlayRendererMode.GLES, false, 1),
-                Trial(OverlayRendererMode.GLES, false, 2, atlas = true)
+                Trial(OverlayRendererMode.GLES, false, 2, atlas = true),
+                Trial(OverlayRendererMode.GLES, false, 3, atlas = true, instancing = true),
+                Trial(OverlayRendererMode.GLES, false, 4, atlas = true, damage = true),
+                Trial(OverlayRendererMode.GLES, true, 5, atlas = true)
             ) else if (cadenceProof) listOf(
                 Trial(OverlayRendererMode.COMPOSE, false, 1),
                 Trial(OverlayRendererMode.COMPOSE, false, 2, intervalNs = 30_000_000L),
@@ -261,6 +268,9 @@ class OverlayProductionComparisonAndroidTest {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
                     playback?.player?.pause()
                     OverlayAtlasExperiment.requested = candidate.atlas
+                    OverlayAtlasExperiment.instancing = candidate.instancing
+                    OverlayAtlasExperiment.damage = candidate.damage
+                    OverlayAtlasExperiment.coordinated = candidate.coordinated
                     trial.value = candidate
                 }
                 SystemClock.sleep(2_000)
@@ -331,6 +341,8 @@ class OverlayProductionComparisonAndroidTest {
                     if (atlasProof) {
                         assertTrue("No actual overlay swaps for atlas comparison", atlasStats.frames > 0)
                         if (!candidate.atlas) assertEquals(0L, atlasStats.atlasFrames)
+                        if(candidate.coordinated) assertTrue("Coordinator never ran",atlasStats.coordinatedTicks>0)
+                        else assertEquals(0L,atlasStats.coordinatedTicks)
                         // Fallback is retained evidence, not a performance win.
                         assertEquals(atlasStats.frames, if (candidate.atlas)
                             atlasStats.atlasFrames + atlasStats.fallbackFrames else atlasStats.frames)
@@ -350,7 +362,11 @@ class OverlayProductionComparisonAndroidTest {
                         "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +
                         "correlationOwned=${correlation?.active == true} atlasRequested=${candidate.atlas} " +
                         "atlasFrames=${atlasStats.atlasFrames} atlasFallbackFrames=${atlasStats.fallbackFrames} " +
-                        "overlaySwaps=${atlasStats.frames} overlayDrawCalls=${atlasStats.drawCalls} overlayUploads=${atlasStats.uploads}")
+                        "overlaySwaps=${atlasStats.frames} overlayDrawCalls=${atlasStats.drawCalls} overlayUploads=${atlasStats.uploads} " +
+                        "instancingRequested=${candidate.instancing} instancedFrames=${atlasStats.instancedFrames} " +
+                        "damageRequested=${candidate.damage} damagedFrames=${atlasStats.damagedFrames} " +
+                        "coordinatedRequested=${candidate.coordinated} coordinatedTicks=${atlasStats.coordinatedTicks} " +
+                        "sharedTicks=${atlasStats.sharedTicks} hintedFrames=${atlasStats.hintedFrames}")
                 }
                 failure.get()?.let { throw AssertionError(it) }
             }
@@ -365,6 +381,9 @@ class OverlayProductionComparisonAndroidTest {
                 activity.finish()
             }
             OverlayAtlasExperiment.requested = false
+            OverlayAtlasExperiment.instancing = false
+            OverlayAtlasExperiment.damage = false
+            OverlayAtlasExperiment.coordinated = false
             OverlayAtlasExperiment.recording = false
             metricsThread.quitSafely()
             metricsThread.join(2_000)

@@ -1,0 +1,125 @@
+package app.apexview
+
+import android.opengl.GLES30 as GL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Candidate-only ES3 instance stream. One 40-byte transform/UV record per
+ * sprite, no static quad buffer, no per-sprite draw or painter reordering. */
+internal class OverlayInstancedSprites private constructor(
+    private val program: Int, private val buffer: Int, private val origin: Int,
+    private val axes: Int, private val uv: Int, private val viewport: Int
+) : AutoCloseable {
+    private val data = ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 40)
+        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val attributes = intArrayOf(origin, axes, uv)
+    private val counts = intArrayOf(2, 4, 4)
+    private val offsets = intArrayOf(0, 8, 24)
+
+    fun draw(frame: OverlaySpriteFrame, texture: Int, side: Int,
+        regions: Map<OverlaySpriteAsset, OverlayAtlasRegion>) {
+        check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS && side > 0)
+        data.clear()
+        for (sprite in frame.sprites) {
+            val region = checkNotNull(regions[sprite.asset])
+            val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
+            val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
+            val w = sprite.asset.width * sprite.scaleX; val h = sprite.asset.height * sprite.scaleY
+            data.put(sprite.x).put(sprite.y).put(w*c).put(w*s).put(-h*s).put(h*c)
+            data.put(region.x.toFloat()/side).put(region.y.toFloat()/side)
+                .put((region.x+region.width).toFloat()/side).put((region.y+region.height).toFloat()/side)
+        }
+        data.flip()
+        GL.glUseProgram(program)
+        GL.glUniform2f(viewport,frame.width.toFloat(),frame.height.toFloat())
+        GL.glActiveTexture(GL.GL_TEXTURE0); GL.glBindTexture(GL.GL_TEXTURE_2D,texture)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER,buffer)
+        try {
+            GL.glBufferSubData(GL.GL_ARRAY_BUFFER,0,data.remaining()*4,data)
+            for (i in attributes.indices) {
+                val index=attributes[i]
+                GL.glEnableVertexAttribArray(index)
+                GL.glVertexAttribPointer(index,counts[i],GL.GL_FLOAT,false,40,offsets[i])
+                GL.glVertexAttribDivisor(index,1)
+            }
+            GL.glDrawArraysInstanced(GL.GL_TRIANGLES,0,6,frame.sprites.size)
+            check(GL.glGetError()==GL.GL_NO_ERROR) { "Overlay instanced draw failed" }
+        } finally {
+            for (index in attributes) {
+                GL.glVertexAttribDivisor(index,0); GL.glDisableVertexAttribArray(index)
+            }
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+        }
+    }
+
+    override fun close() {
+        GL.glDeleteBuffers(1,intArrayOf(buffer),0)
+        GL.glDeleteProgram(program)
+    }
+
+    companion object {
+        fun create(): OverlayInstancedSprites? {
+            var vertex=0; var fragment=0; var program=0; var buffer=0
+            fun compile(type:Int,source:String):Int {
+                val shader=GL.glCreateShader(type)
+                GL.glShaderSource(shader,source); GL.glCompileShader(shader)
+                val status=IntArray(1); GL.glGetShaderiv(shader,GL.GL_COMPILE_STATUS,status,0)
+                if(status[0]!=GL.GL_TRUE) {
+                    GL.glDeleteShader(shader); error("HUD ES3 shader compilation failed")
+                }
+                return shader
+            }
+            try {
+                vertex=compile(GL.GL_VERTEX_SHADER,"""
+                    #version 300 es
+                    in vec2 aOrigin;
+                    in vec4 aAxes;
+                    in vec4 aUvRect;
+                    uniform vec2 uViewport;
+                    out highp vec2 vUv;
+                    void main() {
+                        int i=gl_VertexID;
+                        vec2 q=vec2((i==1 || i==4 || i==5) ? 1.0 : 0.0,
+                                    (i==2 || i==3 || i==5) ? 1.0 : 0.0);
+                        vec2 p=aOrigin+q.x*aAxes.xy+q.y*aAxes.zw;
+                        gl_Position=vec4(p.x/uViewport.x*2.0-1.0,1.0-p.y/uViewport.y*2.0,0.0,1.0);
+                        vUv=mix(aUvRect.xy,aUvRect.zw,q);
+                    }
+                """.trimIndent())
+                fragment=compile(GL.GL_FRAGMENT_SHADER,"""
+                    #version 300 es
+                    precision mediump float;
+                    uniform sampler2D uTexture;
+                    in highp vec2 vUv;
+                    out vec4 outColor;
+                    void main() { outColor=texture(uTexture,vUv); }
+                """.trimIndent())
+                program=GL.glCreateProgram()
+                GL.glAttachShader(program,vertex); GL.glAttachShader(program,fragment); GL.glLinkProgram(program)
+                val status=IntArray(1); GL.glGetProgramiv(program,GL.GL_LINK_STATUS,status,0)
+                check(status[0]==GL.GL_TRUE)
+                val origin=GL.glGetAttribLocation(program,"aOrigin")
+                val axes=GL.glGetAttribLocation(program,"aAxes")
+                val uv=GL.glGetAttribLocation(program,"aUvRect")
+                val viewport=GL.glGetUniformLocation(program,"uViewport")
+                check(minOf(origin,axes,uv,viewport)>=0)
+                GL.glUseProgram(program); GL.glUniform1i(GL.glGetUniformLocation(program,"uTexture"),0)
+                val ids=IntArray(1); GL.glGenBuffers(1,ids,0); buffer=ids[0]
+                check(buffer!=0)
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER,buffer)
+                GL.glBufferData(GL.GL_ARRAY_BUFFER,OVERLAY_MAX_PLACEMENTS*40,null,GL.GL_STREAM_DRAW)
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+                check(GL.glGetError()==GL.GL_NO_ERROR)
+                return OverlayInstancedSprites(program,buffer,origin,axes,uv,viewport)
+            } catch (failure:Exception) {
+                if(buffer!=0) GL.glDeleteBuffers(1,intArrayOf(buffer),0)
+                if(program!=0) GL.glDeleteProgram(program)
+                repeat(8) { if(GL.glGetError()==GL.GL_NO_ERROR) return null }
+                return null
+            } finally {
+                if(vertex!=0) GL.glDeleteShader(vertex)
+                if(fragment!=0) GL.glDeleteShader(fragment)
+            }
+        }
+    }
+}

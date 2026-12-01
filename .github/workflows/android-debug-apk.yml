@@ -919,7 +919,7 @@ jobs:
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 9
@@ -1047,6 +1047,14 @@ jobs:
           MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA"
+          python3 scripts/analyze_hud_candidates.py "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA" "$RUNNER_TEMP/pitwall-hud-comparison.json"
+      - name: Retain matched HUD screening report
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-hud-comparison
+          path: ${{ runner.temp }}/pitwall-hud-comparison.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Record test-only completion without APK publication
         if: ${{ success() && inputs.android_emulator_proof_only == true }}
         run: echo 'Intermediate emulator proof passed; no distributable APK published.' >> "$GITHUB_STEP_SUMMARY"

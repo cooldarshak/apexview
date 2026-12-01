@@ -7,7 +7,7 @@ from emulator_shards import matrix, expected_gates, expected_trials, SHARDS, sea
 
 class ShardsTest(unittest.TestCase):
     def test_layouts(self):
-        for layout,n in (("serial",3),("parallel",9),("equivalence",11)):
+        for layout,n in (("serial",3),("parallel",11),("equivalence",13)):
             rows=matrix(layout,True)["include"]
             self.assertEqual(len(rows),n)
             self.assertEqual(len({r["artifact_id"] for r in rows}),n)
@@ -19,8 +19,8 @@ class ShardsTest(unittest.TestCase):
                 Counter(g for s in SHARDS for g in expected_gates(s,proof)))
         self.assertEqual(Counter(expected_trials("full")),
             Counter(t for s in SHARDS for t in expected_trials(s)))
-        self.assertEqual(len(expected_trials("full")),65)
-        self.assertEqual(len(set(expected_trials("full"))),65)
+        self.assertEqual(len(expected_trials("full")),73)
+        self.assertEqual(len(set(expected_trials("full"))),73)
     def test_unknown_layout(self):
         with self.assertRaises(ValueError): matrix("invalid",True)
 
@@ -37,9 +37,25 @@ class ShardsTest(unittest.TestCase):
                 for proof,scope,trial in expected_trials(mode):
                     long=proof!="smoke25"
                     lines.append(f'12-01 10:00:00 I PitwallOverlayTrial: proof={proof} scope={scope} trial={trial} map=TRACK fixture={"22drivers_22rows_clear_atlas50" if long else "22drivers_22rows_clear2tile"} mapBackend=COMPOSE towerBackend=COMPOSE hints=false foreground=FULL rowOffscreen=true intervalNs=15000000 frozen=false sourceFps={50 if long else 0} correlationOwned=true videoSubmitted1x=20 videoSubmitted15x=20 videoCodecCallbacks1x=20 videoCodecCallbacks15x=20 videoPhase1xMs=30000 videoPhase15xMs=30000')
-                lines = [line + (" atlasRequested="+("true" if "trial=2 " in line else "false")+
-                    " overlaySwaps=20 atlasFrames="+("20" if "trial=2 " in line else "0")+" atlasFallbackFrames=0"
-                    if "proof=atlas50 " in line else "") for line in lines]
+                enriched=[]
+                for line in lines:
+                    hud="proof=atlas50 " in line
+                    coord="proof=coord50 " in line
+                    if hud or coord:
+                        i=int(line.split(" trial=")[1].split()[0])
+                        atlas=coord or i!=1
+                        inst=hud and i==3
+                        damage=hud and i==4
+                        hints=hud and i==5
+                        coordinated=coord and i==2
+                        if hints: line=line.replace("hints=false","hints=true")
+                        boolean=lambda v: str(v).lower()
+                        line+=f" atlasRequested={boolean(atlas)} overlaySwaps=20 atlasFrames={20 if atlas else 0} atlasFallbackFrames=0"
+                        line+=f" instancingRequested={boolean(inst)} instancedFrames={20 if inst else 0}"
+                        line+=f" damageRequested={boolean(damage)} damagedFrames={20 if damage else 0}"
+                        line+=f" coordinatedRequested={boolean(coordinated)} coordinatedTicks={20 if coordinated else 0} sharedTicks={10 if coordinated else 0} hintedFrames={20 if hints else 0}"
+                    enriched.append(line)
+                lines=enriched
                 (d/"pitwall-overlay-production-test.txt").write_text("\n".join(lines)+"\n")
             seal(d,profile,mode,True,"source",bundle)
 

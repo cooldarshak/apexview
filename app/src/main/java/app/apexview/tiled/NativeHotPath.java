@@ -472,4 +472,12 @@ public final class NativeHotPath {
     private static native int nativeRowOrder(int[] positions,int count,int[] order);
     private static native int nativeAdts(ByteBuffer input,int size,int rate,int channels,byte[] output);
     private static native int nativeScaleUs(long us,long timescale,long[] result);
+    /** Only for an opt-in clear overlay EGL owner. 0=unsupported, -1=call failed, 1=success.
+     * No video surface handle is passed or acquired. */
+    public static int overlayDamage(boolean swap,int x,int y,int width,int height) {
+        if (!available()) return 0;
+        try { return nativeOverlayDamage(swap,x,y,width,height); }
+        catch (LinkageError | RuntimeException unavailable) { return 0; }
+    }
+    private static native int nativeOverlayDamage(boolean swap,int x,int y,int width,int height);
 }

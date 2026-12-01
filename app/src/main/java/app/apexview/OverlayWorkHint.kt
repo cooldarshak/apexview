@@ -14,6 +14,7 @@ internal class OverlayWorkHint(context: Context) : AutoCloseable {
     private val manager = if (enabled) context.getSystemService(PerformanceHintManager::class.java) else null
     private var attempted = false
     private var session: PerformanceHintManager.Session? = null
+    val active:Boolean get()=session!=null
 
     fun report(workNs: Long) {
         if (!enabled || workNs <= 0L) return

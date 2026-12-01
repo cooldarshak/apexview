@@ -1427,3 +1427,35 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeReplayComplex
     }));
     result.ok().flatten().unwrap_or(0)
 }
+
+// The clear-overlay GL owner calls on its current EGL thread, never with a
+// Java-supplied pointer. No persistent native object or video access.
+#[link(name="EGL")]
+unsafe extern "C" {
+    fn eglGetCurrentDisplay() -> *mut std::ffi::c_void;
+    fn eglGetCurrentSurface(which: i32) -> *mut std::ffi::c_void;
+    fn eglGetProcAddress(name: *const std::ffi::c_char) -> Option<unsafe extern "C" fn()>;
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayDamage(
+    _env:JNIEnv<'_>, _class:JClass<'_>, swap:jboolean, x:jint,y:jint,w:jint,h:jint,
+)->jint {
+    if x<0 || y<0 || w<=0 || h<=0 || x.checked_add(w).is_none() || y.checked_add(h).is_none() {return -1;}
+    // SAFETY: EGL returns the calling thread's live current handles. No pointer
+    // enters or leaves JNI. The four coordinates are stack-owned until the
+    // synchronous extension returns. Both KHR/EXT functions have this ABI.
+    unsafe {
+        let display=eglGetCurrentDisplay();
+        let surface=eglGetCurrentSurface(0x3059); // EGL_DRAW
+        if display.is_null() || surface.is_null() {return 0;}
+        let proc=if swap!=0 {
+            eglGetProcAddress(c"eglSwapBuffersWithDamageKHR".as_ptr())
+                .or_else(|| eglGetProcAddress(c"eglSwapBuffersWithDamageEXT".as_ptr()))
+        } else {eglGetProcAddress(c"eglSetDamageRegionKHR".as_ptr())};
+        let Some(proc)=proc else {return 0;};
+        type Damage=unsafe extern "C" fn(*mut std::ffi::c_void,*mut std::ffi::c_void,*const i32,i32)->u32;
+        let call:Damage=std::mem::transmute(proc);
+        let rect=[x,y,w,h];
+        if call(display,surface,rect.as_ptr(),1)!=0 {1} else {-1}
+    }
+}

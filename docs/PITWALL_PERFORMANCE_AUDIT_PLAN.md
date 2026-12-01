@@ -6262,3 +6262,9 @@ See [consolidated amendment section F](PITWALL_B972_R4_CONSOLIDATED_SURFACE_STOR
 CI sharding coding: dynamic serial/parallel/equivalence matrix, strict guest/source/bundle/test and raw report seals, full negative coverage. Mandatory old full mode remains available and unchanged in test inventory. Game-engine candidates remain gated under HUD-01…07; no game engine dependency or renderer promotion.
 
 HUD-01 implementation: opt-in bounded single-page atlas with padded edges, original order, actual pbuffer parity, and MAP/TOWER paired 50fps production renderer trials. 61 legacy cases unchanged + four new per API31. See consolidated section F1. CI and physical acceptance pending; HUD-02…07 and independent surfaces remain outstanding.
+
+HUD-02 candidate and parity/real-video comparison wired. Existing 61 legacy trials preserved; 6 atlas/instancing screening trials per API31. Do not dispatch further intermediate runs until full approved HUD candidate coding and gates complete.
+
+HUD-05 bounded age/damage candidate, native EGL extension bridge and MAP/TOWER A/B wiring. 69 trials per API31; all old cases preserved. Window-surface correctness and Android CI pending. Do not dispatch before full HUD scope coding complete.
+
+HUD-03 scheduling coordinator and HUD-07 isolated ADPF atlas comparison added; separate HUD shard keeps long old tests intact. 73 trials/profile. Full independent surfaces, combined target, Swappy, sustained and visual proof remain open. No intermediate dispatch.
