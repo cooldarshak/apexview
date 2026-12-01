@@ -17,11 +17,11 @@ internal class OverlayInstancedSprites private constructor(
     private val offsets = intArrayOf(0, 8, 24)
 
     fun draw(frame: OverlaySpriteFrame, texture: Int, side: Int,
-        regions: Map<OverlaySpriteAsset, OverlayAtlasRegion>) {
+        regions: Map<Long, OverlayAtlasRegion>) {
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS && side > 0)
         data.clear()
         for (sprite in frame.sprites) {
-            val region = checkNotNull(regions[sprite.asset])
+            val region = checkNotNull(regions[sprite.asset.damageId])
             val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
             val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
             val w = sprite.asset.width * sprite.scaleX; val h = sprite.asset.height * sprite.scaleY

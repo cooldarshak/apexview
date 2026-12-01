@@ -75,6 +75,19 @@ internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x:
         if (rotationDegrees != 0f) canvas.rotate(rotationDegrees)
         if (scaleX != 1f || scaleY != 1f) canvas.scale(scaleX, scaleY)
     }
+
+    /** Clip is specified in panel coordinates, before the sprite transform.
+     * Both retained and software fallback must obey the same row viewport. */
+    fun draw(canvas: AndroidCanvas, retained: OverlayNativeSpriteCache? = null) {
+        val saved = canvas.save()
+        try {
+            clip?.let { if (!canvas.clipRect(it.left, it.top, it.right, it.bottom)) return }
+            transform(canvas)
+            if (canvas.isHardwareAccelerated && retained != null)
+                canvas.drawRenderNode(retained.node(asset))
+            else asset.paint(canvas)
+        } finally { canvas.restoreToCount(saved) }
+    }
 }
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
@@ -225,31 +238,44 @@ internal class OverlayFrameTicker(private val view: View,
 
 /** Bounded retained native lists. Pure translation never rerecords. */
 internal class OverlayNativeSpriteCache {
-    private val nodes = LinkedHashMap<OverlaySpriteAsset, RenderNode>(128, .75f, true)
+    private data class Entry(val node: RenderNode, val bytes: Long)
+    private val nodes = LinkedHashMap<Long, Entry>(128, .75f, true)
     private var bytes = 0L
     var recordings = 0L
         private set
     fun node(asset: OverlaySpriteAsset): RenderNode {
-        val node = nodes[asset] ?: RenderNode("PitwallMarker").also {
-            it.setPosition(0, 0, asset.width, asset.height)
-            nodes[asset] = it; bytes += asset.bytes
-            while (nodes.size > 128 || (nodes.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
+        val node = nodes[asset.damageId]?.node ?: run {
+            check(asset.bytes in 1..OVERLAY_SPRITE_BYTE_BUDGET)
+            while (nodes.size >= 128 || asset.bytes > OVERLAY_SPRITE_BYTE_BUDGET - bytes) {
                 val iter = nodes.entries.iterator()
                 val entry = iter.next()
-                bytes -= entry.key.bytes
-                entry.value.discardDisplayList()
+                bytes -= entry.value.bytes
+                entry.value.node.discardDisplayList()
                 iter.remove()
+            }
+            RenderNode("PitwallMarker").also {
+                it.setPosition(0, 0, asset.width, asset.height)
+                nodes[asset.damageId] = Entry(it, asset.bytes); bytes += asset.bytes
             }
         }
         if (!node.hasDisplayList()) {
             val canvas = node.beginRecording(asset.width, asset.height)
-            try { asset.paint(canvas) } finally { node.endRecording() }
+            var complete = false
+            try { asset.paint(canvas); complete = true }
+            finally {
+                node.endRecording()
+                if (!complete) {
+                    nodes.remove(asset.damageId)
+                    bytes -= asset.bytes
+                    node.discardDisplayList()
+                }
+            }
             recordings++
         }
         return node
     }
     fun clear() {
-        nodes.values.forEach { it.discardDisplayList() }
+        nodes.values.forEach { it.node.discardDisplayList() }
         nodes.clear(); bytes = 0
     }
 }
@@ -273,14 +299,7 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
         val start = System.nanoTime()
         val before = retained.recordings
         try {
-            for (sprite in current.sprites) {
-                val saved = canvas.save()
-                sprite.transform(canvas)
-                try {
-                    if (canvas.isHardwareAccelerated) canvas.drawRenderNode(retained.node(sprite.asset))
-                    else sprite.asset.paint(canvas)
-                } finally { canvas.restoreToCount(saved) }
-            }
+            for (sprite in current.sprites) sprite.draw(canvas, retained)
             probe.record(System.nanoTime() - start, current.sprites.size, (retained.recordings - before).toInt())
         } catch (error: Exception) {
             Log.w("PitwallOverlayPerf", "OVERLAY_NATIVE_FAILED " + error.javaClass.simpleName)

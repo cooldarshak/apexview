@@ -34,12 +34,22 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     // adjacent equal textures can be drawn together without reordering alpha.
     private val vertices = ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 6 * 4 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer()
-    private val textures = LinkedHashMap<OverlaySpriteAsset, Int>(128, .75f, true)
+    // GPU caches must not retain an asset's raster or its painter closure.
+    // damageId is an immutable process-unique asset identity, not a content
+    // hash. The latest frame alone owns the actual upload source.
+    private data class Texture(val name: Int, val bytes: Long)
+    private val textures = LinkedHashMap<Long, Texture>(128, .75f, true)
     private val textureId = IntArray(1)
     private var bytes = 0L
     private var atlasTexture = 0
     private var atlasSide = 0
-    private val atlasRegions = LinkedHashMap<OverlaySpriteAsset, OverlayAtlasRegion>()
+    private val atlasRegions = LinkedHashMap<Long, OverlayAtlasRegion>()
+    internal val logicalTextureBytes get() = bytes + atlasSide.toLong() * atlasSide * 4L
+    internal val logicalTextureEntries get() = textures.size + atlasRegions.size
+    internal var peakLogicalTextureBytes = 0L
+        private set
+    internal var peakUploadScratchBytes = 0L
+        private set
     var lastUsedAtlas = false
         private set
     private var instanced: OverlayInstancedSprites? = null
@@ -157,28 +167,45 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         return id
     }
     private fun texture(asset: OverlaySpriteAsset): Int {
-        textures[asset]?.let { return it }
+        textures[asset.damageId]?.let { return it.name }
+        check(asset.bytes in 1..OVERLAY_SPRITE_BYTE_BUDGET)
+        // Retire LRU entries BEFORE allocating the replacement. Logical
+        // texture ownership never overshoots its byte or item limit.
+        while (textures.size >= 128 || asset.bytes > OVERLAY_SPRITE_BYTE_BUDGET - bytes) {
+            val iter = textures.entries.iterator()
+            val entry = iter.next()
+            textureId[0] = entry.value.name
+            GL.glDeleteTextures(1, textureId, 0)
+            bytes -= entry.value.bytes
+            iter.remove()
+        }
         GL.glGenTextures(1, textureId, 0)
         val id = textureId[0]
         check(id != 0)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, id)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GL.GL_TEXTURE_2D, 0, asset.bitmap(), 0)
-        textures[asset] = id; bytes += asset.bytes; uploads++
-        while (textures.size > 128 || (textures.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
-            val iter = textures.entries.iterator()
-            val entry = iter.next()
-            textureId[0] = entry.value
-            GL.glDeleteTextures(1, textureId, 0)
-            bytes -= entry.key.bytes; iter.remove()
+        var committed = false
+        try {
+            GL.glBindTexture(GL.GL_TEXTURE_2D, id)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GL.GL_TEXTURE_2D, 0, asset.bitmap(), 0)
+            check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay texture upload failed" }
+            textures[asset.damageId] = Texture(id, asset.bytes)
+            bytes += asset.bytes
+            if (OverlayAtlasExperiment.recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
+            uploads++
+            committed = true
+            return id
+        } finally {
+            if (!committed) {
+                textureId[0] = id
+                GL.glDeleteTextures(1, textureId, 0)
+            }
         }
-        return id
     }
     private fun clearIndividualTextures() {
-        textures.values.forEach { textureId[0] = it; GL.glDeleteTextures(1, textureId, 0) }
+        textures.values.forEach { textureId[0] = it.name; GL.glDeleteTextures(1, textureId, 0) }
         textures.clear(); bytes = 0L
     }
     private fun clearAtlas() {
@@ -193,8 +220,11 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private fun uploadAtlasAsset(asset: OverlaySpriteAsset, region: OverlayAtlasRegion) {
         val source = asset.bitmap()
         val w = asset.width; val h = asset.height
+        val scratchBytes = (w+2L)*(h+2L)*4L
+        check(scratchBytes <= OVERLAY_SPRITE_BYTE_BUDGET)
         val padded = Bitmap.createBitmap(w+2,h+2,Bitmap.Config.ARGB_8888)
         try {
+            if (OverlayAtlasExperiment.recording) peakUploadScratchBytes = maxOf(peakUploadScratchBytes, padded.allocationByteCount.toLong())
             val canvas = Canvas(padded)
             val sx = intArrayOf(0,0,w-1); val ex = intArrayOf(1,w,w)
             val sy = intArrayOf(0,0,h-1); val ey = intArrayOf(1,h,h)
@@ -210,16 +240,16 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     }
     private fun prepareAtlas(frame: OverlaySpriteFrame): Boolean {
         if (!atlasRequested || frame.sprites.isEmpty()) return false
-        if (atlasTexture != 0 && frame.sprites.all { atlasRegions.containsKey(it.asset) }) return true
+        if (atlasTexture != 0 && frame.sprites.all { atlasRegions.containsKey(it.asset.damageId) }) return true
         val assets = frame.sprites.map { it.asset }.distinct()
         // Telemetry often replaces a texture with an equal-sized one. Reuse
         // obsolete slots without reallocating/reuploading unchanged assets.
         if(atlasTexture!=0) {
-            val needed=assets.toHashSet()
+            val needed=assets.mapTo(HashSet()) { it.damageId }
             val free=atlasRegions.entries.filter{it.key !in needed}.toMutableList()
-            val replacements=ArrayList<Triple<OverlaySpriteAsset,OverlaySpriteAsset,OverlayAtlasRegion>>()
+            val replacements=ArrayList<Triple<Long,OverlaySpriteAsset,OverlayAtlasRegion>>()
             var fits=true
-            for(asset in assets) if(asset !in atlasRegions) {
+            for(asset in assets) if(asset.damageId !in atlasRegions) {
                 val index=free.indexOfFirst{it.value.width==asset.width&&it.value.height==asset.height}
                 if(index<0){fits=false;break}
                 val old=free.removeAt(index)
@@ -230,7 +260,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                     GL.glBindTexture(GL.GL_TEXTURE_2D,atlasTexture)
                     for((old,new,region) in replacements) {
                         uploadAtlasAsset(new,region)
-                        atlasRegions.remove(old);atlasRegions[new]=region
+                        atlasRegions.remove(old);atlasRegions[new.damageId]=region
                         incrementalUploads++
                     }
                     return true
@@ -259,12 +289,13 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GL.glTexParameteri(GL.GL_TEXTURE_2D,GL.GL_TEXTURE_WRAP_T,GL.GL_CLAMP_TO_EDGE)
             GL.glTexImage2D(GL.GL_TEXTURE_2D,0,GL.GL_RGBA,layout.side,layout.side,0,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,null)
             check(GL.glGetError() == GL.GL_NO_ERROR)
+            atlasSide = layout.side
+            if (OverlayAtlasExperiment.recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
             assets.forEachIndexed { index, asset ->
                 val region = layout.regions[index]
                 uploadAtlasAsset(asset,region)
-                atlasRegions[asset] = region
+                atlasRegions[asset.damageId] = region
             }
-            atlasSide = layout.side
             return true
         } catch (error: Exception) {
             clearAtlas()
@@ -335,7 +366,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
             val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
             var w = sprite.asset.width * sprite.scaleX; var h = sprite.asset.height * sprite.scaleY
-            val region = if (lastUsedAtlas) checkNotNull(atlasRegions[sprite.asset]) else null
+            val region = if (lastUsedAtlas) checkNotNull(atlasRegions[sprite.asset.damageId]) else null
             var u0 = region?.let { it.x.toFloat()/atlasSide } ?: 0f
             var v0 = region?.let { it.y.toFloat()/atlasSide } ?: 0f
             var u1 = region?.let { (it.x+it.width).toFloat()/atlasSide } ?: 1f

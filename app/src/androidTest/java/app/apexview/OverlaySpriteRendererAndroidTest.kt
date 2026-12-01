@@ -146,6 +146,23 @@ class OverlaySpriteRendererAndroidTest {
                 assertEquals(uploaded+1,gl.uploads)
                 assertEquals(1L,gl.incrementalUploads)
                 assertTrue(gl.lastUsedAtlas)
+                // Every one of 22 labels can change every telemetry update.
+                // Equal-size slot replacement must not grow the atlas or keep
+                // old asset/painter objects as GPU cache keys.
+                val pageBytes=gl.logicalTextureBytes
+                repeat(24) { generation ->
+                    val churn=frame.copy(sprites=frame.sprites.mapIndexed { index,sprite ->
+                        val next=OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr) {
+                            drawRect(if((generation+index)%2==0)Color.Green else Color.Blue)
+                        }
+                        sprite.copy(asset=next)
+                    })
+                    gl.draw(churn,swap=false)
+                    assertTrue(gl.lastUsedAtlas)
+                    assertEquals(pageBytes,gl.logicalTextureBytes)
+                    assertEquals(22,gl.logicalTextureEntries)
+                }
+                assertEquals(1L+24*22,gl.incrementalUploads)
                 // Padded page cannot hold a max-width legacy asset; preserve fallback.
                 val wide = OverlaySpriteAsset(1024,4,Density(1f),LayoutDirection.Ltr) { drawRect(Color.Green) }
                 gl.draw(OverlaySpriteFrame(128,128,listOf(OverlaySpritePlacement(wide,0f,0f))),swap=false)
@@ -297,6 +314,16 @@ class OverlaySpriteRendererAndroidTest {
         }.also{it.bitmap()}
         val frame=OverlaySpriteFrame(32,32,listOf(OverlaySpritePlacement(asset,8f,0f,
             clip=OverlaySpriteClip(8f,8f,24f,12f))))
+        // The same placement path is used by the retained native view and
+        // its software fallback. Clip before transform, not in asset space.
+        val native=android.graphics.Bitmap.createBitmap(32,32,android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            frame.sprites.single().draw(android.graphics.Canvas(native))
+            assertEquals(0,native.getPixel(10,6))
+            assertEquals(android.graphics.Color.GREEN,native.getPixel(10,9))
+            assertEquals(0,native.getPixel(10,13))
+            assertEquals(0,native.getPixel(25,9))
+        } finally { native.recycle() }
         val task=FutureTask {
             for(atlas in listOf(false,true))OverlayGlSprites(null,32,32,atlasRequested=atlas).use{gl->
                 gl.draw(frame,swap=false)
