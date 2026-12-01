@@ -19,15 +19,20 @@ internal class OrderedLiveRecordingInbox(
     private var items = 0
     private var chars = 0L
     private var closed = false
+    private var peakItems=0
+    private var peakChars=0L
+    private var admitted=0L
+    private var rejected=0L
 
     fun offer(weight: Long, action: () -> Unit): Boolean = admit(weight, {}, action)
 
     @Synchronized private fun admit(weight: Long, discard: () -> Unit, action: () -> Unit): Boolean {
         require(weight >= 0L)
-        if (closed || items >= maxItems || weight > maxChars - chars) return false
-        if (!commands.trySend(Command(weight, action, discard)).isSuccess) return false
+        if (closed || items >= maxItems || weight > maxChars - chars) {rejected++;return false}
+        if (!commands.trySend(Command(weight, action, discard)).isSuccess) {rejected++;return false}
         items++
         chars += weight
+        admitted++;peakItems=maxOf(peakItems,items);peakChars=maxOf(peakChars,chars)
         return true
     }
 
@@ -63,6 +68,8 @@ internal class OrderedLiveRecordingInbox(
             }
         }
     }
+
+    @Synchronized fun fields()=" recordingItems=$items recordingChars=$chars recordingPeakItems=$peakItems recordingPeakChars=$peakChars recordingAdmitted=$admitted recordingRejected=$rejected"
 
     // Graceful retirement rejects new admission but drains accepted commands.
     @Synchronized fun finish() {

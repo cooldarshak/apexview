@@ -91,7 +91,7 @@ object LiveConnection {
     /** One topic's change, or its whole state on subscribing ([opening]). */
     class Message(val topic: String, val data: Any, val utc: Long, val opening: Boolean) {
         // Serialized size is a bounded admission proxy, not a claim about JVM object overhead.
-        internal val catchupChars: Long by lazy(LazyThreadSafetyMode.NONE) {
+        internal val catchupChars: Long by lazy(LazyThreadSafetyMode.PUBLICATION) {
             topic.length.toLong() + data.toString().length + 32L
         }
     }
@@ -233,11 +233,8 @@ object LiveConnection {
             invalid.set(true)
             queue.close(IOException("live timing moved on to another session"))
         }
-        fun cancel() {
-            invalid.set(true)
-            queue.cancel()
-            closePrefix()
-        }
+        fun invalidate() { invalid.set(true);queue.cancel() }
+        fun cancel() { invalidate();closePrefix() }
     }
 
     /** Whether something (the recorder) is keeping the connection up. */
@@ -323,7 +320,10 @@ object LiveConnection {
     }
 
     fun unlisten(listener: Listener) {
-        subscribers.remove(listener)?.cancel()
+        subscribers.remove(listener)?.let { subscriber ->
+            subscriber.invalidate()
+            scope.launch(Dispatchers.IO){subscriber.closePrefix()}
+        }
     }
 
     private var recording: File? = null
@@ -415,6 +415,7 @@ object LiveConnection {
             }
         })
         val failed = AtomicBoolean(false)
+        val overloaded = AtomicBoolean(false)
         val stateReceived = AtomicBoolean(false)
         // Flush commands share the same FIFO as append and registration.
         // A disk failure invalidates subscribers and forces a new snapshot.
@@ -464,6 +465,7 @@ object LiveConnection {
                                 }) {
                                     // Previously admitted commands must still drain.
                                     // Do not accept more deltas from this socket.
+                                    overloaded.set(true)
                                     socket.cancel()
                                     throw LiveRecordingAdmissionException()
                                 }
@@ -493,6 +495,13 @@ object LiveConnection {
             flusher.cancel()
             inbox.cancel()
             socket.cancel()
+            if(overloaded.get() && owner==generation){
+                ready=false
+                // Registration must not replay an apparently continuous prefix
+                // before the fresh authoritative subscription snapshot arrives.
+                // Existing listeners retire without waiting on disk or callbacks.
+                activeSubscribers(owner).forEach{it.sessionChanged()}
+            }
         }
     }
 
@@ -505,38 +514,65 @@ object LiveConnection {
     private fun subscribedTo(state: JSONObject, owner: Long) {
         if (owner != generation || recordingOwner != owner) return
         val path = state.optJSONObject("SessionInfo")?.optString("Path").orEmpty()
+        require(path.isNotBlank()&&path.length<=512&&path.none{it=='\\n'||it=='\\r'||it=='\\t'}){"Invalid live session path"}
         val now = System.currentTimeMillis()
         val file = recording ?: throw IOException("Live recording owner missing")
-        if (recordedPath == null && !recordingBroken && !file.exists()) adoptOldRecording(file, path)
-        if (recordedPath == null || recordingBroken) {
-            // A valid same-session prefix remains valuable after an IO failure
-            // or process death. Do not truncate all prior complete records.
-            if (file.exists()) repairLiveRecordingTail(file)
-            val kept = if (file.exists()) file.bufferedReader().use { it.readLine() } else null
-            recordedPath = kept?.takeIf { it.startsWith(HEADER) }?.removePrefix(HEADER)
-            stateKept = recordedPath != null && file.length() > (HEADER + path + '\n').toByteArray().size
+        ready=false
+        val transaction=LiveRecordingTransaction(file)
+        if(recordedPath==null||recordingBroken){
+            writer?.close();writer=null
+            transaction.cleanupFresh()
+            transaction.recover()
+            if(recordedPath==null&&!recordingBroken&&!file.exists())adoptOldRecording(file,path)
+            if(file.exists())repairLiveRecordingTail(file)
+            val kept=if(file.exists())file.bufferedReader().use{it.readLine()}else null
+            recordedPath=kept?.takeIf{it.startsWith(HEADER)}?.removePrefix(HEADER)
+            stateKept=recordedPath==path&&file.length()>(HEADER+path+'\\n').toByteArray().size
         }
-        if (recordedPath != path || writer == null || recordingBroken) {
-            val fresh = recordedPath != path || !file.exists() || file.length() == 0L
-            if (fresh || recordingBroken) activeSubscribers(owner).forEach { it.sessionChanged() }
-            writer?.close()
-            writer = null
-            file.parentFile?.mkdirs()
-            writer = java.io.BufferedWriter(java.io.FileWriter(file, !fresh))
-            if (fresh) {
-                writer?.write(HEADER + path + '\n')
-                stateKept = false
-                Log.i(TAG, "recording a new session")
-            } else Log.i(TAG, "recording on: ${file.length() / 1024} KB kept")
-            recordedPath = path
+        val fresh=recordedPath!=path||!file.exists()||file.length()==0L||!stateKept
+        if(fresh||recordingBroken)activeSubscribers(owner).forEach{it.sessionChanged()}
+        writer?.flush();writer?.close();writer=null
+        file.parentFile?.mkdirs()
+        val opening=fresh
+        fun keptSnapshot(out:Writer){
+            state.keys().forEach{topic->
+                state.opt(topic)?.let{value->
+                    if(topic!="CarData.z"&&topic!="Heartbeat")
+                        writeRecord(out,Message(topic,value,now,opening))
+                }
+            }
         }
-        recordingBroken = false
-        val opening = !stateKept
-        stateKept = true
-        state.keys().forEach { topic -> state.opt(topic)?.let { deliver(Message(topic, it, now, opening), owner) } }
-        // Commit the opening prefix before exposing it to registrations.
-        writer?.flush()
-        if (owner == generation && recordingOwner == owner) ready = true
+        if(fresh){
+            transaction.fresh(HEADER+path+'\\n',::keptSnapshot)
+            Log.i(TAG,"recording a new session")
+        }else{
+            transaction.begin(file.length())
+        }
+        writer=java.io.BufferedWriter(java.io.FileWriter(file,true))
+        if(!fresh){
+            try{
+                keptSnapshot(requireNotNull(writer))
+                writer?.flush()
+                transaction.commit()
+            }catch(failure:Throwable){
+                runCatching{writer?.close()};writer=null
+                try{transaction.recover()}catch(rollback:Throwable){failure.addSuppressed(rollback)}
+                throw failure
+            }
+        }
+        recordedPath=path;stateKept=true;recordingBroken=false
+        // Deliver the complete opening state only AFTER the file commit.
+        // No prefix registration or delta can interleave with this command.
+        if(owner==generation&&recordingOwner==owner){
+            state.keys().forEach{topic->state.opt(topic)?.let{value->
+                val message=Message(topic,value,now,opening)
+                activeSubscribers(owner).forEach{it.message(message)}
+            }}
+            ready=true
+        }
+    }
+    private fun writeRecord(out:Writer,message:Message){
+        out.write(message.topic+'\\t'+message.utc+'\\t'+(if(message.opening)'1' else '0')+'\\t'+message.data+'\\n')
     }
 
     /**
@@ -578,7 +614,7 @@ object LiveConnection {
         if (recordingBroken) throw IOException("Live recording invalidated")
         if (message.topic != "CarData.z" && message.topic != "Heartbeat") {
             val out = writer ?: throw IOException("Live recording writer unavailable")
-            out.write(message.topic + '\t' + message.utc + '\t' + (if (message.opening) '1' else '0') + '\t' + message.data + '\n')
+            writeRecord(out,message)
         }
         if (owner == generation) activeSubscribers(owner).forEach { it.message(message) }
     }
