@@ -67,7 +67,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
             var deadline: java.util.concurrent.ScheduledFuture<*>?=null
             try {
                 deadline=deadlines.schedule({ runCatching { socket.close() } },30,java.util.concurrent.TimeUnit.SECONDS)
-                val ownedDeadline=deadline
+                val ownedDeadline=checkNotNull(deadline)
                 workers.execute {
                     try { socket.use { if(!it.isClosed) runCatching { serve(it) } } }
                     finally { ownedDeadline.cancel(false);activeSockets -= socket }

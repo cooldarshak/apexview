@@ -6,6 +6,15 @@ import struct
 import zipfile
 
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+MACHINES = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86": 3, "x86_64": 62}
+
+def verify_elf(data, abi, name):
+    elf_class = 2 if abi in ("arm64-v8a", "x86_64") else 1
+    header_size = 64 if elf_class == 2 else 52
+    if (len(data) < header_size or data[:4] != b"\x7fELF" or data[4] != elf_class or
+            data[5] != 1 or data[6] != 1 or struct.unpack_from("<H", data, 16)[0] != 3 or
+            struct.unpack_from("<H", data, 18)[0] != MACHINES[abi]):
+        raise ValueError(f"Invalid shared ELF ABI: {name}")
 
 def inventory(path):
     with zipfile.ZipFile(path) as apk:
@@ -16,13 +25,11 @@ def inventory(path):
         result = {}
         for name in sorted(expected):
             content = apk.read(name)
-            if not content.startswith(b"\x7fELF"):
-                raise ValueError(f"Not ELF: {name}")
+            verify_elf(content, name.split("/")[1], name)
             result[name.split("/")[1]] = {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
         return result
 
 def swappy_inventory(path):
-    machines={"arm64-v8a":183,"armeabi-v7a":40,"x86":3,"x86_64":62}
     with zipfile.ZipFile(path) as apk:
         expected={f"lib/{abi}/libpitwall_hud_swappy.so" for abi in ABIS}
         names=[n for n in apk.namelist() if n.endswith("/libpitwall_hud_swappy.so")]
@@ -31,8 +38,7 @@ def swappy_inventory(path):
         result={}
         for name in sorted(expected):
             data=apk.read(name); abi=name.split("/")[1]
-            if len(data)<64 or data[:4]!=b"\x7fELF" or data[5]!=1 or struct.unpack_from("<H",data,18)[0]!=machines[abi]:
-                raise ValueError(f"Swappy ELF ABI mismatch: {name}")
+            verify_elf(data, abi, name)
             for symbol in (b"Java_app_apexview_HudSwappy_nativeOpen",b"Java_app_apexview_HudSwappy_nativeSwap",b"Java_app_apexview_HudSwappy_nativeClose"):
                 if symbol+b"\0" not in data:
                     raise ValueError(f"Missing Swappy JNI symbol: {name} {symbol!r}")

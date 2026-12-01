@@ -1,4 +1,5 @@
 import tempfile
+import struct
 import unittest
 import zipfile
 from pathlib import Path
@@ -8,7 +9,10 @@ class MinifiedNativePackagingTest(unittest.TestCase):
     def apk(self, path, abis=ABIS, suffix=b""):
         with zipfile.ZipFile(path, "w") as archive:
             for abi in abis:
-                archive.writestr(f"lib/{abi}/libpitwall_g0.so", b"\x7fELF" + abi.encode() + suffix)
+                header = bytearray(64)
+                header[:7] = b"\x7fELF" + bytes((2 if abi in ("arm64-v8a", "x86_64") else 1, 1, 1))
+                struct.pack_into("<HH", header, 16, 3, {"arm64-v8a":183,"armeabi-v7a":40,"x86":3,"x86_64":62}[abi])
+                archive.writestr(f"lib/{abi}/libpitwall_g0.so", header + abi.encode() + suffix)
 
     def test_complete_matching_package_and_negative_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:

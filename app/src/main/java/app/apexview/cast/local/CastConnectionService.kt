@@ -22,18 +22,28 @@ class CastConnectionService : Service() {
     private var wifi: WifiManager.WifiLock? = null
     private val owner = Any()
     private var foregroundReady = false
-    override fun onCreate() {
-        super.onCreate()
+    private fun notification(generation: Long?): android.app.Notification {
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "TV casting", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 40, Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 41, Intent(this, CastConnectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_pip_play)
+        val builder = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_pip_play)
             .setContentTitle("Pitwall TV casting").setContentText("Keeping the TV connection and phone controls available")
-            .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Stop casting", stop).build()
+            .setContentIntent(open).setOngoing(true).setSilent(true)
+        if(generation!=null) {
+            // Intent identity includes the generation, so a stale notification
+            // cannot stop a replacement session even if its extras are reused.
+            val stop = PendingIntent.getService(this, 41, Intent(this, CastConnectionService::class.java)
+                .setAction(STOP).setData(android.net.Uri.parse("pitwall-cast://stop/$generation"))
+                .putExtra(GENERATION,generation), PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(0,"Stop casting",stop)
+        }
+        return builder.build()
+    }
+    override fun onCreate() {
+        super.onCreate()
         try {
-            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            startForeground(ID, notification(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             foregroundReady = true
         } catch (error: RuntimeException) {
             android.util.Log.w("PitwallCast", "CAST_BACKGROUND_FOREGROUND_FAILED type=${error.javaClass.simpleName}")
@@ -59,7 +69,10 @@ class CastConnectionService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            lifecycle.stop()
+            if (!lifecycle.stopOwned(owner,intent.getLongExtra(GENERATION,-1L))) {
+                if(!lifecycle.owns(owner)) stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
             if (!app.apexview.PlaybackLifetime.stopFromService())
                 sendBroadcast(Intent(STOP_CONNECTION).setPackage(packageName))
             stopSelfResult(startId)
@@ -68,6 +81,9 @@ class CastConnectionService : Service() {
             if (intent != null && !foregroundReady)
                 lifecycle.failed(intent.getLongExtra(GENERATION, -1L))
             if (!lifecycle.owns(owner)) stopSelfResult(startId)
+        } else {
+            runCatching { getSystemService(NotificationManager::class.java).notify(ID,notification(intent.getLongExtra(GENERATION,-1L))) }
+                .onFailure { android.util.Log.w("PitwallCast","CAST_NOTIFICATION_UPDATE_FAILED") }
         }
         return START_NOT_STICKY
     }
@@ -117,6 +133,7 @@ internal class CastServiceLifecycleGate {
     private var pending: Long? = null
     private var pendingAt = -1L
     private var activeOwner: Any? = null
+    private var activeGeneration: Long? = null
     @Synchronized fun request(now: Long): Long? {
         if (activeOwner != null || pending != null && now - pendingAt in 0L..5_000L) return null
         return (++sequence).also { pending = it; pendingAt = now }
@@ -125,13 +142,19 @@ internal class CastServiceLifecycleGate {
         if (generation != pending) return false
         pending = null
         activeOwner = owner
+        activeGeneration = generation
         return true
     }
     @Synchronized fun owns(owner: Any): Boolean = activeOwner === owner
     @Synchronized fun failed(generation: Long) { if (generation == pending) pending = null }
-    @Synchronized fun stop() { pending = null; activeOwner = null }
+    @Synchronized fun stop() { pending = null; activeOwner = null; activeGeneration = null }
+    @Synchronized fun stopOwned(owner:Any,generation:Long):Boolean {
+        if(activeOwner!==owner || activeGeneration!=generation) return false
+        stop()
+        return true
+    }
     @Synchronized fun destroy(owner: Any): Boolean {
-        if (activeOwner === owner) activeOwner = null
+        if (activeOwner === owner) { activeOwner = null; activeGeneration = null }
         return activeOwner == null && pending == null
     }
 }

@@ -93,7 +93,6 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
             }
         }.asReversed()
         val retiring = window.take(window.size - active.size)
-        val now = nowUs()
         // Expired URIs have already fulfilled their promise. Reclaim both
         // publication and producer ownership before charging a replacement;
         // pinned range readers still count against the real disk quota.
