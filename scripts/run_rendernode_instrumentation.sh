@@ -12,6 +12,15 @@ apk="app/build/outputs/apk/debug/app-debug.apk"
 tests="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 test -s "$apk"
 test -s "$tests"
+if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
+  mkdir -p "$RUNNER_TEMP/pitwall-gate-reports"
+  { printf "%s debug\n" "$(sha256sum "$apk" | cut -d" " -f1)"; printf "%s tests\n" "$(sha256sum "$tests" | cut -d" " -f1)";
+    if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
+      benchmark="app/build/outputs/apk/benchmark/app-benchmark.apk"; test -s "$benchmark"
+      printf "%s benchmark\n" "$(sha256sum "$benchmark" | cut -d" " -f1)"
+    fi
+  } > "$RUNNER_TEMP/pitwall-apk-identities.txt"
+fi
 timeout --kill-after=15s 120s adb wait-for-device
 timing_report="${RUNNER_TEMP:?}/pitwall-gate-timings.tsv"
 printf 'class\tscope\tproof\tseconds\tstatus\n' > "$timing_report"
@@ -89,6 +98,7 @@ run_required_instrumentation() {
          ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed' "$output"; then
         cat "$output"
         if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
+          cp "$output" "$RUNNER_TEMP/pitwall-gate-reports/${class_name##*.}-${4:-none}-${5:-none}.txt" || return 1
           printf '%s|%s|%s|%s\n' "${class_name##*.}" "${4:-}" "${5:-}" "$expected_footer" >> "$PITWALL_GATE_LEDGER"
         fi
         printf '%s\t%s\t%s\t%s\tPASS\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
@@ -558,6 +568,10 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
   # Ensure no prior debug instrumentation or target process survives replacement.
   timeout 15s adb shell am force-stop app.apexview_custom.test
   timeout 15s adb shell am force-stop app.apexview_custom
+  # The target must preserve app-private files across the signed replacement.
+  if ! timeout 15s adb shell run-as app.apexview_custom sh -c '"mkdir -p files; printf pitwall-r4-upgrade-v1 > files/r4-upgrade-marker"' >> "$report" 2>&1; then
+    failed_gates+=("MinifiedUpgradeSeed")
+  fi
   if [[ ! -s "$benchmark" ]] ||
      ! timeout --kill-after=15s 120s adb install -r "$benchmark" >> "$report" 2>&1; then
     failed_gates+=("MinifiedNativeRuntimeInstall")

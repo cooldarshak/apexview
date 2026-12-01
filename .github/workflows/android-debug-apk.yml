@@ -1023,6 +1023,9 @@ jobs:
             ${{ runner.temp }}/pitwall-shard-manifest.json
             ${{ runner.temp }}/pitwall-gate-timeout-*.txt
             ${{ runner.temp }}/pitwall-gate-timings.tsv
+            ${{ runner.temp }}/pitwall-gate-reports/*.txt
+            ${{ runner.temp }}/pitwall-apk-identities.txt
+            ${{ runner.temp }}/pitwall-extra-*.txt
           if-no-files-found: error
           retention-days: 14
 

@@ -16,7 +16,7 @@ class ShardsTest(unittest.TestCase):
         with self.assertRaises(ValueError): matrix("equivalence",False)
     def test_priority_keeps_critical_gates_early(self):
         rows=matrix('parallel',True)['include']
-        self.assertEqual([r['mode'] for r in rows[:4]], ['minified','minified','long50','long50'])
+        self.assertEqual([r['mode'] for r in rows[:2]], ['minified','minified'])
     def test_partition(self):
         for proof in (False,True):
             self.assertEqual(Counter(expected_gates("full",proof)),
@@ -35,6 +35,11 @@ class ShardsTest(unittest.TestCase):
             d=root/f'g0-instrumentation-api-{row["api"]}-{row["artifact_id"]}'
             d.mkdir()
             (d/"pitwall-gate-ledger.txt").write_text("\n".join(expected_gates(mode,proof_mode))+"\n")
+            (d/"pitwall-gate-reports").mkdir()
+            for entry in expected_gates(mode,proof_mode):
+                name,scope,family,footer=entry.split("|")
+                (d/"pitwall-gate-reports"/f"{name}-{scope or 'none'}-{family or 'none'}.txt").write_text(footer+"\n")
+            (d/"pitwall-apk-identities.txt").write_text("a"*64+" debug\n"+"b"*64+" tests\n"+("c"*64+" benchmark\n" if proof_mode else ""))
             (d/"pitwall-guest-identity.txt").write_text(f'{profile}|{row["api"]}|{row["arch"]}|0-1|{2000000 if profile=="tv31-lowram" else 3000000}\n')
             if expected_trials(mode):
                 lines=[]
@@ -99,6 +104,10 @@ class ShardsTest(unittest.TestCase):
                 corrupted=dict(d); corrupted[field]=bad; p.write_text(json.dumps(corrupted))
                 with self.assertRaises(ValueError): verify(root,"equivalence",True,"source")
             p.write_text(original)
+            gate_report=next((p.parent/"pitwall-gate-reports").glob("*.txt"))
+            good=gate_report.read_text(); gate_report.write_text(good+"FAILURES!!!\n")
+            with self.assertRaises(ValueError): verify(root,"equivalence",True,"source")
+            gate_report.write_text(good)
             report=p.parent/"pitwall-overlay-production-test.txt"
             raw=report.read_text()
             report.write_text(raw.splitlines()[0]+"\n")

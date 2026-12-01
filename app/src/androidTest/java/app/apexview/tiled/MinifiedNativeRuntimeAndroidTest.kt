@@ -16,6 +16,9 @@ class MinifiedNativeRuntimeAndroidTest {
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_BEGIN")
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals(0, context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)
+        val upgrade = java.io.File(context.filesDir,"r4-upgrade-marker")
+        assertEquals("pitwall-r4-upgrade-v1",upgrade.readText())
+        assertTrue(upgrade.delete())
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_LOAD")
         assertTrue("Native library unavailable", NativeHotPath.available())
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_FLOOR")

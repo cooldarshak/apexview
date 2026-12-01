@@ -194,12 +194,35 @@ def validate_guest(root, profile):
     require((1000000 <= int(guest[4]) <= 2200000) if profile=="tv31-lowram" else 2200000 <= int(guest[4]) <= 3500000,"wrong guest RAM")
     return guest
 
+def gate_reports(root, gates):
+    expected={}
+    for gate_entry in gates:
+        name,scope,proof,footer=gate_entry.split("|")
+        filename=f"{name}-{scope or 'none'}-{proof or 'none'}.txt"
+        require(filename not in expected,"duplicate gate report")
+        expected[filename]=footer
+    reports={p.name:p for p in (root/"pitwall-gate-reports").glob("*.txt")}
+    require(set(reports)==set(expected),"missing or extra per-gate raw evidence")
+    for name,footer in expected.items():
+        raw=reports[name].read_text()
+        require(raw.splitlines().count(footer)==1 and not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed",raw),"invalid raw gate footer: "+name)
+    return {name:digest(p) for name,p in reports.items()}
+
+def apk_identities(root,proof):
+    result={}
+    for line in (root/"pitwall-apk-identities.txt").read_text().splitlines():
+        checksum,name=line.split()
+        require(re.fullmatch("[0-9a-f]{64}",checksum) and name not in result,"invalid APK identity")
+        result[name]=checksum
+    require(set(result)==({"debug","tests","benchmark"} if proof else {"debug","tests"}),"wrong staged APK inventory")
+    return result
+
 def seal(root, profile, mode, proof, source, bundle):
     root = Path(root)
     gates,trials = validate(root,mode,proof)
     guest = validate_guest(root,profile)
     data=dict(profile=profile,mode=mode,source=source,bundle=digest(bundle),guest=guest,gates=gates,trials=trials,
-        ledger=digest(root/"pitwall-gate-ledger.txt"),
+        ledger=digest(root/"pitwall-gate-ledger.txt"), gate_reports=gate_reports(root,gates), apks=apk_identities(root,proof),
         reports={p.name:digest(p) for p in sorted(root.glob("pitwall-overlay-production-*.txt"))})
     (root/"pitwall-shard-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
 
@@ -217,9 +240,12 @@ def verify(root,layout,proof,source):
         require(d["reports"]=={p.name:digest(p) for p in sorted(path.parent.glob("pitwall-overlay-production-*.txt"))},"raw report digest mismatch")
         g,t=validate(path.parent,k[1],proof)
         require(g==d["gates"] and t==d["trials"],"manifest/raw mismatch")
+        require(d["gate_reports"]==gate_reports(path.parent,g),"gate report digest mismatch")
+        require(d["apks"]==apk_identities(path.parent,proof),"APK identity mismatch")
         found[k]=d
     require(set(found)==set(wanted),"missing emulator shard")
     require(len({d["bundle"] for d in found.values()})==1,"different staged APK bundles")
+    require(len({json.dumps(d["apks"],sort_keys=True) for d in found.values()})==1,"different actual APK files")
     if layout!="serial":
         for profile in ("phone31","tv31-lowram"):
             split=[found[profile,s] for s in shards(proof)]
