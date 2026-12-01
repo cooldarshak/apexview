@@ -294,6 +294,16 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         writeFile(file, core, null, checkActive).also { if (it) mapFile.delete() }
 
     fun writePreview(session: SessionTiming, positionMs: Long, utcMs: Long, checkActive: () -> Unit): Boolean {
+        // Acquire the family permit before constructing any sliced histories,
+        // not merely before opening the temporary file. Reentrant writeFile
+        // uses the same permit through atomic publication.
+        checkActive()
+        if (!previewWriter.tryLock()) return false
+        try { return writePreviewReserved(session, positionMs, utcMs, checkActive) }
+        finally { previewWriter.unlock() }
+    }
+
+    private fun writePreviewReserved(session: SessionTiming, positionMs: Long, utcMs: Long, checkActive: () -> Unit): Boolean {
         val path = session.radioBase.removePrefix(LiveTimingArchive.BASE)
         if (path == session.radioBase || path.isBlank() || session.live || positionMs < 0L) return false
         val coverage = ReplayPreviewCoverage.at(session, utcMs)
