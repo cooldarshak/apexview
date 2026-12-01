@@ -45,7 +45,7 @@ internal class HudVideoFlow(private val startedNs:Long,private val initialHz:Flo
             "flowLongGaps$suffix=$longGaps flowMaxGapNs$suffix=$maxGapNs "+
             "flowTailNs$suffix=$tailWithoutFreshNs flowMinHz$suffix=$refreshMin flowMaxHz$suffix=$refreshMax "+
             "compositorCount$suffix=$compositorPresentations compositorMaxDelayNs$suffix=$maxCompositorDelayNs "+
-            "compositorEvidence$suffix=${if(compositorPresentations>0) \"CLEAR_EGL_TIMESTAMP\" else \"UNAVAILABLE\"}"
+            "compositorEvidence$suffix=${if(compositorPresentations>0) "CLEAR_EGL_TIMESTAMP" else "UNAVAILABLE"}"
     }
     @Synchronized fun finish(nowNs:Long):Snapshot{
         check(!sealed);sealed=true

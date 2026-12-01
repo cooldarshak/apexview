@@ -34,6 +34,7 @@ internal class SceneAsyncTextureLatch private constructor(
     private val thread: HandlerThread,
     private val worker: Handler,
     private val render: Handler,
+    private val protected: Boolean,
 ) : AutoCloseable {
     /** A fault of the optional independent path, not of the decoder or DRM. */
     class Fault(cause: Exception) : IllegalStateException("Independent texture latch failed", cause)
@@ -41,6 +42,11 @@ internal class SceneAsyncTextureLatch private constructor(
      * fallback consumer or explicitly delete its texture in this case. */
     class BootstrapFault(cause: Exception) : IllegalStateException("Texture latch admission unverified", cause)
 
+    @Volatile private var retirementDelayForProof: (() -> Boolean)? = null
+    internal fun installClearRetirementDelayForProof(delay:()->Boolean){
+        check(app.apexview.BuildConfig.DEBUG && !protected && !closed)
+        retirementDelayForProof=delay
+    }
     private val access = SceneLatchAccess()
     private val closed get() = access.closed
     @Volatile private var faulted = false
@@ -247,7 +253,8 @@ internal class SceneAsyncTextureLatch private constructor(
             override fun run() {
                 try {
                     for (fence in listOfNotNull(sampled, acquired)) {
-                        when (EGL15.eglClientWaitSync(display, fence, 0, 250_000_000L)) {
+                        when (if(retirementDelayForProof?.invoke()==true) EGL15.EGL_TIMEOUT_EXPIRED
+                              else EGL15.eglClientWaitSync(display, fence, 0, 250_000_000L)) {
                             EGL15.EGL_TIMEOUT_EXPIRED -> {
                                 // Never release the BufferQueue image on a timeout.
                                 // Bound polling; preserve unresolved ownership on terminal failure.
@@ -319,6 +326,8 @@ internal class SceneAsyncTextureLatch private constructor(
         /** Called on the existing render context before attaching the codec. */
         fun tryCreate(display: EGLDisplay, config: EGLConfig, renderContext: EGLContext,
                       texture: Int, protected: Boolean, render: Handler): SceneAsyncTextureLatch? {
+            if (SceneGraphicsOwners.process.snapshot().values.any { it.backend == "LATCH_RETIRING" })
+                throw BootstrapFault(IllegalStateException("Previous latch retirement unverified"))
             val extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
             if ("EGL_KHR_surfaceless_context" !in extensions) return null
             val version = EGL14.eglQueryString(display, EGL14.EGL_VERSION).orEmpty()
@@ -371,7 +380,7 @@ internal class SceneAsyncTextureLatch private constructor(
                             EGL15.eglWaitSync(display, sync, 0)
                     } finally { EGL15.eglDestroySync(display, sync) }
                     if (!fenceWorks) return@FutureTask null
-                    val owner = SceneAsyncTextureLatch(display, ctx, SurfaceTexture(texture), thread, worker, render)
+                    val owner = SceneAsyncTextureLatch(display, ctx, SurfaceTexture(texture), thread, worker, render, protected)
                     success = true
                     owner
                 } finally {

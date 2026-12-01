@@ -124,6 +124,23 @@ class SceneAsyncTextureLatchAndroidTest {
             latch.discard()
             assertEquals(0L,latch.sample(FloatArray(16)) { error("discarded image drawn") })
             assertTrue(requireNotNull(latch.takeStats()).latches >= 2)
+            // Force a transient unsignalled observation on the actual sampled fence.
+            // Keep the real GPU owner until actual EGL retirement succeeds.
+            val hold=java.util.concurrent.atomic.AtomicBoolean(true)
+            latch.installClearRetirementDelayForProof { hold.get() }
+            input.release(); producer=null
+            try {
+                assertThrows(SceneAsyncTextureLatch.Fault::class.java) { latch.close() }
+                assertTrue(SceneGraphicsOwners.process.snapshot().values.any { it.backend=="LATCH_RETIRING" })
+                assertThrows(SceneAsyncTextureLatch.BootstrapFault::class.java) {
+                    SceneAsyncTextureLatch.tryCreate(display,config,context,texture,false,Handler(Looper.getMainLooper()))
+                }
+            } finally {
+                hold.set(false)
+                val deadline=System.nanoTime()+9_000_000_000L
+                while(SceneGraphicsOwners.process.snapshot().values.any { it.backend=="LATCH_RETIRING" } && System.nanoTime()<deadline) Thread.sleep(25)
+                assertFalse("Real fence owner failed to retire",SceneGraphicsOwners.process.snapshot().values.any { it.backend=="LATCH_RETIRING" })
+            }
         } finally {
             try { producer?.release() } finally {
                 var retired = false

@@ -671,7 +671,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         val submittedVideo = hasFrame && (independent == null || sampledAt > 0L)
         // Only an authorized clear output window, with diagnostics explicitly
         // active, may request compositor timestamps. No protected sampling.
-        if (!protectedOutput && app.apexview.DiagnosticLogs.recording && !presentationAttempted) {
+        if (!protectedOutput && (app.apexview.DiagnosticLogs.recording || onClearVideoPresentedForTest!=null) && !presentationAttempted) {
             presentationAttempted = true
             val extensions = EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
             if ("EGL_ANDROID_get_frame_timestamps" in extensions &&

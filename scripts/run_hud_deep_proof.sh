@@ -15,7 +15,7 @@ printf '%s|%s|%s|%s|%s\n' "${HUD_PROFILE:?}" "$sdk" "$abi" "$cpu" "$mem" > "$out
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 blocks=0
-if [[ "$HUD_KIND" == repeat ]]; then blocks="$(seq 1 6)"; fi
+if [[ "$HUD_KIND" == repeat ]]; then blocks="$(seq 1 6)"; elif [[ "$HUD_KIND" == thermal ]]; then blocks="1 2"; fi
 for block in $blocks; do
   adb shell am force-stop app.apexview_custom
   adb logcat -c

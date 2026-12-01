@@ -139,7 +139,7 @@ def validate_memory_samples(lines,row):
 
 def rows_for(root,job):
     root=Path(root)
-    blocks=range(1,7) if job["kind"]=="repeat" else (0,)
+    blocks=range(1,7) if job["kind"]=="repeat" else range(1,3) if job["kind"]=="thermal" else (0,)
     expected_files={f"block-{b}.{ext}" for b in blocks for ext in ("txt","log")}
     require({p.name for p in root.glob("block-*")}==expected_files,"wrong deep block inventory")
     groups=[]
@@ -151,7 +151,7 @@ def rows_for(root,job):
         chosen=job["chosen"]; kind=job["kind"]; family=job["family"]
         control=control_trial(family,chosen)
         order=[chosen] if kind=="endurance" else [control,chosen]
-        if kind=="repeat" and block%2==0: order.reverse()
+        if kind in ("repeat","thermal") and block%2==0: order.reverse()
         require([int(r["trial"]) for r in rows]==order,"wrong deep candidate/order")
         for r in rows:
             require((r["runKind"],r["proof"],r["scope"],int(r["block"]),int(r["chosen"]))==
@@ -241,6 +241,16 @@ def summarize(groups,job):
                     abs(entry["display_hz"]-entry["control_display_hz"])>0.1):
                 display_mismatch=True
                 regressions.append("display_rate_not_matched")
+            if kind=="thermal":
+                if entry["max_thermal"]<0 or entry["control_max_thermal"]<0:
+                    regressions.append("thermal_unavailable")
+                elif entry["max_thermal"]>entry["control_max_thermal"]:
+                    regressions.append("thermal_regression")
+                try:
+                    energy,control_energy=(int(entry[k]) for k in ("energy_delta_nwh","control_energy_delta_nwh"))
+                    if min(energy,control_energy)<0: regressions.append("energy_unavailable")
+                    elif energy>control_energy: regressions.append("energy_regression")
+                except (TypeError,ValueError): regressions.append("energy_unavailable")
             entry["paired_regressions"]=regressions
             entry["paired_change_pct"]=delta
             if regressions:
