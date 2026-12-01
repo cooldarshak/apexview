@@ -35,6 +35,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     private val workers = java.util.concurrent.ThreadPoolExecutor(4, 4, 0, java.util.concurrent.TimeUnit.SECONDS,
         java.util.concurrent.ArrayBlockingQueue(8))
     private val accepting = Executors.newSingleThreadExecutor()
+    private val deadlines = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val stopped = AtomicBoolean(false)
     private val publicationLock = Any()
     private val relayStartedNs = System.nanoTime()
@@ -61,8 +62,19 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
             if (stopped.get() || (peer != null && socket.inetAddress != peer) || activeSockets.size >= 12) { socket.close(); continue }
             activeSockets += socket
             if (stopped.get()) { activeSockets -= socket; runCatching { socket.close() }; continue }
-            try { workers.execute { try { socket.use { runCatching { serve(it) } } } finally { activeSockets -= socket } } }
-            catch (_: RuntimeException) { activeSockets -= socket; runCatching { socket.close() } }
+            // Absolute request lifetime includes queue wait and blocked socket writes.
+            // Closing this exact socket cannot interrupt an unrelated worker.
+            var deadline: java.util.concurrent.ScheduledFuture<*>?=null
+            try {
+                deadline=deadlines.schedule({ runCatching { socket.close() } },30,java.util.concurrent.TimeUnit.SECONDS)
+                val ownedDeadline=deadline
+                workers.execute {
+                    try { socket.use { if(!it.isClosed) runCatching { serve(it) } } }
+                    finally { ownedDeadline.cancel(false);activeSockets -= socket }
+                }
+            } catch (_: RuntimeException) {
+                deadline?.cancel(false);activeSockets -= socket;runCatching { socket.close() }
+            }
         }
     } }
 
@@ -316,6 +328,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
         activeSockets.clear()
         steps.run("acceptor") { accepting.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }
+        steps.run("deadlines") { deadlines.shutdownNow() }
         steps.run("archive-lease") { lease.close() }
         synchronized(publicationLock) {
             metadataReady = false

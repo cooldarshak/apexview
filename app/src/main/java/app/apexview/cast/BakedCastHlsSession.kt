@@ -77,6 +77,13 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         return (maxOf(activeUs, outstanding) + 999L) / 1000L
     }
 
+    @Synchronized fun expireRetired() {
+        val now = nowUs()
+        relay.expireDisk()
+        val expired = retired.filterValues { now - it.removedAtUs >= it.lifetimeUs }
+        expired.keys.forEach { name -> retired.remove(name)?.let { runCatching { it.lease.close() } } }
+    }
+
     private fun publish() {
         var duration = 0L
         val active = window.asReversed().takeWhile {
@@ -90,9 +97,7 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         // Expired URIs have already fulfilled their promise. Reclaim both
         // publication and producer ownership before charging a replacement;
         // pinned range readers still count against the real disk quota.
-        relay.expireDisk()
-        val expired = retired.filterValues { now - it.removedAtUs >= it.lifetimeUs }
-        expired.keys.forEach { name -> retired.remove(name)?.let { runCatching { it.lease.close() } } }
+        expireRetired()
         val liveRetired = retired.toMap()
         val playlist = buildString {
             append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:$targetDuration\n")

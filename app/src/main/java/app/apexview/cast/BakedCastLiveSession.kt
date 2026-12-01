@@ -70,6 +70,11 @@ internal class BakedCastLiveSession(
     internal val diagnosticRelayId get() = hls.diagnosticRelayId
     val playable get() = firstSegment.isCompleted && !firstSegment.isCancelled
 
+    // Reclaim expired retired URIs independently of encoder progress.
+    // Range readers retain their own leases until their socket closes.
+    private val expiryJob = scope.launch(Dispatchers.IO) {
+        while (true) { delay(1_000); hls.expireRetired() }
+    }
     private val publisherJob: Job = scope.launch(Dispatchers.Default) {
         try {
             for (ignored in publishRequests) {
@@ -260,6 +265,7 @@ internal class BakedCastLiveSession(
         }
         failureRetirement?.cancel()
         audioJob.cancel()
+        expiryJob.cancel()
         // Cancel first, then close after actual publisher retirement. Calling
         // synchronized HLS close on Main could wait for the complete mux.
         publisherJob.invokeOnCompletion {

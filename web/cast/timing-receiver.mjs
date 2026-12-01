@@ -92,11 +92,12 @@ export class ReceiverTimingState {
   begin(id,sender){this.reset();need(str(id,80)&&id.length>0&&str(sender,200));this.id=id;this.sender=sender;}
   seek(){this.minimumEpoch=Math.max(this.minimumEpoch,this.epoch+1);this.frame=null;this.table=null;this.received=-1;this.tableReceived=-1;this.chunks.clear();this.revision++;}
   accept(envelope,sender,now){
-    if(!this.id||sender!==this.sender||envelope?.playbackId!==this.id)return false;
+    if(!this.id||sender!==this.sender||envelope?.playbackId!==this.id||!integer(envelope.epoch)||envelope.epoch<this.minimumEpoch||envelope.epoch<this.epoch)return false;
     try{
       const p=this.chunks.accept(envelope.packet,now);
       if(!p)return false;
       need(p.version===1&&p.playbackId===this.id);
+      if(p.kind!=='geometry')need(p.clockEpoch===envelope.epoch);
       if(p.kind==='geometry'){
         const g=geometry(p);
         if(this.geometry?.id!==g.id){this.geometry=g;this.frame=null;this.revision++;}
@@ -206,6 +207,9 @@ function tower(ctx,s){
 export function paintTiming(ctx,snapshot,scene,width,height){
   ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,width,height);
   if(!snapshot)return null;
+  const f=snapshot.frame;
+  if(f.tower&&!snapshot.table)return null;
+  if(f.mapMode==='TRACK'&&(!f.map||!snapshot.geometry||snapshot.geometry.outline.length<4))return null;
   ctx.setTransform(width/scene.width,0,0,height/scene.height,0,0);
   const rows=tower(ctx,snapshot),cars=track(ctx,snapshot);
   return {version:1,epoch:snapshot.frame.clockEpoch,sequence:snapshot.frame.sequence,rows,cars};

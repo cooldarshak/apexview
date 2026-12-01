@@ -9,12 +9,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Proof-only native library; one clear overlay EGL owner globally. */
 @Keep
 internal class HudSwappy private constructor():AutoCloseable {
+    private val owner=android.os.Process.myTid()
     private var closed=false
-    fun swap():Boolean {check(!closed);return nativeSwap()}
+    fun swap():Boolean {check(!closed && android.os.Process.myTid()==owner);return nativeSwap()}
     override fun close() {
         if(closed)return
+        check(android.os.Process.myTid()==owner)
         closed=true
-        try { nativeClose() } finally { admitted.set(false) }
+        // Never admit a replacement over an unverified native owner.
+        check(nativeClose()) { "Unverified HUD Swappy retirement" }
+        admitted.set(false)
     }
     companion object {
         private val admitted=AtomicBoolean()
@@ -38,6 +42,6 @@ internal class HudSwappy private constructor():AutoCloseable {
         }
         @JvmStatic private external fun nativeOpen(activity:Activity,surface:Surface):Boolean
         @JvmStatic private external fun nativeSwap():Boolean
-        @JvmStatic private external fun nativeClose()
+        @JvmStatic private external fun nativeClose():Boolean
     }
 }

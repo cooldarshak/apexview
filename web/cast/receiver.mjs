@@ -3,11 +3,18 @@ import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
 import {paintTiming} from './timing-receiver.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#scene'),status=document.querySelector('#status');
 const gl=canvas.getContext('webgl',{alpha:false,preserveDrawingBuffer:false});
-const hud=document.querySelector('#timing'),hudContext=hud.getContext('2d');
+const hud=document.querySelector('#timing');let hudContext=null;
+hud.width=1;hud.height=1;hud.hidden=true;
 let hudKey='',hudLastAt=-1;
 function renderTiming(fit){
-  if(!hudContext)return;
   const now=performance.now(),snapshot=channel?.timingSnapshot(now);
+  if(!snapshot){
+    if(!hud.hidden){hud.hidden=true;hud.width=1;hud.height=1;hudKey='';}
+    return;
+  }
+  if(!hudContext)hudContext=hud.getContext('2d');
+  if(!hudContext)return;
+  hud.hidden=false;
   const scale=Math.min(1,1920/fit.width,1080/fit.height),w=Math.max(1,Math.round(fit.width*scale)),h=Math.max(1,Math.round(fit.height*scale));
   for(const k in fit){const value=fit[k]+'px';if(hud.style[k]!==value)hud.style[k]=value;}
   const key=snapshot?loadEpoch+':'+snapshot.revision+':'+Math.round(video.currentTime*1000)+':'+w+':'+h:'empty';

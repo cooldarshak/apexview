@@ -22,6 +22,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     swappyActivity:android.app.Activity?=null) : AutoCloseable {
     private val lease = SceneEglDisplays.acquire()
     private val display = lease.display
+    private val graphics = app.apexview.scene.SceneGraphicsOwners.process
+    private val graphicsId = graphics.newId()
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var window: EGLSurface = EGL14.EGL_NO_SURFACE
     private var program = 0
@@ -95,8 +97,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                     intArrayOf(EGL14.EGL_WIDTH,width,EGL14.EGL_HEIGHT,height,EGL14.EGL_NONE),0)
                 else EGL14.eglCreateWindowSurface(display,config,surface,intArrayOf(EGL14.EGL_NONE),0)
                 if(window!=EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(display,window,window,context)) return true
-                if(window!=EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display,window)
-                EGL14.eglDestroyContext(display,context)
+                if(window!=EGL14.EGL_NO_SURFACE) check(EGL14.eglDestroySurface(display,window))
+                check(EGL14.eglDestroyContext(display,context))
                 window=EGL14.EGL_NO_SURFACE; context=EGL14.EGL_NO_CONTEXT
                 EGL14.eglGetError()
                 return false
@@ -112,6 +114,9 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 android.opengl.GLES30.glBufferData(GL.GL_ARRAY_BUFFER,vertices.capacity()*4,null,GL.GL_STREAM_DRAW)
                 android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
             }
+            graphics.record(graphicsId,app.apexview.scene.SceneGraphicsOwners.Owner(
+                "HUD_GLES",graphicsId,0L,1,if(surface==null) 0 else 1,0,0,0,width,height,
+                pbuffers=if(surface==null) 1 else 0))
             if(damageHistory!=null) {
                 val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ')?.toSet().orEmpty()
                 damageAvailable="EGL_EXT_buffer_age" in extensions && "EGL_KHR_partial_update" in extensions &&
@@ -310,13 +315,13 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         val history=damageHistory ?: return
         GL.glDisable(GL.GL_SCISSOR_TEST)
         if(!damageAvailable) return
-        // Clip changes are not represented by the legacy damage history.
-        // A clipped panel must fully repaint until its history is reset.
-        if(frame.sprites.any{it.clip!=null}) { history.reset(); return }
+        // Rotated clips are not supported by the current sprite shader.
+        if(frame.sprites.any{it.clip!=null && it.rotationDegrees!=0f}) { history.reset(); return }
         val age=if(EGL14.eglQuerySurface(display,window,0x313D,bufferAge,0)) bufferAge[0]
             else { EGL14.eglGetError(); 0 }
         val plan=history.plan(frame.sprites.map { HudDamageSprite(it.asset.damageId,it.x,it.y,
-            it.asset.width*it.scaleX,it.asset.height*it.scaleY,it.rotationDegrees) },frame.width,frame.height,age)
+            it.asset.width*it.scaleX,it.asset.height*it.scaleY,it.rotationDegrees,
+            it.clip?.let { c -> HudDamageClip(c.left,c.top,c.right,c.bottom) }) },frame.width,frame.height,age)
         pendingDamage=plan
         val rect=plan.repaint
         if(rect.area >= frame.width.toLong()*frame.height) return
@@ -449,23 +454,30 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     override fun close() {
         if (closed) return
         closed = true
-        try {
-            swappy?.close();swappy=null
-            if (context != EGL14.EGL_NO_CONTEXT && window != EGL14.EGL_NO_SURFACE &&
-                EGL14.eglMakeCurrent(display, window, window, context)) {
-                clearIndividualTextures()
-                clearAtlas()
-                instanced?.close(); instanced=null
-                if(legacyVbo!=0) android.opengl.GLES30.glDeleteBuffers(1,intArrayOf(legacyVbo),0)
-                legacyVbo=0
-                if (program != 0) GL.glDeleteProgram(program)
-                if (vertexShader != 0) GL.glDeleteShader(vertexShader)
-                if (fragmentShader != 0) GL.glDeleteShader(fragmentShader)
-            }
-            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-            if (window != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, window)
-            if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
-            EGL14.eglReleaseThread()
-        } finally { lease.close() }
+        graphics.beginRetirement(graphicsId)
+        val steps=app.apexview.scene.SceneReleaseSteps { name,error ->
+            android.util.Log.w("PitwallGraphics","HUD_RELEASE_FAILED step=$name type=${error.javaClass.simpleName}")
+        }
+        steps.run("swappy") { swappy?.close() }; swappy=null
+        var current=false
+        if(context!=EGL14.EGL_NO_CONTEXT && window!=EGL14.EGL_NO_SURFACE)
+            steps.run("make-current") { check(EGL14.eglMakeCurrent(display,window,window,context));current=true }
+        if(current) {
+            steps.run("textures") { clearIndividualTextures() }
+            steps.run("atlas") { clearAtlas() }
+            steps.run("instancing") { instanced?.close() };instanced=null
+            steps.run("vbo") { if(legacyVbo!=0) android.opengl.GLES30.glDeleteBuffers(1,intArrayOf(legacyVbo),0) }
+            steps.run("program") { if(program!=0) GL.glDeleteProgram(program) }
+            steps.run("vertex-shader") { if(vertexShader!=0) GL.glDeleteShader(vertexShader) }
+            steps.run("fragment-shader") { if(fragmentShader!=0) GL.glDeleteShader(fragmentShader) }
+            steps.run("gl-status") { check(GL.glGetError()==GL.GL_NO_ERROR) }
+        }
+        steps.run("unbind") { check(EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)) }
+        steps.run("window") { if(window!=EGL14.EGL_NO_SURFACE) check(EGL14.eglDestroySurface(display,window)) }
+        steps.run("context") { if(context!=EGL14.EGL_NO_CONTEXT) check(EGL14.eglDestroyContext(display,context)) }
+        steps.run("egl-thread") { check(EGL14.eglReleaseThread()) }
+        steps.run("display") { lease.close() }
+        graphics.remove(graphicsId,steps.failedCount)
+        check(steps.failedCount==0) { "Unverified HUD EGL retirement" }
     }
 }

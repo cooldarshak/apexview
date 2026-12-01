@@ -13,8 +13,9 @@ internal data class HudDamageRect(val left:Int,val top:Int,val right:Int,val bot
     }
     fun egl(height:Int)=intArrayOf(left,height-bottom,right-left,bottom-top)
 }
+internal data class HudDamageClip(val left:Float,val top:Float,val right:Float,val bottom:Float)
 internal data class HudDamageSprite(val assetId:Long,val x:Float,val y:Float,val width:Float,
-    val height:Float,val rotation:Float) {
+    val height:Float,val rotation:Float,val clip:HudDamageClip?=null) {
     fun bounds(w:Int,h:Int):HudDamageRect? {
         val angle=Math.toRadians(rotation.toDouble())
         val ux=width*cos(angle); val uy=width*sin(angle)
@@ -23,7 +24,14 @@ internal data class HudDamageSprite(val assetId:Long,val x:Float,val y:Float,val
         val t=(floor(minOf(y.toDouble(),y+uy,y+vy,y+uy+vy))-1).coerceIn(0.0,h.toDouble()).toInt()
         val r=(ceil(maxOf(x.toDouble(),x+ux,x+vx,x+ux+vx))+1).coerceIn(0.0,w.toDouble()).toInt()
         val b=(ceil(maxOf(y.toDouble(),y+uy,y+vy,y+uy+vy))+1).coerceIn(0.0,h.toDouble()).toInt()
-        return if(l<r && t<b) HudDamageRect(l,t,r,b) else null
+        val c=clip
+        // Intersect the conservative transformed footprint with the panel clip.
+        // Round outwards and retain a pixel of coverage at subpixel edges.
+        val cl=if(c==null) l else max(l,(floor(c.left.toDouble())-1).coerceIn(0.0,w.toDouble()).toInt())
+        val ct=if(c==null) t else max(t,(floor(c.top.toDouble())-1).coerceIn(0.0,h.toDouble()).toInt())
+        val cr=if(c==null) r else min(r,(ceil(c.right.toDouble())+1).coerceIn(0.0,w.toDouble()).toInt())
+        val cb=if(c==null) b else min(b,(ceil(c.bottom.toDouble())+1).coerceIn(0.0,h.toDouble()).toInt())
+        return if(cl<cr && ct<cb) HudDamageRect(cl,ct,cr,cb) else null
     }
 }
 /** At most one lightweight frame snapshot and four committed delta rectangles.

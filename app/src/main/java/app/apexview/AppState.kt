@@ -320,6 +320,7 @@ class AppState(
     private var googleTimingEpoch = 0L
     private var googleTimingSendSerial = 0L
     private var googleTimingSending = false
+    private var googleTimingLastResyncMs = Long.MIN_VALUE
     private var googleTimingRefresh: (() -> Unit)? = null
     private fun googleTimingCandidate(): Boolean =
         app.apexview.cast.GoogleTimingExperiment.requested && !localChosen &&
@@ -328,6 +329,7 @@ class AppState(
         googleTimingLoadId = null
         googleTimingAckId = null
         googleTimingEpoch = 0L
+        googleTimingLastResyncMs = Long.MIN_VALUE
         googleTimingSendSerial++
         googleTimingSending = false
         googleTimingRefresh = null
@@ -987,6 +989,9 @@ class AppState(
                     }
                     "timingResync" -> {
                         if (googleTimingLoadId == googleLoadId && event.optString("playbackId") == googleLoadId) {
+                            val now=android.os.SystemClock.elapsedRealtime()
+                            if(googleTimingLastResyncMs!=Long.MIN_VALUE && now-googleTimingLastResyncMs<250L) return@setMessageReceivedCallbacks
+                            googleTimingLastResyncMs=now
                             googleTimingEpoch++
                             googleTimingAckId = null
                             googleTimingSendSerial++
@@ -1245,7 +1250,7 @@ class AppState(
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val programme = requestedProgramme ?: session.clockLabel
                     session.awaitProgramme(programme)
-                    relay = app.apexview.cast.SceneCastRelay(session, app.apexview.tiled.CmafHttpReader(factory), address,
+                    relay = app.apexview.cast.SceneCastRelay(session, app.apexview.tiled.CmafHttpReader(MediaOriginRecovery.Factory(factory)), address,
                         peer = if (usingLocalReceiver) originalConnection?.socket?.inetAddress else null,
                         tls = if (usingLocalReceiver) requireNotNull(originalConnection?.secureSession) else null,
                         programmeLabel = programme)
@@ -1383,7 +1388,7 @@ class AppState(
                     .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(mapOf(
                         "ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
                 val next = app.apexview.cast.BakedCastLiveSession(address, peer,
-                    app.apexview.tiled.CmafHttpReader(factory), audioUri, audible, castTiles.size, scope,
+                    app.apexview.tiled.CmafHttpReader(MediaOriginRecovery.Factory(factory)), audioUri, audible, castTiles.size, scope,
                     tls = if (localChosen) requireNotNull(originalConnection?.secureSession) else null,
                     nativeAudioRequested = settings.nativeRustStitching, nativeContext = context) { reason ->
                     scope.launch {
@@ -1523,7 +1528,7 @@ class AppState(
             googleTimingNegotiation.loadDescriptor(mapMode) else null
         // This typed relay owns the already validated clear archive session.
         // No protected, native Widevine or baked producer uses this descriptor.
-        if (timingDescriptor == null && (towerOpen || mapMode != MapMode.OFF) && !googleVideoOnlyConsent) {
+        if (app.apexview.cast.GoogleTimingExperiment.requested && timingDescriptor == null && (towerOpen || mapMode != MapMode.OFF) && !googleVideoOnlyConsent) {
             castVideoOnlyOffer = true
             failGoogleCastLoad("The TV has no compatible timing overlay receiver. Choose Pitwall Cast or explicitly allow video-only Cast.")
             castVideoOnlyOffer = true
@@ -2031,7 +2036,7 @@ class AppState(
             if (!valid()) return
             if (index == packets.size) { finish(true); return }
             try {
-                val body = JSONObject().put("type","timing").put("playbackId",id).put("packet",packets[index])
+                val body = JSONObject().put("type","timing").put("playbackId",id).put("epoch",googleTimingEpoch).put("packet",packets[index])
                 session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,body.toString())
                     .setResultCallback { result ->
                         if (valid()) {
