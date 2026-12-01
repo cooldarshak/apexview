@@ -46,7 +46,7 @@ internal object ProcessMemoryDiagnostic {
             } + Media3MemoryOwners.snapshot().let { (owners, bytes) ->
                 " media3AllocatorOwners=$owners media3InUseBytes=$bytes"
             } + Media3MemoryOwners.ownerFields() + app.apexview.scene.SceneGraphicsOwners.process.fields() +
-            MediaMemoryAccounting.process.diagnosticFields() + OverlayRasterOwnership.fields() + OverlayGpuAdmission.fields() + " " +
+            MediaMemoryAccounting.process.diagnosticFields() + OverlayRasterOwnership.fields() + OverlayGpuAdmission.fields()+HudWorkerAdmission.fields() + " " +
             compactTimingFields(app.apexview.tiled.NativeHotPath.compactTimingSnapshot()) + " " +
             DmaBufFdInventory.sample().fields()
     }

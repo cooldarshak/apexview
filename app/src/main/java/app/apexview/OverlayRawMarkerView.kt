@@ -26,6 +26,8 @@ internal object HudRawSurfaceAdmission {
         }
     }
     fun release() { check(owners.decrementAndGet()>=0) }
+    private val quarantined=ArrayList<Any>(4)
+    @Synchronized fun quarantine(owner:Any){check(quarantined.size<4);quarantined.add(owner)}
     fun count()=owners.get()
 }
 
@@ -140,14 +142,14 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                         override fun surfaceCreated(holder:SurfaceHolder)=Unit
                         override fun surfaceChanged(holder:SurfaceHolder,format:Int,w:Int,h:Int){
                             if(closing.get())return
-                            worker?.close();worker=null
+                            if(!retireWorker()){main.post{failed()};return}
                             if(w!=width || h!=height || !holder.surface.isValid){main.post{failed()};return}
                             worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
                                 releaseTarget={},firstPresented=first,surfaceOwnerThread=thread,failed=failed)
                             main.post{if(!closing.get())ready()}
                         }
                         override fun surfaceDestroyed(holder:SurfaceHolder){
-                            worker?.close();worker=null
+                            if(!retireWorker())main.post{failed()}
                         }
                     })
                 }
@@ -163,17 +165,35 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
             }
         }
     }
+    private fun retireWorker():Boolean {
+        val old=worker?:return true
+        if(!old.close())return false
+        worker=null
+        return true
+    }
     fun submit(frame:OverlaySpriteFrame){if(!closing.get())worker?.submit(frame)}
     fun atlasProof()=worker?.atlasProof()?:OverlayAtlasProof()
     fun close(){
         if(!closing.compareAndSet(false,true))return
         if(!handler.post{
-            try{worker?.close();worker=null}finally{
-                try{host?.release();host=null}finally{HudRawSurfaceAdmission.release();thread.quitSafely()}
+            if(!retireWorker()){
+                // Retain the host/SurfacePackage and its admission; no new
+                // target may replace an unverified EGL owner on this Looper.
+                HudRawSurfaceAdmission.quarantine(this)
+                return@post
+            }
+            try{
+                host?.release();host=null
+                HudRawSurfaceAdmission.release();thread.quitSafely()
+            }catch(error:RuntimeException){
+                HudRawSurfaceAdmission.quarantine(this)
+                app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
+                android.util.Log.w("PitwallOverlayPerf","HUD_RAW_HOST_RELEASE_FAILED",error)
             }
         }) {
             // Retain admission for an unverified retiring owner instead of
             // opening unlimited new windows over a stalled/closed Looper.
+            HudRawSurfaceAdmission.quarantine(this)
             app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
             android.util.Log.w("PitwallOverlayPerf","HUD_RAW_RELEASE_QUEUE_CLOSED")
         }

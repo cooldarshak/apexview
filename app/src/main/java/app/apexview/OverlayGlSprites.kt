@@ -15,6 +15,8 @@ import java.nio.ByteOrder
 
 /** GLES2 compatibility baseline. Overlay only; pbuffer is test-only.
  * Lease registry prevents termination of a display still used by video. */
+internal class HudEglInitializationRetirementFailure(cause:Throwable):IllegalStateException("HUD initialization retirement unverified",cause)
+
 internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val atlasRequested: Boolean = false,
     private val instancingRequested: Boolean = false,
@@ -159,7 +161,11 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             if(swappyActivity!=null && surface is android.view.Surface && !damageRequested)
                 swappy=HudSwappy.open(swappyActivity,surface)
         } catch (error: Exception) {
-            runCatching { close() }; throw error
+            try { close() } catch (retirement:Exception) {
+                error.addSuppressed(retirement)
+                throw HudEglInitializationRetirementFailure(error)
+            }
+            throw error
         }
     }
     private fun shader(type: Int, source: String): Int {

@@ -380,6 +380,18 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     }
 }
 
+/** Active and retiring worker slots include targets that never initialized EGL.
+ * Failed retirement retains the owner strongly, bounded by the same admission. */
+internal object HudWorkerAdmission {
+    private const val MAX=4
+    private var active=0
+    private val quarantined=ArrayList<Any>(MAX)
+    @Synchronized fun acquire(){check(active<MAX){"HUD worker budget exhausted"};active++}
+    @Synchronized fun release(){check(active>0);active--}
+    @Synchronized fun quarantine(owner:Any){check(quarantined.size<MAX);quarantined.add(owner)}
+    @Synchronized fun fields()=" hudWorkers=$active hudQuarantinedWorkers=${quarantined.size}"
+}
+
 internal class OverlayGlWorker(context: Context, private val surface: Any, private val role: String,
     private val atlasRequested: Boolean, private val instancingRequested: Boolean,
     private val damageRequested: Boolean,
@@ -388,7 +400,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val surfaceOwnerThread:HandlerThread?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context)
-    private val thread = surfaceOwnerThread ?: HandlerThread("PitwallOverlayGL").apply { start() }
+    private val thread:HandlerThread = run {
+        HudWorkerAdmission.acquire()
+        try { surfaceOwnerThread ?: HandlerThread("PitwallOverlayGL").apply { start() } }
+        catch(error:RuntimeException){HudWorkerAdmission.release();throw error}
+    }
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private val mailbox = OverlayLatestFrame<OverlayRasterFrame>{it.close()}
@@ -396,6 +412,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val closed = AtomicBoolean(false)
     private val failureReported = AtomicBoolean(false)
     private var gl: OverlayGlSprites? = null
+    private var initializationRetirementFailed=false
+    @Volatile private var retiredSuccessfully=false
     private var presented=false
     private val probe = OverlayPerformanceProbe("$role-gl-render-swap")
     private val submitProbe = OverlayPerformanceProbe("$role-gl-render-submit")
@@ -405,7 +423,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     fun atlasProof(): OverlayAtlasProof = proof.get()
     fun submit(frame: OverlaySpriteFrame) {
         if (closed.get() || failureReported.get()) return
-        val retained=OverlayRasterFrame.acquire(frame)
+        val retained=try { OverlayRasterFrame.acquire(frame) } catch(error:Exception) {
+            Log.w("PitwallOverlayPerf","HUD_RASTER_ADMISSION_FAILED",error)
+            if(failureReported.compareAndSet(false,true)){mailbox.close();main.post{if(!closed.get())failed()}}
+            return
+        }
         if (mailbox.publish(retained)) overwritten.incrementAndGet()
         schedule()
     }
@@ -453,6 +475,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     probe.record(System.nanoTime() - start, frame.sprites.size, uploads)
                 }
             } catch (error: Exception) {
+                if(error is HudEglInitializationRetirementFailure) initializationRetirementFailed=true
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK " + error.javaClass.simpleName)
                 failureReported.set(true); mailbox.close()
                 main.post { if (!closed.get()) failed() }
@@ -469,31 +492,40 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
             }
         }
     }
-    fun close() {
-        if (!closed.compareAndSet(false, true)) return
+    private fun quarantine() {
+        app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
+        HudWorkerAdmission.quarantine(this)
+    }
+    /** True only for a verified synchronous owner-thread retirement.
+     * Other callers request asynchronous teardown and must not release the target. */
+    fun close():Boolean {
+        if (!closed.compareAndSet(false, true)) return retiredSuccessfully
         mailbox.close()
         val release=Runnable {
+            var safe=!initializationRetirementFailed
             try { gl?.close() } catch (error: Exception) {
-                Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
-            } finally {
-                try { hint.close() } finally {
-                    try { releaseTarget() } finally {
-                        OverlayRasterOwnership.trimIdle()
-                        if(surfaceOwnerThread==null)thread.quitSafely()
-                    }
-                }
+                safe=false
+                Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE",error)
             }
+            try { hint.close() } catch(error:Exception) {
+                Log.w("PitwallOverlayPerf","HUD_HINT_CLOSE_FAILED",error)
+            }
+            if(safe)try{releaseTarget()}catch(error:Exception){
+                safe=false;Log.w("PitwallOverlayPerf","HUD_TARGET_CLOSE_FAILED",error)
+            }
+            if(safe){
+                gl=null;retiredSuccessfully=true
+                HudWorkerAdmission.release()
+            }else quarantine()
+            OverlayRasterOwnership.trimIdle()
+            if(surfaceOwnerThread==null)thread.quitSafely()
         }
-        // With a windowless hosted SurfaceView, callbacks and EGL share the
-        // same owner Looper. surfaceDestroyed can synchronously retire EGL
-        // before returning without ever blocking the Activity/main thread.
         if(surfaceOwnerThread!=null && Looper.myLooper()===thread.looper)release.run()
         else if (!handler.post(release)) {
-            // The GL owner cannot safely be released by the caller's
-            // thread. Preserve failure evidence; do not fake retirement.
-            app.apexview.scene.SceneGraphicsOwners.process.retirementFailure()
+            quarantine()
             Log.w("PitwallOverlayPerf", "GL_OVERLAY_RELEASE_QUEUE_CLOSED")
         }
+        return retiredSuccessfully
     }
 }
 
