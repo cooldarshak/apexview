@@ -20,6 +20,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
   let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1, lastAdoptionProbeMs=-1;
   const timing=new ReceiverTimingState(), capabilities=new Map();
   let timingAck='', lastResync=-1,lastGoodTiming=-1;
+  let clockProbeEpoch=-1,clockProbeSequence=0;
   const adopted=()=>{
     const current=manager.getMediaInformation();
     return (!contentId||current?.contentId===contentId)&&(!playbackId||current?.customData?.playbackId===playbackId);
@@ -62,6 +63,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
       }
       playbackId=id; contentId=request.media?.contentId??''; baked=isBaked;
       timing.reset();timingAck='';lastResync=-1;lastGoodTiming=-1;
+      clockProbeEpoch=-1;clockProbeSequence=0;
       if(descriptor!==undefined)timing.begin(id,request.senderId);
       statsSequence=0;lastStatsMs=-1;lastAdoptionProbeMs=-1;
       onScene(next,true);
@@ -83,8 +85,12 @@ export function attachCastScene(context, framework, video, onScene, onError) {
         if(adopted()&&timing.id&&event.senderId===timing.sender&&data.playbackId===timing.id&&
           Number.isSafeInteger(data.clockEpoch)&&data.clockEpoch>=timing.minimumEpoch&&
           data.clockEpoch>=timing.epoch&&Number.isSafeInteger(data.probeSequence)&&data.probeSequence>0&&
+          (data.clockEpoch>clockProbeEpoch||(data.clockEpoch===clockProbeEpoch&&data.probeSequence>clockProbeSequence))&&
           Number.isSafeInteger(position)&&position>=0&&position<=604800000&&
           Number.isFinite(speed)&&speed>=.25&&speed<=4&&video.readyState>=2&&!video.seeking){
+          // Consume only an eligible adopted sample; invalid or seeking samples
+          // must not advance the high-water mark. Bound replay tracking to two scalars.
+          clockProbeEpoch=data.clockEpoch;clockProbeSequence=data.probeSequence;
           context.sendCustomMessage(NAMESPACE,timing.sender,{type:'clockReply',kind:'clockReply',
             playbackId:timing.id,clockEpoch:data.clockEpoch,probeSequence:data.probeSequence,
             positionMs:position,running:!video.paused&&video.readyState>=3,speed});
