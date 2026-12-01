@@ -48,7 +48,32 @@ internal object ProcessMemoryDiagnostic {
             } + Media3MemoryOwners.ownerFields() + app.apexview.scene.SceneGraphicsOwners.process.fields() +
             MediaMemoryAccounting.process.diagnosticFields() + OverlayRasterOwnership.fields() + OverlayGpuAdmission.fields()+HudWorkerAdmission.fields() + " " +
             compactTimingFields(app.apexview.tiled.NativeHotPath.compactTimingSnapshot()) + " " +
-            DmaBufFdInventory.sample().fields()
+            DmaBufFdInventory.sample().fields() + " " + replayDiskFields(context.cacheDir)
+    }
+
+    /** Bounded off-frame diagnostic metadata scan. On any access error or
+     * unexpectedly large directory, do not claim zero bytes. Disk bytes
+     * are separate from heap and PSS; partial counts are not reported. */
+    fun replayDiskFields(root:java.io.File):String {
+        fun sample(name:String,prefix:String):String {
+            val directory=java.io.File(root,name)
+            val measured=runCatching {
+                var files=0;var bytes=0L
+                if(directory.exists()){
+                    java.nio.file.Files.newDirectoryStream(directory.toPath()).use { entries ->
+                        for(path in entries){
+                            check(++files<=256)
+                            val attrs=java.nio.file.Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes::class.java,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                            check(attrs.isRegularFile)
+                            bytes=Math.addExact(bytes,attrs.size())
+                        }
+                    }
+                }
+                files to bytes
+            }.getOrNull()
+            return "${prefix}Files=${measured?.first?:"UNAVAILABLE"} ${prefix}Bytes=${measured?.second?:"UNAVAILABLE"}"
+        }
+        return sample("replay-timing","replayCoreDisk")+" "+sample("replay-previews","replayPreviewDisk")+" replayDiskScope=FILE_LENGTH_NOT_HEAP"
     }
 
     /** Packed payload is already included in native heap/PSS. Do not add it

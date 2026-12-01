@@ -139,6 +139,9 @@ class OverlayProductionComparisonAndroidTest {
         val initialGraphics=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys
         val initialAllocatorCount=Media3MemoryOwners.snapshot().first
         val initialRetirementFailures=app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount()
+        val replayRoot=if(runKind=="endurance")java.io.File(activity.cacheDir,"r4-soak-"+java.util.UUID.randomUUID()).apply{check(mkdirs())} else null
+        val replayFixture=if(replayRoot!=null)offlineHudTiming() else null
+        val replayCache=replayRoot?.let{ReplayCoreCache(it,987654321L)}
         try {
             OverlayAtlasExperiment.recording = atlasProof||rawProof
             val full = instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
@@ -371,6 +374,14 @@ class OverlayProductionComparisonAndroidTest {
                                 if(seeks%5==0) trial.value=candidate.copy(ordinal=1000+seeks)
                                 player.play()
                             }
+                            // Run production replay cache read/write on this instrumentation
+                            // thread, not on Main or the rendering worker.
+                            replayCache?.let { cache ->
+                                val timing=checkNotNull(replayFixture)
+                                if(seeks%10==0)assertTrue("Replay checkpoint write",cache.writePreview(timing,target,target){})
+                                val restored=cache.readPreview(target,checkActive={})
+                                if(seeks%10==0)assertNotNull("Fresh replay checkpoint unreadable",restored)
+                            }
                             seeks++
                         }
                     }
@@ -521,6 +532,10 @@ class OverlayProductionComparisonAndroidTest {
             OverlayAtlasExperiment.recording = false
             metricsThread.quitSafely()
             metricsThread.join(2_000)
+            if(replayRoot!=null){
+                Log.i("PitwallOverlayTrial","soakReplayStorageSchema=1 "+ProcessMemoryDiagnostic.replayDiskFields(replayRoot))
+                assertTrue("Replay soak cache cleanup",replayRoot.deleteRecursively())
+            }
             if(sustained){
                 val deadline=SystemClock.elapsedRealtime()+15_000L
                 while(SystemClock.elapsedRealtime()<deadline && (app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.any{it !in initialGraphics} || Media3MemoryOwners.snapshot().first>initialAllocatorCount)) Thread.sleep(50)
@@ -542,7 +557,7 @@ class OverlayProductionComparisonAndroidTest {
             val split=token.indexOf('=')
             if(split<=0)null else token.substring(0,split) to token.substring(split+1)
         }.toMap()
-        val keys=listOf("pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu")
+        val keys=listOf("pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","replayCoreDiskFiles","replayCoreDiskBytes","replayPreviewDiskFiles","replayPreviewDiskBytes","externalCodecGpu")
         val pss=checkNotNull(values["pssKiB"]?.toIntOrNull()).also{check(it>0)}
         val graphics=values["platformGraphicsKiB"]?:"unavailable"
         return ProofMemory(pss,graphics,keys.joinToString(" "){key->"$key=${values[key]?:"UNAVAILABLE"}"})
