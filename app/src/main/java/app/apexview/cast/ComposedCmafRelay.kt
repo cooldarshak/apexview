@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Bounded peer-only HTTP publication of unchanged CBCS CMAF and its public DRM metadata. */
 internal class ComposedCmafRelay(address: String, private val peer: InetAddress?, private val liveHls: Boolean = false,
                                  tls: app.apexview.cast.local.PitwallTls.Session? = null,
-                                 private val requestDeadlineMs: Long = 30_000L) : AutoCloseable {
+                                 private val requestDeadlineMs: Long = 30_000L,
+                                 nowUs: () -> Long = { System.nanoTime() / 1000L }) : AutoCloseable {
     init { require(requestDeadlineMs > 0L) }
     private val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val server = tls?.mediaServer(CastRelayBinding.address(address))
@@ -34,7 +35,8 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
     }
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val closed = AtomicBoolean(false)
-    private val resources = RelayResourceStore()
+    private val resources = RelayResourceStore(nowUs = nowUs)
+    internal fun expireDisk() { if (liveHls) resources.expireDisk() }
     private val relayId = java.util.UUID.randomUUID().toString()
     internal val diagnosticRelayId get() = relayId
     internal fun resourceSnapshot() = resources.snapshot()

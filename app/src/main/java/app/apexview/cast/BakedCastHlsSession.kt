@@ -19,7 +19,7 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         var longestPlaylistUs = 0L
     }
 
-    private val relay = ComposedCmafRelay(address, peer, liveHls = true, tls = tls)
+    private val relay = ComposedCmafRelay(address, peer, liveHls = true, tls = tls, nowUs = nowUs)
     private val muxer = BakedCastTransportStream(nativeRequested)
     private val window = ArrayDeque<Segment>()
     private var nextSequence = 0L
@@ -87,7 +87,13 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         }.asReversed()
         val retiring = window.take(window.size - active.size)
         val now = nowUs()
-        val liveRetired = retired.filterValues { now - it.removedAtUs < it.lifetimeUs }
+        // Expired URIs have already fulfilled their promise. Reclaim both
+        // publication and producer ownership before charging a replacement;
+        // pinned range readers still count against the real disk quota.
+        relay.expireDisk()
+        val expired = retired.filterValues { now - it.removedAtUs >= it.lifetimeUs }
+        expired.keys.forEach { name -> retired.remove(name)?.let { runCatching { it.lease.close() } } }
+        val liveRetired = retired.toMap()
         val playlist = buildString {
             append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:$targetDuration\n")
             append("#EXT-X-MEDIA-SEQUENCE:${active.first().sequence}\n#EXT-X-INDEPENDENT-SEGMENTS\n")
@@ -109,7 +115,8 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         var published = false
         try {
             // Reserve the new disk extent before changing the served playlist.
-            // Expired files retire on successful publication; readers may still pin them.
+            // Expired files were withdrawn before this quota admission;
+            // any reader that was already admitted may still pin its bytes.
             for (segment in retiring) {
                 check(segment.longestPlaylistUs > 0L)
                 newRetired[segment.name] = Retired(diskStore.put(segment.readLease),
@@ -125,8 +132,11 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
             // Start the promise after successful publication, not before disk I/O.
             val committedAt = nowUs()
             active.forEach { it.longestPlaylistUs = maxOf(it.longestPlaylistUs, duration) }
-            newRetired.values.forEach { it.removedAtUs = committedAt }
-            retired.keys.filter { it !in liveRetired }.forEach { name -> retired.remove(name)?.let { runCatching { it.lease.close() } } }
+            newRetired.values.forEach {
+                it.removedAtUs = committedAt
+                // The new URI promise starts only after successful publication.
+                it.lease.expireAt(committedAt + it.lifetimeUs)
+            }
             retired.putAll(newRetired)
             repeat(retiring.size) { val old = window.removeFirst(); runCatching { old.close() } }
             activeUs = duration

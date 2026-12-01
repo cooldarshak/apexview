@@ -10,6 +10,7 @@ internal class RelayResourceStore(
     private val maxBytes: Long = app.apexview.tiled.ProtectedOutputHistoryPolicy.MAX_RETAINED_BYTES + 32L * 1024 * 1024,
     private val maxResources: Int = 64,
     private val maxReaders: Int = 3,
+    private val nowUs: () -> Long = { System.nanoTime() / 1000L },
 ) : AutoCloseable {
     init { require(maxBytes > 0 && maxResources > 0 && maxReaders > 0) }
     private class Entry(val heap: ByteArray?, val identity: Any, val release: () -> Unit,
@@ -159,6 +160,15 @@ internal class RelayResourceStore(
      * The HTTP caller must not present capacity pressure as permanent absence. */
     @Synchronized fun tryAcquire(name: String): Acquisition {
         val entry = current[name] ?: return Acquisition.Missing
+        // Serving-clock expiry applies even when the encoder is paused or
+        // stalled and has not published another playlist. Existing readers
+        // retain their exact immutable byte range through final close.
+        if ((entry.native as? BakedCastDiskStore.Lease)?.availableAt(nowUs()) == false) {
+            current = current - name
+            releaseStep("expired-disk-resource") { retire(entry) }
+            releaseStep("accounting") { recordMemory() }
+            return Acquisition.Missing
+        }
         if (readers >= maxReaders || (!entry.diskBacked && entry.readers == 0 && entry.size.toLong() > maxBytes - pinnedBytes))
             return Acquisition.Busy
         if (entry.readers++ == 0) { pinned.add(entry); if (!entry.diskBacked) pinnedBytes += entry.size }
@@ -176,6 +186,19 @@ internal class RelayResourceStore(
                 recordMemory()
             }
         }, entry.native))
+    }
+
+    /** Only withdraw expired retired clear TS, never an active playlist or
+     * ordinary CMAF resource. Reclaim unpinned ownership before quota admission. */
+    @Synchronized fun expireDisk() {
+        val now = nowUs()
+        val expired = current.filterValues {
+            (it.native as? BakedCastDiskStore.Lease)?.availableAt(now) == false
+        }
+        if (expired.isEmpty()) return
+        current = current - expired.keys
+        expired.values.forEach { releaseStep("expired-disk-resource") { retire(it) } }
+        releaseStep("accounting") { recordMemory() }
     }
 
     private fun releaseStep(owner: String, action: () -> Unit) {

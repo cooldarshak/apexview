@@ -7,6 +7,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BakedCastDiskStoreTest {
+    @Test fun sharedExpiryDoesNotInvalidateAnAlreadyAdmittedReader() {
+        val parent=Files.createTempDirectory("baked-expiry-lease").toFile()
+        try {
+            BakedCastDiskStore(parent).use { store ->
+                HeapFragmentLease.take(byteArrayOf(1,2,3)).use { source ->
+                    store.put(source).use { producer ->
+                        producer.retain().use { reader ->
+                            producer.expireAt(100)
+                            assertTrue(reader.availableAt(99))
+                            assertFalse(reader.availableAt(100))
+                            val out=ByteArrayOutputStream()
+                            reader.writeTo(out,1,2)
+                            assertArrayEquals(byteArrayOf(2,3),out.toByteArray())
+                        }
+                    }
+                }
+            }
+        } finally { parent.deleteRecursively() }
+    }
+
     @Test fun quotaIncludesPinnedReadersAndTeardownDoesNotDeleteTheirMedia() {
         val parent = Files.createTempDirectory("baked-disk-lease-test").toFile()
         try {

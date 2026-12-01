@@ -24,6 +24,7 @@ internal class BakedCastDiskStore(
 
     internal class Entry(val file: File, val size: Int, val store: BakedCastDiskStore) {
         var owners = 1
+        @Volatile var expiryUs: Long = Long.MAX_VALUE
     }
 
     internal class Lease(private val entry: Entry) : FragmentReadLease {
@@ -31,6 +32,16 @@ internal class BakedCastDiskStore(
         override val size get() = entry.size
         override val storageIdentity: Any get() = entry
         override val nativeBacked get() = false
+
+        // Shared by all immutable tokens, including the relay's retained
+        // entry. Once published, the removed URI lifetime cannot be extended.
+        internal fun expireAt(deadlineUs: Long) {
+            synchronized(entry) {
+                check(entry.expiryUs == Long.MAX_VALUE && deadlineUs < Long.MAX_VALUE)
+                entry.expiryUs = deadlineUs
+            }
+        }
+        internal fun availableAt(nowUs: Long): Boolean = nowUs < entry.expiryUs
 
         @Synchronized fun retain(): Lease {
             check(!closed)
