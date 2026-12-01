@@ -262,7 +262,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     val onTop = app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString()
     TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
         onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
-        normalizedSectors = visible.normalizedSectors, rendererMode = hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv), sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
+        normalizedSectors = visible.normalizedSectors, rendererMode = hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv||app.towerOpacity!=1f), sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
 }
 
 /** The phone and TV receiver use this same table; receiver data is already sampled on the phone. */

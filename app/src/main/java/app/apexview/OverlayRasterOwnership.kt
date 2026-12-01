@@ -39,7 +39,7 @@ internal object OverlayRasterOwnership {
             // The GL worker sees only the retained immutable bitmap.
             val bitmap=Bitmap.createBitmap(asset.width,asset.height,Bitmap.Config.ARGB_8888)
             try{
-                asset.paint(Canvas(bitmap))
+                asset.paintRaster(Canvas(bitmap))
                 val actual=bitmap.allocationByteCount.toLong()
                 check(actual<=MAX_BYTES-bytes)
                 Entry(bitmap,actual).also{entries[key]=it;bytes+=actual;peak=maxOf(peak,bytes)}

@@ -345,6 +345,28 @@ class OverlaySpriteRendererAndroidTest {
         try{task.get(45,TimeUnit.SECONDS)}finally{thread.join(1000)}
     }
 
+    @Test fun groupedPitRasterModulatesCompletedOverlapsOnlyOnce(){
+        val painter:androidx.compose.ui.graphics.drawscope.DrawScope.()->Unit={
+            drawRect(Color.Red)
+            drawRect(Color.Blue,topLeft=androidx.compose.ui.geometry.Offset(8f,0f))
+        }
+        for(alpha in listOf(0f,.25f,.65f,1f)){
+            val grouped=OverlaySpriteAsset.grouped(16,16,Density(1f),LayoutDirection.Ltr,alpha,painter)
+            grouped.rasterLease().use{lease->
+                val red=lease.bitmap.getPixel(2,2)
+                val blue=lease.bitmap.getPixel(12,2)
+                val expected=(255*alpha+.5f).toInt()
+                assertEquals(expected,android.graphics.Color.alpha(red))
+                assertEquals(expected,android.graphics.Color.alpha(blue))
+                if(expected>0){
+                    assertEquals(255,android.graphics.Color.red(red))
+                    assertEquals(255,android.graphics.Color.blue(blue))
+                    assertEquals(0,android.graphics.Color.red(blue))
+                }
+            }
+        }
+    }
+
     @Test fun swappyClearWindowLifecycleAndRecreation() = HudSwappyRuntimeFixture.verify()
 
     @Test fun rawHostWakesAtSameClockAndRetiresAfterResizeAndDetach() {

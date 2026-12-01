@@ -397,9 +397,9 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     // Exact painter order with a bounded background/arc/geometry budget.
     val bakedOwned=LocalBakedViewerRevisions.current!=null
     val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
-        rendererMode==OverlayRendererMode.GLES)) && !nativeFailed && opacity==1f &&
+        rendererMode==OverlayRendererMode.GLES)) && !nativeFailed && opacity.isFinite() && opacity in 0f..1f &&
         rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
-        rasterWidth.toLong()*rasterHeight*4L*(if(chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L
+        rasterWidth.toLong()*rasterHeight*4L*(if(opacity==1f&&chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L
     if(bakedOwned&&nativeFailed)BakedUnknownLayer()
     var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
@@ -438,14 +438,30 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         }
         }
     }
-    val rawBase=if(completeRaw)remember(baseKey,geometryKey,chosen!=null&&ghost!=null,rasterWidth,rasterHeight,density,layoutDirection){
+    val groupedRaw=completeRaw&&opacity!=1f
+    val groupedCircle=if(groupedRaw)remember(baseKey,geometryKey,arcPaint,sortedRing,inLane,measuredGaps,ghost,
+        chosen,data.turn,data.laneStart,data.laneSweep,opacity,rasterWidth,rasterHeight,density,layoutDirection,timing.drivers){
+        // Circle and its overlapping annotations blend as ONE isolated
+        // premultiplied image. Center labels remain separate and fully opaque.
+        OverlaySpriteAsset.grouped(rasterWidth,rasterHeight,density,layoutDirection,opacity){
+            drawCircle(Color.Black.copy(alpha=.6f),radius,centre)
+            arcPaint();geometryPaint()
+            foreground(
+                {color,p,label,at->drawCircle(color,4.dp.toPx(),p);drawText(label,topLeft=at)},
+                {color,p,mine->pitRingMarker(color,p,mine)},
+                {color,a,b->drawLine(color,a,b,1.dp.toPx())},
+                {color,box,name,gap,mine->pitLabelBox(color,box,name,gap,mine)},
+                {p->pitGhostMarker(p)})
+        }
+    }else null
+    val rawBase=if(completeRaw&&!groupedRaw)remember(baseKey,geometryKey,chosen!=null&&ghost!=null,rasterWidth,rasterHeight,density,layoutDirection){
         val split=chosen!=null&&ghost!=null
         OverlaySpriteAsset(rasterWidth,rasterHeight,density,layoutDirection){
             drawCircle(Color.Black.copy(alpha=.6f),radius,centre)
             if(!split)geometryPaint()
         }
     }else null
-    val rawArc=if(completeRaw&&chosen!=null&&ghost!=null)remember(arcPaint,rasterWidth,rasterHeight,density,layoutDirection){
+    val rawArc=if(completeRaw&&!groupedRaw&&chosen!=null&&ghost!=null)remember(arcPaint,rasterWidth,rasterHeight,density,layoutDirection){
         OverlaySpriteAsset(rasterWidth,rasterHeight,density,layoutDirection){arcPaint()}
     }else null
     val rawGeometry=if(rawArc!=null)remember(geometryPaint,rasterWidth,rasterHeight,density,layoutDirection){
@@ -493,7 +509,8 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         drawLayer(geometryLayer)
         staticProbe.record(System.nanoTime() - started, 1, changed)
     }
-    if ((!bakedOwned && rendererMode == OverlayRendererMode.COMPOSE) || nativeFailed || completeRaw) {
+    if ((!bakedOwned && rendererMode == OverlayRendererMode.COMPOSE) || nativeFailed || completeRaw ||
+        (!bakedOwned&&rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface)) {
         Canvas(layer) {
             val started = System.nanoTime()
             foreground(
@@ -593,7 +610,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             }
         }
     }
-    if(textCapture!=null&&rawBase!=null){
+    if(textCapture!=null&&(rawBase!=null||groupedCircle!=null)){
         val padX=with(density){8.dp.roundToPx()}
         val padY=with(density){1.dp.roundToPx()}
         val round=with(density){3.dp.toPx()}
@@ -601,7 +618,9 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             val out=ArrayList<OverlaySpritePlacement>(128)
             val labels=ArrayList<OverlaySpritePlacement>(8)
             if(textCapture.appendBackdrop("status",statusColor,padX,padY,round,labels)&&textCapture.append(textKeys,labels)){
-                out+=OverlaySpritePlacement(rawBase,0f,0f)
+                if(groupedCircle!=null)out+=OverlaySpritePlacement(groupedCircle,0f,0f)
+                else {
+                out+=OverlaySpritePlacement(checkNotNull(rawBase),0f,0f)
                 rawArc?.let{out+=OverlaySpritePlacement(it,0f,0f)}
                 rawGeometry?.let{out+=OverlaySpritePlacement(it,0f,0f)}
                 with(spriteCache){
@@ -611,6 +630,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                         {color,x,y->connector(out,color,x,y)},
                         {color,box,name,gap,mine->label(out,color,box,name,gap,mine)},
                         {p->ghost(out,p)})
+                }
                 }
                 out.addAll(labels)
             }

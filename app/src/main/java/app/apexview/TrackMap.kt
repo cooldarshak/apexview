@@ -683,10 +683,10 @@ private fun MapControl(role:String,key:List<Any?>,modifier: Modifier, icon: @Com
  * A line across the track at [p]: [across] runs over the track, [along] with it. The finish is
  * chequered, the start plain white.
  */
-private fun DrawScope.drawLineMark(p: Offset, across: Offset, along: Offset, half: Float, chequered: Boolean) {
+private fun DrawScope.drawLineMark(p: Offset, across: Offset, along: Offset, half: Float, chequered: Boolean, modulation:Float=1f) {
     if (!chequered) {
-        drawLine(Color.Black, p - across * (half + 1.5f), p + across * (half + 1.5f), 5.dp.toPx())
-        drawLine(Color.White, p - across * half, p + across * half, 3.dp.toPx())
+        drawLine(Color.Black, p - across * (half + 1.5f), p + across * (half + 1.5f), 5.dp.toPx(),alpha=modulation)
+        drawLine(Color.White, p - across * half, p + across * half, 3.dp.toPx(),alpha=modulation)
         return
     }
     val s = 3.dp.toPx()
@@ -701,7 +701,7 @@ private fun DrawScope.drawLineMark(p: Offset, across: Offset, along: Offset, hal
             (corner + along * s).let { lineTo(it.x, it.y) }
             close()
         }
-        drawPath(square, if ((i + row) % 2 == 0) Color.White else Color.Black)
+        drawPath(square, if ((i + row) % 2 == 0) Color.White else Color.Black,alpha=modulation)
     }
 }
 
@@ -830,7 +830,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
     val bakedOwned=LocalBakedViewerRevisions.current!=null
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
-    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose || bakedOwned) && !nativeMarkerFailed) {
+    val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
+    val rawFits=hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f&&foregroundMode==TrackForegroundMode.FULL
+    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedMapMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
                 names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity)
@@ -872,11 +874,11 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     // the foreground, with no offscreen alpha buffer around the entire track map.
     val corners = timing.corners
     val showFinish = timing.hasStartFinish && timing.outline.size >= 4
-    val circuit: DrawScope.() -> Unit = remember(fit, path, corners, turns, marks.start, nativeGeometry,
+    val circuit: DrawScope.(Float) -> Unit = remember(fit, path, corners, turns, marks.start, nativeGeometry,
         showFinish, finishLabel, startLabel) {
-        {
-            drawPath(path, Color.Black.copy(alpha = 0.45f), style = Stroke(7.dp.toPx()))
-            drawPath(path, Color.White.copy(alpha = 0.6f), style = Stroke(3.dp.toPx()))
+        { modulation ->
+            drawPath(path, Color.Black.copy(alpha = 0.45f), style = Stroke(7.dp.toPx()), alpha=modulation)
+            drawPath(path, Color.White.copy(alpha = 0.6f), style = Stroke(3.dp.toPx()), alpha=modulation)
             val center = Offset(width / 2, height / 2)
 
             fun mark(f: Float, chequered: Boolean, label: TextLayoutResult) {
@@ -886,9 +888,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val len = hypot(ahead.x - p.x, ahead.y - p.y).coerceAtLeast(0.001f)
                 val along = Offset((ahead.x - p.x) / len, (ahead.y - p.y) / len)
                 val across = Offset(-along.y, along.x)
-                drawLineMark(p, across, along, 9.dp.toPx(), chequered)
+                drawLineMark(p, across, along, 9.dp.toPx(), chequered,modulation)
                 val out = outward(p, center) * 20.dp.toPx()
-                drawText(label, topLeft = p + out - Offset(label.size.width / 2f, label.size.height / 2f))
+                drawText(label, topLeft = p + out - Offset(label.size.width / 2f, label.size.height / 2f), alpha=modulation)
             }
             if (showFinish) {
                 mark(0f, chequered = true, finishLabel)
@@ -899,49 +901,48 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val label = turns[corner.number] ?: return@forEach
                 val p = fit.map(corner.x, corner.y)
                 val at = p + outward(p, center) * 14.dp.toPx()
-                drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f), alpha = 0.75f)
+                drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f), alpha = 0.75f*modulation)
             }
         }
     }
-    // Reuse the exact circuit and event painters. Flatten only at full
-    // opacity: fractional ModulateAlpha is per primitive, not per bitmap.
-    val events: DrawScope.() -> Unit = remember(eventKey) {
-        {
-            if (!flags.track.ending) drawFlags(flags, path, sectors, 3.5.dp.toPx(), 1f)
-            drawSectorGlyphs(flags, sectors, 14.dp.toPx()) { f ->
+    // Both paths use the same painters. Raw rasters multiply every primitive
+    // before compositing, never fade a precomposited map bitmap.
+    val events: DrawScope.(Float) -> Unit = remember(eventKey) {
+        { modulation ->
+            if (!flags.track.ending) drawFlags(flags, path, sectors, 3.5.dp.toPx(), 1f,modulation)
+            drawSectorGlyphs(flags, sectors, 14.dp.toPx(),modulation) { f ->
                 lapPoint(f).let { p ->
                     p + outward(p, Offset(width / 2, height / 2)) * 18.dp.toPx()
                 }
             }
-            if (!flags.track.ending) drawCaption(flags, caption, width / 2, height - 4.dp.toPx(), 1f)
+            if (!flags.track.ending) drawCaption(flags, caption, width / 2, height - 4.dp.toPx(), 1f,modulation)
             stopText?.let { text ->
                 val above = caption?.let { it.size.height + 6.dp.toPx() } ?: 0f
                 drawText(text, topLeft = Offset(width / 2 - text.size.width / 2f,
-                    height - 4.dp.toPx() - above - text.size.height))
+                    height - 4.dp.toPx() - above - text.size.height),alpha=modulation)
             }
             stop?.let {
                 drawPitStop(it, Color(timing.drivers[it.number]?.color
-                    ?: android.graphics.Color.WHITE), pitLabel) { f -> lapPoint(f) }
+                    ?: android.graphics.Color.WHITE), pitLabel,modulation=modulation) { f -> lapPoint(f) }
             }
         }
     }
     val rasterWidth=width.roundToInt()
     val rasterHeight=height.roundToInt()
-    // Full opaque raw rendering preserves static -> ending flag -> events ->
-    // moving markers -> labels. Fractional ModulateAlpha is deliberately
-    // left to the established exact painter (not a flattened group fade).
+    // Full raw preserves static -> ending flag -> events -> markers -> labels,
+    // with exact per-primitive modulation including fractional opacity.
     val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap &&
         OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES)) &&
-        markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity==1f &&
+        markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity.isFinite() && opacity in 0f..1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
     val pendingMotion=if(completeRaw&&!fullVisible)remember{MapDotMotion()}else dotMotion
     if(bakedOwned&&(markerScene==null||foregroundMode!=TrackForegroundMode.FULL))BakedUnknownLayer()
-    val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending) {
-        HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending) { alpha ->
-            drawFlags(flags,path,sectors,3.5.dp.toPx(),alpha)
-            drawCaption(flags,caption,width/2,height-4.dp.toPx(),alpha)
+    val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending,opacity) {
+        HudMapBackground(rasterWidth,rasterHeight,density,direction,{circuit(opacity)},{events(opacity)},flags.track.ending) { alpha ->
+            drawFlags(flags,path,sectors,3.5.dp.toPx(),alpha,opacity)
+            drawCaption(flags,caption,width/2,height-4.dp.toPx(),alpha,opacity)
         }
     }else null
     Box(Modifier.fillMaxSize()) {
@@ -956,7 +957,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             var changed = 0
             if (staticValidity.needsRecord(circuit, pixelWidth, pixelHeight)) {
                 staticLayer.record(density = this, layoutDirection = layoutDirection,
-                    size = IntSize(pixelWidth, pixelHeight)) { circuit() }
+                    size = IntSize(pixelWidth, pixelHeight)) { circuit(1f) }
                 staticValidity.markRecorded(circuit, pixelWidth, pixelHeight)
                 changed = 1
             } else staticValidity.markReplayed()
@@ -983,7 +984,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             if (eventValidity.needsRecord(eventKey, w, h)) {
                 eventLayer.record(density = this, layoutDirection = layoutDirection,
                     size = IntSize(w, h)) {
-                    events()
+                    events(1f)
                 }
                 eventValidity.markRecorded(eventKey, w, h)
                 changed = 1
@@ -1273,15 +1274,15 @@ private fun sectorPaths(timing: SessionTiming, progress: (Float, Float) -> Float
  * safety car or VSC (pulsing once it's coming in), otherwise just the yellow sectors (double
  * yellows thicker).
  */
-private fun DrawScope.drawFlags(flags: FlagPicture, whole: Path, sectors: Map<Int, SectorShape>, width: Float, pulse: Float) {
+private fun DrawScope.drawFlags(flags: FlagPicture, whole: Path, sectors: Map<Int, SectorShape>, width: Float, pulse: Float,modulation:Float=1f) {
     when (flags.track) {
-        TrackCondition.RED -> drawPath(whole, FlagRed, style = Stroke(width))
+        TrackCondition.RED -> drawPath(whole, FlagRed, style = Stroke(width),alpha=modulation)
         TrackCondition.CLEAR -> flags.yellow.forEach { (sector, level) ->
             sectors[sector]?.let {
-                drawPath(it.path, FlagYellow, style = Stroke(if (level >= 2) width * 1.6f else width, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                drawPath(it.path, FlagYellow, style = Stroke(if (level >= 2) width * 1.6f else width, cap = androidx.compose.ui.graphics.StrokeCap.Round),alpha=modulation)
             }
         }
-        else -> drawPath(whole, FlagYellow, style = Stroke(width), alpha = if (flags.track.ending) pulse else 1f)
+        else -> drawPath(whole, FlagYellow, style = Stroke(width), alpha = (if (flags.track.ending) pulse else 1f)*modulation)
     }
 }
 
@@ -1306,23 +1307,23 @@ private fun DrawScope.drawFlagGlyph(at: Offset, size: Float, color: Color, alpha
 }
 
 /** A yellow flag where each yellow sector starts; [place] puts a lap fraction's flag on screen. */
-private fun DrawScope.drawSectorGlyphs(flags: FlagPicture, sectors: Map<Int, SectorShape>, size: Float, place: (Float) -> Offset) {
+private fun DrawScope.drawSectorGlyphs(flags: FlagPicture, sectors: Map<Int, SectorShape>, size: Float, modulation:Float=1f, place: (Float) -> Offset) {
     if (flags.track != TrackCondition.CLEAR) return
-    flags.yellow.keys.forEach { sector -> sectors[sector]?.let { drawFlagGlyph(place(it.from), size, FlagYellow) } }
+    flags.yellow.keys.forEach { sector -> sectors[sector]?.let { drawFlagGlyph(place(it.from), size, FlagYellow,modulation) } }
 }
 
 /**
  * The line at the foot of the map ("Red flag · Q3 resumes in 4:12"), centred on [x] with its foot
  * at [bottom], after a flag in the condition's colour. Pulses with the yellow when it's ending.
  */
-private fun DrawScope.drawCaption(flags: FlagPicture, caption: TextLayoutResult?, x: Float, bottom: Float, pulse: Float) {
+private fun DrawScope.drawCaption(flags: FlagPicture, caption: TextLayoutResult?, x: Float, bottom: Float, pulse: Float,modulation:Float=1f) {
     caption ?: return
     val color = when (flags.track) {
         TrackCondition.RED -> FlagRed
         TrackCondition.CLEAR -> Color.White
         else -> FlagYellow
     }
-    val alpha = if (flags.track.ending) pulse else 1f
+    val alpha = (if (flags.track.ending) pulse else 1f)*modulation
     val glyph = if (flags.track != TrackCondition.CLEAR) caption.size.height * 0.9f else 0f
     val gap = if (glyph > 0f) 7.dp.toPx() else 0f
     val left = x - (glyph * 0.62f + gap + caption.size.width) / 2
@@ -1586,18 +1587,18 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
         }
         marksTaken
     }
-    val circuit: DrawScope.() -> Unit = remember(ribbon, line, turns, marks, finishLabel,
+    val circuit: DrawScope.(Float) -> Unit = remember(ribbon, line, turns, marks, finishLabel,
         startLabel, timing.hasStartFinish) {
-        {
-            drawPath(line, Color.Black.copy(alpha = 0.5f), style = Stroke(6.dp.toPx()))
-            drawPath(line, Color.White.copy(alpha = 0.5f), style = Stroke(2.dp.toPx()))
+        { modulation ->
+            drawPath(line, Color.Black.copy(alpha = 0.5f), style = Stroke(6.dp.toPx()), alpha=modulation)
+            drawPath(line, Color.White.copy(alpha = 0.5f), style = Stroke(2.dp.toPx()), alpha=modulation)
 
             fun mark(f: Float, chequered: Boolean, label: TextLayoutResult) {
                 val p = ribbon.point(f)
                 val n = ribbon.inward(f)
-                drawLineMark(p, n, Offset(-n.y, n.x), 8.dp.toPx(), chequered)
+                drawLineMark(p, n, Offset(-n.y, n.x), 8.dp.toPx(), chequered,modulation)
                 val at = p + n * MARK_LABEL_DP.dp.toPx()
-                drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f))
+                drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f), alpha=modulation)
             }
             if (timing.hasStartFinish) {
                 mark(0f, chequered = true, finishLabel)
@@ -1606,9 +1607,9 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             turns.forEach { (f, label) ->
                 val p = ribbon.point(f)
                 val n = ribbon.inward(f)
-                drawLine(Color.White, p - n * 4.dp.toPx(), p + n * 4.dp.toPx(), 1.dp.toPx())
+                drawLine(Color.White, p - n * 4.dp.toPx(), p + n * 4.dp.toPx(), 1.dp.toPx(),alpha=modulation)
                 val at = p + n * 13.dp.toPx()
-                drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f), alpha = 0.7f)
+                drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f), alpha = 0.7f*modulation)
             }
         }
     }
@@ -1672,45 +1673,47 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     }
     var nativeMarkerFailed by remember(rendererMode, ribbon) { mutableStateOf(false) }
     val bakedOwned=LocalBakedViewerRevisions.current!=null
-    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeMarkerFailed) {
+    val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
+    val rawFits=hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f
+    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedEdgeMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
                 names, dotSizeDp, density, direction, scLabel, opacity)
         }
     } else null
-    val events: DrawScope.() -> Unit = remember(eventKey) {
-        {
-        if (!flags.track.ending) drawFlags(flags, line, sectors, 2.5.dp.toPx(), 1f)
-        drawSectorGlyphs(flags, sectors, 12.dp.toPx()) { f ->
+    val events: DrawScope.(Float) -> Unit = remember(eventKey) {
+        { modulation ->
+        if (!flags.track.ending) drawFlags(flags, line, sectors, 2.5.dp.toPx(), 1f,modulation)
+        drawSectorGlyphs(flags, sectors, 12.dp.toPx(),modulation) { f ->
             ribbon.point(f) + ribbon.inward(f) * 12.dp.toPx()
         }
         if (!flags.track.ending) drawCaption(flags, caption, width / 2,
-            height - inset / 2 - 56.dp.toPx(), 1f)
+            height - inset / 2 - 56.dp.toPx(), 1f,modulation)
         stopText?.let { text ->
             val above = caption?.let { it.size.height + 6.dp.toPx() } ?: 0f
             drawText(text, topLeft = Offset(width / 2 - text.size.width / 2f,
-                height - inset / 2 - 56.dp.toPx() - above - text.size.height))
+                height - inset / 2 - 56.dp.toPx() - above - text.size.height),alpha=modulation)
         }
         stop?.let {
             drawPitStop(it, Color(timing.drivers[it.number]?.color
-                ?: android.graphics.Color.WHITE), pitLabel, ribbon::point)
+                ?: android.graphics.Color.WHITE), pitLabel, ribbon::point,modulation)
         }
         }
     }
     val rasterWidth=width.roundToInt()
     val rasterHeight=height.roundToInt()
-    // Exact painter order for opaque ending flags; fractional ModulateAlpha
-    // and oversized raw panels keep all original visual layers.
+    // Per-primitive modulation preserves painter order. Oversized panels
+    // cannot acquire a raw raster and retain the original painter.
     val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
-        rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity==1f &&
+        rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity.isFinite() && opacity in 0f..1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
     if(bakedOwned&&markerScene==null)BakedUnknownLayer()
-    val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending){
-        HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending){alpha->
-            drawFlags(flags,line,sectors,2.5.dp.toPx(),alpha)
-            drawCaption(flags,caption,width/2,height-inset/2-56.dp.toPx(),alpha)
+    val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending,opacity){
+        HudMapBackground(rasterWidth,rasterHeight,density,direction,{circuit(opacity)},{events(opacity)},flags.track.ending){alpha->
+            drawFlags(flags,line,sectors,2.5.dp.toPx(),alpha,opacity)
+            drawCaption(flags,caption,width/2,height-inset/2-56.dp.toPx(),alpha,opacity)
         }
     }else null
     val sharedClock=LocalHudMediaClock.current
@@ -1726,7 +1729,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             var changed = 0
             if (staticValidity.needsRecord(circuit, pixelWidth, pixelHeight)) {
                 staticLayer.record(density = this, layoutDirection = layoutDirection,
-                    size = IntSize(pixelWidth, pixelHeight)) { circuit() }
+                    size = IntSize(pixelWidth, pixelHeight)) { circuit(1f) }
                 staticValidity.markRecorded(circuit, pixelWidth, pixelHeight)
                 changed = 1
             } else staticValidity.markReplayed()
@@ -1752,7 +1755,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             if (eventValidity.needsRecord(eventKey, w, h)) {
                 eventLayer.record(density = this, layoutDirection = layoutDirection,
                     size = IntSize(w, h)) {
-                    events()
+                    events(1f)
                 }
                 eventValidity.markRecorded(eventKey, w, h)
                 changed = 1
@@ -1860,18 +1863,22 @@ internal class RetainedEdgeMarkerScene(
  * A stop now for the held car, on a map whose lap runs through [point]: the stretch of track it
  * would drop back over, shaded, and a ring where it would come out.
  */
-internal fun DrawScope.drawPitStop(stop: PitStopNow, color: Color, label: TextLayoutResult, point: (Float) -> Offset) {
+internal fun DrawScope.drawPitStop(stop: PitStopNow, color: Color, label: TextLayoutResult, point: (Float) -> Offset) =
+    drawPitStop(stop,color,label,point,1f)
+private fun DrawScope.drawPitStop(stop:PitStopNow,color:Color,label:TextLayoutResult,modulation:Float,point:(Float)->Offset)=
+    drawPitStop(stop,color,label,point,modulation)
+private fun DrawScope.drawPitStop(stop: PitStopNow, color: Color, label: TextLayoutResult, point: (Float) -> Offset, modulation:Float) {
     val span = (stop.carProgress - stop.ghostProgress).mod(1f)
     val path = Path()
     for (i in 0..PIT_STEPS) {
         val p = point(stop.ghostProgress + span * i / PIT_STEPS)
         if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
     }
-    drawPath(path, PIT_PURPLE.copy(alpha = 0.6f), style = Stroke(10.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    drawPath(path, PIT_PURPLE.copy(alpha = 0.6f), style = Stroke(10.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),alpha=modulation)
     val out = point(stop.ghostProgress)
-    drawCircle(Color.Black.copy(alpha = 0.6f), 8.dp.toPx(), out)
-    drawCircle(color, 7.dp.toPx(), out, style = Stroke(2.5.dp.toPx()))
-    drawText(label, topLeft = out - Offset(label.size.width / 2f, label.size.height + 10.dp.toPx()))
+    drawCircle(Color.Black.copy(alpha = 0.6f), 8.dp.toPx(), out,alpha=modulation)
+    drawCircle(color, 7.dp.toPx(), out, style = Stroke(2.5.dp.toPx()),alpha=modulation)
+    drawText(label, topLeft = out - Offset(label.size.width / 2f, label.size.height + 10.dp.toPx()),alpha=modulation)
 }
 
 /** "If HAM stops now, out 2.1 s behind NOR": the line under a map while a car is held. */

@@ -42,20 +42,38 @@ internal enum class OverlayRendererMode(val label: String) {
 }
 
 /** Identical DrawScope commands for both candidates. Overlay only, no video. */
-internal class OverlaySpriteAsset(
+internal class OverlaySpriteAsset private constructor(
     val width: Int, val height: Int,
     private val density: Density, private val direction: LayoutDirection,
+    private val groupOpacity:Float,
     private val painter: DrawScope.() -> Unit,
 ) {
-    init { require(width in 1..1024 && height in 1..1024) }
+    constructor(width:Int,height:Int,density:Density,direction:LayoutDirection,painter:DrawScope.()->Unit):
+        this(width,height,density,direction,1f,painter)
+    companion object {
+        /** Only the bounded Pit-circle visual group uses this path. */
+        fun grouped(width:Int,height:Int,density:Density,direction:LayoutDirection,opacity:Float,painter:DrawScope.()->Unit)=
+            OverlaySpriteAsset(width,height,density,direction,opacity,painter)
+    }
+    init { require(width in 1..1024 && height in 1..1024);require(groupOpacity.isFinite()&&groupOpacity in 0f..1f) }
     val bytes: Long get() = width.toLong() * height * 4L
     val damageId: Long = nextOverlayAssetId.incrementAndGet()
     var fineTowerRegion=false
         private set
     fun markFineTowerRegion() {fineTowerRegion=true}
+    private fun paintContent(canvas:AndroidCanvas){
+        CanvasDrawScope().draw(density,direction,Canvas(canvas),Size(width.toFloat(),height.toFloat()),block=painter)
+    }
     fun paint(canvas: AndroidCanvas) {
-        CanvasDrawScope().draw(density, direction, Canvas(canvas),
-            Size(width.toFloat(), height.toFloat()), block = painter)
+        if(groupOpacity==1f){paintContent(canvas);return}
+        val layer=canvas.saveLayerAlpha(0f,0f,width.toFloat(),height.toFloat(),(groupOpacity*255f+0.5f).toInt())
+        try{paintContent(canvas)}finally{canvas.restoreToCount(layer)}
+    }
+    /** Raster already owns an isolated transparent bitmap. Multiply its
+     * finished premultiplied pixels in place, without a second bitmap or FBO. */
+    fun paintRaster(canvas:AndroidCanvas){
+        paintContent(canvas)
+        if(groupOpacity!=1f)canvas.drawColor(android.graphics.Color.argb((groupOpacity*255f+0.5f).toInt(),255,255,255),android.graphics.PorterDuff.Mode.DST_IN)
     }
     /** Direct fixtures use the same explicit lease as production. */
     fun rasterLease()=OverlayRasterOwnership.acquire(this)

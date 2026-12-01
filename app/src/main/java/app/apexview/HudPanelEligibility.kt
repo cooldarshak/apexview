@@ -1,12 +1,12 @@
 package app.apexview
 
-/** A topmost independent raw surface cannot reproduce parent group alpha or
- * independently composed controls/ripples. Retain the exact established
+/** Supported map painters implement exact per-primitive or isolated group alpha.
+ * A topmost raw surface cannot reproduce independently composed controls/ripples. Retain the exact established
  * panel on those layouts rather than silently admitting a marker-only view.
  * HWUI embedding is a distinct candidate, never counted as raw activation. */
 internal enum class HudRawIneligibility { NONE, ALPHA, INTERACTIVE }
 internal fun hudRawIneligibility(opacity:Float,interactive:Boolean):HudRawIneligibility=when{
-    !opacity.isFinite()||opacity!=1f->HudRawIneligibility.ALPHA
+    !opacity.isFinite()||opacity !in 0f..1f->HudRawIneligibility.ALPHA
     interactive->HudRawIneligibility.INTERACTIVE
     else->HudRawIneligibility.NONE
 }
