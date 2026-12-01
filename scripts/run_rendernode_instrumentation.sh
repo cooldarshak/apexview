@@ -72,6 +72,8 @@ run_required_instrumentation() {
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
     *OverlayProductionComparisonAndroidTest) limit=1200 ;;
+    *ArchiveStartupPlaybackAndroidTest) limit=900 ;;
+    *SurfaceDecoderSceneInstrumentationTest) limit=600 ;;
     *MinifiedNativeRuntimeAndroidTest) limit=180 ;;
   esac
   for attempt in 1 2; do
@@ -83,7 +85,8 @@ run_required_instrumentation() {
         app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner \
         > "$output" 2>&1 || rc=$?
     if [[ "$rc" == 0 ]]; then
-      if grep -Fq "$expected_footer" "$output"; then
+      if [[ "$(grep -Fxc "$expected_footer" < <(tr -d '\r' < "$output") || true)" == 1 ]] &&
+         ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed' "$output"; then
         cat "$output"
         if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
           printf '%s|%s|%s|%s\n' "${class_name##*.}" "${4:-}" "${5:-}" "$expected_footer" >> "$PITWALL_GATE_LEDGER"
@@ -467,7 +470,7 @@ if [[ "$mode" == full || "$mode" == integration ]]; then
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.SurfaceDecoderSceneInstrumentationTest \
-  'OK (1 test)' "$surface_report" || failed_gates+=("SurfaceDecoderSceneInstrumentationTest")
+  'OK (2 tests)' "$surface_report" || failed_gates+=("SurfaceDecoderSceneInstrumentationTest")
 cat "$surface_report" >> "$report"
 
 # The clear TextureView is the production default and must be tested with the
@@ -506,6 +509,21 @@ run_required_instrumentation \
   app.apexview.tiled.ArchiveSegmentDeliveryAndroidTest \
   'OK (2 tests)' "$delivery_report" || failed_gates+=("ArchiveSegmentDeliveryAndroidTest")
 cat "$delivery_report" >> "$report"
+
+# Every authored runtime proof must have its own exact class/footer ledger entry.
+# Keep the same order in serial and the integration shard.
+run_extra_integration_gate() {
+  local class_name="$1" count="$2" output
+  output="${RUNNER_TEMP:?}/pitwall-extra-${class_name##*.}.txt"
+  run_required_instrumentation "$class_name" "$count" "$output" ||
+      failed_gates+=("${class_name##*.}")
+  cat "$output" >> "$report"
+}
+run_extra_integration_gate app.apexview.tiled.HevcSingleDecoderInstrumentationTest 'OK (2 tests)'
+run_extra_integration_gate app.apexview.tiled.HevcComposedPlaybackInstrumentationTest 'OK (1 test)'
+run_extra_integration_gate app.apexview.tiled.ArchiveStartupPlaybackAndroidTest 'OK (3 tests)'
+run_extra_integration_gate app.apexview.scene.BakedCastEncodedAvAndroidTest 'OK (1 test)'
+run_extra_integration_gate app.apexview.cast.CastLifecycleAndroidTest 'OK (1 test)'
 
 run_tls_gate
 fi

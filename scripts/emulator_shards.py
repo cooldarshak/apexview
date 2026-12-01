@@ -48,10 +48,13 @@ def expected_gates(mode, proof):
     if mode == "tls-only":
         return g0 + [sprite,tls]
     integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,
-        gate("SurfaceDecoderSceneInstrumentationTest",1),gate("SingleDecoderSceneInstrumentationTest",1),
+        gate("SurfaceDecoderSceneInstrumentationTest",2),gate("SingleDecoderSceneInstrumentationTest",1),
         gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",4),
         gate("HudPanelParityAndroidTest",2),
-        gate("ArchiveSegmentDeliveryAndroidTest",2),tls]
+        gate("ArchiveSegmentDeliveryAndroidTest",2),
+        gate("HevcSingleDecoderInstrumentationTest",2),gate("HevcComposedPlaybackInstrumentationTest",1),
+        gate("ArchiveStartupPlaybackAndroidTest",3),gate("BakedCastEncodedAvAndroidTest",1),
+        gate("CastLifecycleAndroidTest",1),tls]
     minified = [gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]
     long = [gate("OverlayProductionComparisonAndroidTest",1,s,"long50") for s in ("OFF","BOTH","MAP","TOWER")]

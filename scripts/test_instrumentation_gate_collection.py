@@ -73,11 +73,12 @@ case "$*" in
       *",$name,"*) echo 'FAILURES!!!'; exit 1 ;;
     esac
     case "$name" in
-      OverlaySpriteRendererAndroidTest) echo 'OK (9 tests)' ;;
+      OverlaySpriteRendererAndroidTest) echo 'OK (11 tests)' ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
-      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest) echo 'OK (2 tests)' ;;
-      BakedCastCaptureAndroidTest) echo 'OK (3 tests)' ;;
+      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HudPanelParityAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
+      ArchiveStartupPlaybackAndroidTest) echo 'OK (3 tests)' ;;
+      BakedCastCaptureAndroidTest) echo 'OK (4 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
