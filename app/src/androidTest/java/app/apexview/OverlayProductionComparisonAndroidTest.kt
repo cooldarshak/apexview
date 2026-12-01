@@ -89,7 +89,7 @@ class OverlayProductionComparisonAndroidTest {
         val block=args.getString("overlayBlock")?.toIntOrNull()?:0
         val chosen=args.getString("overlayCandidate")?.toIntOrNull()?:0
         require(when(runKind){"repeat"->block in 1..6 && chosen>=2;"thermal"->block in 1..2;else->block==0})
-        require(runKind=="screen" || proof in setOf("atlas50","coord50","surface50","raw50",
+        require(runKind=="screen" || (runKind=="repeat" && proof in setOf("full25","full50")) || proof in setOf("atlas50","coord50","surface50","raw50",
             "atlas25","coord25","surface25","raw25"))
         val sustained=runKind=="thermal"||runKind=="endurance"
         require(runKind!="thermal" || (proof in setOf("atlas50", "atlas25") && scope==OverlayScope.MAP && chosen==5))
@@ -308,7 +308,7 @@ class OverlayProductionComparisonAndroidTest {
                 "screen"->candidatesForProof
                 "endurance"->listOf(candidatesForProof.single{it.ordinal==chosen})
                 else->{
-                    val controlOrdinal=if(proof in setOf("atlas50", "atlas25") && chosen>2)2 else 1
+                    val controlOrdinal=if(proof in setOf("full25","full50"))((chosen-1)/5)*5+1 else if(proof in setOf("atlas50", "atlas25") && chosen>2)2 else 1
                     val pair=listOf(candidatesForProof.single{it.ordinal==controlOrdinal},
                         candidatesForProof.single{it.ordinal==chosen})
                     if(block%2==0&&runKind in setOf("repeat","thermal"))pair.reversed()else pair

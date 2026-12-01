@@ -7,13 +7,14 @@ import re
 import sys
 from pathlib import Path
 from statistics import median
-from emulator_shards import PROFILES, HUD_SHARDS, digest, require, validate_guest, verify
-from analyze_hud_candidates import LABELS, activation, compare, read_rows, stats
+from emulator_shards import PROFILES, HUD_SHARDS, FULL_SHARDS, digest, require, validate_guest, verify
+from analyze_hud_candidates import LABELS, activation, compare, read_rows, stats, backend_matrix
 
 RATES = (25, 50)
 RATE_METRICS = ("submitted_1x_per_s", "submitted_15x_per_s")
 
 def control_trial(family, chosen):
+    if family in ("full25","full50"): return ((chosen-1)//5)*5+1
     return 2 if family in ("atlas25", "atlas50") and chosen > 2 else 1
 
 def validate_requested_candidate(row, family, trial):
@@ -37,6 +38,10 @@ def validate_requested_candidate(row, family, trial):
         }
         require(all(row.get(key) == truth(value) for key, value in expected.items()),
                 "wrong deep candidate request")
+    elif family in ("full25","full50"):
+        index=trial-1
+        pairs=(("COMPOSE","COMPOSE"),("COMPOSE","NATIVE"),("NATIVE","COMPOSE"),("NATIVE","NATIVE"),("GLES","GLES"))
+        require(0<=index<15 and row.get("map")==("TRACK","EDGE","PIT")[index//5] and (row.get("mapBackend"),row.get("towerBackend"))==pairs[index%5] and row.get("hints")=="false","wrong matched renderer request")
     elif family.startswith("surface"):
         require(row.get("panelStrategy") == str(trial - 1), "wrong deep panel request")
     elif family.startswith("raw"):
@@ -91,8 +96,9 @@ def select(root, layout, source):
                 m["mode"] in (("full",) if layout=="serial" else HUD_SHARDS)
                 for r in read_rows(p)]
         comparisons=compare(rows)
-        def add(kind,family,scope,chosen,fps):
-            jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}-{fps}",profile_id=profile,
+        backends=backend_matrix([r for p,m in manifests if m["profile"]==profile and m["mode"] in (("full",) if layout=="serial" else FULL_SHARDS) for r in read_rows(p)])
+        def add(kind,family,scope,chosen,fps,suffix=""):
+            jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}-{fps}{suffix}",profile_id=profile,
                 api=api,target=target,arch=arch,device=device,ram=ram,
                 kind=kind,family=family,scope=scope,chosen=chosen,source_fps=fps))
         for fps in RATES:
@@ -111,6 +117,16 @@ def select(root, layout, source):
             add("thermal",f"atlas{fps}","MAP",5,fps)
             family,chosen=candidates.get("BOTH",(f"surface{fps}",1))
             add("endurance",family,"BOTH",chosen,fps)
+            for scope in ("MAP","TOWER","BOTH"):
+                for map_mode in ("TRACK","EDGE","PIT"):
+                    options=[r for r in backends if r["proof"]==f"full{fps}" and r["scope"]==scope and r["map"]==map_mode and r["matched"] and r["trial"]!=r["baseline_trial"]]
+                    if not options: continue
+                    def score(r):
+                        a,b=r["control_metrics"],r["metrics"]
+                        rates=[b[k]/a[k] if a[k]>0 else 0 for k in RATE_METRICS]
+                        return (all(x>=1 for x in rates) and b["pss_after_mib"]<=a["pss_after_mib"],min(rates),-b["pss_after_mib"],-r["trial"])
+                    selected=max(options,key=score)
+                    add("repeat",f"full{fps}",scope,selected["trial"],fps,"-backend-"+map_mode.lower())
     return dict(source=source,bundle=bundle,include=jobs,decisions=decisions)
 
 MEMORY_FIELDS = ["pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","replayCoreDiskFiles","replayCoreDiskBytes","replayPreviewDiskFiles","replayPreviewDiskBytes","externalCodecGpu"]

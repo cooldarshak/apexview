@@ -160,6 +160,8 @@ def stats(row):
 
 def activation(row,proof,trial):
     swaps=number(row,"overlaySwaps")
+    if proof in ("full25","full50"):
+        return "CONTROL" if (trial-1)%5==0 else "ACTIVE_RENDERER_FIXTURE"
     if trial==1:
         if row.get("atlasRequested")=="true" and (swaps<=0 or number(row,"atlasFallbackFrames")!=0 or number(row,"atlasFrames")!=swaps):
             return "MIXED_ATLAS_FALLBACK"
