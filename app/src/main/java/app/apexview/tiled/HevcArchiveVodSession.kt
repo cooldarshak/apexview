@@ -121,6 +121,7 @@ internal class HevcArchiveVodSession(
                                    allocatorBytes: Long = 0L, softBudgetBytes: Long = 0L, qualifiedHighMs: Long = 0L) {
         nativeDemand = ArchiveBufferPolicy.NativeDemand(positionMs.coerceAtLeast(0L), bufferedMs.coerceAtLeast(0L),
             speed, advancing, android.os.SystemClock.elapsedRealtime(), allocatorBytes, softBudgetBytes, qualifiedHighMs)
+        synchronized(cacheLock) { preparedHandoff.expire() }
         if (advancing && positionMs >= 0L) synchronized(cacheLock) {
             if (!closed && owners.get() == 1 && !baseReleased.get())
                 cache.retirePlayed(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), localDeliveryEpoch)
@@ -159,6 +160,12 @@ internal class HevcArchiveVodSession(
     private val cache = BoundedArchiveFragmentCache()
     private val compatibleMaps = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val cacheLock = Any()
+    private val preparedHandoff = ArchivePreparedHandoff(android.os.SystemClock::elapsedRealtime)
+    private val startupCreatedMs = android.os.SystemClock.elapsedRealtime()
+    internal fun startupStage(stage: String) {
+        android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
+    }
+    internal fun finishPreparedHandoff() = synchronized(cacheLock) { preparedHandoff.clear() }
     private val production = ArchiveSegmentSingleFlight()
     private val delivery = ArchiveSegmentDelivery(
         cache = cache, cacheLock = cacheLock, production = production,
@@ -299,6 +306,7 @@ internal class HevcArchiveVodSession(
     fun acquireLease(): AutoCloseable {
         synchronized(cacheLock) {
             checkOpen()
+            preparedHandoff.clear()
             cache.invalidateLocalDelivery()
             owners.incrementAndGet()
             localDeliveryEpoch++
@@ -404,7 +412,7 @@ internal class HevcArchiveVodSession(
      * decoder. Retain the verified geometry and first fragment, never restart
      * manifests or native proof for ordinary forward clock movement. The caller
      * chooses the final handoff clock once; this must not chase it in a loop. */
-    internal fun prepareHandoffAt(positionMs: Long) {
+    internal fun prepareHandoffAt(positionMs: Long, retainForDecoder: Boolean = false) {
         val target = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         val epoch = synchronized(cacheLock) { checkOpen(); productionEpoch }
         val started = System.nanoTime()
@@ -412,12 +420,20 @@ internal class HevcArchiveVodSession(
         // this exact segment and seek epoch, even on a cache hit.
         val cached = synchronized(cacheLock) { checkOpen(); cache.readLease(target) }
         val lease = cached ?: delivery.obtainLease(target) { !closed && productionEpoch == epoch }
+        var transferred = false
         try {
-            if (closed || productionEpoch != epoch || Thread.currentThread().isInterrupted)
-                throw ArchiveWarmupCancelledException()
-            android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_HANDOFF_PREPARE segment=$target cached=${cached!=null} " +
-                "waitMs=${(System.nanoTime()-started)/1_000_000L} epoch=$epoch bytes=${lease.size} proof=LEASE_VERIFIED")
-        } finally { lease.close() }
+            synchronized(cacheLock) {
+                if (closed || productionEpoch != epoch || Thread.currentThread().isInterrupted)
+                    throw ArchiveWarmupCancelledException()
+                if (retainForDecoder && owners.get() == 1 && !baseReleased.get()) {
+                    preparedHandoff.install(target, epoch, lease)
+                    transferred = true
+                }
+            }
+            android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_HANDOFF_PREPARE atlasSession=$atlasDiagnosticSession segment=$target cached=${cached!=null} " +
+                "waitMs=${(System.nanoTime()-started)/1_000_000L} epoch=$epoch bytes=${lease.size} retained=$transferred proof=LEASE_VERIFIED")
+            if (retainForDecoder) startupStage("FINAL_FRAGMENT_READY")
+        } finally { if (!transferred) lease.close() }
     }
 
     fun dataSourceFactory(): DataSource.Factory = DataSource.Factory { ResourceDataSource(this) }
@@ -439,6 +455,7 @@ internal class HevcArchiveVodSession(
         bufferProduction.reset()
         synchronized(cacheLock) {
             if (!closed) {
+                preparedHandoff.clear()
                 cache.invalidateLocalDelivery()
                 localDeliveryEpoch++
                 productionEpoch++
@@ -459,8 +476,13 @@ internal class HevcArchiveVodSession(
     // Only the local Media3 loader is seek-fenced. Independent Cast HTTP readers
     // keep their immutable segment contract even if the local clock changes.
     private fun localSegmentLease(number: Int, epoch: Long): ArchiveFragmentLease =
-        requestSegment(number, { delivery.obtainLease(number) { !closed && productionEpoch == epoch } },
-            { it.close() }, epoch)
+        requestSegment(number, {
+            val prepared = synchronized(cacheLock) { checkOpen(); preparedHandoff.take(number, epoch) }
+            if (prepared != null) {
+                startupStage("PREPARED_FRAGMENT_TRANSFER")
+                prepared
+            } else delivery.obtainLease(number) { !closed && productionEpoch == epoch }
+        }, { it.close() }, epoch)
 
     private fun <T> requestSegment(number: Int, acquire: () -> T, discard: (T) -> Unit,
                                    localEpoch: Long? = null): T {
@@ -1158,7 +1180,10 @@ internal class HevcArchiveVodSession(
     }
 
     override fun close() {
-        if (baseReleased.compareAndSet(false, true)) releaseOwner()
+        if (baseReleased.compareAndSet(false, true)) {
+            synchronized(cacheLock) { preparedHandoff.clear() }
+            releaseOwner()
+        }
     }
 
     private fun releaseOwner() {
@@ -1192,6 +1217,7 @@ internal class HevcArchiveVodSession(
             val manifestOwner = manifestBacking
             manifestBacking = null
             retirement.run { manifestOwner?.close() }
+            retirement.run { preparedHandoff.clear() }
             retirement.run { cache.clear() }
             retirement.run { sourceInitialization.close() }
         }

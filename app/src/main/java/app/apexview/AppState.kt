@@ -3870,7 +3870,7 @@ class AppState(
                             host.feed.player.playWhenReady = false
                             try {
                                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                    session.prepareHandoffAt(target)
+                                    session.prepareHandoffAt(target, retainForDecoder = true)
                                 }
                                 validateSelection()
                                 preparedHandoffPosition = target
@@ -3887,6 +3887,7 @@ class AppState(
                         val results = coroutineScope { selected.map { async { it.feed.awaitVideoDecoderRelease(3_000L) } }.awaitAll() }
                         released = (before - selected.sumOf { it.feed.activeVideoDecoderCount }).coerceAtLeast(0)
                         if (results.any { !it } || observedActiveVideoDecoders != 0) throw IOException("Source video decoder release was not confirmed")
+                        session.startupStage("SOURCE_DECODERS_RELEASED")
                         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_HANDOFF preflight=PASS observedReleases=$released activeVideoDecoders=0")
                     },
                     replaceHost = { session ->

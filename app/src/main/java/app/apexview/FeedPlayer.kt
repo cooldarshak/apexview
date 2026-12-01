@@ -909,7 +909,10 @@ class FeedPlayer(
                 sceneCodecCorrelation.reset()
                 codecReleaseTiming.resetEpoch()
                 decoder = decoderName
-                if (archiveVodSession != null) firstFrameRendered = false
+                if (archiveVodSession != null) {
+                    firstFrameRendered = false
+                    archiveVodSession?.startupStage("DECODER_INITIALIZED")
+                }
                 activeVideoDecoderCount++
                 playbackEvent("codec-owner-init", "decoder=$decoderName count=$activeVideoDecoderCount actualCodecBytes=NOT_MEASURED")
                 updateMemoryOwner()
@@ -954,6 +957,8 @@ class FeedPlayer(
                     if (archiveVodSession != null && renderTimeMs >= started) {
                         playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
                             "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
+                        archiveVodSession?.startupStage("DECODER_FIRST_FRAME")
+                        archiveVodSession?.finishPreparedHandoff()
                         archiveStartupAtMs = null
                     }
                 }
@@ -1412,6 +1417,7 @@ class FeedPlayer(
             pendingSeekReadyAtMs = null
             archiveStartupAtMs = android.os.SystemClock.elapsedRealtime()
             archiveStartupSequence++
+            session.startupStage("HOST_MEDIA_SOURCE_INSTALL")
             playbackEvent("archive-startup-begin", "generation=$archiveStartupSequence targetMs=$positionMs children=${children.size + 1}")
             player.setMediaSource(MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
                 video, *children.toTypedArray()), positionMs.coerceAtLeast(0))
@@ -1423,6 +1429,8 @@ class FeedPlayer(
             player.prepare()
             Log.i("PitwallPlayback", "ARCHIVE_AUDIO_SOURCE_READY stableChildren=${audioChildren.size}")
         } catch (failure: Throwable) {
+            session.finishPreparedHandoff()
+            session.startupStage("HOST_INSTALL_FAILED")
             archiveStartupAtMs = null
             if (archiveVodSession === session) {
                 archiveVodSession = previousArchive
