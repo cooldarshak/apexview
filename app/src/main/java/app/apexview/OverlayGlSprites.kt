@@ -342,7 +342,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         lastUsedAtlas = prepareAtlas(frame)
         lastUsedInstancing = false
         val instanceRenderer=instanced
-        if(lastUsedAtlas && instanceRenderer!=null && frame.sprites.none{it.clip!=null}) {
+        if(lastUsedAtlas && instanceRenderer!=null && frame.sprites.none{it.clip!=null && it.rotationDegrees!=0f}) {
             // If an ES3 draw fails, redraw the complete frame using the original
             // atlas shader. The device is not counted as instanced thereafter.
             try {

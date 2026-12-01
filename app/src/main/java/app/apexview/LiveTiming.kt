@@ -1737,6 +1737,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             val published = withContext(Dispatchers.Main) {
                 loadJob.ensureActive()
                 val latest = playhead() ?: previewTarget
+                // Reject a decoded saved window that was requested at a
+                // different seek target, even if one panel happens to overlap.
+                if (kotlin.math.abs(latest.positionMs - previewTarget.positionMs) > 2_000L)
+                    return@withContext false
                 val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext false
                 onPartial(covered.partial().apply {
                     publicationStage = ReplayTimingStage.SAVED_WINDOW

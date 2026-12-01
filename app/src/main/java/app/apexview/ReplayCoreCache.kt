@@ -110,7 +110,10 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         if (positionMs < 0L) return null
         // Small header scan; the existing global 16MiB/12-file budget still applies.
         val candidates = preview.parentFile?.listFiles()?.filter(::isOwnPreview).orEmpty()
+            .sortedWith(compareByDescending<File> { it.lastModified() }.thenBy { it.name })
+            .take(12)
             .mapNotNull { file ->
+                checkActive()
                 val center = previewCenter(file) ?: return@mapNotNull null
                 val distance = kotlin.math.abs(center - positionMs)
                 if (distance <= PREVIEW_REUSE_MS) Triple(file, distance, file.lastModified()) else null
@@ -209,7 +212,10 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 }
                 val laps = input.readByDriver {
                     val times = readTimes()
-                    val sectors = List(count(MAX_SAMPLES, 9)) { readSector() }
+                    val sectors = List(count(MAX_SAMPLES, 9)) { index ->
+                        if (index % 1024 == 0) checkActive()
+                        readSector()
+                    }
                     fun cell(): SectorCell? {
                         val index = readInt()
                         return if (index == -1) null else sectors[index]
@@ -244,9 +250,19 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     DriverLaps(timestamps.freezeTimeline(times, times.size), snapshots,
                         timestamps.freezeTimeline(crossings, crossings.size), timestamps.freezeTimeline(lapTimes, lapTimes.size), lapCounts)
                 }
-                val parts = List(input.count(MAX_SAMPLES, 12)) { input.readLong() to input.readInt() }
+                val parts = List(input.count(MAX_SAMPLES, 12)) { index ->
+                    if (index % 1024 == 0) checkActive()
+                    input.readLong() to input.readInt()
+                }
                 val towerFrom = if (previewPositionMs != null) input.readLong() else null
                 val towerThrough = if (previewPositionMs != null) input.readLong() else null
+                // Cross-reference driver identity before publishing any
+                // derived topic. Corrupt or foreign driver rows are a miss.
+                if (drivers.any { (number, driver) -> number != driver.number } ||
+                    !drivers.keys.containsAll(tracks.keys) ||
+                    !drivers.keys.containsAll(states.keys) ||
+                    !drivers.keys.containsAll(laps.keys)) return miss("invalid-driver-reference")
+                checkActive()
                 val withRankBaseline = if (version == PREVIEW_VERSION) {
                     val originalRanks = input.readByDriver {
                         val rank = readInt()
@@ -334,6 +350,20 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     private fun writeFile(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit,
                           mapOnly: Boolean = false): Boolean {
+        checkActive()
+        val gate = if (previewPositionMs == null) coreWriter else previewWriter
+        if (!gate.tryLock()) {
+            diagnostic("Replay cache content=$contentId write=staging-busy")
+            return false
+        }
+        try {
+            checkActive()
+            return writeReserved(file, core, previewPositionMs, checkActive, mapOnly)
+        } finally { gate.unlock() }
+    }
+
+    private fun writeReserved(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit,
+                              mapOnly: Boolean): Boolean {
         val validMap = core.outline.size >= 8 && core.outline.size % 2 == 0 && core.tracks.isNotEmpty()
         val validTopics = if (mapOnly) validMap && core.laps.isEmpty() && core.states.isEmpty() && core.parts.isEmpty()
             else if (previewPositionMs == null) validMap && core.laps.isNotEmpty()
@@ -342,7 +372,15 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         val destination = file.parentFile ?: return false
         destination.mkdirs()
         val temporary = try {
-            File.createTempFile("timing-", ".tmp", destination)
+            // Only this family writer can create a staging file. Reclaim
+            // abandoned v2 staging files before allocating another extent.
+            val inventory = destination.listFiles() ?: return false
+            for (entry in inventory) {
+                checkActive()
+                if (entry.name.matches(Regex("timing-stage-[0-9]+\\.tmp")) &&
+                    (!entry.isFile || (!entry.delete() && entry.exists()))) return false
+            }
+            File.createTempFile("timing-stage-", ".tmp", destination)
         } catch (_: IOException) {
             return false
         }
@@ -404,14 +442,18 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     fun remember(cell: SectorCell?) {
                         if (cell != null) cells.getOrPut(cell) { cells.size }
                     }
-                    history.states.forEach { snapshot ->
+                    history.states.forEachIndexed { index, snapshot ->
+                        if (index % 1024 == 0) checkActive()
                         snapshot.sectors.forEach(::remember)
                         snapshot.lapSectors.forEach(::remember)
                         remember(snapshot.lastLap)
                         remember(snapshot.bestLap)
                     }
                     writeInt(cells.size)
-                    cells.keys.forEach { writeSector(it) }
+                    cells.keys.forEachIndexed { index, cell ->
+                        if (index % 1024 == 0) checkActive()
+                        writeSector(cell)
+                    }
                     fun cell(value: SectorCell?) = writeInt(cells[value] ?: -1)
                     history.states.forEachIndexed { index, snapshot ->
                         if (index % 1024 == 0) checkActive()
@@ -448,41 +490,46 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     diagnostic("Replay cache content=$contentId write=oversize")
                     return false
                 }
-                // Retain a distant prior checkpoint without copying data. The
-                // existing global eviction runs immediately after commit.
-                var previous: File? = null
-                if (previewPositionMs != null) {
-                    val center = previewCenter(file)
-                    if (center != null && kotlin.math.abs(center - previewPositionMs) > PREVIEW_REUSE_MS) {
-                        val older = File(destination, "$contentId-$center.bin")
-                        if (!file.renameTo(older)) return false
-                        previous = older
-                    }
-                }
-                if (!temporary.renameTo(file)) {
-                    previous?.renameTo(file)
-                    diagnostic("Replay cache content=$contentId write=rename-failed")
-                    return false
-                }
                 val maxFiles = if (previewPositionMs == null) 6 else 12
                 val budget = if (previewPositionMs == null) 192L * 1024 * 1024 else 16L * 1024 * 1024
-                var bytes = file.length()
+                // Calculate the final inventory BEFORE changing the primary.
+                // The temporary file has its own single-writer reservation.
+                // A deletion refusal prevents publication beyond the cap.
+                val oldCenter = if (previewPositionMs != null) previewCenter(file) else null
+                val older = if (oldCenter != null &&
+                    kotlin.math.abs(oldCenter - requireNotNull(previewPositionMs)) > PREVIEW_REUSE_MS)
+                    File(destination, "$contentId-$oldCenter.bin") else null
+                val inventory = destination.listFiles { entry -> entry.extension == "bin" } ?: return false
+                val candidates = inventory.filter { it != file && it != older }.toMutableList()
+                if (older != null && file.exists()) candidates += file
+                candidates.sortWith(compareByDescending<File> { it.lastModified() }.thenBy { it.name })
+                var bytes = temporary.length()
                 var kept = 1
-                destination.listFiles { entry -> entry != file && entry.extension == "bin" }
-                    ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenBy { it.name })
-                    ?.forEach { entry ->
-                        val length = entry.length()
-                        if (kept < maxFiles && length <= budget - bytes) {
-                            bytes += length
-                            kept++
-                        } else if (!entry.delete() && entry.exists()) {
-                            // Failed removal still owns space. Do not pretend it
-                            // was evicted or admit more checkpoints past budget.
-                            bytes += length
-                            kept++
-                            diagnostic("Replay cache eviction failed content=$contentId")
-                        }
+                var retainPrevious = false
+                for (entry in candidates) {
+                    checkActive()
+                    val length = entry.length()
+                    if (entry.isFile && length in 1..(budget - bytes) && kept < maxFiles) {
+                        bytes += length
+                        kept++
+                        if (entry == file) retainPrevious = true
+                    } else if (entry != file && !entry.delete() && entry.exists()) {
+                        diagnostic("Replay cache eviction failed content=$contentId")
+                        return false
                     }
+                }
+                checkActive()
+                // Atomic replacement on the same filesystem. If preserving
+                // a distant checkpoint, move it first; on failure the old
+                // checkpoint remains discoverable by its center filename.
+                if (retainPrevious) {
+                    java.nio.file.Files.move(file.toPath(), requireNotNull(older).toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                } else if (older != null && older.exists() && !older.delete()) return false
+                java.nio.file.Files.move(temporary.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             }
             return true
         } catch (failure: IOException) {
@@ -559,6 +606,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     private companion object {
         val commitLock = Any()
+        val coreWriter = java.util.concurrent.locks.ReentrantLock()
+        val previewWriter = java.util.concurrent.locks.ReentrantLock()
         const val MAX_PREVIEW_BYTES = 16L * 1024 * 1024
         const val VERSION = 6
         const val PREVIEW_VERSION = 7

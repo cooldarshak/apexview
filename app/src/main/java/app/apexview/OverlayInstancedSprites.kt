@@ -24,10 +24,21 @@ internal class OverlayInstancedSprites private constructor(
             val region = checkNotNull(regions[sprite.asset.damageId])
             val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
             val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
-            val w = sprite.asset.width * sprite.scaleX; val h = sprite.asset.height * sprite.scaleY
-            data.put(sprite.x).put(sprite.y).put(w*c).put(w*s).put(-h*s).put(h*c)
-            data.put(region.x.toFloat()/side).put(region.y.toFloat()/side)
-                .put((region.x+region.width).toFloat()/side).put((region.y+region.height).toFloat()/side)
+            var x=sprite.x; var y=sprite.y
+            var w = sprite.asset.width * sprite.scaleX; var h = sprite.asset.height * sprite.scaleY
+            var u0=region.x.toFloat()/side; var v0=region.y.toFloat()/side
+            var u1=(region.x+region.width).toFloat()/side; var v1=(region.y+region.height).toFloat()/side
+            sprite.clip?.let { clip ->
+                check(sprite.rotationDegrees==0f && w>0f && h>0f)
+                val left=clip.left.coerceIn(x,x+w); val right=clip.right.coerceIn(left,x+w)
+                val top=clip.top.coerceIn(y,y+h); val bottom=clip.bottom.coerceIn(top,y+h)
+                val du=u1-u0; val dv=v1-v0
+                u1=u0+du*(right-x)/w; v1=v0+dv*(bottom-y)/h
+                u0+=du*(left-x)/w; v0+=dv*(top-y)/h
+                x=left;y=top;w=right-left;h=bottom-top
+            }
+            data.put(x).put(y).put(w*c).put(w*s).put(-h*s).put(h*c)
+            data.put(u0).put(v0).put(u1).put(v1)
         }
         data.flip()
         GL.glUseProgram(program)
