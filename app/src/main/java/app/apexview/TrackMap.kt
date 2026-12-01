@@ -4,6 +4,7 @@ import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
 import app.apexview.scene.bakedVisual
 import app.apexview.scene.rememberBakedInteractionSource
+import app.apexview.scene.bakedFeedback
 import androidx.compose.foundation.LocalIndication
 
 
@@ -381,12 +382,12 @@ internal fun DriverFocusTargets(
         key(number) {
             val interaction=rememberBakedInteractionSource("map-target:$number")
             val click=if(interaction==null)Modifier.combinedClickable(onLongClick={hold.value(number)}){select.value(number)}
-                else Modifier.combinedClickable(interactionSource=interaction,indication=LocalIndication.current,
+                else Modifier.combinedClickable(interactionSource=interaction,indication=null,
                     onLongClick={hold.value(number)}){select.value(number)}
             Box(Modifier.offset {
                 val p = latest.value.getOrNull(index)?.second ?: Offset.Zero
                 IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
-            }.size(target).tvFocusRing().then(click))
+            }.size(target).tvFocusRing().then(click).bakedFeedback("map-target:$number:feedback",interaction))
         }
     }
 }

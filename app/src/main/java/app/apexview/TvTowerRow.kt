@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
 import app.apexview.scene.rememberBakedInteractionSource
+import app.apexview.scene.bakedFeedback
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,8 +56,8 @@ internal fun TvTowerRow(
         }
         val interaction=rememberBakedInteractionSource("tower-row:$number")
         val click=if(interaction==null)Modifier.clickable(onClick=onClick)
-            else Modifier.clickable(interactionSource=interaction,indication=LocalIndication.current,onClick=onClick)
-        Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().then(click)
+            else Modifier.clickable(interactionSource=interaction,indication=null,onClick=onClick)
+        Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().then(click).bakedFeedback("tower-row:$number:feedback",interaction)
             .semantics { contentDescription = summary }.clipToBounds())
         return
     }

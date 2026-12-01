@@ -3,6 +3,7 @@ package app.apexview
 import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
 import app.apexview.scene.BakedVisualText
+import app.apexview.scene.bakedVisual
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -82,13 +83,13 @@ private val cell = TextStyle(color = Color.White, fontSize = 13.sp, fontFeatureS
 @Composable
 fun LaptopPanel(app: AppState, timing: SessionTiming?, modifier: Modifier) {
     // The tower takes the left; the map is a window of its own over the right (see Viewer).
-    Row(modifier.background(Ink.background)) {
+    Row(modifier.bakedVisual("laptop-backdrop",listOf(Ink.background,AppState.LAPTOP_TOWER_SHARE)).background(Ink.background)) {
         Column(Modifier.weight(AppState.LAPTOP_TOWER_SHARE).fillMaxHeight()) {
             Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // An onboard is up top: one tap back to the broadcast it replaced.
                 app.laptopReturnChannel?.let { channel ->
                     Row(
-                        Modifier.pressable { app.returnToBroadcast() }.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
+                        Modifier.bakedVisual("laptop-return",listOf(broadcastName(channel))).pressable { app.returnToBroadcast() }.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         androidx.compose.material3.Icon(
@@ -96,14 +97,14 @@ fun LaptopPanel(app: AppState, timing: SessionTiming?, modifier: Modifier) {
                             tint = Ink.primary, modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Back to ${broadcastName(channel)}", style = Type.headline)
+                        BakedVisualText("laptop-return-text","Back to ${broadcastName(channel)}", style = Type.headline)
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                timing?.let { SessionCountdown(app, it, Type.title2, Modifier.padding(top = 8.dp)) }
+                timing?.let { SessionCountdown(app, it, Type.title2, Modifier.padding(top = 8.dp),bakedRole="laptop-countdown") }
             }
             if (timing != null && timing.laps.isNotEmpty()) TowerTextScale(app) { TimingTower(app, timing) }
-            else Text(app.mapStatus ?: "No timing for this session.", style = Type.footnote, modifier = Modifier.padding(20.dp))
+            else BakedVisualText("laptop-status",app.mapStatus ?: "No timing for this session.", style = Type.footnote, modifier = Modifier.padding(20.dp))
         }
         Spacer(Modifier.weight(1f - AppState.LAPTOP_TOWER_SHARE))
     }

@@ -10,14 +10,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalView
 import app.apexview.scene.LocalBakedViewerRevisions
 
 /** No extra bitmap, EGL target or nested retained node. The actual clear
  * presentation records exactly the ordered sprite commands into its canvas. */
-internal class OwnedSpriteRevision {
+internal class OwnedSpriteRevision(private val changed:()->Unit={}) {
     var source:OverlaySpriteSource?=null
     var geometry:List<Float>?=null
+        set(value){if(field!=value){field=value;changed()}}
     private var drawnSource:OverlaySpriteSource?=null
     private var drawnGeometry:List<Float>?=null
     private var clock=Long.MIN_VALUE
@@ -35,8 +37,10 @@ internal class OwnedSpriteRevision {
         val next=Picture(g.toList(),frame.width,frame.height,frame.sprites.map{
             Command(it.asset.damageId,it.x,it.y,it.scaleX,it.scaleY,it.rotationDegrees,it.clip)
         })
-        if(next!=picture){picture=next;serial++}
+        val different=next!=picture
+        if(different){picture=next;serial++}
         drawnSource=s;drawnGeometry=g;clock=t;content=c;valid=true
+        if(different)changed()
     }
     fun revision():Long?{
         val s=source?:return null
@@ -48,14 +52,14 @@ internal class OwnedSpriteRevision {
 @Composable
 internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:OverlaySpriteSource,allowEmpty:Boolean=false,visible:Boolean=true,onReady:((Boolean)->Unit)?=null,failed:()->Unit){
     val tree=checkNotNull(LocalBakedViewerRevisions.current)
-    val owned=remember(tree,role){OwnedSpriteRevision()}
+    val owned=remember(tree,role){OwnedSpriteRevision(tree::childChanged)}
     val readiness=remember(owned){HudFrameReadiness()}
     val current=rememberUpdatedState(source)
     val failure=rememberUpdatedState(failed)
     val readyCallback=rememberUpdatedState(onReady)
     val lifecycle=remember(owned){BooleanArray(2)}
     val view=LocalView.current
-    SideEffect{owned.source=source}
+    SideEffect{if(owned.source!==source){owned.source=source;tree.childChanged()}}
     DisposableEffect(tree,owned){
         lifecycle[0]=true
         val admitted=tree.add(owned,role,owned::revision)
@@ -67,7 +71,8 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
         val a=coordinates.localToRoot(Offset.Zero)
         val b=coordinates.localToRoot(Offset(w,0f))
         val c=coordinates.localToRoot(Offset(0f,h))
-        owned.geometry=listOf(a.x,a.y,b.x,b.y,c.x,c.y,w,h).takeIf{it.all(Float::isFinite)&&w>0f&&h>0f}
+        val clipped=coordinates.boundsInRoot()
+        owned.geometry=listOf(a.x,a.y,b.x,b.y,c.x,c.y,w,h,clipped.left,clipped.top,clipped.right,clipped.bottom).takeIf{it.all(Float::isFinite)&&w>0f&&h>0f}
     }){
         owned.invalidate()
         try{

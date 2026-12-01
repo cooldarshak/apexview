@@ -1,6 +1,5 @@
 package app.apexview.scene
 
-import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -11,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -18,28 +18,30 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
-import kotlinx.coroutines.flow.Flow
 
 /** Explicit owner of an audited visual leaf/group. This is not a generic
  * subtree fingerprint: callers enumerate the actual painter inputs and
  * text layouts. Unknown independently drawn content must register separately.
  * Geometry and publication are sealed only after the real draw succeeds. */
-internal class BakedVisualOwner {
+internal class BakedVisualOwner(private val changed:()->Unit={}) {
     private data class Picture(val input:List<Any?>,val geometry:List<Float>,
         val text:List<TextLayoutResult>,val external:List<Any?>)
     private var key:List<Any?>?=null
     private var expected:Map<String,String> = emptyMap()
     private val layouts=LinkedHashMap<String,TextLayoutResult>(8)
     var geometry:List<Float>?=null
+        set(value){if(field!=value){field=value;changed()}}
     var extra:()->List<Any?>?={emptyList()}
     private var drawn:Picture?=null
     private var serial=0L
     fun configure(input:List<Any?>,texts:Map<String,String>,read:()->List<Any?>?){
         require(texts.size<=16)
-        key=input.toList();expected=texts.toMap();layouts.keys.retainAll(expected.keys);extra=read
+        val next=input.toList();val required=texts.toMap()
+        if(key!=next||expected!=required){key=next;expected=required;layouts.keys.retainAll(expected.keys);changed()}
+        extra=read
     }
     fun layout(id:String,value:TextLayoutResult){
-        if(id in expected)layouts[id]=value
+        if(id in expected&&layouts[id]!=value){layouts[id]=value;changed()}
     }
     private fun current():Picture? {
         val k=key?:return null
@@ -59,8 +61,10 @@ internal class BakedVisualOwner {
         drawn=null
         content()
         if(before!=null&&before==current()){
-            if(previous!=before)serial++
+            val different=previous!=before
+            if(different)serial++
             drawn=before
+            if(different)changed()
         }
     }
     fun clear(){drawn=null;geometry=null;layouts.clear()}
@@ -80,7 +84,7 @@ internal fun rememberBakedVisualOwner(role:String?,key:List<Any?>,texts:Map<Stri
     val density=LocalDensity.current
     val direction=LocalLayoutDirection.current
     val config=LocalConfiguration.current
-    val owner=remember(tree,role){BakedVisualOwner()}
+    val owner=remember(tree,role){BakedVisualOwner(tree::childChanged)}
     SideEffect{owner.configure(key+listOf(density.density,density.fontScale,direction,
         config.uiMode,config.locales.toLanguageTags(),config.densityDpi),texts,read)}
     DisposableEffect(tree,role,owner){
@@ -95,7 +99,8 @@ internal fun Modifier.bakedVisualOwner(owner:BakedVisualOwner?):Modifier {
         if(!c.isAttached){owner.geometry=null;return@onGloballyPositioned}
         val w=c.size.width.toFloat();val h=c.size.height.toFloat()
         val a=c.localToRoot(Offset.Zero);val b=c.localToRoot(Offset(w,0f));val d=c.localToRoot(Offset(0f,h))
-        owner.geometry=listOf(a.x,a.y,b.x,b.y,d.x,d.y,w,h).takeIf{it.all(Float::isFinite)&&w>0f&&h>0f}
+        val clipped=c.boundsInRoot()
+        owner.geometry=listOf(a.x,a.y,b.x,b.y,d.x,d.y,w,h,clipped.left,clipped.top,clipped.right,clipped.bottom).takeIf{it.all(Float::isFinite)&&w>0f&&h>0f}
     }.drawWithContent{owner.draw{drawContent()}}
 }
 @Composable
@@ -116,25 +121,13 @@ internal fun BakedVisualText(role:String?,text:String,style:TextStyle,modifier:M
     BakedTrackedText(owner,"text",text,style,modifier.bakedVisualOwner(owner),maxLines,overflow,textAlign)
 }
 
-/** The standard Material indication may draw independently of its Compose
- * parent. Before forwarding the first interaction invalidate the reuse
- * contract. Keep the exact existing ripple/focus behavior; do not guess an
- * animation's end. Re-entry through a newly mounted row restores eligibility. */
-private class BakedInteractionSource(private val delegate:MutableInteractionSource):MutableInteractionSource {
-    private var touched=false
-    override val interactions:Flow<Interaction> get()=delegate.interactions
-    override suspend fun emit(interaction:Interaction){touched=true;delegate.emit(interaction)}
-    override fun tryEmit(interaction:Interaction):Boolean{touched=true;return delegate.tryEmit(interaction)}
-    fun revision():Long?=if(touched)null else 0L
-}
+/** Private clear capture only. The normal Material/RenderThread indication
+ * is left untouched outside the experiment. The owner draws the bounded
+ * state layer and press expansion itself, so recovery follows exact drawn
+ * alpha/radius rather than a guessed native RippleDrawable timeout. */
 @Composable
 internal fun rememberBakedInteractionSource(role:String?):MutableInteractionSource? {
     val tree=LocalBakedViewerRevisions.current?:return null
     if(role==null)return null
-    val source=remember(tree,role){BakedInteractionSource(MutableInteractionSource())}
-    DisposableEffect(tree,role,source){
-        val admitted=tree.addSupplemental(source,role,source::revision)
-        onDispose{tree.remove(source,admitted)}
-    }
-    return source
+    return remember(tree,role){MutableInteractionSource()}
 }

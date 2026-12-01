@@ -567,7 +567,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                     timing.totalLaps != null -> "$lap/${timing.totalLaps}"
                     else -> "Lap $lap"
                 },
-                style = Type.largeTitle,maxLines=Int.MAX_VALUE,capture=textCapture,captureKey="lap",
+                style = Type.largeTitle,maxLines=Int.MAX_VALUE,capture=textCapture,captureKey="lap",bakedNamespace="pit",
             )
             TowerCapturedText(
                 status,
@@ -575,16 +575,16 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                 modifier = Modifier.padding(top = 2.dp)
                     .then(if(!fullVisible)Modifier.background(statusColor,RoundedCornerShape(3.dp))else Modifier)
                     .padding(horizontal = 8.dp, vertical = 1.dp),
-                capture=textCapture,captureKey="status",maxLines=Int.MAX_VALUE,
+                capture=textCapture,captureKey="status",bakedNamespace="pit",maxLines=Int.MAX_VALUE,
             )
             TowerCapturedText(
                 "Reference lap " + "%d:%06.3f".format(referenceMs / 60_000, referenceMs % 60_000 / 1000f),
                 style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center),
-                modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="reference",maxLines=Int.MAX_VALUE,
+                modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="reference",bakedNamespace="pit",maxLines=Int.MAX_VALUE,
             )
             TowerCapturedText(
                 if (data.greenCount == 0) "the leader's usual lap so far" else "avg. of last ${data.greenCount} green lap" + if (data.greenCount == 1) "" else "s",
-                style = Type.caption.copy(textAlign = TextAlign.Center),capture=textCapture,captureKey="reference-note",maxLines=Int.MAX_VALUE,
+                style = Type.caption.copy(textAlign = TextAlign.Center),capture=textCapture,captureKey="reference-note",bakedNamespace="pit",maxLines=Int.MAX_VALUE,
             )
             TowerCapturedText(
                 when {
@@ -593,19 +593,19 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                     else -> "gap to the car ahead"
                 },
                 style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center),
-                modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="gap",maxLines=Int.MAX_VALUE,
+                modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="gap",bakedNamespace="pit",maxLines=Int.MAX_VALUE,
             )
             if (chosen != null) {
                 val out = data.neighbour?.let { (number, ms) -> "Stop now: out ${seconds(ms)} behind ${tla(number)}" } ?: "Stop now"
                 TowerCapturedText(out, style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center),
-                    modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="stop",maxLines=Int.MAX_VALUE)
+                    modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="stop",bakedNamespace="pit",maxLines=Int.MAX_VALUE)
                 TowerCapturedText(
                     "Pit loss ${seconds(lossMs)}, " + when {
                         data.laneStops != null -> "measured from ${data.laneStops} stop" + if (data.laneStops == 1) "" else "s"
                         data.hasSavedLoss -> "as measured last time here"
                         else -> "a typical stop until someone pits"
                     } + if (data.condition != TrackCondition.CLEAR) ". Less under a safety car." else "",
-                    style = Type.caption.copy(textAlign = TextAlign.Center),capture=textCapture,captureKey="loss",maxLines=Int.MAX_VALUE,
+                    style = Type.caption.copy(textAlign = TextAlign.Center),capture=textCapture,captureKey="loss",bakedNamespace="pit",maxLines=Int.MAX_VALUE,
                 )
             }
         }

@@ -7,6 +7,8 @@ import app.apexview.scene.BakedVisualText
 import app.apexview.scene.bakedVisual
 import app.apexview.scene.rememberBakedRole
 import app.apexview.scene.rememberBakedInteractionSource
+import app.apexview.scene.bakedFeedback
+import androidx.compose.material3.LocalRippleConfiguration
 
 import android.app.Activity
 import android.graphics.Rect
@@ -533,8 +535,8 @@ internal fun ViewerLayers(
     val sharedHudClock=rememberHudMediaClock(app)
     if(captureOwnership!=null){
         val roles=buildSet {
-            if(!app.inPip && app.timing!=null && app.mapMode!=MapMode.OFF)add("map")
-            if(!app.inPip && app.towerOpen && app.timing?.laps?.isNotEmpty()==true)add("tower")
+            if(!app.inPip && app.timing!=null && (if(app.laptopActive)app.timing!!.outline.size>=8 else app.mapMode!=MapMode.OFF))add("map")
+            if(!app.inPip && (app.towerOpen||app.laptopActive) && app.timing?.laps?.isNotEmpty()==true)add("tower")
         }
         val panel=app.activeMapPanel
         val spot=app.towerSpot
@@ -543,6 +545,8 @@ internal fun ViewerLayers(
             spot.x,spot.y,spot.w,spot.h,app.mapOpacity,app.towerOpacity,app.towerFontScale,
             app.mapLocked,app.towerLocked,app.inPip,app.laptopActive,app.layoutMode,
             app.trackLogoAnchored,app.chromeVisible,app.arranging,app.settings.overlayRendererMode,
+            app.pitDriver,app.pitGapsToLeader,app.pitCircleFlipped,app.mapDotSizeDp,app.mapLabelSizeSp,
+            app.hinge,app.settings.mapDriverSelection,app.targetCount,lift,band,edgeInset,cornerRadius,
             app.countdownOverScreen,app.settings.captionAppearance,app.settings.subtitles,
             app.combinedOverlayPlan,app.castPlaybackHandedOff,app.externalDisplayActive,
             app.tiles.map{listOf(it.id,it.x,it.y,it.w,it.h,it.z,it.protectedCompositionHidden)})
@@ -550,7 +554,7 @@ internal fun ViewerLayers(
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock,
         LocalBakedViewerRevisions provides captureOwnership) {
-        if(!controllerOnly || app.laptopActive || app.inPip)BakedUnknownLayer()
+        if(!controllerOnly)BakedUnknownLayer() // normal sender can contain separate platform video/UI windows
         Box(Modifier.fillMaxSize().recordBakedCastOverlay(captureOverlay, showOnSender = !controllerOnly)) {
         if (captureCaptions && !app.castPlaybackHandedOff && !app.externalDisplayActive) {
             Box(Modifier.fillMaxSize().then(videoTransform)) { ViewerComposedCaptions(app) }
@@ -594,9 +598,9 @@ internal fun ViewerLayers(
                 enter = fadeIn(swap) + slideInVertically(slide) { it / 2 },
                 exit = fadeOut(swap) + slideOutVertically(slide) { it / 2 },
             ) {
-                BakedUnknownLayer()
+                if(transition.isRunning)BakedUnknownLayer()
                 val top = lastHinge?.second ?: height
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().bakedVisual("laptop-panel",listOf(top,width,height))) {
                     LaptopPanel(
                         app, app.timing,
                         Modifier
@@ -864,24 +868,26 @@ private fun Modifier.mapGestures(app: AppState, density: androidx.compose.ui.uni
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Glyph(icon: ImageVector, description: String, size: Int = 24, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val role=rememberBakedRole("tile-glyph")
     val interaction=rememberBakedInteractionSource(role?.let{"$it:indication"})
     PlayerHint(description) { hint ->
-        // Tooltip is a separate popup. Until its exact visual lifecycle is
-        // available, any interaction invalidates capture reuse.
-        IconButton(
+        val button:@Composable ()->Unit={ IconButton(
             onClick = onClick,
             interactionSource=interaction,
-            modifier = modifier.then(hint).tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,description,size)),
+            modifier = modifier.then(hint).tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,description,size))
+                .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=Ink.primary),
             colors = IconButtonDefaults.iconButtonColors(
                 containerColor = Ink.surfaceHigh.copy(alpha = 0.72f),
                 contentColor = Ink.primary,
             ),
         ) {
             Icon(icon, contentDescription = description, modifier = Modifier.size(size.dp))
-        }
+        }}
+        if(interaction==null)button()
+        else androidx.compose.runtime.CompositionLocalProvider(LocalRippleConfiguration provides null,content=button)
     }
 }
 
@@ -1810,11 +1816,12 @@ private fun TvOverlayPending(
     diagnostics: List<String>,
     decoderDiagnostic: String,
 ) {
-    BakedUnknownLayer()
+    val role=rememberBakedRole("pending-panel")
     val density = LocalDensity.current
     Box(
         Modifier
             .offset { IntOffset(area.x.roundToInt(), area.y.roundToInt()) }
+            .bakedVisual(role,listOf(title,status,decoderDiagnostic,diagnostics.takeLast(4),area.x,area.y,area.w,area.h))
             .requiredSize(
                 with(density) { area.w.toDp() },
                 with(density) { area.h.toDp() },
@@ -1824,12 +1831,12 @@ private fun TvOverlayPending(
             .padding(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (title != null) Text(title, style = Type.subhead.copy(color = Ink.primary, fontWeight = FontWeight.Bold))
-            Text(status, style = Type.footnote.copy(color = Ink.secondary), maxLines = 2)
-            Text(decoderDiagnostic, style = Type.caption.copy(color = Ink.secondary), maxLines = 2)
-            diagnostics.takeLast(4).forEach { line ->
-                Text(
-                    line,
+            if (title != null) BakedVisualText(role?.let{"$it:title"},title, style = Type.subhead.copy(color = Ink.primary, fontWeight = FontWeight.Bold))
+            BakedVisualText(role?.let{"$it:status"},status, style = Type.footnote.copy(color = Ink.secondary), maxLines = 2)
+            BakedVisualText(role?.let{"$it:decoder"},decoderDiagnostic, style = Type.caption.copy(color = Ink.secondary), maxLines = 2)
+            diagnostics.takeLast(4).forEachIndexed { index,line ->
+                BakedVisualText(
+                    role?.let{"$it:diagnostic:$index"},line,
                     style = Type.caption.copy(color = Ink.secondary),
                     maxLines = 1,
                 )

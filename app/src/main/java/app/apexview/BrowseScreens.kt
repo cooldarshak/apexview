@@ -2,6 +2,9 @@ package app.apexview
 
 import app.apexview.scene.rememberBakedRole
 import app.apexview.scene.rememberBakedInteractionSource
+import app.apexview.scene.bakedFeedback
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.ExperimentalMaterial3Api
 import app.apexview.scene.bakedVisual
 
 import androidx.compose.animation.AnimatedVisibility
@@ -173,21 +176,25 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
 }
 
 /** A minimum 48dp, semantic icon action with TV D-pad focus feedback. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlyphButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, backdrop: Float = 1f, onClick: () -> Unit) {
     val role=rememberBakedRole("glyph-button")
     val interaction=rememberBakedInteractionSource(role?.let{"$it:indication"})
-    FilledTonalIconButton(
+    val button:@Composable ()->Unit={ FilledTonalIconButton(
         onClick = onClick,
         interactionSource=interaction,
-        modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,backdrop,description)),
+        modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,backdrop,description))
+            .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=Ink.primary),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
             containerColor = Color.Black.copy(alpha = 0.3f + 0.4f * backdrop.coerceIn(0f, 1f)),
             contentColor = Ink.primary,
         ),
     ) {
         Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
-    }
+    }}
+    if(interaction==null)button()
+    else androidx.compose.runtime.CompositionLocalProvider(LocalRippleConfiguration provides null,content=button)
 }
 
 /** Red dot and the word, no badge box. */

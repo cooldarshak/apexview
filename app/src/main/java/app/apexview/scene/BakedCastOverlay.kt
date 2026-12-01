@@ -56,6 +56,7 @@ internal class BakedCastOverlay(
     }
 
     fun record(scope: ContentDrawScope, showOnSender: Boolean = true) {
+        viewerRevisions?.observeRootWake()
         val context = scope.drawContext
         val display = context.canvas
         val width = scope.size.width.roundToInt()

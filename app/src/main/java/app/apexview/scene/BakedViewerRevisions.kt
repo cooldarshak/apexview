@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableLongStateOf
 
 /** Main-thread ownership, not a hash of the root RenderNode. Unknown content,
  * duplicate roles, incomplete layout and uncommitted descendant revisions all
@@ -17,11 +18,17 @@ internal class BakedViewerRevisions {
     private var rootKey:List<Any?>?=null
     private var expected:Set<String> = emptySet()
     private var recorded:List<Long>?=null
+    private val rootWake=mutableLongStateOf(0L)
+    // Observed in the actual root draw, not in composition. A changed child
+    // RenderNode can independently redraw without the parent draw lambda.
+    // Wake that parent once to reseal the complete ordered picture.
+    fun observeRootWake():Long=rootWake.longValue
+    fun childChanged(){recorded=null;rootWake.longValue++}
     private var nextRole=0L
     fun allocateRole(prefix:String):String="$prefix:${++nextRole}"
     fun configure(key:List<Any?>,roles:Set<String>){
         if(rootKey!=key || expected!=roles){
-            rootKey=key.toList();expected=roles.toSet();generation++;recorded=null
+            rootKey=key.toList();expected=roles.toSet();generation++;childChanged()
         }
     }
     fun add(token:Any,role:String?,read:()->Long?):Boolean=register(token,role,false,read)
@@ -30,12 +37,12 @@ internal class BakedViewerRevisions {
     fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read)
     private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?):Boolean{
         check(token !in children)
-        if(children.size>=MAX_BAKED_VISUAL_OWNERS){overflow++;generation++;recorded=null;return false}
-        children[token]=Child(role,supplemental,read);generation++;recorded=null;return true
+        if(children.size>=MAX_BAKED_VISUAL_OWNERS){overflow++;generation++;childChanged();return false}
+        children[token]=Child(role,supplemental,read);generation++;childChanged();return true
     }
     fun remove(token:Any,admitted:Boolean){
         if(admitted){check(children.remove(token)!=null)}else{check(overflow>0);overflow--}
-        generation++;recorded=null
+        generation++;childChanged()
     }
     private fun current():List<Long>?{
         if(rootKey==null||overflow!=0)return null
