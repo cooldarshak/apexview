@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -23,6 +25,8 @@ internal class HudTowerTextCapture(private val density:Density,private val direc
     private data class Item(var layout:TextLayoutResult?=null,var position:Offset?=null,
         var asset:OverlaySpriteAsset?=null)
     private val items=LinkedHashMap<String,Item>()
+    private data class Backdrop(val key:List<Any>,val asset:OverlaySpriteAsset)
+    private val backgrounds=LinkedHashMap<String,Backdrop>(4)
     private var origin:Offset?=null
     private var viewport:OverlaySpriteClip?=null
     var revision=0L
@@ -52,6 +56,26 @@ internal class HudTowerTextCapture(private val density:Density,private val direc
         val o=origin?:return null
         val v=viewport?:return null
         return OverlaySpriteClip(v.left-o.x,v.top-o.y,v.right-o.x,v.bottom-o.y)
+    }
+    /** Solid rounded background of the actual captured text with symmetric padding. */
+    fun appendBackdrop(key:String,color:Color,padX:Int,padY:Int,radius:Float,
+        out:MutableList<OverlaySpritePlacement>):Boolean {
+        val o=origin?:return false
+        val i=items[key]?:return false
+        val layout=i.layout?:return false
+        val p=(i.position?:return false)-o
+        val w=layout.size.width+2*padX
+        val h=layout.size.height+2*padY
+        if(w<=0||h<=0)return true
+        val style=listOf(w,h,color,radius)
+        val cached=backgrounds[key]
+        val asset=if(cached?.key==style)cached.asset else {
+            check(backgrounds.size<4||key in backgrounds)
+            OverlaySpriteAsset(w,h,density,direction){drawRoundRect(color,cornerRadius=CornerRadius(radius))}
+                .also{backgrounds[key]=Backdrop(style,it)}
+        }
+        out+=OverlaySpritePlacement(asset,p.x-padX,p.y-padY)
+        return true
     }
     fun append(keys:List<String>,out:MutableList<OverlaySpritePlacement>):Boolean {
         val o=origin?:return false

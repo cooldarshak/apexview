@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -386,43 +387,16 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
 
     }
 
-    // Apply alpha ONCE to the complete composed circle. Applying it to each
-    // retained sublayer would change overlapping colours and create multiple
-    // full-panel offscreen buffers. Preserve the original single-group blend.
-    Box(Modifier.fillMaxSize().graphicsLayer(alpha = opacity)) {
-    val layer = Modifier.fillMaxSize()
-    Canvas(layer) {
-        val w = size.width.toInt().coerceAtLeast(1)
-        val h = size.height.toInt().coerceAtLeast(1)
-        val started = System.nanoTime()
-        var changed = 0
-        if (baseValidity.needsRecord(baseKey, w, h)) {
-            baseLayer.record(density = this, layoutDirection = layoutDirection,
-                size = IntSize(w, h)) {
-                drawCircle(Color.Black.copy(alpha = 0.6f), radius, centre)
-            }
-            baseValidity.markRecorded(baseKey, w, h)
-            changed = 1
-        } else baseValidity.markReplayed()
-        drawLayer(baseLayer)
-        staticProbe.record(System.nanoTime() - started, 1, changed)
-    }
-    Canvas(layer) {
-        // The pit-stop arc is dynamic, and must remain UNDER the static outline.
-        if (chosen != null && ghost != null) {
-            drawArc(PIT_PURPLE.copy(alpha = 0.55f), degrees(ghost),
-                turn * (chosen.at - ghost).mod(1f) * 360f, false,
-                ringCorner, ringSize, style = Stroke(14.dp.toPx()))
-        }
-    }
-    Canvas(layer) {
-        val w = size.width.toInt().coerceAtLeast(1)
-        val h = size.height.toInt().coerceAtLeast(1)
-        val started = System.nanoTime()
-        var changed = 0
-        if (geometryValidity.needsRecord(geometryKey, w, h)) {
-            geometryLayer.record(density = this, layoutDirection = layoutDirection,
-                size = IntSize(w, h)) {
+    val rasterWidth=width.roundToInt()
+    val rasterHeight=height.roundToInt()
+    // Exact painter order with a bounded background/arc/geometry budget.
+    val completeRaw=OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+        rendererMode==OverlayRendererMode.GLES && !nativeFailed && opacity==1f &&
+        rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
+        rasterWidth.toLong()*rasterHeight*4L*(if(chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L
+    val textCapture=if(completeRaw)remember(density,layoutDirection){HudTowerTextCapture(density,layoutDirection)}else null
+    val geometryPaint:DrawScope.()->Unit=remember(geometryKey){
+        {
                 drawCircle(Color.White.copy(alpha = 0.35f), radius, centre,
                     style = Stroke(1.5.dp.toPx()))
                 turns.forEach { (f, label) ->
@@ -443,6 +417,65 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                     drawLine(grey, point(laneStart + laneSweep),
                         point(laneStart + laneSweep, laneRadius), 1.dp.toPx())
                 }
+        }
+    }
+    val arcPaint:DrawScope.()->Unit=remember(chosen?.at,ghost,turn,ringCorner,ringSize){
+        {
+        if (chosen != null && ghost != null) {
+            drawArc(PIT_PURPLE.copy(alpha = 0.55f), degrees(ghost),
+                turn * (chosen.at - ghost).mod(1f) * 360f, false,
+                ringCorner, ringSize, style = Stroke(14.dp.toPx()))
+        }
+        }
+    }
+    val rawBase=if(completeRaw)remember(baseKey,geometryKey,chosen!=null&&ghost!=null,rasterWidth,rasterHeight,density,layoutDirection){
+        val split=chosen!=null&&ghost!=null
+        OverlaySpriteAsset(rasterWidth,rasterHeight,density,layoutDirection){
+            drawCircle(Color.Black.copy(alpha=.6f),radius,centre)
+            if(!split)geometryPaint()
+        }
+    }else null
+    val rawArc=if(completeRaw&&chosen!=null&&ghost!=null)remember(arcPaint,rasterWidth,rasterHeight,density,layoutDirection){
+        OverlaySpriteAsset(rasterWidth,rasterHeight,density,layoutDirection){arcPaint()}
+    }else null
+    val rawGeometry=if(rawArc!=null)remember(geometryPaint,rasterWidth,rasterHeight,density,layoutDirection){
+        OverlaySpriteAsset(rasterWidth,rasterHeight,density,layoutDirection){geometryPaint()}
+    }else null
+    Box(Modifier.fillMaxSize().then(if(textCapture!=null)Modifier.onGloballyPositioned{textCapture.origin(it)}else Modifier)){
+    // Apply alpha ONCE to the complete composed circle. Applying it to each
+    // retained sublayer would change overlapping colours and create multiple
+    // full-panel offscreen buffers. Preserve the original single-group blend.
+    if(!completeRaw) Box(Modifier.fillMaxSize().graphicsLayer(alpha = opacity)) {
+    val layer = Modifier.fillMaxSize()
+    Canvas(layer) {
+        val w = size.width.toInt().coerceAtLeast(1)
+        val h = size.height.toInt().coerceAtLeast(1)
+        val started = System.nanoTime()
+        var changed = 0
+        if (baseValidity.needsRecord(baseKey, w, h)) {
+            baseLayer.record(density = this, layoutDirection = layoutDirection,
+                size = IntSize(w, h)) {
+                drawCircle(Color.Black.copy(alpha = 0.6f), radius, centre)
+            }
+            baseValidity.markRecorded(baseKey, w, h)
+            changed = 1
+        } else baseValidity.markReplayed()
+        drawLayer(baseLayer)
+        staticProbe.record(System.nanoTime() - started, 1, changed)
+    }
+    Canvas(layer) {
+        // The pit-stop arc is dynamic, and must remain UNDER the static outline.
+        arcPaint()
+    }
+    Canvas(layer) {
+        val w = size.width.toInt().coerceAtLeast(1)
+        val h = size.height.toInt().coerceAtLeast(1)
+        val started = System.nanoTime()
+        var changed = 0
+        if (geometryValidity.needsRecord(geometryKey, w, h)) {
+            geometryLayer.record(density = this, layoutDirection = layoutDirection,
+                size = IntSize(w, h)) {
+                geometryPaint()
             }
             geometryValidity.markRecorded(geometryKey, w, h)
             changed = 1
@@ -481,6 +514,13 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     targets(ring.map { it.car.number to point(it.at) })
 
     fun seconds(ms: Long) = "%.1f s".format(ms / 1000f)
+    val (status,statusColor)=when(data.condition){
+        TrackCondition.CLEAR->"Green" to GREEN
+        TrackCondition.RED->"Red flag" to Ink.live
+        else->(data.condition.label?:"") to YELLOW
+    }
+    val textKeys=listOf("lap","status","reference","reference-note","gap")+
+        if(chosen!=null)listOf("stop","loss")else emptyList()
     Box(
         Modifier
             .offset { IntOffset((centre.x - width / 2).roundToInt(), (centre.y - height / 2).roundToInt()) }
@@ -492,55 +532,80 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val lap = data.lap
-            Text(
+            TowerCapturedText(
                 when {
                     lap == null -> ""
                     timing.totalLaps != null -> "$lap/${timing.totalLaps}"
                     else -> "Lap $lap"
                 },
-                style = Type.largeTitle,
+                style = Type.largeTitle,maxLines=Int.MAX_VALUE,capture=textCapture,captureKey="lap",
             )
-            val (status, statusColor) = when (data.condition) {
-                TrackCondition.CLEAR -> "Green" to GREEN
-                TrackCondition.RED -> "Red flag" to Ink.live
-                else -> (data.condition.label ?: "") to YELLOW
-            }
-            Text(
+            TowerCapturedText(
                 status,
                 style = Type.caption.copy(color = if (statusColor == YELLOW) Color.Black else Color.White, fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.padding(top = 2.dp).background(statusColor, RoundedCornerShape(3.dp)).padding(horizontal = 8.dp, vertical = 1.dp),
+                modifier = Modifier.padding(top = 2.dp)
+                    .then(if(textCapture==null)Modifier.background(statusColor,RoundedCornerShape(3.dp))else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 1.dp),
+                capture=textCapture,captureKey="status",maxLines=Int.MAX_VALUE,
             )
-            Text(
+            TowerCapturedText(
                 "Reference lap " + "%d:%06.3f".format(referenceMs / 60_000, referenceMs % 60_000 / 1000f),
                 style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center),
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="reference",maxLines=Int.MAX_VALUE,
             )
-            Text(
+            TowerCapturedText(
                 if (data.greenCount == 0) "the leader's usual lap so far" else "avg. of last ${data.greenCount} green lap" + if (data.greenCount == 1) "" else "s",
-                style = Type.caption.copy(textAlign = TextAlign.Center),
+                style = Type.caption.copy(textAlign = TextAlign.Center),capture=textCapture,captureKey="reference-note",maxLines=Int.MAX_VALUE,
             )
-            Text(
+            TowerCapturedText(
                 when {
                     chosen != null -> "gap to ${tla(chosen.car.number)}"
                     data.gapsToLeader -> "gap to the leader"
                     else -> "gap to the car ahead"
                 },
                 style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center),
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="gap",maxLines=Int.MAX_VALUE,
             )
             if (chosen != null) {
                 val out = data.neighbour?.let { (number, ms) -> "Stop now: out ${seconds(ms)} behind ${tla(number)}" } ?: "Stop now"
-                Text(out, style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center), modifier = Modifier.padding(top = 6.dp))
-                Text(
+                TowerCapturedText(out, style = Type.footnote.copy(color = Ink.primary, textAlign = TextAlign.Center),
+                    modifier = Modifier.padding(top = 6.dp),capture=textCapture,captureKey="stop",maxLines=Int.MAX_VALUE)
+                TowerCapturedText(
                     "Pit loss ${seconds(lossMs)}, " + when {
                         data.laneStops != null -> "measured from ${data.laneStops} stop" + if (data.laneStops == 1) "" else "s"
                         data.hasSavedLoss -> "as measured last time here"
                         else -> "a typical stop until someone pits"
                     } + if (data.condition != TrackCondition.CLEAR) ". Less under a safety car." else "",
-                    style = Type.caption.copy(textAlign = TextAlign.Center),
+                    style = Type.caption.copy(textAlign = TextAlign.Center),capture=textCapture,captureKey="loss",maxLines=Int.MAX_VALUE,
                 )
             }
         }
+    }
+    if(textCapture!=null&&rawBase!=null){
+        val padX=with(density){8.dp.roundToPx()}
+        val padY=with(density){1.dp.roundToPx()}
+        val round=with(density){3.dp.toPx()}
+        val source=OverlaySpriteSource({referenceMs}){_,w,h->
+            val out=ArrayList<OverlaySpritePlacement>(128)
+            val labels=ArrayList<OverlaySpritePlacement>(8)
+            if(textCapture.appendBackdrop("status",statusColor,padX,padY,round,labels)&&textCapture.append(textKeys,labels)){
+                out+=OverlaySpritePlacement(rawBase,0f,0f)
+                rawArc?.let{out+=OverlaySpritePlacement(it,0f,0f)}
+                rawGeometry?.let{out+=OverlaySpritePlacement(it,0f,0f)}
+                with(spriteCache){
+                    foreground(
+                        {color,p,label,at->dot(out,color,p);laneLabel(out,label,at)},
+                        {color,p,mine->marker(out,color,p,mine)},
+                        {color,x,y->connector(out,color,x,y)},
+                        {color,box,name,gap,mine->label(out,color,box,name,gap,mine)},
+                        {p->ghost(out,p)})
+                }
+                out.addAll(labels)
+            }
+            OverlaySpriteFrame(w,h,out)
+        }.withRevision{textCapture.revision}
+        OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true){nativeFailed=true}
+    }
     }
 }
 
