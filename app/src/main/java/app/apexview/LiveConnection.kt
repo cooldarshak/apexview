@@ -507,15 +507,18 @@ object LiveConnection {
         val path = state.optJSONObject("SessionInfo")?.optString("Path").orEmpty()
         val now = System.currentTimeMillis()
         val file = recording ?: throw IOException("Live recording owner missing")
-        if (recordedPath == null && !recordingBroken) {
-            if (!file.exists()) adoptOldRecording(file, path)
-            val kept = runCatching { file.bufferedReader().use { it.readLine() } }.getOrNull()
+        if (recordedPath == null && !recordingBroken && !file.exists()) adoptOldRecording(file, path)
+        if (recordedPath == null || recordingBroken) {
+            // A valid same-session prefix remains valuable after an IO failure
+            // or process death. Do not truncate all prior complete records.
+            if (file.exists()) repairLiveRecordingTail(file)
+            val kept = if (file.exists()) file.bufferedReader().use { it.readLine() } else null
             recordedPath = kept?.takeIf { it.startsWith(HEADER) }?.removePrefix(HEADER)
-            stateKept = recordedPath != null
+            stateKept = recordedPath != null && file.length() > (HEADER + path + '\n').toByteArray().size
         }
         if (recordedPath != path || writer == null || recordingBroken) {
-            val fresh = recordedPath != path || recordingBroken
-            if (fresh) activeSubscribers(owner).forEach { it.sessionChanged() }
+            val fresh = recordedPath != path || !file.exists() || file.length() == 0L
+            if (fresh || recordingBroken) activeSubscribers(owner).forEach { it.sessionChanged() }
             writer?.close()
             writer = null
             file.parentFile?.mkdirs()
@@ -550,13 +553,24 @@ object LiveConnection {
                     ?.let { (it.data as? JSONObject)?.optString("Path") }
             }
             if (itsPath != path) return
-            file.outputStream().buffered().use { out ->
-                out.write((HEADER + path + '\n').toByteArray())
-                old.inputStream().use { it.copyTo(out) }
-            }
-            Log.i(TAG, "kept 0.99.1's recording of $path (${old.length() / 1024} KB)")
-        }.onFailure { Log.w(TAG, "0.99.1's recording: ${it.message}") }
-        file.parentFile?.listFiles()?.filter { it != file }?.forEach { it.delete() }
+            val temporary = File.createTempFile("recording-migration-", ".tmp", file.parentFile)
+            try {
+                temporary.outputStream().buffered().use { out ->
+                    out.write((HEADER + path + '\n').toByteArray())
+                    old.inputStream().use { it.copyTo(out) }
+                }
+                repairLiveRecordingTail(temporary)
+                // Same directory: publish only a complete, closed migration.
+                java.nio.file.Files.move(temporary.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                Log.i(TAG, "kept 0.99.1 recording (${old.length() / 1024} KB)")
+                old.delete()
+            } finally { temporary.delete() }
+        }.onFailure {
+            // Preserve the original file and fail explicitly instead of
+            // deleting the only history on a failed migration.
+            throw IOException("Live recording migration failed", it)
+        }
     }
 
     private fun deliver(message: Message, owner: Long) {
