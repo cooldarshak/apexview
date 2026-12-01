@@ -2899,6 +2899,21 @@ class AppState(
     }
     internal fun retainForCast(): Boolean = castingActive || castControllerOnly || castBusy
 
+    /** Clear offline lifecycle instrumentation only. There is no media item,
+     * entitlement, licence URL or F1 authentication in this fixture.
+     * The real Cast protocol and lifecycle are not replaced. */
+    internal fun installOfflineCastProof(tile: Tile): app.apexview.cast.CastResourceCoordinator {
+        check(BuildConfig.DEBUG && tiles.isEmpty() && !retainForCast() &&
+            tile.feed.sourceStream.url == "https://offline.invalid/hud.mpd" &&
+            tile.feed.sourceStream.licenseUrl == null && tile.feed.player.mediaItemCount == 0)
+        canvasW = 640f; canvasH = 360f
+        tile.x = 0f; tile.y = 0f; tile.w = 640f; tile.h = 360f
+        tiles.add(tile)
+        knownLiveContentIds.add(tile.contentId)
+        towerOpen = false; mapMode = MapMode.OFF
+        return castResources
+    }
+
     fun startLogin() = openLogin()
 
     fun onLoginFinished() {

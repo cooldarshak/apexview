@@ -119,6 +119,10 @@ class CastConnectionService : Service() {
                 throw error
             }
         }
+        internal fun activeGenerationForProof(): Long? {
+            check(app.apexview.BuildConfig.DEBUG)
+            return lifecycle.activeGenerationForProof()
+        }
         @Synchronized fun stop(context: Context) {
             lifecycle.stop()
             context.stopService(Intent(context, CastConnectionService::class.java))
@@ -146,6 +150,7 @@ internal class CastServiceLifecycleGate {
         return true
     }
     @Synchronized fun owns(owner: Any): Boolean = activeOwner === owner
+    @Synchronized internal fun activeGenerationForProof(): Long? = activeGeneration
     @Synchronized fun failed(generation: Long) { if (generation == pending) pending = null }
     @Synchronized fun stop() { pending = null; activeOwner = null; activeGeneration = null }
     @Synchronized fun stopOwned(owner:Any,generation:Long):Boolean {

@@ -110,7 +110,13 @@ internal class CastResourceCoordinator {
                 is NativeComposedCastSession -> closeNativeSession(owner)
                 else -> owner?.close()
             }
-        } catch (failure: Exception) { android.util.Log.e("PitwallCast", "CAST_OWNER_RELEASE_FAILED type=${failure.javaClass.simpleName}") }
+        } catch (failure: Exception) {
+            // A producer or transport close may have failed before its
+            // resource owner could publish a retirement acknowledgement.
+            // Continue closing independent owners, but refuse replacement.
+            retirementAdmissionFailed = true
+            android.util.Log.e("PitwallCast", "CAST_OWNER_RELEASE_FAILED type=${failure.javaClass.simpleName}")
+        }
     }
 
     fun confirmRendering() {
