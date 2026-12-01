@@ -35,6 +35,8 @@ internal class BakedCastGpuCapture(
     private var ui: Input? = null
     private var videoTarget: VideoTarget? = null
     @Volatile private var closed = false
+    private var captureFailed = false
+    private var awaitingDraw = false
 
     private class Request(val complete: (BakedCastVideoPlacement) -> Unit, val fail: (Exception) -> Unit) {
         val startedNs = System.nanoTime()
@@ -76,7 +78,10 @@ internal class BakedCastGpuCapture(
     }
 
     fun requestFrame(complete: (BakedCastVideoPlacement) -> Unit, failed: (Exception) -> Unit) {
-        check(!closed && pending == null)
+        // A failed request can leave a late BufferQueue callback in flight.
+        // Never re-arm this input pair after timeout/failure, or before the
+        // prior ready pair has actually been latched and drawn.
+        check(!closed && !captureFailed && !awaitingDraw && pending == null)
         val request = Request(complete, failed)
         request.timeout = Runnable {
             val elapsedMs = (System.nanoTime() - request.startedNs) / 1_000_000L
@@ -85,8 +90,12 @@ internal class BakedCastGpuCapture(
         }
         pending = request
         val deadlineMs = if (deliveredFrame) 750L else 2_000L
-        gl.postDelayed(request.timeout, deadlineMs)
-        drawVideo(checkNotNull(videoTarget))
+        if (!gl.postDelayed(request.timeout, deadlineMs)) {
+            fail(request, IllegalStateException("Cast capture owner queue closed"))
+            return
+        }
+        try { drawVideo(checkNotNull(videoTarget)) }
+        catch (failure: Exception) { fail(request, failure); return }
         val targetSurface = checkNotNull(ui).surface
         // A transient layout invalidation can retire the display list between
         // startup admission and this request. Retry only the overlay within
@@ -134,6 +143,7 @@ internal class BakedCastGpuCapture(
         if (pending !== request || !request.videoReady || !request.uiReady) return
         pending = null
         gl.removeCallbacks(request.timeout)
+        awaitingDraw = true
         deliveredFrame = true
         nextOverlayRevision = request.overlayRevision
         nextReuseOverlay = request.reuseOverlay
@@ -150,23 +160,43 @@ internal class BakedCastGpuCapture(
         if (pending !== request) return
         pending = null
         gl.removeCallbacks(request.timeout)
+        captureFailed = true
+        latchedOverlayRevision = null
+        nextOverlayRevision = null
+        nextReuseOverlay = false
         request.fail(error)
     }
 
     /** Called with the encoder's EGL surface current on the encoder thread. */
     fun draw(placement: BakedCastVideoPlacement) {
-        val video = checkNotNull(video)
-        val ui = checkNotNull(ui)
-        video.latch()
-        if (!nextReuseOverlay) ui.latch() else overlayReuseCount++
-        shader.draw(video.id, video.matrix, ui.id, ui.matrix, placement)
-        latchedOverlayRevision = nextOverlayRevision
-        nextReuseOverlay = false
+        check(!closed && !captureFailed && awaitingDraw)
+        try {
+            val video = checkNotNull(video)
+            val ui = checkNotNull(ui)
+            video.latch()
+            if (!nextReuseOverlay) ui.latch()
+            shader.draw(video.id, video.matrix, ui.id, ui.matrix, placement)
+            check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Cast layer draw failed" }
+            if (nextReuseOverlay) overlayReuseCount++
+            latchedOverlayRevision = nextOverlayRevision
+        } catch (failure: Exception) {
+            // Latch or shader failure makes the input pair indeterminate.
+            captureFailed = true
+            latchedOverlayRevision = null
+            throw failure
+        } finally {
+            awaitingDraw = false
+            nextOverlayRevision = null
+            nextReuseOverlay = false
+        }
     }
 
     override fun close() {
         if (closed) return
         closed = true
+        awaitingDraw = false
+        nextOverlayRevision = null
+        nextReuseOverlay = false
         latchedOverlayRevision = null
         pending?.let { gl.removeCallbacks(it.timeout) }
         pending = null

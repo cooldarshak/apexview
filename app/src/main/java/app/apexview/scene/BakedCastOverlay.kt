@@ -41,6 +41,7 @@ internal class BakedCastOverlay(
 ) {
     private val content = RenderNode("PitwallCastViewerLayers")
     private var revision = 0L
+    private var recorded = false
     fun reusableRevision(): BakedOverlayRevision? {
         if (!exactRevisionReuse || !hasRecordedFrame()) return null
         // Root-only reuse is reserved for the direct immutable fixture. A
@@ -60,21 +61,30 @@ internal class BakedCastOverlay(
             if (showOnSender) scope.drawContent()
             return
         }
-        content.setPosition(0, 0, width, height)
-        val recording = content.beginRecording(width, height)
+        recorded = false
+        revision++
         try {
-            context.canvas = Canvas(recording)
-            scope.drawContent()
-        } finally {
-            context.canvas = display
-            content.endRecording()
-            revision++
+            content.setPosition(0, 0, width, height)
+            val recording = content.beginRecording(width, height)
+            try {
+                context.canvas = Canvas(recording)
+                scope.drawContent()
+            } finally {
+                context.canvas = display
+                content.endRecording()
+            }
+            recorded = true
+        } catch (failure: Throwable) {
+            // An interrupted recording may still have a valid-looking native
+            // display list. It is not a complete frame or reusable revision.
+            content.discardDisplayList()
+            throw failure
         }
         if (showOnSender) display.nativeCanvas.drawRenderNode(content)
     }
 
     /** Main thread only; readiness is the real RenderNode list, not an animation timer. */
-    fun hasRecordedFrame(): Boolean = content.hasDisplayList() && content.width > 0 && content.height > 0
+    fun hasRecordedFrame(): Boolean = recorded && content.hasDisplayList() && content.width > 0 && content.height > 0
 
     /** Main thread only. Clear the entire buffer, then post one transparent overlay. */
     fun submit(surface: Surface, width: Int, height: Int): Boolean {
@@ -90,7 +100,7 @@ internal class BakedCastOverlay(
         return true
     }
 
-    fun clear() { revision++; content.discardDisplayList() }
+    fun clear() { recorded = false; revision++; content.discardDisplayList() }
 }
 
 @Composable

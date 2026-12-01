@@ -384,15 +384,22 @@ class OverlaySpriteRendererAndroidTest {
             await("same-clock content wake"){checkNotNull(view).atlasProof().frames>before}
             // Keep the same media clock and source while hiding the host.
             // Returning must present even if the platform recreates its surface.
+            var hiddenGeneration=0L
+            var hiddenFrames=0L
             instrumentation.runOnMainSync {
+                hiddenGeneration=checkNotNull(view).surfaceGeneration
+                hiddenFrames=checkNotNull(view).atlasProof().frames
                 checkNotNull(view).visibility=android.view.View.INVISIBLE
             }
             android.os.SystemClock.sleep(250)
             instrumentation.runOnMainSync {
                 checkNotNull(view).visibility=android.view.View.VISIBLE
             }
-            await("stationary visibility restore"){checkNotNull(view).presented &&
-                checkNotNull(view).atlasProof().frames>0L}
+            await("stationary visibility restore"){
+                val host=checkNotNull(view)
+                host.presented && (if(host.surfaceGeneration!=hiddenGeneration) host.atlasProof().frames>0L
+                    else host.atlasProof().frames>hiddenFrames)
+            }
             instrumentation.runOnMainSync{
                 checkNotNull(view).layoutParams=android.widget.FrameLayout.LayoutParams(96,48)
             }

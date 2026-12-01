@@ -43,6 +43,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     var presented=false
         private set
     val rawRole:String get()=role
+    internal val surfaceGeneration: Long get() = epoch
     private val assets=HashSet<OverlaySpriteAsset>(128)
     private val ticker=OverlayFrameTicker(this,{ frame ->
         val active=owner
