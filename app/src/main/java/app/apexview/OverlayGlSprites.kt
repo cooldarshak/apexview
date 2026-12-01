@@ -35,10 +35,11 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private var fragmentShader = 0
     private var aPosition = -1
     private var aUv = -1
+    private var aClip = -1
     private var viewport = -1
     // One bounded direct geometry buffer per worker. Six vertices per sprite;
     // adjacent equal textures can be drawn together without reordering alpha.
-    private val vertices = ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 6 * 4 * 4)
+    private val vertices = ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 6 * 8 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer()
     // GPU caches must not retain an asset's raster or its painter closure.
     // damageId is an immutable process-unique asset identity, not a content
@@ -129,19 +130,29 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             vertexShader = shader(GL.GL_VERTEX_SHADER, """
                 attribute vec2 aPosition;
                 attribute vec2 aUv;
+                attribute vec4 aClip;
                 uniform vec2 uViewport;
-                varying vec2 vUv;
+                varying mediump vec2 vUv;
+                varying mediump vec2 vPoint;
+                varying mediump vec4 vClip;
                 void main() {
                     gl_Position = vec4(aPosition.x / uViewport.x * 2.0 - 1.0,
                         1.0 - aPosition.y / uViewport.y * 2.0, 0.0, 1.0);
                     vUv = aUv;
+                    vPoint = aPosition/uViewport;
+                    vClip = aClip;
                 }
             """.trimIndent())
             fragmentShader = shader(GL.GL_FRAGMENT_SHADER, """
                 precision mediump float;
                 uniform sampler2D uTexture;
-                varying vec2 vUv;
-                void main() { gl_FragColor = texture2D(uTexture, vUv); }
+                varying mediump vec2 vUv;
+                varying mediump vec2 vPoint;
+                varying mediump vec4 vClip;
+                void main() {
+                    if(vPoint.x<vClip.x || vPoint.y<vClip.y || vPoint.x>=vClip.z || vPoint.y>=vClip.w) discard;
+                    gl_FragColor = texture2D(uTexture, vUv);
+                }
             """.trimIndent())
             program = GL.glCreateProgram()
             GL.glAttachShader(program, vertexShader); GL.glAttachShader(program, fragmentShader)
@@ -151,8 +162,9 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             check(linked[0] == GL.GL_TRUE) { GL.glGetProgramInfoLog(program) }
             aPosition = GL.glGetAttribLocation(program, "aPosition")
             aUv = GL.glGetAttribLocation(program, "aUv")
+            aClip = GL.glGetAttribLocation(program, "aClip")
             viewport = GL.glGetUniformLocation(program, "uViewport")
-            check(aPosition >= 0 && aUv >= 0 && viewport >= 0)
+            check(aPosition >= 0 && aUv >= 0 && aClip >= 0 && viewport >= 0)
             GL.glUseProgram(program)
             GL.glUniform1i(GL.glGetUniformLocation(program, "uTexture"), 0)
             GL.glEnable(GL.GL_BLEND)
@@ -323,8 +335,6 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         val history=damageHistory ?: return
         GL.glDisable(GL.GL_SCISSOR_TEST)
         if(!damageAvailable) return
-        // Rotated clips are not supported by the current sprite shader.
-        if(frame.sprites.any{it.clip!=null && it.rotationDegrees!=0f}) { history.reset(); return }
         val age=if(EGL14.eglQuerySurface(display,window,0x313D,bufferAge,0)) bufferAge[0]
             else { EGL14.eglGetError(); 0 }
         val plan=history.plan(frame.sprites.map { HudDamageSprite(it.asset.damageId,it.x,it.y,
@@ -360,7 +370,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         lastUsedAtlas = prepareAtlas(frame,retained)
         lastUsedInstancing = false
         val instanceRenderer=instanced
-        if(lastUsedAtlas && instanceRenderer!=null && frame.sprites.none{it.clip!=null && it.rotationDegrees!=0f}) {
+        if(lastUsedAtlas && instanceRenderer!=null) {
             // If an ES3 draw fails, redraw the complete frame using the original
             // atlas shader. The device is not counted as instanced thereafter.
             try {
@@ -379,7 +389,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             }
         }
         GL.glUseProgram(program)
-        GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv)
+        GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv);GL.glEnableVertexAttribArray(aClip)
         vertices.clear()
         for (sprite in frame.sprites) {
             var x = sprite.x; var y = sprite.y
@@ -391,22 +401,21 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             var v0 = region?.let { it.y.toFloat()/atlasSide } ?: 0f
             var u1 = region?.let { (it.x+it.width).toFloat()/atlasSide } ?: 1f
             var v1 = region?.let { (it.y+it.height).toFloat()/atlasSide } ?: 1f
-            sprite.clip?.let { clip ->
-                check(sprite.rotationDegrees==0f)
-                val left=clip.left.coerceIn(x,x+w); val right=clip.right.coerceIn(left,x+w)
-                val top=clip.top.coerceIn(y,y+h); val bottom=clip.bottom.coerceIn(top,y+h)
-                val du=u1-u0; val dv=v1-v0
-                u1=u0+du*(right-x)/w;v1=v0+dv*(bottom-y)/h
-                u0+=du*(left-x)/w;v0+=dv*(top-y)/h
-                x=left;y=top;w=right-left;h=bottom-top
-            }
+            val clip=sprite.clip
+            val cl=(clip?.left?:0f)/frame.width
+            val ct=(clip?.top?:0f)/frame.height
+            val cr=(clip?.right?:frame.width.toFloat())/frame.width
+            val cb=(clip?.bottom?:frame.height.toFloat())/frame.height
             val ux = w * c; val uy = w * s; val vx = -h * s; val vy = h * c
-            vertices.put(x).put(y).put(u0).put(v0)
-            vertices.put(x + ux).put(y + uy).put(u1).put(v0)
-            vertices.put(x + vx).put(y + vy).put(u0).put(v1)
-            vertices.put(x + vx).put(y + vy).put(u0).put(v1)
-            vertices.put(x + ux).put(y + uy).put(u1).put(v0)
-            vertices.put(x + ux + vx).put(y + uy + vy).put(u1).put(v1)
+            fun vertex(px:Float,py:Float,u:Float,v:Float){
+                vertices.put(px).put(py).put(u).put(v).put(cl).put(ct).put(cr).put(cb)
+            }
+            vertex(x,y,u0,v0)
+            vertex(x+ux,y+uy,u1,v0)
+            vertex(x+vx,y+vy,u0,v1)
+            vertex(x+vx,y+vy,u0,v1)
+            vertex(x+ux,y+uy,u1,v0)
+            vertex(x+ux+vx,y+uy+vy,u1,v1)
         }
         if (frame.sprites.isNotEmpty()) {
             if(legacyVbo!=0) {
@@ -414,13 +423,16 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 vertices.flip()
                 android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
                 android.opengl.GLES30.glBufferSubData(GL.GL_ARRAY_BUFFER,0,used,vertices)
-                android.opengl.GLES30.glVertexAttribPointer(aPosition,2,GL.GL_FLOAT,false,16,0)
-                android.opengl.GLES30.glVertexAttribPointer(aUv,2,GL.GL_FLOAT,false,16,8)
+                android.opengl.GLES30.glVertexAttribPointer(aPosition,2,GL.GL_FLOAT,false,32,0)
+                android.opengl.GLES30.glVertexAttribPointer(aUv,2,GL.GL_FLOAT,false,32,8)
+                android.opengl.GLES30.glVertexAttribPointer(aClip,4,GL.GL_FLOAT,false,32,16)
             } else {
                 vertices.position(0)
-                GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 16, vertices)
+                GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 32, vertices)
                 vertices.position(2)
-                GL.glVertexAttribPointer(aUv, 2, GL.GL_FLOAT, false, 16, vertices)
+                GL.glVertexAttribPointer(aUv, 2, GL.GL_FLOAT, false, 32, vertices)
+                vertices.position(4)
+                GL.glVertexAttribPointer(aClip, 4, GL.GL_FLOAT, false, 32, vertices)
             }
             // Never regroup non-adjacent sprites: overlapping premultiplied
             // translucent markers must keep the original painter order.
@@ -441,7 +453,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             }
             }
         }
-        GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv)
+        GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv);GL.glDisableVertexAttribArray(aClip)
         if(legacyVbo!=0) android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
         check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay GLES draw failed" }
         if (swap) swap()

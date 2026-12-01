@@ -75,26 +75,12 @@ internal class HudCombinedRawCoordinator {
                 if(frame.sprites.isEmpty()){out.clear();break}
                 for(sprite in frame.sprites){
                     val moved=sprite.copy(x=sprite.x+rect.left,y=sprite.y+rect.top)
-                    if(sprite.rotationDegrees!=0f){
-                        // Rotated map callouts must already fit their panel. No
-                        // approximate clipping or bleed into an adjacent panel.
-                        val rad=Math.toRadians(sprite.rotationDegrees.toDouble())
-                        val ux=sprite.asset.width*sprite.scaleX*cos(rad).toFloat()
-                        val uy=sprite.asset.width*sprite.scaleX*sin(rad).toFloat()
-                        val vx=-sprite.asset.height*sprite.scaleY*sin(rad).toFloat()
-                        val vy=sprite.asset.height*sprite.scaleY*cos(rad).toFloat()
-                        val xs=floatArrayOf(moved.x,moved.x+ux,moved.x+vx,moved.x+ux+vx)
-                        val ys=floatArrayOf(moved.y,moved.y+uy,moved.y+vy,moved.y+uy+vy)
-                        check(xs.min()>=rect.left&&xs.max()<=rect.right&&ys.min()>=rect.top&&ys.max()<=rect.bottom)
-                        out+=moved
-                    }else{
-                        val old=sprite.clip
-                        val l=maxOf(rect.left,old?.let{it.left+rect.left}?:rect.left)
-                        val t=maxOf(rect.top,old?.let{it.top+rect.top}?:rect.top)
-                        val r=minOf(rect.right,old?.let{it.right+rect.left}?:rect.right)
-                        val btm=minOf(rect.bottom,old?.let{it.bottom+rect.top}?:rect.bottom)
-                        if(r>l&&btm>t)out+=moved.copy(clip=OverlaySpriteClip(l,t,r,btm))
-                    }
+                    val old=sprite.clip
+                    val l=maxOf(rect.left,old?.let{it.left+rect.left}?:rect.left)
+                    val t=maxOf(rect.top,old?.let{it.top+rect.top}?:rect.top)
+                    val r=minOf(rect.right,old?.let{it.right+rect.left}?:rect.right)
+                    val btm=minOf(rect.bottom,old?.let{it.bottom+rect.top}?:rect.bottom)
+                    if(r>l&&btm>t)out+=moved.copy(clip=OverlaySpriteClip(l,t,r,btm))
                 }
             }
         }

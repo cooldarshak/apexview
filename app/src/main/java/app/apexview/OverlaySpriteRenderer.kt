@@ -168,8 +168,7 @@ internal class OverlayFrameTicker(private val view: View,
             for (sprite in frame.sprites) {
                 check(sprite.x.isFinite() && sprite.y.isFinite() &&
                     sprite.scaleX.isFinite() && sprite.scaleX > 0f &&
-                    sprite.scaleY.isFinite() && sprite.scaleY > 0f && sprite.rotationDegrees.isFinite() &&
-                    (sprite.clip==null || sprite.rotationDegrees==0f))
+                    sprite.scaleY.isFinite() && sprite.scaleY > 0f && sprite.rotationDegrees.isFinite())
                 if (frameAssets.add(sprite.asset)) {
                     bytes += sprite.asset.bytes
                     check(frameAssets.size <= 128 && bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
