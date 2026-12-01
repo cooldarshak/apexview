@@ -27,6 +27,7 @@ class MinifiedNativeRuntimeAndroidTest {
         assertTrue(NativeHotPath.floorIndices(arrayOf(longArrayOf(10,20,20,90), longArrayOf(15,50)),
             intArrayOf(4,2), 9L, indices))
         assertArrayEquals(intArrayOf(-1,-1), indices)
+        app.apexview.HudSwappyRuntimeFixture.verify()
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_OK abi=${Build.SUPPORTED_ABIS.firstOrNull()} process64=${Process.is64Bit()}")
     }
 }

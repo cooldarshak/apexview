@@ -23,7 +23,7 @@ internal class HudSwappy private constructor():AutoCloseable {
     companion object {
         private val admitted=AtomicBoolean()
         private val library=lazy { runCatching { System.loadLibrary("pitwall_hud_swappy");true }.getOrDefault(false) }
-        internal val packaged:Boolean get()=library.value
+        @Keep internal val packaged:Boolean get()=library.value
         fun activity(context:Context):Activity? {
             var current=context
             repeat(16) {

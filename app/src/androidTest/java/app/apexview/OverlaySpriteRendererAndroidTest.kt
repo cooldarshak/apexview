@@ -345,6 +345,8 @@ class OverlaySpriteRendererAndroidTest {
         try{task.get(45,TimeUnit.SECONDS)}finally{thread.join(1000)}
     }
 
+    @Test fun swappyClearWindowLifecycleAndRecreation() = HudSwappyRuntimeFixture.verify()
+
     @Test fun rawHostWakesAtSameClockAndRetiresAfterResizeAndDetach() {
         val instrumentation=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         val activity=instrumentation.startActivitySync(android.content.Intent(
