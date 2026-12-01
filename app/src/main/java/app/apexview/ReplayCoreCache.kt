@@ -126,6 +126,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
             val restored = readFile(file, positionMs, nativeStorage, checkActive) ?: continue
             if (expectedSource != null && restored.source() != expectedSource) continue
             if (expectedDrivers != null && !compatibleReplayDriverIdentity(restored.drivers, expectedDrivers)) continue
+            checkActive()
             if (playhead == null) return restored
             val covered = restored.previewAt(playhead.utcAt(restored.startUtc)) ?: continue
             val anchor = first
@@ -135,14 +136,18 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
             if (tower == null && covered.laps.isNotEmpty()) tower = covered
             if (map != null && tower != null) break
         }
+        checkActive()
         val anchor = first ?: return null
         val mapCore = map
         val towerCore = tower
-        if (mapCore == null || towerCore == null || mapCore === towerCore) return anchor
+        if (mapCore == null || towerCore == null) return mapCore ?: towerCore ?: anchor
+        if (mapCore === towerCore) return mapCore
+        if (!mapCore.compatiblePreview(towerCore)) return anchor
         // Candidate order is nearest first, independently for each panel. The
         // selected result retains at most one decoded owner for each panel.
         val drivers = LinkedHashMap(anchor.drivers)
         for ((number, driver) in mapCore.drivers + towerCore.drivers) drivers.putIfAbsent(number, driver)
+        checkActive()
         return ReplayCore(anchor.path, anchor.type, drivers, mapCore.tracks, towerCore.states,
             mapCore.outline, mapCore.hasStartFinish, anchor.startUtc, towerCore.laps, emptyList(),
             towerCore.previewTowerFromUtc, towerCore.previewTowerThroughUtc)

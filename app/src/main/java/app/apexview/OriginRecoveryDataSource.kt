@@ -46,6 +46,8 @@ internal class OriginRecoveryDataSource(
 ) : DataSource by upstream {
     private var permit: OriginRecoveryGate.Permit? = null
     private var reachable = false
+    private var terminal:OriginRecoveryGate.Outcome?=null
+    private var upstreamClosed=true
 
     private fun origin(spec: DataSpec): String? {
         if (spec.httpMethod != DataSpec.HTTP_METHOD_GET && spec.httpMethod != DataSpec.HTTP_METHOD_HEAD) return null
@@ -72,14 +74,18 @@ internal class OriginRecoveryDataSource(
             causes.any { it is HttpDataSource.InvalidResponseCodeException } -> OriginRecoveryGate.Outcome.REACHABLE
             else -> OriginRecoveryGate.Outcome.CANCELLED
         }
-        finish(outcome)
+        terminal=outcome
+        // A failed read does not prove that its socket has retired. Close
+        // before releasing the elected recovery permit. Caller close is idempotent.
+        try { close() } catch(closeError:Exception){if(closeError!==error)error.addSuppressed(closeError)}
     }
 
     override fun open(dataSpec: DataSpec): Long {
         check(permit == null) { "Media origin request not closed" }
-        reachable = false
+        reachable = false;terminal=null;upstreamClosed=true
         origin(dataSpec)?.let { permit = gate.acquire(it, observation, speculative) }
         try {
+            upstreamClosed=false
             val length = upstream.open(dataSpec)
             if (length == 0L) reachable = true
             return length
@@ -93,7 +99,7 @@ internal class OriginRecoveryDataSource(
         try {
             val count = upstream.read(buffer, offset, length)
             if (count > 0 || count == C.RESULT_END_OF_INPUT) reachable = true
-            if (count == C.RESULT_END_OF_INPUT) finish(OriginRecoveryGate.Outcome.REACHABLE)
+            // Keep admission until the actual request is closed, not EOF.
             return count
         } catch (error: Exception) {
             failed(error)
@@ -102,7 +108,12 @@ internal class OriginRecoveryDataSource(
     }
 
     override fun close() {
-        try { upstream.close() }
-        finally { finish(if (reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED) }
+        if(upstreamClosed){finish(terminal?:OriginRecoveryGate.Outcome.CANCELLED);return}
+        try { upstream.close();upstreamClosed=true }
+        finally {
+            // On a failed close do not claim successful recovery. Retain the
+            // original transport failure classification, otherwise cancel.
+            finish(terminal?:if (upstreamClosed&&reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED)
+        }
     }
 }

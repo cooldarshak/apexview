@@ -406,11 +406,18 @@ internal class HevcArchiveVodSession(
      * chooses the final handoff clock once; this must not chase it in a loop. */
     internal fun prepareHandoffAt(positionMs: Long) {
         val target = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
-        val cached = synchronized(cacheLock) { checkOpen(); cache.contains(target) }
+        val epoch = synchronized(cacheLock) { checkOpen(); productionEpoch }
         val started = System.nanoTime()
-        if (!cached) delivery.obtainLease(target).close()
-        android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_HANDOFF_PREPARE segment=$target cached=$cached " +
-            "waitMs=${(System.nanoTime()-started)/1_000_000L} proof=REUSED")
+        // A contains-only check is not a lease. Verify actual ownership for
+        // this exact segment and seek epoch, even on a cache hit.
+        val cached = synchronized(cacheLock) { checkOpen(); cache.readLease(target) }
+        val lease = cached ?: delivery.obtainLease(target) { !closed && productionEpoch == epoch }
+        try {
+            if (closed || productionEpoch != epoch || Thread.currentThread().isInterrupted)
+                throw ArchiveWarmupCancelledException()
+            android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_HANDOFF_PREPARE segment=$target cached=${cached!=null} " +
+                "waitMs=${(System.nanoTime()-started)/1_000_000L} epoch=$epoch bytes=${lease.size} proof=LEASE_VERIFIED")
+        } finally { lease.close() }
     }
 
     fun dataSourceFactory(): DataSource.Factory = DataSource.Factory { ResourceDataSource(this) }

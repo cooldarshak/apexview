@@ -102,4 +102,13 @@ class OriginRecoveryGateTest {
         gate.complete(probe, OriginRecoveryGate.Outcome.CANCELLED, observe())
         assertTrue(gate.acquire(origin, ::observe).probe)
     }
+    @Test fun explicitCancellationDoesNotTakeRecoveryProbe() {
+        val gate=OriginRecoveryGate(cooldownMs=0)
+        outage(gate)
+        assertThrows(InterruptedIOException::class.java){gate.acquire(origin,::observe,cancelled={true})}
+        assertEquals(0,gate.waitingCount(origin))
+        val probe=gate.acquire(origin,::observe)
+        assertTrue(probe.probe)
+        gate.complete(probe,OriginRecoveryGate.Outcome.REACHABLE,observe())
+    }
 }

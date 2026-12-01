@@ -71,13 +71,20 @@ internal class OriginRecoveryGate(
         return Permit(origin, generation, id, true)
     }
 
-    fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false): Permit {
+    fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false,
+                cancelled:()->Boolean={false}): Permit {
         val id = ids.incrementAndGet()
         val started = clockMs()
         try {
             while (true) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Media origin admission cancelled")
-                attempt(origin, id, observation(), speculative)?.let { return it }
+                if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedIOException("Media origin admission cancelled")
+                attempt(origin, id, observation(), speculative)?.let { permit ->
+                    if(cancelled()||Thread.currentThread().isInterrupted){
+                        complete(permit,Outcome.CANCELLED,observation())
+                        throw InterruptedIOException("Media origin admission cancelled")
+                    }
+                    return permit
+                }
                 val remaining = waitMs - (clockMs() - started)
                 if (remaining <= 0) throw ConnectException("Media origin recovery admission timed out")
                 // No I/O, user callbacks or sleeps while holding the monitor.

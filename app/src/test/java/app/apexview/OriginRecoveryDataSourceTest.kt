@@ -95,4 +95,17 @@ class OriginRecoveryDataSourceTest {
         assertSame(post, source.opened)
         assertTrue(gate.acquire(key, ::observe).probe)
     }
+    @Test fun eofDoesNotReleaseProbeUntilTransportCloses() {
+        val gate=OriginRecoveryGate(cooldownMs=0)
+        gate.complete(gate.acquire(key,::observe),OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,observe())
+        val source=Source(uri)
+        val probe=wrap(source,gate)
+        probe.open(spec)
+        probe.read(ByteArray(2),0,2)
+        assertEquals(C.RESULT_END_OF_INPUT,probe.read(ByteArray(2),0,2))
+        assertThrows(ConnectException::class.java){gate.acquire(key,::observe,speculative=true)}
+        probe.close();probe.close()
+        assertEquals(1,source.closes)
+        assertFalse(gate.acquire(key,::observe).probe)
+    }
 }

@@ -12,9 +12,10 @@ internal class LiveRecordingAdmissionException : IOException("Live recording com
 internal class OrderedLiveRecordingInbox(
     private val maxItems: Int = 128,
     private val maxChars: Long = 8L * 1024 * 1024,
+    private val nowNs:()->Long=System::nanoTime,
 ) {
     init { require(maxItems > 0 && maxChars > 0L) }
-    private data class Command(val weight: Long, val action: () -> Unit, val discard: () -> Unit)
+    private data class Command(val weight: Long,val enqueuedNs:Long,val action: () -> Unit, val discard: () -> Unit)
     private val commands = Channel<Command>(maxItems)
     private var items = 0
     private var chars = 0L
@@ -23,16 +24,21 @@ internal class OrderedLiveRecordingInbox(
     private var peakChars=0L
     private var admitted=0L
     private var rejected=0L
+    private var maxQueueNs=0L
+    private var maxServiceNs=0L
+    private var completed=0L
 
     fun offer(weight: Long, action: () -> Unit): Boolean = admit(weight, {}, action)
 
     @Synchronized private fun admit(weight: Long, discard: () -> Unit, action: () -> Unit): Boolean {
         require(weight >= 0L)
         if (closed || items >= maxItems || weight > maxChars - chars) {rejected++;return false}
-        if (!commands.trySend(Command(weight, action, discard)).isSuccess) {rejected++;return false}
-        items++
-        chars += weight
-        admitted++;peakItems=maxOf(peakItems,items);peakChars=maxOf(peakChars,chars)
+        // Charge before publishing: a resumed consumer can run immediately.
+        items++;chars+=weight
+        val next=Command(weight,nowNs(),action,discard)
+        peakItems=maxOf(peakItems,items);peakChars=maxOf(peakChars,chars)
+        if (!commands.trySend(next).isSuccess) {items--;chars-=weight;rejected++;return false}
+        admitted++
         return true
     }
 
@@ -48,16 +54,21 @@ internal class OrderedLiveRecordingInbox(
         finally { result.cancel() }
     }
 
-    @Synchronized private fun consumed(command: Command) {
-        items--
-        chars -= command.weight
+    @Synchronized private fun consumed(command: Command,started:Long?=null) {
+        check(items>0&&chars>=command.weight)
+        items--;chars-=command.weight
+        if(started!=null){
+            maxQueueNs=maxOf(maxQueueNs,(started-command.enqueuedNs).coerceAtLeast(0L))
+            maxServiceNs=maxOf(maxServiceNs,(nowNs()-started).coerceAtLeast(0L));completed++
+        }
     }
 
     suspend fun consume() {
         try {
             for (command in commands) {
+                val started=nowNs()
                 try { command.action() }
-                finally { consumed(command) }
+                finally { consumed(command,started) }
             }
         } finally {
             finish()
@@ -69,11 +80,12 @@ internal class OrderedLiveRecordingInbox(
         }
     }
 
-    @Synchronized fun fields()=" recordingItems=$items recordingChars=$chars recordingPeakItems=$peakItems recordingPeakChars=$peakChars recordingAdmitted=$admitted recordingRejected=$rejected"
+    @Synchronized fun fields()=" recordingItems=$items recordingChars=$chars recordingPeakItems=$peakItems recordingPeakChars=$peakChars recordingAdmitted=$admitted recordingRejected=$rejected recordingCompleted=$completed recordingMaxQueueNs=$maxQueueNs recordingMaxServiceNs=$maxServiceNs"
 
     // Graceful retirement rejects new admission but drains accepted commands.
-    @Synchronized fun finish() {
-        closed = true
+    fun finish() {
+        synchronized(this){closed=true}
+        // Wake suspended receivers outside the admission monitor.
         commands.close()
     }
 }
