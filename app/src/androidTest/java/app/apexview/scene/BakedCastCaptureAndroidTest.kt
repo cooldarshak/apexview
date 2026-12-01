@@ -159,7 +159,16 @@ class BakedCastCaptureAndroidTest {
                     }
                     capture!!.requestFrame({ placement ->
                         try {
+                            // The ready pair belongs to this callback until
+                            // draw consumes it. A premature request cannot
+                            // attach another producer or steal its callback.
+                            assertTrue(runCatching {
+                                capture!!.requestFrame({ error("Unexpected overlapping capture") },
+                                    { error("Unexpected overlapping callback") })
+                            }.exceptionOrNull() is IllegalStateException)
                             capture!!.draw(placement)
+                            assertTrue(runCatching { capture!!.draw(placement) }
+                                .exceptionOrNull() is IllegalStateException)
                             GLES20.glReadPixels(0, 0, 64, 64, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
                             check(GLES20.glGetError() == GLES20.GL_NO_ERROR)
                             done.countDown()
