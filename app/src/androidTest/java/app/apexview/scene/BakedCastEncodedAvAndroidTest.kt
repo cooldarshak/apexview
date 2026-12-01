@@ -38,7 +38,7 @@ class BakedCastEncodedAvAndroidTest {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val activity = instrument.startActivitySync(Intent(instrument.targetContext,
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
-        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0f, 0f, 1f) }, Color.BLACK)
+        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0f, 0f, 1f) }, Color.BLACK, exactRevisionReuse = true)
         val drawn = CountDownLatch(1)
         val thread = HandlerThread("PitwallEncodedAvProof").apply { start() }
         val gl = Handler(thread.looper)
