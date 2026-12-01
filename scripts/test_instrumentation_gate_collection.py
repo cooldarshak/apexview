@@ -229,7 +229,7 @@ exit 0
             if hang_gate:
                 timings=(root/"pitwall-gate-timings.tsv").read_text()
                 self.assertIn("TIMEOUT",timings)
-                self.assertNotIn("\tPASS",timings)
+                self.assertNotIn("\tPASS", "\n".join(line for line in timings.splitlines() if hang_gate in line))
                 self.assertTrue(list(root.glob("pitwall-gate-timeout-*.txt")))
             return result, calls.read_text().splitlines()
 

@@ -46,7 +46,11 @@ class RecoveryWiringTest(unittest.TestCase):
     def test_incomplete_archive_never_commits_core(self):
         timing = self.source("LiveTiming.kt")
         app = self.source("AppState.kt")
-        self.assertIn("if (built.isEmpty() || initialHistory.laps.isEmpty())", timing)
+        self.assertIn("val complete=withContext(Dispatchers.Main.immediate){positionsIndexed&&towerIndexed}", timing)
+        self.assertIn("if (!complete)", timing)
+        self.assertIn("towerIndexed = history.laps.isNotEmpty() || primaryVerifiedEmpty", timing)
+        self.assertIn("it.decodedRecords==it.inputRecords&&it.malformedRecords==0", timing)
+        self.assertIn("core.tracks.isNotEmpty() && core.laps.isNotEmpty()", timing)
         self.assertIn("throw IOException(\"Incomplete replay topics:", timing)
         self.assertIn("?.takeIf { it.tracks.isNotEmpty() && it.laps.isNotEmpty() }", timing)
         self.assertIn("followReplayTiming(owner, ref, token, attempt, replayPublication)", app)

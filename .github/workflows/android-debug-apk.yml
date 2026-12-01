@@ -252,6 +252,8 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
+            app/build/reports/lint-results-debug.*
+            ${{ runner.temp }}/pitwall-cast-browser-proof.txt
           if-no-files-found: warn
 
   build:
@@ -507,6 +509,7 @@ jobs:
           node --check web/cast/receiver.mjs
           python3 tools/package_cast_receiver.py --output-dir "$RUNNER_TEMP/pitwall-cast-receiver"
           node --check app/src/main/assets/cast/receiver.mjs
+          python3 tools/run_cast_browser_pixel_proof.py | tee "$RUNNER_TEMP/pitwall-cast-browser-proof.txt"
 
       - name: Configure persistent APK signing
         id: apk_signing
@@ -561,7 +564,7 @@ jobs:
           fi
           echo "APEXVIEW_HEVC_OUTPUT_PARAMETER_DIR=$OUTPUT_PARAMETER_DIR" >> "$GITHUB_ENV"
           chmod +x ./gradlew
-          ./gradlew --daemon --no-build-cache testDebugUnitTest :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin
+          ./gradlew --daemon --no-build-cache testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -ne 0 ]; then
             echo "::group::Detailed JVM unit-test failures"
@@ -926,6 +929,8 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
+            app/build/reports/lint-results-debug.*
+            ${{ runner.temp }}/pitwall-cast-browser-proof.txt
           if-no-files-found: warn
           retention-days: 14
 

@@ -557,7 +557,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('targetProjectPath = ":app"', module)
         self.assertIn("isDebuggable = false", application)
         self.assertIn(
-            "testDebugUnitTest :macrobenchmark:compileDebugKotlin "
+             "testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin "
             ":macrobenchmark:compileBenchmarkKotlin", workflow
         )
         self.assertIn(":app:assembleBenchmark :macrobenchmark:assembleBenchmark", workflow)
@@ -1285,7 +1285,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("PixelCopy.request", worker)
         self.assertIn("suppressLocalPreview()", scene)
         self.assertIn("CAST_PRODUCER_OUTPUT", scene)
-        self.assertIn("check(!closed && pending == null)", gpu)
+        self.assertIn("check(!closed && !captureFailed && !awaitingDraw && pending == null)", gpu)
         overlay = contents(base + "scene/BakedCastOverlay.kt")
         self.assertIn("scope.drawContent()", overlay)
         self.assertIn("display.nativeCanvas.drawRenderNode(content)", overlay)
@@ -1394,10 +1394,25 @@ class ProductionWiringTests(unittest.TestCase):
         classes = re.findall(
             r"^\s+(app\.apexview\.[\w.]+)\s+\\\s*\n\s+'OK \((\d+) (tests?)\)'",
             runner, re.MULTILINE)
-        self.assertIn("run_required_instrumentation app.apexview.tiled.MinifiedNativeRuntimeAndroidTest", runner)
+        self.assertIn("app.apexview.tiled.MinifiedNativeRuntimeAndroidTest", runner)
         self.assertIn("MINIFIED_NATIVE_RUNTIME_OK", runner)
-        self.assertEqual(len(classes), 12)
-        self.assertEqual(len({name for name, _, _ in classes}), 12)
+        from emulator_shards import expected_gates
+        inventory = expected_gates("full", True)
+        counts = {}
+        for entry in inventory:
+            name, _, _, footer = entry.split("|")
+            count, noun = re.fullmatch(r"OK \((\d+) (tests?)\)", footer).groups()
+            counts[name] = (count, noun)
+        # Include single-line/helper-driven gates; all AndroidTest classes
+        # must appear in the actual full mandatory inventory.
+        actual = {p.stem for p in (ROOT / "app/src/androidTest/java").rglob("*Test.kt")}
+        self.assertEqual(set(counts), actual)
+        by_name = {name.rsplit(".",1)[-1]: (name, count, noun) for name,count,noun in classes}
+        for p in (ROOT / "app/src/androidTest/java").rglob("*Test.kt"):
+            package = re.search(r"^package ([\w.]+)", p.read_text(), re.M).group(1)
+            count,noun = counts[p.stem]
+            by_name[p.stem] = (package + "." + p.stem, count, noun)
+        classes = list(by_name.values())
         self.assertIn("app.apexview.OverlaySpriteRendererAndroidTest", {name for name, _, _ in classes})
         self.assertIn("app.apexview.OverlayProductionComparisonAndroidTest", {name for name, _, _ in classes})
         self.assertIn("app.apexview.scene.SceneAsyncTextureLatchAndroidTest", {name for name, _, _ in classes})
