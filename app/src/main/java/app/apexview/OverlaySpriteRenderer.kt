@@ -52,25 +52,14 @@ internal class OverlaySpriteAsset(
     val damageId: Long = nextOverlayAssetId.incrementAndGet()
     var fineTowerRegion=false
         private set
-    fun markFineTowerRegion() {check(raster==null);fineTowerRegion=true}
+    fun markFineTowerRegion() {fineTowerRegion=true}
     fun paint(canvas: AndroidCanvas) {
         CanvasDrawScope().draw(density, direction, Canvas(canvas),
             Size(width.toFloat(), height.toFloat()), block = painter)
     }
-    // Main-thread rasterization before publication; GL only reads immutable bitmap.
-    @Volatile private var raster: Bitmap? = null
-    fun bitmap(): Bitmap = raster ?: synchronized(this) {
-        raster ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).let { created ->
-            try {
-                paint(AndroidCanvas(created))
-                raster = created
-                created
-            } catch (failure: Throwable) {
-                created.recycle()
-                throw failure
-            }
-        }
-    }
+    /** Direct fixtures use the same explicit lease as production. */
+    fun rasterLease()=OverlayRasterOwnership.acquire(this)
+
 }
 internal data class OverlaySpriteClip(val left:Float,val top:Float,val right:Float,val bottom:Float) {
     init { require(left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() &&
@@ -121,14 +110,18 @@ internal class OverlayLayoutRevision {
     }
 }
 
-internal class OverlayLatestFrame<T : Any> {
+internal class OverlayLatestFrame<T : Any>(private val discarded:(T)->Unit={}) {
     private val terminal = Any()
     private val latest = AtomicReference<Any?>(null)
     fun publish(frame: T): Boolean {
         while (true) {
             val previous = latest.get()
-            if (previous === terminal) return false
-            if (latest.compareAndSet(previous, frame)) return previous != null
+            if (previous === terminal) { discarded(frame);return false }
+            if (latest.compareAndSet(previous, frame)) {
+                @Suppress("UNCHECKED_CAST")
+                if(previous!=null)discarded(previous as T)
+                return previous != null
+            }
         }
     }
     @Suppress("UNCHECKED_CAST")
@@ -140,8 +133,12 @@ internal class OverlayLatestFrame<T : Any> {
         }
     }
     fun hasFrame(): Boolean = latest.get().let { it != null && it !== terminal }
-    fun clear() { take() }
-    fun close() { latest.getAndSet(terminal) }
+    fun clear() { take()?.let(discarded) }
+    fun close() {
+        val old=latest.getAndSet(terminal)
+        @Suppress("UNCHECKED_CAST")
+        if(old!=null&&old!==terminal)discarded(old as T)
+    }
 }
 
 internal class OverlayFrameTicker(private val view: View,
@@ -333,20 +330,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private var worker: OverlayGlWorker? = null
     private var activeSurface: SurfaceTexture? = null
     private var surfaceEpoch = 0L
-    private val assets = HashSet<OverlaySpriteAsset>(64)
     private val ticker = OverlayFrameTicker(this, { frame ->
-        worker?.let { active ->
-            assets.clear()
-            try {
-                var bytes = 0L
-                for (sprite in frame.sprites) if (assets.add(sprite.asset)) {
-                    bytes += sprite.asset.bytes
-                    check(bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
-                }
-                assets.forEach { it.bitmap() }
-                active.submit(frame)
-            } finally { assets.clear() }
-        }
+        worker?.submit(frame)
     }, "$role-gl-sample-submit", failed)
     init {
         isOpaque = false
@@ -406,7 +391,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val thread = surfaceOwnerThread ?: HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
-    private val mailbox = OverlayLatestFrame<OverlaySpriteFrame>()
+    private val mailbox = OverlayLatestFrame<OverlayRasterFrame>{it.close()}
     private val scheduled = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private val failureReported = AtomicBoolean(false)
@@ -420,14 +405,16 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     fun atlasProof(): OverlayAtlasProof = proof.get()
     fun submit(frame: OverlaySpriteFrame) {
         if (closed.get() || failureReported.get()) return
-        if (mailbox.publish(frame)) overwritten.incrementAndGet()
+        val retained=OverlayRasterFrame.acquire(frame)
+        if (mailbox.publish(retained)) overwritten.incrementAndGet()
         schedule()
     }
     private fun schedule() {
         if (closed.get() || failureReported.get() || !scheduled.compareAndSet(false, true)) return
         val accepted = handler.post {
             try {
-                if (!closed.get()) mailbox.take()?.let { frame ->
+                if (!closed.get()) mailbox.take()?.use { retained ->
+                    val frame=retained.frame
                     val start = System.nanoTime()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity).also { gl = it }
                     val before = renderer.uploads
@@ -435,7 +422,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     val renderStarted = System.nanoTime()
                     val tracing = android.os.Trace.isEnabled()
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.submit")
-                    try { renderer.draw(frame, swap = false) } finally {
+                    try { renderer.draw(frame, swap = false, retained=retained) } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
                     val work = System.nanoTime() - renderStarted
@@ -490,7 +477,10 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
             } finally {
                 try { hint.close() } finally {
-                    try { releaseTarget() } finally { if(surfaceOwnerThread==null)thread.quitSafely() }
+                    try { releaseTarget() } finally {
+                        OverlayRasterOwnership.trimIdle()
+                        if(surfaceOwnerThread==null)thread.quitSafely()
+                    }
                 }
             }
         }

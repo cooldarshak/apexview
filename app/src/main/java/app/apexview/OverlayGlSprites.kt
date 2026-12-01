@@ -20,7 +20,9 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val instancingRequested: Boolean = false,
     private val damageRequested: Boolean = false,
     swappyActivity:android.app.Activity?=null) : AutoCloseable {
-    private val lease = SceneEglDisplays.acquire()
+    private val gpuAdmission = OverlayGpuAdmission.acquire()
+    private val lease = try { SceneEglDisplays.acquire() }
+        catch(error:Throwable){OverlayGpuAdmission.release(gpuAdmission);throw error}
     private val display = lease.display
     private val graphics = app.apexview.scene.SceneGraphicsOwners.process
     private val graphicsId = graphics.newId()
@@ -171,7 +173,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         return id
     }
-    private fun texture(asset: OverlaySpriteAsset): Int {
+    private fun texture(asset: OverlaySpriteAsset, retained:OverlayRasterFrame): Int {
         textures[asset.damageId]?.let { return it.name }
         check(asset.bytes in 1..OVERLAY_SPRITE_BYTE_BUDGET)
         // Retire LRU entries BEFORE allocating the replacement. Logical
@@ -195,7 +197,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
-            GLUtils.texImage2D(GL.GL_TEXTURE_2D, 0, asset.bitmap(), 0)
+            GLUtils.texImage2D(GL.GL_TEXTURE_2D, 0, retained.bitmap(asset), 0)
             check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay texture upload failed" }
             textures[asset.damageId] = Texture(id, asset.bytes)
             bytes += asset.bytes
@@ -223,8 +225,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     // Edge extrusion makes bilinear sampling equivalent to CLAMP_TO_EDGE
     // even when transformed markers share one texture. Only one temporary
     // padded bitmap exists at a time; release immediately after GL upload.
-    private fun uploadAtlasAsset(asset: OverlaySpriteAsset, region: OverlayAtlasRegion) {
-        val source = asset.bitmap()
+    private fun uploadAtlasAsset(asset: OverlaySpriteAsset, region: OverlayAtlasRegion, retained:OverlayRasterFrame) {
+        val source = retained.bitmap(asset)
         val w = asset.width; val h = asset.height
         val scratchBytes = (w+2L)*(h+2L)*4L
         check(scratchBytes <= OVERLAY_SPRITE_BYTE_BUDGET)
@@ -244,7 +246,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             uploads++
         } finally { padded.recycle() }
     }
-    private fun prepareAtlas(frame: OverlaySpriteFrame): Boolean {
+    private fun prepareAtlas(frame: OverlaySpriteFrame, retained:OverlayRasterFrame): Boolean {
         if (!atlasRequested || frame.sprites.isEmpty()) return false
         if (atlasTexture != 0 && frame.sprites.all { atlasRegions.containsKey(it.asset.damageId) }) return true
         val assets = frame.sprites.map { it.asset }.distinct()
@@ -265,7 +267,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 try {
                     GL.glBindTexture(GL.GL_TEXTURE_2D,atlasTexture)
                     for((old,new,region) in replacements) {
-                        uploadAtlasAsset(new,region)
+                        uploadAtlasAsset(new,region,retained)
                         atlasRegions.remove(old);atlasRegions[new.damageId]=region
                         incrementalUploads++
                     }
@@ -300,7 +302,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             if (OverlayAtlasExperiment.recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
             assets.forEachIndexed { index, asset ->
                 val region = layout.regions[index]
-                uploadAtlasAsset(asset,region)
+                uploadAtlasAsset(asset,region,retained)
                 atlasRegions[asset.damageId] = region
             }
             return true
@@ -334,7 +336,12 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         GL.glEnable(GL.GL_SCISSOR_TEST); GL.glScissor(x,y,w,h)
         lastUsedDamage=true
     }
-    fun draw(frame: OverlaySpriteFrame, swap: Boolean = true) {
+    fun draw(frame: OverlaySpriteFrame, swap: Boolean = true, retained:OverlayRasterFrame?=null) {
+        if(retained==null) {
+            OverlayRasterFrame.acquire(frame).use{draw(frame,swap,it)}
+            return
+        }
+        check(retained.frame===frame)
         check(!closed)
         GL.glViewport(0, 0, frame.width, frame.height)
         beginDamage(frame)
@@ -344,7 +351,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         GL.glActiveTexture(GL.GL_TEXTURE0)
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS)
         lastDrawCalls = 0
-        lastUsedAtlas = prepareAtlas(frame)
+        lastUsedAtlas = prepareAtlas(frame,retained)
         lastUsedInstancing = false
         val instanceRenderer=instanced
         if(lastUsedAtlas && instanceRenderer!=null && frame.sprites.none{it.clip!=null && it.rotationDegrees!=0f}) {
@@ -421,7 +428,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 val asset = frame.sprites[first].asset
                 var end = first + 1
                 while (end < frame.sprites.size && frame.sprites[end].asset === asset) end++
-                GL.glBindTexture(GL.GL_TEXTURE_2D, texture(asset))
+                GL.glBindTexture(GL.GL_TEXTURE_2D, texture(asset,retained))
                 GL.glDrawArrays(GL.GL_TRIANGLES, first * 6, (end - first) * 6)
                 lastDrawCalls++
                 first = end
@@ -478,6 +485,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         steps.run("egl-thread") { check(EGL14.eglReleaseThread()) }
         steps.run("display") { lease.close() }
         graphics.remove(graphicsId,steps.failedCount)
+        if(steps.failedCount==0)OverlayGpuAdmission.release(gpuAdmission)
         check(steps.failedCount==0) { "Unverified HUD EGL retirement" }
     }
 }

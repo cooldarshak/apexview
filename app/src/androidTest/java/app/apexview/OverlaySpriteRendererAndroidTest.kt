@@ -39,7 +39,7 @@ class OverlaySpriteRendererAndroidTest {
     }
     @Test fun transformedConnectorHasMatchingOpaqueInteriorAndTransparentExterior() {
         val asset = OverlaySpriteAsset(8, 4, Density(1f), LayoutDirection.Ltr) { drawRect(Color.Red) }
-        asset.bitmap()
+        asset.rasterLease().close()
         val placement = OverlaySpritePlacement(asset, 30f, 10f, scaleX = 2f, rotationDegrees = 90f)
         val bitmap = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
         try {
@@ -66,7 +66,7 @@ class OverlaySpriteRendererAndroidTest {
     }
 
     @Test fun dedicatedGlesThreadDrawsPixelsAndReusesTextures() {
-        val assets = List(22) { sprite().also { it.bitmap() } }
+        val assets = List(22) { sprite().also { it.rasterLease().close() } }
         val task = FutureTask {
             OverlayGlSprites(null, 128, 128).use { gl ->
                 val first = OverlaySpriteFrame(128, 128, assets.mapIndexed { i, a ->
@@ -114,7 +114,7 @@ class OverlaySpriteRendererAndroidTest {
             OverlaySpriteAsset(16, 16, Density(1f), LayoutDirection.Ltr) {
                 drawRect(if (i % 2 == 0) Color.Red.copy(alpha=.6f) else Color.Blue.copy(alpha=.7f))
                 drawCircle(Color.White, 3f, Offset(7f,8f))
-            }.also { it.bitmap() }
+            }.also { it.rasterLease().close() }
         }
         val frame = OverlaySpriteFrame(128,128,assets.mapIndexed { i,a ->
             OverlaySpritePlacement(a,(i%6*12).toFloat()+.25f,(i/6*12).toFloat()+.5f,
@@ -180,7 +180,7 @@ class OverlaySpriteRendererAndroidTest {
             OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr) {
                 drawRect(if(i%2==0) Color.Red.copy(alpha=.6f) else Color.Blue.copy(alpha=.7f))
                 drawCircle(Color.White,3f,Offset(7f,8f))
-            }.also { it.bitmap() }
+            }.also { it.rasterLease().close() }
         }
         val frame=OverlaySpriteFrame(128,128,assets.mapIndexed { i,a ->
             OverlaySpritePlacement(a,(i%6*12).toFloat()+.25f,(i/6*12).toFloat()+.5f,
@@ -219,10 +219,10 @@ class OverlaySpriteRendererAndroidTest {
         // player surface. Compare every delivered pixel, including removed trails.
         val red = OverlaySpriteAsset(12, 12, Density(1f), LayoutDirection.Ltr) {
             drawRect(Color.Red.copy(alpha=.7f))
-        }.also { it.bitmap() }
+        }.also { it.rasterLease().close() }
         val blue = OverlaySpriteAsset(16, 16, Density(1f), LayoutDirection.Ltr) {
             drawRect(Color.Blue.copy(alpha=.6f))
-        }.also { it.bitmap() }
+        }.also { it.rasterLease().close() }
         val size = 64
         val frames = (0 until 12).map { n ->
             OverlaySpriteFrame(size,size, listOf(
@@ -293,7 +293,7 @@ class OverlaySpriteRendererAndroidTest {
             val bitmap=android.graphics.Bitmap.createBitmap(361,32,android.graphics.Bitmap.Config.ARGB_8888)
             try {
                 val canvas=android.graphics.Canvas(bitmap)
-                sprites.forEach{canvas.drawBitmap(it.asset.bitmap(),it.x,it.y,null)}
+                sprites.forEach{it.asset.rasterLease().use{lease->canvas.drawBitmap(lease.bitmap,it.x,it.y,null)}}
                 return IntArray(361*32).also{bitmap.getPixels(it,0,361,0,0,361,32)}
             }finally{bitmap.recycle()}
         }
@@ -311,7 +311,7 @@ class OverlaySpriteRendererAndroidTest {
         val asset=OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr) {
             drawRect(Color.Red)
             drawRect(Color.Green,topLeft=Offset(0f,8f),size=androidx.compose.ui.geometry.Size(16f,8f))
-        }.also{it.bitmap()}
+        }.also{it.rasterLease().close()}
         val frame=OverlaySpriteFrame(32,32,listOf(OverlaySpritePlacement(asset,8f,0f,
             clip=OverlaySpriteClip(8f,8f,24f,12f))))
         // The same placement path is used by the retained native view and

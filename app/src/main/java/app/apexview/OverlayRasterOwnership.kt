@@ -1,0 +1,108 @@
+package app.apexview
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** All experimental overlay workers share one raster cache. A pending or
+ * in-flight frame pins its immutable rasters; only idle entries may be
+ * recycled. Admission happens before allocation, not after publication.
+ * Byte totals describe app-owned ARGB pixels, not vendor graphics PSS. */
+internal object OverlayRasterOwnership {
+    private const val MAX_BYTES=16L*1024*1024
+    private const val MAX_ENTRIES=512
+    private class Entry(val bitmap:Bitmap,val bytes:Long,var readers:Int=0)
+    private val entries=LinkedHashMap<Long,Entry>(128,.75f,true)
+    private var bytes=0L
+    private var peak=0L
+    private var pinned=0L
+    private var peakPinned=0L
+
+    class Lease internal constructor(val bitmap:Bitmap,private val release:()->Unit):AutoCloseable {
+        private val closed=AtomicBoolean()
+        override fun close(){if(closed.compareAndSet(false,true))release()}
+    }
+
+    @Synchronized fun acquire(asset:OverlaySpriteAsset):Lease {
+        val key=asset.damageId
+        val entry=entries[key]?:run {
+            val need=asset.bytes
+            require(need in 1..OVERLAY_SPRITE_BYTE_BUDGET)
+            while(entries.size>=MAX_ENTRIES||need>MAX_BYTES-bytes){
+                val candidate=entries.entries.firstOrNull{it.value.readers==0}
+                    ?: error("HUD raster budget pinned")
+                entries.remove(candidate.key)
+                bytes-=candidate.value.bytes
+                candidate.value.bitmap.recycle()
+            }
+            // Raster painters are executed on the publishing UI owner.
+            // The GL worker sees only the retained immutable bitmap.
+            val bitmap=Bitmap.createBitmap(asset.width,asset.height,Bitmap.Config.ARGB_8888)
+            try{
+                asset.paint(Canvas(bitmap))
+                val actual=bitmap.allocationByteCount.toLong()
+                check(actual<=MAX_BYTES-bytes)
+                Entry(bitmap,actual).also{entries[key]=it;bytes+=actual;peak=maxOf(peak,bytes)}
+            }catch(failure:Throwable){bitmap.recycle();throw failure}
+        }
+        if(entry.readers++==0){pinned+=entry.bytes;peakPinned=maxOf(peakPinned,pinned)}
+        return Lease(entry.bitmap){
+            synchronized(this){
+                check(entry.readers>0)
+                if(--entry.readers==0)pinned-=entry.bytes
+            }
+        }
+    }
+    @Synchronized fun trimIdle(){
+        val iterator=entries.entries.iterator()
+        while(iterator.hasNext()){
+            val entry=iterator.next().value
+            if(entry.readers==0){iterator.remove();bytes-=entry.bytes;entry.bitmap.recycle()}
+        }
+    }
+    @Synchronized fun fields()=" hudRasterBytes=$bytes hudRasterPinnedBytes=$pinned hudRasterPeakBytes=$peak hudRasterPeakPinnedBytes=$peakPinned hudRasterEntries=${entries.size}"
+}
+
+internal class OverlayRasterFrame private constructor(val frame:OverlaySpriteFrame,
+    private val rasters:Map<Long,OverlayRasterOwnership.Lease>):AutoCloseable {
+    private val closed=AtomicBoolean()
+    fun bitmap(asset:OverlaySpriteAsset):Bitmap {
+        check(!closed.get())
+        return checkNotNull(rasters[asset.damageId]).bitmap
+    }
+    override fun close(){
+        if(closed.compareAndSet(false,true))rasters.values.forEach{it.close()}
+    }
+    companion object {
+        fun acquire(frame:OverlaySpriteFrame):OverlayRasterFrame {
+            val owned=LinkedHashMap<Long,OverlayRasterOwnership.Lease>()
+            var bytes=0L
+            try{
+                for(sprite in frame.sprites){
+                    val asset=sprite.asset
+                    if(asset.damageId in owned)continue
+                    bytes=Math.addExact(bytes,asset.bytes)
+                    check(owned.size<128&&bytes<=OVERLAY_SPRITE_BYTE_BUDGET)
+                    owned[asset.damageId]=OverlayRasterOwnership.acquire(asset)
+                }
+                return OverlayRasterFrame(frame,owned)
+            }catch(error:Throwable){owned.values.forEach{it.close()};throw error}
+        }
+    }
+}
+
+/** Reserve one full texture page and one staging extent per active or
+ * retiring worker. Failed teardown deliberately retains its admission.
+ * Vendor allocation size and BufferQueue buffers are separate metrics. */
+internal object OverlayGpuAdmission {
+    private const val MAX_OWNERS=4
+    private val next=java.util.concurrent.atomic.AtomicLong()
+    private val owners=LinkedHashSet<Long>()
+    private var peak=0
+    @Synchronized fun acquire():Long{
+        check(owners.size<MAX_OWNERS){"HUD GPU owner budget exhausted"}
+        return next.incrementAndGet().also{owners.add(it);peak=maxOf(peak,owners.size)}
+    }
+    @Synchronized fun release(owner:Long){check(owners.remove(owner))}
+    @Synchronized fun fields()=" hudGpuReservedOwners=${owners.size} hudGpuPeakOwners=$peak hudGpuReservedBytes=${owners.size*OVERLAY_SPRITE_BYTE_BUDGET*2L} hudGpuReservationScope=LOGICAL"
+}
