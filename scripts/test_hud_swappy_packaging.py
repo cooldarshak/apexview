@@ -3,7 +3,7 @@ import unittest
 import zipfile
 import struct
 from pathlib import Path
-from verify_minified_native_packaging import swappy_inventory, swappy_notices, ABIS
+from verify_minified_native_packaging import swappy_inventory, swappy_notices, shared_runtime_inventory, ABIS
 from prepare_hud_swappy_attribution import verify_blob, blob_id, BLOBS, PREFIX
 
 class HudSwappyPackagingTest(unittest.TestCase):
@@ -21,6 +21,39 @@ class HudSwappyPackagingTest(unittest.TestCase):
         self.assertNotIn('assets.srcDir(hudSwappyAssets)', gradle)
         self.assertNotIn('android.sourceset.disallowProvider=false', (root / "gradle.properties").read_text())
         self.assertIn('if (hudSwappyProof)', gradle)
+
+    def test_prefab_runtime_matches_upstream_for_all_proof_variants(self):
+        root = Path(__file__).resolve().parents[1]
+        gradle = (root / "app/build.gradle.kts").read_text()
+        cmake = (root / "app/src/main/cpp/hud/CMakeLists.txt").read_text()
+        workflow = (root / ".github/workflows/android-debug-apk.yml").read_text()
+        self.assertIn('-DANDROID_STL=c++_shared', gradle)
+        self.assertNotIn('-DANDROID_STL=c++_static', gradle)
+        self.assertIn('ANDROID_STL STREQUAL "c++_shared"', cmake)
+        self.assertIn('games-frame-pacing::swappy_static', cmake)
+        self.assertIn('target_compile_options(pitwall_hud_swappy PRIVATE -O2 -g0)', cmake)
+        self.assertIn('target_compile_definitions(pitwall_hud_swappy PRIVATE NDEBUG)', cmake)
+        self.assertIn(':app:externalNativeBuildDebug :app:externalNativeBuildBenchmark', workflow)
+        self.assertIn('if [[ "${PITWALL_ENABLE_HUD_SWAPPY:-0}" == "1" ]]; then', workflow)
+
+    def test_shared_runtime_four_abis_and_missing_or_wrong_architecture(self):
+        machines = {"arm64-v8a":183, "armeabi-v7a":40, "x86":3, "x86_64":62}
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "runtime.apk"
+            for mode in ("good", "missing", "wrong"):
+                with zipfile.ZipFile(path, "w") as apk:
+                    for abi in ABIS:
+                        if mode == "missing" and abi == "x86":
+                            continue
+                        data = bytearray(64)
+                        data[:7] = b"\x7fELF" + bytes((2 if abi in ("arm64-v8a", "x86_64") else 1, 1, 1))
+                        struct.pack_into("<HH", data, 16, 3, 3 if mode == "wrong" and abi == "arm64-v8a" else machines[abi])
+                        apk.writestr(f"lib/{abi}/libc++_shared.so", data)
+                if mode == "good":
+                    self.assertEqual(set(shared_runtime_inventory(path)), set(ABIS))
+                else:
+                    with self.assertRaises(ValueError):
+                        shared_runtime_inventory(path)
 
     def test_four_abis_and_wrong_architecture(self):
         machines={"arm64-v8a":183,"armeabi-v7a":40,"x86":3,"x86_64":62}

@@ -573,7 +573,13 @@ jobs:
           fi
           echo "APEXVIEW_HEVC_OUTPUT_PARAMETER_DIR=$OUTPUT_PARAMETER_DIR" >> "$GITHUB_ENV"
           chmod +x ./gradlew
-          ./gradlew --daemon --no-build-cache --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin
+          HUD_NATIVE_TASKS=()
+          if [[ "${PITWALL_ENABLE_HUD_SWAPPY:-0}" == "1" ]]; then
+            # Compile/link every configured native ABI in the same diagnostic
+            # pass as Kotlin and lint. APK assembly reuses the task outputs.
+            HUD_NATIVE_TASKS=(:app:externalNativeBuildDebug :app:externalNativeBuildBenchmark)
+          fi
+          ./gradlew --daemon --no-build-cache --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -ne 0 ]; then
             echo "::group::Detailed JVM unit-test failures"

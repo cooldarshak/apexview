@@ -62,6 +62,21 @@ def swappy_inventory(path):
             result[abi]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
         return result
 
+def shared_runtime_inventory(path):
+    """The Prefab bridge must have one compatible packaged libc++ per ABI."""
+    with zipfile.ZipFile(path) as apk:
+        expected = {f"lib/{abi}/libc++_shared.so" for abi in ABIS}
+        names = [n for n in apk.namelist() if n.endswith("/libc++_shared.so")]
+        if set(names) != expected or len(names) != len(expected):
+            raise ValueError(f"Shared C++ runtime ABI set mismatch: {path}")
+        result = {}
+        for name in sorted(expected):
+            abi = name.split("/")[1]
+            data = apk.read(name)
+            verify_elf(data, abi, name)
+            result[abi] = dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        return result
+
 def swappy_notices(path):
     with zipfile.ZipFile(path) as apk:
         result = {}
@@ -85,10 +100,13 @@ def compare(debug, benchmark, require_swappy=False):
         swappy_debug,swappy_minified=swappy_inventory(debug),swappy_inventory(benchmark)
         if swappy_debug!=swappy_minified:
             raise ValueError("Debug/minified Swappy JNI bytes differ")
+        runtime_debug, runtime_minified = shared_runtime_inventory(debug), shared_runtime_inventory(benchmark)
+        if runtime_debug != runtime_minified:
+            raise ValueError("Debug/minified shared C++ runtime bytes differ")
         notices=swappy_notices(debug)
         if notices!=swappy_notices(benchmark):
             raise ValueError("Debug/minified upstream attribution differs")
-        result["swappy"]={"debug":swappy_debug,"minified":swappy_minified,"notices":notices,"runtime":"NOT_TESTED"}
+        result["swappy"]={"debug":swappy_debug,"minified":swappy_minified,"notices":notices,"sharedRuntime":runtime_debug,"runtime":"NOT_TESTED"}
     return result
 
 if __name__ == "__main__":

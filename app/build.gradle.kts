@@ -208,7 +208,10 @@ android {
         externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
         defaultConfig {
             ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
-            externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
+            // Prefab resolves all modules in the pinned AAR, including the
+            // shared swappy module, even when our bridge links swappy_static.
+            // Match the upstream libc++ ABI for all four proof ABIs.
+            externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
         }
     }
     buildFeatures {
