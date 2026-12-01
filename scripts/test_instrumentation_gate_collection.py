@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run_rendernode_instrumentation.sh"
 
 class InstrumentationGateCollectionTest(unittest.TestCase):
-    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False):
+    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False, mode="full"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for path in ("app/build/outputs/apk/debug/app-debug.apk",
@@ -37,6 +37,9 @@ case "$*" in
       elif [[ " $* " == *" -e overlayProof history50 "* ]]; then
         echo history50 > "$CURRENT_PROOF"
         echo "$name-$scope-history50" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof atlas50 "* ]]; then
+        echo atlas50 > "$CURRENT_PROOF"
+        echo "$name-$scope-atlas50" >> "$CALLS"
       elif [[ " $* " == *" -e overlayProof long50 "* ]]; then
         echo long50 > "$CURRENT_PROOF"
         echo "$name-$scope-long50" >> "$CALLS"
@@ -51,7 +54,7 @@ case "$*" in
       *",$name,"*) echo 'FAILURES!!!'; exit 1 ;;
     esac
     case "$name" in
-      OverlaySpriteRendererAndroidTest) echo 'OK (3 tests)' ;;
+      OverlaySpriteRendererAndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
       ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|BakedCastCaptureAndroidTest) echo 'OK (2 tests)' ;;
@@ -60,6 +63,14 @@ case "$*" in
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"
+    if [[ "$(cat "$CURRENT_PROOF")" == "atlas50" ]]; then
+      if [[ "$MISSING_LONG" != "ATLAS" ]]; then
+        for requested in false true; do
+          echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=$scope proof=atlas50 atlasRequested=$requested overlaySwaps=10"
+        done
+      fi
+      exit 0
+    fi
     if [[ "$(cat "$CURRENT_PROOF")" == "cadence50" ]]; then
       if [[ "$MISSING_LONG" != "CADENCE" ]]; then
         for entry in "FULL 15000000 false" "FULL 30000000 false" "FULL 45000000 false" "SAMPLE_ONLY 15000000 false" "FULL 15000000 true"; do
@@ -121,16 +132,33 @@ exit 0
                        MISSING_MAP=missing_map, MISSING_LONG=missing_long, CURRENT_SCOPE=str(root/"scope"),
                        CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="",
                        PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0")
-            result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else []),
+            result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else [mode]),
                                     cwd=root, env=env, capture_output=True, text=True, timeout=20)
             return result, calls.read_text().splitlines()
+
+    def test_parallel_partition_matches_serial_calls(self):
+        from collections import Counter
+        result, serial = self.run_runner([], minified=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        combined = []
+        for mode in ("integration", "smoke25", "long50", "history-cadence"):
+            result, calls = self.run_runner([], minified=True, mode=mode)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            combined.extend(calls)
+        self.assertEqual(Counter(serial), Counter(combined))
+
+    def test_parallel_shard_missing_evidence_fails(self):
+        result, _ = self.run_runner([], missing_long="HISTORY", mode="history-cadence")
+        self.assertNotEqual(result.returncode, 0)
+        result, _ = self.run_runner([], missing_map="MAP:PIT", mode="smoke25")
+        self.assertNotEqual(result.returncode, 0)
 
     def test_all_independent_failures_are_collected_without_publishing(self):
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 21)
-        self.assertEqual(len(set(calls)), 21)
+        self.assertEqual(len(calls), 23)
+        self.assertEqual(len(set(calls)), 23)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -146,7 +174,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 21)
+        self.assertEqual(len(calls), 23)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -157,7 +185,7 @@ exit 0
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 21)
+        self.assertEqual(len(calls), 23)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
 
     def test_missing_track_ablation_evidence_is_fatal(self):
@@ -183,6 +211,12 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("OverlayProductionComparisonAndroidTest-BOTH-cadence50", calls)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionCadence50Evidence-FULL-30000000-false", result.stderr)
+
+    def test_missing_atlas_evidence_is_fatal(self):
+        result, calls = self.run_runner([], missing_long="ATLAS", mode="history-cadence")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OverlayProductionComparisonAndroidTest-MAP-atlas50", calls)
+        self.assertIn("OverlayProductionAtlas50Evidence-MAP-true", result.stderr)
 
     def test_missing_long_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_long="BOTH")

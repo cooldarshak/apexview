@@ -3,7 +3,11 @@
 # Never classify a failed test assertion as an emulator-startup retry.
 set -euo pipefail
 
+mode="${1:-full}"
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
+: > "$report"
+if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
 apk="app/build/outputs/apk/debug/app-debug.apk"
 tests="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 test -s "$apk"
@@ -63,6 +67,9 @@ run_required_instrumentation() {
         > "$output" 2>&1; then
       if grep -Fq "$expected_footer" "$output"; then
         cat "$output"
+        if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
+          printf '%s|%s|%s|%s\n' "${class_name##*.}" "${4:-}" "${5:-}" "$expected_footer" >> "$PITWALL_GATE_LEDGER"
+        fi
         return 0
       fi
     fi
@@ -154,6 +161,13 @@ if [[ "${PITWALL_TEST_PROFILE:-}" == "tv31-lowram" ]]; then
   [[ "$mem" =~ ^[0-9]+$ ]] && (( mem >= 1000000 && mem <= 2200000 ))
   grep -Fxq 'feature:android.software.leanback' <<< "$features"
 fi
+if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
+  sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+  cpu="$(adb shell cat /sys/devices/system/cpu/online | tr -d '\r')"
+  mem="$(adb shell cat /proc/meminfo | awk '/^MemTotal:/ {print $2; exit}' | tr -d '\r')"
+  printf '%s|%s|%s|%s|%s\n' "${PITWALL_TEST_PROFILE:?}" "$sdk" "$abi" "$cpu" "$mem" > "${RUNNER_TEMP:?}/pitwall-guest-identity.txt"
+fi
 if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   # Fresh hosted emulator only; verify actual signed upgrade and data retention.
   adb install -r "$PITWALL_G0_BASELINE_APK"
@@ -165,7 +179,7 @@ if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   [[ "$(adb shell run-as app.apexview_custom cat files/g0-upgrade-marker | tr -d '\r')" == "g0-baseline" ]]
   adb shell run-as app.apexview_custom rm files/g0-upgrade-marker
   echo "G0 signed upgrade/data retention PASS"
-  run_g0_gate
+  if [[ "$mode" == full || "$mode" == integration || "$mode" == tls-only ]]; then run_g0_gate; fi
 fi
 
 run_overlay_comparison_gate() {
@@ -174,24 +188,26 @@ run_overlay_comparison_gate() {
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.apexview.OverlaySpriteRendererAndroidTest \
-    'OK (3 tests)' "$overlay_comparison_report"; then
+    'OK (4 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
   cat "$overlay_comparison_report" >> "$report"
 }
 
-if [[ "${1:-}" == "tls-only" ]]; then
+if [[ "$mode" == "tls-only" ]]; then
   run_overlay_comparison_gate
   run_tls_gate
   finish_gates
   exit 0
 fi
 
+if [[ "$mode" == full || "$mode" == integration ]]; then
 run_required_instrumentation \
   app.apexview.OverlayRetainedRenderNodeAndroidTest \
   'OK (2 tests)' "$report" || failed_gates+=("OverlayRetainedRenderNodeAndroidTest")
 
 run_overlay_comparison_gate
+fi
 
 # Actual production map/tower Compose tree, native/GL foregrounds and clear
 # synthetic two-camera HEVC playback. Relative emulator measurements only.
@@ -216,10 +232,12 @@ run_production_scope() {
   cat "$production_report" >> "$report"
 }
 # Separate invocations retain all raw trial rows even on a small logcat ring.
+if [[ "$mode" == full || "$mode" == smoke25 ]]; then
 run_production_scope BOTH 6 TRACK EDGE PIT
 run_production_scope MAP 6 TRACK EDGE PIT
 run_production_scope TOWER 6 TRACK
 run_production_scope OFF 2 TRACK
+fi
 
 # Separate non-looping 50fps proof; the original 44 smoke trials are untouched.
 # Start with OFF and both hybrid directions plus Compose on Track. The
@@ -236,6 +254,7 @@ run_long50_scope() {
   fi
   cat "$output" >> "$report"
 }
+if [[ "$mode" == full || "$mode" == long50 ]]; then
 run_long50_scope OFF 1
 run_long50_scope BOTH 3
 run_long50_scope MAP 4
@@ -250,6 +269,8 @@ for offscreen in true false; do
     failed_gates+=("OverlayProductionTowerOffscreenEvidence-$offscreen")
   fi
 done
+fi
+if [[ "$mode" == full || "$mode" == history-cadence ]]; then
 # Separate source-history proof: actual production samplers, not generated
 # draw-time trigonometry or synthetic preformatted tower rows.
 history_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-HISTORY50-BOTH.txt"
@@ -278,6 +299,23 @@ for entry in "FULL 15000000 false" "FULL 30000000 false" "FULL 45000000 false" "
 done
 cat "$cadence_report" >> "$report"
 
+# Independent game-style texture atlas comparison, real Track/tower + video.
+for scope in MAP TOWER; do
+  atlas_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-ATLAS50-$scope.txt"
+  adb logcat -c
+  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+    'OK (1 test)' "$atlas_report" "$scope" atlas50 || failed_gates+=("OverlayProductionAtlas50-$scope")
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$atlas_report" || true
+  for requested in true false; do
+    if [[ "$(grep -c "scope=$scope .*proof=atlas50 .*atlasRequested=$requested " "$atlas_report" || true)" -ne 1 ]]; then
+      failed_gates+=("OverlayProductionAtlas50Evidence-$scope-$requested")
+    fi
+  done
+  cat "$atlas_report" >> "$report"
+done
+fi
+
+if [[ "$mode" == full || "$mode" == integration ]]; then
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.SurfaceDecoderSceneInstrumentationTest \
@@ -334,5 +372,6 @@ if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == "1" ]]; then
     fi
     cat "$minified_report" >> "$report"
   fi
+fi
 fi
 finish_gates

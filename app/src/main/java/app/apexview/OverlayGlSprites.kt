@@ -1,6 +1,9 @@
 package app.apexview
 
 import android.graphics.SurfaceTexture
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -13,7 +16,8 @@ import java.nio.ByteOrder
 
 /** GLES2 compatibility baseline. Overlay only; pbuffer is test-only.
  * Lease registry prevents termination of a display still used by video. */
-internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: Int) : AutoCloseable {
+internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: Int,
+    private val atlasRequested: Boolean = false) : AutoCloseable {
     private val lease = SceneEglDisplays.acquire()
     private val display = lease.display
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -31,6 +35,11 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
     private val textures = LinkedHashMap<OverlaySpriteAsset, Int>(128, .75f, true)
     private val textureId = IntArray(1)
     private var bytes = 0L
+    private var atlasTexture = 0
+    private var atlasSide = 0
+    private val atlasRegions = LinkedHashMap<OverlaySpriteAsset, OverlayAtlasRegion>()
+    var lastUsedAtlas = false
+        private set
     private var closed = false
     var uploads = 0L
         private set
@@ -126,6 +135,73 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
         }
         return id
     }
+    private fun clearIndividualTextures() {
+        textures.values.forEach { textureId[0] = it; GL.glDeleteTextures(1, textureId, 0) }
+        textures.clear(); bytes = 0L
+    }
+    private fun clearAtlas() {
+        if (atlasTexture != 0) {
+            textureId[0] = atlasTexture; GL.glDeleteTextures(1, textureId, 0)
+        }
+        atlasTexture = 0; atlasSide = 0; atlasRegions.clear()
+    }
+    // Edge extrusion makes bilinear sampling equivalent to CLAMP_TO_EDGE
+    // even when transformed markers share one texture. Only one temporary
+    // padded bitmap exists at a time; release immediately after GL upload.
+    private fun uploadAtlasAsset(asset: OverlaySpriteAsset, region: OverlayAtlasRegion) {
+        val source = asset.bitmap()
+        val w = asset.width; val h = asset.height
+        val padded = Bitmap.createBitmap(w+2,h+2,Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(padded)
+            val sx = intArrayOf(0,0,w-1); val ex = intArrayOf(1,w,w)
+            val sy = intArrayOf(0,0,h-1); val ey = intArrayOf(1,h,h)
+            val dx = intArrayOf(0,1,w+1); val dex = intArrayOf(1,w+1,w+2)
+            val dy = intArrayOf(0,1,h+1); val dey = intArrayOf(1,h+1,h+2)
+            for (i in 0..2) for (j in 0..2)
+                canvas.drawBitmap(source, Rect(sx[i],sy[j],ex[i],ey[j]),
+                    Rect(dx[i],dy[j],dex[i],dey[j]), null)
+            GLUtils.texSubImage2D(GL.GL_TEXTURE_2D,0,region.x-1,region.y-1,padded)
+            check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay atlas upload failed" }
+            uploads++
+        } finally { padded.recycle() }
+    }
+    private fun prepareAtlas(frame: OverlaySpriteFrame): Boolean {
+        if (!atlasRequested || frame.sprites.isEmpty()) return false
+        if (atlasTexture != 0 && frame.sprites.all { atlasRegions.containsKey(it.asset) }) return true
+        val assets = frame.sprites.map { it.asset }.distinct()
+        val maxSide = IntArray(1)
+        GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE,maxSide,0)
+        val layout = OverlayAtlasLayout.pack(assets.map { it.width to it.height }, minOf(1024,maxSide[0]))
+        // Never retain individual textures and atlas simultaneously. Repack only
+        // when membership changes; high-churn tower contents may be worse and
+        // must be measured separately. A packing miss safely uses legacy sprites.
+        clearAtlas()
+        if (layout == null) return false
+        clearIndividualTextures()
+        try {
+            GL.glGenTextures(1,textureId,0); atlasTexture = textureId[0]
+            check(atlasTexture != 0)
+            GL.glBindTexture(GL.GL_TEXTURE_2D,atlasTexture)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D,GL.GL_TEXTURE_MIN_FILTER,GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D,GL.GL_TEXTURE_MAG_FILTER,GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D,GL.GL_TEXTURE_WRAP_S,GL.GL_CLAMP_TO_EDGE)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D,GL.GL_TEXTURE_WRAP_T,GL.GL_CLAMP_TO_EDGE)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D,0,GL.GL_RGBA,layout.side,layout.side,0,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,null)
+            check(GL.glGetError() == GL.GL_NO_ERROR)
+            assets.forEachIndexed { index, asset ->
+                val region = layout.regions[index]
+                uploadAtlasAsset(asset,region)
+                atlasRegions[asset] = region
+            }
+            atlasSide = layout.side
+            return true
+        } catch (error: Exception) {
+            clearAtlas()
+            repeat(8) { if (GL.glGetError() == GL.GL_NO_ERROR) return false }
+            return false
+        }
+    }
     fun draw(frame: OverlaySpriteFrame, swap: Boolean = true) {
         check(!closed)
         GL.glViewport(0, 0, frame.width, frame.height)
@@ -136,6 +212,7 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
         GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv)
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS)
         lastDrawCalls = 0
+        lastUsedAtlas = prepareAtlas(frame)
         vertices.clear()
         for (sprite in frame.sprites) {
             val x = sprite.x; val y = sprite.y
@@ -143,12 +220,17 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
             val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
             val w = sprite.asset.width * sprite.scaleX; val h = sprite.asset.height * sprite.scaleY
             val ux = w * c; val uy = w * s; val vx = -h * s; val vy = h * c
-            vertices.put(x).put(y).put(0f).put(0f)
-            vertices.put(x + ux).put(y + uy).put(1f).put(0f)
-            vertices.put(x + vx).put(y + vy).put(0f).put(1f)
-            vertices.put(x + vx).put(y + vy).put(0f).put(1f)
-            vertices.put(x + ux).put(y + uy).put(1f).put(0f)
-            vertices.put(x + ux + vx).put(y + uy + vy).put(1f).put(1f)
+            val region = if (lastUsedAtlas) checkNotNull(atlasRegions[sprite.asset]) else null
+            val u0 = region?.let { it.x.toFloat()/atlasSide } ?: 0f
+            val v0 = region?.let { it.y.toFloat()/atlasSide } ?: 0f
+            val u1 = region?.let { (it.x+it.width).toFloat()/atlasSide } ?: 1f
+            val v1 = region?.let { (it.y+it.height).toFloat()/atlasSide } ?: 1f
+            vertices.put(x).put(y).put(u0).put(v0)
+            vertices.put(x + ux).put(y + uy).put(u1).put(v0)
+            vertices.put(x + vx).put(y + vy).put(u0).put(v1)
+            vertices.put(x + vx).put(y + vy).put(u0).put(v1)
+            vertices.put(x + ux).put(y + uy).put(u1).put(v0)
+            vertices.put(x + ux + vx).put(y + uy + vy).put(u1).put(v1)
         }
         if (frame.sprites.isNotEmpty()) {
             vertices.position(0)
@@ -157,6 +239,11 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
             GL.glVertexAttribPointer(aUv, 2, GL.GL_FLOAT, false, 16, vertices)
             // Never regroup non-adjacent sprites: overlapping premultiplied
             // translucent markers must keep the original painter order.
+            if (lastUsedAtlas) {
+                GL.glBindTexture(GL.GL_TEXTURE_2D, atlasTexture)
+                GL.glDrawArrays(GL.GL_TRIANGLES, 0, frame.sprites.size * 6)
+                lastDrawCalls = 1
+            } else {
             var first = 0
             while (first < frame.sprites.size) {
                 val asset = frame.sprites[first].asset
@@ -166,6 +253,7 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
                 GL.glDrawArrays(GL.GL_TRIANGLES, first * 6, (end - first) * 6)
                 lastDrawCalls++
                 first = end
+            }
             }
         }
         GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv)
@@ -183,8 +271,8 @@ internal class OverlayGlSprites(surface: SurfaceTexture?, width: Int, height: In
         try {
             if (context != EGL14.EGL_NO_CONTEXT && window != EGL14.EGL_NO_SURFACE &&
                 EGL14.eglMakeCurrent(display, window, window, context)) {
-                textures.values.forEach { textureId[0] = it; GL.glDeleteTextures(1, textureId, 0) }
-                textures.clear()
+                clearIndividualTextures()
+                clearAtlas()
                 if (program != 0) GL.glDeleteProgram(program)
                 if (vertexShader != 0) GL.glDeleteShader(vertexShader)
                 if (fragmentShader != 0) GL.glDeleteShader(fragmentShader)

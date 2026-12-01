@@ -31,6 +31,11 @@ on:
         description: "Compile internal test APKs and run Android emulator gates; never publish installable APKs"
         type: boolean
         default: false
+      android_test_layout:
+        description: "Serial control, parallel shards, or both for exact-source equivalence (proof only)"
+        type: choice
+        options: [serial, parallel, equivalence]
+        default: serial
 
 permissions:
   contents: read
@@ -39,7 +44,7 @@ permissions:
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
-  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && 'emulator-proof' || 'apk' }}
+  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'serial') || 'apk' }}
   cancel-in-progress: true
 
 jobs:
@@ -254,11 +259,23 @@ jobs:
     timeout-minutes: 60
     outputs:
       stage_name: ${{ steps.stage_g0.outputs.name }}
+      test_matrix: ${{ steps.test_matrix.outputs.matrix }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
         with:
           fetch-depth: 2
+
+      - name: Validate full test inventory and choose isolated runner matrix
+        id: test_matrix
+        env:
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'serial' }}
+          MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_emulator_shards.py' -v
+          python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
+          echo "matrix=$(python3 scripts/emulator_shards.py matrix "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
 
       - name: Enforce coordinated change contract before SDK/Gradle
         run: |
@@ -898,37 +915,15 @@ jobs:
           retention-days: 14
 
   g0_emulator:
-    name: G.0 ${{ matrix.profile_id }} instrumentation
+    name: G.0 ${{ matrix.profile_id }} ${{ matrix.mode }} instrumentation
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 3
-      matrix:
-        include:
-          - profile_id: phone31
-            api: 31
-            target: google_apis
-            arch: x86_64
-            device: pixel_2
-            ram: 3072M
-            mode: full
-          - profile_id: tv31-lowram
-            api: 31
-            target: android-tv
-            arch: x86
-            device: tv_1080p
-            ram: 2048M
-            mode: full
-          - profile_id: phone36
-            api: 36
-            target: google_apis
-            arch: x86_64
-            device: pixel_2
-            ram: 3072M
-            mode: tls-only
+      max-parallel: 9
+      matrix: ${{ fromJSON(needs.build.outputs.test_matrix) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -967,6 +962,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           PITWALL_TEST_PROFILE: ${{ matrix.profile_id }}
+          PITWALL_GATE_LEDGER: ${{ runner.temp }}/pitwall-gate-ledger.txt
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         with:
           api-level: ${{ matrix.api }}
@@ -981,11 +977,18 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
           script: bash scripts/run_rendernode_instrumentation.sh ${{ matrix.mode }}
+      - name: Validate and seal shard evidence
+        env:
+          TEST_PROFILE: ${{ matrix.profile_id }}
+          TEST_MODE: ${{ matrix.mode }}
+          MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
+        run: |
+          python3 scripts/emulator_shards.py seal "$RUNNER_TEMP" "$TEST_PROFILE" "$TEST_MODE" "$MINIFIED_PROOF" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - name: Retain per-API instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: g0-instrumentation-api-${{ matrix.api }}-${{ matrix.profile_id }}
+          name: g0-instrumentation-api-${{ matrix.api }}-${{ matrix.artifact_id }}
           path: |
             ${{ runner.temp }}/pitwall-rendernode-instrumentation.txt
             ${{ runner.temp }}/pitwall-tls-api-*-instrumentation.txt
@@ -998,7 +1001,11 @@ jobs:
             ${{ runner.temp }}/pitwall-overlay-comparison-api-*-instrumentation.txt
             ${{ runner.temp }}/pitwall-overlay-production-*.txt
             ${{ runner.temp }}/pitwall-minified-native-runtime.txt
-          if-no-files-found: warn
+            ${{ runner.temp }}/pitwall-async-latch-instrumentation.txt
+            ${{ runner.temp }}/pitwall-guest-identity.txt
+            ${{ runner.temp }}/pitwall-gate-ledger.txt
+            ${{ runner.temp }}/pitwall-shard-manifest.json
+          if-no-files-found: error
           retention-days: 14
 
   g0_publish:
@@ -1023,7 +1030,7 @@ jobs:
           path: ${{ runner.temp }}/g0-instrumentation-reports
           if-no-files-found: warn
           retention-days: 14
-      - name: Require all three emulator jobs and both M75/M66 host proofs to succeed
+      - name: Require every emulator shard and both M75/M66 host proofs to succeed
         if: ${{ always() }}
         env:
           MATRIX_RESULT: ${{ needs.g0_emulator.result }}
@@ -1034,6 +1041,12 @@ jobs:
           test "$MATRIX_RESULT" = success
           test "$M75_RESULT" = success
           test "$M66_RESULT" = success
+      - name: Verify exact-source complete test and raw trial inventory
+        env:
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'serial' }}
+          MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
+        run: |
+          python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA"
       - name: Record test-only completion without APK publication
         if: ${{ success() && inputs.android_emulator_proof_only == true }}
         run: echo 'Intermediate emulator proof passed; no distributable APK published.' >> "$GITHUB_STEP_SUMMARY"

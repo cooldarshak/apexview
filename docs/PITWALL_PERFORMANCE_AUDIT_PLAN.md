@@ -6253,3 +6253,12 @@ See [coding ledger](PITWALL_BUILD_988_EVIDENCE_AND_989_CODING_LEDGER_2026-12-01.
 ## Approved independent overlay surfaces, bounded storage and full-coverage CI acceleration — 2026-12-01
 
 See [consolidated B972/R4 amendment](PITWALL_B972_R4_CONSOLIDATED_SURFACE_STORAGE_CI_PLAN_2026-12-01.md) for all 21 IDs, option 3 independent/combined raw SurfaceView candidate and tests, selective Blobasaur bounded asynchronous I/O principles (B972-02/04/06), and measured critical-path CI sharding/cache work with no testing or feature reductions. Existing master requirements, control/default, Architecture G, DRM and full gates remain binding. Documentation only; implementation and exact-source verification pending.
+
+
+### Approved game-engine HUD techniques and test sharding
+
+See [consolidated amendment section F](PITWALL_B972_R4_CONSOLIDATED_SURFACE_STORAGE_CI_PLAN_2026-12-01.md#f-approved-game-engine-hud-experiments-2026-12-01). HUD-01…07 augment B972/R4; existing features, controls, physical gates and defaults remain binding. Serial/parallel equivalence required before promotion.
+
+CI sharding coding: dynamic serial/parallel/equivalence matrix, strict guest/source/bundle/test and raw report seals, full negative coverage. Mandatory old full mode remains available and unchanged in test inventory. Game-engine candidates remain gated under HUD-01…07; no game engine dependency or renderer promotion.
+
+HUD-01 implementation: opt-in bounded single-page atlas with padded edges, original order, actual pbuffer parity, and MAP/TOWER paired 50fps production renderer trials. 61 legacy cases unchanged + four new per API31. See consolidated section F1. CI and physical acceptance pending; HUD-02…07 and independent surfaces remain outstanding.

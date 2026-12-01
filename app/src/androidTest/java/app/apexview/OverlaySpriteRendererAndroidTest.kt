@@ -108,4 +108,45 @@ class OverlaySpriteRendererAndroidTest {
         val thread = Thread(task, "OverlayGlesInstrumentation").apply { start() }
         try { task.get(45, TimeUnit.SECONDS) } finally { thread.join(1000) }
     }
+
+    @Test fun atlasPreservesOrderedTranslucentPixelsAndReusesPage() {
+        val assets = List(22) { i ->
+            OverlaySpriteAsset(16, 16, Density(1f), LayoutDirection.Ltr) {
+                drawRect(if (i % 2 == 0) Color.Red.copy(alpha=.6f) else Color.Blue.copy(alpha=.7f))
+                drawCircle(Color.White, 3f, Offset(7f,8f))
+            }.also { it.bitmap() }
+        }
+        val frame = OverlaySpriteFrame(128,128,assets.mapIndexed { i,a ->
+            OverlaySpritePlacement(a,(i%6*12).toFloat()+.25f,(i/6*12).toFloat()+.5f,
+                rotationDegrees=if(i%3==0) 9f else 0f)
+        })
+        val task = FutureTask {
+            fun pixels(): ByteArray {
+                val buf = ByteBuffer.allocateDirect(128*128*4)
+                GL.glReadPixels(0,0,128,128,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,buf)
+                return ByteArray(128*128*4).also { buf.get(it) }
+            }
+            val baseline = OverlayGlSprites(null,128,128).use { gl ->
+                gl.draw(frame,swap=false); assertEquals(22,gl.lastDrawCalls); pixels()
+            }
+            OverlayGlSprites(null,128,128,atlasRequested=true).use { gl ->
+                gl.draw(frame,swap=false)
+                assertTrue(gl.lastUsedAtlas); assertEquals(1,gl.lastDrawCalls)
+                val actual = pixels()
+                for(i in actual.indices) assertTrue("atlas pixel channel $i",
+                    kotlin.math.abs((actual[i].toInt() and 255)-(baseline[i].toInt() and 255)) <= 3)
+                val uploaded = gl.uploads
+                repeat(20) { n -> gl.draw(frame.copy(sprites=frame.sprites.map { it.copy(x=it.x+n) }),swap=false) }
+                assertEquals(uploaded,gl.uploads); assertEquals(1,gl.lastDrawCalls)
+                // Padded page cannot hold a max-width legacy asset; preserve fallback.
+                val wide = OverlaySpriteAsset(1024,4,Density(1f),LayoutDirection.Ltr) { drawRect(Color.Green) }
+                gl.draw(OverlaySpriteFrame(128,128,listOf(OverlaySpritePlacement(wide,0f,0f))),swap=false)
+                assertFalse(gl.lastUsedAtlas); assertEquals(1,gl.lastDrawCalls)
+                val fallbackPixels = pixels()
+                assertTrue((fallbackPixels[(126*128+1)*4+1].toInt() and 255) > 200)
+            }
+        }
+        val thread = Thread(task,"OverlayAtlasParity").apply { start() }
+        try { task.get(45,TimeUnit.SECONDS) } finally { thread.join(1000) }
+    }
 }

@@ -1,0 +1,64 @@
+import unittest
+import json
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from collections import Counter
+from emulator_shards import matrix, expected_gates, expected_trials, SHARDS, seal, verify
+
+class ShardsTest(unittest.TestCase):
+    def test_layouts(self):
+        for layout,n in (("serial",3),("parallel",9),("equivalence",11)):
+            rows=matrix(layout,True)["include"]
+            self.assertEqual(len(rows),n)
+            self.assertEqual(len({r["artifact_id"] for r in rows}),n)
+        with self.assertRaises(ValueError): matrix("parallel",False)
+        with self.assertRaises(ValueError): matrix("equivalence",False)
+    def test_partition(self):
+        for proof in (False,True):
+            self.assertEqual(Counter(expected_gates("full",proof)),
+                Counter(g for s in SHARDS for g in expected_gates(s,proof)))
+        self.assertEqual(Counter(expected_trials("full")),
+            Counter(t for s in SHARDS for t in expected_trials(s)))
+        self.assertEqual(len(expected_trials("full")),65)
+        self.assertEqual(len(set(expected_trials("full"))),65)
+    def test_unknown_layout(self):
+        with self.assertRaises(ValueError): matrix("invalid",True)
+
+    def fixture(self, root, layout="equivalence"):
+        bundle=root/"bundle"; bundle.write_bytes(b"same signed staged archive")
+        for row in matrix(layout,True)["include"]:
+            profile,mode=row["profile_id"],row["mode"]
+            d=root/f'g0-instrumentation-api-{row["api"]}-{row["artifact_id"]}'
+            d.mkdir()
+            (d/"pitwall-gate-ledger.txt").write_text("\n".join(expected_gates(mode,True))+"\n")
+            (d/"pitwall-guest-identity.txt").write_text(f'{profile}|{row["api"]}|{row["arch"]}|0-1|{2000000 if profile=="tv31-lowram" else 3000000}\n')
+            if expected_trials(mode):
+                lines=[]
+                for proof,scope,trial in expected_trials(mode):
+                    long=proof!="smoke25"
+                    lines.append(f'12-01 10:00:00 I PitwallOverlayTrial: proof={proof} scope={scope} trial={trial} map=TRACK fixture={"22drivers_22rows_clear_atlas50" if long else "22drivers_22rows_clear2tile"} mapBackend=COMPOSE towerBackend=COMPOSE hints=false foreground=FULL rowOffscreen=true intervalNs=15000000 frozen=false sourceFps={50 if long else 0} correlationOwned=true videoSubmitted1x=20 videoSubmitted15x=20 videoCodecCallbacks1x=20 videoCodecCallbacks15x=20 videoPhase1xMs=30000 videoPhase15xMs=30000')
+                lines = [line + (" atlasRequested="+("true" if "trial=2 " in line else "false")+
+                    " overlaySwaps=20 atlasFrames="+("20" if "trial=2 " in line else "0")+" atlasFallbackFrames=0"
+                    if "proof=atlas50 " in line else "") for line in lines]
+                (d/"pitwall-overlay-production-test.txt").write_text("\n".join(lines)+"\n")
+            seal(d,profile,mode,True,"source",bundle)
+
+    def test_complete_equivalence_and_negative_manifests(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp)
+            self.fixture(root)
+            verify(root,"equivalence",True,"source")
+            p=root/"g0-instrumentation-api-31-phone31-long50"/"pitwall-shard-manifest.json"
+            original=p.read_text()
+            d=json.loads(original)
+            for field,bad in (("source","old"),("bundle","a"*64),("profile","tv31-lowram")):
+                corrupted=dict(d); corrupted[field]=bad; p.write_text(json.dumps(corrupted))
+                with self.assertRaises(ValueError): verify(root,"equivalence",True,"source")
+            p.write_text(original)
+            report=p.parent/"pitwall-overlay-production-test.txt"
+            raw=report.read_text()
+            report.write_text(raw.splitlines()[0]+"\n")
+            with self.assertRaises(ValueError): verify(root,"equivalence",True,"source")
+            report.write_text(raw)
+            p.unlink()
+            with self.assertRaises(ValueError): verify(root,"equivalence",True,"source")

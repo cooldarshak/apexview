@@ -263,7 +263,8 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
 }
 
 /** Transparent overlay-only TextureView. No decoder ownership or video readback. */
-internal class OverlayGlMarkerView(context: Context, private val role: String = "map", private val failed: () -> Unit) :
+internal class OverlayGlMarkerView(context: Context, private val role: String = "map",
+    private val atlasRequested: Boolean = OverlayAtlasExperiment.requested, private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
     private val assets = HashSet<OverlaySpriteAsset>(64)
@@ -291,11 +292,12 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        worker = OverlayGlWorker(context.applicationContext, surface, role, failed); ticker.invalidateScene()
+        worker = OverlayGlWorker(context.applicationContext, surface, role, atlasRequested, failed); ticker.invalidateScene()
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         ticker.invalidateScene()
     }
+    fun atlasProof(): OverlayAtlasProof = worker?.atlasProof() ?: OverlayAtlasProof()
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         val active = worker ?: return true
@@ -305,7 +307,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     }
 }
 
-private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val role: String, private val failed: () -> Unit) {
+private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val role: String,
+    private val atlasRequested: Boolean, private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context)
     private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
@@ -319,6 +322,8 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
     private val submitProbe = OverlayPerformanceProbe("$role-gl-render-submit")
     private val swapProbe = OverlayPerformanceProbe("$role-gl-swap")
     private val overwritten = java.util.concurrent.atomic.AtomicLong()
+    private val proof = AtomicReference(OverlayAtlasProof())
+    fun atlasProof(): OverlayAtlasProof = proof.get()
     fun submit(frame: OverlaySpriteFrame) {
         if (closed.get() || failureReported.get()) return
         if (mailbox.publish(frame)) overwritten.incrementAndGet()
@@ -330,7 +335,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
             try {
                 if (!closed.get()) mailbox.take()?.let { frame ->
                     val start = System.nanoTime()
-                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height).also { gl = it }
+                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested).also { gl = it }
                     val before = renderer.uploads
                     val renderStarted = System.nanoTime()
                     val tracing = android.os.Trace.isEnabled()
@@ -346,6 +351,13 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.swap")
                     try { renderer.swap() } finally {
                         if (tracing) android.os.Trace.endSection()
+                    }
+                    // Record only non-empty successfully swapped overlay frames; no per-frame
+                    // diagnostic allocation for the production default.
+                    if (OverlayAtlasExperiment.recording && renderer.lastDrawCalls > 0) {
+                        val atlas = renderer.lastUsedAtlas
+                        proof.set(proof.get() + OverlayAtlasProof(1L, if (atlas) 1L else 0L,
+                            if (atlasRequested && !atlas) 1L else 0L, renderer.lastDrawCalls.toLong(), uploads.toLong()))
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())

@@ -38,12 +38,13 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         workflow = (root / ".github/workflows/android-debug-apk.yml").read_text(encoding="utf-8")
         self.assertNotRegex(workflow, r'(?m)^\s*(?:api-level|api):\s*29\s*$')
         matrix = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
-        tv = matrix.split("- profile_id: tv31-lowram", 1)[1].split("- profile_id:", 1)[0]
-        for expected in ("api: 31", "target: android-tv", "arch: x86", "device: tv_1080p",
-                         "ram: 2048M", "mode: full"):
-            self.assertIn(expected, tv)
-        self.assertIn("profile_id: phone31", matrix)
-        self.assertIn("profile_id: phone36", matrix)
+        from emulator_shards import matrix as emulator_matrix
+        self.assertIn("fromJSON(needs.build.outputs.test_matrix)", matrix)
+        rows = emulator_matrix("serial", False)["include"]
+        self.assertEqual({r["profile_id"] for r in rows}, {"phone31","phone36","tv31-lowram"})
+        tv = next(r for r in rows if r["profile_id"] == "tv31-lowram")
+        self.assertEqual((tv["api"],tv["target"],tv["arch"],tv["device"],tv["ram"],tv["mode"]),
+                         (31,"android-tv","x86","tv_1080p","2048M","full"))
         self.assertIn("cores: 2", matrix)
         self.assertIn("matrix.profile_id", matrix)
         script = (root / "scripts/run_rendernode_instrumentation.sh").read_text(encoding="utf-8")
@@ -56,16 +57,16 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/android-debug-apk.yml").read_text(encoding="utf-8")
         self.assertIn("android_emulator_proof_only:", workflow)
-        self.assertIn("inputs.android_emulator_proof_only && 'emulator-proof'", workflow)
+        self.assertIn("inputs.android_emulator_proof_only && format('emulator-proof-{0}'", workflow)
         build = workflow.split("  build:\n", 1)[1].split("  g0_emulator:\n", 1)[0]
         self.assertIn("inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching'", build)
         self.assertIn(":app:assembleDebugAndroidTest", build)
         self.assertIn("Upload encrypted internal test bundle", build)
         emulator = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
         self.assertIn("needs.build.result == 'success'", emulator)
-        self.assertIn("profile_id: tv31-lowram", emulator)
+        self.assertIn("fromJSON(needs.build.outputs.test_matrix)", emulator)
         publish = workflow.split("  g0_publish:\n", 1)[1]
-        self.assertIn("Require all three emulator jobs and both M75/M66 host proofs to succeed", publish)
+        self.assertIn("Require every emulator shard and both M75/M66 host proofs to succeed", publish)
         self.assertIn("Record test-only completion without APK publication", publish)
         for step in ("Download approved exact-source encrypted bundle",
                      "Restore verified APKs only after all gates",

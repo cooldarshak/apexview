@@ -63,7 +63,7 @@ class OverlayProductionComparisonAndroidTest {
     private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int,
         val map: MapTrial = MapTrial.TRACK, val towerMode: OverlayRendererMode = mode,
         val foreground: TrackForegroundMode = TrackForegroundMode.FULL, val rowOffscreen: Boolean = true,
-        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false) {
+        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false, val atlas: Boolean = false) {
         fun expected(scope: OverlayScope, backend: OverlayRendererMode): Int =
             (if (scope.map && mode == backend) 1 else 0) + (if (scope.tower && towerMode == backend) 1 else 0)
     }
@@ -82,7 +82,9 @@ class OverlayProductionComparisonAndroidTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
         val proof = InstrumentationRegistry.getArguments().getString("overlayProof") ?: "smoke25"
-        require(proof in setOf("smoke25", "long50", "full50", "history50", "cadence50"))
+        require(proof in setOf("smoke25", "long50", "full50", "history50", "cadence50", "atlas50"))
+        val atlasProof = proof == "atlas50"
+        require(!atlasProof || scope == OverlayScope.MAP || scope == OverlayScope.TOWER)
         val cadenceProof = proof == "cadence50"
         val historyProof = proof == "history50" || cadenceProof
         require(!historyProof || scope == OverlayScope.BOTH)
@@ -114,6 +116,7 @@ class OverlayProductionComparisonAndroidTest {
         var video: ProtectedDecoderSceneView? = null
         var overlay: ComposeView? = null
         try {
+            OverlayAtlasExperiment.recording = atlasProof
             val full = instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
             val boxes = splitBoxes(full)
             val firstMoof = boxes.first { it.first == "moof" }.second
@@ -217,7 +220,10 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            val selectedTrials = if (cadenceProof) listOf(
+            val selectedTrials = if (atlasProof) listOf(
+                Trial(OverlayRendererMode.GLES, false, 1),
+                Trial(OverlayRendererMode.GLES, false, 2, atlas = true)
+            ) else if (cadenceProof) listOf(
                 Trial(OverlayRendererMode.COMPOSE, false, 1),
                 Trial(OverlayRendererMode.COMPOSE, false, 2, intervalNs = 30_000_000L),
                 Trial(OverlayRendererMode.COMPOSE, false, 3, intervalNs = 45_000_000L),
@@ -254,6 +260,7 @@ class OverlayProductionComparisonAndroidTest {
                 instrumentation.runOnMainSync {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
                     playback?.player?.pause()
+                    OverlayAtlasExperiment.requested = candidate.atlas
                     trial.value = candidate
                 }
                 SystemClock.sleep(2_000)
@@ -320,6 +327,14 @@ class OverlayProductionComparisonAndroidTest {
                     // These generation-scoped counters remain diagnostic only.
                     // Both playback phases independently proved fresh codec and EGL output above.
                     assertNotNull("Missing decoder counters", counters)
+                    val atlasStats = if (atlasProof) atlasStats(root) else OverlayAtlasProof()
+                    if (atlasProof) {
+                        assertTrue("No actual overlay swaps for atlas comparison", atlasStats.frames > 0)
+                        if (!candidate.atlas) assertEquals(0L, atlasStats.atlasFrames)
+                        // Fallback is retained evidence, not a performance win.
+                        assertEquals(atlasStats.frames, if (candidate.atlas)
+                            atlasStats.atlasFrames + atlasStats.fallbackFrames else atlasStats.frames)
+                    }
                     Log.i("PitwallOverlayTrial", "backend=${candidate.mode} hints=${candidate.hints} trial=${candidate.ordinal} " +
                         "frames=${durations.size} elapsedMs=$elapsed cpuMs=$cpuMs p50Ns=${percentile(durations,50)} " +
                         "p95Ns=${percentile(durations,95)} p99Ns=${percentile(durations,99)} maxNs=${durations.lastOrNull() ?: -1L} deadlineMisses=$deadlineMisses " +
@@ -333,7 +348,9 @@ class OverlayProductionComparisonAndroidTest {
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
                         "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=${if (longProof) 50 else 0} latch1x=${if (longProof) normalLatched else -1} " +
                         "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +
-                        "correlationOwned=${correlation?.active == true}")
+                        "correlationOwned=${correlation?.active == true} atlasRequested=${candidate.atlas} " +
+                        "atlasFrames=${atlasStats.atlasFrames} atlasFallbackFrames=${atlasStats.fallbackFrames} " +
+                        "overlaySwaps=${atlasStats.frames} overlayDrawCalls=${atlasStats.drawCalls} overlayUploads=${atlasStats.uploads}")
                 }
                 failure.get()?.let { throw AssertionError(it) }
             }
@@ -347,6 +364,8 @@ class OverlayProductionComparisonAndroidTest {
                 preferences.edit().putBoolean("overlayPerformanceHints", oldHints).apply()
                 activity.finish()
             }
+            OverlayAtlasExperiment.requested = false
+            OverlayAtlasExperiment.recording = false
             metricsThread.quitSafely()
             metricsThread.join(2_000)
         }
@@ -360,6 +379,12 @@ class OverlayProductionComparisonAndroidTest {
 
     private fun percentile(sorted: List<Long>, percent: Int): Long =
         if (sorted.isEmpty()) -1L else sorted[((sorted.size * percent + 99) / 100 - 1).coerceIn(0, sorted.lastIndex)]
+
+    private fun atlasStats(view: View): OverlayAtlasProof {
+        var stats = if (view is OverlayGlMarkerView) view.atlasProof() else OverlayAtlasProof()
+        if (view is ViewGroup) for (i in 0 until view.childCount) stats += atlasStats(view.getChildAt(i))
+        return stats
+    }
 
     private fun countViews(view: View, type: Class<*>): Int =
         (if (type.isInstance(view)) 1 else 0) + (if (view is ViewGroup)

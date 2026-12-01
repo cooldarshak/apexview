@@ -1,0 +1,144 @@
+"""Exact-source emulator matrix and fail-closed evidence verification."""
+import hashlib
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+PROFILES = {
+    "phone31": (31, "google_apis", "x86_64", "pixel_2", "3072M"),
+    "tv31-lowram": (31, "android-tv", "x86", "tv_1080p", "2048M"),
+    "phone36": (36, "google_apis", "x86_64", "pixel_2", "3072M"),
+}
+SHARDS = ("integration", "smoke25", "long50", "history-cadence")
+def matrix(layout, proof):
+    if layout not in ("serial", "parallel", "equivalence") or (layout != "serial" and not proof):
+        raise ValueError("parallel/equivalence allowed only for non-distributable proof")
+    rows = []
+    for profile, (api, target, arch, device, ram) in PROFILES.items():
+        modes = ("tls-only",) if api == 36 else (
+            ("full",) if layout == "serial" else SHARDS if layout == "parallel" else ("full",) + SHARDS)
+        for mode in modes:
+            artifact = profile if mode in ("full", "tls-only") else profile + "-" + mode
+            rows.append(dict(profile_id=profile, api=api, target=target, arch=arch,
+                             device=device, ram=ram, mode=mode, artifact_id=artifact))
+    return {"include": rows}
+
+def gate(name, count, scope="", proof=""):
+    return f"{name}|{scope}|{proof}|OK ({count} {'test' if count == 1 else 'tests'})"
+
+def expected_gates(mode, proof):
+    g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
+          gate("ArchitectureGBAndroidTest",15)]
+    sprite = gate("OverlaySpriteRendererAndroidTest",4)
+    tls = gate("PitwallTlsAndroidTest",2)
+    if mode == "tls-only":
+        return g0 + [sprite,tls]
+    integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,
+        gate("SurfaceDecoderSceneInstrumentationTest",1),gate("SingleDecoderSceneInstrumentationTest",1),
+        gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",2),
+        gate("ArchiveSegmentDeliveryAndroidTest",2),tls]
+    if proof: integration += [gate("MinifiedNativeRuntimeAndroidTest",1)]
+    smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]
+    long = [gate("OverlayProductionComparisonAndroidTest",1,s,"long50") for s in ("OFF","BOTH","MAP","TOWER")]
+    history = [gate("OverlayProductionComparisonAndroidTest",1,"BOTH",p) for p in ("history50","cadence50")]
+    history += [gate("OverlayProductionComparisonAndroidTest",1,s,"atlas50") for s in ("MAP","TOWER")]
+    return {"full":integration+smoke+long+history, "integration":integration,
+            "smoke25":smoke,"long50":long,"history-cadence":history}[mode]
+
+def expected_trials(mode):
+    smoke = [( "smoke25",scope,i) for scope,n in (("BOTH",18),("MAP",18),("TOWER",6)) for i in range(1,n+1)]
+    smoke += [("smoke25","OFF",i) for i in (1,6)]
+    long = [("long50",scope,i) for scope,n in (("OFF",1),("BOTH",3),("MAP",4),("TOWER",2)) for i in range(1,n+1)]
+    history = [(p,"BOTH",i) for p,n in (("history50",2),("cadence50",5)) for i in range(1,n+1)]
+    history += [("atlas50",s,i) for s in ("MAP","TOWER") for i in (1,2)]
+    return {"full":smoke+long+history,"smoke25":smoke,"long50":long,"history-cadence":history,
+            "integration":[],"tls-only":[]}[mode]
+
+def digest(path):
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+def require(ok, detail):
+    if not ok: raise ValueError(detail)
+
+def raw_trials(root):
+    rows = []
+    for path in sorted(root.glob("pitwall-overlay-production-*.txt")):
+        for line in path.read_text().splitlines():
+            if "PitwallOverlayTrial" not in line or " fixture=" not in line: continue
+            d = dict(re.findall(r"(\w+)=([^\s]+)",line))
+            fields = ("proof","scope","trial","map","fixture","mapBackend","towerBackend","hints",
+                      "foreground","rowOffscreen","intervalNs","frozen","sourceFps")
+            if d["proof"] == "atlas50":
+                require(d["atlasRequested"] == ("true" if d["trial"]=="2" else "false"),"wrong atlas candidate")
+                frames,active,fallback = (int(d[k]) for k in ("overlaySwaps","atlasFrames","atlasFallbackFrames"))
+                require(frames>0 and active>=0 and fallback>=0 and
+                        (active+fallback==frames if d["atlasRequested"]=="true" else active==fallback==0),"invalid atlas swap proof")
+                fields += ("atlasRequested",)
+            key = [d[k] for k in fields]
+            long = d["proof"] != "smoke25"
+            require(d["fixture"] == ("22drivers_22rows_clear_atlas50" if long else "22drivers_22rows_clear2tile"),"wrong fixture")
+            for phase in ("1x","15x"):
+                require(int(d["videoSubmitted"+phase]) >= 2 and int(d["videoCodecCallbacks"+phase]) >= 2,"missing fresh video proof")
+                require(int(d["videoPhase"+phase+"Ms"]) >= (30000 if long else 1),"truncated measurement")
+            if long: require(d["sourceFps"]=="50" and d["correlationOwned"]=="true","missing 50fps correlation")
+            rows.append(key)
+    return sorted(rows)
+
+def validate(root, mode, proof):
+    gates = (root/"pitwall-gate-ledger.txt").read_text().splitlines()
+    require(Counter(gates)==Counter(expected_gates(mode,proof)),f"{mode}: wrong mandatory gate inventory")
+    trials = raw_trials(root)
+    require(Counter((r[0],r[1],int(r[2])) for r in trials)==Counter(expected_trials(mode)),f"{mode}: wrong trial inventory")
+    return gates,trials
+
+def validate_guest(root, profile):
+    guest = (root/"pitwall-guest-identity.txt").read_text().strip().split("|")
+    api,_,abi,_,_ = PROFILES[profile]
+    require(len(guest)==5 and guest[:3]==[profile,str(api),abi] and guest[3] in ("0-1","0,1"),"wrong emulator profile")
+    require((1000000 <= int(guest[4]) <= 2200000) if profile=="tv31-lowram" else 2200000 <= int(guest[4]) <= 3500000,"wrong guest RAM")
+    return guest
+
+def seal(root, profile, mode, proof, source, bundle):
+    root = Path(root)
+    gates,trials = validate(root,mode,proof)
+    guest = validate_guest(root,profile)
+    data=dict(profile=profile,mode=mode,source=source,bundle=digest(bundle),guest=guest,gates=gates,trials=trials,
+        ledger=digest(root/"pitwall-gate-ledger.txt"),
+        reports={p.name:digest(p) for p in sorted(root.glob("pitwall-overlay-production-*.txt"))})
+    (root/"pitwall-shard-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
+
+def verify(root,layout,proof,source):
+    root=Path(root)
+    wanted={(r["profile_id"],r["mode"]):r for r in matrix(layout,proof)["include"]}
+    found={}
+    for path in root.glob("*/pitwall-shard-manifest.json"):
+        d=json.loads(path.read_text()); k=(d["profile"],d["mode"])
+        require(k in wanted and k not in found,"unexpected/duplicate shard")
+        r=wanted[k]; require(path.parent.name==f'g0-instrumentation-api-{r["api"]}-{r["artifact_id"]}',"wrong artifact/profile")
+        require(d["source"]==source and re.fullmatch("[0-9a-f]{64}",d["bundle"]),"wrong source/bundle")
+        require(d["guest"]==validate_guest(path.parent,k[0]),"wrong guest identity")
+        require(d["ledger"]==digest(path.parent/"pitwall-gate-ledger.txt"),"ledger digest mismatch")
+        require(d["reports"]=={p.name:digest(p) for p in sorted(path.parent.glob("pitwall-overlay-production-*.txt"))},"raw report digest mismatch")
+        g,t=validate(path.parent,k[1],proof)
+        require(g==d["gates"] and t==d["trials"],"manifest/raw mismatch")
+        found[k]=d
+    require(set(found)==set(wanted),"missing emulator shard")
+    require(len({d["bundle"] for d in found.values()})==1,"different staged APK bundles")
+    if layout=="equivalence":
+        for profile in ("phone31","tv31-lowram"):
+            full=found[profile,"full"]
+            split=[found[profile,s] for s in SHARDS]
+            for field in ("gates","trials"):
+                canon=lambda a:Counter(json.dumps(x,sort_keys=True) for x in a)
+                require(canon(full[field])==canon([x for d in split for x in d[field]]),f"{profile}: serial/parallel {field} mismatch")
+    print(f"PASS: {len(found)} complete exact-source emulator artifacts ({layout})")
+
+if __name__=="__main__":
+    action,*args=sys.argv[1:]
+    if action=="matrix": print(json.dumps(matrix(args[0],args[1]=="1"),separators=(",",":")))
+    elif action=="seal": seal(args[0],args[1],args[2],args[3]=="1",args[4],args[5])
+    elif action=="verify": verify(args[0],args[1],args[2]=="1",args[3])
+    else: raise ValueError(action)
