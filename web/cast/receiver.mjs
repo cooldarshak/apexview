@@ -1,7 +1,22 @@
 import {quads,fitScene} from './receiver-model.mjs';
 import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
+import {paintTiming} from './timing-receiver.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#scene'),status=document.querySelector('#status');
 const gl=canvas.getContext('webgl',{alpha:false,preserveDrawingBuffer:false});
+const hud=document.querySelector('#timing'),hudContext=hud.getContext('2d');
+let hudKey='',hudLastAt=-1;
+function renderTiming(fit){
+  if(!hudContext)return;
+  const now=performance.now(),snapshot=channel?.timingSnapshot(now);
+  const scale=Math.min(1,1920/fit.width,1080/fit.height),w=Math.max(1,Math.round(fit.width*scale)),h=Math.max(1,Math.round(fit.height*scale));
+  for(const k in fit){const value=fit[k]+'px';if(hud.style[k]!==value)hud.style[k]=value;}
+  const key=snapshot?loadEpoch+':'+snapshot.revision+':'+Math.round(video.currentTime*1000)+':'+w+':'+h:'empty';
+  if(key===hudKey||snapshot&&hudLastAt>=0&&now-hudLastAt<16)return;
+  if(hud.width!==w||hud.height!==h){hud.width=w;hud.height=h;}
+  const result=paintTiming(hudContext,snapshot,scene,w,h);
+  hudKey=key;hudLastAt=now;
+  if(result)channel?.timingDrawn(result);
+}
 let scene=null,geometry=[],reported=false,failed=false,channel=null,loadReady=false;
 let loadEpoch=0, frameSerial=0, uploadedFrame=null, videoCallback=null;
 let layoutRevision=0, uploadedLayout=-1;
@@ -81,6 +96,7 @@ function render(){
       // CAF may adopt the load after our first valid draw. Acknowledgement
       // polling must not depend on another picture being produced.
       if(!reported&&channel?.rendered(scene.sources)){reported=true;message('');}
+      renderTiming(fit);
     }catch(error){failed=true;message(error.message);channel?.failed(error.message);}
   }
   // Reuse the existing animation loop, including while video is waiting.
@@ -89,7 +105,7 @@ function render(){
 }
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
-  if(newLoad){reported=false;resetFrameOwner();}
+  if(newLoad){reported=false;resetFrameOwner();hudKey='';hudLastAt=-1;hudContext?.clearRect(0,0,hud.width,hud.height);}
   const nextGeometry=quads(next);
   if(newLoad||!scene||next.width!==scene.width||next.height!==scene.height||JSON.stringify(nextGeometry)!==JSON.stringify(geometry)){
     geometry=nextGeometry;layoutRevision++;

@@ -288,7 +288,7 @@ class AppState(
     internal fun reportCastTowerBounds(x: Float, y: Float, width: Float, height: Float) {
         castTowerBounds = app.apexview.cast.CastTimingProtocol.Panel(x, y, width, height)
     }
-    internal val castTimingEpoch get() = castCoordinator.clockEpoch
+    internal val castTimingEpoch get() = if (localChosen) castCoordinator.clockEpoch else googleTimingEpoch
     private var localLoadId: String
         get() = castCoordinator.playbackId
         set(value) {
@@ -313,6 +313,25 @@ class AppState(
     private var googleHasPlayed by mutableStateOf(false)
     private var googleLoadId = ""
     private var googleRenderingAckId: String? = null
+    private val googleTimingNegotiation = app.apexview.cast.GoogleTimingNegotiation()
+    private var googleTimingNegotiationJob: Job? = null
+    private var googleTimingLoadId: String? = null
+    private var googleTimingAckId: String? = null
+    private var googleTimingEpoch = 0L
+    private var googleTimingSendSerial = 0L
+    private var googleTimingSending = false
+    private var googleTimingRefresh: (() -> Unit)? = null
+    private fun googleTimingCandidate(): Boolean =
+        app.apexview.cast.GoogleTimingExperiment.requested && !localChosen &&
+            usesLayoutCastReceiver && googleTimingNegotiation.supports(mapMode)
+    private fun clearGoogleTimingLoad() {
+        googleTimingLoadId = null
+        googleTimingAckId = null
+        googleTimingEpoch = 0L
+        googleTimingSendSerial++
+        googleTimingSending = false
+        googleTimingRefresh = null
+    }
     private val googleReceiverStats = app.apexview.cast.GoogleReceiverStatsGate()
     private val googlePendingControls = app.apexview.cast.GooglePendingLoadControls()
     private var googleSettingsAppliedId: String? = null
@@ -406,7 +425,8 @@ class AppState(
                 message = castStatus
             }
             if (app.apexview.cast.CastRecoveryPolicy.canHandOffGoogle(matches,
-                    remote.isPlaying || remote.isPaused, usesLayoutCastReceiver, castSceneConfirmed) && !googleHasPlayed) {
+                    remote.isPlaying || remote.isPaused, usesLayoutCastReceiver, castSceneConfirmed) &&
+                (googleTimingLoadId != googleLoadId || googleTimingAckId == googleLoadId) && !googleHasPlayed) {
                 googleHasPlayed = true
                 googleLoadWatchdog?.cancel(); googleLoadWatchdog = null
                 handOffCastPlayback(remote.approximateStreamPosition, remote.streamDuration)
@@ -929,6 +949,9 @@ class AppState(
     fun onGoogleCastSessionAvailable(session: com.google.android.gms.cast.framework.CastSession) {
         if (localChosen || !googleCastSelected) return
         if (googleCastSession !== session) {
+            googleTimingNegotiationJob?.cancel(); googleTimingNegotiationJob = null
+            googleTimingNegotiation.reset()
+            clearGoogleTimingLoad()
             googleVideoOnlyConsent = false
             castVideoOnlyOffer = false
             // A new SDK session cannot inherit the previous receiver's
@@ -950,6 +973,27 @@ class AppState(
                 if (googleCastSession !== session || localChosen) return@setMessageReceivedCallbacks
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return@setMessageReceivedCallbacks
                 when (event.optString("type")) {
+                    "timingCapabilities" -> googleTimingNegotiation.accept(event)
+                    "timingDrawn" -> {
+                        if (googleTimingLoadId == googleLoadId && googleLoadId.isNotEmpty() &&
+                            event.optString("playbackId") == googleLoadId &&
+                            event.optLong("epoch", -1L) == googleTimingEpoch &&
+                            event.optInt("version", -1) == 1 &&
+                            event.optLong("sequence", -1L) > 0L &&
+                            event.optInt("rows", -1) in 0..24 && event.optInt("cars", -1) in 0..24) {
+                            googleTimingAckId = googleLoadId
+                            googleRemoteCallback.onStatusUpdated()
+                        }
+                    }
+                    "timingResync" -> {
+                        if (googleTimingLoadId == googleLoadId && event.optString("playbackId") == googleLoadId) {
+                            googleTimingEpoch++
+                            googleTimingAckId = null
+                            googleTimingSendSerial++
+                            googleTimingSending = false
+                            googleTimingRefresh?.invoke()
+                        }
+                    }
                     "rendering" -> {
                         // Receiver ACK and CAF status can arrive in either order.
                         // Retain only the current identity; onStatusUpdated still
@@ -989,13 +1033,35 @@ class AppState(
                 }
             }
         }.onFailure { android.util.Log.w("PitwallCast", "Scene channel registration failed: ${it.javaClass.simpleName}") }
-        val baked = bakedCastSession
-        val relay = castRelay
-        if (baked != null) { if (baked.playable) loadGoogleBakedCast(baked) }
-        else if (relay != null) loadGoogleCastMedia(relay) else startFullSceneCast()
+        fun proceed() {
+            if (googleCastSession !== session || localChosen) return
+            val baked = bakedCastSession
+            val relay = castRelay
+            if (baked != null) { if (baked.playable) loadGoogleBakedCast(baked) }
+            else if (relay != null) loadGoogleCastMedia(relay) else startFullSceneCast()
+        }
+        // Do not change default routing or delay standard receivers. This
+        // opt-in proof path waits for capability BEFORE selecting a route.
+        if (app.apexview.cast.GoogleTimingExperiment.requested && usesLayoutCastReceiver &&
+            googleTimingNegotiation.version == 0) {
+            if (googleTimingNegotiationJob?.isActive == true) return
+            googleTimingNegotiationJob = scope.launch {
+                runCatching { session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,
+                    googleTimingNegotiation.probe().toString()) }
+                repeat(15) {
+                    if (googleTimingNegotiation.version == 1) return@repeat
+                    kotlinx.coroutines.delay(100)
+                }
+                googleTimingNegotiationJob = null
+                proceed()
+            }
+        } else proceed()
     }
     fun onGoogleCastSessionEnded(session: com.google.android.gms.cast.framework.CastSession) {
         if (googleCastSession !== session) return
+        googleTimingNegotiationJob?.cancel(); googleTimingNegotiationJob = null
+        googleTimingNegotiation.reset()
+        clearGoogleTimingLoad()
         castVideoOnlyOffer = false
         googleVideoOnlyConsent = false
         googleCastRemoteClient?.unregisterCallback(googleRemoteCallback)
@@ -1069,7 +1135,7 @@ class AppState(
         // The CAF browser receiver renders VIDEO layout, not native timing overlays.
         // Preserve the legacy video-only choice, but never silently omit map/tower.
         if (app.apexview.cast.CastOverlayDeliveryPolicy.requiresVideoOnlyConsent(
-                overlayRoute, overlaysRequested) && !googleVideoOnlyConsent) {
+                overlayRoute, overlaysRequested) && !googleVideoOnlyConsent && !googleTimingCandidate()) {
             castVideoOnlyOffer = true
             castStatus = "Google Cast cannot show the map/tower on this stream. " +
                 "Use Pitwall Cast on Android TV for native overlays, or explicitly choose video-only Cast."
@@ -1416,6 +1482,7 @@ class AppState(
             putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, "Pitwall TV live scene")
             putString(com.google.android.gms.cast.MediaMetadata.KEY_SUBTITLE, "${session.feeds} feeds, map, tower and commentary")
         }
+        clearGoogleTimingLoad()
         googleLoadId = java.util.UUID.randomUUID().toString()
         googleRenderingAckId = null; googleSettingsAppliedId = null
         googlePendingControls.begin(googleLoadId)
@@ -1452,6 +1519,17 @@ class AppState(
         layoutScene: JSONObject? = if (usesLayoutCastReceiver) castVideoScene(relay.session) else null,
     ) {
         val client = googleCastRemoteClient ?: return
+        val timingDescriptor = if (googleTimingCandidate())
+            googleTimingNegotiation.loadDescriptor(mapMode) else null
+        // This typed relay owns the already validated clear archive session.
+        // No protected, native Widevine or baked producer uses this descriptor.
+        if (timingDescriptor == null && (towerOpen || mapMode != MapMode.OFF) && !googleVideoOnlyConsent) {
+            castVideoOnlyOffer = true
+            failGoogleCastLoad("The TV has no compatible timing overlay receiver. Choose Pitwall Cast or explicitly allow video-only Cast.")
+            castVideoOnlyOffer = true
+            castPickerOpen = true
+            return
+        }
         val url = relay.googleCastMediaUrl
         // The phone still serves the authorized archive relay after handoff.
         runCatching { app.apexview.cast.local.CastConnectionService.start(context) }
@@ -1470,7 +1548,9 @@ class AppState(
             putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, "ApexView MultiView")
             putString(com.google.android.gms.cast.MediaMetadata.KEY_SUBTITLE, "${relay.session.sourceLabels.size} F1 feeds · one HEVC stream")
         }
+        clearGoogleTimingLoad()
         googleLoadId = java.util.UUID.randomUUID().toString()
+        if (timingDescriptor != null) googleTimingLoadId = googleLoadId
         googleRenderingAckId = null; googleSettingsAppliedId = null
         googlePendingControls.begin(googleLoadId)
         val media = com.google.android.gms.cast.MediaInfo.Builder(url)
@@ -1479,6 +1559,7 @@ class AppState(
             .setMetadata(metadata)
             .setCustomData(JSONObject().apply {
                 if (layoutScene != null) put("pitwallScene", layoutScene)
+                if (timingDescriptor != null) put("pitwallTiming", timingDescriptor)
                 put("playbackId", googleLoadId)
             })
             .build()
@@ -1575,6 +1656,7 @@ class AppState(
         castRemoteBuffering = false
         castSceneConfirmed = false
         googleCastLoadedUrl = null
+        clearGoogleTimingLoad()
         googleLoadId = ""
         googleRenderingAckId = null; googleSettingsAppliedId = null
         googlePendingControls.begin(googleLoadId)
@@ -1889,6 +1971,11 @@ class AppState(
     // Playback controls, handoff, duration, video and wall-clock ownership are unchanged.
     internal fun castTimingFramePositionMs(): Long {
         val fallback = castFramePositionMs
+        if (!localChosen && googleTimingLoadId == googleLoadId && googleLoadId.isNotEmpty()) {
+            val remote = ownedGoogleRemoteClient()
+            if (remote != null && !googleLoading) return app.apexview.cast.CastMapCoverage.sampleWindowStart(
+                remote.approximateStreamPosition.coerceAtLeast(0L), remote.isPlaying, playbackSpeed)
+        }
         if (!localChosen || !castPlaybackHandedOff || bakedCastSession != null) return fallback
         val advancing = playing && !castRemoteBuffering
         val estimated = castTimingClockProbe.position(localLoadId, castTimingEpoch,
@@ -1912,6 +1999,56 @@ class AppState(
             // when a bounded transport queue rejects the completed batch.
             timing.requestFullRefresh()
             android.util.Log.w("PitwallCast", "Timing display update failed: ${it.javaClass.simpleName}")
+        }
+    }
+
+    /** One ordered optional batch in flight. Do not queue an unbounded CAF
+     * backlog if the remote message channel is slower than timing sampling. */
+    private fun publishGoogleCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
+        val id = googleTimingLoadId ?: return
+        val session = googleCastSession ?: return
+        if (id != googleLoadId || localChosen || googleLoading || !castSceneConfirmed ||
+            leaderTile()?.contentId != contentId || ownedGoogleRemoteClient() == null) return
+        if (!googleTimingCandidate()) {
+            failGoogleCastLoad("The selected overlay mode is not supported by this TV timing candidate. Playback returned to this device.")
+            return
+        }
+        if (googleTimingSending) return
+        googleTimingRefresh = timing::requestFullRefresh
+        val packets = try { timing.messages(id, app.apexview.cast.CastTimingProtocol.MAX_PREDICTION_STEPS) }
+        catch (_: Exception) { timing.requestFullRefresh(); return }
+        if (packets.isEmpty()) return
+        val serial = ++googleTimingSendSerial
+        googleTimingSending = true
+        fun valid() = serial == googleTimingSendSerial && googleTimingLoadId == id &&
+            googleCastSession === session && !localChosen
+        fun finish(success: Boolean) {
+            if (!valid()) return
+            googleTimingSending = false
+            if (!success) timing.requestFullRefresh()
+        }
+        fun send(index: Int) {
+            if (!valid()) return
+            if (index == packets.size) { finish(true); return }
+            try {
+                val body = JSONObject().put("type","timing").put("playbackId",id).put("packet",packets[index])
+                session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,body.toString())
+                    .setResultCallback { result ->
+                        if (valid()) {
+                            if (result.isSuccess) send(index+1) else finish(false)
+                        }
+                    }
+            } catch (_: Exception) { finish(false) }
+        }
+        send(0)
+        scope.launch {
+            kotlinx.coroutines.delay(2_000L)
+            if (valid() && googleTimingSending) {
+                // Retire this serial before admitting a replacement batch.
+                googleTimingSendSerial++
+                googleTimingSending = false
+                timing.requestFullRefresh()
+            }
         }
     }
 
@@ -1974,11 +2111,12 @@ class AppState(
                     }
                 }
                 publishLocalCastTiming(timing, contentId)
+                publishGoogleCastTiming(timing, contentId)
                 if (++loops == (if (localChosen && localTimingSupported) 150 else 30) && !castSceneConfirmed) {
                     castStatus = "TV has not confirmed layout rendering. Check the TV receiver screen and retry casting."
                     message = castStatus
                 }
-                kotlinx.coroutines.delay(if (localChosen && localTimingSupported) 100L else 500L)
+                kotlinx.coroutines.delay(if (localChosen && localTimingSupported || googleTimingLoadId != null) 100L else 500L)
             }
         }
     }
@@ -8332,6 +8470,13 @@ class AppState(
 
     fun seekTo(targetMs: Long) {
         invalidateReplayPreviewWork()
+        if (googleTimingLoadId != null) {
+            googleTimingEpoch++
+            googleTimingAckId = null
+            googleTimingSendSerial++
+            googleTimingSending = false
+            googleTimingRefresh?.invoke()
+        }
         // Coalesce only expensive composition/Cast rebuilds. Native direct
         // playback keeps the immediate exact Media3 seek path. The fixed
         // window is not extended by later requests, so scrubbing cannot starve.

@@ -1,4 +1,5 @@
 import {validateScene,quads} from './receiver-model.mjs';
+import {ReceiverTimingState} from './timing-receiver.mjs';
 export const NAMESPACE='urn:x-cast:app.pitwall.scene';
 
 /** Drawing a cached paused picture at display rate wastes GPU work. Keep the
@@ -17,6 +18,8 @@ export class ReceiverDrawGate {
 export function attachCastScene(context, framework, video, onScene, onError) {
   const manager=context.getPlayerManager();
   let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1, lastAdoptionProbeMs=-1;
+  const timing=new ReceiverTimingState(), capabilities=new Map();
+  let timingAck='', lastResync=-1;
   const adopted=()=>{
     const current=manager.getMediaInformation();
     return (!contentId||current?.contentId===contentId)&&(!playbackId||current?.customData?.playbackId===playbackId);
@@ -52,7 +55,14 @@ export function attachCastScene(context, framework, video, onScene, onError) {
       const next=validate(data?.pitwallScene,isBaked);
       const id=data?.playbackId??'';
       if(typeof id!=='string'||id.length>80)throw Error('Invalid Cast playback identity.');
+      const descriptor=data?.pitwallTiming;
+      if(descriptor!==undefined){
+        if(isBaked||!id||descriptor?.version!==1||
+          capabilities.get(request.senderId)!==descriptor.nonce)throw Error('Timing capability was not negotiated for this load.');
+      }
       playbackId=id; contentId=request.media?.contentId??''; baked=isBaked;
+      timing.reset();timingAck='';lastResync=-1;
+      if(descriptor!==undefined)timing.begin(id,request.senderId);
       statsSequence=0;lastStatsMs=-1;lastAdoptionProbeMs=-1;
       onScene(next,true);
       return request;
@@ -61,13 +71,38 @@ export function attachCastScene(context, framework, video, onScene, onError) {
   context.addCustomMessageListener(NAMESPACE,event=>{
     try {
       const data=typeof event.data==='string'?JSON.parse(event.data):event.data;
-      if(data?.type==='scene'&&(!playbackId||data.playbackId===playbackId)&&!baked)
+      if(data?.type==='timingHello'&&data.version===1&&typeof data.nonce==='string'&&data.nonce.length<=64){
+        if(!capabilities.has(event.senderId)&&capabilities.size>=4)capabilities.delete(capabilities.keys().next().value);
+        capabilities.set(event.senderId,data.nonce);
+        context.sendCustomMessage(NAMESPACE,event.senderId,{type:'timingCapabilities',version:1,
+          nonce:data.nonce,modes:['OFF','TRACK'],tower:true});
+      }else if(data?.type==='timing'){
+        if(adopted())timing.accept(data,event.senderId,performance.now());
+      }else if(data?.type==='scene'&&(!playbackId||data.playbackId===playbackId)&&!baked)
         onScene(validate(data.scene,false),false);
     } catch(error){report(error.message,event.senderId);}
   });
-  manager.addEventListener(framework.events.EventType.ERROR,()=>report('Receiver media playback failed. Check HEVC support and the phone connection.'));
+  manager.addEventListener(framework.events.EventType.ERROR,()=>{timing.reset();report('Receiver media playback failed. Check HEVC support and the phone connection.');});
+  video.addEventListener?.('seeking',()=>{
+    if(!timing.id||!adopted())return;
+    timing.seek();timingAck='';
+    const now=performance.now();
+    if(lastResync<0||now-lastResync>=250){
+      lastResync=now;
+      context.sendCustomMessage(NAMESPACE,timing.sender,{type:'timingResync',playbackId:timing.id});
+    }
+  });
   context.start({mediaElement:video,customNamespaces:{[NAMESPACE]:framework.system.MessageType.JSON}});
   return {
+    timingSnapshot:now=>timing.id&&adopted()&&video.readyState>=2&&!video.seeking?
+      timing.snapshot(now,video.currentTime*1000,!video.paused):null,
+    timingDrawn:result=>{
+      if(!result||!timing.id||!adopted()||result.epoch!==timing.epoch||result.sequence!==timing.sequence)return;
+      const key=result.epoch+':'+result.sequence;
+      if(key===timingAck)return;
+      timingAck=key;
+      context.sendCustomMessage(NAMESPACE,timing.sender,{type:'timingDrawn',playbackId:timing.id,...result});
+    },
     rendered:sources=>{
       // The CAF player must have adopted this exact media, not the previous
       // load whose final frame can remain visible during preparation.
