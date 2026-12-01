@@ -88,7 +88,11 @@ internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x:
     }
 }
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>)
-internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame)
+internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame) {
+    var contentRevision:()->Long={0L}
+        private set
+    fun withRevision(read:()->Long)=OverlaySpriteSource(clock,build).also{it.contentRevision=read}
+}
 
 /** Main-owner exact equality, including ordered transforms and immutable asset identity.
  * Output replacement always resets the gate even if the picture is unchanged. */
@@ -148,6 +152,7 @@ internal class OverlayFrameTicker(private val view: View,
     private var attached = false
     private var dirty = true
     private var lastTime = Long.MIN_VALUE
+    private var lastRevision=Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
     private var unchangedFrames = 0
     private val coordinated=OverlayAtlasExperiment.coordinated
@@ -219,8 +224,11 @@ internal class OverlayFrameTicker(private val view: View,
             if (current != null && view.width > 0 && view.height > 0 && view.isShown &&
                 view.windowVisibility == View.VISIBLE) {
                 val now = current.clock()
-                unchangedFrames = if (dirty || now != lastTime) 0 else (unchangedFrames + 1).coerceAtMost(4)
-                if (dirty || (now != lastTime && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
+                val revision=current.contentRevision()
+                val revised=revision!=lastRevision
+                val changedClock=now!=lastTime
+                unchangedFrames = if (dirty || revised || changedClock) 0 else (unchangedFrames + 1).coerceAtMost(4)
+                if (dirty || revised || (changedClock && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
                     validate(frame)
@@ -230,7 +238,7 @@ internal class OverlayFrameTicker(private val view: View,
                         submissions.markSubmitted(frame)
                     }
                     probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0)
-                    lastTime = now; lastFrameNs = frameTimeNanos; dirty = false
+                    lastTime = now;lastRevision=revision; lastFrameNs = frameTimeNanos; dirty = false
                 }
             } else {
                 // Visibility/zero-size transitions invalidate the last picture.

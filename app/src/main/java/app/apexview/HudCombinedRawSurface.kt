@@ -16,15 +16,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** Main-thread owner of exactly two bounded panel sources. The registered
  * renderer receives one immutable frame, with both panel clocks captured
  * once. No new video producer, no drawing into the video decoder surface. */
 internal class HudCombinedRawCoordinator {
     private class Entry(val token:Any,var source:OverlaySpriteSource,
-        var position:Offset?=null,var width:Int=0,var height:Int=0,var time:Long=0L)
+        var position:Offset?=null,var width:Int=0,var height:Int=0,var time:Long=0L,var contentRevision:Long=Long.MIN_VALUE)
     private val entries=LinkedHashMap<String,Entry>(2)
     private var origin:Offset?=null
     private var revision=0L
@@ -53,7 +51,8 @@ internal class HudCombinedRawCoordinator {
     val source=OverlaySpriteSource({
         for(entry in entries.values){
             val next=entry.source.clock()
-            if(next!=entry.time){entry.time=next;revision++}
+            val content=entry.source.contentRevision()
+            if(next!=entry.time||content!=entry.contentRevision){entry.time=next;entry.contentRevision=content;revision++}
         }
         revision
     }){_,width,height ->

@@ -2661,6 +2661,7 @@ class AppState(
     // Main owns epoch changes; IO readers observe the scalar only. A normal
     // advancing media clock does not create a new preview generation.
     private val replayPreviewGeneration = java.util.concurrent.atomic.AtomicLong()
+    internal val hudClockEpoch:Long get()=replayPreviewGeneration.get()
     private fun invalidateReplayPreviewWork() {
         replayPreviewGeneration.incrementAndGet()
         replayPreviewWrite?.cancel()
@@ -8571,6 +8572,7 @@ class AppState(
     }
 
     fun goLive() {
+        invalidateReplayPreviewWork()
         cancelCastQualityRestart()
         cancelControlSeek()
         if (nativeComposedCast != null) { prepareNativeComposedCast(tiles.toList(), liveEdge = true); return }

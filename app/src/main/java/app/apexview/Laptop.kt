@@ -225,7 +225,8 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
         val probe = OverlayPerformanceProbe("phone-tv-tower-sample")
         var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
         while (true) {
-            val now = sharedHudClock?.motion?.value ?: app.mapTimeMs() ?: 0L
+            val sampleEpoch=app.hudClockEpoch
+            val now = sharedHudClock?.metadata?.value ?: app.mapTimeMs() ?: 0L
             // Capture mutable Compose state on main before entering the worker.
             // Newly loaded speed data must still appear at a paused playhead.
             val source = currentTiming
@@ -241,7 +242,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
             // If a newer immutable timing publication arrived during sampling,
             // do not publish the superseded result over its current state.
             // The existing display survives until the next complete sample.
-            if (currentTiming === source && (sample == null || !sample!!.visuallyEquals(next))) {
+            if (app.hudClockEpoch==sampleEpoch && currentTiming === source && (sample == null || !sample!!.visuallyEquals(next))) {
                 sample = next
             }
             delay(if (app.isTv) 250L else 500L)
