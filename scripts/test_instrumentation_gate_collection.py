@@ -271,7 +271,8 @@ exit 0
     def test_minified_native_runtime_is_independently_mandatory(self):
         result, calls = self.run_runner([], minified=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[-1], "MinifiedNativeRuntimeAndroidTest")
+        self.assertIn("MinifiedNativeRuntimeAndroidTest",calls)
+        self.assertEqual(calls[-1],"R4RouteOwnershipSoakAndroidTest")
         result, calls = self.run_runner(["MinifiedNativeRuntimeAndroidTest"], minified=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Mandatory instrumentation failed: MinifiedNativeRuntimeAndroidTest", result.stderr)

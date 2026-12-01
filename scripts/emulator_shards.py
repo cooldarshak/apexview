@@ -21,7 +21,7 @@ HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50", "raw50",
               "hud-map25", "hud-tower25", "hud-combined25", "raw25")
 
 def shards(proof):
-    return SHARDS + (("minified",) if proof else ())
+    return SHARDS + (("minified","route-soak") if proof else ())
 def matrix(layout, proof):
     if layout not in ("serial", "parallel", "equivalence") or (layout == "equivalence" and not proof):
         raise ValueError("duplicated serial/parallel equivalence allowed only for non-distributable proof")
@@ -62,6 +62,7 @@ def expected_gates(mode, proof):
         gate("ArchiveStartupPlaybackAndroidTest",3),gate("BakedCastEncodedAvAndroidTest",1),
         gate("CastLifecycleAndroidTest",1),tls]
     minified = [gate("R4UpgradeSeedAndroidTest",1),gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
+    route_soak=[gate("R4RouteOwnershipSoakAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]
     long = [gate("OverlayProductionComparisonAndroidTest",1,s,"long50") for s in ("OFF","BOTH","MAP","TOWER")]
     history = [gate("OverlayProductionComparisonAndroidTest",1,"BOTH",p) for p in ("history50","cadence50")]
@@ -72,11 +73,11 @@ def expected_gates(mode, proof):
         return [g.replace("atlas50|","atlas25|").replace("coord50|","coord25|").replace("surface50|","surface25|") for g in gates]
     raw50=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw50") for s in ("MAP","TOWER","BOTH")]
     raw25=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw25") for s in ("MAP","TOWER","BOTH")]
-    return {"full":integration+smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[g for shard in FULL_SHARDS for g in expected_gates(shard,proof)]+minified, "integration":integration,
+    return {"full":integration+smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[g for shard in FULL_SHARDS for g in expected_gates(shard,proof)]+minified+route_soak, "integration":integration,
             "smoke25":smoke,"long50":long,"history-cadence":history,"history50":[history[0]],"cadence50":[history[1]],"hud50":hud,"surface50":surfaces,
             "hud-map50":[hud[0]],"hud-tower50":[hud[1]],"hud-combined50":[hud[2]]+surfaces,
             "hud-map25":at25([hud[0]]),"hud-tower25":at25([hud[1]]),"hud-combined25":at25([hud[2]]+surfaces),
-            "raw50":raw50,"raw25":raw25,"minified":minified}[mode]
+            "raw50":raw50,"raw25":raw25,"minified":minified,"route-soak":route_soak}[mode]
 
 def expected_trials(mode):
     if mode in FULL_SHARDS:
@@ -103,7 +104,7 @@ def expected_trials(mode):
             "hud-map25":at25([t for t in hud if t[:2]==("atlas50","MAP")]),
             "hud-tower25":at25([t for t in hud if t[:2]==("atlas50","TOWER")]),
             "hud-combined25":at25([t for t in hud if t[0]=="coord50"]+surfaces),
-            "raw50":raw50,"raw25":raw25,"minified":[],"integration":[],"tls-only":[]}[mode]
+            "raw50":raw50,"raw25":raw25,"minified":[],"route-soak":[],"integration":[],"tls-only":[]}[mode]
 
 def digest(path):
     with Path(path).open("rb") as f:

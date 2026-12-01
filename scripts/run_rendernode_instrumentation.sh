@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off|route-soak) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -84,6 +84,7 @@ run_required_instrumentation() {
     *ArchiveStartupPlaybackAndroidTest) limit=900 ;;
     *SurfaceDecoderSceneInstrumentationTest) limit=600 ;;
     *MinifiedNativeRuntimeAndroidTest) limit=180 ;;
+    *R4RouteOwnershipSoakAndroidTest) limit=3000 ;;
   esac
   for attempt in 1 2; do
     wait_for_android_services || return 1
@@ -590,5 +591,12 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
     fi
     cat "$minified_report" >> "$report"
   fi
+fi
+if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
+  # Serial runs must restore debug before invoking its nonshipping proof host.
+  if [[ "$mode" == full ]]; then timeout --kill-after=15s 120s adb install -r "$apk" >> "$report" 2>&1; fi
+  route_report="$RUNNER_TEMP/pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
+  run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
+  cat "$route_report" >> "$report"
 fi
 finish_gates

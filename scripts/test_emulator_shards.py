@@ -7,7 +7,7 @@ from emulator_shards import matrix, expected_gates, expected_trials, shards, sea
 
 class ShardsTest(unittest.TestCase):
     def test_layouts(self):
-        for layout,n in (("serial",3),("parallel",45),("equivalence",47)):
+        for layout,n in (("serial",3),("parallel",47),("equivalence",49)):
             rows=matrix(layout,True)["include"]
             self.assertEqual(len(rows),n)
             self.assertEqual(len({r["artifact_id"] for r in rows}),n)
