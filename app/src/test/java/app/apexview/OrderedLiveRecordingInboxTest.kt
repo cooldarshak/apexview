@@ -76,6 +76,39 @@ class OrderedLiveRecordingInboxTest {
         assertTrue(executed)
     }
 
+    @Test fun timedOutRetirementDiscardsQueuedDiskWritesAndRegistration() = runBlocking {
+        val inbox = OrderedLiveRecordingInbox(4, 32)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val file = java.io.File.createTempFile("pitwall-retire", ".txt")
+        val worker = launch(Dispatchers.IO) { inbox.consume() }
+        try {
+            assertTrue(inbox.offer(1) {
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                file.appendText("a")
+            })
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertTrue(inbox.offer(1) { file.appendText("b") })
+            val registration = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { inbox.call(0) { file.readText() } }
+            }
+            inbox.abortPending()
+            assertTrue(registration.await().exceptionOrNull() is LiveRecordingAdmissionException)
+            assertFalse(inbox.offer(1) {})
+            assertTrue(inbox.fields().contains("recordingItems=1 "))
+            release.countDown()
+            worker.join()
+            assertEquals("a", file.readText())
+            assertTrue(inbox.fields().contains("recordingItems=0 "))
+        } finally {
+            release.countDown()
+            inbox.abortPending()
+            worker.join()
+            file.delete()
+        }
+    }
+
     @Test fun failedBarrierDoesNotPreventRetirementOrNextCommand() = runBlocking {
         val inbox=OrderedLiveRecordingInbox()
         val worker=launch(Dispatchers.IO) { inbox.consume() }

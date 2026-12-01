@@ -43,6 +43,30 @@ class ReplayCoreCacheTest {
         assertTrue(afterSeek.outline.isEmpty())
         assertEquals(1, afterSeek.laps.getValue("1").at(181_000L)?.position)
         assertNull(preview.previewAt(300_000L))
+        // Exercise real checkpoint decoding and independent panel selection,
+        // not only a previously decoded in-memory preview.
+        repeat(100) { index ->
+            val position = when (index % 3) {
+                0 -> 140_000L
+                1 -> 180_000L
+                else -> 400_000L
+            }
+            val restored = cache.readPreview(position,
+                playhead = ReplayPlayhead(position, position + 1_000L, 0L)) {}
+            when (index % 3) {
+                0 -> {
+                    val both = requireNotNull(restored)
+                    assertEquals(track.at(141_000L), both.tracks.getValue("1").at(141_000L))
+                    assertEquals(1, both.laps.getValue("1").at(141_000L)?.position)
+                }
+                1 -> {
+                    val towerOnly = requireNotNull(restored)
+                    assertTrue(towerOnly.tracks.isEmpty())
+                    assertEquals(1, towerOnly.laps.getValue("1").at(181_000L)?.position)
+                }
+                else -> assertNull(restored)
+            }
+        }
     }
 
     @Test fun separateCheckpointsWithDifferentSourceOrClockAreNeverCombined() {

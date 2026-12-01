@@ -43,7 +43,8 @@ class OriginRecoveryDataSourceTest {
         }
         override fun getUri(): Uri = uri
         override fun addTransferListener(transferListener: TransferListener) = Unit
-        override fun close() { closes++ }
+        var closeFailure: Exception? = null
+        override fun close() { closes++; closeFailure?.let { throw it } }
     }
     private fun wrap(source: Source, gate: OriginRecoveryGate, speculative: Boolean = false) =
         OriginRecoveryDataSource(source, gate, ::observe, speculative)
@@ -95,6 +96,22 @@ class OriginRecoveryDataSourceTest {
         assertSame(post, source.opened)
         assertTrue(gate.acquire(key, ::observe).probe)
     }
+    @Test fun failedCloseDoesNotReleaseProbeUntilVerifiedRetry() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val source = Source(uri)
+        val probe = wrap(source, gate)
+        probe.open(spec)
+        probe.read(ByteArray(2), 0, 2)
+        source.closeFailure = java.io.IOException("fixture close failure")
+        assertThrows(java.io.IOException::class.java) { probe.close() }
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        source.closeFailure = null
+        probe.close()
+        assertEquals(2, source.closes)
+        assertFalse(gate.acquire(key, ::observe).probe)
+    }
+
     @Test fun eofDoesNotReleaseProbeUntilTransportCloses() {
         val gate=OriginRecoveryGate(cooldownMs=0)
         gate.complete(gate.acquire(key,::observe),OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,observe())

@@ -93,6 +93,19 @@ internal class OrderedLiveRecordingInbox(
 
     @Synchronized fun fields()=" recordingItems=$items recordingChars=$chars recordingPeakItems=$peakItems recordingPeakChars=$peakChars recordingAdmitted=$admitted recordingRejected=$rejected recordingCompleted=$completed recordingMaxQueueNs=$maxQueueNs recordingMaxServiceNs=$maxServiceNs"
 
+    /** Stop accepting and discard queued work, without releasing the running owner's budget. */
+    fun abortPending() {
+        val abandoned = synchronized(this) {
+            closed = true
+            commands.toList().also { commands.clear() }
+        }
+        wake.close()
+        abandoned.forEach { pending ->
+            try { pending.discard() }
+            finally { consumed(pending) }
+        }
+    }
+
     // Graceful retirement rejects new admission but drains accepted commands.
     fun finish() {
         synchronized(this){closed=true}

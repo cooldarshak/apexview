@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -367,7 +368,15 @@ object LiveConnection {
                 if (owner == generation) ready = false
                 actor.inbox.finish()
                 withContext(NonCancellable) {
-                    worker.join()
+                    if (withTimeoutOrNull(2_500L) { worker.join(); true } != true) {
+                        // An uninterruptible filesystem operation must not permit a
+                        // second writer. Drop queued work and keep the lifetime
+                        // mutex quarantined until the running owner really exits.
+                        actor.inbox.abortPending()
+                        worker.cancel()
+                        Log.w(TAG, "LIVE_RECORDING_QUARANTINE " + actor.inbox.fields())
+                        worker.join()
+                    }
                     Log.i(TAG,"LIVE_RECORDING_RETIRE "+actor.inbox.fields())
                     retireRecording()
                 }
