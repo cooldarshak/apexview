@@ -2,6 +2,7 @@ package app.apexview
 
 import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
+import app.apexview.scene.BakedVisualText
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -113,7 +114,8 @@ fun LaptopPanel(app: AppState, timing: SessionTiming?, modifier: Modifier) {
  * while the clock is stopped, and goes at the chequered flag. Races have laps, not a countdown.
  */
 @Composable
-fun SessionCountdown(app: AppState, timing: SessionTiming, style: TextStyle, modifier: Modifier = Modifier) {
+fun SessionCountdown(app: AppState, timing: SessionTiming, style: TextStyle, modifier: Modifier = Modifier,
+    bakedRole:String?=null) {
     if (timing.isRace) return
     // The picture clock has sub-second precision, but the visible countdown changes only
     // once per second (or when a flag pauses it). Do the cheap clock lookup frequently
@@ -129,8 +131,8 @@ fun SessionCountdown(app: AppState, timing: SessionTiming, style: TextStyle, mod
         }
     }
     val shown = display ?: return
-    Text(
-        shown.text,
+    BakedVisualText(
+        role=bakedRole,text=shown.text,
         style = style.copy(color = if (shown.running) Ink.primary else Ink.secondary, fontFeatureSettings = "tnum"),
         maxLines = 1,
         modifier = modifier,
@@ -316,7 +318,8 @@ internal fun TimingTowerContents(
             }
             var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
             val bakedOwned=LocalBakedViewerRevisions.current!=null
-            if(bakedOwned)BakedUnknownLayer() // independent LazyColumn focus/ripple and panel chrome
+            // The actual panel backdrop and each visible row's interaction
+            // owner are now registered separately; no blanket unknown layer.
             val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current

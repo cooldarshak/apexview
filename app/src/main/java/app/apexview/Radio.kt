@@ -1,5 +1,8 @@
 package app.apexview
 
+import app.apexview.scene.BakedUnknownLayer
+import app.apexview.scene.bakedVisual
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -350,12 +353,20 @@ internal fun FloatingPanel(
     var rawH by remember { mutableFloatStateOf(0f) }
     var boxW by remember { mutableFloatStateOf(0f) }
     var boxH by remember { mutableFloatStateOf(0f) }
+    // Tower backdrop is static, with exact size, position, clipping and
+    // group opacity. Its content has independent owners. Editing handles
+    // still retain their original animation/interaction and fail closed.
+    val ownedTower=if(tower)Modifier.bakedVisual("tower-panel",
+        listOf(spot.x,spot.y,shownWidthPx,shownHeightPx,opacity,locked,app.arranging,
+            density.density,density.fontScale,Color.Black.copy(alpha=0.72f),16f))else Modifier
+    if(tower && !locked && app.arranging)BakedUnknownLayer()
     Box(
         Modifier
             .offset { IntOffset(spot.x.roundToInt(), spot.y.roundToInt()) }
             .then(modifier)
             .then(if (opacity < 1f) Modifier.graphicsLayer { alpha = opacity.coerceIn(0f, 1f) } else Modifier)
             .onSizeChanged { boxW = it.width.toFloat(); boxH = it.height.toFloat() }
+            .then(ownedTower)
     ) {
         Column(
             Modifier

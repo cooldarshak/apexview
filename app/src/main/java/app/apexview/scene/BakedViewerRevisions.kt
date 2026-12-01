@@ -9,38 +9,53 @@ import androidx.compose.runtime.remember
  * duplicate roles, incomplete layout and uncommitted descendant revisions all
  * prohibit reuse. Bound the registry even while old transitions are exiting. */
 internal class BakedViewerRevisions {
-    private data class Child(val role:String?,val read:()->Long?)
+    private data class Child(val role:String?,val supplemental:Boolean,val read:()->Long?)
     private val children=LinkedHashMap<Any,Child>()
     private var overflow=0
     private var generation=0L
     private var rootKey:List<Any?>?=null
     private var expected:Set<String> = emptySet()
     private var recorded:List<Long>?=null
+    private var nextRole=0L
+    fun allocateRole(prefix:String):String="$prefix:${++nextRole}"
     fun configure(key:List<Any?>,roles:Set<String>){
         if(rootKey!=key || expected!=roles){
             rootKey=key.toList();expected=roles.toSet();generation++;recorded=null
         }
     }
-    fun add(token:Any,role:String?,read:()->Long?):Boolean{
+    fun add(token:Any,role:String?,read:()->Long?):Boolean=register(token,role,false,read)
+    // Supplemental owners are instantiated at actual visual branches. They
+    // cannot satisfy a required map/tower slot or silently replace one.
+    fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read)
+    private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?):Boolean{
         check(token !in children)
         if(children.size>=64){overflow++;generation++;recorded=null;return false}
-        children[token]=Child(role,read);generation++;recorded=null;return true
+        children[token]=Child(role,supplemental,read);generation++;recorded=null;return true
     }
     fun remove(token:Any,admitted:Boolean){
         if(admitted){check(children.remove(token)!=null)}else{check(overflow>0);overflow--}
         generation++;recorded=null
     }
     private fun current():List<Long>?{
-        if(rootKey==null||overflow!=0||children.size!=expected.size)return null
-        val result=ArrayList<Long>(1+expected.size)
+        if(rootKey==null||overflow!=0)return null
+        val result=ArrayList<Long>(1+children.size)
         result+=generation
         val seen=HashSet<String>()
-        for(child in children.values.sortedBy{it.role}){
+        val required=HashSet<String>()
+        // Registration order is retained; the root key also encodes actual
+        // tile/panel order and transforms. Membership changes advance generation.
+        for(child in children.values){
             val role=child.role?:return null
-            if(role !in expected||!seen.add(role))return null
-            result+=child.read()?:return null
+            if(!seen.add(role))return null
+            if(child.supplemental){
+                if(role in expected)return null
+            }else{
+                if(role !in expected)return null
+                required.add(role)
+            }
+            result+=try{child.read()?:return null}catch(_:RuntimeException){return null}
         }
-        return result
+        return result.takeIf{required==expected}
     }
     fun invalidate(){recorded=null}
     fun recorded(){recorded=current()}

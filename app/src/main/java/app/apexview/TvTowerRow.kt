@@ -5,6 +5,8 @@ import android.graphics.Typeface
 import android.os.Trace
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
+import app.apexview.scene.rememberBakedInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,7 +43,10 @@ internal fun TvTowerRow(
             state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, tyre?.compound, tyre?.laps) {
             TowerAccessibilitySummary.prepare(driver?.tla ?: number, state, tyre)
         }
-        Box(Modifier.fillMaxWidth().height(rowHeight).tvFocusRing().clickable(onClick = onClick)
+        val interaction=rememberBakedInteractionSource("tower-row:$number")
+        val click=if(interaction==null)Modifier.clickable(onClick=onClick)
+            else Modifier.clickable(interactionSource=interaction,indication=LocalIndication.current,onClick=onClick)
+        Box(Modifier.fillMaxWidth().height(rowHeight).tvFocusRing().then(click)
             .semantics { contentDescription = summary }.clipToBounds())
         return
     }

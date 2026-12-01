@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import app.apexview.scene.BakedVisualOwner
+import app.apexview.scene.BakedTrackedText
+import app.apexview.scene.rememberBakedVisualOwner
+import app.apexview.scene.bakedVisualOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
@@ -202,6 +206,7 @@ fun OnboardInfoBadge(
     compact: Boolean = false,
     availableWidthDp: Float = 250f,
     badgeClock: State<Long>? = null,
+    bakedRole:String?=null,
 ) {
     // Keep the timing data lifecycle unchanged; visibility only controls the badge.
     val metrics = app.settings.onboardMetrics
@@ -239,7 +244,7 @@ fun OnboardInfoBadge(
         sectorData = (if (completed) state?.lapSectors else state?.sectors)
             .takeIf { OnboardMetric.SECTORS in metrics },
         team = team, scale = scale, compact = compact, opacity = app.onboardBadgeOpacity,
-        modifier = modifier, showSectors = OnboardMetric.SECTORS in metrics,
+        modifier = modifier, showSectors = OnboardMetric.SECTORS in metrics,bakedRole=bakedRole,
     )
 }
 
@@ -270,6 +275,7 @@ internal fun OnboardBadgeContent(
     gapText: String?, speedText: String?, sectorData: List<SectorCell?>?,
     team: Color, scale: Float, compact: Boolean, opacity: Float, modifier: Modifier = Modifier,
     showSectors: Boolean = true,
+    bakedRole:String?=null,
 ) {
     val summary = remember(number, shownName, position, lapClock?.first, gapText, speedText, sectorData) {
         onboardBadgeDescription(number, shownName, position, lapClock?.first, gapText, speedText, sectorData)
@@ -277,8 +283,17 @@ internal fun OnboardBadgeContent(
     val font = (if (compact) 10f else 13f) * scale / SpeedReadoutScale.DEFAULT
     val miniFont = font * (if (compact) 0.82f else 0.88f)
     val gap = if (compact) 2.dp else 5.dp
+    val expected=buildMap<String,String>{
+        position?.let{put("position",it.toString())}
+        put("number",number);put("name",shownName)
+        lapClock?.let{put("lap",it.first)}
+        gapText?.let{put("gap",it)}
+        speedText?.let{put("speed",it)}
+    }
+    val visual=rememberBakedVisualOwner(bakedRole,listOf(number,shownName,position,lapClock,gapText,speedText,
+        sectorData?.take(3)?.map{it?.pace},team,scale,compact,opacity,showSectors,font,miniFont,gap),expected)
     Column(
-        modifier.clearAndSetSemantics { contentDescription = summary }
+        modifier.bakedVisualOwner(visual).clearAndSetSemantics { contentDescription = summary }
             .clip(RoundedCornerShape(5.dp * scale))
             .background(Color.Black.copy(alpha = opacity))
             .padding(horizontal = (if (compact) 3f else 6f).dp * scale,
@@ -289,32 +304,32 @@ internal fun OnboardBadgeContent(
                 .background(team))
             Spacer(Modifier.width(gap))
             position?.let { pos ->
-                Text("$pos", style = digits.copy(color = Color.Black,
+                BakedTrackedText(visual,"position","$pos", style = digits.copy(color = Color.Black,
                     fontSize = miniFont.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1, modifier = Modifier.clip(RoundedCornerShape(2.dp))
                         .background(Color.White).padding(horizontal = 2.dp * scale))
                 Spacer(Modifier.width(gap))
             }
-            Text(number, style = digits.copy(color = team, fontSize = font.sp,
+            BakedTrackedText(visual,"number",number, style = digits.copy(color = team, fontSize = font.sp,
                 fontWeight = FontWeight.Bold), maxLines = 1)
             Spacer(Modifier.width(gap))
-            Text(shownName, style = digits.copy(fontSize = font.sp,
+            BakedTrackedText(visual,"name",shownName, style = digits.copy(fontSize = font.sp,
                 fontWeight = FontWeight.Bold), maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(gap))
             lapClock?.let { (value, colour) ->
-                Text(value, style = digits.copy(color = colour, fontSize = miniFont.sp),
+                BakedTrackedText(visual,"lap",value, style = digits.copy(color = colour, fontSize = miniFont.sp),
                     maxLines = 1)
                 Spacer(Modifier.width(gap))
             }
             gapText?.let { value ->
-                Text(value, style = digits.copy(
+                BakedTrackedText(visual,"gap",value, style = digits.copy(
                     fontSize = (if (compact) miniFont * 0.78f else miniFont).sp,
                     color = Color.White.copy(alpha = 0.8f)), maxLines = 1)
                 Spacer(Modifier.width(gap))
             }
             speedText?.let { value ->
-                Text(value, style = digits.copy(fontSize = miniFont.sp,
+                BakedTrackedText(visual,"speed",value, style = digits.copy(fontSize = miniFont.sp,
                     fontWeight = FontWeight.SemiBold), maxLines = 1)
             }
         }
