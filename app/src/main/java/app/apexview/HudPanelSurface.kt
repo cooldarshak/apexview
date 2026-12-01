@@ -43,7 +43,7 @@ internal class HudPanelSurfaceView(context:Context,
     private var published=false
     private fun publish(){
         if(!committed||published)return
-        if(Build.VERSION.SDK_INT>=34){
+        if(Build.VERSION.SDK_INT>=34){ // publish committed child
             val child=layer?:return
             if(!child.isValid)return
             SurfaceControl.Transaction().use{it.setVisibility(child,true).apply()}
@@ -103,7 +103,7 @@ internal class HudPanelSurfaceView(context:Context,
                 // overload is hidden, and the new host-specific one is API37.
                 actual.setView(view,width,height)
                 val pkg=checkNotNull(actual.surfacePackage)
-                if(Build.VERSION.SDK_INT>=34){
+                if(Build.VERSION.SDK_INT>=34){ // acquire public child control
                     var transferred=false
                     try{
                         val child=pkg.surfaceControl

@@ -30,15 +30,24 @@ class Android12AuditTest(unittest.TestCase):
         for name in ("scene/SingleDecoderSceneView.kt", "scene/ProtectedDecoderSceneView.kt"):
             self.assertIn("Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS", (root / name).read_text())
 
-    def test_exact_nine_reviewed_production_guards(self):
+    def test_complete_reviewed_production_guard_inventory(self):
         root = Path(__file__).resolve().parents[1]
         records = []
-        for name in REVIEWED_GUARDS:
-            path = MAIN_PREFIX + name
-            records += scan_text(path, (root / path).read_text())
+        # Scan all production sources, not just known allowlisted files.
+        # A new SDK check anywhere in the app must be explicitly reviewed.
+        for path in sorted((root / MAIN_PREFIX).rglob("*")):
+            if path.is_file() and path.suffix in {".kt", ".java", ".xml"}:
+                records += scan_text(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
         result = review_guards(records)
         self.assertTrue(result["complete"], result)
-        self.assertEqual(9,result["reviewed"])
+        expected = sum(len(rules) for rules in REVIEWED_GUARDS.values())
+        self.assertEqual(expected, result["reviewed"])
+        self.assertEqual(expected, result["expected"])
+        self.assertEqual(5, len(REVIEWED_GUARDS["Transcriber.kt"]))
+        self.assertEqual(2, len(REVIEWED_GUARDS["HudPanelSurface.kt"]))
+        self.assertEqual(2, len(REVIEWED_GUARDS["OverlayRawMarkerView.kt"]))
+        guard = next(h for h in records if h["category"] == "api_guard")
+        self.assertFalse(review_guards(records + [guard.copy()])["complete"])
         extra = scan_text(MAIN_PREFIX + "New.kt", "if (Build.VERSION.SDK_INT >= 35) newer()")
         self.assertFalse(review_guards(records + extra)["complete"])
         self.assertFalse(review_guards([h for h in records if h["path"]!=MAIN_PREFIX+"FeedPlayer.kt"])["complete"])

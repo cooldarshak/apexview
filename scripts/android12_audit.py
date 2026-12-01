@@ -71,6 +71,16 @@ REVIEWED_GUARDS = {
         ("private val onDevice = Build.VERSION.SDK_INT >= 33", "audio-source speech requires API33"),
         ("private val service: ComponentName? = if (Build.VERSION.SDK_INT < 33)", "disable incompatible file speech below API33"),
         ("private val hasService = Build.VERSION.SDK_INT >= 33", "speech availability for file input API33+"),
+        ("if (Build.VERSION.SDK_INT < 33 || checkedOnDevice || !useOnDevice)", "API33 recognition-support callback and model download guard"),
+        ('if (Build.VERSION.SDK_INT < 33) throw IOException("File speech recognition requires Android 13")', "reject file transcription before any API33-only execution"),
+    ],
+    "HudPanelSurface.kt": [
+        ("if(Build.VERSION.SDK_INT>=34){ // publish committed child", "API34 public SurfacePackage child visibility; API31-33 deferred attachment"),
+        ("if(Build.VERSION.SDK_INT>=34){ // acquire public child control", "API34 getSurfaceControl; API31-33 retain pending SurfacePackage"),
+    ],
+    "OverlayRawMarkerView.kt": [
+        ("if(Build.VERSION.SDK_INT>=34){ // publish committed child", "API34 public child visibility after EGL swap; API31-33 deferred attachment"),
+        ("if(Build.VERSION.SDK_INT>=34){ // acquire public child control", "API34 getSurfaceControl; API31-33 retain pending SurfacePackage"),
     ],
     "WindowFrameDiagnostics.kt": [("SDK_INT >= 36", "FRAME_TIMELINE_VSYNC_ID API36")],
     "cast/local/PitwallDiscovery.kt": [("SDK_INT >= 34", "hostAddresses API34; legacy IPv4 path retained")],

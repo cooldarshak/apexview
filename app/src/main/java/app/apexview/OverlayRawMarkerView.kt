@@ -48,7 +48,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private var swapped=false
     private fun publishPresentation(){
         if(!swapped||presented)return
-        if(Build.VERSION.SDK_INT>=34){
+        if(Build.VERSION.SDK_INT>=34){ // publish committed child
             val layer=child?:return
             if(!layer.isValid)return
             SurfaceControl.Transaction().use{it.setVisibility(layer,true).apply()}
@@ -99,7 +99,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                     else {
                         var transferred=false
                         try{
-                            if(Build.VERSION.SDK_INT>=34){
+                            if(Build.VERSION.SDK_INT>=34){ // acquire public child control
                                 val layer=pkg.surfaceControl
                                 check(layer.isValid)
                                 // Hide before attaching, then publish only when both

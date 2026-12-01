@@ -92,6 +92,7 @@ class RadioTranscriber(private val context: Context) {
      * Once, before the first clip: does the on-device recogniser have English? If not, ask it to
      * download English, and use the regular service until then.
      */
+    @androidx.annotation.RequiresApi(33)
     private suspend fun checkOnDevice() = withContext(Dispatchers.Main) {
         if (Build.VERSION.SDK_INT < 33 || checkedOnDevice || !useOnDevice) return@withContext
         checkedOnDevice = true

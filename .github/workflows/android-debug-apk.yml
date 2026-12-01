@@ -289,6 +289,12 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_pitwall_change_contract.py' -v
           python3 scripts/pitwall_change_contract.py
 
+      - name: Validate complete Android 12 compatibility inventory before SDK/Gradle
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_android12_audit.py' -v
+          python3 scripts/android12_audit.py --require-reviewed-production-guards --output "$RUNNER_TEMP/pitwall-android12-preflight.json"
+
       - name: Set up JDK 21 for Robolectric Android 16 tests
         uses: actions/setup-java@v4
         with:
@@ -442,6 +448,7 @@ jobs:
           fixture="$RUNNER_TEMP/pitwall-g0/baked-ts"
           python3 tools/validate_baked_rust_ts.py --output-dir "$fixture" --writer native/architecture-g/target/release/baked_ts_fixture
           echo "PITWALL_BAKED_TS_FIXTURE_DIR=$fixture" >> "$GITHUB_ENV"
+
 
       - name: Validate physical FrameTimeline comparison tool
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
