@@ -209,6 +209,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private var displayLease: DisplayLeaseRegistry.Lease<EGLDisplay>? = null
     private var contextGl: EGLContext = EGL14.EGL_NO_CONTEXT
     private var window: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var clearPresentation: app.apexview.HudPresentationProbe? = null
+    private var presentationAttempted = false
+    private var presentationSequence = 0L
+    private var lastSyncLatchNs = 0L
     private var decoderTexture: SurfaceTexture? = null
     private var texture = 0
     private var program = 0
@@ -581,6 +585,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     val timestamp = frames.timestamp
                     pacing.onTextureLatched(latchedAtNs, latchedAtNs - latchStartNs,
                         timestamp, eglBindNs = bindNs, callbackArrivalNs = lastNs)
+                    lastSyncLatchNs = latchedAtNs
                     codecCorrelation?.onTextureLatched(input, timestamp, latchedAtNs)
                     if (!protectedOutput) onClearVideoLatchedForTest?.invoke(timestamp)
                     if (lastSourceTimestampNs > 0L && timestamp > 0L &&
@@ -656,12 +661,33 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             drawVideoGl(model)
             0L
         }
+        val submittedVideo = hasFrame && (independent == null || sampledAt > 0L)
+        // Only an authorized clear output window, with diagnostics explicitly
+        // active, may request compositor timestamps. No protected sampling.
+        if (!protectedOutput && app.apexview.DiagnosticLogs.recording && !presentationAttempted) {
+            presentationAttempted = true
+            val extensions = EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
+            if ("EGL_ANDROID_get_frame_timestamps" in extensions &&
+                EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)) {
+                if (app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)==1L) {
+                    clearPresentation=app.apexview.HudPresentationProbe(graphicsOwnerId,
+                        nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
+                        query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
+                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))})
+                } else EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
+            }
+            EGL14.eglGetError()
+        }
+        val presentProbe=clearPresentation.takeIf { app.apexview.DiagnosticLogs.recording && submittedVideo }
+        val presentId=presentProbe?.beforeSwap()
         val swapStartedNs = System.nanoTime()
         Trace.beginSection("PitwallSurfaceSceneSwap")
         try { check(EGL14.eglSwapBuffers(display, window)) { "Scene output swap failed" } }
+        catch (failure: Exception) { presentProbe?.failedSwap(); throw failure }
         finally { Trace.endSection() }
         val swapEndedNs = System.nanoTime()
-        val submittedVideo = hasFrame && (independent == null || sampledAt > 0L)
+        presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,
+            if(independent!=null) sampledAt else lastSyncLatchNs, surfaceEpoch, null))
         val newAsyncVideo = if (independent != null) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
         if (submittedVideo) {
@@ -694,6 +720,11 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         val now = System.nanoTime()
         if (now - lastLogNs >= 5_000_000_000L) {
             drainAsyncStats()
+            clearPresentation?.let { probe ->
+                probe.poll()
+                val present=probe.take()
+                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_COMPOSITOR_TIMESTAMP")
+            }
             if (asyncInput != null) Log.i("PitwallGraphics",
                 "SCENE_ASYNC_FENCE_WAIT owner=$graphicsOwnerId waits=$asyncFenceWaits " +
                     "maxNs=$asyncFenceMaxNs totalNs=$asyncFenceTotalNs vendorBytes=NOT_MEASURED")
@@ -842,6 +873,11 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         val steps = SceneReleaseSteps { step, error ->
             Log.w("ApexviewSingleDecoder", "SCENE_RELEASE_FAILED owner=$graphicsOwnerId epoch=$graphicsLifetime step=$step", error)
         }
+        steps.run("clear-presentation") {
+            clearPresentation?.close()
+            clearPresentation=null
+        }
+        presentationAttempted=false;presentationSequence=0L;lastSyncLatchNs=0L
         steps.run("codec-correlation") { input?.let { codecCorrelation?.detach(it) } }
         steps.run("display-clock") { displayClock?.removeFrameCallback(displayFrame) }
         displayClock = null

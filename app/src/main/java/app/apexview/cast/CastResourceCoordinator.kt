@@ -37,8 +37,11 @@ internal class CastResourceCoordinator {
     private val retiredArchive = mutableListOf<SceneCastRelay>()
     private val retiredNative = mutableListOf<NativeComposedCastSession>()
     private val retiredBaked = mutableListOf<BakedCastLiveSession>()
+    private val closingBaked = CastRetirementInventory<BakedCastLiveSession>(2) { owner ->
+        owner.mediaRetirementVerified() && app.apexview.scene.SceneGraphicsOwners.process.snapshot().values.none { it.castGroup == owner.graphicsGroup }
+    }
     val active get() = archive != null || baked != null || native != null || direct != null
-    val hasRetiredMedia get() = retiredArchive.isNotEmpty() || retiredNative.isNotEmpty() || retiredBaked.isNotEmpty()
+    val hasRetiredMedia get() = retiredArchive.isNotEmpty() || retiredNative.isNotEmpty() || retiredBaked.isNotEmpty() || closingBaked.hasPending()
 
     /** A second replacement before confirmation would accumulate unbounded media. */
     fun ensureReplacementCapacity() {
@@ -61,8 +64,13 @@ internal class CastResourceCoordinator {
         native = null
     }
 
+    fun closeBakedSession(owner: BakedCastLiveSession?) {
+        if (owner == null) return
+        try { owner.close() } finally { closingBaked.track(owner) }
+    }
+
     private fun closeOwner(owner: AutoCloseable?) {
-        try { owner?.close() }
+        try { if (owner is BakedCastLiveSession) closeBakedSession(owner) else owner?.close() }
         catch (failure: Exception) { android.util.Log.e("PitwallCast", "CAST_OWNER_RELEASE_FAILED type=${failure.javaClass.simpleName}") }
     }
 

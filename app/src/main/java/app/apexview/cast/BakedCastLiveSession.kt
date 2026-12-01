@@ -36,6 +36,9 @@ internal class BakedCastLiveSession(
     private val firstSegment = CompletableDeferred<Unit>()
     private val audioRetired = CompletableDeferred<Boolean>()
     private val publisherRetired = CompletableDeferred<Boolean>()
+    @Volatile private var audioRetirementVerified = false
+    @Volatile private var publisherRetirementVerified = false
+    internal fun mediaRetirementVerified(): Boolean = audioRetirementVerified && publisherRetirementVerified
     private val pending = BakedCastSegmentQueue(nativeRequested = { nativeAudioPreference })
     // A notification is only a wakeup; the bounded queue owns every sample.
     private val publishRequests = Channel<Unit>(Channel.CONFLATED)
@@ -166,7 +169,8 @@ internal class BakedCastLiveSession(
         // worker really exits, never zero its initialization during a read.
         audioJob.invokeOnCompletion {
             val retired = synchronized(this) { audio.also { audio = null } }
-            audioRetired.complete(runCatching { retired?.close() }.isSuccess)
+            audioRetirementVerified = runCatching { retired?.close() }.isSuccess
+            audioRetired.complete(audioRetirementVerified)
         }
     }
 
@@ -275,7 +279,8 @@ internal class BakedCastLiveSession(
             // even during cancellation of the enclosing Activity scope.
             scope.launch(Dispatchers.IO + NonCancellable) {
                 val retired = runCatching { hls.close() }.isSuccess
-                publisherRetired.complete(retired && synchronized(this@BakedCastLiveSession) { pending.bytesInFlight == 0L })
+                publisherRetirementVerified = retired && synchronized(this@BakedCastLiveSession) { pending.bytesInFlight == 0L }
+                publisherRetired.complete(publisherRetirementVerified)
             }
         }
         publisherJob.cancel()

@@ -1467,7 +1467,7 @@ class AppState(
                 if (originalLocal) loadLocalBakedCast(next) else loadGoogleBakedCast(next)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 if (session != null && bakedCastSession === session) bakedCastSession = null
-                session?.close()
+                castResources.closeBakedSession(session)
                 if (cancelled !is kotlinx.coroutines.TimeoutCancellationException) throw cancelled
                 if (generation == castPreparationGeneration) {
                     releaseCastRelay()
@@ -1476,7 +1476,7 @@ class AppState(
                 }
             } catch (error: Exception) {
                 if (session != null && bakedCastSession === session) bakedCastSession = null
-                session?.close()
+                castResources.closeBakedSession(session)
                 android.util.Log.w("PitwallCast", "BAKED_CAST_START_FAILED ${error.javaClass.simpleName}: " +
                     DiagnosticRedaction.redact(error.message.orEmpty()).take(150))
                 if (generation == castPreparationGeneration) {
