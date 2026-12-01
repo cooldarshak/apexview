@@ -93,7 +93,7 @@ class RadioTranscriber(private val context: Context) {
      * download English, and use the regular service until then.
      */
     private suspend fun checkOnDevice() = withContext(Dispatchers.Main) {
-        if (checkedOnDevice || !useOnDevice) return@withContext
+        if (Build.VERSION.SDK_INT < 33 || checkedOnDevice || !useOnDevice) return@withContext
         checkedOnDevice = true
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
@@ -130,6 +130,7 @@ class RadioTranscriber(private val context: Context) {
      * toward them.
      */
     suspend fun transcribe(url: String, hints: List<String>): String {
+        if (Build.VERSION.SDK_INT < 33) throw IOException("File speech recognition requires Android 13")
         if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             throw SpeechPermissionNeeded()
         val mp3 = File.createTempFile("radio-", ".mp3", work)

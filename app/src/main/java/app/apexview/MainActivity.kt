@@ -150,6 +150,9 @@ class MainActivity : FragmentActivity() {
     }
 
     /** Here rather than on a composable: with nothing focused, Compose would never see the key. */
+    // Override the public Activity key dispatcher to preserve unfocused TV DPAD
+    // and media keys; AndroidX's superclass override is lint-marked library-only.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (mediaControls?.handleKey(event) == true) return true
         if (!displayInteractive() && ForegroundMediaPolicy.command(event.keyCode) != null &&
@@ -294,7 +297,7 @@ private fun pipAction(context: Context, icon: Int, title: String, action: String
 /** Keeps the pop-out settings in step with what's on screen. */
 @Composable
 private fun PipSetup(app: AppState) {
-    val activity = LocalContext.current as Activity
+    val activity = androidx.activity.compose.LocalActivity.current ?: return
     val tile = app.pipTile()
     // Rounded so a drag doesn't send an update every frame.
     LaunchedEffect(app.canPip, app.playing, tile?.id, tile?.x?.div(40)?.toInt(), tile?.y?.div(40)?.toInt(), tile?.w?.div(40)?.toInt()) {

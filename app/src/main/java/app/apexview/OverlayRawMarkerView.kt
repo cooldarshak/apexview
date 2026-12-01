@@ -2,6 +2,7 @@ package app.apexview
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -43,11 +44,19 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private var owner:HostedHudOwner?=null
     private var epoch=0L
     private var child:SurfaceControl?=null
+    private var pendingPackage:SurfaceControlViewHost.SurfacePackage?=null
     private var swapped=false
     private fun publishPresentation(){
-        val layer=child?:return
-        if(!swapped||presented||!layer.isValid)return
-        SurfaceControl.Transaction().use{it.setVisibility(layer,true).apply()}
+        if(!swapped||presented)return
+        if(Build.VERSION.SDK_INT>=34){
+            val layer=child?:return
+            if(!layer.isValid)return
+            SurfaceControl.Transaction().use{it.setVisibility(layer,true).apply()}
+        }else{
+            val pkg=pendingPackage?:return
+            setChildSurfacePackage(pkg)
+            pendingPackage=null
+        }
         presented=true;onPresentationChanged(true)
     }
     var presented=false
@@ -90,14 +99,21 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                     else {
                         var transferred=false
                         try{
-                            val layer=pkg.surfaceControl
-                            check(layer.isValid)
-                            // Hide before attaching, then publish only when both
-                            // embedding and a successful swap belong to this epoch.
-                            SurfaceControl.Transaction().use{it.setVisibility(layer,false).apply()}
-                            setChildSurfacePackage(pkg)
-                            transferred=true
-                            child=layer
+                            if(Build.VERSION.SDK_INT>=34){
+                                val layer=pkg.surfaceControl
+                                check(layer.isValid)
+                                // Hide before attaching, then publish only when both
+                                // embedding and a successful swap belong to this epoch.
+                                SurfaceControl.Transaction().use{it.setVisibility(layer,false).apply()}
+                                setChildSurfacePackage(pkg)
+                                transferred=true
+                                child=layer
+                            }else{
+                                // Public API30 embedding; defer until this epoch swaps.
+                                check(pendingPackage==null)
+                                pendingPackage=pkg
+                                transferred=true
+                            }
                             publishPresentation()
                         }catch(error:RuntimeException){
                             if(!transferred)pkg.release()
@@ -130,6 +146,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         ++epoch
         swapped=false
         if(presented){presented=false;onPresentationChanged(false)}
+        pendingPackage?.release();pendingPackage=null
         val old=owner.also{owner=null}
         val layer=child.also{child=null}
         // SurfaceView owns the attached package reference. Only detach its

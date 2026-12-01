@@ -2591,7 +2591,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     internal fun fetchStream(path: String): String = fetch(path)
 
     private fun fetch(path: String): String =
-        open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }.removePrefix("﻿")
+        open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }.removePrefix("\uFEFF")
 
     private fun open(path: String): java.io.InputStream {
         val conn = URL(BASE + path).openConnection() as HttpURLConnection

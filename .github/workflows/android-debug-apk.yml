@@ -585,6 +585,23 @@ jobs:
                       print(issue.text or "")
           PY
             echo "::endgroup::"
+            echo "::group::Detailed Android lint findings"
+            python3 - <<'PY'
+          import collections
+          import pathlib
+          import xml.etree.ElementTree as ET
+          report = pathlib.Path("app/build/reports/lint-results-debug.xml")
+          if report.exists():
+              issues = ET.parse(report).getroot().findall("issue")
+              print(collections.Counter((i.get("severity"), i.get("id")) for i in issues))
+              for issue in issues:
+                  if issue.get("severity") in ("Error", "Fatal"):
+                      for loc in issue.findall("location"):
+                          print(f"{issue.get('id')}: {loc.get('file')}:{loc.get('line','?')}: {issue.get('message')}")
+          else:
+              print("Lint XML unavailable; inspect Gradle failure above.")
+          PY
+            echo "::endgroup::"
           fi
           exit "$TEST_STATUS"
 

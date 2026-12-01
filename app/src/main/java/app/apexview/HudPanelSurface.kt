@@ -2,6 +2,7 @@ package app.apexview
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Build
 import android.view.SurfaceControlViewHost
 import android.view.SurfaceControl
 import android.view.SurfaceHolder
@@ -35,12 +36,23 @@ internal class HudPanelSurfaceView(context:Context,
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
     var onPresentationChanged:(Boolean)->Unit={}
     private var layer:SurfaceControl?=null
+    // On API31-33 SurfacePackage has no public child SurfaceControl accessor.
+    // Keep the package detached until the actual frame has committed.
+    private var pendingPackage:SurfaceControlViewHost.SurfacePackage?=null
     private var committed=false
     private var published=false
     private fun publish(){
-        val child=layer?:return
-        if(!committed||published||!child.isValid)return
-        SurfaceControl.Transaction().use{it.setVisibility(child,true).apply()}
+        if(!committed||published)return
+        if(Build.VERSION.SDK_INT>=34){
+            val child=layer?:return
+            if(!child.isValid)return
+            SurfaceControl.Transaction().use{it.setVisibility(child,true).apply()}
+        }else{
+            val pkg=pendingPackage?:return
+            // setChildSurfacePackage takes ownership on successful attachment.
+            setChildSurfacePackage(pkg)
+            pendingPackage=null
+        }
         published=true;onPresentationChanged(true)
     }
     private var host:SurfaceControlViewHost?=null
@@ -91,14 +103,16 @@ internal class HudPanelSurfaceView(context:Context,
                 // overload is hidden, and the new host-specific one is API37.
                 actual.setView(view,width,height)
                 val pkg=checkNotNull(actual.surfacePackage)
-                var transferred=false
-                try{
-                    val child=pkg.surfaceControl
-                    check(child.isValid)
-                    SurfaceControl.Transaction().use{it.setVisibility(child,false).apply()}
-                    setChildSurfacePackage(pkg)
-                    transferred=true;layer=child
-                }catch(error:RuntimeException){if(!transferred)pkg.release();throw error}
+                if(Build.VERSION.SDK_INT>=34){
+                    var transferred=false
+                    try{
+                        val child=pkg.surfaceControl
+                        check(child.isValid)
+                        SurfaceControl.Transaction().use{it.setVisibility(child,false).apply()}
+                        setChildSurfacePackage(pkg)
+                        transferred=true;layer=child
+                    }catch(error:RuntimeException){if(!transferred)pkg.release();throw error}
+                }else pendingPackage=pkg
                 // A draw callback alone is not a committed buffer. Use the
                 // actual hardware renderer frame-commit callback (API29+).
                 view.post{
@@ -138,6 +152,7 @@ internal class HudPanelSurfaceView(context:Context,
         ++epoch
         committed=false
         if(published){published=false;onPresentationChanged(false)}
+        pendingPackage?.release();pendingPackage=null
         val child=layer.also{layer=null}
         if(child!=null&&child.isValid)try{SurfaceControl.Transaction().use{it.setVisibility(child,false).reparent(child,null).apply()}}catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_DETACH_FAILED",error)}
         if(quarantined)return

@@ -44,6 +44,12 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
     private var deadlineMissNs = 0L
     private var longestDeadlineMissNs = 0L
 
+    // API36 added FRAME_TIMELINE_VSYNC_ID; lint's older IntDef list omits it.
+    @androidx.annotation.RequiresApi(36)
+    @android.annotation.SuppressLint("WrongConstant")
+    private fun frameTimelineId(metrics: FrameMetrics): Long =
+        metrics.getMetric(FrameMetrics.FRAME_TIMELINE_VSYNC_ID)
+
     private val listener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
         if (!DiagnosticLogs.recording) {
             reset(0L)
@@ -65,7 +71,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
         if (Build.VERSION.SDK_INT >= 36) {
             // API 36 declares the canonical metric. This measures the app
             // window, not the independent SurfaceView video layer.
-            val id = metrics.getMetric(FrameMetrics.FRAME_TIMELINE_VSYNC_ID)
+            val id = frameTimelineId(metrics)
             if (id > 0L) {
                 if (lastFrameTimelineVsyncId > 0L && id > lastFrameTimelineVsyncId + 1) frameTimelineIdGaps++
                 lastFrameTimelineVsyncId = id

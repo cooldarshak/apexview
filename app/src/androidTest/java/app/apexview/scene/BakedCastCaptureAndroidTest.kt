@@ -395,7 +395,7 @@ class BakedCastCaptureAndroidTest {
                 changed("decoder hold message") {tile.coolingOff=false;tile.heldForDecoder=true}
                 changed("speed hold message") {tile.heldForDecoder=false;tile.heldForSpeed=true}
                 changed("feed problem") {tile.heldForSpeed=false;offlineFeed!!.publishOfflineHudProofVisual("Offline","Synthetic clear proof error")}
-                changed("statistics text") {app!!.settings.showStats=true;offlineFeed!!.publishOfflineHudProofVisual("Updated proof status")}
+                changed("statistics text") {app!!.settings.updateShowStats(true);offlineFeed!!.publishOfflineHudProofVisual("Updated proof status")}
                 changed("tile movement and clipping") {tile.x=80f;tile.y=155f;tile.w=460f}
                 instrumentation.runOnMainSync{offlineFeed!!.publishOfflineHudProofVisual("Waiting",waiting=true)}
                 val waitingDeadline=android.os.SystemClock.uptimeMillis()+6_000L

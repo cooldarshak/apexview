@@ -3132,7 +3132,7 @@ private fun NextLivePrompt(app: AppState, modifier: Modifier) {
 
 @Composable
 private fun VotePrompt(app: AppState, modifier: Modifier) {
-    val activity = LocalContext.current as Activity
+    val activity = androidx.activity.compose.LocalActivity.current ?: return
     val durationMs = if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS
     LaunchedEffect(app.votePromptOpen) {
         if (app.votePromptOpen) {
