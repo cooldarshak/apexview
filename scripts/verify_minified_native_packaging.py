@@ -4,6 +4,8 @@ import json
 import sys
 import struct
 import zipfile
+import pathlib
+import re
 from prepare_hud_swappy_attribution import BLOBS, PREFIX, verify_blob
 
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
@@ -17,7 +19,18 @@ def verify_elf(data, abi, name):
             struct.unpack_from("<H", data, 18)[0] != MACHINES[abi]):
         raise ValueError(f"Invalid shared ELF ABI: {name}")
 
-def inventory(path):
+def required_jni_symbols():
+    root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/apexview/tiled"
+    result=set()
+    for name in ("NativeHotPath","NativeStitchingEngine"):
+        source=(root/(name+".java")).read_text()
+        methods=re.findall(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(",source)
+        if not methods or len(methods)!=len(set(methods)):
+            raise ValueError("Missing or overloaded JNI declarations: "+name)
+        result.update(f"Java_app_apexview_tiled_{name}_{method}" for method in methods)
+    return result
+
+def inventory(path, require_symbols=False):
     with zipfile.ZipFile(path) as apk:
         expected = {f"lib/{abi}/libpitwall_g0.so" for abi in ABIS}
         names = [name for name in apk.namelist() if name.endswith("/libpitwall_g0.so")]
@@ -27,6 +40,9 @@ def inventory(path):
         for name in sorted(expected):
             content = apk.read(name)
             verify_elf(content, name.split("/")[1], name)
+            if require_symbols:
+                missing=[symbol for symbol in required_jni_symbols() if symbol.encode()+b"\0" not in content]
+                if missing: raise ValueError(f"Missing JNI symbols in {name}: {sorted(missing)}")
             result[name.split("/")[1]] = {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
         return result
 
@@ -61,7 +77,7 @@ def swappy_notices(path):
         return result
 
 def compare(debug, benchmark, require_swappy=False):
-    before, after = inventory(debug), inventory(benchmark)
+    before, after = inventory(debug,require_swappy), inventory(benchmark,require_swappy)
     if before != after:
         raise ValueError("Debug/minified packaged JNI bytes differ")
     result={"debug": before, "minified": after, "runtimeJni": "NOT_TESTED"}

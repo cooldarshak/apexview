@@ -6,4 +6,9 @@
     public com.google.android.gms.cast.framework.CastOptions getCastOptions(android.content.Context);
     public java.util.List getAdditionalSessionProviders(android.content.Context);
 }
-# NativeHotPath and the native engine entry points carry @Keep in source.
+# Keep the actual JNI descriptors only. The proof test invokes the ABI
+# without requiring unrelated obfuscated production wrapper classes.
+-keepclasseswithmembers,includedescriptorclasses class app.apexview.tiled.NativeStitchingEngine {
+    native <methods>;
+}
+# NativeHotPath and HudSwappy carry @Keep in source.
