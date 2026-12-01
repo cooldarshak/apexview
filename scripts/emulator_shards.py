@@ -181,6 +181,16 @@ def raw_trials(root):
             rows.append(key)
     return sorted(rows)
 
+def route_soak_evidence(root,gates):
+    if gate("R4RouteOwnershipSoakAndroidTest",1) not in gates: return None
+    path=root/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
+    raw=path.read_text()
+    rows=re.findall(r"R4_ROUTE_SOAK_COMPLETE cycles=(\d+) elapsedMs=(\d+) peakPssKiB=(\d+)",raw)
+    require(len(rows)==1 and int(rows[0][0])>=2 and int(rows[0][1])>=1800000 and int(rows[0][2])>0,"invalid 30-minute route soak evidence")
+    for stage in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"):
+        require("stage="+stage+" " in raw,"missing route soak stage: "+stage)
+    return digest(path)
+
 def validate(root, mode, proof):
     gates = (root/"pitwall-gate-ledger.txt").read_text().splitlines()
     require(Counter(gates)==Counter(expected_gates(mode,proof)),f"{mode}: wrong mandatory gate inventory")
@@ -224,7 +234,7 @@ def seal(root, profile, mode, proof, source, bundle):
     guest = validate_guest(root,profile)
     timings=root/"pitwall-gate-timings.tsv"
     data=dict(profile=profile,mode=mode,source=source,bundle=digest(bundle),guest=guest,gates=gates,trials=trials,
-        timing_digest=digest(timings),
+        timing_digest=digest(timings), route_soak=route_soak_evidence(root,gates),
         ledger=digest(root/"pitwall-gate-ledger.txt"), gate_reports=gate_reports(root,gates), apks=apk_identities(root,proof),
         reports={p.name:digest(p) for p in sorted(root.glob("pitwall-overlay-production-*.txt"))})
     (root/"pitwall-shard-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
@@ -245,6 +255,7 @@ def verify(root,layout,proof,source):
         g,t=validate(path.parent,k[1],proof)
         require(g==d["gates"] and t==d["trials"],"manifest/raw mismatch")
         require(d["gate_reports"]==gate_reports(path.parent,g),"gate report digest mismatch")
+        require(d["route_soak"]==route_soak_evidence(path.parent,g),"route soak evidence mismatch")
         require(d["apks"]==apk_identities(path.parent,proof),"APK identity mismatch")
         found[k]=d
     require(set(found)==set(wanted),"missing emulator shard")

@@ -36,6 +36,8 @@ class ShardsTest(unittest.TestCase):
             d.mkdir()
             (d/"pitwall-gate-ledger.txt").write_text("\n".join(expected_gates(mode,proof_mode))+"\n")
             (d/"pitwall-gate-timings.tsv").write_text("class\tscope\tproof\tseconds\tstatus\n"+"".join("\t".join(entry.split("|")[:3]+["1","PASS"])+"\n" for entry in expected_gates(mode,proof_mode)))
+            if any("R4RouteOwnershipSoakAndroidTest|" in g for g in expected_gates(mode,proof_mode)):
+                (d/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt").write_text("\n".join("stage="+s+" " for s in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"))+"\nR4_ROUTE_SOAK_COMPLETE cycles=2 elapsedMs=1800000 peakPssKiB=1234\n")
             (d/"pitwall-gate-reports").mkdir()
             for entry in expected_gates(mode,proof_mode):
                 name,scope,family,footer=entry.split("|")

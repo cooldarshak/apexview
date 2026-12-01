@@ -86,6 +86,7 @@ case "$*" in
       *) echo 'OK (1 test)' ;;
     esac ;;
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
+  'logcat -d -s PitwallR4Soak:I '*) echo R4_ROUTE_SOAK_COMPLETE ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"
     if [[ "$(cat "$CURRENT_PROOF")" == raw50 || "$(cat "$CURRENT_PROOF")" == raw25 ]]; then
@@ -271,8 +272,8 @@ exit 0
     def test_minified_native_runtime_is_independently_mandatory(self):
         result, calls = self.run_runner([], minified=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("MinifiedNativeRuntimeAndroidTest",calls)
-        self.assertEqual(calls[-1],"R4RouteOwnershipSoakAndroidTest")
+        self.assertIn("R4RouteOwnershipSoakAndroidTest",calls)
+        self.assertEqual(calls[-1],"MinifiedNativeRuntimeAndroidTest")
         result, calls = self.run_runner(["MinifiedNativeRuntimeAndroidTest"], minified=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Mandatory instrumentation failed: MinifiedNativeRuntimeAndroidTest", result.stderr)

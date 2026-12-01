@@ -25,13 +25,15 @@ class R4RouteOwnershipSoakAndroidTest {
         val initialAllocatorOwners=Media3MemoryOwners.snapshot().first
         val begin=SystemClock.elapsedRealtime()
         val duration=30*60*1000L
-        var cycles=0
-        var peakPss=0
+        val cycleCounter=java.util.concurrent.atomic.AtomicInteger()
+        val peak=java.util.concurrent.atomic.AtomicInteger()
+        val samplingFailure=java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val sampler=java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
         fun sample(stage:String){
             val fields=ProcessMemoryDiagnostic.sample(context)
             val pss=Regex("pssKiB=([0-9]+)").find(fields)?.groupValues?.get(1)?.toInt() ?: error("Missing PSS")
-            peakPss=maxOf(peakPss,pss)
-            Log.i("PitwallR4Soak","cycle=$cycles stage=$stage elapsedMs=${SystemClock.elapsedRealtime()-begin} peakPssKiB=$peakPss $fields")
+            val peakPss=peak.updateAndGet{maxOf(it,pss)}
+            Log.i("PitwallR4Soak","cycle=${cycleCounter.get()} stage=$stage elapsedMs=${SystemClock.elapsedRealtime()-begin} peakPssKiB=$peakPss $fields")
         }
         fun settle(){
             val deadline=SystemClock.elapsedRealtime()+15_000L
@@ -42,7 +44,8 @@ class R4RouteOwnershipSoakAndroidTest {
             assertTrue("Retired allocator owner retained",Media3MemoryOwners.snapshot().first<=initialAllocatorOwners)
         }
         sample("baseline")
-        do {
+        sampler.scheduleWithFixedDelay({try{sample("active-sample")}catch(t:Throwable){samplingFailure.compareAndSet(null,t)}},5,20,java.util.concurrent.TimeUnit.SECONDS)
+        try { do {
             HudPanelParityAndroidTest().actualTowerScrollMapTapHoldDpadAndPanelRecreation()
             settle();sample("layout-panel-retired")
             SurfaceDecoderSceneInstrumentationTest().oneDecoderSurfaceLayerMaintainsCameraIdentityAcrossLayoutReconfiguration()
@@ -51,10 +54,16 @@ class R4RouteOwnershipSoakAndroidTest {
             settle();sample("archive-decoder-retired")
             ArchiveStartupPlaybackAndroidTest().appScreenOffAndStopRetireArchiveNativeAndBakedOwnersEvenOnProducerFailure()
             settle();sample("cast-route-retired")
-            cycles++
+            samplingFailure.get()?.let{throw AssertionError("Active memory sampling failed",it)}
+            cycleCounter.incrementAndGet()
         } while(SystemClock.elapsedRealtime()-begin<duration)
+        } finally {
+            sampler.shutdownNow()
+            check(sampler.awaitTermination(15,java.util.concurrent.TimeUnit.SECONDS))
+        }
+        val cycles=cycleCounter.get()
         assertTrue("Need repeated full lifecycle cycles",cycles>=2)
         settle();sample("settled")
-        Log.i("PitwallR4Soak","R4_ROUTE_SOAK_COMPLETE cycles=$cycles elapsedMs=${SystemClock.elapsedRealtime()-begin} peakPssKiB=$peakPss")
+        Log.i("PitwallR4Soak","R4_ROUTE_SOAK_COMPLETE cycles=$cycles elapsedMs=${SystemClock.elapsedRealtime()-begin} peakPssKiB=${peak.get()}")
     }
 }

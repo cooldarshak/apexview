@@ -557,6 +557,14 @@ run_extra_integration_gate app.apexview.cast.CastLifecycleAndroidTest 'OK (1 tes
 
 run_tls_gate
 fi
+if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
+  route_report="$RUNNER_TEMP/pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
+  adb logcat -c
+  run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
+  adb logcat -d -s PitwallR4Soak:I '*:S' >> "$route_report" || true
+  if ! grep -q 'R4_ROUTE_SOAK_COMPLETE' "$route_report"; then failed_gates+=("R4RouteOwnershipSoakEvidence"); fi
+  cat "$route_report" >> "$report"
+fi
 # Only the non-distributable proof job includes native libraries in benchmark.
 # Full serial retains the original test order; parallel runs this on its own guest.
 if [[ "$mode" == minified && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" != "1" ]]; then
@@ -592,11 +600,5 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
     cat "$minified_report" >> "$report"
   fi
 fi
-if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
-  # Serial runs must restore debug before invoking its nonshipping proof host.
-  if [[ "$mode" == full ]]; then timeout --kill-after=15s 120s adb install -r "$apk" >> "$report" 2>&1; fi
-  route_report="$RUNNER_TEMP/pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
-  run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
-  cat "$route_report" >> "$report"
-fi
+
 finish_gates
