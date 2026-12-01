@@ -120,6 +120,7 @@ internal class OverlayFrameTicker(private val view: View,
     private var dirty = true
     private var lastTime = Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
+    private var unchangedFrames = 0
     private val probe = OverlayPerformanceProbe(owner)
     private val frameAssets = HashSet<OverlaySpriteAsset>(128)
     private val submissions = OverlayFrameDedup<OverlaySpriteFrame>()
@@ -141,25 +142,32 @@ internal class OverlayFrameTicker(private val view: View,
         } finally { frameAssets.clear() }
     }
     fun update(value: OverlaySpriteSource) {
-        if (source !== value) { source = value; dirty = true }
+        if (source !== value) { source = value; dirty = true; wake() }
     }
     fun attach() {
         if (attached) return
-        attached = true; invalidateScene(); lastFrameNs = Long.MIN_VALUE
-        Choreographer.getInstance().postFrameCallback(this)
+        attached = true; lastFrameNs = Long.MIN_VALUE; invalidateScene()
     }
     fun detach() {
         attached = false
         submissions.invalidate()
         Choreographer.getInstance().removeFrameCallback(this)
     }
-    fun invalidateScene() { dirty = true; submissions.invalidate() }
+    private fun wake() {
+        unchangedFrames = 0
+        if (attached) {
+            Choreographer.getInstance().removeFrameCallback(this)
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+    fun invalidateScene() { dirty = true; submissions.invalidate(); wake() }
     override fun doFrame(frameTimeNanos: Long) {
         if (!attached) return
         try {
             val current = source
             if (current != null && view.width > 0 && view.height > 0 && view.isShown) {
                 val now = current.clock()
+                unchangedFrames = if (dirty || now != lastTime) 0 else (unchangedFrames + 1).coerceAtMost(4)
                 if (dirty || (now != lastTime && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
@@ -172,12 +180,17 @@ internal class OverlayFrameTicker(private val view: View,
                     probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0)
                     lastTime = now; lastFrameNs = frameTimeNanos; dirty = false
                 }
-            }
+            } else unchangedFrames = 4
         } catch (error: Exception) {
             Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED " + error.javaClass.simpleName)
             detach(); failure()
         } finally {
-            if (attached) Choreographer.getInstance().postFrameCallback(this)
+            if (attached) {
+                val choreographer = Choreographer.getInstance()
+                choreographer.removeFrameCallback(this)
+                if (unchangedFrames >= 4) choreographer.postFrameCallbackDelayed(this, 48L)
+                else choreographer.postFrameCallback(this)
+            }
         }
     }
 }

@@ -97,9 +97,10 @@ internal class RetainedTowerRenderNode {
 }
 
 /** Keep playback motion state out of the Composition read phase. */
-internal fun isOverlayDrawFrameDue(frameNanos: Long, previousNanos: Long): Boolean =
+internal fun isOverlayDrawFrameDue(frameNanos: Long, previousNanos: Long,
+    intervalNs: Long = OVERLAY_DRAW_INTERVAL_NS): Boolean =
     previousNanos == Long.MIN_VALUE || frameNanos < previousNanos ||
-        frameNanos - previousNanos >= OVERLAY_DRAW_INTERVAL_NS
+        frameNanos - previousNanos >= intervalNs
 
 private const val OVERLAY_DRAW_INTERVAL_NS = 15_000_000L // 60 Hz cap on 120 Hz panels
 
@@ -118,17 +119,19 @@ internal fun overlayDrawRearmDelayMs(frameNanos: Long, nowNanos: Long): Long {
 @Composable
 internal fun rememberOverlayDrawClock(
     owner: Any, readVideoTimeMs: () -> Long,
-    probeOwner: String = "overlay-motion-clock"
+    probeOwner: String = "overlay-motion-clock",
+    intervalNs: Long = OVERLAY_DRAW_INTERVAL_NS,
 ): State<Long> {
+    require(intervalNs in OVERLAY_DRAW_INTERVAL_NS..50_000_000L)
     val clock by rememberUpdatedState(readVideoTimeMs)
     val position = remember(owner) { mutableLongStateOf(clock()) }
     val probe = remember(probeOwner) { OverlayPerformanceProbe(probeOwner) }
-    LaunchedEffect(owner) {
+    LaunchedEffect(owner, intervalNs) {
         var previousFrame = Long.MIN_VALUE
         var unchanged = 0
         while (true) {
             val rearm = withFrameNanos { frame ->
-                if (isOverlayDrawFrameDue(frame, previousFrame)) {
+                if (isOverlayDrawFrameDue(frame, previousFrame, intervalNs)) {
                     val started = System.nanoTime()
                     val videoPosition = clock()
                     val changed = if (videoPosition != position.longValue) 1 else 0

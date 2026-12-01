@@ -44,9 +44,45 @@ internal object NetworkRetryBudget {
     }
 }
 
+/**
+ * Bound reserved retry deadlines across all Media3 policies and replacement task
+ * IDs sharing an origin. No sockets, coroutine jobs, credentials or callbacks
+ * are retained. Reservations expire naturally, even when a task is cancelled.
+ * This is admission/dephasing, not a guarantee about OS dispatch or initial
+ * requests. Actual network generation and one-probe recovery remain separate.
+ */
+internal class SharedOriginRetrySlots(
+    private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val spacingMs: Long = 250L,
+    private val horizonMs: Long = 30_000L,
+    private val maxOrigins: Int = 32,
+) {
+    private val next = linkedMapOf<String, Long>()
+    @Synchronized fun reserve(origin: String, baseDelay: Long): Long? {
+        require(baseDelay >= 0L)
+        val now = nowMs()
+        next.entries.removeAll { it.value <= now }
+        if (origin !in next && next.size >= maxOrigins) return null
+        val due = maxOf(now + baseDelay, next[origin] ?: now)
+        if (due - now > horizonMs) return null
+        next[origin] = due + spacingMs
+        return due - now
+    }
+    companion object { val process = SharedOriginRetrySlots() }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class BoundedMediaNetworkRetryPolicy : DefaultLoadErrorHandlingPolicy() {
-    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
-        NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
-            ?: super.getRetryDelayMsFor(info)
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val delay = NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
+            ?: return super.getRetryDelayMsFor(info)
+        if (delay == C.TIME_UNSET) return delay
+        val uri = info.loadEventInfo.uri
+        val host = uri.host ?: return delay
+        val scheme = uri.scheme ?: return delay
+        if (scheme != "http" && scheme != "https") return delay
+        val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
+        return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay)
+            ?: C.TIME_UNSET
+    }
 }

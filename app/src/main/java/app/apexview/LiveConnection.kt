@@ -59,7 +59,12 @@ internal class ReplayPrefixInputStream(input: InputStream, private var remaining
  */
 object LiveConnection {
     /** One topic's change, or its whole state on subscribing ([opening]). */
-    class Message(val topic: String, val data: Any, val utc: Long, val opening: Boolean)
+    class Message(val topic: String, val data: Any, val utc: Long, val opening: Boolean) {
+        // Serialized size is a bounded admission proxy, not a claim about JVM object overhead.
+        internal val catchupChars: Long by lazy(LazyThreadSafetyMode.NONE) {
+            topic.length.toLong() + data.toString().length + 32L
+        }
+    }
 
     interface Listener {
         fun onMessage(message: Message)
@@ -149,26 +154,26 @@ object LiveConnection {
      * session's recording takes a moment to read.
      */
     suspend fun listen(listener: Listener, onReplayComplete: () -> Unit = {}) = withContext(Dispatchers.IO) {
-        val queue = Channel<Message>(8192)
+        val queue = LiveCatchupInbox()
         val invalid = AtomicBoolean(false)
+        val moved = AtomicBoolean(false)
+        var prefix: ReplayPrefixInputStream? = null
         val proxy = object : Listener {
             override fun onMessage(message: Message) {
                 if (invalid.get()) return
-                if (queue.trySend(message).isFailure && invalid.compareAndSet(false, true)) {
-                    queue.close(IOException("Live timing catch-up queue full; reconnect required"))
-                }
+                if (!queue.offer(LiveCatchupEvent.Data(message), message.catchupChars)) invalid.set(true)
             }
             override fun onStatus(status: String?) {
-                if (!invalid.get()) listener.onStatus(status)
+                if (!invalid.get() && !queue.offer(LiveCatchupEvent.Status(status),
+                        (status?.length ?: 0).toLong() + 16L)) invalid.set(true)
             }
             override fun onSessionChanged() {
+                moved.set(true)
                 invalid.set(true)
                 queue.close(IOException("live timing moved on to another session"))
-                listener.onSessionChanged()
             }
         }
         try {
-            var prefix: ReplayPrefixInputStream? = null
             var registered = false
             while (!registered) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -178,6 +183,7 @@ object LiveConnection {
                         val file = recording?.takeIf { it.exists() }
                         if (file != null) prefix = ReplayPrefixInputStream(FileInputStream(file), file.length())
                         listeners += proxy
+                        proxy.onStatus(status)
                         registered = true
                     }
                 }
@@ -200,17 +206,24 @@ object LiveConnection {
             }
             if (invalid.get()) throw IOException("Live timing replay invalidated; reconnect required")
             Log.i(TAG, "listener given $lines kept messages replayMs=${android.os.SystemClock.elapsedRealtime() - replayStarted}")
-            listener.onStatus(synchronized(this@LiveConnection) { status })
             onReplayComplete()
-            for (message in queue) {
+            for (entry in queue.events) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (invalid.get()) throw IOException("Live timing catch-up invalidated; reconnect required")
-                listener.onMessage(message)
+                try {
+                    when (val event = entry.event) {
+                        is LiveCatchupEvent.Data -> listener.onMessage(event.message)
+                        is LiveCatchupEvent.Status -> listener.onStatus(event.status)
+                    }
+                } finally { queue.consumed(entry) }
             }
         } finally {
             invalid.set(true)
             queue.cancel()
+            runCatching { prefix?.close() }
             synchronized(this@LiveConnection) { listeners -= proxy }
+            // External callbacks are delivered on the subscriber, not the recording monitor.
+            if (moved.get()) listener.onSessionChanged()
         }
     }
 
@@ -470,4 +483,30 @@ internal class LiveFrameInbox(private val maxFrames: Int = 128, private val maxC
     @Synchronized fun consumed(frame: String) { chars = (chars - frame.length).coerceAtLeast(0L) }
     @Synchronized fun close(error: IOException) { closed = true; frames.close(error) }
     @Synchronized fun cancel() { closed = true; frames.cancel(); chars = 0L }
+}
+
+internal sealed interface LiveCatchupEvent {
+    data class Data(val message: LiveConnection.Message) : LiveCatchupEvent
+    data class Status(val status: String?) : LiveCatchupEvent
+}
+internal class LiveCatchupInbox(private val maxItems: Int = 8192, private val maxChars: Long = 4L * 1024 * 1024) {
+    internal data class Entry(val event: LiveCatchupEvent, val chars: Long)
+    val events = Channel<Entry>(maxItems)
+    private var items = 0
+    private var chars = 0L
+    private var closed = false
+    @Synchronized fun offer(event: LiveCatchupEvent, weight: Long): Boolean {
+        if (closed) return false
+        if (items >= maxItems || weight < 0 || weight > maxChars - chars || !events.trySend(Entry(event, weight)).isSuccess) {
+            close(IOException("Live timing catch-up exceeded bounded item/character budget; reconnect required"))
+            return false
+        }
+        chars += weight; items++
+        return true
+    }
+    @Synchronized fun consumed(entry: Entry) {
+        chars = (chars - entry.chars).coerceAtLeast(0L); items = (items - 1).coerceAtLeast(0)
+    }
+    @Synchronized fun close(error: IOException) { closed = true; events.close(error) }
+    @Synchronized fun cancel() { closed = true; events.cancel(); chars = 0L; items = 0 }
 }

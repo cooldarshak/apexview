@@ -12,6 +12,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class B972RemainingPolicyTest {
+    @Test fun sharedRetrySlotsBoundReplacementTasksAndExpireWithoutKeepingTaskIds() {
+        var now = 1_000L
+        val slots = SharedOriginRetrySlots({ now }, spacingMs = 250L, horizonMs = 3_000L, maxOrigins = 2)
+        val first = (1..8).map { slots.reserve("https://a:443", 1_000L) }
+        assertEquals((0..7).map { 1_000L + it * 250L }, first)
+        assertEquals(3_000L, slots.reserve("https://a:443", 1_000L))
+        assertNull(slots.reserve("https://a:443", 1_000L))
+        assertEquals(1_000L, slots.reserve("https://b:443", 1_000L))
+        assertNull(slots.reserve("https://c:443", 1_000L))
+        now += 4_000L
+        assertEquals(1_000L, slots.reserve("https://c:443", 1_000L))
+        assertEquals(1_000L, slots.reserve("https://a:443", 1_000L))
+    }
+
+    @Test fun liveCatchupCountsInFlightCharactersAndPreservesDataStatusOrder() {
+        val inbox = LiveCatchupInbox(maxItems = 4, maxChars = 12L)
+        val data = LiveCatchupEvent.Data(LiveConnection.Message("TimingData", "value", 100L, false))
+        val status = LiveCatchupEvent.Status(null)
+        assertTrue(inbox.offer(data, 8))
+        assertTrue(inbox.offer(status, 4))
+        val first = inbox.events.tryReceive().getOrThrow()
+        assertEquals(data, first.event)
+        inbox.consumed(first)
+        assertTrue(inbox.offer(data, 8))
+        val second = inbox.events.tryReceive().getOrThrow()
+        assertEquals(status, second.event)
+        // A slow external consumer still owns its in-flight entry.
+        assertFalse(inbox.offer(status, 1))
+        inbox.consumed(second)
+        assertFalse(inbox.offer(status, 1))
+        inbox.cancel()
+        val itemLimit = LiveCatchupInbox(maxItems = 1, maxChars = 100)
+        assertTrue(itemLimit.offer(data, 1))
+        assertFalse(itemLimit.offer(status, 1))
+        itemLimit.cancel()
+    }
+
     @Test fun dnsAndTimeoutRetriesBackOffAndTerminate() {
         val dns = IOException("transport", UnknownHostException())
         val expected = listOf(1000L, 2000L, 4000L, 8000L, 16000L, 16000L, 16000L, 16000L)

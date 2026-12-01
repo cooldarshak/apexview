@@ -151,11 +151,15 @@ android {
         sourceSets.getByName("androidTest").assets.srcDir(hevcTileFixtureDirectory)
     }
 
-    // G.0 diagnostic libraries are only packaged in the debug APK by the
-    // dedicated branch's existing CI. No release/benchmark/player activation.
+    // Preserve the normal debug-only JNI packaging. A proof-only workflow
+    // may additionally assemble the minified benchmark with identical JNI
+    // libraries; never enable this for the published release/benchmark.
     val g0JniDir = System.getenv("PITWALL_G0_JNI_LIB_DIR")
     if (!g0JniDir.isNullOrBlank()) {
         sourceSets.getByName("debug").jniLibs.srcDir(g0JniDir)
+        if (System.getenv("PITWALL_MINIFIED_NATIVE_PROOF") == "1") {
+            sourceSets.getByName("benchmark").jniLibs.srcDir(g0JniDir)
+        }
     }
 
     buildFeatures {

@@ -119,6 +119,22 @@ class OverlayRetainedDrawingTest {
         assertTrue(isOverlayDrawFrameDue(frame + 16_666_666L, frame))
     }
 
+    @Test fun experimentalCadenceDoesNotChangeMediaTimeOrDefaultGate() {
+        for ((interval, expected) in listOf(15_000_000L to 60, 30_000_000L to 30, 45_000_000L to 20)) {
+            var last = Long.MIN_VALUE
+            var frames = 0
+            for (i in 0 until 60) {
+                val t = i * 1_000_000_000L / 60
+                if (isOverlayDrawFrameDue(t, last, interval)) {
+                    last = t
+                    frames++
+                }
+            }
+            assertEquals(expected, frames)
+            assertTrue(isOverlayDrawFrameDue(0L, last, interval))
+        }
+    }
+
     @Test fun drawClockSchedulesDrawOnlyRefreshForSixtyAndOneTwentyHertz() {
         for (hz in listOf(50, 60, 120)) {
             val interval = 1_000_000_000L / hz

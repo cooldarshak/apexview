@@ -124,8 +124,12 @@ class LiveOverlayWiringTest(unittest.TestCase):
         listen = connection.split("suspend fun listen(", 1)[1].split("fun unlisten(", 1)[0]
         self.assertIn("ReplayPrefixInputStream(FileInputStream(file), file.length())", listen)
         self.assertIn("listeners += proxy", listen)
-        self.assertIn("for (message in queue)", listen)
-        self.assertIn("queue.trySend(message)", listen)
+        self.assertIn("for (entry in queue.events)", listen)
+        self.assertIn("queue.offer(LiveCatchupEvent.Data(message)", listen)
+        self.assertIn("queue.consumed(entry)", listen)
+        proxy = listen.split("val proxy = object : Listener", 1)[1].split("        try {", 1)[0]
+        self.assertNotIn("listener.onStatus(", proxy)
+        self.assertNotIn("listener.onSessionChanged(", proxy)
         self.assertIn("queue.close(IOException", listen)
         self.assertIn("val parseInput = synchronized(this)", feed)
         self.assertIn("parseInput?.let { input ->", feed)

@@ -751,7 +751,7 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
 }
 
 /** Diagnostic ablations are internal only; FULL remains the shipping control. */
-internal enum class TrackForegroundMode { FULL, STATIC_ONLY, DOTS_ONLY, RETAINED }
+internal enum class TrackForegroundMode { FULL, STATIC_ONLY, DOTS_ONLY, RETAINED, SAMPLE_ONLY }
 
 /** Pure current-state rendering, shared with the LAN receiver without replay-history parsing. */
 @Composable
@@ -1005,6 +1005,14 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             fun smoothDot(number: String, p: Offset): Offset {
                 val point = dotMotion.sample(number, p.x, p.y, maxDotLag)
                 return Offset(point.x, point.y)
+            }
+            if (foregroundMode == TrackForegroundMode.SAMPLE_ONLY) {
+                // Exercise the exact media-time sampler, projection and motion
+                // damping with no foreground draw commands. Canvas invalidation
+                // still occurs; this is not a no-composition experiment.
+                movingCars?.forEach { car -> smoothDot(car.number, fit.map(car.x, car.y)) }
+                dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: 0, 0)
+                return@Canvas
             }
             labelPaint.clear()
             fun driverLabel(number: String, p: Offset, alpha: Float) {

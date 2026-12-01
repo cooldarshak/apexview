@@ -246,7 +246,7 @@ for foreground in FULL STATIC_ONLY DOTS_ONLY RETAINED; do
 done
 run_long50_scope TOWER 2
 for offscreen in true false; do
-  if [[ "$(grep -c "scope=TOWER .*rowOffscreen=$offscreen proof=long50" "${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-50FPS-TOWER.txt" || true)" -ne 1 ]]; then
+  if [[ "$(grep -c "scope=TOWER .*rowOffscreen=$offscreen .*proof=long50" "${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-50FPS-TOWER.txt" || true)" -ne 1 ]]; then
     failed_gates+=("OverlayProductionTowerOffscreenEvidence-$offscreen")
   fi
 done
@@ -259,11 +259,24 @@ run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest
 adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I ApexviewSingleDecoder:I '*:S' >> "$history_report" || true
 for pair in "FULL true" "RETAINED false"; do
   read -r foreground offscreen <<< "$pair"
-  if [[ "$(grep -c "scope=BOTH .*foreground=$foreground rowOffscreen=$offscreen proof=history50" "$history_report" || true)" -ne 1 ]]; then
+  if [[ "$(grep -c "scope=BOTH .*foreground=$foreground rowOffscreen=$offscreen .*proof=history50" "$history_report" || true)" -ne 1 ]]; then
     failed_gates+=("OverlayProductionHistory50Evidence-$foreground")
   fi
 done
 cat "$history_report" >> "$report"
+
+cadence_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-CADENCE50-BOTH.txt"
+adb logcat -c
+run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  'OK (1 test)' "$cadence_report" BOTH cadence50 || failed_gates+=("OverlayProductionCadence50")
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I ApexviewSingleDecoder:I '*:S' >> "$cadence_report" || true
+for entry in "FULL 15000000 false" "FULL 30000000 false" "FULL 45000000 false" "SAMPLE_ONLY 15000000 false" "FULL 15000000 true"; do
+  read -r foreground interval frozen <<< "$entry"
+  if [[ "$(grep -c "scope=BOTH .*foreground=$foreground .*intervalNs=$interval frozen=$frozen proof=cadence50" "$cadence_report" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionCadence50Evidence-$foreground-$interval-$frozen")
+  fi
+done
+cat "$cadence_report" >> "$report"
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \

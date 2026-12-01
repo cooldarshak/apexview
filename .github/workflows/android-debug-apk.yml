@@ -624,6 +624,8 @@ jobs:
       - name: Assemble debug APK
         id: assemble_apks
         if: success()
+        env:
+          PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           chmod +x ./gradlew
           ./gradlew --daemon --no-build-cache :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
@@ -639,6 +641,9 @@ jobs:
           ./gradlew --no-daemon :app:dependencies --configuration benchmarkRuntimeClasspath > "$report/benchmark-dependencies.txt"
           test -s app/build/outputs/mapping/benchmark/mapping.txt
           python3 scripts/apk_footprint_audit.py --debug app/build/outputs/apk/debug/app-debug.apk --benchmark app/build/outputs/apk/benchmark/app-benchmark.apk --output "$report/current.json"
+          if [[ "${{ inputs.android_emulator_proof_only }}" == "true" ]]; then
+            python3 scripts/verify_minified_native_packaging.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk > "$report/minified-native-packaging.json"
+          fi
           cp app/build/outputs/mapping/benchmark/{mapping,usage,seeds,configuration}.txt "$report/" 2>/dev/null || {
             for file in usage seeds configuration; do
               if [ -f "app/build/outputs/mapping/benchmark/$file.txt" ]; then cp "app/build/outputs/mapping/benchmark/$file.txt" "$report/"; fi

@@ -62,7 +62,8 @@ class OverlayProductionComparisonAndroidTest {
     }
     private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int,
         val map: MapTrial = MapTrial.TRACK, val towerMode: OverlayRendererMode = mode,
-        val foreground: TrackForegroundMode = TrackForegroundMode.FULL, val rowOffscreen: Boolean = true) {
+        val foreground: TrackForegroundMode = TrackForegroundMode.FULL, val rowOffscreen: Boolean = true,
+        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false) {
         fun expected(scope: OverlayScope, backend: OverlayRendererMode): Int =
             (if (scope.map && mode == backend) 1 else 0) + (if (scope.tower && towerMode == backend) 1 else 0)
     }
@@ -81,8 +82,9 @@ class OverlayProductionComparisonAndroidTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
         val proof = InstrumentationRegistry.getArguments().getString("overlayProof") ?: "smoke25"
-        require(proof in setOf("smoke25", "long50", "full50", "history50"))
-        val historyProof = proof == "history50"
+        require(proof in setOf("smoke25", "long50", "full50", "history50", "cadence50"))
+        val cadenceProof = proof == "cadence50"
+        val historyProof = proof == "history50" || cadenceProof
         require(!historyProof || scope == OverlayScope.BOTH)
         val longProof = proof != "smoke25"
         val fixtureName = if (longProof) "pitwall_overlay_50fps.mp4" else "hevc_tizen_cmaf_grid.mp4"
@@ -161,7 +163,8 @@ class OverlayProductionComparisonAndroidTest {
                 overlay = ComposeView(activity).apply {
                     setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map, scope, selection.towerMode,
                         if (longProof) ({ source.player.currentPosition.coerceAtLeast(0L) }) else null,
-                        selection.foreground, selection.rowOffscreen, historyProof) } } }
+                        selection.foreground, selection.rowOffscreen, historyProof, cadenceProof,
+                        selection.intervalNs, selection.frozen) } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 source.prepare()
@@ -214,7 +217,13 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.NATIVE, false, 2), Trial(OverlayRendererMode.GLES, false, 3),
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
-            val selectedTrials = if (historyProof) listOf(
+            val selectedTrials = if (cadenceProof) listOf(
+                Trial(OverlayRendererMode.COMPOSE, false, 1),
+                Trial(OverlayRendererMode.COMPOSE, false, 2, intervalNs = 30_000_000L),
+                Trial(OverlayRendererMode.COMPOSE, false, 3, intervalNs = 45_000_000L),
+                Trial(OverlayRendererMode.COMPOSE, false, 4, foreground = TrackForegroundMode.SAMPLE_ONLY),
+                Trial(OverlayRendererMode.COMPOSE, false, 5, frozen = true)
+            ) else if (historyProof) listOf(
                 Trial(OverlayRendererMode.COMPOSE, false, 1),
                 Trial(OverlayRendererMode.COMPOSE, false, 2, foreground = TrackForegroundMode.RETAINED,
                     rowOffscreen = false)
@@ -227,7 +236,8 @@ class OverlayProductionComparisonAndroidTest {
                     OverlayScope.OFF -> listOf(candidates.first())
                     OverlayScope.BOTH -> if (proof == "long50") candidates.take(3) else
                         MapTrial.entries.flatMapIndexed { i, map -> candidates.map { it.copy(map = map, ordinal = i * candidates.size + it.ordinal) } }
-                    OverlayScope.MAP -> if (proof == "long50") TrackForegroundMode.entries.mapIndexed { index, foreground ->
+                    OverlayScope.MAP -> if (proof == "long50") listOf(TrackForegroundMode.FULL, TrackForegroundMode.STATIC_ONLY,
+                        TrackForegroundMode.DOTS_ONLY, TrackForegroundMode.RETAINED).mapIndexed { index, foreground ->
                         candidates.first().copy(ordinal = index + 1, foreground = foreground)
                     } else MapTrial.entries.flatMapIndexed { i, map -> candidates.filter { it.mode == it.towerMode }.map { it.copy(map = map, ordinal = i * candidates.size + it.ordinal) } }
                     OverlayScope.TOWER -> if (proof == "long50") listOf(candidates.first(), candidates.first().copy(ordinal = 2, rowOffscreen = false)) else
@@ -321,7 +331,7 @@ class OverlayProductionComparisonAndroidTest {
                         "videoCodecCallbacks15x=${fast.first} videoSubmitted15x=${fast.second} " +
                         "videoPhase1xMs=$normalElapsed videoPhase15xMs=$fastElapsed " +
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
-                        "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} proof=$proof sourceFps=${if (longProof) 50 else 0} latch1x=${if (longProof) normalLatched else -1} " +
+                        "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=${if (longProof) 50 else 0} latch1x=${if (longProof) normalLatched else -1} " +
                         "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +
                         "correlationOwned=${correlation?.active == true}")
                 }
@@ -372,7 +382,8 @@ class OverlayProductionComparisonAndroidTest {
     private fun Fixture(mode: OverlayRendererMode, map: MapTrial, scope: OverlayScope,
         towerMode: OverlayRendererMode = mode, mediaPosition: (() -> Long)? = null,
         foreground: TrackForegroundMode = TrackForegroundMode.FULL, rowOffscreen: Boolean = true,
-        historyProof: Boolean = false) {
+        historyProof: Boolean = false, cadenceProof: Boolean = false,
+        intervalNs: Long = 15_000_000L, frozen: Boolean = false) {
         val timing = remember {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
@@ -437,13 +448,15 @@ class OverlayProductionComparisonAndroidTest {
                 tick = ((media ?: elapsed) / 200L).toInt()
             }
         }
-        val motion = remember(timing, position) {
+        val motionClock = if (cadenceProof) rememberOverlayDrawClock(timing,
+            { mediaPosition?.invoke() ?: position.longValue }, "cadence50-map-clock", intervalNs) else position
+        val motion = remember(timing, motionClock) {
             if (historyProof) {
                 val sampler = OverlayPositionSampler(timing, nativeRequested = true)
-                return@remember OverlayMotionSource(position, sampler::sampleForDraw)
+                return@remember OverlayMotionSource(motionClock, sampler::sampleForDraw)
             }
             val cars = timing.drivers.keys.map { OverlayDrawCar(it) }
-            OverlayMotionSource(position) { time ->
+            OverlayMotionSource(motionClock) { time ->
                 cars.forEachIndexed { index, car ->
                     val angle = index * Math.PI * 2 / 22 + time * .0004
                     car.x = (cos(angle) * 5000).toFloat(); car.y = (sin(angle) * 3500).toFloat()
@@ -494,7 +507,8 @@ class OverlayProductionComparisonAndroidTest {
                 else TrackDrawingContent(timing, with(density) { maxWidth.toPx() },
                     with(density) { maxHeight.toPx() }, if (tick >= 25) 0.15f else 0f,
                     if (tick >= 20) .7f else 1f, 5f, 10f, tick * 200L, initial,
-                    null, flags, leader = "1", motion = motion, rendererMode = mode, foregroundMode = foreground)
+                    null, flags, leader = "1", motion = if (frozen) null else motion,
+                    rendererMode = mode, foregroundMode = foreground)
                 }
             }
             Column(Modifier.width(220.dp).fillMaxHeight()) {
