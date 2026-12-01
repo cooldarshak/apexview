@@ -1,0 +1,105 @@
+package app.apexview
+
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import org.junit.Assert.*
+import org.junit.Test
+
+class OriginRecoveryGateTest {
+    private val origin = "https://fixture:443"
+    private val sequence = AtomicLong()
+    private val network = AtomicLong(1)
+    private fun observe() = OriginRecoveryGate.Observation(sequence.incrementAndGet(), network.get())
+    private fun outage(gate: OriginRecoveryGate) {
+        gate.complete(gate.acquire(origin, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+    }
+
+    @Test fun healthyRequestsAreNotSerialized() {
+        val gate = OriginRecoveryGate()
+        val first = gate.acquire(origin, ::observe)
+        val second = gate.acquire(origin, ::observe)
+        assertFalse(first.probe); assertFalse(second.probe)
+    }
+
+    @Test fun eightConcurrentRequestsHaveOneRecoveryProbeUntilReachable() {
+        val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
+        outage(gate)
+        val pool = Executors.newFixedThreadPool(8)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val probes = AtomicInteger()
+        val healthy = AtomicInteger()
+        try {
+            val tasks = (1..8).map {
+                pool.submit {
+                    val permit = gate.acquire(origin, ::observe)
+                    if (permit.probe) {
+                        probes.incrementAndGet()
+                        started.countDown()
+                        check(release.await(3, TimeUnit.SECONDS))
+                    } else healthy.incrementAndGet()
+                    gate.complete(permit, OriginRecoveryGate.Outcome.REACHABLE, observe())
+                }
+            }
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (gate.waitingCount(origin) < 7 && System.nanoTime() < end) Thread.sleep(5)
+            assertEquals(7, gate.waitingCount(origin))
+            assertEquals(1, probes.get()); assertEquals(0, healthy.get())
+            release.countDown()
+            tasks.forEach { it.get(3, TimeUnit.SECONDS) }
+            assertEquals(1, probes.get()); assertEquals(7, healthy.get())
+        } finally { release.countDown(); pool.shutdownNow() }
+    }
+
+    @Test fun prefetchCannotTakeProbeAndCancelledProbeReleasesAdmission() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        outage(gate)
+        assertThrows(ConnectException::class.java) { gate.acquire(origin, ::observe, speculative = true) }
+        val first = gate.acquire(origin, ::observe)
+        assertTrue(first.probe)
+        gate.complete(first, OriginRecoveryGate.Outcome.CANCELLED, observe())
+        val second = gate.acquire(origin, ::observe)
+        assertTrue(second.probe)
+        gate.complete(second, OriginRecoveryGate.Outcome.REACHABLE, observe())
+        assertFalse(gate.acquire(origin, ::observe, speculative = true).probe)
+    }
+
+    @Test fun networkReplacementRejectsLateFailureAndOldObservation() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        outage(gate)
+        val old = gate.acquire(origin, ::observe)
+        val stale = observe()
+        network.set(2)
+        assertFalse(gate.acquire(origin, ::observe).probe)
+        gate.complete(old, OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, stale)
+        assertFalse(gate.acquire(origin, ::observe).probe)
+    }
+
+    @Test fun cancelledWaiterIsRemovedAndDoesNotBlockNextProbe() {
+        val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
+        outage(gate)
+        val probe = gate.acquire(origin, ::observe)
+        val cancelled = CountDownLatch(1)
+        val thread = Thread {
+            try { gate.acquire(origin, ::observe) }
+            catch (expected: InterruptedIOException) { cancelled.countDown() }
+        }
+        thread.start()
+        try {
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (gate.waitingCount(origin) != 1 && System.nanoTime() < end) Thread.sleep(5)
+            assertEquals(1, gate.waitingCount(origin))
+            thread.interrupt()
+            assertTrue(cancelled.await(2, TimeUnit.SECONDS))
+            assertEquals(0, gate.waitingCount(origin))
+        } finally { thread.interrupt(); thread.join(2_000) }
+        gate.complete(probe, OriginRecoveryGate.Outcome.CANCELLED, observe())
+        assertTrue(gate.acquire(origin, ::observe).probe)
+    }
+}

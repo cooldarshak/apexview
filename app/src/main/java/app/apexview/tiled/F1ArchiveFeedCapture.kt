@@ -16,9 +16,11 @@ internal class F1ArchiveFeedCapture(
     autoPreferredHeight: Int? = null,
     autoBandwidthBps: Long? = null,
 ) : CmafCaptureLifecycle {
-    private val factory = dataSourceFactory ?: DefaultHttpDataSource.Factory().setUserAgent(userAgent)
-        .setAllowCrossProtocolRedirects(false)
-        .setDefaultRequestProperties(mapOf("ascendontoken" to ascendon, "entitlementtoken" to entitlement))
+    init { app.apexview.MediaOriginRecovery.configure(nativeContext) }
+    private val factory = dataSourceFactory ?: app.apexview.MediaOriginRecovery.Factory(
+        DefaultHttpDataSource.Factory().setUserAgent(userAgent)
+            .setAllowCrossProtocolRedirects(false)
+            .setDefaultRequestProperties(mapOf("ascendontoken" to ascendon, "entitlementtoken" to entitlement)))
     private val dash = F1DashFeedCapture(userAgent, ascendon, entitlement, dataSourceFactory = factory, maximumVideoHeight = maximumHeight, minimumVideoHeight = minimumHeight, autoPreferredHeight = autoPreferredHeight, autoBandwidthBps = autoBandwidthBps)
     private val hls = F1HlsFeedCapture(factory, maximumHeight, minimumCaptureHeight = minimumHeight,
         fullPictures = fullPictures, nativeContext = nativeContext, nativeRequested = nativeRequested,

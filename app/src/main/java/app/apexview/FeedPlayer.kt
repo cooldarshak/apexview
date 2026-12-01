@@ -558,6 +558,8 @@ class FeedPlayer(
             .setUserAgent(userAgent)
             .setAllowCrossProtocolRedirects(false)
 
+        MediaOriginRecovery.configure(context.applicationContext)
+        val recoveryMedia = MediaOriginRecovery.Factory(http)
         val licenseCallback = HttpMediaDrmCallback(stream.licenseUrl, http).apply {
             setKeyRequestProperty("ascendontoken", ascendon)
             setKeyRequestProperty("entitlementtoken", entitlement)
@@ -602,7 +604,7 @@ class FeedPlayer(
         val mediaDataSourceFactory: DataSource.Factory = if (stream.allowHevcProfileProbe) {
             DataSource.Factory {
                 CmafMetadataInspectingDataSource(
-                    upstream = http.createDataSource(),
+                    upstream = recoveryMedia.createDataSource(),
                     shouldCaptureInit = {
                         HevcFeedProfileCapture.shouldCaptureCmafInit(stream.profileGroup, stream.profileLabel)
                     },
@@ -629,12 +631,12 @@ class FeedPlayer(
                 )
             }
         } else {
-            http
+            recoveryMedia
         }
         val sources = sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext)),
             Media3SourceAllocationLedger.Kind.SOURCE_MIXED)
-        archiveAudioSources = DefaultMediaSourceFactory(http).setDrmSessionManagerProvider { drmManager }
+        archiveAudioSources = DefaultMediaSourceFactory(recoveryMedia).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext))
 
         // Starts once a second of picture is in rather than the default 2.5 (2 rather than 5 after

@@ -16,19 +16,23 @@ import androidx.media3.datasource.HttpDataSource
  * fallback and all local source semantics with the existing Media3 policies. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object NetworkRetryBudget {
-    fun delayFor(error: Throwable, count: Int): Long? {
+    fun isTransient(error: Throwable): Boolean {
         val chain = generateSequence(error) { it.cause }.take(16).toList()
         // Never turn an explicit HTTP response, malformed content, missing local
         // resource or interrupted operation into a transport retry just because
         // an incidental inner exception is a timeout.
         if (chain.any { it is HttpDataSource.InvalidResponseCodeException ||
                 it is ParserException || it is FileNotFoundException ||
-                it is InterruptedException || (it is InterruptedIOException && it !is SocketTimeoutException) })
-            return null
-        val transient = chain.any {
+                it is InterruptedException || it is java.util.concurrent.CancellationException ||
+                (it is InterruptedIOException && it !is SocketTimeoutException) })
+            return false
+        return chain.any {
             it is UnknownHostException || it is ConnectException || it is SocketTimeoutException
         }
-        if (!transient) return null
+    }
+
+    fun delayFor(error: Throwable, count: Int): Long? {
+        if (!isTransient(error)) return null
         if (count >= 9) return C.TIME_UNSET
         return (1_000L shl (count - 1).coerceIn(0, 4)).coerceAtMost(16_000L)
     }

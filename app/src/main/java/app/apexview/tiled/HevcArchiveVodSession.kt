@@ -1016,7 +1016,8 @@ internal class HevcArchiveVodSession(
                 val identity = "$i:${map.url}:${map.byteRangeOffset}:${map.byteRangeLength}"
                 if (!compatibleMaps.contains(identity)) {
                     val alternate = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, map.url),
-                        2 * 1024 * 1024, map.byteRangeOffset, map.byteRangeLength).bytes
+                        2 * 1024 * 1024, map.byteRangeOffset, map.byteRangeLength,
+                        speculative = lane === prefetchFetchers).bytes
                     try {
                         sourceInitialization.read { inits ->
                             require(alternate.contentEquals(inits[i])) {
@@ -1030,7 +1031,7 @@ internal class HevcArchiveVodSession(
             }
             val readStarted = System.nanoTime()
             val response = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, segment.url), 8 * 1024 * 1024,
-                segment.byteRangeOffset, segment.byteRangeLength)
+                segment.byteRangeOffset, segment.byteRangeLength, speculative = lane === prefetchFetchers)
             readMs[i] = (System.nanoTime() - readStarted) / 1_000_000L
             readBytes[i] = response.bytes.size
             httpCoalescedBytes.addAndGet(response.coalescedCopyBytes)

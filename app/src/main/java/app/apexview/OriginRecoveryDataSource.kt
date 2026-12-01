@@ -1,0 +1,108 @@
+package app.apexview
+
+import android.content.Context
+import android.net.ConnectivityManager
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+
+/** Only media GET/HEAD requests use this gate; license/authentication calls
+ * continue using their original independent HttpDataSource. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal object MediaOriginRecovery {
+    private val gate = OriginRecoveryGate()
+    private val sequence = AtomicLong()
+    @Volatile private var connectivity: ConnectivityManager? = null
+    fun configure(context: Context?) {
+        if (context != null && connectivity == null)
+            connectivity = runCatching { context.applicationContext.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    }
+    private fun observe(): OriginRecoveryGate.Observation {
+        val number = sequence.incrementAndGet()
+        val handle = runCatching { connectivity?.let { it.activeNetwork?.networkHandle ?: 0L } }.getOrNull()
+        return OriginRecoveryGate.Observation(number, handle)
+    }
+    internal class Factory(private val upstream: DataSource.Factory) : DataSource.Factory {
+        override fun createDataSource(): DataSource = create(false)
+        fun create(speculative: Boolean): DataSource =
+            OriginRecoveryDataSource(upstream.createDataSource(), gate, ::observe, speculative)
+    }
+}
+
+/** Admit on the actual request path, not on a retry timer. Hold a probe until
+ * its body has made progress and the request is closed, or until it fails.
+ * Delegate transfer listeners, URIs, headers, byte ranges and all DRM bytes
+ * unchanged; no new network request, body buffer or decoder is introduced. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class OriginRecoveryDataSource(
+    private val upstream: DataSource,
+    private val gate: OriginRecoveryGate,
+    private val observation: () -> OriginRecoveryGate.Observation,
+    private val speculative: Boolean = false,
+) : DataSource by upstream {
+    private var permit: OriginRecoveryGate.Permit? = null
+    private var reachable = false
+
+    private fun origin(spec: DataSpec): String? {
+        if (spec.httpMethod != DataSpec.HTTP_METHOD_GET && spec.httpMethod != DataSpec.HTTP_METHOD_HEAD) return null
+        val uri = spec.uri
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
+        return "$scheme://$host:$port"
+    }
+
+    private fun finish(outcome: OriginRecoveryGate.Outcome) {
+        val owned = permit ?: return
+        permit = null
+        gate.complete(owned, outcome, observation())
+    }
+
+    private fun failed(error: Exception) {
+        val causes = generateSequence(error as Throwable) { it.cause }.take(16).toList()
+        val outcome = when {
+            NetworkRetryBudget.isTransient(error) -> OriginRecoveryGate.Outcome.TRANSIENT_FAILURE
+            // An explicit HTTP response proves reachability but retains its
+            // original error and existing Media3 auth/fallback semantics.
+            causes.any { it is HttpDataSource.InvalidResponseCodeException } -> OriginRecoveryGate.Outcome.REACHABLE
+            else -> OriginRecoveryGate.Outcome.CANCELLED
+        }
+        finish(outcome)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        check(permit == null) { "Media origin request not closed" }
+        reachable = false
+        origin(dataSpec)?.let { permit = gate.acquire(it, observation, speculative) }
+        try {
+            val length = upstream.open(dataSpec)
+            if (length == 0L) reachable = true
+            return length
+        } catch (error: Exception) {
+            failed(error)
+            throw error
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        try {
+            val count = upstream.read(buffer, offset, length)
+            if (count > 0 || count == C.RESULT_END_OF_INPUT) reachable = true
+            if (count == C.RESULT_END_OF_INPUT) finish(OriginRecoveryGate.Outcome.REACHABLE)
+            return count
+        } catch (error: Exception) {
+            failed(error)
+            throw error
+        }
+    }
+
+    override fun close() {
+        try { upstream.close() }
+        finally { finish(if (reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED) }
+    }
+}

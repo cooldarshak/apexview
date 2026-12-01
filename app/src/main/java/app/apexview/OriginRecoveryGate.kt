@@ -1,0 +1,126 @@
+package app.apexview
+
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.util.concurrent.atomic.AtomicLong
+
+/** Bounded process-wide outage admission, separate from Media3 retry delays.
+ * Healthy origins are never serialized. A confirmed transport failure allows
+ * one real recovery request at a time on that origin/network generation.
+ * No URLs, response bodies, credentials, tasks or sockets are stored here. */
+internal class OriginRecoveryGate(
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val waitMs: Long = 2_000L,
+    private val cooldownMs: Long = 250L,
+    private val expiryMs: Long = 30_000L,
+    private val maxOrigins: Int = 32,
+    private val maxWaiters: Int = 16,
+) {
+    init { require(waitMs > 0 && cooldownMs >= 0 && expiryMs > waitMs && maxOrigins > 0 && maxWaiters > 0) }
+    data class Observation(val sequence: Long, val handle: Long?)
+    enum class Outcome { REACHABLE, TRANSIENT_FAILURE, CANCELLED }
+    data class Permit internal constructor(val origin: String, val generation: Long, val id: Long, val probe: Boolean)
+    private class Outage(var lastFailure: Long, var nextProbe: Long) {
+        var probe: Long? = null
+        val waiters = ArrayDeque<Long>()
+    }
+    private val origins = linkedMapOf<String, Outage>()
+    private val ids = AtomicLong()
+    private var generation = 0L
+    private var lastObservation = Long.MIN_VALUE
+    private var networkHandle: Long? = null
+    private var overflowUntil = Long.MIN_VALUE
+
+    // A delayed observation must not roll a newer network epoch backwards.
+    private fun observe(observation: Observation) {
+        if (observation.handle == null || observation.sequence <= lastObservation) return
+        lastObservation = observation.sequence
+        if (networkHandle != observation.handle) {
+            networkHandle = observation.handle
+            generation++
+            origins.clear()
+            overflowUntil = Long.MIN_VALUE
+        }
+    }
+
+    private fun prune(now: Long) {
+        origins.entries.removeAll { (_, state) ->
+            state.probe == null && state.waiters.isEmpty() && now - state.lastFailure >= expiryMs
+        }
+    }
+
+    @Synchronized private fun attempt(origin: String, id: Long, observation: Observation,
+                                      speculative: Boolean): Permit? {
+        observe(observation)
+        val now = clockMs()
+        prune(now)
+        val state = origins[origin]
+        if (state == null) {
+            if (now < overflowUntil) throw ConnectException("Media origin recovery inventory is full")
+            return Permit(origin, generation, id, false)
+        }
+        // Optional prefetch must not consume the only foreground recovery probe.
+        if (speculative) throw ConnectException("Speculative media request deferred during origin recovery")
+        if (id !in state.waiters) {
+            if (state.waiters.size >= maxWaiters) throw ConnectException("Media origin recovery waiters full")
+            state.waiters.add(id)
+        }
+        if (state.probe != null || now < state.nextProbe || state.waiters.firstOrNull() != id) return null
+        state.waiters.removeAt(0)
+        state.probe = id
+        return Permit(origin, generation, id, true)
+    }
+
+    fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false): Permit {
+        val id = ids.incrementAndGet()
+        val started = clockMs()
+        try {
+            while (true) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Media origin admission cancelled")
+                attempt(origin, id, observation(), speculative)?.let { return it }
+                val remaining = waitMs - (clockMs() - started)
+                if (remaining <= 0) throw ConnectException("Media origin recovery admission timed out")
+                // No I/O, user callbacks or sleeps while holding the monitor.
+                try { Thread.sleep(minOf(25L, remaining)) }
+                catch (cancelled: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw InterruptedIOException("Media origin admission cancelled").apply { initCause(cancelled) }
+                }
+            }
+        } finally {
+            synchronized(this) { origins[origin]?.waiters?.remove(id) }
+        }
+    }
+
+    @Synchronized fun complete(permit: Permit, outcome: Outcome, observation: Observation) {
+        observe(observation)
+        if (permit.generation != generation) return
+        val now = clockMs()
+        prune(now)
+        val state = origins[permit.origin]
+        if (permit.probe) {
+            if (state?.probe != permit.id) return
+            state.probe = null
+            when (outcome) {
+                Outcome.REACHABLE -> origins.remove(permit.origin)
+                Outcome.TRANSIENT_FAILURE -> { state.lastFailure = now; state.nextProbe = now + cooldownMs }
+                Outcome.CANCELLED -> { state.lastFailure = now; state.nextProbe = now }
+            }
+            return
+        }
+        // A request started before an outage is not its elected recovery
+        // probe. Its success cannot admit a retry herd during that probe.
+        if (outcome != Outcome.TRANSIENT_FAILURE) return
+        if (state != null) {
+            state.lastFailure = now
+            if (state.probe == null) state.nextProbe = maxOf(state.nextProbe, now + cooldownMs)
+        } else if (origins.size < maxOrigins) {
+            origins[permit.origin] = Outage(now, now + cooldownMs)
+        } else {
+            // Never silently become unbounded when all tracked slots are live.
+            overflowUntil = maxOf(overflowUntil, now + cooldownMs.coerceAtLeast(1L))
+        }
+    }
+
+    @Synchronized internal fun waitingCount(origin: String): Int = origins[origin]?.waiters?.size ?: 0
+}

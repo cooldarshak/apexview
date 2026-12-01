@@ -9,22 +9,25 @@ import androidx.media3.datasource.DataSpec
 internal class CmafHttpReader(private val factory: DataSource.Factory) {
     class Response(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long = 0)
 
-    fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong()): Response {
+    fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
+             speculative: Boolean = false): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
-        return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit)
+        return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
+            speculative = speculative)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
-    fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false): Response {
+    fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         require(limit > 0) { "CMAF capture budget must be positive" }
-        val source = factory.createDataSource()
+        val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
+            else factory.createDataSource()
         try {
             val size = source.open(spec)
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")

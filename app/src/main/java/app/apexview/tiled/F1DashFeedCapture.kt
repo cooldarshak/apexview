@@ -96,13 +96,15 @@ internal class F1DashFeedCapture(
         val report: CmafBoxInspector.Report,
     )
 
-    private val httpFactory: DataSource.Factory = dataSourceFactory ?: DefaultHttpDataSource.Factory()
-        .setUserAgent(userAgent)
-        .setAllowCrossProtocolRedirects(false)
-        .setDefaultRequestProperties(
-            mapOf(
-                "ascendontoken" to ascendon,
-                "entitlementtoken" to entitlement,
+    private val httpFactory: DataSource.Factory = dataSourceFactory ?: app.apexview.MediaOriginRecovery.Factory(
+        DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setAllowCrossProtocolRedirects(false)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "ascendontoken" to ascendon,
+                    "entitlementtoken" to entitlement,
+                )
             )
         )
 
