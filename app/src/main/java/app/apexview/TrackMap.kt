@@ -336,6 +336,7 @@ internal fun CarTargets(
     val target = 44.dp
     val half = with(LocalDensity.current) { target.toPx() / 2 }
     if (app.isTv) {
+        BakedUnknownLayer() // focus and press indications have independent drawing state
         DriverFocusTargets(positions, half, onTap, onHold)
     } else {
         val latestPositions = rememberUpdatedState(positions)

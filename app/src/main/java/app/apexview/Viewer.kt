@@ -1,5 +1,9 @@
 package app.apexview
 
+import app.apexview.scene.BakedViewerRevisions
+import app.apexview.scene.LocalBakedViewerRevisions
+import app.apexview.scene.BakedUnknownLayer
+
 import android.app.Activity
 import android.graphics.Rect
 import android.view.WindowManager
@@ -519,10 +523,27 @@ private fun ViewerLayers(
     screenMotionMs: Int, chromeMotionMs: Int, cutouts: List<Rect>,
     compactWidth: Boolean, controllerOnly: Boolean, captureOverlay: BakedCastOverlay?,
     captureCaptions: Boolean,
+    captureOwnership:BakedViewerRevisions?=null,
 ) {
     val density = LocalDensity.current
     val sharedHudClock=rememberHudMediaClock(app)
-    androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock) {
+    if(captureOwnership!=null){
+        val roles=buildSet {
+            if(!app.inPip && app.timing!=null && app.mapMode!=MapMode.OFF)add("map")
+            if(!app.inPip && app.towerOpen && app.timing?.laps?.isNotEmpty()==true)add("tower")
+        }
+        val panel=app.activeMapPanel
+        val spot=app.towerSpot
+        val rootKey=listOf(width,height,density.density,density.fontScale,app.hudClockEpoch,app.timing,
+            app.mapMode,panel.x,panel.y,panel.w,panel.h,panel.rotation,app.towerOpen,
+            spot.x,spot.y,spot.w,spot.h,app.mapOpacity,app.inPip,app.laptopActive,app.layoutMode,
+            app.trackLogoAnchored,app.chromeVisible,app.arranging,app.settings.overlayRendererMode,
+            app.tiles.map{listOf(it.id,it.x,it.y,it.w,it.h,it.z,it.protectedCompositionHidden)})
+        androidx.compose.runtime.SideEffect{captureOwnership.configure(rootKey,roles)}
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock,
+        LocalBakedViewerRevisions provides captureOwnership) {
+        if(!controllerOnly || app.laptopActive || app.inPip)BakedUnknownLayer()
         Box(Modifier.fillMaxSize().recordBakedCastOverlay(captureOverlay, showOnSender = !controllerOnly)) {
         if (captureCaptions && !app.castPlaybackHandedOff && !app.externalDisplayActive) {
             Box(Modifier.fillMaxSize().then(videoTransform)) { ViewerComposedCaptions(app) }
@@ -566,6 +587,7 @@ private fun ViewerLayers(
                 enter = fadeIn(swap) + slideInVertically(slide) { it / 2 },
                 exit = fadeOut(swap) + slideOutVertically(slide) { it / 2 },
             ) {
+                BakedUnknownLayer()
                 val top = lastHinge?.second ?: height
                 Box(Modifier.fillMaxSize()) {
                     LaptopPanel(
@@ -587,6 +609,7 @@ private fun ViewerLayers(
             // Tile-test diagnostics belong to the whole test surface, not the first feed.
             // This keeps both selected feed reports readable in side-by-side layouts.
             if (app.layoutMode == LayoutMode.TILE_TEST) {
+                BakedUnknownLayer()
                 val context = LocalContext.current
                 val inspectorText = HevcFeedProfileCapture.diagnostic
                 Box(
@@ -633,6 +656,7 @@ private fun ViewerLayers(
             // Above every tile (their z grows by one per touch), below the controls.
             app.timing?.let { timing ->
                 AnimatedVisibility(!laptop, Modifier.fillMaxSize().zIndex(1e9f), enter = fadeIn(swap), exit = fadeOut(swap)) {
+                    if(transition.isRunning)BakedUnknownLayer()
                     when (app.mapMode) {
                         MapMode.TRACK -> Box(Modifier.fillMaxSize()) { MapPanelView(app, timing) }
                         MapMode.PIT -> Box(Modifier.fillMaxSize()) { PitCircleView(app, timing) }
@@ -691,6 +715,7 @@ private fun ViewerLayers(
         // No feed on screen with F1's graphics: the time left goes up top, clear of the edge map
         // and below the controls when they're up. Laptop mode has it in its lower panel.
         if (app.countdownOverScreen) app.timing?.let { timing ->
+            BakedUnknownLayer()
             val below by animateDpAsState(if (app.chromeVisible) 72.dp else 38.dp, tween(screenMotionMs, easing = EaseOut), label = "countdown")
             SessionCountdown(
                 app, timing,
@@ -750,14 +775,16 @@ internal fun BakedPresentationCanvas(app: AppState, window: android.view.Window,
     LaunchedEffect(app.layoutRequest, session) {
         if (app.bakedCastSession === session) app.layoutIfRequested(width, height)
     }
-    val overlay = remember(session) { BakedCastOverlay({ BakedCastVideoPlacement.viewer(1f, 1f, 0f) }, Ink.background.toArgb()) }
+    val captureOwnership=remember(session){if(OverlayAtlasExperiment.bakedRevisionReuse)BakedViewerRevisions()else null}
+    val overlay = remember(session) { BakedCastOverlay({ BakedCastVideoPlacement.viewer(1f, 1f, 0f) },
+        Ink.background.toArgb(),viewerRevisions=captureOwnership) }
     val reducedMotion = LocalReduceMotion.current
     val motion = if (reducedMotion) 0 else Motion.SCREEN_MS
     Box(Modifier.fillMaxSize().background(Ink.background)) {
         PlaybackVideoCanvas(app, width, height, window, Rect(0, 0, sourceWidth, sourceHeight), overlay, true, session)
         ViewerLayers(app, width, height, Modifier, 0f, 0f, with(density) { 30.dp.toPx() },
             rememberScreenCornerRadius(), motion, 0, emptyList(), with(density) { width.toDp() } < 600.dp,
-            true, overlay, true)
+            true, overlay, true,captureOwnership)
     }
 }
 
@@ -1593,6 +1620,7 @@ private fun TileView(
         val tileWidth = with(density) { tile.w.toDp() }
         val tileHeight = with(density) { tile.h.toDp() }
         if (number != null && timing != null) {
+            BakedUnknownLayer()
             val narrow = tileWidth < CARD_MIN_TILE
             val badgeWidth = (tileWidth - 8.dp).coerceAtLeast(1.dp)
                 .coerceAtMost(if (narrow) 230.dp else 420.dp)
@@ -1619,6 +1647,7 @@ private fun TileView(
             Modifier.align(Alignment.BottomEnd).padding(end = 52.dp, bottom = if (number != null) 46.dp else 10.dp),
             enter = fadeIn(fade), exit = fadeOut(tween(if (reducedMotion) 0 else 600, easing = EaseOut)),
         ) {
+            BakedUnknownLayer()
             Row(
                 Modifier
                     .pressable { app.setAudio(tile, byUser = true); app.dismissAudioHint() }
@@ -1634,6 +1663,7 @@ private fun TileView(
         }
 
         if (tile.coolingOff) {
+            BakedUnknownLayer()
             Text(
                 "Video paused to let the phone cool down",
                 style = Type.subhead.copy(color = Ink.primary, shadow = overlayShadow, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
@@ -1642,6 +1672,7 @@ private fun TileView(
         }
 
         if (tile.heldForDecoder) {
+            BakedUnknownLayer()
             Text(
                 "TV decoder limit reached. Audio and sync continue; select fewer visible feeds or use a device with more video decoders.",
                 style = Type.subhead.copy(color = Ink.primary, shadow = overlayShadow, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
@@ -1650,6 +1681,7 @@ private fun TileView(
         }
 
         if (tile.heldForSpeed) {
+            BakedUnknownLayer()
             Text(
                 "Picture paused while sped up. Back to 1× brings it back.",
                 style = Type.subhead.copy(color = Ink.primary, shadow = overlayShadow, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
@@ -1662,6 +1694,7 @@ private fun TileView(
         }
 
         presentedFeed.problem?.let { problem ->
+            BakedUnknownLayer()
             Text(
                 problem,
                 style = Type.subhead.copy(color = Ink.primary, shadow = overlayShadow, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
@@ -1672,6 +1705,7 @@ private fun TileView(
         // Tile testing is a diagnostic workflow, so keep its gate report visible even when
         // the user's general playback statistics overlay is disabled.
         if (app.settings.showStats || app.layoutMode == LayoutMode.TILE_TEST) {
+            BakedUnknownLayer()
             Column(
                 Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 48.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1692,6 +1726,7 @@ private fun TileView(
         }
 
         if (app.isTv && app.chromeVisible && app.arranging) {
+            BakedUnknownLayer()
             Box(Modifier.align(Alignment.BottomStart).size(minOf(48.dp, tileWidth / 2f))
                 .remoteFeedEdit(app, tile, resize = false), contentAlignment = Alignment.Center) {
                 Text("Move", style = Type.footnote, color = Color.White,
@@ -1700,6 +1735,7 @@ private fun TileView(
         }
         AnimatedVisibility(app.chromeVisible && app.arranging,
             Modifier.align(Alignment.BottomEnd), enter = fadeIn(fade), exit = fadeOut(fade)) {
+            BakedUnknownLayer()
             val remoteHandle = if (app.isTv) Modifier.remoteFeedEdit(app, tile, resize = true) else Modifier
             Box(
                 Modifier
@@ -1763,6 +1799,7 @@ private fun TvOverlayPending(
     diagnostics: List<String>,
     decoderDiagnostic: String,
 ) {
+    BakedUnknownLayer()
     val density = LocalDensity.current
     Box(
         Modifier
@@ -1830,6 +1867,7 @@ private fun TargetGlow(on: Boolean) {
     val alpha by animateFloatAsState(if (on) 1f else 0f,
         tween(if (reducedMotion) 0 else Motion.SCREEN_MS * 2, easing = EaseOut), label = "glow")
     if (alpha == 0f) return
+    BakedUnknownLayer()
     // A static bright focus border is still visible when Android removes
     // animations, but no infinite frame scheduling/CPU work remains.
     val angle = if (reducedMotion) 0f else {
@@ -1877,6 +1915,7 @@ private fun TileHeader(app: AppState, tile: Tile) {
             .zIndex(tile.z)
     ) {
         AnimatedVisibility(app.chromeVisible && !app.castControllerOnly, Modifier.fillMaxWidth(), enter = fadeIn(fade), exit = fadeOut(fade)) {
+            BakedUnknownLayer()
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -2990,6 +3029,7 @@ private fun BufferingRing(feed: FeedPlayer, modifier: Modifier) {
         tween(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut),
         label = "buffering")
     if (alpha > 0f) {
+        BakedUnknownLayer()
         androidx.compose.material3.CircularProgressIndicator(
             modifier = modifier.size(36.dp).graphicsLayer { this.alpha = alpha },
             color = Ink.primary,

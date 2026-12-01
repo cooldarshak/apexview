@@ -1,5 +1,7 @@
 package app.apexview
 
+import app.apexview.scene.BakedUnknownLayer
+
 import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.runtime.*
@@ -37,6 +39,7 @@ internal fun ComposedCaptionOverlay(
             onDispose { player.removeListener(listener) }
         }
     }
+    if (player != null && enabled) BakedUnknownLayer() // SubtitleView owns cue spans, layout and bitmap cues
     if (player != null && enabled) AndroidView(
         factory = { context ->
             SubtitleView(context).apply {

@@ -77,6 +77,7 @@ fun PitCircleView(app: AppState, timing: SessionTiming) {
             .requiredSize(with(density) { panel.w.toDp() }, with(density) { panel.h.toDp() })
     ) {
         PitCircle(app, timing, panel.w, panel.h)
+        BakedUnknownLayer() // independent interactive flip/gap controls
         Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             GlyphButton(
                 Icons.Rounded.SwapHoriz,

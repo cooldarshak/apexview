@@ -311,6 +311,7 @@ internal fun TimingTowerContents(
             }
             var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
             val bakedOwned=LocalBakedViewerRevisions.current!=null
+            if(bakedOwned)BakedUnknownLayer() // independent LazyColumn focus/ripple and panel chrome
             val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
