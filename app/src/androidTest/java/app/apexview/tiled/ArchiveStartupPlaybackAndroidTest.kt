@@ -197,4 +197,177 @@ class ArchiveStartupPlaybackAndroidTest {
             }
         } finally { dir.deleteRecursively() }
     }
+
+    @Test fun visibleFallbackHandoffAndCancellationRestoreRealMedia3Decoder() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val dir = java.nio.file.Files.createTempDirectory(instrument.targetContext.cacheDir.toPath(), "archive-fallback").toFile()
+        val thread = HandlerThread("PitwallVisibleFallback").apply { start() }
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        var fallback: HevcComposedPlayback? = null
+        var replacement: ExoPlayer? = null
+        var sink: ImageReader? = null
+        var first = CountDownLatch(1)
+        val fault = AtomicReference<String?>(null)
+        var releaseEvent = CountDownLatch(1)
+        var oldReleased = false
+        var resumedAt = 0L
+        try {
+            val data = fixture(dir)
+            fun createArchive() = HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()), listOf(
+                HevcArchiveVodSession.Input("fixture", data.playlist, null, data.init.copyOf(),
+                    CmafBoxInspector.inspect(data.init), requireNotNull(data.playlist.segments.first().initializationSegment))
+            ), "fixture")
+            fun watch(player: ExoPlayer) {
+                player.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        fault.set(error.errorCodeName); first.countDown()
+                    }
+                    override fun onRenderedFirstFrame() { first.countDown() }
+                })
+                player.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+                        initializedTimestampMs: Long, initializationDurationMs: Long) {
+                        val count = active.incrementAndGet()
+                        peak.updateAndGet { maxOf(it,count) }
+                    }
+                    override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+                        active.decrementAndGet(); releaseEvent.countDown()
+                    }
+                })
+            }
+            fun waitFrame() {
+                assertTrue("Actual first frame not rendered", first.await(30, TimeUnit.SECONDS))
+                fault.get()?.let { throw AssertionError(it) }
+            }
+            fun startFallback(position: Long) {
+                first = CountDownLatch(1)
+                releaseEvent = CountDownLatch(1)
+                instrument.runOnMainSync {
+                    val owner = HevcComposedPlayback(instrument.targetContext, data.init, data.media)
+                    fallback = owner
+                    if (sink == null) sink = ImageReader.newInstance(owner.outputWidth, owner.outputHeight,
+                        ImageFormat.YUV_420_888, 3).apply {
+                        setOnImageAvailableListener({ reader ->
+                            while (true) { val image = reader.acquireNextImage() ?: break; image.close() }
+                        }, Handler(thread.looper))
+                    }
+                    watch(owner.player)
+                    owner.setVideoSurface(checkNotNull(sink).surface)
+                    owner.player.seekTo(position)
+                    owner.prepare()
+                }
+            }
+            fun releaseFallback() {
+                instrument.runOnMainSync { fallback?.release(); fallback = null }
+                assertTrue("Old MediaCodec release callback missing", releaseEvent.await(10, TimeUnit.SECONDS))
+                assertEquals(0,active.get())
+                oldReleased = true
+            }
+            fun startReplacement(archive: HevcArchiveVodSession, target: Long) {
+                first = CountDownLatch(1)
+                releaseEvent = CountDownLatch(1)
+                instrument.runOnMainSync {
+                    val player = ExoPlayer.Builder(instrument.targetContext).build()
+                    replacement = player
+                    watch(player)
+                    player.setVideoSurface(checkNotNull(sink).surface)
+                    player.setMediaSource(DashMediaSource.Factory(archive.dataSourceFactory())
+                        .createMediaSource(MediaItem.fromUri(HevcArchiveVodSession.MANIFEST_URI)))
+                    player.seekTo(target)
+                    player.prepare(); player.playWhenReady = true
+                }
+            }
+            fun releaseReplacement() {
+                if (replacement == null) return
+                instrument.runOnMainSync { replacement?.release(); replacement = null }
+                assertTrue("Replacement decoder did not retire", releaseEvent.await(10, TimeUnit.SECONDS))
+                assertEquals(0,active.get())
+            }
+            // Exercise success, cancellation before old decoder release,
+            // cancellation after release, and failure after new host installation.
+            for (scenario in listOf("SUCCESS","PREFLIGHT_CANCEL","RELEASE_CANCEL","HOST_FAILURE")) {
+                oldReleased = false
+                startFallback(0L); waitFrame()
+                assertEquals(1,active.get())
+                var target = 0L
+                var releasedAt = 0L
+                val stages = mutableListOf<String>()
+                createArchive().use { archive ->
+                    val startup = ArchiveCompositionStartup(stage = { stage,_ -> stages += stage })
+                    val outcome = runCatching {
+                        runBlocking {
+                            startup.start(preflight = {
+                                archive.prepare(0L)
+                                // Sample the actually rendered fallback after preflight.
+                                instrument.runOnMainSync {
+                                    target = checkNotNull(fallback).player.currentPosition
+                                        .coerceIn(0L, (archive.durationUs / 1000L - 1L).coerceAtLeast(0L))
+                                    checkNotNull(fallback).pause()
+                                }
+                                archive.prepareHandoffAt(target, true)
+                                assertEquals("Preflight must retain the old decoder",1,active.get())
+                                archive
+                            }, releaseSources = {
+                                releasedAt = SystemClock.elapsedRealtime()
+                                releaseFallback()
+                            }, replaceHost = {
+                                assertTrue(oldReleased)
+                                startReplacement(it,target); waitFrame()
+                                if (scenario == "HOST_FAILURE") throw java.io.IOException("offline replacement failed after real first frame")
+                                it.finishPreparedHandoff()
+                            }, restoreSources = { replaced ->
+                                assertEquals(scenario == "HOST_FAILURE",replaced)
+                                releaseReplacement()
+                                startFallback(target)
+                                // Wait outside Main for actual restored output.
+                                waitFrame()
+                                instrument.runOnMainSync { resumedAt = checkNotNull(fallback).player.currentPosition }
+                            }, dispose = { it.finishPreparedHandoff() },
+                                validatePrepared = {
+                                    if (scenario == "PREFLIGHT_CANCEL" ||
+                                        scenario == "RELEASE_CANCEL" && oldReleased)
+                                        throw CancellationException("offline supersession")
+                                })
+                        }
+                    }
+                    when (scenario) {
+                        "SUCCESS" -> {
+                            outcome.getOrThrow()
+                            assertTrue(startup.hostReplaced)
+                            Log.i("PitwallArchiveProof","ARCHIVE_VISIBLE_HANDOFF targetMs=$target blankMs=${SystemClock.elapsedRealtime()-releasedAt} peakDecoders=${peak.get()}")
+                            releaseReplacement()
+                        }
+                        "PREFLIGHT_CANCEL" -> {
+                            assertTrue(outcome.exceptionOrNull() is CancellationException)
+                            assertFalse(startup.sourceDecodersTouched)
+                            assertEquals(1,active.get())
+                            // The coordinator did not release the fallback;
+                            // explicitly unfreeze the test's sampled playhead.
+                            instrument.runOnMainSync { checkNotNull(fallback).play() }
+                            releaseFallback()
+                        }
+                        else -> {
+                            assertTrue(outcome.isFailure)
+                            assertTrue(startup.sourceDecodersTouched)
+                            assertEquals(1,active.get())
+                            assertTrue(kotlin.math.abs(resumedAt-target) <= 1500L)
+                            releaseFallback()
+                        }
+                    }
+                    assertEquals(0,active.get())
+                    assertTrue("No concurrent video decoders in $scenario",peak.get() <= 1)
+                    Log.i("PitwallArchiveProof","ARCHIVE_VISIBLE_ROLLBACK scenario=$scenario stages=$stages peakDecoders=${peak.get()}")
+                }
+            }
+        } finally {
+            instrument.runOnMainSync {
+                replacement?.release(); fallback?.release()
+                sink?.setOnImageAvailableListener(null,null)
+            }
+            thread.quitSafely(); thread.join(5000L); sink?.close()
+            dir.deleteRecursively()
+        }
+    }
+
 }

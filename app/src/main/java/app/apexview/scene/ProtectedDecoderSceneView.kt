@@ -183,6 +183,11 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     // change must not discard an otherwise valid pending codec attachment.
     private val surfaceLifetime = SceneSurfaceLifetime()
     private val graphicsOwnerId = SceneGraphicsOwners.process.newId()
+    @Volatile private var retirementProof: ((String) -> Unit)? = null
+    internal fun installClearRetirementProof(observer: (String) -> Unit) {
+        check(app.apexview.BuildConfig.DEBUG && !protectedOutput && !released)
+        retirementProof = observer
+    }
     private var graphicsLifetime = -1L
     private var graphicsAtlasWidth = 0
     private var graphicsAtlasHeight = 0
@@ -872,6 +877,12 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private fun destroy() {
         val steps = SceneReleaseSteps { step, error ->
             Log.w("ApexviewSingleDecoder", "SCENE_RELEASE_FAILED owner=$graphicsOwnerId epoch=$graphicsLifetime step=$step", error)
+        }
+        // Only terminal release may consume this one-shot observer. Never
+        // inject during initialization, reconfiguration or protected output.
+        if (released && !protectedOutput && app.apexview.BuildConfig.DEBUG) {
+            steps.afterReleaseForProof = retirementProof
+            retirementProof = null
         }
         steps.run("clear-presentation") {
             clearPresentation?.close()

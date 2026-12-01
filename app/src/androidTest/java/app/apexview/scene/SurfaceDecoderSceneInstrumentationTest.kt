@@ -35,7 +35,10 @@ import org.junit.runner.RunWith
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class SurfaceDecoderSceneInstrumentationTest {
-    @Test fun oneDecoderSurfaceLayerMaintainsCameraIdentityAcrossLayoutReconfiguration() {
+    @Test fun oneDecoderSurfaceLayerMaintainsCameraIdentityAcrossLayoutReconfiguration() = verifyLifecycle(false)
+    @Test fun realDecoderEglRetirementFailureIsNotReportedAsSuccessfulRelease() = verifyLifecycle(true)
+
+    private fun verifyLifecycle(injectRetirementFailure: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val full = instrumentation.context.assets.open("hevc_tizen_cmaf_grid.mp4").use {
             it.readBytes()
@@ -61,6 +64,9 @@ class SurfaceDecoderSceneInstrumentationTest {
         val correlation = SceneCodecTimestampCorrelation()
         val previousGraphics = SceneGraphicsOwners.process.snapshot().keys
         val failureBaseline = SceneGraphicsOwners.process.retirementFailureCount()
+        val attempted = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        var injected = false
+        val faultObserved = CountDownLatch(1)
         // The renderer owns and periodically drains interval correlation metrics.
         // Capture real callback evidence independently for each surface generation.
         val initialCodecFrame = CountDownLatch(1)
@@ -235,6 +241,20 @@ class SurfaceDecoderSceneInstrumentationTest {
                 assertTrue(correlation.active)
                 assertTrue(maxActiveDecoders.get() <= 1)
             }
+            if (injectRetirementFailure) {
+                instrumentation.runOnMainSync {
+                    checkNotNull(surface).installClearRetirementProof { step ->
+                        attempted.add(step)
+                        if (step == "decoder-surface") {
+                            // Surface.release really executed. Simulate an
+                            // uncertain vendor acknowledgement after release.
+                            faultObserved.countDown()
+                            throw IllegalStateException("offline decoder surface release acknowledgement lost")
+                        }
+                    }
+                    injected = true
+                }
+            }
         } finally {
             instrumentation.runOnMainSync {
                 surface?.release()
@@ -245,8 +265,18 @@ class SurfaceDecoderSceneInstrumentationTest {
             while (SceneGraphicsOwners.process.snapshot().keys.any { it !in previousGraphics } &&
                 SystemClock.elapsedRealtime() < retiredBy) SystemClock.sleep(20)
             assertTrue("Actual graphics owners must retire", SceneGraphicsOwners.process.snapshot().keys.all { it in previousGraphics })
-            assertEquals("Release failure must not masquerade as retirement", failureBaseline,
-                SceneGraphicsOwners.process.retirementFailureCount())
+            if (injected) {
+                assertTrue(faultObserved.await(5, TimeUnit.SECONDS))
+                assertTrue("EGL window cleanup must still run", attempted.contains("egl-window"))
+                assertTrue("EGL context cleanup must still run", attempted.contains("egl-context"))
+                assertTrue("EGL thread cleanup must still run", attempted.contains("egl-thread"))
+                assertEquals("Unverified release must be recorded exactly once", failureBaseline + 1,
+                    SceneGraphicsOwners.process.retirementFailureCount())
+                assertFalse(correlation.active)
+            } else {
+                assertEquals("Release failure must not masquerade as retirement", failureBaseline,
+                    SceneGraphicsOwners.process.retirementFailureCount())
+            }
         }
     }
 
