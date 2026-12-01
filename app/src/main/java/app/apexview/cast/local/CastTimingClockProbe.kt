@@ -31,6 +31,10 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
     fun request(load: String, epoch: Long): JSONObject? {
         if (load.isEmpty() || epoch < 0L) return null
         val now = nowMs()
+        if (now < 0L) { invalidate(); return null }
+        // A discontinuous local elapsed clock invalidates both samples and
+        // pending transport timestamps before issuing a fresh sequence.
+        if (lastSent != Long.MIN_VALUE && now < lastSent) invalidate()
         if (load != lastLoad || epoch != lastEpoch) {
             invalidate()
             lastLoad = load; lastEpoch = epoch
@@ -49,15 +53,18 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
         val request = pending ?: return false
         if (request.load != load || request.epoch != epoch ||
             body.optString("kind") != "clockReply" || body.optString("playbackId") != load ||
-            body.optLong("clockEpoch", -1L) != epoch ||
-            body.optLong("probeSequence", -1L) != request.sequence) return false
+            exactLong(body, "clockEpoch") != epoch ||
+            exactLong(body, "probeSequence") != request.sequence) return false
         pending = null
         val now = nowMs()
         val rtt = now - request.sent
-        val position = body.optLong("positionMs", -1L)
-        val speed = body.optDouble("speed", Double.NaN).toFloat()
-        if (rtt !in 0L..500L || position !in 0L..604_800_000L ||
-            !speed.isFinite() || speed !in .25f..4f || body.opt("running") !is Boolean) return false
+        val position = exactLong(body, "positionMs")
+        val speed = (body.opt("speed") as? Number)?.toFloat() ?: Float.NaN
+        if (rtt !in 0L..500L || position == null || position !in 0L..604_800_000L ||
+            !speed.isFinite() || speed !in .25f..4f || body.opt("running") !is Boolean) {
+            sample = null
+            return false
+        }
         sample = Sample(load, epoch, position, now, rtt, body.optBoolean("running"), speed)
         return true
     }
@@ -66,7 +73,7 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
         val value = sample ?: return null
         val age = nowMs() - value.received
         if (value.load != load || value.epoch != epoch || value.running != running ||
-            abs(value.speed - speed) > .001f) {
+            !speed.isFinite() || speed !in .25f..4f || abs(value.speed - speed) > .001f) {
             sample = null
             return null
         }
@@ -81,11 +88,22 @@ internal class CastTimingClockProbe(private val nowMs: () -> Long) {
     }
 
     companion object {
+        /** JSON's optLong coerces fractional values and strings. A wire
+         * identity must be an exact integer, not a rounded epoch/sequence. */
+        private fun exactLong(body: JSONObject, key: String): Long? {
+            val number = body.opt(key) as? Number ?: return null
+            val value = number.toDouble()
+            // Limit identities to exactly representable JSON integers.
+            if (!value.isFinite() || value < 0.0 || value > 9_007_199_254_740_991.0 ||
+                value != kotlin.math.floor(value)) return null
+            return value.toLong()
+        }
+
         fun reply(body: JSONObject, load: String, epoch: Long, position: Long,
             running: Boolean, speed: Float): JSONObject? {
-            val seq = body.optLong("probeSequence", -1L)
+            val seq = exactLong(body, "probeSequence") ?: return null
             if (load.isEmpty() || body.optString("kind") != "clockProbe" ||
-                body.optString("playbackId") != load || body.optLong("clockEpoch", -1L) != epoch ||
+                body.optString("playbackId") != load || exactLong(body, "clockEpoch") != epoch ||
                 seq <= 0L || position !in 0L..604_800_000L || !speed.isFinite() || speed !in .25f..4f) return null
             return JSONObject().put("kind", "clockReply").put("playbackId", load)
                 .put("clockEpoch", epoch).put("probeSequence", seq).put("positionMs", position)

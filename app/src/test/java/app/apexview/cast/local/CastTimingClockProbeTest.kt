@@ -63,4 +63,36 @@ class CastTimingClockProbeTest {
         assertNotNull(clock.request("a", 1))
         assertNotNull(clock.request("b", 0))
     }
+
+    @Test fun fractionalAndStringIdentitiesCannotAdoptAReply() {
+        var now=1000L
+        val clock=CastTimingClockProbe { now }
+        val request=requireNotNull(clock.request("a", 2L))
+        val seq=request.getLong("probeSequence")
+        assertNull(CastTimingClockProbe.reply(org.json.JSONObject(request.toString()).put("clockEpoch",2.5),
+            "a",2,100,true,1f))
+        val reply=requireNotNull(CastTimingClockProbe.reply(request,"a",2,100,true,1f))
+        assertFalse(clock.accept(org.json.JSONObject(reply.toString()).put("probeSequence",seq.toString()),"a",2))
+        assertFalse(clock.accept(org.json.JSONObject(reply.toString()).put("clockEpoch",2.1),"a",2))
+        now+=100
+        assertTrue(clock.accept(reply,"a",2))
+        assertNull(clock.position("a",2,true,Float.NaN,1000))
+    }
+
+    @Test fun malformedMatchingSampleAndClockRollbackInvalidateOldProjection() {
+        var now=1000L
+        val clock=CastTimingClockProbe { now }
+        val first=requireNotNull(clock.request("a",1))
+        now+=50
+        assertTrue(clock.accept(requireNotNull(CastTimingClockProbe.reply(first,"a",1,1000,true,1f)),"a",1))
+        now+=450
+        val second=requireNotNull(clock.request("a",1))
+        val reply=requireNotNull(CastTimingClockProbe.reply(second,"a",1,1500,true,1f))
+        assertFalse(clock.accept(reply.put("positionMs",1500.9),"a",1))
+        assertNull(clock.position("a",1,true,1f,0))
+        now=500L
+        val third=requireNotNull(clock.request("a",1))
+        assertTrue(third.getLong("probeSequence")>second.getLong("probeSequence"))
+        assertNull(clock.position("a",1,true,1f,0))
+    }
 }
