@@ -76,6 +76,13 @@ def stats(row):
         if flow is not None:
             for key in ("Fresh","LayoutRepeat","PendingRepeat","Deferred","NoImage","Unavailable","LongGaps","MaxGapNs","TailNs","MinHz","MaxHz"):
                 result["flow_"+key+"_"+phase]=flow[key]
+        count=optional_number(row,"compositorCount"+phase)
+        delay=optional_number(row,"compositorMaxDelayNs"+phase)
+        evidence=row.get("compositorEvidence"+phase,"UNAVAILABLE")
+        if evidence not in ("UNAVAILABLE","CLEAR_EGL_TIMESTAMP") or (evidence=="CLEAR_EGL_TIMESTAMP") != bool(count):
+            raise ValueError("invalid clear compositor attribution")
+        result["compositor_count_"+phase]=count
+        result["compositor_max_delay_ms_"+phase]=delay/1e6 if count and delay is not None else None
         if elapsed<=0: raise ValueError("nonpositive measurement")
         result["submitted_"+phase+"_per_s"]=round(number(row,"videoSubmitted"+phase)*1000/elapsed,3)
         result["codec_"+phase+"_per_s"]=round(number(row,"videoCodecCallbacks"+phase)*1000/elapsed,3)
@@ -91,7 +98,7 @@ def stats(row):
     swaps=number(row,"overlaySwaps")
     for key in ("overlaySwaps","overlayDrawCalls","overlayUploads","atlasFrames","cpuMs","pssBeforeKiB","pssAfterKiB","videoSubmitted1x","videoSubmitted15x","videoCodecCallbacks1x","videoCodecCallbacks15x"):
         if number(row,key)<0: raise ValueError("negative observed count: "+key)
-    if swaps<=0 and row["proof"] not in ("surface50","surface25"): raise ValueError("missing overlay swap evidence")
+    if swaps<=0 and row["proof"] not in ("surface50","surface25","full25","full50"): raise ValueError("missing overlay swap evidence")
     result["draw_calls_per_swap"]=round(number(row,"overlayDrawCalls")/swaps,3) if swaps else None
     result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
     result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4) if swaps else None
@@ -217,20 +224,48 @@ def read_rows(directory):
             if "PitwallOverlayTrial" in line and " fixture=" in line:
                 yield dict(re.findall(r"(\w+)=([^\s]+)",line))
 
+def backend_matrix(rows):
+    indexed={}
+    for r in rows:
+        if r.get("proof") not in ("full25","full50"): continue
+        key=(r["proof"],r["scope"],int(r["trial"]))
+        if key in indexed: raise ValueError("duplicate backend matrix trial")
+        indexed[key]=r
+    result=[]
+    for (proof,scope,trial),row in sorted(indexed.items()):
+        baseline=((trial-1)//5)*5+1
+        control=indexed[proof,scope,baseline]
+        metrics=stats(row)
+        original=stats(control)
+        result.append(dict(proof=proof,scope=scope,map=row["map"],trial=trial,
+            map_backend=row["mapBackend"],tower_backend=row["towerBackend"],
+            baseline_trial=baseline,metrics=metrics,control_metrics=original,
+            paired_delta={k:round(metrics[k]-v,3) for k,v in original.items()
+                          if v is not None and metrics[k] is not None},
+            matched=matched_flow(control,row),
+            verdict="CONTROL" if trial==baseline else "SCREENING_ONLY_NO_ACCEPTANCE"))
+    return result
+
 def report(root,layout,proof,source):
     verify(root,layout,proof,source)
     out=[]
+    backend_runs=[]
     for p in sorted(Path(root).glob("*/pitwall-shard-manifest.json")):
         manifest=json.loads(p.read_text())
         mode=manifest["mode"]
         expected_by_mode={"full":44,"raw50":4,"raw25":4,"hud50":14,"surface50":4,"hud-map50":6,"hud-tower50":7,"hud-combined50":5,
                           "hud-map25":6,"hud-tower25":7,"hud-combined25":5}
+        if mode=="full" or mode.startswith(("full25-","full50-")):
+            rows=backend_matrix(read_rows(p.parent))
+            expected=68 if mode=="full" else 15 if mode.endswith("-both") else 1 if mode.endswith("-off") else 9
+            if len(rows)!=expected: raise ValueError("incomplete matched renderer matrix")
+            backend_runs.append(dict(profile=manifest["profile"],mode=mode,source=source,trials=rows))
         if mode not in expected_by_mode: continue
         rows=compare(read_rows(p.parent))
         expected=expected_by_mode[mode]
         if len(rows)!=expected: raise ValueError(f"incomplete HUD comparison inventory {mode}: {len(rows)} != {expected}")
         out.append(dict(profile=manifest["profile"],mode=mode,source=source,comparisons=rows))
-    return dict(note="Emulator clear synthetic video submissions; not display FPS. One pair per candidate and profile; no physical or sustained acceptance.",runs=out)
+    return dict(note="Emulator clear synthetic video submissions; not display FPS. One pair per candidate and profile; no physical or sustained acceptance.",runs=out,backend_matrix=backend_runs)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()

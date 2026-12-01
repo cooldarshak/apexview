@@ -113,7 +113,7 @@ def select(root, layout, source):
             add("endurance",family,"BOTH",chosen,fps)
     return dict(source=source,bundle=bundle,include=jobs,decisions=decisions)
 
-MEMORY_FIELDS = ["pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu"]
+MEMORY_FIELDS = ["pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu"]
 def validate_memory_samples(lines,row):
     samples={}
     for line in lines:
@@ -181,6 +181,11 @@ def rows_for(root,job):
             for phase in ("1x","15x"):
                 a,b=(int(r["videoPhase"+phase+"Ms"]) for r in rows)
                 require(abs(a-b)<=max(1000,min(a,b)*0.05),"unmatched phase duration")
+        if kind in ("thermal","endurance"):
+            terminal=[dict(re.findall(r"(\w+)=([^\s]+)",line)) for line in lines if "memoryTerminalSchema=1 " in line]
+            require(len(terminal)==1 and all(k in terminal[0] for k in MEMORY_FIELDS),"missing terminal owner sample")
+            require(all(terminal[0].get(k)==str(v) for k,v in (("proof",family),("scope",job["scope"]),("runKind",kind),("block",block))),"wrong terminal owner sample identity")
+            for r in rows: r["terminalMemory"]=terminal[0]
         groups.append(rows)
     return groups
 
@@ -208,7 +213,7 @@ def summarize(groups,job):
             max_thermal=int(candidate["maxThermal"]),energy_delta_nwh=candidate["energyDeltaNWh"],
             seeks=int(candidate["seeks"]),display_hz=float(candidate["displayHz"]),
             physical_presentation=candidate.get("physicalPresentation","UNAVAILABLE"),
-            memory_samples=candidate.get("memorySamples"),peak_scope="SAMPLED_PROCESS_PSS")
+            memory_samples=candidate.get("memorySamples"),terminal_memory=candidate.get("terminalMemory"),peak_scope="SAMPLED_PROCESS_PSS")
         if kind!="endurance":
             control=control_trial(family,chosen)
             c=by[control]; a=stats(c); b=stats(candidate)

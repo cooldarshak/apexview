@@ -136,6 +136,9 @@ class OverlayProductionComparisonAndroidTest {
         var playback: HevcComposedPlayback? = null
         var video: ProtectedDecoderSceneView? = null
         var overlay: ComposeView? = null
+        val initialGraphics=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys
+        val initialAllocatorCount=Media3MemoryOwners.snapshot().first
+        val initialRetirementFailures=app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount()
         try {
             OverlayAtlasExperiment.recording = atlasProof||rawProof
             val full = instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
@@ -518,6 +521,15 @@ class OverlayProductionComparisonAndroidTest {
             OverlayAtlasExperiment.recording = false
             metricsThread.quitSafely()
             metricsThread.join(2_000)
+            if(sustained){
+                val deadline=SystemClock.elapsedRealtime()+15_000L
+                while(SystemClock.elapsedRealtime()<deadline && (app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.any{it !in initialGraphics} || Media3MemoryOwners.snapshot().first>initialAllocatorCount)) Thread.sleep(50)
+                val settled=memory(instrumentation.targetContext)
+                Log.i("PitwallOverlayTrial","memoryTerminalSchema=1 proof=$proof scope=$scope runKind=$runKind block=$block "+settled.fields)
+                assertTrue("New graphics owners retained",app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.all{it in initialGraphics})
+                assertTrue("New Media3 owners retained",Media3MemoryOwners.snapshot().first<=initialAllocatorCount)
+                assertEquals(initialRetirementFailures,app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount())
+            }
         }
     }
 
@@ -530,7 +542,7 @@ class OverlayProductionComparisonAndroidTest {
             val split=token.indexOf('=')
             if(split<=0)null else token.substring(0,split) to token.substring(split+1)
         }.toMap()
-        val keys=listOf("pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu")
+        val keys=listOf("pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu")
         val pss=checkNotNull(values["pssKiB"]?.toIntOrNull()).also{check(it>0)}
         val graphics=values["platformGraphicsKiB"]?:"unavailable"
         return ProofMemory(pss,graphics,keys.joinToString(" "){key->"$key=${values[key]?:"UNAVAILABLE"}"})

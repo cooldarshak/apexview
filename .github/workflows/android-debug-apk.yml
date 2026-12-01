@@ -196,7 +196,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_pitwall_change_contract.py' -v
           python3 -m unittest discover -s scripts -p 'test_android12_audit.py' -v
-          python3 scripts/android12_audit.py --output "$RUNNER_TEMP/pitwall-android12-audit.json"
+          python3 scripts/android12_audit.py --require-reviewed-production-guards --output "$RUNNER_TEMP/pitwall-android12-audit.json"
       - name: Retain Android 12 source inventory
         uses: actions/upload-artifact@v4
         with:
@@ -910,7 +910,7 @@ jobs:
           retention-days: 14
 
       - name: Generate Android 12 compatibility, surface and release source inventory
-        run: python3 scripts/android12_audit.py --output "$RUNNER_TEMP/pitwall-android12-audit.json"
+        run: python3 scripts/android12_audit.py --require-reviewed-production-guards --output "$RUNNER_TEMP/pitwall-android12-audit.json"
       - name: Retain Android 12 source inventory
         uses: actions/upload-artifact@v4
         with:

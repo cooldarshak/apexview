@@ -221,7 +221,9 @@ def seal(root, profile, mode, proof, source, bundle):
     root = Path(root)
     gates,trials = validate(root,mode,proof)
     guest = validate_guest(root,profile)
+    timings=root/"pitwall-gate-timings.tsv"
     data=dict(profile=profile,mode=mode,source=source,bundle=digest(bundle),guest=guest,gates=gates,trials=trials,
+        timing_digest=digest(timings),
         ledger=digest(root/"pitwall-gate-ledger.txt"), gate_reports=gate_reports(root,gates), apks=apk_identities(root,proof),
         reports={p.name:digest(p) for p in sorted(root.glob("pitwall-overlay-production-*.txt"))})
     (root/"pitwall-shard-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
@@ -238,6 +240,7 @@ def verify(root,layout,proof,source):
         require(d["guest"]==validate_guest(path.parent,k[0]),"wrong guest identity")
         require(d["ledger"]==digest(path.parent/"pitwall-gate-ledger.txt"),"ledger digest mismatch")
         require(d["reports"]=={p.name:digest(p) for p in sorted(path.parent.glob("pitwall-overlay-production-*.txt"))},"raw report digest mismatch")
+        require(d["timing_digest"]==digest(path.parent/"pitwall-gate-timings.tsv"),"timing evidence digest mismatch")
         g,t=validate(path.parent,k[1],proof)
         require(g==d["gates"] and t==d["trials"],"manifest/raw mismatch")
         require(d["gate_reports"]==gate_reports(path.parent,g),"gate report digest mismatch")
@@ -258,6 +261,16 @@ def verify(root,layout,proof,source):
                 for field in ("gates","trials"):
                     canon=lambda a:Counter(json.dumps(x,sort_keys=True) for x in a)
                     require(canon(full[field])==canon([x for d in split for x in d[field]]),f"{profile}: serial/parallel {field} mismatch")
+    timing_summary={}
+    for (profile,mode),d in found.items():
+        parent=root/f'g0-instrumentation-api-{wanted[profile,mode]["api"]}-{wanted[profile,mode]["artifact_id"]}'
+        timings=(parent/"pitwall-gate-timings.tsv").read_text().splitlines()
+        require(timings[0]=="class\tscope\tproof\tseconds\tstatus","wrong timing header")
+        records=[r.split("\t") for r in timings[1:]]
+        require(all(len(r)==5 and r[3].isdigit() and r[4]=="PASS" for r in records),"invalid timing outcome")
+        require(Counter((r[0].split(".")[-1],r[1],r[2]) for r in records)==Counter(tuple(g.split("|")[:3]) for g in d["gates"]),"timing gate inventory mismatch")
+        timing_summary.setdefault(profile,{})[mode]=sum(int(r[3]) for r in records)
+    print(json.dumps({"gate_seconds":timing_summary,"scope":"SUM_INSTRUMENTATION_GATE_SECONDS_NOT_CI_WALL_TIME"},sort_keys=True))
     print(f"PASS: {len(found)} complete exact-source emulator artifacts ({layout})")
 
 if __name__=="__main__":
