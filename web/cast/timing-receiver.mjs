@@ -17,16 +17,16 @@ const base64=s=>{
 };
 export class TimingChunks {
   clear(){this.pending=null;}
-  accept(packet,now){
+  accept(packet,now,epoch=null){
     if(packet?.kind!=='chunk'){
       need(new TextEncoder().encode(JSON.stringify(packet)).length<=30000);
       return packet;
     }
     need(str(packet.id,64)&&integer(packet.index,0,7)&&integer(packet.count,1,8)&&
          packet.index<packet.count&&str(packet.data,21336));
-    if(packet.index===0)this.pending={id:packet.id,count:packet.count,next:0,started:now,parts:[],bytes:0};
+    if(packet.index===0)this.pending={id:packet.id,count:packet.count,next:0,started:now,parts:[],bytes:0,epoch};
     const p=this.pending;
-    need(p&&p.id===packet.id&&p.count===packet.count&&p.next===packet.index&&finite(now-p.started,0,5000));
+    need(p&&p.id===packet.id&&p.epoch===epoch&&p.count===packet.count&&p.next===packet.index&&finite(now-p.started,0,5000));
     const bytes=base64(packet.data);
     need(bytes.length>0&&bytes.length<=CHUNK&&p.bytes+bytes.length<=MAX_BYTES);
     p.parts.push(bytes);p.bytes+=bytes.length;p.next++;
@@ -112,7 +112,7 @@ export class ReceiverTimingState {
   accept(envelope,sender,now){
     if(!this.id||sender!==this.sender||envelope?.playbackId!==this.id||!integer(envelope.epoch)||envelope.epoch<this.minimumEpoch||envelope.epoch<this.epoch)return false;
     try{
-      const p=this.chunks.accept(envelope.packet,now);
+      const p=this.chunks.accept(envelope.packet,now,envelope.epoch);
       if(!p)return false;
       need(p.version===1&&p.playbackId===this.id);
       if(p.kind!=='geometry')need(p.clockEpoch===envelope.epoch);
