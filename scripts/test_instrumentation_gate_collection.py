@@ -56,9 +56,19 @@ case "$*" in
       if [[ "$scope" != "$MISSING_LONG" ]]; then
         trials="1"
         if [[ "$scope" == "BOTH" ]]; then trials="1 2 3"; fi
-        for i in $trials; do
-          echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=$scope"
-        done
+        if [[ "$scope" == "MAP" ]]; then
+          for mode in FULL STATIC_ONLY DOTS_ONLY RETAINED; do
+            echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=MAP mapBackend=COMPOSE towerBackend=COMPOSE foreground=$mode rowOffscreen=true proof=long50"
+          done
+        elif [[ "$scope" == "TOWER" ]]; then
+          for offscreen in true false; do
+            echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=TOWER mapBackend=COMPOSE towerBackend=COMPOSE foreground=FULL rowOffscreen=$offscreen proof=long50"
+          done
+        else
+          for i in $trials; do
+            echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=$scope"
+          done
+        fi
       fi
       exit 0
     fi
@@ -94,8 +104,8 @@ exit 0
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 17)
-        self.assertEqual(len(set(calls)), 17)
+        self.assertEqual(len(calls), 19)
+        self.assertEqual(len(set(calls)), 19)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -103,7 +113,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 17)
+        self.assertEqual(len(calls), 19)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -114,8 +124,20 @@ exit 0
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 17)
+        self.assertEqual(len(calls), 19)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
+
+    def test_missing_track_ablation_evidence_is_fatal(self):
+        result, calls = self.run_runner([], missing_long="MAP")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OverlayProductionComparisonAndroidTest-MAP-long50", calls)
+        self.assertIn("Mandatory instrumentation failed: OverlayProductionTrackForegroundEvidence-RETAINED", result.stderr)
+
+    def test_missing_tower_offscreen_evidence_is_fatal(self):
+        result, calls = self.run_runner([], missing_long="TOWER")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OverlayProductionComparisonAndroidTest-TOWER-long50", calls)
+        self.assertIn("Mandatory instrumentation failed: OverlayProductionTowerOffscreenEvidence-false", result.stderr)
 
     def test_missing_long_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_long="BOTH")

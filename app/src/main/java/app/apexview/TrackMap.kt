@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -748,6 +750,9 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
         rendererMode = app.settings.overlayRendererMode)
 }
 
+/** Diagnostic ablations are internal only; FULL remains the shipping control. */
+internal enum class TrackForegroundMode { FULL, STATIC_ONLY, DOTS_ONLY, RETAINED }
+
 /** Pure current-state rendering, shared with the LAN receiver without replay-history parsing. */
 @Composable
 internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Float, turn: Float,
@@ -756,6 +761,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     motion: OverlayMotionSource? = null,
     nativeRequested: Boolean = false,
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
+    foregroundMode: TrackForegroundMode = TrackForegroundMode.FULL,
     targets: (@Composable (List<Pair<String, Offset>>) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
@@ -809,12 +815,18 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val scLabel = remember(measurer) { measurer.label("SC", 8.sp) }
     val direction = LocalLayoutDirection.current
     var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
-    val markerScene = if (rendererMode != OverlayRendererMode.COMPOSE && !nativeMarkerFailed) {
+    val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
+    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose) && !nativeMarkerFailed) {
         remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedMapMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
                 names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity)
         }
     } else null
+    // Same Compose window and existing sprite painter: no extra View, EGL
+    // context, full-map bitmap or TextureView buffer. Cache is disposed with
+    // the scene and bounded by the existing sprite budget.
+    val composeNodes = if (retainedCompose) remember(markerScene) { OverlayNativeSpriteCache() } else null
+    DisposableEffect(composeNodes) { onDispose { composeNodes?.clear() } }
     val staticProbe = remember(fit) { OverlayPerformanceProbe("track-static-displaylist") }
     val dynamicProbe = remember(fit) { OverlayPerformanceProbe("track-car-flag-draw") }
     val staticLayer = rememberGraphicsLayer()
@@ -939,7 +951,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             drawLayer(eventLayer)
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
-        if (markerScene != null) {
+        if (foregroundMode != TrackForegroundMode.STATIC_ONLY && markerScene != null) {
             val source = OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
                 val moving = motion?.carsAt(mediaTime)
                 dotMotion.beginFrame(mediaTime)
@@ -965,8 +977,25 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
             // TextureView (which changes overlap transparency).
-            OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "track") { nativeMarkerFailed = true }
-        } else Canvas(layer) {
+            if (composeNodes != null) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val start = System.nanoTime()
+                    val frame = source.build(source.clock(), size.width.toInt(), size.height.toInt())
+                    val canvas = drawContext.canvas.nativeCanvas
+                    val before = composeNodes.recordings
+                    for (sprite in frame.sprites) {
+                        val saved = canvas.save()
+                        try {
+                            sprite.transform(canvas)
+                            if (canvas.isHardwareAccelerated) canvas.drawRenderNode(composeNodes.node(sprite.asset))
+                            else sprite.asset.paint(canvas)
+                        } finally { canvas.restoreToCount(saved) }
+                    }
+                    dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
+                        (composeNodes.recordings - before).toInt())
+                }
+            } else OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "track") { nativeMarkerFailed = true }
+        } else if (foregroundMode != TrackForegroundMode.STATIC_ONLY) Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val mediaTime = motion?.positionMs?.value ?: now
@@ -979,6 +1008,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             }
             labelPaint.clear()
             fun driverLabel(number: String, p: Offset, alpha: Float) {
+                if (foregroundMode == TrackForegroundMode.DOTS_ONLY) return
                 val label = names[number] ?: return
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
                 // Reference geometry: fixed horizontal team-colour underline,

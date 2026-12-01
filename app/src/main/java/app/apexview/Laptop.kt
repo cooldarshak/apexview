@@ -259,6 +259,7 @@ internal fun TimingTowerContents(
     tyres: Map<String, Tyre?>, speeds: Map<String, Pair<Int?, Int?>>, onTop: String?,
     speedUnit: String, tvLayout: Boolean, normalizedSectors: Map<String, List<SectorCell?>> = emptyMap(),
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
+    rowOffscreen: Boolean = true,
     onDriver: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -340,7 +341,7 @@ internal fun TimingTowerContents(
                         // timing sample. The native row preserves the broadcast columns,
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
-                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate) { onDriver(number) }
+                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate, rowOffscreen = rowOffscreen) { onDriver(number) }
                     }
                 }
                 }

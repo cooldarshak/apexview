@@ -238,6 +238,18 @@ run_long50_scope() {
 }
 run_long50_scope OFF 1
 run_long50_scope BOTH 3
+run_long50_scope MAP 4
+for foreground in FULL STATIC_ONLY DOTS_ONLY RETAINED; do
+  if [[ "$(grep -c "scope=MAP .*foreground=$foreground .*proof=long50" "${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-50FPS-MAP.txt" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionTrackForegroundEvidence-$foreground")
+  fi
+done
+run_long50_scope TOWER 2
+for offscreen in true false; do
+  if [[ "$(grep -c "scope=TOWER .*rowOffscreen=$offscreen proof=long50" "${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-50FPS-TOWER.txt" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionTowerOffscreenEvidence-$offscreen")
+  fi
+done
 
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \

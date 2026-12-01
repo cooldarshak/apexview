@@ -125,16 +125,20 @@ internal fun rememberOverlayDrawClock(
     val probe = remember(probeOwner) { OverlayPerformanceProbe(probeOwner) }
     LaunchedEffect(owner) {
         var previousFrame = Long.MIN_VALUE
+        var unchanged = 0
         while (true) {
             val rearm = withFrameNanos { frame ->
                 if (isOverlayDrawFrameDue(frame, previousFrame)) {
                     val started = System.nanoTime()
                     val videoPosition = clock()
                     val changed = if (videoPosition != position.longValue) 1 else 0
+                    unchanged = if (changed != 0) 0 else (unchanged + 1).coerceAtMost(4)
                     position.longValue = videoPosition
                     previousFrame = frame
                     probe.record(System.nanoTime() - started, 1, changed)
-                    overlayDrawRearmDelayMs(frame, System.nanoTime())
+                    // Paused/stalled media does not need 60Hz polling. A
+                    // bounded 48ms poll still catches paused seeks and recovery.
+                    if (unchanged >= 4) 48L else overlayDrawRearmDelayMs(frame, System.nanoTime())
                 } else 0L
             }
             if (rearm > 0L) delay(rearm)

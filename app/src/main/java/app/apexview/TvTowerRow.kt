@@ -34,7 +34,7 @@ internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onClick: () -> Unit,
 ) {
     if (!renderContent) {
         val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
@@ -69,7 +69,8 @@ internal fun TvTowerRow(
     val name = content.name
     // Keep dirty-field keys in a testable pure contract: sector-only changes
     // cannot invalidate the speed/position display list, and vice versa.
-    val visualKeys = remember(driver?.color, state, content, tyre?.compound, tyre?.laps,
+    val visualKeys = remember(driver?.color, state.positionChange, state.retired, state.inPit,
+        state.lastLap?.pace, state.bestLap?.pace, content, tyre?.compound, tyre?.laps,
         highlight, currentDensity.density, currentDensity.fontScale) {
         towerRegionVisualKeys(driver, state, content, tyre, highlight,
             currentDensity.density, currentDensity.fontScale)
@@ -94,7 +95,7 @@ internal fun TvTowerRow(
     // Retain the independent snapshot-deduplication fix from Build 583.
     Canvas(Modifier.fillMaxWidth().height(rowHeight).tvFocusRing().clickable(onClick = onClick)
         .semantics { contentDescription = accessibleSummary }.clipToBounds()
-        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+        .then(if (rowOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)) {
         val startedNs = System.nanoTime()
         val destination = drawContext.canvas.nativeCanvas
         val pixelWidth = size.width.toInt().coerceAtLeast(1)
