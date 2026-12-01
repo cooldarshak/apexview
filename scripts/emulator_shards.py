@@ -11,9 +11,10 @@ PROFILES = {
     "tv31-lowram": (31, "android-tv", "x86", "tv_1080p", "2048M"),
     "phone36": (36, "google_apis", "x86_64", "pixel_2", "3072M"),
 }
-SHARDS = ("integration", "smoke25", "long50", "history-cadence",
-          "hud-map50", "hud-tower50", "hud-combined50")
-HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50")
+SHARDS = ("integration", "smoke25", "long50", "history50", "cadence50",
+          "hud-map50", "hud-tower50", "hud-combined50",
+          "hud-map25", "hud-tower25", "hud-combined25", "raw50", "raw25")
+HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50","raw50")
 
 def shards(proof):
     return SHARDS + (("minified",) if proof else ())
@@ -28,6 +29,11 @@ def matrix(layout, proof):
             artifact = profile if mode in ("full", "tls-only") else profile + "-" + mode
             rows.append(dict(profile_id=profile, api=api, target=target, arch=arch,
                              device=device, ram=ram, mode=mode, artifact_id=artifact))
+    # Schedule the previously slowest measured and longest new blocks first.
+    # This is a scheduling hint, never a substitute for any mandatory gate.
+    priority = {"full": 1000, "minified": 100, "long50": 14, "smoke25": 10,
+                "integration": 8, "tls-only": 4}
+    rows.sort(key=lambda r: -priority.get(r["mode"], 2 + len(expected_trials(r["mode"]))))
     return {"include": rows}
 
 def gate(name, count, scope="", proof=""):
@@ -36,13 +42,13 @@ def gate(name, count, scope="", proof=""):
 def expected_gates(mode, proof):
     g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
           gate("ArchitectureGBAndroidTest",15)]
-    sprite = gate("OverlaySpriteRendererAndroidTest",7)
+    sprite = gate("OverlaySpriteRendererAndroidTest",9)
     tls = gate("PitwallTlsAndroidTest",2)
     if mode == "tls-only":
         return g0 + [sprite,tls]
     integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,
         gate("SurfaceDecoderSceneInstrumentationTest",1),gate("SingleDecoderSceneInstrumentationTest",1),
-        gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",2),
+        gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",3),
         gate("ArchiveSegmentDeliveryAndroidTest",2),tls]
     minified = [gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]
@@ -51,10 +57,15 @@ def expected_gates(mode, proof):
     hud = [gate("OverlayProductionComparisonAndroidTest",1,s,"atlas50") for s in ("MAP","TOWER")]
     hud += [gate("OverlayProductionComparisonAndroidTest",1,"BOTH","coord50")]
     surfaces=[gate("OverlayProductionComparisonAndroidTest",1,s,"surface50") for s in ("MAP","TOWER","BOTH")]
-    return {"full":integration+smoke+long+history+hud+surfaces+minified, "integration":integration,
-            "smoke25":smoke,"long50":long,"history-cadence":history,"hud50":hud,"surface50":surfaces,
+    def at25(gates):
+        return [g.replace("atlas50|","atlas25|").replace("coord50|","coord25|").replace("surface50|","surface25|") for g in gates]
+    raw50=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw50") for s in ("MAP","TOWER","BOTH")]
+    raw25=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw25") for s in ("MAP","TOWER","BOTH")]
+    return {"full":integration+smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+minified, "integration":integration,
+            "smoke25":smoke,"long50":long,"history-cadence":history,"history50":[history[0]],"cadence50":[history[1]],"hud50":hud,"surface50":surfaces,
             "hud-map50":[hud[0]],"hud-tower50":[hud[1]],"hud-combined50":[hud[2]]+surfaces,
-            "minified":minified}[mode]
+            "hud-map25":at25([hud[0]]),"hud-tower25":at25([hud[1]]),"hud-combined25":at25([hud[2]]+surfaces),
+            "raw50":raw50,"raw25":raw25,"minified":minified}[mode]
 
 def expected_trials(mode):
     smoke = [( "smoke25",scope,i) for scope,n in (("BOTH",18),("MAP",18),("TOWER",6)) for i in range(1,n+1)]
@@ -64,12 +75,20 @@ def expected_trials(mode):
     hud = [("atlas50",s,i) for s,n in (("MAP",7),("TOWER",8)) for i in range(1,n+1)]
     hud += [("coord50","BOTH",i) for i in (1,2)]
     surfaces=[("surface50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
-    return {"full":smoke+long+history+hud+surfaces,"smoke25":smoke,"long50":long,"history-cadence":history,
+    def at25(trials):
+        return [(family.replace("50","25"),scope,i) for family,scope,i in trials]
+    raw50=[("raw50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
+    raw25=at25(raw50)
+    return {"full":smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25,"smoke25":smoke,"long50":long,"history-cadence":history,
+            "history50":[t for t in history if t[0]=="history50"],"cadence50":[t for t in history if t[0]=="cadence50"],
             "hud50":hud,"surface50":surfaces,
             "hud-map50":[t for t in hud if t[:2]==("atlas50","MAP")],
             "hud-tower50":[t for t in hud if t[:2]==("atlas50","TOWER")],
             "hud-combined50":[t for t in hud if t[0]=="coord50"]+surfaces,
-            "minified":[],"integration":[],"tls-only":[]}[mode]
+            "hud-map25":at25([t for t in hud if t[:2]==("atlas50","MAP")]),
+            "hud-tower25":at25([t for t in hud if t[:2]==("atlas50","TOWER")]),
+            "hud-combined25":at25([t for t in hud if t[0]=="coord50"]+surfaces),
+            "raw50":raw50,"raw25":raw25,"minified":[],"integration":[],"tls-only":[]}[mode]
 
 def digest(path):
     with Path(path).open("rb") as f:
@@ -86,8 +105,8 @@ def raw_trials(root):
             d = dict(re.findall(r"(\w+)=([^\s]+)",line))
             fields = ("proof","scope","trial","map","fixture","mapBackend","towerBackend","hints",
                       "foreground","rowOffscreen","intervalNs","frozen","sourceFps")
-            if d["proof"] in ("atlas50","coord50"):
-                coord=d["proof"]=="coord50"
+            if d["proof"] in ("atlas50","coord50","atlas25","coord25"):
+                coord=d["proof"] in ("coord50","coord25")
                 require(d["atlasRequested"] == ("true" if coord or d["trial"]!="1" else "false"),"wrong atlas candidate")
                 require(d["hints"]==("true" if not coord and d["trial"]=="5" else "false"),"wrong hint candidate")
                 require(d["instancingRequested"] == ("true" if d["trial"]=="3" else "false"),"wrong instancing candidate")
@@ -115,7 +134,7 @@ def raw_trials(root):
                 require(int(d["incrementalUploads"])>=0,"invalid incremental upload proof")
                 fields += ("atlasRequested","instancingRequested","damageRequested","coordinatedRequested",
                            "rawRequested","swappyRequested","fineTower")
-            if d["proof"]=="surface50":
+            if d["proof"] in ("surface50","surface25"):
                 strategy=int(d["trial"])-1
                 require(d["panelStrategy"]==str(strategy),"wrong panel strategy")
                 expected=0 if strategy==0 else 1 if strategy==2 or d["scope"]!="BOTH" else 2
@@ -123,13 +142,21 @@ def raw_trials(root):
                 require((int(d["panelDraws"])>0 and int(d["panelArea"])>0) if expected else
                         int(d["panelDraws"])==int(d["panelArea"])==0,"missing panel draw proof")
                 fields+=("panelStrategy",)
+            if d["proof"] in ("raw25","raw50"):
+                strategy=int(d["trial"])
+                expected=0 if strategy==1 else 1 if strategy==3 or d["scope"]!="BOTH" else 2
+                require(d["fullRawRequested"]==str(strategy!=1).lower() and d["combinedRaw"]==str(strategy==3).lower(),
+                        "wrong complete raw request")
+                require(int(d["fullRawViews"])==expected and int(d["overlaySwaps"])>0,"complete raw not presented")
+                fields+=("fullRawRequested","combinedRaw")
             key = [d[k] for k in fields]
             long = d["proof"] != "smoke25"
-            require(d["fixture"] == ("22drivers_22rows_clear_atlas50" if long else "22drivers_22rows_clear2tile"),"wrong fixture")
+            fps=25 if d["proof"].endswith("25") and long else 50
+            require(d["fixture"] == (f"22drivers_22rows_clear_atlas{fps}" if long else "22drivers_22rows_clear2tile"),"wrong fixture")
             for phase in ("1x","15x"):
                 require(int(d["videoSubmitted"+phase]) >= 2 and int(d["videoCodecCallbacks"+phase]) >= 2,"missing fresh video proof")
                 require(int(d["videoPhase"+phase+"Ms"]) >= (30000 if long else 1),"truncated measurement")
-            if long: require(d["sourceFps"]=="50" and d["correlationOwned"]=="true","missing 50fps correlation")
+            if long: require(d["sourceFps"]==str(fps) and d["correlationOwned"]=="true","missing source-fps correlation")
             rows.append(key)
     return sorted(rows)
 

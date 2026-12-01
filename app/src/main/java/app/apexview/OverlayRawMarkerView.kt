@@ -3,15 +3,19 @@ package app.apexview
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
 import android.os.Looper
-import android.view.Surface
+import android.view.Display
 import android.view.SurfaceControl
+import android.view.SurfaceControlViewHost
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Includes retiring owners: a blocked EGL driver must not allow unbounded
- * replacement queues. Admission never waits on Main. */
+/** Counts active and retiring owners, including a stalled driver. */
 internal object HudRawSurfaceAdmission {
     private val owners=AtomicInteger()
     fun acquire():Boolean {
@@ -25,26 +29,29 @@ internal object HudRawSurfaceAdmission {
     fun count()=owners.get()
 }
 
-/** Clear overlay-only child layer. The SurfaceView holder is only a parent,
- * never an EGL target. Detach the independently owned child immediately;
- * its Surface and control are released by its retiring worker, not Main.
- * Proof-only: on-top raw markers cannot safely cover arbitrary editor/CC UI. */
+/** API31 public SurfacePackage host. The embedded SurfaceView and EGL worker
+ * share a single dedicated Looper: its holder is never used after its
+ * surfaceDestroyed callback returns. Main owns only embedding/visibility
+ * and can detach a stalled owner without waiting on EGL. No API34-only
+ * Surface(SurfaceControl) constructor, hidden API, or video surface access.
+ * A windowless root may consume extra buffers; this is a candidate, not HWC proof. */
 internal class OverlayRawMarkerView(context:Context,private val role:String,
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
-    private data class Owner(val child:SurfaceControl,val worker:OverlayGlWorker,val width:Int,val height:Int)
-    private var owner:Owner?=null
+    private var owner:HostedHudOwner?=null
     private var epoch=0L
+    private var child:SurfaceControl?=null
     var presented=false
         private set
+    val rawRole:String get()=role
     private val assets=HashSet<OverlaySpriteAsset>(128)
     private val ticker=OverlayFrameTicker(this,{ frame ->
         val active=owner
         if(active!=null && frame.width==active.width && frame.height==active.height) {
             assets.clear()
             try {
-                frame.sprites.forEach { if(assets.add(it.asset)) it.asset.bitmap() }
-                active.worker.submit(frame)
-            } finally { assets.clear() }
+                frame.sprites.forEach { if(assets.add(it.asset))it.asset.bitmap() }
+                active.submit(frame)
+            }finally{assets.clear()}
         }
     },"$role-raw-sample",failed)
     init {
@@ -55,54 +62,118 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         holder.addCallback(this)
     }
     fun update(source:OverlaySpriteSource)=ticker.update(source)
-    override fun onAttachedToWindow() { super.onAttachedToWindow();ticker.attach() }
-    override fun onDetachedFromWindow() { ticker.detach();retire();super.onDetachedFromWindow() }
+    override fun onAttachedToWindow(){super.onAttachedToWindow();ticker.attach()}
+    override fun onDetachedFromWindow(){ticker.detach();retire();super.onDetachedFromWindow()}
     override fun surfaceCreated(holder:SurfaceHolder)=Unit
     override fun surfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int) {
-        if(!isAttachedToWindow || width<=0 || height<=0) return
-        if(owner?.let { it.width==width && it.height==height }==true) return
+        if(!isAttachedToWindow || width<=0 || height<=0)return
+        if(owner?.let{it.width==width && it.height==height}==true)return
         retire()
-        // Bound independent queue area. Larger/freeform panels retain original rendering.
-        if(width.toLong()*height>1024L*1024L || !HudRawSurfaceAdmission.acquire()) { post { failed() };return }
+        val display=display
+        val token=hostToken
+        if(display==null || token==null || width.toLong()*height>1024L*1024L || !HudRawSurfaceAdmission.acquire()){
+            post{failed()};return
+        }
         val generation=++epoch
-        var child:SurfaceControl?=null
-        var surface:Surface?=null
         try {
-            val parent=checkNotNull(surfaceControl)
-            check(parent.isValid)
-            val control=SurfaceControl.Builder().setName("PitwallHUD-$role-$generation")
-                .setParent(parent).setBufferSize(width,height).setFormat(PixelFormat.RGBA_8888)
-                .setOpaque(false).build()
-            child=control
-            val target=Surface(control)
-            surface=target
-            check(target.isValid)
-            val worker=OverlayGlWorker(context.applicationContext,target,role,
+            val created=HostedHudOwner(context.applicationContext,display,token,width,height,role,
                 OverlayAtlasExperiment.requested,OverlayAtlasExperiment.instancing,OverlayAtlasExperiment.damage,
-                releaseTarget={ try { target.release() } finally { try { control.release() } finally { HudRawSurfaceAdmission.release() } } },
-                firstPresented={
-                    if(epoch==generation && owner?.child===control && control.isValid) {
-                        try { SurfaceControl.Transaction().use { it.setLayer(control,1).show(control).apply() };presented=true }
-                        catch(error:RuntimeException) { failed() }
+                attach={pkg ->
+                    if(epoch!=generation || owner==null || !isAttachedToWindow)pkg.release()
+                    else try{
+                        child=pkg.surfaceControl
+                        setChildSurfacePackage(pkg)
+                    }catch(error:RuntimeException){
+                        child=null
+                        pkg.release();retire();failed()
                     }
-                },failed={ if(epoch==generation) failed() })
-            owner=Owner(control,worker,width,height)
-            ticker.invalidateScene()
-        } catch(error:Exception) {
-            surface?.release(); child?.release();HudRawSurfaceAdmission.release()
-            post { if(epoch==generation) failed() }
+                },
+                ready={if(epoch==generation)ticker.invalidateScene()},
+                first={if(epoch==generation)presented=true},
+                failed={if(epoch==generation){retire();failed()}})
+            owner=created
+            created.start()
+            // A host that never attaches or never produces a nonempty frame
+            // must not leave the original painter suppressed forever.
+            postDelayed({if(epoch==generation&&!presented){retire();failed()}},10_000L)
+        }catch(error:RuntimeException){
+            owner=null;HudRawSurfaceAdmission.release();post{if(epoch==generation)failed()}
         }
     }
-    override fun surfaceDestroyed(holder:SurfaceHolder) { retire() }
-    private fun retire() {
+    override fun surfaceDestroyed(holder:SurfaceHolder)=retire()
+    private fun retire(){
         ++epoch;presented=false
-        val old=owner.also { owner=null } ?: return
-        // No worker ever accesses the parent/holder surface. It owns a separate
-        // producer; a retiring swap cannot publish back onto the visible tree.
-        try { SurfaceControl.Transaction().use { it.hide(old.child).reparent(old.child,null).apply() } }
-        catch(error:RuntimeException) { android.util.Log.w("PitwallOverlayPerf","HUD_RAW_DETACH_FAILED",error) }
-        finally { old.worker.close() }
+        val old=owner.also{owner=null}
+        val layer=child.also{child=null}
+        // SurfaceView owns the attached package reference. Only detach its
+        // hierarchy here; ViewHost and EGL teardown belong to their Looper.
+        if(layer!=null && layer.isValid)try{
+            SurfaceControl.Transaction().use{it.hide(layer).reparent(layer,null).apply()}
+        }catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_RAW_DETACH_FAILED",error)}
+        old?.close()
     }
-    fun atlasProof()=(owner?.worker?.atlasProof()?:OverlayAtlasProof()).copy(
+    fun atlasProof()=(owner?.atlasProof()?:OverlayAtlasProof()).copy(
         coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
+}
+
+private class HostedHudOwner(private val context:Context,private val display:Display,
+    private val token:IBinder,val width:Int,val height:Int,private val role:String,
+    private val atlas:Boolean,private val instancing:Boolean,private val damage:Boolean,
+    private val attach:(SurfaceControlViewHost.SurfacePackage)->Unit,
+    private val ready:()->Unit,private val first:()->Unit,private val failed:()->Unit) {
+    private val thread=HandlerThread("PitwallRawHud-$role").apply{start()}
+    private val handler=Handler(thread.looper)
+    private val main=Handler(Looper.getMainLooper())
+    private val closing=AtomicBoolean(false)
+    private var host:SurfaceControlViewHost?=null
+    @Volatile private var worker:OverlayGlWorker?=null
+    fun start(){
+        handler.post {
+            if(closing.get())return@post
+            try{
+                val windowContext=context.createWindowContext(display,WindowManager.LayoutParams.TYPE_APPLICATION,null)
+                val actual=SurfaceControlViewHost(windowContext,display,token)
+                host=actual
+                val view=SurfaceView(windowContext).apply{
+                    setZOrderOnTop(true)
+                    holder.setFormat(PixelFormat.TRANSLUCENT)
+                    isFocusable=false
+                    importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    holder.addCallback(object:SurfaceHolder.Callback{
+                        override fun surfaceCreated(holder:SurfaceHolder)=Unit
+                        override fun surfaceChanged(holder:SurfaceHolder,format:Int,w:Int,h:Int){
+                            if(closing.get())return
+                            worker?.close();worker=null
+                            if(w!=width || h!=height || !holder.surface.isValid){main.post{failed()};return}
+                            worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
+                                releaseTarget={},firstPresented=first,surfaceOwnerThread=thread,failed=failed)
+                            main.post{if(!closing.get())ready()}
+                        }
+                        override fun surfaceDestroyed(holder:SurfaceHolder){
+                            worker?.close();worker=null
+                        }
+                    })
+                }
+                val params=WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_APPLICATION,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSLUCENT)
+                actual.setView(view,params)
+                val pkg=checkNotNull(actual.surfacePackage)
+                main.post{if(closing.get())pkg.release()else attach(pkg)}
+            }catch(error:RuntimeException){
+                android.util.Log.w("PitwallOverlayPerf","HUD_RAW_HOST_FALLBACK",error)
+                main.post{failed()}
+            }
+        }
+    }
+    fun submit(frame:OverlaySpriteFrame){if(!closing.get())worker?.submit(frame)}
+    fun atlasProof()=worker?.atlasProof()?:OverlayAtlasProof()
+    fun close(){
+        if(!closing.compareAndSet(false,true))return
+        handler.post{
+            try{worker?.close();worker=null}finally{
+                try{host?.release();host=null}finally{HudRawSurfaceAdmission.release();thread.quitSafely()}
+            }
+        }
+    }
 }

@@ -42,7 +42,7 @@ internal class BakedCastGpuCapture(
         var overlayReadyNs = 0L
         var videoReady = false
         var uiReady = false
-        var overlayRevision: Long? = null
+        var overlayRevision: BakedOverlayRevision? = null
         var reuseOverlay = false
         var placement: BakedCastVideoPlacement? = null
         lateinit var timeout: Runnable
@@ -52,8 +52,8 @@ internal class BakedCastGpuCapture(
     // Retirement does not rely on a second main-thread message being accepted.
     private val overlayProducer = ProducerRetirement()
     private var deliveredFrame = false
-    @Volatile private var latchedOverlayRevision: Long? = null
-    private var nextOverlayRevision: Long? = null
+    @Volatile private var latchedOverlayRevision: BakedOverlayRevision? = null
+    private var nextOverlayRevision: BakedOverlayRevision? = null
     private var nextReuseOverlay = false
     internal var overlayReuseCount = 0L
         private set

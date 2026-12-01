@@ -83,7 +83,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("c997f08c805bd7ec82233654e417e06fe7c83cba",wf)
         self.assertIn("success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'",wf)
         self.assertIn("PITWALL_BUILT_AT",wf)
-        self.assertIn("max-parallel: 17",wf)
+        self.assertIn("max-parallel: 20",wf)
         from emulator_shards import matrix
         profiles = matrix("serial",False)["include"]
         tv = next(r for r in profiles if r["profile_id"] == "tv31-lowram")

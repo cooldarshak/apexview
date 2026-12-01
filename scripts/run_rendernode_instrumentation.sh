@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|hud50|surface50|hud-map50|hud-tower50|hud-combined50|minified) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -223,7 +223,7 @@ run_overlay_comparison_gate() {
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.apexview.OverlaySpriteRendererAndroidTest \
-    'OK (7 tests)' "$overlay_comparison_report"; then
+    'OK (9 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
   cat "$overlay_comparison_report" >> "$report"
@@ -305,7 +305,7 @@ for offscreen in true false; do
   fi
 done
 fi
-if [[ "$mode" == full || "$mode" == history-cadence ]]; then
+if [[ "$mode" == full || "$mode" == history-cadence || "$mode" == history50 ]]; then
 # Separate source-history proof: actual production samplers, not generated
 # draw-time trigonometry or synthetic preformatted tower rows.
 history_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-HISTORY50-BOTH.txt"
@@ -320,7 +320,8 @@ for pair in "FULL true" "RETAINED false"; do
   fi
 done
 cat "$history_report" >> "$report"
-
+fi
+if [[ "$mode" == full || "$mode" == history-cadence || "$mode" == cadence50 ]]; then
 cadence_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-CADENCE50-BOTH.txt"
 adb logcat -c
 run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
@@ -387,6 +388,81 @@ for scope in MAP TOWER BOTH; do
 done
 fi
 
+if [[ "$mode" == full || "$mode" == hud25 || "$mode" == hud-map25 || "$mode" == hud-tower25 ]]; then
+# Keep paired variants for one panel on the same independent guest.
+scopes=(MAP TOWER)
+if [[ "$mode" == hud-map25 ]]; then scopes=(MAP); fi
+if [[ "$mode" == hud-tower25 ]]; then scopes=(TOWER); fi
+for scope in "${scopes[@]}"; do
+  atlas_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-ATLAS25-$scope.txt"
+  adb logcat -c
+  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+    'OK (1 test)' "$atlas_report" "$scope" atlas25 || failed_gates+=("OverlayProductionAtlas25-$scope")
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$atlas_report" || true
+  max=7
+  if [[ "$scope" == TOWER ]]; then max=8; fi
+  for ordinal in $(seq 1 "$max"); do
+    if [[ "$(grep -c "trial=$ordinal .*scope=$scope .*proof=atlas25 " "$atlas_report" || true)" -ne 1 ]]; then
+      failed_gates+=("OverlayProductionAtlas25Evidence-$scope-$ordinal")
+    fi
+  done
+  cat "$atlas_report" >> "$report"
+done
+fi
+if [[ "$mode" == full || "$mode" == hud25 || "$mode" == hud-combined25 ]]; then
+coord_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-COORD25-BOTH.txt"
+adb logcat -c
+run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  'OK (1 test)' "$coord_report" BOTH coord25 || failed_gates+=("OverlayProductionCoordinator25")
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$coord_report" || true
+for requested in false true; do
+  if [[ "$(grep -c "scope=BOTH .*proof=coord25 .*coordinatedRequested=$requested " "$coord_report" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionCoordinator25Evidence-$requested")
+  fi
+done
+cat "$coord_report" >> "$report"
+fi
+if [[ "$mode" == full || "$mode" == surface25 || "$mode" == hud-combined25 ]]; then
+for scope in MAP TOWER BOTH; do
+  panel_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-SURFACE25-$scope.txt"
+  adb logcat -c
+  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+    'OK (1 test)' "$panel_report" "$scope" surface25 || failed_gates+=("OverlayProductionSurface25-$scope")
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$panel_report" || true
+  max=1
+  if [[ "$scope" == BOTH ]]; then max=2; fi
+  for strategy in $(seq 0 "$max"); do
+    if [[ "$(grep -c "scope=$scope .*proof=surface25 .*panelStrategy=$strategy " "$panel_report" || true)" -ne 1 ]]; then
+      failed_gates+=("OverlayProductionSurface25Evidence-$scope-$strategy")
+    fi
+  done
+  cat "$panel_report" >> "$report"
+done
+fi
+
+# Complete opaque clear panel comparisons at both verified frame rates.
+if [[ "$mode" == full || "$mode" == raw50 || "$mode" == raw25 ]]; then
+  families=(raw50 raw25)
+  if [[ "$mode" != full ]]; then families=("$mode"); fi
+  for family in "${families[@]}"; do
+    for scope in MAP TOWER BOTH; do
+      output="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-$family-$scope.txt"
+      adb logcat -c
+      run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+        'OK (1 test)' "$output" "$scope" "$family" || failed_gates+=("OverlayProductionCompleteRaw-$family-$scope")
+      adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$output" || true
+      max=2
+      if [[ "$scope" == BOTH ]]; then max=3; fi
+      for ordinal in $(seq 1 "$max"); do
+        if [[ "$(grep -c "trial=$ordinal .*scope=$scope .*proof=$family " "$output" || true)" -ne 1 ]]; then
+          failed_gates+=("OverlayProductionCompleteRawEvidence-$family-$scope-$ordinal")
+        fi
+      done
+      cat "$output" >> "$report"
+    done
+  done
+fi
+
 if [[ "$mode" == full || "$mode" == integration ]]; then
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
@@ -414,7 +490,7 @@ cat "$async_report" >> "$report"
 cast_report="${RUNNER_TEMP:?}/pitwall-baked-cast-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.BakedCastCaptureAndroidTest \
-  'OK (2 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
+  'OK (3 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
 cat "$cast_report" >> "$report"
 
 # Independent Android-runtime coverage for archive delivery and memory ownership.

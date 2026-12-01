@@ -63,8 +63,13 @@ internal class OverlaySpriteAsset(
         paint(AndroidCanvas(it)); raster = it
     }
 }
+internal data class OverlaySpriteClip(val left:Float,val top:Float,val right:Float,val bottom:Float) {
+    init { require(left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() &&
+        right>=left && bottom>=top) }
+}
 internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x: Float, val y: Float,
-    val scaleX: Float = 1f, val scaleY: Float = 1f, val rotationDegrees: Float = 0f) {
+    val scaleX: Float = 1f, val scaleY: Float = 1f, val rotationDegrees: Float = 0f,
+    val clip:OverlaySpriteClip?=null) {
     fun transform(canvas: AndroidCanvas) {
         canvas.translate(x, y)
         if (rotationDegrees != 0f) canvas.rotate(rotationDegrees)
@@ -144,7 +149,8 @@ internal class OverlayFrameTicker(private val view: View,
             for (sprite in frame.sprites) {
                 check(sprite.x.isFinite() && sprite.y.isFinite() &&
                     sprite.scaleX.isFinite() && sprite.scaleX > 0f &&
-                    sprite.scaleY.isFinite() && sprite.scaleY > 0f && sprite.rotationDegrees.isFinite())
+                    sprite.scaleY.isFinite() && sprite.scaleY > 0f && sprite.rotationDegrees.isFinite() &&
+                    (sprite.clip==null || sprite.rotationDegrees==0f))
                 if (frameAssets.add(sprite.asset)) {
                     bytes += sprite.asset.bytes
                     check(frameAssets.size <= 128 && bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
@@ -342,9 +348,10 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val damageRequested: Boolean,
     private val releaseTarget: () -> Unit,
     private val firstPresented: () -> Unit = {}, private val swappyActivity:android.app.Activity?=null,
+    private val surfaceOwnerThread:HandlerThread?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context)
-    private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
+    private val thread = surfaceOwnerThread ?: HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private val mailbox = OverlayLatestFrame<OverlaySpriteFrame>()
@@ -388,7 +395,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     try { renderer.swap() } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
-                    if(!presented) { presented=true;main.post { if(!closed.get() && !failureReported.get()) firstPresented() } }
+                    if(!presented && renderer.lastDrawCalls>0) { presented=true;main.post { if(!closed.get() && !failureReported.get()) firstPresented() } }
                     // Record only non-empty successfully swapped overlay frames; no per-frame
                     // diagnostic allocation for the production default.
                     if (OverlayAtlasExperiment.recording && renderer.lastDrawCalls > 0) {
@@ -417,25 +424,37 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         mailbox.close()
-        handler.post {
+        val release=Runnable {
             try { gl?.close() } catch (error: Exception) {
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
             } finally {
                 try { hint.close() } finally {
-                    try { releaseTarget() } finally { thread.quitSafely() }
+                    try { releaseTarget() } finally { if(surfaceOwnerThread==null)thread.quitSafely() }
                 }
             }
         }
+        // With a windowless hosted SurfaceView, callbacks and EGL share the
+        // same owner Looper. surfaceDestroyed can synchronously retire EGL
+        // before returning without ever blocking the Activity/main thread.
+        if(surfaceOwnerThread!=null && Looper.myLooper()===thread.looper)release.run()
+        else handler.post(release)
     }
 }
 
 @Composable
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
-    source: OverlaySpriteSource, role: String = "map", onNativeFailure: () -> Unit) {
+    source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false, onNativeFailure: () -> Unit) {
+    val combined=LocalHudCombinedRaw.current
+    if(rawRequired && combined!=null){
+        HudCombinedRawMember(combined,role,modifier,source)
+        return
+    }
     var glFailed by remember(mode) { mutableStateOf(false) }
     var rawFailed by remember(mode) { mutableStateOf(false) }
     if (mode==OverlayRendererMode.GLES && OverlayAtlasExperiment.rawSurface && !rawFailed) {
-        AndroidView(factory={ OverlayRawMarkerView(it,role) { rawFailed=true } },
+        AndroidView(factory={ OverlayRawMarkerView(it,role) {
+            if(rawRequired)onNativeFailure() else rawFailed=true
+        } },
             modifier=modifier,update={it.update(source)})
     } else if (mode == OverlayRendererMode.GLES && !glFailed) {
         AndroidView(factory = { OverlayGlMarkerView(it, role) { glFailed = true } },

@@ -19,7 +19,7 @@ def select(root, layout, source):
         rows = [r for p,m in manifests if m["profile"]==profile and
                 m["mode"] in (("full",) if layout=="serial" else HUD_SHARDS)
                 for r in read_rows(p)]
-        comparisons=compare(rows)
+        comparisons=compare(r for r in rows if r.get("proof","").endswith("50"))
         def add(kind,family,scope,chosen):
             jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}",profile_id=profile,
                 api=api,target=target,arch=arch,device=device,ram=ram,

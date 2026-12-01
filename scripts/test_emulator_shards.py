@@ -7,21 +7,24 @@ from emulator_shards import matrix, expected_gates, expected_trials, shards, sea
 
 class ShardsTest(unittest.TestCase):
     def test_layouts(self):
-        for layout,n in (("serial",3),("parallel",17),("equivalence",19)):
+        for layout,n in (("serial",3),("parallel",29),("equivalence",31)):
             rows=matrix(layout,True)["include"]
             self.assertEqual(len(rows),n)
             self.assertEqual(len({r["artifact_id"] for r in rows}),n)
-        self.assertEqual(len(matrix("parallel",False)["include"]),15)
+        self.assertEqual(len(matrix("parallel",False)["include"]),27)
         self.assertFalse(any(r["mode"]=="minified" for r in matrix("parallel",False)["include"]))
         with self.assertRaises(ValueError): matrix("equivalence",False)
+    def test_priority_keeps_critical_gates_early(self):
+        rows=matrix('parallel',True)['include']
+        self.assertEqual([r['mode'] for r in rows[:4]], ['minified','minified','long50','long50'])
     def test_partition(self):
         for proof in (False,True):
             self.assertEqual(Counter(expected_gates("full",proof)),
                 Counter(g for s in shards(proof) for g in expected_gates(s,proof)))
         self.assertEqual(Counter(expected_trials("full")),
             Counter(t for s in shards(True) for t in expected_trials(s)))
-        self.assertEqual(len(expected_trials("full")),85)
-        self.assertEqual(len(set(expected_trials("full"))),85)
+        self.assertEqual(len(expected_trials("full")),123)
+        self.assertEqual(len(set(expected_trials("full"))),123)
     def test_unknown_layout(self):
         with self.assertRaises(ValueError): matrix("invalid",True)
 
@@ -37,11 +40,12 @@ class ShardsTest(unittest.TestCase):
                 lines=[]
                 for proof,scope,trial in expected_trials(mode):
                     long=proof!="smoke25"
-                    lines.append(f'12-01 10:00:00 I PitwallOverlayTrial: proof={proof} scope={scope} trial={trial} map=TRACK fixture={"22drivers_22rows_clear_atlas50" if long else "22drivers_22rows_clear2tile"} mapBackend=COMPOSE towerBackend=COMPOSE hints=false foreground=FULL rowOffscreen=true intervalNs=15000000 frozen=false sourceFps={50 if long else 0} correlationOwned=true videoSubmitted1x=20 videoSubmitted15x=20 videoCodecCallbacks1x=20 videoCodecCallbacks15x=20 videoPhase1xMs=30000 videoPhase15xMs=30000')
+                    fps=25 if long and proof.endswith("25") else 50
+                    lines.append(f'12-01 10:00:00 I PitwallOverlayTrial: proof={proof} scope={scope} trial={trial} map=TRACK fixture={f"22drivers_22rows_clear_atlas{fps}" if long else "22drivers_22rows_clear2tile"} mapBackend=COMPOSE towerBackend=COMPOSE hints=false foreground=FULL rowOffscreen=true intervalNs=15000000 frozen=false sourceFps={fps if long else 0} correlationOwned=true videoSubmitted1x=20 videoSubmitted15x=20 videoCodecCallbacks1x=20 videoCodecCallbacks15x=20 videoPhase1xMs=30000 videoPhase15xMs=30000')
                 enriched=[]
                 for line in lines:
-                    hud="proof=atlas50 " in line
-                    coord="proof=coord50 " in line
+                    hud=any(f"proof=atlas{n} " in line for n in (25,50))
+                    coord=any(f"proof=coord{n} " in line for n in (25,50))
                     if hud or coord:
                         i=int(line.split(" trial=")[1].split()[0])
                         atlas=coord or i!=1
@@ -56,10 +60,14 @@ class ShardsTest(unittest.TestCase):
                         line+=f" damageRequested={boolean(damage)} damagedFrames={20 if damage else 0}"
                         line+=f" coordinatedRequested={boolean(coordinated)} coordinatedTicks={20 if coordinated else 0} sharedTicks={10 if coordinated else 0} hintedFrames={20 if hints else 0}"
                         line+=f" rawRequested={boolean(hud and i==6)} rawViews={1 if hud and i==6 else 0} swappyRequested={boolean(hud and i==7)} swappyFrames={20 if hud and i==7 else 0} fineTower={boolean(hud and i==8)} fineFrames={20 if hud and i==8 else 0} incrementalUploads=0"
-                    if "proof=surface50 " in line:
+                    if any(f"proof=surface{n} " in line for n in (25,50)):
                         strategy=int(line.split(" trial=")[1].split()[0])-1
                         active=0 if strategy==0 else 2 if strategy==1 and "scope=BOTH " in line else 1
                         line+=f" panelStrategy={strategy} panelActive={active} panelDraws={20 if active else 0} panelArea={100 if active else 0}"
+                    if any(f"proof=raw{n} " in line for n in (25,50)):
+                        strategy=int(line.split(" trial=")[1].split()[0])
+                        active=0 if strategy==1 else 2 if strategy==2 and "scope=BOTH " in line else 1
+                        line+=f" fullRawRequested={str(strategy!=1).lower()} combinedRaw={str(strategy==3).lower()} fullRawViews={active} overlaySwaps=20"
                     enriched.append(line)
                 lines=enriched
                 (d/"pitwall-overlay-production-test.txt").write_text("\n".join(lines)+"\n")

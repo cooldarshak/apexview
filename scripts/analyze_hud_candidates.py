@@ -16,12 +16,18 @@ LABELS = {
                 7:"atlas + Swappy",8:"atlas + fine tower regions"},
     "coord50": {1:"independent atlas tickers",2:"coordinated atlas tickers"},
     "surface50": {1:"complete panel window control",2:"independent complete panel SurfacePackage",3:"combined complete panel SurfacePackage"},
+    "raw50": {1:"window GLES markers and Compose panel control",2:"complete independent raw panels",3:"one combined raw GLES panel"},
 }
 COUNTER = {("atlas50",2):"atlasFrames",("atlas50",3):"instancedFrames",
            ("atlas50",4):"damagedFrames",("atlas50",5):"hintedFrames",
            ("coord50",2):"coordinatedTicks",("atlas50",6):"rawViews",
            ("atlas50",7):"swappyFrames",("atlas50",8):"fineFrames",
-           ("surface50",2):"panelDraws",("surface50",3):"panelDraws"}
+           ("surface50",2):"panelDraws",("surface50",3):"panelDraws",("raw50",2):"fullRawViews",("raw50",3):"fullRawViews"}
+
+for _family in ("atlas","coord","surface","raw"):
+    LABELS[_family+"25"]=dict(LABELS[_family+"50"])
+for (_proof,_trial),_counter in list(COUNTER.items()):
+    COUNTER[_proof.replace("50","25"),_trial]=_counter
 
 def number(row,key):
     return int(row[key])
@@ -39,7 +45,7 @@ def stats(row):
     result["window_p95_ms"]=None if number(row,"p95Ns")<0 else round(number(row,"p95Ns")/1e6,3)
     result["window_gpu_p95_ms"]=None if number(row,"gpuP95Ns")<0 else round(number(row,"gpuP95Ns")/1e6,3)
     swaps=number(row,"overlaySwaps")
-    if swaps<=0 and row["proof"]!="surface50": raise ValueError("missing overlay swap evidence")
+    if swaps<=0 and row["proof"] not in ("surface50","surface25"): raise ValueError("missing overlay swap evidence")
     result["draw_calls_per_swap"]=round(number(row,"overlayDrawCalls")/swaps,3) if swaps else None
     result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
     result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4) if swaps else None
@@ -53,15 +59,16 @@ def activation(row,proof,trial):
             return "MIXED_ATLAS_FALLBACK"
         return "CONTROL"
     count=number(row,COUNTER[proof,trial])
-    if proof=="surface50": return "ACTIVE_EMBEDDED_PANEL" if count>0 else "NOT_ACTIVE"
+    if proof in ("surface50","surface25"): return "ACTIVE_EMBEDDED_PANEL" if count>0 else "NOT_ACTIVE"
+    if proof in ("raw50","raw25"): return "ACTIVE_COMPLETE_RAW" if count>0 else "NOT_ACTIVE"
     if count<=0: return "NOT_ACTIVE"
     # A partial update is expected only on frames with a small changed region.
     # Even then, report duty cycle; no inference from presence alone.
     if number(row,"atlasFallbackFrames")>0: return "MIXED_ATLAS_FALLBACK"
-    if trial==4 and proof=="atlas50": return "ACTIVE_DAMAGE"
-    if trial==6 and proof=="atlas50": return "ACTIVE_RAW_MARKERS"
-    if trial==8 and proof=="atlas50": return "ACTIVE_FINE_REGIONS" if count==swaps else "MIXED_ACTIVATION"
-    if proof=="coord50": return "ACTIVE_COORDINATOR"
+    if trial==4 and proof in ("atlas50","atlas25"): return "ACTIVE_DAMAGE"
+    if trial==6 and proof in ("atlas50","atlas25"): return "ACTIVE_RAW_MARKERS"
+    if trial==8 and proof in ("atlas50","atlas25"): return "ACTIVE_FINE_REGIONS" if count==swaps else "MIXED_ACTIVATION"
+    if proof in ("coord50","coord25"): return "ACTIVE_COORDINATOR"
     return "ACTIVE" if count==swaps else "MIXED_ACTIVATION"
 
 def compare(rows):
@@ -75,7 +82,7 @@ def compare(rows):
     result=[]
     for (proof,scope,trial),row in sorted(indexed.items()):
         if trial==1: continue
-        baseline=1 if proof in ("coord50","surface50") or trial==2 else 2
+        baseline=1 if proof in ("coord50","surface50","coord25","surface25","raw50","raw25") or trial==2 else 2
         control=indexed[proof,scope,baseline]
         a,b=stats(control),stats(row)
         status=activation(row,proof,trial)
@@ -102,7 +109,8 @@ def report(root,layout,proof,source):
     for p in sorted(Path(root).glob("*/pitwall-shard-manifest.json")):
         manifest=json.loads(p.read_text())
         mode=manifest["mode"]
-        expected_by_mode={"full":18,"hud50":14,"surface50":4,"hud-map50":6,"hud-tower50":7,"hud-combined50":5}
+        expected_by_mode={"full":44,"raw50":4,"raw25":4,"hud50":14,"surface50":4,"hud-map50":6,"hud-tower50":7,"hud-combined50":5,
+                          "hud-map25":6,"hud-tower25":7,"hud-combined25":5}
         if mode not in expected_by_mode: continue
         rows=compare(read_rows(p.parent))
         expected=expected_by_mode[mode]

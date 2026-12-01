@@ -648,6 +648,7 @@ jobs:
           cp "$OUTPUT_PARAMETER_DIR/hevc_tizen_cmaf_grid.mp4" "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
           ls -lh "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
+          python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_25fps.mp4" 25
 
       - name: Assemble debug APK
         id: assemble_apks
@@ -933,10 +934,10 @@ jobs:
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.mode == 'full' && 150 || 60 }}
     strategy:
       fail-fast: false
-      max-parallel: 17
+      max-parallel: 20
       matrix: ${{ fromJSON(needs.build.outputs.test_matrix) }}
     steps:
       - uses: actions/checkout@v4
@@ -1053,7 +1054,7 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 17
+      max-parallel: 20
       matrix: ${{ fromJSON(needs.hud_select.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4

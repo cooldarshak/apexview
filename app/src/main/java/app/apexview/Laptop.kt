@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -303,16 +304,24 @@ internal fun TimingTowerContents(
                 ((maxHeight.value / contentScale - 67f) / rows.size)
                     .coerceIn((minimumRowHeight / contentScale).coerceAtMost(ROW_HEIGHT.value), ROW_HEIGHT.value).dp
             }
+            var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
+            val alternate = rendererMode != OverlayRendererMode.COMPOSE && !nativeFailed
+            val density=LocalDensity.current
+            val direction=LocalLayoutDirection.current
+            val cache=if(alternate)remember(density,direction){TowerSpriteCache(density,direction)}else null
+            val panelWidth=with(baseDensity){maxWidth.toPx()}
+            val panelHeight=with(baseDensity){maxHeight.toPx()}
+            val rawComplete=alternate && rendererMode==OverlayRendererMode.GLES &&
+                OverlayAtlasExperiment.rawSurface && OverlayAtlasExperiment.completeRawTower &&
+                panelWidth>0f && panelHeight>0f && panelWidth*panelHeight<=1024f*1024f
+            val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
+            Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)) {
             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp)) {
-                TowerSessionHeader(header)
-                TowerHeader()
-                var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
-                val alternate = rendererMode != OverlayRendererMode.COMPOSE && !nativeFailed
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                    if (alternate) {
-                        val density = LocalDensity.current
-                        val direction = LocalLayoutDirection.current
-                        val cache = remember(density, direction) { TowerSpriteCache(density, direction) }
+                TowerSessionHeader(header,capture)
+                TowerHeader(capture)
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(
+                    if(capture!=null)Modifier.onGloballyPositioned{capture.rows(it)}else Modifier)) {
+                    if (alternate && !rawComplete && cache!=null) {
                         // Header-only and unrelated recompositions must not dirty all rows.
                         val source = remember(cache, listState, timing.drivers, rows, tyres, speeds,
                             speedUnit, onTop, normalizedSectors, rowHeight) {
@@ -347,14 +356,53 @@ internal fun TimingTowerContents(
                 }
                 }
                 if (rows.isNotEmpty()) {
-                    Text(
+                    TowerCapturedText(
                         scrollHint,
                         style = cell.copy(fontSize = 6.sp, color = Ink.secondary),
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         modifier = Modifier.fillMaxWidth().padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                        capture=capture,captureKey="scroll",
                     )
                 }
+            }
+            if(capture!=null && cache!=null) {
+                val keys=listOf("session","track","counter")+header.weather.indices.map{"weather-$it"}+
+                    (0..7).map{"heading-$it"}+(if(rows.isNotEmpty())listOf("scroll")else emptyList())
+                val source=remember(cache,capture,listState,timing.drivers,rows,tyres,speeds,speedUnit,onTop,
+                    normalizedSectors,rowHeight,keys) {
+                    val layout=OverlayLayoutRevision()
+                    var lastLayout=-1L;var lastText=-1L;var revision=0L
+                    OverlaySpriteSource({
+                        val current=layout.observe(listState.layoutInfo)
+                        if(current!=lastLayout||capture.revision!=lastText){
+                            lastLayout=current;lastText=capture.revision;revision++
+                        }
+                        revision
+                    }) {_,width,height ->
+                        val out=ArrayList<OverlaySpritePlacement>()
+                        val bounds=capture.rowsBounds()
+                        if(bounds!=null && capture.append(keys,out)) {
+                            val rowSprites=ArrayList<OverlaySpritePlacement>()
+                            cache.beginFrame()
+                            for(item in listState.layoutInfo.visibleItemsInfo) {
+                                val (number,state)=rows.getOrNull(item.index)?:continue
+                                if(item.key!=number)continue
+                                cache.append(rowSprites,(bounds.right-bounds.left).toInt().coerceAtLeast(1),
+                                    item.size,item.offset,timing.drivers[number],number,state,tyres[number],
+                                    speeds[number]?.first,speeds[number]?.second,speedUnit,number==onTop,
+                                    normalizedSectors[number])
+                            }
+                            cache.endFrame()
+                            rowSprites.forEach{out+=it.copy(x=it.x+bounds.left,y=it.y+bounds.top,clip=bounds)}
+                        }
+                        OverlaySpriteFrame(width,height,out)
+                    }
+                }
+                OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true){
+                    nativeFailed=true
+                }
+            }
             }
         }
     }
@@ -409,26 +457,29 @@ internal data class TowerSessionHeaderData(val name: String, val track: String,
     val color: Color, val counter: String, val weather: List<String>)
 
 @Composable
-internal fun TowerSessionHeader(header: TowerSessionHeaderData) {
+internal fun TowerSessionHeader(header: TowerSessionHeaderData,capture:HudTowerTextCapture?=null) {
     Column(Modifier.fillMaxWidth().height(36.dp)) {
         Row(
             Modifier.fillMaxWidth().height(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            TowerCapturedText(
                 header.name,
+                capture=capture,captureKey="session",
                 style = cell.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Ink.secondary),
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            Text(
+            TowerCapturedText(
                 header.track,
+                capture=capture,captureKey="track",
                 style = cell.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold, color = header.color),
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 5.dp),
             )
-            Text(
+            TowerCapturedText(
                 header.counter,
+                capture=capture,captureKey="counter",
                 style = cell.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.End,
                 maxLines = 1,
@@ -439,9 +490,9 @@ internal fun TowerSessionHeader(header: TowerSessionHeaderData) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            header.weather.forEach { value ->
-                Text(
-                    value,
+            header.weather.forEachIndexed { index,value ->
+                TowerCapturedText(
+                    value,capture=capture,captureKey="weather-$index",
                     style = cell.copy(fontSize = 7.sp, color = Ink.secondary),
                     maxLines = 1,
                 )
@@ -452,19 +503,19 @@ internal fun TowerSessionHeader(header: TowerSessionHeaderData) {
 
 /** Narrow headings aligned to the broadcast-style row columns. */
 @Composable
-fun TowerHeader() {
+internal fun TowerHeader(capture:HudTowerTextCapture?=null) {
     Row(
         Modifier.fillMaxWidth().height(19.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Header("POS / DRV", 64.dp, TextAlign.Start)
-        Header("GEAR", 30.dp)
-        Header("LAST / BEST", 62.dp)
-        Header("INT / LDR", 46.dp)
-        Header("S1", 43.dp)
-        Header("S2", 43.dp)
-        Header("S3", 43.dp)
-        Header("TYR", 30.dp)
+        Header("POS / DRV", 64.dp, TextAlign.Start,capture=capture,captureKey="heading-0")
+        Header("GEAR", 30.dp,capture=capture,captureKey="heading-1")
+        Header("LAST / BEST", 62.dp,capture=capture,captureKey="heading-2")
+        Header("INT / LDR", 46.dp,capture=capture,captureKey="heading-3")
+        Header("S1", 43.dp,capture=capture,captureKey="heading-4")
+        Header("S2", 43.dp,capture=capture,captureKey="heading-5")
+        Header("S3", 43.dp,capture=capture,captureKey="heading-6")
+        Header("TYR", 30.dp,capture=capture,captureKey="heading-7")
     }
 }
 
@@ -671,8 +722,10 @@ private fun TyreMark(compound: String) {
 }
 
 @Composable
-private fun Header(text: String, width: Dp, align: TextAlign = TextAlign.End) {
-    Text(text, style = Type.caption.copy(fontSize = 7.sp), textAlign = align, maxLines = 1, modifier = Modifier.width(width))
+private fun Header(text: String, width: Dp, align: TextAlign = TextAlign.End,
+    capture:HudTowerTextCapture?=null,captureKey:String="") {
+    TowerCapturedText(text, style = Type.caption.copy(fontSize = 7.sp), textAlign = align,
+        maxLines = 1, modifier = Modifier.width(width),capture=capture,captureKey=captureKey)
 }
 
 internal fun lapColor(pace: Pace?) = when (pace) {

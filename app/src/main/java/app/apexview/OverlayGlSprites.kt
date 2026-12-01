@@ -277,6 +277,9 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         val history=damageHistory ?: return
         GL.glDisable(GL.GL_SCISSOR_TEST)
         if(!damageAvailable) return
+        // Clip changes are not represented by the legacy damage history.
+        // A clipped panel must fully repaint until its history is reset.
+        if(frame.sprites.any{it.clip!=null}) { history.reset(); return }
         val age=if(EGL14.eglQuerySurface(display,window,0x313D,bufferAge,0)) bufferAge[0]
             else { EGL14.eglGetError(); 0 }
         val plan=history.plan(frame.sprites.map { HudDamageSprite(it.asset.damageId,it.x,it.y,
@@ -306,7 +309,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         lastUsedAtlas = prepareAtlas(frame)
         lastUsedInstancing = false
         val instanceRenderer=instanced
-        if(lastUsedAtlas && instanceRenderer!=null) {
+        if(lastUsedAtlas && instanceRenderer!=null && frame.sprites.none{it.clip!=null}) {
             // If an ES3 draw fails, redraw the complete frame using the original
             // atlas shader. The device is not counted as instanced thereafter.
             try {
@@ -328,16 +331,25 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv)
         vertices.clear()
         for (sprite in frame.sprites) {
-            val x = sprite.x; val y = sprite.y
+            var x = sprite.x; var y = sprite.y
             val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
             val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
-            val w = sprite.asset.width * sprite.scaleX; val h = sprite.asset.height * sprite.scaleY
-            val ux = w * c; val uy = w * s; val vx = -h * s; val vy = h * c
+            var w = sprite.asset.width * sprite.scaleX; var h = sprite.asset.height * sprite.scaleY
             val region = if (lastUsedAtlas) checkNotNull(atlasRegions[sprite.asset]) else null
-            val u0 = region?.let { it.x.toFloat()/atlasSide } ?: 0f
-            val v0 = region?.let { it.y.toFloat()/atlasSide } ?: 0f
-            val u1 = region?.let { (it.x+it.width).toFloat()/atlasSide } ?: 1f
-            val v1 = region?.let { (it.y+it.height).toFloat()/atlasSide } ?: 1f
+            var u0 = region?.let { it.x.toFloat()/atlasSide } ?: 0f
+            var v0 = region?.let { it.y.toFloat()/atlasSide } ?: 0f
+            var u1 = region?.let { (it.x+it.width).toFloat()/atlasSide } ?: 1f
+            var v1 = region?.let { (it.y+it.height).toFloat()/atlasSide } ?: 1f
+            sprite.clip?.let { clip ->
+                check(sprite.rotationDegrees==0f)
+                val left=clip.left.coerceIn(x,x+w); val right=clip.right.coerceIn(left,x+w)
+                val top=clip.top.coerceIn(y,y+h); val bottom=clip.bottom.coerceIn(top,y+h)
+                val du=u1-u0; val dv=v1-v0
+                u1=u0+du*(right-x)/w;v1=v0+dv*(bottom-y)/h
+                u0+=du*(left-x)/w;v0+=dv*(top-y)/h
+                x=left;y=top;w=right-left;h=bottom-top
+            }
+            val ux = w * c; val uy = w * s; val vx = -h * s; val vy = h * c
             vertices.put(x).put(y).put(u0).put(v0)
             vertices.put(x + ux).put(y + uy).put(u1).put(v0)
             vertices.put(x + vx).put(y + vy).put(u0).put(v1)

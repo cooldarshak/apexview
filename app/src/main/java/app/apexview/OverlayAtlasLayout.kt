@@ -42,6 +42,8 @@ internal object OverlayAtlasExperiment {
     @Volatile var damage = false
     @Volatile var coordinated = false
     @Volatile var rawSurface = false
+    @Volatile var completeRawMap = false
+    @Volatile var completeRawTower = false
     @Volatile var swappy = false
     @Volatile var fineTower = false
 }

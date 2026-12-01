@@ -25,6 +25,11 @@ internal data class BakedCastVideoPlacement(val left: Float, val top: Float, val
     }
 }
 
+/** Immutable version vector for a fully owned, explicitly versioned clear scene.
+ * Child entries must cover the entire transitive subtree, in painter order.
+ * Unknown or unversioned subtrees never authorize reuse. */
+internal data class BakedOverlayRevision(val root:Long,val descendants:List<Long>)
+
 /** Draw the same native display list in the viewer and on the encoder's overlay Surface. */
 internal class BakedCastOverlay(
     val placement: () -> BakedCastVideoPlacement,
@@ -32,10 +37,18 @@ internal class BakedCastOverlay(
     // A root RenderNode may reference independently changing child layers.
     // Enable only for an explicitly owned immutable/simple overlay proof.
     private val exactRevisionReuse: Boolean = false,
+    private val transitiveRevision: (() -> List<Long>?)? = null,
 ) {
     private val content = RenderNode("PitwallCastViewerLayers")
     private var revision = 0L
-    fun reusableRevision(): Long? = revision.takeIf { exactRevisionReuse && hasRecordedFrame() }
+    fun reusableRevision(): BakedOverlayRevision? {
+        if (!exactRevisionReuse || !hasRecordedFrame()) return null
+        // Root-only reuse is reserved for the direct immutable fixture. A
+        // supplied provider returning null means incomplete child coverage.
+        val descendants = transitiveRevision?.let { it() ?: return null } ?: emptyList()
+        if(descendants.size>128) return null
+        return BakedOverlayRevision(revision,descendants.toList())
+    }
 
     fun record(scope: ContentDrawScope, showOnSender: Boolean = true) {
         val context = scope.drawContext

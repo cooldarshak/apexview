@@ -3,6 +3,8 @@ package app.apexview.scene
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RenderNode
+import android.graphics.Paint
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -20,6 +22,7 @@ import app.apexview.cast.local.BakedCastPresentationOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.ComposeView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -91,13 +94,30 @@ class BakedCastCaptureAndroidTest {
         }
     }
 
-    @Test fun directEglKeepsViewerLayerAlphaAndPositionAfterAnUpdate() {
+    @Test fun directEglKeepsViewerLayerAlphaAndPositionAfterAnUpdate() = verifyCapture(false)
+
+    @Test fun nestedLayerRevisionPreventsStaleReuseWithoutRootRecording() = verifyCapture(true)
+
+    private fun verifyCapture(nested:Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, SingleDecoderSceneTestActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ) as SingleDecoderSceneTestActivity
-        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0.25f, 0.25f, 0.5f) }, Color.rgb(20, 30, 40), exactRevisionReuse = true)
+        var childRevision=0L
+        var childKnown=true
+        var child:RenderNode?=null
+        val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0.25f, 0.25f, 0.5f) }, Color.rgb(20, 30, 40),
+            exactRevisionReuse = true,transitiveRevision=if(nested) ({ if(childKnown) listOf(childRevision) else null }) else null)
+        fun recordChild(moved:Boolean) {
+            val node=checkNotNull(child)
+            val canvas=node.beginRecording(64,64)
+            try {
+                canvas.drawRect(if(moved)32f else 16f,if(moved)36f else 8f,
+                    if(moved)48f else 32f,if(moved)52f else 24f,
+                    Paint().apply{color=Color.GREEN;alpha=128})
+            } finally { node.endRecording();childRevision++ }
+        }
         val moved = mutableStateOf(false)
         val firstOverlay = CountDownLatch(1)
         val nextOverlay = CountDownLatch(1)
@@ -169,11 +189,13 @@ class BakedCastCaptureAndroidTest {
 
         try {
             instrumentation.runOnMainSync {
+                if(nested) {child=RenderNode("PitwallNestedRevisionProof").apply{setPosition(0,0,64,64)};recordChild(false)}
                 val view = ComposeView(activity).apply {
                     setContent {
                         Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
                             val isMoved = moved.value
-                            drawRect(androidx.compose.ui.graphics.Color.Green.copy(alpha = 0.5f),
+                            if(nested) drawContext.canvas.nativeCanvas.drawRenderNode(checkNotNull(child))
+                            else drawRect(androidx.compose.ui.graphics.Color.Green.copy(alpha = 0.5f),
                                 topLeft = Offset(size.width * if (isMoved) 0.5f else 0.25f,
                                     size.height * if (isMoved) 0.5625f else 0.125f),
                                 size = Size(size.width * 0.25f, size.height * 0.25f))
@@ -197,8 +219,21 @@ class BakedCastCaptureAndroidTest {
                 assertPixel(reused, 20, 10, 10, 143, 20)
             }
             assertTrue("Completed unchanged overlay was not reused", capture!!.overlayReuseCount >= 1L)
-            instrumentation.runOnMainSync { moved.value = true }
-            assertTrue(nextOverlay.await(10, TimeUnit.SECONDS))
+            if(nested) {
+                instrumentation.runOnMainSync {
+                    val before=checkNotNull(overlay.reusableRevision())
+                    recordChild(true)
+                    val after=checkNotNull(overlay.reusableRevision())
+                    assertEquals(before.root,after.root)
+                    assertTrue(before!=after)
+                    childKnown=false
+                    assertTrue(overlay.reusableRevision()==null)
+                    childKnown=true
+                }
+            } else {
+                instrumentation.runOnMainSync { moved.value = true }
+                assertTrue(nextOverlay.await(10, TimeUnit.SECONDS))
+            }
             val next = read()
             assertPixel(next, 20, 20, 255, 0, 0)
             assertPixel(next, 40, 42, 127, 128, 0)

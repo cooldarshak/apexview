@@ -37,6 +37,19 @@ case "$*" in
       elif [[ " $* " == *" -e overlayProof history50 "* ]]; then
         echo history50 > "$CURRENT_PROOF"
         echo "$name-$scope-history50" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof raw25 "* || " $* " == *" -e overlayProof raw50 "* ]]; then
+        family="${9}"
+        echo "$family" > "$CURRENT_PROOF"
+        echo "$name-$scope-$family" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof surface25 "* ]]; then
+        echo surface25 > "$CURRENT_PROOF"
+        echo "$name-$scope-surface25" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof coord25 "* ]]; then
+        echo coord25 > "$CURRENT_PROOF"
+        echo "$name-$scope-coord25" >> "$CALLS"
+      elif [[ " $* " == *" -e overlayProof atlas25 "* ]]; then
+        echo atlas25 > "$CURRENT_PROOF"
+        echo "$name-$scope-atlas25" >> "$CALLS"
       elif [[ " $* " == *" -e overlayProof surface50 "* ]]; then
         echo surface50 > "$CURRENT_PROOF"
         echo "$name-$scope-surface50" >> "$CALLS"
@@ -60,15 +73,25 @@ case "$*" in
       *",$name,"*) echo 'FAILURES!!!'; exit 1 ;;
     esac
     case "$name" in
-      OverlaySpriteRendererAndroidTest) echo 'OK (7 tests)' ;;
+      OverlaySpriteRendererAndroidTest) echo 'OK (9 tests)' ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
-      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|BakedCastCaptureAndroidTest) echo 'OK (2 tests)' ;;
+      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest) echo 'OK (2 tests)' ;;
+      BakedCastCaptureAndroidTest) echo 'OK (3 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"
+    if [[ "$(cat "$CURRENT_PROOF")" == raw50 || "$(cat "$CURRENT_PROOF")" == raw25 ]]; then
+      family="$(cat "$CURRENT_PROOF")"
+      max=2
+      if [[ "$scope" == BOTH ]]; then max=3; fi
+      for ordinal in $(seq 1 "$max"); do
+        echo "trial=$ordinal map=TRACK fixture=clear scope=$scope proof=$family fullRawViews=1"
+      done
+      exit 0
+    fi
     if [[ "$(cat "$CURRENT_PROOF")" == "surface50" ]]; then
       max=1
       if [[ "$scope" == BOTH ]]; then max=2; fi
@@ -89,6 +112,30 @@ case "$*" in
         if [[ "$scope" == TOWER ]]; then max=8; fi
         for ordinal in $(seq 1 "$max"); do
           echo "trial=$ordinal map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=$scope proof=atlas50 atlasRequested=true"
+        done
+      fi
+      exit 0
+    fi
+    if [[ "$(cat "$CURRENT_PROOF")" == "surface25" ]]; then
+      max=1
+      if [[ "$scope" == BOTH ]]; then max=2; fi
+      for strategy in $(seq 0 "$max"); do
+        echo "map=TRACK fixture=22drivers_22rows_clear_atlas25 scope=$scope proof=surface25 panelStrategy=$strategy panelActive=1"
+      done
+      exit 0
+    fi
+    if [[ "$(cat "$CURRENT_PROOF")" == "coord25" ]]; then
+      for requested in false true; do
+        echo "map=TRACK fixture=22drivers_22rows_clear_atlas25 scope=BOTH proof=coord25 coordinatedRequested=$requested overlaySwaps=10"
+      done
+      exit 0
+    fi
+    if [[ "$(cat "$CURRENT_PROOF")" == "atlas25" ]]; then
+      if [[ "$MISSING_LONG" != "ATLAS" ]]; then
+        max=7
+        if [[ "$scope" == TOWER ]]; then max=8; fi
+        for ordinal in $(seq 1 "$max"); do
+          echo "trial=$ordinal map=TRACK fixture=22drivers_22rows_clear_atlas25 scope=$scope proof=atlas25 atlasRequested=true"
         done
       fi
       exit 0
@@ -177,7 +224,7 @@ exit 0
         result, serial = self.run_runner([], minified=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         combined = []
-        for mode in ("integration", "smoke25", "long50", "history-cadence", "hud-map50", "hud-tower50", "hud-combined50", "minified"):
+        for mode in ("integration", "smoke25", "long50", "history50", "cadence50", "hud-map50", "hud-tower50", "hud-combined50", "hud-map25", "hud-tower25", "hud-combined25", "raw50", "raw25", "minified"):
             result, calls = self.run_runner([], minified=True, mode=mode)
             self.assertEqual(result.returncode, 0, result.stderr)
             combined.extend(calls)
@@ -201,8 +248,8 @@ exit 0
         failed = ["ArchitectureGBAndroidTest", "SceneAsyncTextureLatchAndroidTest"]
         result, calls = self.run_runner(failed)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 27)
-        self.assertEqual(len(set(calls)), 27)
+        self.assertEqual(len(calls), 39)
+        self.assertEqual(len(set(calls)), 39)
         self.assertEqual(calls[-1], "PitwallTlsAndroidTest")
         for name in failed:
             self.assertIn("Mandatory instrumentation failed: " + name, result.stderr)
@@ -218,7 +265,7 @@ exit 0
     def test_all_passing_and_tls_only_failure(self):
         result, calls = self.run_runner([])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 27)
+        self.assertEqual(len(calls), 39)
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
@@ -229,7 +276,7 @@ exit 0
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(calls), 27)
+        self.assertEqual(len(calls), 39)
         self.assertIn("Mandatory instrumentation failed: OverlayProductionComparisonEvidence-MAP-PIT", result.stderr)
 
     def test_missing_track_ablation_evidence_is_fatal(self):

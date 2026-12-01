@@ -890,12 +890,46 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             }
         }
     }
+    // Reuse the exact circuit and event painters. Flatten only at full
+    // opacity: fractional ModulateAlpha is per primitive, not per bitmap.
+    val events: DrawScope.() -> Unit = remember(eventKey) {
+        {
+            if (!flags.track.ending) drawFlags(flags, path, sectors, 3.5.dp.toPx(), 1f)
+            drawSectorGlyphs(flags, sectors, 14.dp.toPx()) { f ->
+                lapPoint(f).let { p ->
+                    p + outward(p, Offset(width / 2, height / 2)) * 18.dp.toPx()
+                }
+            }
+            if (!flags.track.ending) drawCaption(flags, caption, width / 2, height - 4.dp.toPx(), 1f)
+            stopText?.let { text ->
+                val above = caption?.let { it.size.height + 6.dp.toPx() } ?: 0f
+                drawText(text, topLeft = Offset(width / 2 - text.size.width / 2f,
+                    height - 4.dp.toPx() - above - text.size.height))
+            }
+            stop?.let {
+                drawPitStop(it, Color(timing.drivers[it.number]?.color
+                    ?: android.graphics.Color.WHITE), pitLabel) { f -> lapPoint(f) }
+            }
+        }
+    }
+    val rasterWidth=width.roundToInt()
+    val rasterHeight=height.roundToInt()
+    // Leave half the existing bounded sprite budget for moving markers.
+    // Animated flags and translucent panels keep their established path.
+    val completeRaw=OverlayAtlasExperiment.completeRawMap &&
+        OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES &&
+        markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity==1f &&
+        !flags.track.ending && rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
+        rasterWidth.toLong()*rasterHeight*4<=OVERLAY_SPRITE_BYTE_BUDGET/2
+    val baseAsset=if(completeRaw) remember(circuit,events,rasterWidth,rasterHeight,density,direction) {
+        OverlaySpriteAsset(rasterWidth,rasterHeight,density,direction) { circuit();events() }
+    }else null
     Box(Modifier.fillMaxSize()) {
         val layer = Modifier.fillMaxSize().graphicsLayer {
             alpha = opacity
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-        Canvas(layer) {
+        if(!completeRaw) Canvas(layer) {
             val start = System.nanoTime()
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -921,7 +955,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 pulseProbe.record(System.nanoTime() - started, 1, 1)
             }
         }
-        Canvas(layer) {
+        if(!completeRaw) Canvas(layer) {
             val start = System.nanoTime()
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
@@ -929,22 +963,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             if (eventValidity.needsRecord(eventKey, w, h)) {
                 eventLayer.record(density = this, layoutDirection = layoutDirection,
                     size = IntSize(w, h)) {
-                    if (!flags.track.ending) drawFlags(flags, path, sectors, 3.5.dp.toPx(), 1f)
-                    drawSectorGlyphs(flags, sectors, 14.dp.toPx()) { f ->
-                        lapPoint(f).let { p ->
-                            p + outward(p, Offset(width / 2, height / 2)) * 18.dp.toPx()
-                        }
-                    }
-                    if (!flags.track.ending) drawCaption(flags, caption, width / 2, height - 4.dp.toPx(), 1f)
-                    stopText?.let { text ->
-                        val above = caption?.let { it.size.height + 6.dp.toPx() } ?: 0f
-                        drawText(text, topLeft = Offset(width / 2 - text.size.width / 2f,
-                            height - 4.dp.toPx() - above - text.size.height))
-                    }
-                    stop?.let {
-                        drawPitStop(it, Color(timing.drivers[it.number]?.color
-                            ?: android.graphics.Color.WHITE), pitLabel) { f -> lapPoint(f) }
-                    }
+                    events()
                 }
                 eventValidity.markRecorded(eventKey, w, h)
                 changed = 1
@@ -973,6 +992,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     safetyCar?.let { markerScene.safety(it, markers) }
                 }
                 markers.addAll(labels) // Original labels are always the final drawing pass.
+                baseAsset?.let{markers.add(0,OverlaySpritePlacement(it,0f,0f))}
                 OverlaySpriteFrame(w, h, markers)
             }
             // Alpha is recorded per primitive in the alternate assets, matching
@@ -995,7 +1015,10 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
                         (composeNodes.recordings - before).toInt())
                 }
-            } else OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "track") { nativeMarkerFailed = true }
+            } else key(completeRaw) {
+                OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = if(completeRaw)"track-full-raw" else "track",
+                    rawRequired=completeRaw) { nativeMarkerFailed = true }
+            }
         } else if (foregroundMode != TrackForegroundMode.STATIC_ONLY) Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.

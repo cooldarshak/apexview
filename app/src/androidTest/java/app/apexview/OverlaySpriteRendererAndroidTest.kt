@@ -289,4 +289,85 @@ class OverlaySpriteRendererAndroidTest {
             assertTrue("tower pixel $i channel $shift",
                 kotlin.math.abs((expected[i] ushr shift and 255)-(actual[i] ushr shift and 255))<=3)
     }
+
+    @Test fun clippedTowerSpriteMatchesReferenceAndDoesNotBleedIntoHeader() {
+        val asset=OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr) {
+            drawRect(Color.Red)
+            drawRect(Color.Green,topLeft=Offset(0f,8f),size=androidx.compose.ui.geometry.Size(16f,8f))
+        }.also{it.bitmap()}
+        val frame=OverlaySpriteFrame(32,32,listOf(OverlaySpritePlacement(asset,8f,0f,
+            clip=OverlaySpriteClip(8f,8f,24f,12f))))
+        val task=FutureTask {
+            for(atlas in listOf(false,true))OverlayGlSprites(null,32,32,atlasRequested=atlas).use{gl->
+                gl.draw(frame,swap=false)
+                val pixel=ByteBuffer.allocateDirect(4)
+                fun read(x:Int,y:Int):List<Int>{
+                    pixel.clear();GL.glReadPixels(x,31-y,1,1,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,pixel)
+                    return (0..3).map{pixel.get(it).toInt() and 255}
+                }
+                assertEquals(listOf(0,0,0,0),read(10,6))
+                assertEquals(listOf(0,255,0,255),read(10,9))
+                assertEquals(listOf(0,0,0,0),read(10,13))
+                assertEquals(listOf(0,0,0,0),read(25,9))
+            }
+        }
+        val thread=Thread(task,"HudClippedRowPixels").apply{start()}
+        try{task.get(45,TimeUnit.SECONDS)}finally{thread.join(1000)}
+    }
+
+    @Test fun rawHostWakesAtSameClockAndRetiresAfterResizeAndDetach() {
+        val instrumentation=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val activity=instrumentation.startActivitySync(android.content.Intent(
+            instrumentation.targetContext,app.apexview.scene.SingleDecoderSceneTestActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as app.apexview.scene.SingleDecoderSceneTestActivity
+        val failed=java.util.concurrent.atomic.AtomicBoolean(false)
+        var view:OverlayRawMarkerView?=null
+        val oldRecording=OverlayAtlasExperiment.recording
+        val baseline=HudRawSurfaceAdmission.count()
+        fun await(label:String,condition:()->Boolean) {
+            val end=android.os.SystemClock.elapsedRealtime()+12_000L
+            while(android.os.SystemClock.elapsedRealtime()<end) {
+                var ready=false
+                instrumentation.runOnMainSync{ready=condition()}
+                assertFalse("Raw host failure during "+label,failed.get())
+                if(ready)return
+                android.os.SystemClock.sleep(40)
+            }
+            throw AssertionError("Raw host did not complete "+label)
+        }
+        fun source(color:Color):OverlaySpriteSource {
+            val asset=OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr){drawRect(color)}
+            return OverlaySpriteSource({0L}){_,w,h->OverlaySpriteFrame(w,h,listOf(OverlaySpritePlacement(asset,0f,0f)))}
+        }
+        try {
+            instrumentation.runOnMainSync {
+                OverlayAtlasExperiment.recording=true
+                view=OverlayRawMarkerView(activity,"lifecycle-proof"){failed.set(true)}
+                activity.root.addView(checkNotNull(view),android.widget.FrameLayout.LayoutParams(64,64))
+                checkNotNull(view).update(source(Color.Red))
+            }
+            await("initial swap"){checkNotNull(view).presented && checkNotNull(view).atlasProof().frames>0L}
+            var before=0L
+            instrumentation.runOnMainSync{before=checkNotNull(view).atlasProof().frames}
+            android.os.SystemClock.sleep(500)
+            instrumentation.runOnMainSync{
+                assertEquals("Stationary raw host swapped again",before,checkNotNull(view).atlasProof().frames)
+                checkNotNull(view).update(source(Color.Blue))
+            }
+            await("same-clock content wake"){checkNotNull(view).atlasProof().frames>before}
+            instrumentation.runOnMainSync{
+                checkNotNull(view).layoutParams=android.widget.FrameLayout.LayoutParams(96,48)
+            }
+            await("replacement surface"){checkNotNull(view).width==96 && checkNotNull(view).height==48 &&
+                checkNotNull(view).presented && HudRawSurfaceAdmission.count()==baseline+1}
+            instrumentation.runOnMainSync{activity.root.removeView(checkNotNull(view))}
+            await("owner retirement"){HudRawSurfaceAdmission.count()==baseline}
+        } finally {
+            instrumentation.runOnMainSync{
+                view?.let{activity.root.removeView(it)}
+                OverlayAtlasExperiment.recording=oldRecording
+                activity.finish()
+            }
+        }
+    }
 }
