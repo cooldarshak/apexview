@@ -3,7 +3,7 @@ import unittest
 import json
 from pathlib import Path
 from unittest.mock import patch
-from hud_deep_proof import control_trial, rows_for, select, shortlist, summarize, validate_requested_candidate
+from hud_deep_proof import control_trial, rows_for, select, shortlist, summarize, validate_requested_candidate, MEMORY_FIELDS
 from test_analyze_hud_candidates import row
 
 
@@ -27,7 +27,13 @@ def trial_line(fps, block, trial, *, fixture_fps=None):
         for key,value in dict(Fresh=300,LayoutRepeat=0,PendingRepeat=0,Deferred=0,NoImage=0,
                               Unavailable=0,LongGaps=0,MaxGapNs=40000000,TailNs=20000000,MinHz=60,MaxHz=60).items():
             r["flow"+key+phase]=str(value)
-    return "PitwallOverlayTrial " + " ".join(f"{key}={value}" for key, value in r.items()) + "\n"
+    result="PitwallOverlayTrial " + " ".join(f"{key}={value}" for key, value in r.items()) + "\n"
+    for name,pss in (("before",r["pssBeforeKiB"]),("after",r["pssAfterKiB"]),("sampledPeak",r["peakPssKiB"])):
+        m={k:"UNAVAILABLE" for k in MEMORY_FIELDS}
+        m.update(pssKiB=pss,externalCodecGpu="NOT_MEASURED",memorySchema="1",memoryTrial=str(trial),memorySample=name,
+                 proof=r["proof"],scope=r["scope"],runKind=r["runKind"],block=r["block"],fixtureSha256=r["fixtureSha256"])
+        result+="PitwallOverlayTrial "+" ".join(f"{k}={v}" for k,v in m.items())+"\n"
+    return result
 
 
 class DeepProofTest(unittest.TestCase):
@@ -151,7 +157,7 @@ class DeepProofTest(unittest.TestCase):
     def test_repeated_gain_cannot_hide_peak_or_single_block_regression(self):
         def parsed(fps, block, trial):
             import re
-            return dict(re.findall(r"(\w+)=([^\s]+)",trial_line(fps,block,trial)))
+            return dict(re.findall(r"(\w+)=([^\s]+)",trial_line(fps,block,trial).splitlines()[0]))
         job=dict(kind="repeat",family="atlas25",scope="MAP",chosen=3,source_fps=25)
         groups=[]
         for block in range(1,7):

@@ -113,6 +113,30 @@ def select(root, layout, source):
             add("endurance",family,"BOTH",chosen,fps)
     return dict(source=source,bundle=bundle,include=jobs,decisions=decisions)
 
+MEMORY_FIELDS = ["pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu"]
+def validate_memory_samples(lines,row):
+    samples={}
+    for line in lines:
+        if "PitwallOverlayTrial" not in line or " memoryTrial=" not in line:
+            continue
+        v=dict(re.findall(r"(\w+)=([^\s]+)",line))
+        if v.get("memoryTrial")!=row["trial"]:
+            continue
+        require(v.get("memorySchema")=="1" and all(v.get(k)==row.get(k) for k in
+            ("proof","scope","runKind","block","fixtureSha256")),"unmatched memory evidence")
+        name=v.get("memorySample")
+        require(name in ("before","after","sampledPeak") and name not in samples,"duplicate/invalid memory sample")
+        require(all(k in v for k in MEMORY_FIELDS),"missing memory field")
+        require(v["externalCodecGpu"] in ("NOT_MEASURED","UNAVAILABLE"),"unsupported external codec accounting")
+        for k in MEMORY_FIELDS:
+            if k=="externalCodecGpu":continue
+            require(v[k].upper()=="UNAVAILABLE" or v[k].isdigit(),"invalid memory field "+k)
+        samples[name]={k:v[k] for k in MEMORY_FIELDS}
+    require(set(samples)=={"before","after","sampledPeak"},"missing process memory samples")
+    for name,key in (("before","pssBeforeKiB"),("after","pssAfterKiB"),("sampledPeak","peakPssKiB")):
+        require(samples[name]["pssKiB"]==row[key],"PSS/sample identity mismatch")
+    return samples
+
 def rows_for(root,job):
     root=Path(root)
     blocks=range(1,7) if job["kind"]=="repeat" else (0,)
@@ -121,7 +145,8 @@ def rows_for(root,job):
     groups=[]
     for block in blocks:
         require(re.search(r"(?m)^OK \(1 test\)\s*$",(root/f"block-{block}.txt").read_text()),"instrumentation footer missing")
-        rows=[dict(re.findall(r"(\w+)=([^\s]+)",l)) for l in (root/f"block-{block}.log").read_text().splitlines()
+        lines=(root/f"block-{block}.log").read_text().splitlines()
+        rows=[dict(re.findall(r"(\w+)=([^\s]+)",l)) for l in lines
               if "PitwallOverlayTrial" in l and " fixture=" in l]
         chosen=job["chosen"]; kind=job["kind"]; family=job["family"]
         control=control_trial(family,chosen)
@@ -150,6 +175,7 @@ def rows_for(root,job):
                 require(flow["Fresh"]>=2,"no actual fresh GL flow")
             require(bool(re.fullmatch(r"[0-9a-f]{64}",r.get("fixtureSha256",""))),"missing exact fixture digest")
             stats(r)
+            r["memorySamples"]=validate_memory_samples(lines,r)
         if len(rows)==2:
             require(rows[0]["fixtureSha256"]==rows[1]["fixtureSha256"],"different fixture bytes")
             for phase in ("1x","15x"):
@@ -181,12 +207,14 @@ def summarize(groups,job):
         entry=dict(activation=status,metrics=stats(candidate),peak_pss_kib=int(candidate["peakPssKiB"]),
             max_thermal=int(candidate["maxThermal"]),energy_delta_nwh=candidate["energyDeltaNWh"],
             seeks=int(candidate["seeks"]),display_hz=float(candidate["displayHz"]),
-            physical_presentation=candidate.get("physicalPresentation","UNAVAILABLE"))
+            physical_presentation=candidate.get("physicalPresentation","UNAVAILABLE"),
+            memory_samples=candidate.get("memorySamples"),peak_scope="SAMPLED_PROCESS_PSS")
         if kind!="endurance":
             control=control_trial(family,chosen)
             c=by[control]; a=stats(c); b=stats(candidate)
             active &= activation(c,family,control) in ("ACTIVE","CONTROL")
             entry["control"]=a
+            entry["control_memory_samples"]=c.get("memorySamples")
             entry["control_peak_pss_kib"]=int(c["peakPssKiB"])
             entry["control_energy_delta_nwh"]=c["energyDeltaNWh"]
             entry["control_max_thermal"]=int(c["maxThermal"])

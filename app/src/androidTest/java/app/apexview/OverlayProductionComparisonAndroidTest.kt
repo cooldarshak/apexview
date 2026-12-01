@@ -333,7 +333,8 @@ class OverlayProductionComparisonAndroidTest {
                 val samples = Measurements()
                 val cpu = Process.getElapsedCpuTime()
                 val started = SystemClock.elapsedRealtime()
-                val memoryBefore = memory()
+                val memoryBefore = memory(activity)
+                var peakMemory=memoryBefore
                 var peakPss=memoryBefore.first
                 val power=activity.getSystemService(android.os.PowerManager::class.java)
                 val battery=activity.getSystemService(android.os.BatteryManager::class.java)
@@ -351,7 +352,8 @@ class OverlayProductionComparisonAndroidTest {
                         val due=start+duration*i/chunks
                         SystemClock.sleep((due-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                         failure.get()?.let{throw AssertionError(it)}
-                        peakPss=maxOf(peakPss,memory().first)
+                        val sampled=memory(activity)
+                        if(sampled.first>peakPss){peakPss=sampled.first;peakMemory=sampled}
                         maxThermal=maxOf(maxThermal,power?.currentThermalStatus?:-1)
                         val fresh=videoSubmissions.get()-prior
                         minChunkSubmissions=minOf(minChunkSubmissions,fresh)
@@ -406,8 +408,11 @@ class OverlayProductionComparisonAndroidTest {
                 measurement.set(null)
                 val elapsed = SystemClock.elapsedRealtime() - started
                 val cpuMs = Process.getElapsedCpuTime() - cpu
-                val memoryAfter = memory()
-                peakPss=maxOf(peakPss,memoryAfter.first)
+                val memoryAfter = memory(activity)
+                if(memoryAfter.first>peakPss){peakPss=memoryAfter.first;peakMemory=memoryAfter}
+                for((name,sample) in listOf("before" to memoryBefore,"after" to memoryAfter,"sampledPeak" to peakMemory)) {
+                    Log.i("PitwallOverlayTrial","memorySchema=1 memoryTrial=${candidate.ordinal} memorySample=$name proof=$proof scope=$scope runKind=$runKind block=$block fixtureSha256=$fixtureSha "+sample.fields)
+                }
                 if(runKind=="endurance") assertEquals(100,seeks)
                 val energyAfter=if(sustained)battery?.getLongProperty(android.os.BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER)
                     ?:Long.MIN_VALUE else Long.MIN_VALUE
@@ -515,10 +520,19 @@ class OverlayProductionComparisonAndroidTest {
         }
     }
 
-    private fun memory(): Pair<Int, String> {
-        val info = Debug.MemoryInfo()
-        Debug.getMemoryInfo(info)
-        return info.totalPss to (info.getMemoryStat("summary.graphics") ?: "unavailable")
+    private data class ProofMemory(val first:Int,val second:String,val fields:String)
+    private fun memory(context:android.content.Context):ProofMemory {
+        // Reuse the production diagnostic owner inventory. These counters
+        // overlap PSS; they are evidence, never additive process totals.
+        val raw=ProcessMemoryDiagnostic.sample(context)
+        val values=raw.split(' ').mapNotNull{token->
+            val split=token.indexOf('=')
+            if(split<=0)null else token.substring(0,split) to token.substring(split+1)
+        }.toMap()
+        val keys=listOf("pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","externalCodecGpu")
+        val pss=checkNotNull(values["pssKiB"]?.toIntOrNull()).also{check(it>0)}
+        val graphics=values["platformGraphicsKiB"]?:"unavailable"
+        return ProofMemory(pss,graphics,keys.joinToString(" "){key->"$key=${values[key]?:"UNAVAILABLE"}"})
     }
 
     private fun percentile(sorted: List<Long>, percent: Int): Long =
