@@ -80,7 +80,8 @@ function initialize(){
 let resources;
 try{resources=initialize();}catch(error){failed=true;message(error.message);}
 function render(){
-  if(!failed&&scene&&loadReady&&video.readyState>=2){
+  if(!failed&&scene&&loadReady&&video.readyState>=2&&
+      (reported||channel?.isAdopted())){
     try{
       // Logical phone coordinates stay unchanged; the TV's graphics plane sets raster size.
       const fit=fitScene(scene.width,scene.height,innerWidth,innerHeight);
@@ -115,17 +116,17 @@ function render(){
       }
       // CAF may adopt the load after our first valid draw. Acknowledgement
       // polling must not depend on another picture being produced.
-      if(!reported&&channel?.rendered(scene.sources)){reported=true;message('');}
+      if(!reported&&channel?.rendered(scene.sources)){reported=true;canvas.hidden=false;message('');}
       renderTiming(fit);
-    }catch(error){failed=true;message(error.message);channel?.failed(error.message);}
-  }
+    }catch(error){failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);message(error.message);channel?.failed(error.message);}
+  }else{hudPanels.forEach(hideHud);}
   // Reuse the existing animation loop, including while video is waiting.
   if(!failed)channel?.sampleStats(performance.now());
   requestAnimationFrame(render);
 }
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
-  if(newLoad){reported=false;resetFrameOwner();hudPanels.forEach(hideHud);}
+  if(newLoad){reported=false;canvas.hidden=true;resetFrameOwner();hudPanels.forEach(hideHud);}
   const nextGeometry=quads(next);
   if(newLoad||!scene||next.width!==scene.width||next.height!==scene.height||JSON.stringify(nextGeometry)!==JSON.stringify(geometry)){
     geometry=nextGeometry;layoutRevision++;
@@ -133,5 +134,5 @@ channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
   scene=next;
   if(!reported)message('Loading video with the phone layout…');
 },message);
-canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});
+canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});
 render();
