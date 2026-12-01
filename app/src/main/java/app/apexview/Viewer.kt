@@ -519,7 +519,7 @@ fun ViewerScreen(app: AppState) {
 // Shared layer tree: the private Cast presentation records the identical map,
 // tower, badges and caption appearance, not a second approximate renderer.
 @Composable
-private fun ViewerLayers(
+internal fun ViewerLayers(
     app: AppState, width: Float, height: Float, videoTransform: Modifier,
     lift: Float, band: Float, edgeInset: Float, cornerRadius: Float,
     screenMotionMs: Int, chromeMotionMs: Int, cutouts: List<Rect>,

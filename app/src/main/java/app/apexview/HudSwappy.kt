@@ -20,10 +20,11 @@ internal class HudSwappy private constructor():AutoCloseable {
         check(nativeClose()) { "Unverified HUD Swappy retirement" }
         admitted.set(false)
     }
+    @Keep
     companion object {
         private val admitted=AtomicBoolean()
         private val library=lazy { runCatching { System.loadLibrary("pitwall_hud_swappy");true }.getOrDefault(false) }
-        @Keep internal val packaged:Boolean get()=library.value
+        @get:Keep internal val packaged:Boolean get()=library.value
         fun activity(context:Context):Activity? {
             var current=context
             repeat(16) {

@@ -19,6 +19,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import app.apexview.cast.local.BakedCastPresentationOwner
+import app.apexview.AppState
+import app.apexview.AppTheme
+import app.apexview.ViewerLayers
+import app.apexview.offlineHudTiming
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -98,17 +106,24 @@ class BakedCastCaptureAndroidTest {
 
     @Test fun nestedLayerRevisionPreventsStaleReuseWithoutRootRecording() = verifyCapture(true)
 
-    private fun verifyCapture(nested:Boolean) {
+    @Test fun productionViewerLayersReuseMatchesFreshClearCapture() = verifyCapture(false,production=true)
+
+    private fun verifyCapture(nested:Boolean,production:Boolean=false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, SingleDecoderSceneTestActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ) as SingleDecoderSceneTestActivity
+        val ownership=if(production)BakedViewerRevisions()else null
+        val appScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        var app:AppState?=null
+        val timing=if(production)offlineHudTiming()else null
         var childRevision=0L
         var childKnown=true
         var child:RenderNode?=null
         val overlay = BakedCastOverlay({ BakedCastVideoPlacement(0.25f, 0.25f, 0.5f) }, Color.rgb(20, 30, 40),
-            exactRevisionReuse = true,transitiveRevision=if(nested) ({ if(childKnown) listOf(childRevision) else null }) else null)
+            exactRevisionReuse = !production,transitiveRevision=if(nested) ({ if(childKnown) listOf(childRevision) else null }) else null,
+            viewerRevisions=ownership)
         fun recordChild(moved:Boolean) {
             val node=checkNotNull(child)
             val canvas=node.beginRecording(64,64)
@@ -128,14 +143,16 @@ class BakedCastCaptureAndroidTest {
         var surface = EGL14.EGL_NO_SURFACE
         var capture: BakedCastGpuCapture? = null
 
-        fun read(): ByteBuffer {
+        fun read(forceFresh:Boolean=false): ByteBuffer {
             val pixels = ByteBuffer.allocateDirect(64 * 64 * 4)
             val done = CountDownLatch(1)
             val error = AtomicReference<Throwable?>()
             fun failed(failure: Throwable) { error.set(failure); done.countDown() }
             gl.post {
                 try {
+                    if(forceFresh){capture?.close();capture=null}
                     if (capture == null) {
+                        if(context==EGL14.EGL_NO_CONTEXT){
                         val config = arrayOfNulls<EGLConfig>(1)
                         val count = IntArray(1)
                         val attributes = intArrayOf(EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
@@ -149,6 +166,7 @@ class BakedCastCaptureAndroidTest {
                         surface = EGL14.eglCreatePbufferSurface(egl, config[0],
                             intArrayOf(EGL14.EGL_WIDTH, 64, EGL14.EGL_HEIGHT, 64, EGL14.EGL_NONE), 0)
                         check(EGL14.eglMakeCurrent(egl, surface, surface, context))
+                        }
                         capture = BakedCastGpuCapture(gl, 64, 64, overlay, { target ->
                             val canvas = target.surface.lockCanvas(null)
                             try {
@@ -199,9 +217,16 @@ class BakedCastCaptureAndroidTest {
         try {
             instrumentation.runOnMainSync {
                 if(nested) {child=RenderNode("PitwallNestedRevisionProof").apply{setPosition(0,0,64,64)};recordChild(false)}
+                if(production){app=AppState(activity,appScope,"PitwallOfflineProof","0"){}.apply{
+                    installOfflineHudProof(checkNotNull(timing),8_000L,640f,400f)
+                }}
                 val view = ComposeView(activity).apply {
                     setContent {
-                        Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
+                        if(production){AppTheme {
+                            ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
+                                emptyList(),false,true,overlay,false,ownership)
+                            SideEffect{firstOverlay.countDown()}
+                        }}else Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
                             val isMoved = moved.value
                             if(nested) drawContext.canvas.nativeCanvas.drawRenderNode(checkNotNull(child))
                             else drawRect(androidx.compose.ui.graphics.Color.Green.copy(alpha = 0.5f),
@@ -212,9 +237,42 @@ class BakedCastCaptureAndroidTest {
                         }
                     }
                 }
-                activity.root.addView(view, FrameLayout.LayoutParams(64, 64))
+                activity.root.addView(view, FrameLayout.LayoutParams(if(production)640 else 64,if(production)400 else 64))
             }
             assertTrue(firstOverlay.await(10, TimeUnit.SECONDS))
+            if(production){
+                // Await actual complete production descendants, not a synthetic
+                // registry or a timer that assumes the surface has drawn.
+                fun awaitRevision(previous:BakedOverlayRevision?=null):BakedOverlayRevision {
+                    val deadline=android.os.SystemClock.uptimeMillis()+15_000L
+                    while(android.os.SystemClock.uptimeMillis()<deadline){
+                        var value:BakedOverlayRevision?=null
+                        instrumentation.runOnMainSync{value=overlay.reusableRevision()}
+                        if(value!=null&&value!=previous)return checkNotNull(value)
+                        android.os.SystemClock.sleep(40)
+                    }
+                    error("Actual ViewerLayers never sealed the required map/tower revision")
+                }
+                fun same(a:ByteBuffer,b:ByteBuffer):Boolean=(0 until a.capacity()).all{
+                    kotlin.math.abs((a.get(it).toInt() and 255)-(b.get(it).toInt() and 255))<=2
+                }
+                val initialRevision=awaitRevision()
+                val initial=read()
+                repeat(3){assertTrue("Unchanged HUD pixel drift",same(initial,read()))}
+                assertTrue("No actual ViewerLayers reuse",checkNotNull(capture).overlayReuseCount>0)
+                assertTrue("Reused vs new capture differ",same(initial,read(forceFresh=true)))
+                instrumentation.runOnMainSync{app!!.installOfflineHudProof(checkNotNull(timing),8_000L,640f,400f,opacity=0.25f)}
+                val changedRevision=awaitRevision(initialRevision)
+                val changed=read()
+                assertFalse("Same-clock opacity change did not change pixels",same(initial,changed))
+                assertTrue("Changed capture vs fresh differ",same(changed,read(forceFresh=true)))
+                instrumentation.runOnMainSync{app!!.updateOfflineHudProofClock(25_000L)}
+                awaitRevision(changedRevision)
+                val movedPixels=read()
+                assertFalse("Actual timing seek did not change pixels",same(changed,movedPixels))
+                assertTrue("Seek capture vs fresh differ",same(movedPixels,read(forceFresh=true)))
+                return
+            }
             val first = read()
             assertPixel(first, 5, 5, 20, 30, 40)
             assertPixel(first, 36, 18, 0, 0, 255)
@@ -258,7 +316,7 @@ class BakedCastCaptureAndroidTest {
                 } finally { closed.countDown(); thread.quitSafely() }
             }
             closed.await(5, TimeUnit.SECONDS)
-            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.runOnMainSync { appScope.cancel();app?.close();activity.finish() }
         }
     }
 }

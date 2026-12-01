@@ -5383,7 +5383,32 @@ class AppState(
      * The session time (UTC ms) of the leading tile's picture. Uses the stream's own clock when it
      * has one; otherwise guesses from the timing feed's start and lets the user line it up.
      */
-    fun mapTimeMs(): Long? = mapTimeAt(castFramePositionMs)
+    private var offlineHudProofClock by mutableStateOf<Long?>(null)
+    /** Instrumentation-only, clear synthetic timing, no media player or network credentials.
+     * Release builds and an occupied viewer cannot install this fixture. */
+    internal fun installOfflineHudProof(session:SessionTiming,clock:Long,width:Float,height:Float,
+        opacity:Float=0.65f,withTower:Boolean=true){
+        check(BuildConfig.DEBUG&&tiles.isEmpty())
+        check(width>0&&height>0&&opacity in 0f..1f)
+        offlineHudProofClock=clock
+        timing=session
+        layoutMode=LayoutMode.CUSTOM
+        snapMode=false
+        mapMode=MapMode.TRACK
+        mapLocked=true;towerLocked=true
+        mapOpacity=opacity;towerOpen=withTower
+        chromeVisible=false
+        canvasW=width;canvasH=height
+        mapPanel.x=0f;mapPanel.y=0f;mapPanel.w=width*.60f;mapPanel.h=height
+        towerSpot.place(Area(width*.60f,0f,width*.40f,height))
+    }
+    internal fun updateOfflineHudProofClock(clock:Long){
+        check(BuildConfig.DEBUG&&offlineHudProofClock!=null&&tiles.isEmpty())
+        offlineHudProofClock=clock
+        replayPreviewGeneration.incrementAndGet()
+    }
+    fun mapTimeMs(): Long? = if(BuildConfig.DEBUG)offlineHudProofClock ?: mapTimeAt(castFramePositionMs)
+        else mapTimeAt(castFramePositionMs)
 
     internal fun mapTimeAt(position: Long): Long? {
         val tile = leaderTile() ?: return null

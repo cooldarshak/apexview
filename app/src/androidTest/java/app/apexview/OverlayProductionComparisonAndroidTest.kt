@@ -557,56 +557,7 @@ class OverlayProductionComparisonAndroidTest {
         historyProof: Boolean = false, cadenceProof: Boolean = false,
         intervalNs: Long = 15_000_000L, frozen: Boolean = false, panelStrategy:Int=0,
         rawProof:Boolean=false,combinedRaw:Boolean=false) {
-        val timing = remember {
-            val outline = FloatArray(600) { index ->
-                val angle = (index / 2) * Math.PI * 2.0 / 300
-                if (index % 2 == 0) (cos(angle) * 5000).toFloat() else (sin(angle) * 3500).toFloat()
-            }
-            val drivers = (1..22).associate { number ->
-                number.toString() to DriverInfo(number.toString(), "D" + number.toString().padStart(2, '0'),
-                    android.graphics.Color.HSVToColor(floatArrayOf(number * 15f, .8f, .95f)))
-            }
-            val historyTimes = LongArray(209) { it * 250L }
-            val tracks = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
-                val xs = FloatArray(historyTimes.size) { i ->
-                    (cos(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 5000).toFloat()
-                }
-                val ys = FloatArray(historyTimes.size) { i ->
-                    (sin(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 3500).toFloat()
-                }
-                number to DriverTrack(historyTimes, xs, ys, historyTimes.size)
-            }
-            val states = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
-                number to StateLog(longArrayOf(0L, 8_000L, 24_000L), arrayOf(
-                    if (index == 2) LapState.PIT else LapState.OUT_LAP, LapState.PUSH, LapState.COOL_DOWN))
-            }
-            val laps = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
-                val times = LongArray(105) { it * 500L }
-                val snapshots = times.indices.map { sample ->
-                    val sectors = List(3) { sector -> SectorCell("28.123",
-                        Pace.entries[(sector + index) % Pace.entries.size],
-                        List(6) { (it + sector + sample) % 4 }) }
-                    DriverLaps.Snapshot(position = index + 1, sectors = sectors, lapSectors = sectors,
-                        lastLap = SectorCell("1:24.123", Pace.GREEN), gap = "+0.321",
-                        inPit = index == 2 && sample < 16, toLeader = "+${index}.321", ahead = "+0.321",
-                        bestLap = SectorCell("1:23.123", Pace.PURPLE))
-                }
-                number to DriverLaps(times, snapshots, longArrayOf())
-            }
-            val tyres = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
-                number to TyreLog(longArrayOf(0L, 25_000L), listOf(Tyre("SOFT", index + 1), Tyre("MEDIUM", 1)))
-            }
-            SessionTiming("Qualifying", drivers, tracks, states, outline, true,
-                listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f)), 0L,
-                laps = laps, tyres = tyres,
-                marshalSectors = listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f), Corner(3, -5000f, 0f))).also {
-                if (historyProof) it.speeds = drivers.keys.withIndex().associate { (index, number) ->
-                    number to SpeedLog(historyTimes,
-                        ShortArray(historyTimes.size) { i -> (250 + index + i % 3).toShort() },
-                        historyTimes.size, ShortArray(historyTimes.size) { i -> (6 + i % 2).toShort() })
-                }
-            }
-        }
+        val timing = remember { offlineHudTiming(historyProof) }
         val position = remember { mutableLongStateOf(0L) }
         var tick by remember { mutableIntStateOf(0) }
         val pitTick by remember { derivedStateOf { position.longValue / 33L } }
@@ -734,4 +685,56 @@ class OverlayProductionComparisonAndroidTest {
         } else if(panelStrategy==2) HudPanelSurface(Modifier.fillMaxSize(),true,panels)
         else panels()
     }
+}
+
+/** Shared offline map/tower timing data for production renderer and clear cast proof. */
+internal fun offlineHudTiming(historyProof:Boolean=true):SessionTiming {
+            val outline = FloatArray(600) { index ->
+                val angle = (index / 2) * Math.PI * 2.0 / 300
+                if (index % 2 == 0) (cos(angle) * 5000).toFloat() else (sin(angle) * 3500).toFloat()
+            }
+            val drivers = (1..22).associate { number ->
+                number.toString() to DriverInfo(number.toString(), "D" + number.toString().padStart(2, '0'),
+                    android.graphics.Color.HSVToColor(floatArrayOf(number * 15f, .8f, .95f)))
+            }
+            val historyTimes = LongArray(209) { it * 250L }
+            val tracks = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                val xs = FloatArray(historyTimes.size) { i ->
+                    (cos(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 5000).toFloat()
+                }
+                val ys = FloatArray(historyTimes.size) { i ->
+                    (sin(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 3500).toFloat()
+                }
+                number to DriverTrack(historyTimes, xs, ys, historyTimes.size)
+            }
+            val states = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                number to StateLog(longArrayOf(0L, 8_000L, 24_000L), arrayOf(
+                    if (index == 2) LapState.PIT else LapState.OUT_LAP, LapState.PUSH, LapState.COOL_DOWN))
+            }
+            val laps = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                val times = LongArray(105) { it * 500L }
+                val snapshots = times.indices.map { sample ->
+                    val sectors = List(3) { sector -> SectorCell("28.123",
+                        Pace.entries[(sector + index) % Pace.entries.size],
+                        List(6) { (it + sector + sample) % 4 }) }
+                    DriverLaps.Snapshot(position = index + 1, sectors = sectors, lapSectors = sectors,
+                        lastLap = SectorCell("1:24.123", Pace.GREEN), gap = "+0.321",
+                        inPit = index == 2 && sample < 16, toLeader = "+${index}.321", ahead = "+0.321",
+                        bestLap = SectorCell("1:23.123", Pace.PURPLE))
+                }
+                number to DriverLaps(times, snapshots, longArrayOf())
+            }
+            val tyres = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
+                number to TyreLog(longArrayOf(0L, 25_000L), listOf(Tyre("SOFT", index + 1), Tyre("MEDIUM", 1)))
+            }
+            return SessionTiming("Qualifying", drivers, tracks, states, outline, true,
+                listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f)), 0L,
+                laps = laps, tyres = tyres,
+                marshalSectors = listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f), Corner(3, -5000f, 0f))).also {
+                if (historyProof) it.speeds = drivers.keys.withIndex().associate { (index, number) ->
+                    number to SpeedLog(historyTimes,
+                        ShortArray(historyTimes.size) { i -> (250 + index + i % 3).toShort() },
+                        historyTimes.size, ShortArray(historyTimes.size) { i -> (6 + i % 2).toShort() })
+                }
+            }
 }
