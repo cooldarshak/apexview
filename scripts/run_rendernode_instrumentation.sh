@@ -223,7 +223,7 @@ run_overlay_comparison_gate() {
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.apexview.OverlaySpriteRendererAndroidTest \
-    'OK (9 tests)' "$overlay_comparison_report"; then
+    'OK (11 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
   cat "$overlay_comparison_report" >> "$report"
@@ -490,8 +490,14 @@ cat "$async_report" >> "$report"
 cast_report="${RUNNER_TEMP:?}/pitwall-baked-cast-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.BakedCastCaptureAndroidTest \
-  'OK (3 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
+  'OK (4 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
 cat "$cast_report" >> "$report"
+
+panel_report="${RUNNER_TEMP:?}/pitwall-hud-panel-parity-instrumentation.txt"
+run_required_instrumentation \
+  app.apexview.HudPanelParityAndroidTest \
+  'OK (2 tests)' "$panel_report" || failed_gates+=("HudPanelParityAndroidTest")
+cat "$panel_report" >> "$report"
 
 # Independent Android-runtime coverage for archive delivery and memory ownership.
 # No synthetic hardware codec can substitute for physical F1/Widevine device evidence.

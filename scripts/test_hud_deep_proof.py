@@ -10,7 +10,7 @@ from test_analyze_hud_candidates import row
 def comparison(fps=25, candidate=3, active="ACTIVE", speed1=11, speed15=11, pss=100):
     from analyze_hud_candidates import LABELS
     return dict(proof=f"atlas{fps}", scope="MAP", candidate=LABELS[f"atlas{fps}"][candidate],
-        activation=active,
+        activation=active, flow_and_fixture_matched=True,
         control_metrics=dict(submitted_1x_per_s=10, submitted_15x_per_s=10, pss_after_mib=100),
         candidate_metrics=dict(submitted_1x_per_s=speed1, submitted_15x_per_s=speed15, pss_after_mib=pss))
 
@@ -50,6 +50,7 @@ class DeepProofTest(unittest.TestCase):
         self.assertEqual(("atlas25", 3, False), shortlist(candidates, "MAP", 25))
         self.assertEqual(("atlas25", 3, True), shortlist([comparison()], "MAP", 25))
         self.assertIsNone(shortlist([comparison(active="NOT_ACTIVE")], "MAP", 25))
+        self.assertIsNone(shortlist([dict(comparison(),flow_and_fixture_matched=False)], "MAP", 25))
         self.assertIsNone(shortlist([comparison(fps=50)], "MAP", 25))
         self.assertIsNone(shortlist([comparison()], "TOWER", 25))
 
@@ -64,10 +65,17 @@ class DeepProofTest(unittest.TestCase):
                         dict(profile=profile, mode=mode, bundle="bundle")))
             def screening_rows(folder):
                 fps = 25 if folder.name.endswith("25") else 50
-                return [row(1, proof=f"atlas{fps}", atlasFrames="0"),
+                rows = [row(1, proof=f"atlas{fps}", atlasFrames="0"),
                     row(2, proof=f"atlas{fps}"),
                     row(3, proof=f"atlas{fps}", instancedFrames="100",
                         videoSubmitted1x="660", videoSubmitted15x="330")]
+                for r in rows:
+                    r.update(flowSchema="1",fixtureSha256="a"*64)
+                    for phase in ("1x","15x"):
+                        for k,v in dict(Fresh=300,LayoutRepeat=0,PendingRepeat=0,Deferred=0,NoImage=0,Unavailable=0,
+                                        LongGaps=0,MaxGapNs=40000000,TailNs=20000000,MinHz=60,MaxHz=60).items():
+                            r["flow"+k+phase]=str(v)
+                return rows
             # Use the real comparison code to verify both shard sets are read.
             with patch("hud_deep_proof.verify"), patch("hud_deep_proof.read_rows", side_effect=screening_rows):
                 selection = select(root, "parallel", "source")

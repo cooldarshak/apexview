@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
@@ -45,6 +47,9 @@ class HudPanelParityAndroidTest {
         val pulse=mutableFloatStateOf(.35f)
         val selected=java.util.concurrent.atomic.AtomicReference<String?>()
         val held=java.util.concurrent.atomic.AtomicReference<String?>()
+        val target=java.util.concurrent.atomic.AtomicReference<Pair<String,Offset>?>()
+        val drawnEpoch=java.util.concurrent.atomic.AtomicInteger(-1)
+        val focus=FocusRequester()
         val timing=offlineHudTiming()
         private val old=listOf(OverlayAtlasExperiment.rawSurface,OverlayAtlasExperiment.completeRawMap,
             OverlayAtlasExperiment.completeRawTower,OverlayAtlasExperiment.recording,OverlayAtlasExperiment.requested,
@@ -58,7 +63,7 @@ class HudPanelParityAndroidTest {
                         val f=current.value
                         key(f.epoch) {
                             CompositionLocalProvider(LocalHudProofFlagAlpha provides pulse){
-                                Box(Modifier.fillMaxSize().background(Color.Black)){
+                                Box(Modifier.fillMaxSize().background(Color.Black).drawWithContent{drawContent();drawnEpoch.set(f.epoch)}){
                                     val content:@Composable ()->Unit={
                                         val map:@Composable (Modifier)->Unit={modifier->
                                             BoxWithConstraints(modifier){
@@ -71,7 +76,12 @@ class HudPanelParityAndroidTest {
                                                     }}
                                                     val flags=FlagPicture(if(f.ending)TrackCondition.SAFETY_CAR_ENDING else TrackCondition.CLEAR,mapOf(2 to 2))
                                                     val targets:(@Composable (List<Pair<String,Offset>>)->Unit)?=if(f.interactive)
-                                                        ({points->DriverFocusTargets(points,20f,{selected.set(it)},{held.set(it)})}) else null
+                                                        ({points->
+                                                            val point=points.firstOrNull{(n,p)->p.x>=20f&&p.x<=w-20f&&p.y>=20f&&p.y<=h-20f&&
+                                                                points.none{(other,q)->other!=n&&abs(q.x-p.x)<=40f&&abs(q.y-p.y)<=40f}}
+                                                            SideEffect{target.set(point)}
+                                                            DriverFocusTargets(points,20f,{selected.set(it)},{held.set(it)},focus,point?.first)
+                                                        }) else null
                                                     // The raw candidate deliberately returns to control for independently
                                                     // drawn controls/focus. HWUI retains real interaction in its host.
                                                     val mode=hudPanelMode(backend,f.alpha,f.interactive)
@@ -164,10 +174,11 @@ class HudPanelParityAndroidTest {
                 OverlayAtlasExperiment.instancing=false
                 OverlayAtlasExperiment.damage=false
                 view.layoutParams=FrameLayout.LayoutParams(f.width,f.height)
+                target.set(null)
                 current.value=f.copy(epoch=++epoch)
             }
             await("panel activation ${f.host}/${f.map}/${f.alpha}"){rawCount()==raw&&hwuiCount()==hwui&&
-                main{view.width==f.width&&view.height==f.height}&&
+                main{view.width==f.width&&view.height==f.height}&&drawnEpoch.get()==epoch&&
                 (raw>0||rawHosts()==0)}
         }
         fun picture():IntArray {
@@ -193,6 +204,7 @@ class HudPanelParityAndroidTest {
             event(MotionEvent.ACTION_UP,x,endY)
             instrumentation.waitForIdleSync()
         }
+        fun focusMap(){main{focus.requestFocus()};instrumentation.waitForIdleSync()}
         fun key(code:Int){instrumentation.sendKeyDownUpSync(code);instrumentation.waitForIdleSync()}
         override fun close(){
             main{
@@ -253,7 +265,17 @@ class HudPanelParityAndroidTest {
             // One real Edge target at a known perimeter: verify actual tap
             // and hold using the existing driver target composable.
             val f=Fixture(0,Host.CONTROL,MapMode.EDGE,.7f,both=true,interactive=true)
-            h.set(f,0,0);val before=h.picture()
+            h.set(f,0,0)
+            h.await("real unobstructed map target"){h.target.get()!=null}
+            val target=checkNotNull(h.target.get())
+            h.selected.set(null);h.touch(target.second.x,target.second.y)
+            h.await("map tap"){h.selected.get()==target.first}
+            h.held.set(null);h.touch(target.second.x,target.second.y,long=true)
+            h.await("map hold"){h.held.get()==target.first}
+            h.focusMap();h.selected.set(null);h.key(KeyEvent.KEYCODE_DPAD_CENTER)
+            h.await("map D-pad select"){h.selected.get()==target.first}
+            val before=h.picture()
+            h.selected.set(null)
             // Tower occupies the right half. A row tap must still reach its
             // original LazyColumn through the raw-to-control handoff.
             h.touch(350f,70f)
@@ -263,7 +285,8 @@ class HudPanelParityAndroidTest {
             assertFalse("Tower scroll did not change visible rows",before.contentEquals(h.picture()))
             h.touch(350f,70f);h.await("scrolled driver selection"){h.selected.get()!=null}
             // The exact same production targets remain focusable by a D-pad.
-            h.key(KeyEvent.KEYCODE_DPAD_DOWN);h.key(KeyEvent.KEYCODE_DPAD_CENTER)
+            h.selected.set(null);h.key(KeyEvent.KEYCODE_DPAD_DOWN);h.key(KeyEvent.KEYCODE_DPAD_CENTER)
+            h.await("D-pad driver selection"){h.selected.get()!=null}
             h.set(f.copy(host=Host.HWUI),0,2)
             h.selected.set(null);h.touch(350f,70f)
             h.await("embedded tower tap"){h.selected.get()!=null}
@@ -273,8 +296,9 @@ class HudPanelParityAndroidTest {
             // Interactive raw map does not install a topmost raw map plane;
             // tower raw owner retires on the first real touch.
             h.set(f.copy(host=Host.RAW),1,0)
-            h.touch(350f,70f,long=true)
+            h.selected.set(null);h.touch(350f,70f)
             h.await("raw tower interaction returned to Compose"){h.rawHosts()==0}
+            h.await("first raw tower tap preserved"){h.selected.get()!=null}
             h.set(f.copy(host=Host.CONTROL,time=25_000),0,0)
             assertTrue(h.picture().any{it and 0xffffff!=0})
         }

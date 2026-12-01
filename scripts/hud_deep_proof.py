@@ -56,7 +56,7 @@ def shortlist(comparisons, scope, fps):
     for c in comparisons:
         if c["scope"] != scope or not c["proof"].endswith(str(fps)):
             continue
-        if not c["activation"].startswith("ACTIVE"):
+        if not c["activation"].startswith("ACTIVE") or c.get("flow_and_fixture_matched") is not True:
             continue
         a, b = c["control_metrics"], c["candidate_metrics"]
         if any(a[k] <= 0 for k in RATE_METRICS):

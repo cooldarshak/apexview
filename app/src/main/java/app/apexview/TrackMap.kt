@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -373,6 +374,8 @@ internal fun DriverFocusTargets(
     half: Float,
     onTap: (String) -> Unit,
     onHold: (String) -> Unit,
+    proofFocus: androidx.compose.ui.focus.FocusRequester? = null,
+    proofNumber: String? = null,
 ) {
     val target = with(LocalDensity.current) { (half * 2).toDp() }
     val latest = rememberUpdatedState(positions)
@@ -387,7 +390,9 @@ internal fun DriverFocusTargets(
             Box(Modifier.offset {
                 val p = latest.value.getOrNull(index)?.second ?: Offset.Zero
                 IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
-            }.size(target).tvFocusRing().then(click).bakedFeedback("map-target:$number:feedback",interaction))
+            }.size(target).then(
+                if(proofFocus!=null&&number==proofNumber)Modifier.focusRequester(proofFocus) else Modifier
+            ).tvFocusRing().then(click).bakedFeedback("map-target:$number:feedback",interaction))
         }
     }
 }

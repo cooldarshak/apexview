@@ -10,6 +10,7 @@ import app.apexview.scene.rememberBakedInteractionSource
 import app.apexview.scene.bakedFeedback
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -49,18 +50,19 @@ internal fun TvTowerRow(
     val watch=if(onVisualInteraction==null)Modifier else Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value?.invoke()}.pointerInput(Unit){
         awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);visualInteraction.value?.invoke()}
     }
-    if (!renderContent) {
-        val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
-            state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, tyre?.compound, tyre?.laps) {
-            TowerAccessibilitySummary.prepare(driver?.tla ?: number, state, tyre)
-        }
-        val interaction=rememberBakedInteractionSource("tower-row:$number")
-        val click=if(interaction==null)Modifier.clickable(onClick=onClick)
-            else Modifier.clickable(interactionSource=interaction,indication=null,onClick=onClick)
-        Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().then(click).bakedFeedback("tower-row:$number:feedback",interaction)
-            .semantics { contentDescription = summary }.clipToBounds())
-        return
+    val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
+        state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, tyre?.compound, tyre?.laps) {
+        TowerAccessibilitySummary.prepare(driver?.tla ?: number, state, tyre)
     }
+    val interaction=rememberBakedInteractionSource("tower-row:$number")
+    val click=if(interaction==null)Modifier.clickable(onClick=onClick)
+        else Modifier.clickable(interactionSource=interaction,indication=null,onClick=onClick)
+    // Keep the same semantic, focus and clickable node when the raw plane
+    // gives way to Compose, including during the first DOWN event.
+    Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().then(click)
+        .bakedFeedback("tower-row:$number:feedback",interaction)
+        .semantics { contentDescription = summary }.clipToBounds()) {
+        if(renderContent) {
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val widthCache = remember { TowerTextWidthCache() }
     val retained = remember(number) { RetainedTowerRowLayers() }
@@ -82,7 +84,6 @@ internal fun TvTowerRow(
         try { TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, sectorsForDraw) }
         finally { Trace.endSection() }
     }
-    val name = content.name
     // Keep dirty-field keys in a testable pure contract: sector-only changes
     // cannot invalidate the speed/position display list, and vice versa.
     val visualKeys = remember(driver?.color, state.positionChange, state.retired, state.inPit,
@@ -97,11 +98,6 @@ internal fun TvTowerRow(
     val fieldKeys = remember(visualKeys.base, visualKeys.sectors, visualKeys.tyre) {
         arrayOf<Any>(visualKeys.base, visualKeys.sectors, visualKeys.tyre)
     }
-    val accessibleSummary = remember(name, state.position, state.inPit, state.retired, state.stopped,
-        state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader,
-        tyre?.compound, tyre?.laps) {
-        TowerAccessibilitySummary.prepare(name, state, tyre)
-    }
     // The decoder TextureView refreshes around 50 fps, but the tower state changes only
     // a few times per second. Rasterize each visible row to its own bounded hardware
     // layer so an unchanged row is composited instead of replaying dozens of drawing ops.
@@ -109,8 +105,7 @@ internal fun TvTowerRow(
     // 86.8% tower-only app deadline misses (43.5% in the Build 582 baseline) and
     // substantially longer RenderThread command flushing. Recheck on device.
     // Retain the independent snapshot-deduplication fix from Build 583.
-    Canvas(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().clickable(onClick = onClick)
-        .semantics { contentDescription = accessibleSummary }.clipToBounds()
+    Canvas(Modifier.fillMaxSize()
         .then(if (rowOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)) {
         val startedNs = System.nanoTime()
         val destination = drawContext.canvas.nativeCanvas
@@ -159,6 +154,8 @@ internal fun TvTowerRow(
         // On hardware, changedRegions=0 means all three RenderNodes were
         // replayed with NO Kotlin text measuring or per-sector draw commands.
         drawProbe?.record(System.nanoTime() - startedNs, 3, changedRegions)
+    }
+        }
     }
 }
 
