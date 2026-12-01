@@ -113,6 +113,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
   });
   context.start({mediaElement:video,customNamespaces:{[NAMESPACE]:framework.system.MessageType.JSON}});
   return {
+    isAdopted:()=>{try{return adopted();}catch{return false;}},
     timingSnapshot:now=>{
       if(!timing.id||!adopted()||video.readyState<2||video.seeking)return null;
       const current=timing.snapshot(now,video.currentTime*1000,!video.paused);
