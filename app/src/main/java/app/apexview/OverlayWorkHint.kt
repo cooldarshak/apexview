@@ -5,42 +5,29 @@ import android.os.PerformanceHintManager
 import android.os.Process
 import android.util.Log
 
-/** Trial only. The session belongs to the dedicated GL worker; no hint changes
- * to decoder, UI, system thermal policies or CPU affinity. Never include swap
- * wait in the reported submission work duration. Unsupported devices run normally. */
+/** Optional ADPF session owned exclusively by the overlay GL worker. Work
+ * duration excludes swap wait, and cannot affect decoder or UI scheduling. */
 internal class OverlayWorkHint(context: Context) : AutoCloseable {
     private val enabled = context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
         .getBoolean("overlayPerformanceHints", false)
-    private val manager = if (enabled) context.getSystemService(PerformanceHintManager::class.java) else null
-    private var attempted = false
-    private var session: PerformanceHintManager.Session? = null
-    val active:Boolean get()=session!=null
-
-    fun report(workNs: Long) {
-        if (!enabled || workNs <= 0L) return
-        if (!attempted) {
-            attempted = true
-            session = runCatching {
-                manager?.createHintSession(intArrayOf(Process.myTid()), TARGET_NS)
-            }.getOrNull()
-            Log.i("PitwallOverlayPerf", "OVERLAY_ADPF enabled=true available=" + (session != null))
+    private val controller = HudHintSession(enabled, { Process.myTid().toLong() }, {
+        val manager = context.getSystemService(PerformanceHintManager::class.java)
+        val session = manager?.createHintSession(intArrayOf(Process.myTid()), TARGET_NS)
+        Log.i("PitwallOverlayPerf", "OVERLAY_ADPF enabled=true available=" + (session != null))
+        session?.let { platform ->
+            object : HudHintSession.Session {
+                override fun report(workNs: Long) = platform.reportActualWorkDuration(workNs)
+                override fun close() = platform.close()
+            }
         }
-        val active = session ?: return
-        try { active.reportActualWorkDuration(workNs) } catch (failure: RuntimeException) {
-            Log.w("PitwallOverlayPerf", "OVERLAY_ADPF_DISABLED " + failure.javaClass.simpleName)
-            close()
-        }
-    }
-
-    override fun close() {
-        val active = session
-        session = null
-        runCatching { active?.close() }
-    }
+    }, { failure ->
+        Log.w("PitwallOverlayPerf", "OVERLAY_ADPF_DISABLED " + failure.javaClass.simpleName)
+    })
+    val active get() = controller.active
+    fun report(workNs: Long) = controller.report(workNs)
+    override fun close() = controller.close()
 
     companion object {
-        // Renderer is capped at ~60 updates/s. This is a trial budget, not a
-        // claim that the GPU or physical display can meet the deadline.
         const val TARGET_NS = 16_666_667L
     }
 }
