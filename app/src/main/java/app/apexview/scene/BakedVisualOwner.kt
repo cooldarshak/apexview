@@ -41,7 +41,7 @@ internal class BakedVisualOwner(private val changed:()->Unit={}) {
         extra=read
     }
     fun layout(id:String,value:TextLayoutResult){
-        if(id in expected&&layouts[id]!=value){layouts[id]=value;changed()}
+        if((id in expected||key==null&&layouts.size<16)&&layouts[id]!=value){layouts[id]=value;changed()}
     }
     private fun current():Picture? {
         val k=key?:return null

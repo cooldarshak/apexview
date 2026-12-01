@@ -832,7 +832,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val bakedOwned=LocalBakedViewerRevisions.current!=null
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
     val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
-    val rawFits=hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f&&foregroundMode==TrackForegroundMode.FULL
+    val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f&&foregroundMode==TrackForegroundMode.FULL
     val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedMapMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
@@ -1675,7 +1675,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     var nativeMarkerFailed by remember(rendererMode, ribbon) { mutableStateOf(false) }
     val bakedOwned=LocalBakedViewerRevisions.current!=null
     val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
-    val rawFits=hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f
+    val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f
     val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedEdgeMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,

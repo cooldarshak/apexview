@@ -11,7 +11,7 @@ import androidx.compose.runtime.mutableLongStateOf
  * prohibit reuse. Bound the registry even while old transitions are exiting. */
 internal const val MAX_BAKED_VISUAL_OWNERS=192
 internal class BakedViewerRevisions {
-    private data class Child(val role:String?,val supplemental:Boolean,val read:()->Long?)
+    private data class Child(val role:String?,val supplemental:Boolean,val read:()->Long?,val ready:()->Boolean)
     private val children=LinkedHashMap<Any,Child>()
     private var overflow=0
     private var generation=0L
@@ -19,11 +19,15 @@ internal class BakedViewerRevisions {
     private var expected:Set<String> = emptySet()
     private var recorded:List<Long>?=null
     private val rootWake=mutableLongStateOf(0L)
+    private var wakeSerial=0L
     // Observed in the actual root draw, not in composition. A changed child
     // RenderNode can independently redraw without the parent draw lambda.
     // Wake that parent once to reseal the complete ordered picture.
     fun observeRootWake():Long=rootWake.longValue
-    fun childChanged(){recorded=null;rootWake.longValue++}
+    fun childChanged(){recorded=null;rootWake.longValue=++wakeSerial}
+    // Unknown-but-drawn content can submit fresh. An incomplete replacement
+    // sprite plane cannot submit even a fresh partial frame.
+    fun captureReady():Boolean=children.values.all{try{it.ready()}catch(_:RuntimeException){false}}
     private var nextRole=0L
     fun allocateRole(prefix:String):String="$prefix:${++nextRole}"
     fun configure(key:List<Any?>,roles:Set<String>){
@@ -31,14 +35,15 @@ internal class BakedViewerRevisions {
             rootKey=key.toList();expected=roles.toSet();generation++;childChanged()
         }
     }
-    fun add(token:Any,role:String?,read:()->Long?):Boolean=register(token,role,false,read)
+    fun add(token:Any,role:String?,read:()->Long?):Boolean=register(token,role,false,read,{true})
+    fun addFrameOwner(token:Any,role:String,read:()->Long?,ready:()->Boolean):Boolean=register(token,role,false,read,ready)
     // Supplemental owners are instantiated at actual visual branches. They
     // cannot satisfy a required map/tower slot or silently replace one.
-    fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read)
-    private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?):Boolean{
+    fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read,{true})
+    private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?,ready:()->Boolean):Boolean{
         check(token !in children)
         if(children.size>=MAX_BAKED_VISUAL_OWNERS){overflow++;generation++;childChanged();return false}
-        children[token]=Child(role,supplemental,read);generation++;childChanged();return true
+        children[token]=Child(role,supplemental,read,ready);generation++;childChanged();return true
     }
     fun remove(token:Any,admitted:Boolean){
         if(admitted){check(children.remove(token)!=null)}else{check(overflow>0);overflow--}

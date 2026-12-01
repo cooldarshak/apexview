@@ -100,7 +100,7 @@ internal class BakedCastOverlay(
 
     /** Main thread only. Clear the entire buffer, then post one transparent overlay. */
     fun submit(surface: Surface, width: Int, height: Int): Boolean {
-        if (!hasRecordedFrame()) return false
+        if (!hasRecordedFrame()||viewerRevisions?.captureReady()==false) return false
         val canvas = surface.lockHardwareCanvas()
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)

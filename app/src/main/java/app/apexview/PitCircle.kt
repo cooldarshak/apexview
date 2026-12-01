@@ -396,7 +396,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     val rasterHeight=height.roundToInt()
     // Exact painter order with a bounded background/arc/geometry budget.
     val bakedOwned=LocalBakedViewerRevisions.current!=null
-    val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+    val completeRaw=(!bakedOwned && !LocalHudRawSuppressed.current && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
         rendererMode==OverlayRendererMode.GLES)) && !nativeFailed && opacity.isFinite() && opacity in 0f..1f &&
         rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
         rasterWidth.toLong()*rasterHeight*4L*(if(opacity==1f&&chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L

@@ -64,6 +64,7 @@ internal fun Modifier.bakedFeedback(role:String?,source:MutableInteractionSource
                         else->null}
                     if(ended===active){
                         active=null
+                        if(pressAlpha.value==0f)pressAlpha.snapTo(.10f)
                         coroutineScope{
                             launch{expansion.animateTo(1f,tween(if(reduced)0 else 150,easing=FastOutSlowInEasing))}
                             launch{pressAlpha.animateTo(0f,tween(if(reduced)0 else 150,easing=LinearEasing))}
@@ -71,6 +72,7 @@ internal fun Modifier.bakedFeedback(role:String?,source:MutableInteractionSource
                         origin=Offset.Unspecified
                     }
                 }
+                else->Unit
             }
         }
     }

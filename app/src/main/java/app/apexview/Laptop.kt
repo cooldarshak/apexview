@@ -322,7 +322,7 @@ internal fun TimingTowerContents(
             val bakedOwned=LocalBakedViewerRevisions.current!=null
             // The actual panel backdrop and each visible row's interaction
             // owner are now registered separately; no blanket unknown layer.
-            val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed && !rawInteraction
+            val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed && !rawInteraction && !LocalHudRawSuppressed.current
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
             val cache=if(alternate)remember(density,direction){TowerSpriteCache(density,direction)}else null

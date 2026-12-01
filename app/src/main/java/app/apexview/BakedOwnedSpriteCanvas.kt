@@ -31,6 +31,9 @@ internal class OwnedSpriteRevision(private val changed:()->Unit={}) {
     private var picture:Picture?=null
     private var serial=0L
     private var valid=false
+    private var requiresPicture=true
+    fun visibility(value:Boolean){requiresPicture=value}
+    fun captureReady():Boolean=!requiresPicture||valid
     fun invalidate(){valid=false}
     fun drawn(s:OverlaySpriteSource,t:Long,c:Long,frame:OverlaySpriteFrame){
         val g=geometry?:return
@@ -59,10 +62,10 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
     val readyCallback=rememberUpdatedState(onReady)
     val lifecycle=remember(owned){BooleanArray(2)}
     val view=LocalView.current
-    SideEffect{if(owned.source!==source){owned.source=source;tree.childChanged()}}
+    SideEffect{owned.visibility(visible);if(owned.source!==source){owned.source=source;tree.childChanged()}}
     DisposableEffect(tree,owned){
         lifecycle[0]=true
-        val admitted=tree.add(owned,role,owned::revision)
+        val admitted=tree.addFrameOwner(owned,role,owned::revision,owned::captureReady)
         onDispose{lifecycle[0]=false;owned.invalidate();tree.remove(owned,admitted)}
     }
     Canvas(modifier.onGloballyPositioned{coordinates->
@@ -81,6 +84,10 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
             val frame=s.build(t,size.width.toInt(),size.height.toInt())
             if(!readiness.observe(frame.ready&&(allowEmpty||frame.sprites.isNotEmpty()),android.os.SystemClock.uptimeMillis())){
                 // A missing text layout is not a certified transparent frame.
+                if(visible&&readyCallback.value!=null){
+                    lifecycle[1]=false
+                    view.post{if(lifecycle[0])readyCallback.value?.invoke(false)}
+                }
                 view.postInvalidateOnAnimation()
                 return@Canvas
             }

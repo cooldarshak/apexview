@@ -41,4 +41,25 @@ class BakedSupplementalRevisionsTest {
         tree.addSupplemental(b,"caption"){error("retired source")}
         tree.recorded();assertNull(tree.revision())
     }
+
+    @Test fun incompleteRealPlanePreventsFreshCaptureButUnknownDoesNot(){
+        val tree=BakedViewerRevisions()
+        tree.configure(listOf(1),setOf("map"))
+        val map=Any()
+        var ready=false
+        var revision:Long?=null
+        tree.addFrameOwner(map,"map",{revision},{ready})
+        tree.recorded()
+        assertFalse(tree.captureReady())
+        assertNull(tree.revision())
+        ready=true;revision=1L
+        tree.childChanged();tree.recorded()
+        assertTrue(tree.captureReady());assertNotNull(tree.revision())
+        val unknown=Any()
+        tree.add(unknown,null){null}
+        tree.recorded()
+        assertTrue(tree.captureReady());assertNull(tree.revision())
+        tree.remove(unknown,true);tree.recorded()
+        assertNotNull(tree.revision())
+    }
 }

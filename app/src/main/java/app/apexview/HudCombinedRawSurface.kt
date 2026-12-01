@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import kotlin.math.abs
 
 /** Main-thread owner of exactly two bounded panel sources. The registered
@@ -47,7 +48,10 @@ internal class HudCombinedRawCoordinator {
         val p=c.localToRoot(Offset.Zero)
         val x=c.localToRoot(Offset(c.size.width.toFloat(),0f))-p
         val y=c.localToRoot(Offset(0f,c.size.height.toFloat()))-p
+        val clip=c.boundsInRoot()
         return p.takeIf{p.x.isFinite()&&p.y.isFinite()&&
+            abs(clip.left-p.x)<.01f&&abs(clip.top-p.y)<.01f&&
+            abs(clip.width-c.size.width)<.01f&&abs(clip.height-c.size.height)<.01f&&
             abs(x.x-c.size.width)<0.01f&&abs(x.y)<0.01f&&
             abs(y.y-c.size.height)<0.01f&&abs(y.x)<0.01f}
     }
@@ -116,16 +120,23 @@ internal class HudCombinedRawCoordinator {
     }.withMediaTime{entries["map"]?.let{it.source.mediaTime(it.time)}}
 }
 internal val LocalHudCombinedRaw=compositionLocalOf<HudCombinedRawCoordinator?>{null}
+// A failed combined layout may overlap. Independent raw windows cannot
+// reproduce its painter z order, so the whole pair returns to the exact control.
+internal val LocalHudRawSuppressed=compositionLocalOf{false}
 
 @Composable
 internal fun HudCombinedRawMember(coordinator:HudCombinedRawCoordinator,role:String,
     modifier:Modifier,source:OverlaySpriteSource,onPresented:(Boolean)->Unit){
     val token=remember(coordinator,role){Any()}
-    SideEffect{coordinator.update(role,token,source,onPresented)}
+    var coordinates:LayoutCoordinates? by remember(token){mutableStateOf(null)}
+    SideEffect{
+        coordinator.update(role,token,source,onPresented)
+        coordinates?.takeIf{it.isAttached}?.let{coordinator.position(role,token,it)}
+    }
     DisposableEffect(coordinator,role,token){onDispose{coordinator.remove(role,token)}}
     // Geometry callbacks cannot register a member. A callback queued by a
     // removed/replaced member is ignored by the token check.
-    Box(modifier.onGloballyPositioned{coordinator.position(role,token,it)})
+    Box(modifier.onGloballyPositioned{coordinates=it;coordinator.position(role,token,it)})
 }
 
 @Composable
@@ -134,7 +145,8 @@ internal fun HudCombinedRawSurface(modifier:Modifier=Modifier,content:@Composabl
     val coordinator=remember{HudCombinedRawCoordinator()}
     SideEffect{coordinator.onLayoutInvalidated={fallback=true}}
     Box(modifier.onGloballyPositioned{coordinator.origin(it)}){
-        CompositionLocalProvider(LocalHudCombinedRaw provides if(fallback)null else coordinator){content()}
+        CompositionLocalProvider(LocalHudCombinedRaw provides if(fallback)null else coordinator,
+            LocalHudRawSuppressed provides fallback){content()}
         if(!fallback)OverlayMarkerHost(OverlayRendererMode.GLES,Modifier.fillMaxSize(),coordinator.source,
             role="combined-full-raw",rawRequired=true,onRawPresented=coordinator::presentation){coordinator.presentation(false);fallback=true}
     }

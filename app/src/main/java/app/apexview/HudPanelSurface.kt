@@ -3,6 +3,7 @@ package app.apexview
 import android.content.Context
 import android.graphics.PixelFormat
 import android.view.SurfaceControlViewHost
+import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -14,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.viewinterop.AndroidView
@@ -31,6 +34,16 @@ internal class HudPanelSurfaceView(context:Context,
     private val parentComposition:CompositionContext,
     private val content:@Composable ()->Unit,
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
+    var onPresentationChanged:(Boolean)->Unit={}
+    private var layer:SurfaceControl?=null
+    private var committed=false
+    private var published=false
+    private fun publish(){
+        val child=layer?:return
+        if(!committed||published||!child.isValid)return
+        SurfaceControl.Transaction().use{it.show(child).apply()}
+        published=true;onPresentationChanged(true)
+    }
     private var host:SurfaceControlViewHost?=null
     private var embedded:ComposeView?=null
     private var admitted=false
@@ -39,7 +52,7 @@ internal class HudPanelSurfaceView(context:Context,
     private var w=0;private var h=0
     var draws=0L
         private set
-    val active:Boolean get()=!quarantined && host!=null && draws>0
+    val active:Boolean get()=!quarantined && host!=null && published && draws>0
     val area:Long get()=w.toLong()*h
     init {
         setZOrderOnTop(true)
@@ -51,12 +64,14 @@ internal class HudPanelSurfaceView(context:Context,
         if(!isAttachedToWindow || width<=0 || height<=0)return
         // Full panel may not allocate an atlas-sized padded target. Bound
         // area to 1080p, and count actual dimensions in evidence.
-        if(width.toLong()*height>1920L*1080L || quarantined) { failCurrent();return }
+        if(width.toLong()*height>1920L*1080L || quarantined) { retire();failCurrent();return }
         if(host!=null && w==width && h==height)return
         try {
-            val current=host
-            if(current!=null)current.relayout(width,height)
-            else {
+            // A resized host is a different geometry epoch. Do not present a
+            // stretched old buffer or count an uncommitted relayout as active.
+            if(host!=null)retire()
+            if(quarantined){failCurrent();return}
+            run {
                 if(!HudRawSurfaceAdmission.acquire()){failCurrent();return}
                 admitted=true
                 val generation=++epoch
@@ -77,11 +92,35 @@ internal class HudPanelSurfaceView(context:Context,
                     WindowManager.LayoutParams.TYPE_APPLICATION,0,PixelFormat.TRANSLUCENT)
                 actual.setView(view,params)
                 val pkg=checkNotNull(actual.surfacePackage)
-                try{setChildSurfacePackage(pkg)}catch(error:RuntimeException){pkg.release();throw error}
+                var transferred=false
+                try{
+                    val child=pkg.surfaceControl
+                    check(child.isValid)
+                    SurfaceControl.Transaction().use{it.hide(child).apply()}
+                    setChildSurfacePackage(pkg)
+                    transferred=true;layer=child
+                }catch(error:RuntimeException){if(!transferred)pkg.release();throw error}
+                // A draw callback alone is not a committed buffer. Use the
+                // actual hardware renderer frame-commit callback (API29+).
+                view.post{
+                    if(epoch==generation&&host===actual){
+                        try{
+                            check(view.isHardwareAccelerated)
+                            view.viewTreeObserver.registerFrameCommitCallback{
+                                post{
+                                    if(epoch==generation&&host===actual){
+                                        try{committed=true;publish()}catch(error:RuntimeException){retire();failCurrent()}
+                                    }
+                                }
+                            }
+                            view.invalidate()
+                        }catch(error:RuntimeException){retire();failCurrent()}
+                    }
+                }
                 // A host that never produces a draw must fall back, including
                 // failed initial layout or a stalled windowless renderer.
                 postDelayed({
-                    if(epoch==generation&&host===actual&&draws==0L){retire();failCurrent()}
+                    if(epoch==generation&&host===actual&&!published){retire();failCurrent()}
                 },10_000L)
             }
             w=width;h=height
@@ -98,6 +137,10 @@ internal class HudPanelSurfaceView(context:Context,
     }
     private fun retire() {
         ++epoch
+        committed=false
+        if(published){published=false;onPresentationChanged(false)}
+        val child=layer.also{layer=null}
+        if(child!=null&&child.isValid)try{SurfaceControl.Transaction().use{it.hide(child).reparent(child,null).apply()}}catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_DETACH_FAILED",error)}
         if(quarantined)return
         val old=host
         val view=embedded
@@ -123,13 +166,16 @@ internal class HudPanelSurfaceView(context:Context,
 @Composable
 internal fun HudPanelSurface(modifier:Modifier=Modifier,enabled:Boolean,
     content:@Composable ()->Unit) {
-    var fallback by remember {mutableStateOf(false)}
-    if(!enabled || fallback) {
-        androidx.compose.foundation.layout.Box(modifier) {content()}
-    } else {
+    var fallback by remember(enabled) {mutableStateOf(false)}
+    var presented by remember(enabled) {mutableStateOf(false)}
+    if(!enabled || fallback) Box(modifier) {content()}
+    else {
         val parent=rememberCompositionContext()
         val latest=rememberUpdatedState(content)
-        AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()}) {fallback=true}},
-            modifier=modifier)
+        Box(modifier){
+            if(!presented)Box(Modifier.fillMaxSize()){content()}
+            AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()}) {presented=false;fallback=true}},
+                modifier=Modifier.fillMaxSize(),update={it.onPresentationChanged={presented=it}})
+        }
     }
 }
