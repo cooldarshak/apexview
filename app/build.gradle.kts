@@ -165,6 +165,7 @@ android {
     }
 
     if (hudSwappyProof) {
+        sourceSets.getByName("main").assets.srcDir("src/hudSwappyProof/assets")
         ndkVersion = "28.2.13676358"
         externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
         defaultConfig {

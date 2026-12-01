@@ -1,5 +1,6 @@
 """Exact-bundle second-stage HUD proof; no new compilation or release."""
 import json
+import math
 import contextlib
 import re
 import sys
@@ -141,7 +142,13 @@ def rows_for(root,job):
             require(int(r["peakPssKiB"])>=max(int(r["pssBeforeKiB"]),int(r["pssAfterKiB"])),"invalid PSS peak")
             if kind!="repeat": require(int(r["minChunkSubmissions"])>=2,"stalled sustained trial")
             require(int(r["seeks"])==(100 if kind=="endurance" else 0),"wrong seek count")
+            display=float(r["displayHz"])
+            require(math.isfinite(display) and (display==-1 or display>0),"invalid display rate")
             stats(r)
+        if len(rows)==2:
+            for phase in ("1x","15x"):
+                a,b=(int(r["videoPhase"+phase+"Ms"]) for r in rows)
+                require(abs(a-b)<=max(1000,min(a,b)*0.05),"unmatched phase duration")
         groups.append(rows)
     return groups
 
@@ -187,7 +194,9 @@ def summarize(groups,job):
                 regressions.append("peak_pss_kib")
             if int(candidate["pssAfterKiB"])>int(c["pssAfterKiB"]):
                 regressions.append("settled_pss_kib")
-            if entry["display_hz"]<=0 or entry["control_display_hz"]<=0 or abs(entry["display_hz"]-entry["control_display_hz"])>0.1:
+            if (not math.isfinite(entry["display_hz"]) or not math.isfinite(entry["control_display_hz"]) or
+                    entry["display_hz"]<=0 or entry["control_display_hz"]<=0 or
+                    abs(entry["display_hz"]-entry["control_display_hz"])>0.1):
                 display_mismatch=True
                 regressions.append("display_rate_not_matched")
             entry["paired_regressions"]=regressions

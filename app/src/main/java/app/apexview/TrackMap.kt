@@ -921,16 +921,19 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     }
     val rasterWidth=width.roundToInt()
     val rasterHeight=height.roundToInt()
-    // Leave half the existing bounded sprite budget for moving markers.
-    // Animated flags and translucent panels keep their established path.
+    // Full opaque raw rendering preserves static -> ending flag -> events ->
+    // moving markers -> labels. Fractional ModulateAlpha is deliberately
+    // left to the established exact painter (not a flattened group fade).
     val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap &&
         OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES)) &&
         markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity==1f &&
-        !flags.track.ending && rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
-        rasterWidth.toLong()*rasterHeight*4<=OVERLAY_SPRITE_BYTE_BUDGET/2
+        hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     if(bakedOwned&&!completeRaw)BakedUnknownLayer()
-    val baseAsset=if(completeRaw) remember(circuit,events,rasterWidth,rasterHeight,density,direction) {
-        OverlaySpriteAsset(rasterWidth,rasterHeight,density,direction) { circuit();events() }
+    val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending) {
+        HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending) { alpha ->
+            drawFlags(flags,path,sectors,3.5.dp.toPx(),alpha)
+            drawCaption(flags,caption,width/2,height-4.dp.toPx(),alpha)
+        }
     }else null
     Box(Modifier.fillMaxSize()) {
         val layer = Modifier.fillMaxSize().graphicsLayer {
@@ -953,7 +956,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         }
         // The transient flag remains BELOW pit annotations and moving cars.
         // The retained circuit and event lists never re-record for a pulse frame.
-        if (flags.track.ending) {
+        if (!completeRaw && flags.track.ending) {
             val pulseProbe = remember(fit) { OverlayPerformanceProbe("track-flag-pulse-draw") }
             Canvas(layer) {
                 val started = System.nanoTime()
@@ -1000,9 +1003,14 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     safetyCar?.let { markerScene.safety(it, markers) }
                 }
                 markers.addAll(labels) // Original labels are always the final drawing pass.
-                baseAsset?.let{markers.add(0,OverlaySpritePlacement(it,0f,0f))}
+                background?.prepend(markers,pulse.value)
                 OverlaySpriteFrame(w, h, markers)
-            }.withRevision{sharedClock?.epoch?.value?:0L}.withMediaTime{it}
+            }.withRevision{
+                // Independent animation changes must wake a paused playhead.
+                // Epoch and exact pulse value are tracked structurally.
+                background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
+                    ?: (sharedClock?.epoch?.value?:0L)
+            }.withMediaTime{it}
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
             // TextureView (which changes overlap transparency).
@@ -1679,16 +1687,17 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     }
     val rasterWidth=width.roundToInt()
     val rasterHeight=height.roundToInt()
-    // Exact static/flag painters, never flatten fractional ModulateAlpha or
-    // animated ending flags. Oversize/raw-ineligible panels keep all original
-    // layers and the supported marker-only renderer.
+    // Exact painter order for opaque ending flags; fractional ModulateAlpha
+    // and oversized raw panels keep all original visual layers.
     val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
         rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity==1f &&
-        !flags.track.ending && rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
-        rasterWidth.toLong()*rasterHeight*4L<=OVERLAY_SPRITE_BYTE_BUDGET/2L
+        hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     if(bakedOwned&&!completeRaw)BakedUnknownLayer()
-    val baseAsset=if(completeRaw)remember(circuit,events,rasterWidth,rasterHeight,density,direction){
-        OverlaySpriteAsset(rasterWidth,rasterHeight,density,direction){circuit();events()}
+    val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending){
+        HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending){alpha->
+            drawFlags(flags,line,sectors,2.5.dp.toPx(),alpha)
+            drawCaption(flags,caption,width/2,height-inset/2-56.dp.toPx(),alpha)
+        }
     }else null
     val sharedClock=LocalHudMediaClock.current
     Box(Modifier.fillMaxSize()) {
@@ -1710,7 +1719,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             drawLayer(staticLayer)
             staticProbe.record(System.nanoTime() - start, timing.corners.size, changed)
         }
-        if (flags.track.ending) {
+        if (!completeRaw && flags.track.ending) {
             val pulseProbe = remember(ribbon) { OverlayPerformanceProbe("edge-flag-pulse-draw") }
             Canvas(layer) {
                 val started = System.nanoTime()
@@ -1744,9 +1753,14 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     { number, state, point, stopped -> markerScene.marker(number, state, point, stopped, sprites) },
                     { number, state, _, point -> markerScene.label(number, state, point, sprites) },
                     { point -> markerScene.safety(point, sprites) })
-                baseAsset?.let{sprites.add(0,OverlaySpritePlacement(it,0f,0f))}
+                background?.prepend(sprites,pulse.value)
                 OverlaySpriteFrame(w, h, sprites)
-            }.withRevision{sharedClock?.epoch?.value?:0L}.withMediaTime{it}
+            }.withRevision{
+                // Independent animation changes must wake a paused playhead.
+                // Epoch and exact pulse value are tracked structurally.
+                background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
+                    ?: (sharedClock?.epoch?.value?:0L)
+            }.withMediaTime{it}
             if(bakedOwned&&completeRaw)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
             else key(completeRaw){
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,

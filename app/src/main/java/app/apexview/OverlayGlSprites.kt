@@ -416,6 +416,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         GL.glUseProgram(program)
         GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv);GL.glEnableVertexAttribArray(aClip)
+        try {
         vertices.clear()
         for (sprite in frame.sprites) {
             var x = sprite.x; var y = sprite.y
@@ -479,8 +480,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             }
             }
         }
-        GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv);GL.glDisableVertexAttribArray(aClip)
-        if(legacyVbo!=0) android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+        } finally {
+            GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv);GL.glDisableVertexAttribArray(aClip)
+            if(legacyVbo!=0) android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+        }
         check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay GLES draw failed" }
         if (swap) swap()
     }

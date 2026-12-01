@@ -23,6 +23,7 @@ internal class HudSwappy private constructor():AutoCloseable {
     companion object {
         private val admitted=AtomicBoolean()
         private val library=lazy { runCatching { System.loadLibrary("pitwall_hud_swappy");true }.getOrDefault(false) }
+        internal val packaged:Boolean get()=library.value
         fun activity(context:Context):Activity? {
             var current=context
             repeat(16) {
@@ -32,12 +33,19 @@ internal class HudSwappy private constructor():AutoCloseable {
             return null
         }
         fun open(activity:Activity,surface:Surface):HudSwappy? {
-            if(!surface.isValid || !library.value || !admitted.compareAndSet(false,true))return null
+            if(activity.isFinishing || activity.isDestroyed || !surface.isValid ||
+                !library.value || !admitted.compareAndSet(false,true))return null
             var success=false
             try {
                 success=nativeOpen(activity,surface)
                 return if(success)HudSwappy() else null
             } catch(error:LinkageError) {return null}
+            catch(error:RuntimeException) {
+                // Native open must either unwind entirely or retain admission.
+                // An unexpected Java exception is not evidence of clean retirement.
+                success=true
+                throw error
+            }
             finally { if(!success)admitted.set(false) }
         }
         @JvmStatic private external fun nativeOpen(activity:Activity,surface:Surface):Boolean

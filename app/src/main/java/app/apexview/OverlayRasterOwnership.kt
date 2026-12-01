@@ -104,5 +104,10 @@ internal object OverlayGpuAdmission {
         return next.incrementAndGet().also{owners.add(it);peak=maxOf(peak,owners.size)}
     }
     @Synchronized fun release(owner:Long){check(owners.remove(owner))}
-    @Synchronized fun fields()=" hudGpuReservedOwners=${owners.size} hudGpuPeakOwners=$peak hudGpuReservedBytes=${owners.size*OVERLAY_SPRITE_BYTE_BUDGET*2L} hudGpuReservationScope=LOGICAL"
+    // These buffers already existed; report them rather than claiming
+    // texture-only reservations cover direct CPU and ES3 VBO storage.
+    private const val LEGACY_GEOMETRY_BYTES=OVERLAY_MAX_PLACEMENTS*6L*32L
+    private const val INSTANCE_GEOMETRY_BYTES=OVERLAY_MAX_PLACEMENTS*56L
+    private const val GEOMETRY_WORST_CASE=(LEGACY_GEOMETRY_BYTES+INSTANCE_GEOMETRY_BYTES)*2L
+    @Synchronized fun fields()=" hudGpuReservedOwners=${owners.size} hudGpuPeakOwners=$peak hudGpuReservedBytes=${owners.size*OVERLAY_SPRITE_BYTE_BUDGET*2L} hudGeometryReservedBytes=${owners.size*GEOMETRY_WORST_CASE} hudGpuReservationScope=LOGICAL"
 }

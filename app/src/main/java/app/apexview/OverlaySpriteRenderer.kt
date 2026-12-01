@@ -541,11 +541,13 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
         mailbox.close()
         val release=Runnable {
             var safe=!initializationRetirementFailed
+            handler.removeCallbacks(pollPresentation)
             try { gl?.close() } catch (error: Exception) {
                 safe=false
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE",error)
             }
             try { hint.close() } catch(error:Exception) {
+                safe=false
                 Log.w("PitwallOverlayPerf","HUD_HINT_CLOSE_FAILED",error)
             }
             if(safe)try{releaseTarget()}catch(error:Exception){
