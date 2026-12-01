@@ -317,6 +317,7 @@ internal fun TimingTowerContents(
                             val layout = OverlayLayoutRevision()
                             OverlaySpriteSource({ layout.observe(listState.layoutInfo) }) { _, width, height ->
                             val out = ArrayList<OverlaySpritePlacement>()
+                            cache.beginFrame()
                             for (item in listState.layoutInfo.visibleItemsInfo) {
                                 val (number, state) = rows.getOrNull(item.index) ?: continue
                                 if (item.key != number) continue
@@ -324,6 +325,7 @@ internal fun TimingTowerContents(
                                     state, tyres[number], speeds[number]?.first, speeds[number]?.second,
                                     speedUnit, number == onTop, normalizedSectors[number])
                             }
+                            cache.endFrame()
                                 OverlaySpriteFrame(width, height, out)
                             }
                         }

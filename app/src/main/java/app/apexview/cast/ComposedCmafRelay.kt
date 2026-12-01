@@ -45,16 +45,18 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
         shared: Map<String, SharedRelayResource> = emptyMap(),
         native: Map<String, app.apexview.tiled.NativeFragmentLease> = emptyMap(),
         sharedHeap: Map<String, app.apexview.tiled.HeapFragmentLease> = emptyMap(),
+        disk: Map<String, BakedCastDiskStore.Lease> = emptyMap(),
     ) {
         check(!closed.get())
-        resources.publish(next, shared, native, sharedHeap)
+        require(disk.isEmpty() || liveHls) { "Disk retirement is restricted to clear baked HLS" }
+        resources.publish(next, shared, native, sharedHeap, disk)
         // Publication owns all supplied leases from this point. Diagnostics cannot roll it back.
         runCatching {
         val s = resources.snapshot()
         android.util.Log.i("PitwallCast", "GC_RELAY_MEMORY currentBytes=${s.currentBytes} " +
             "pinnedBytes=${s.pinnedBytes} retiredPinnedBytes=${s.retiredPinnedBytes} uniqueLogicalBytes=${s.uniqueBytes} " +
             "exclusiveHeapBytes=${s.exclusiveHeapBytes} sharedHeapBytes=${s.sharedHeapBytes} " +
-            "nativeLogicalBytes=${s.nativeLogicalBytes} readers=${s.readers}")
+            "nativeLogicalBytes=${s.nativeLogicalBytes} retiredDiskBytes=${s.diskBytes} readers=${s.readers}")
         }
     }
     init { accepting.execute {

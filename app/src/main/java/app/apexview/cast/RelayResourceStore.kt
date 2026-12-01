@@ -17,6 +17,7 @@ internal class RelayResourceStore(
         init { require((heap == null) != (native == null)) }
         val size: Int get() = heap?.size ?: requireNotNull(native).size
         val backing: Any get() = heap ?: requireNotNull(native).storageIdentity
+        val diskBacked get() = native is BakedCastDiskStore.Lease
         var current = true
         var readers = 0
     }
@@ -44,17 +45,19 @@ internal class RelayResourceStore(
     }
     data class Snapshot(val currentBytes: Long, val pinnedBytes: Long, val readers: Int,
                         val retiredPinnedBytes: Long, val exclusiveHeapBytes: Long,
-                        val sharedHeapBytes: Long, val nativeLogicalBytes: Long) {
+                        val sharedHeapBytes: Long, val nativeLogicalBytes: Long, val diskBytes: Long = 0L) {
         val uniqueBytes get() = currentBytes + retiredPinnedBytes
     }
     @Synchronized fun snapshot(): Snapshot {
         val retired = pinned.filterNot { it.current }
-        val unique = current.values + retired
-        return Snapshot(current.values.sumOf { it.size.toLong() }, pinnedBytes, readers,
-            retired.sumOf { it.size.toLong() },
+        val all = current.values + retired
+        val unique = all.filterNot { it.diskBacked }
+        return Snapshot(current.values.filterNot { it.diskBacked }.sumOf { it.size.toLong() }, pinnedBytes, readers,
+            retired.filterNot { it.diskBacked }.sumOf { it.size.toLong() },
             unique.filter { it.heap != null && it.identity === it.heap }.sumOf { it.size.toLong() },
             unique.filter { (it.heap != null && it.identity !== it.heap) || it.native?.nativeBacked == false }.sumOf { it.size.toLong() },
-            unique.filter { it.native?.nativeBacked == true }.sumOf { it.size.toLong() })
+            unique.filter { it.native?.nativeBacked == true }.sumOf { it.size.toLong() },
+            all.filter { it.diskBacked }.sumOf { it.size.toLong() })
     }
 
     private fun recordMemory() {
@@ -69,13 +72,14 @@ internal class RelayResourceStore(
         shared: Map<String, SharedRelayResource> = emptyMap(),
         native: Map<String, app.apexview.tiled.NativeFragmentLease> = emptyMap(),
         sharedHeap: Map<String, app.apexview.tiled.HeapFragmentLease> = emptyMap(),
+        disk: Map<String, BakedCastDiskStore.Lease> = emptyMap(),
     ) {
         check(!closed)
-        val retainedMedia: Map<String, app.apexview.tiled.FragmentReadLease> = native + sharedHeap
-        require(retainedMedia.size == native.size + sharedHeap.size &&
-            next.size.toLong() + shared.size + retainedMedia.size <= maxResources &&
+        val retainedMedia: Map<String, app.apexview.tiled.FragmentReadLease> = native + sharedHeap + disk
+        require(retainedMedia.size == native.size + sharedHeap.size + disk.size && disk.size <= 128 &&
+            next.size.toLong() + shared.size + native.size + sharedHeap.size <= maxResources &&
             next.values.sumOf { it.size.toLong() } + shared.values.sumOf { it.size.toLong() } +
-                retainedMedia.values.sumOf { it.size.toLong() } <= maxBytes) {
+                native.values.sumOf { it.size.toLong() } + sharedHeap.values.sumOf { it.size.toLong() } <= maxBytes) {
             "Receiver media window exceeds its bounded memory budget"
         }
         val existing = IdentityHashMap<Any, Entry>()
@@ -155,9 +159,9 @@ internal class RelayResourceStore(
      * The HTTP caller must not present capacity pressure as permanent absence. */
     @Synchronized fun tryAcquire(name: String): Acquisition {
         val entry = current[name] ?: return Acquisition.Missing
-        if (readers >= maxReaders || (entry.readers == 0 && entry.size.toLong() > maxBytes - pinnedBytes))
+        if (readers >= maxReaders || (!entry.diskBacked && entry.readers == 0 && entry.size.toLong() > maxBytes - pinnedBytes))
             return Acquisition.Busy
-        if (entry.readers++ == 0) { pinned.add(entry); pinnedBytes += entry.size }
+        if (entry.readers++ == 0) { pinned.add(entry); if (!entry.diskBacked) pinnedBytes += entry.size }
         readers++
         recordMemory()
         return Acquisition.Available(Lease(entry.heap, {
@@ -166,7 +170,7 @@ internal class RelayResourceStore(
                 readers--
                 if (--entry.readers == 0) {
                     pinned.remove(entry)
-                    pinnedBytes -= entry.size
+                    if (!entry.diskBacked) pinnedBytes -= entry.size
                     if (!entry.current) releaseStep("final-reader") { entry.release() }
                 }
                 recordMemory()

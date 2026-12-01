@@ -173,6 +173,36 @@ internal data class TowerRowText(
     }
 }
 
+/** One bounded preparation per visible driver. Recreated timing snapshots
+ * and running-lap milliseconds do not change the actual tower text. */
+internal class TowerVisibleTextCache(private val maxRows: Int = 32) {
+    init { require(maxRows > 0) }
+    private data class Input(val name: String, val position: Int?, val retired: Boolean,
+        val stopped: Boolean, val inPit: Boolean, val lastLap: String?, val bestLap: String?,
+        val ahead: String?, val leader: String?, val kmh: Int?, val gear: Int?, val speedUnit: String,
+        val normalized: List<SectorCell?>?, val current: List<SectorCell?>?, val previous: List<SectorCell?>?)
+    private data class Prepared(val input: Input, val text: TowerRowText)
+    private val rows = LinkedHashMap<String, Prepared>(32, .75f, true)
+    private val visible = HashSet<String>(32)
+    fun beginFrame() { visible.clear() }
+    fun endFrame() { rows.keys.retainAll(visible) }
+    fun prepare(number: String, name: String, state: CardState, kmh: Int?, gear: Int?,
+        speedUnit: String, normalized: List<SectorCell?>?): TowerRowText {
+        visible.add(number)
+        val input = Input(name, state.position, state.retired, state.stopped, state.inPit,
+            state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, kmh, gear,
+            speedUnit, normalized, if (normalized == null) state.sectors else null,
+            if (normalized == null) state.lapSectors else null)
+        rows[number]?.let { if (it.input == input) return it.text }
+        val text = TowerRowText.prepare(name, state, kmh, gear, speedUnit, normalized)
+        rows[number] = Prepared(input, text)
+        while (rows.size > maxRows) {
+            val iterator = rows.entries.iterator(); iterator.next(); iterator.remove()
+        }
+        return text
+    }
+}
+
 /** One painter for the control and both panel-level candidates. */
 private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, widthCache: TowerTextWidthCache,
     region: Int, pixelWidth: Float, pixelHeight: Float, unit: Float, fontScale: Float,
@@ -311,6 +341,9 @@ internal class TowerSpriteCache(private val density: Density, private val direct
     private var bytes = 0L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val widthCache = TowerTextWidthCache()
+    private val textCache = TowerVisibleTextCache()
+    fun beginFrame() = textCache.beginFrame()
+    fun endFrame() = textCache.endFrame()
 
     fun append(out: MutableList<OverlaySpritePlacement>, width: Int, height: Int, top: Int,
         driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
@@ -319,7 +352,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         val unit = minOf(density.density, width / 361f)
         val towerFontScale = density.fontScale
         if (unit <= 0f) return
-        val content = TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
+        val content = textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
         val visual = arrayOf(keys.base, keys.sectors, keys.tyre)
         for (region in 0..2) {

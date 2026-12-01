@@ -7,12 +7,16 @@ import java.util.Locale
 internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     tls: app.apexview.cast.local.PitwallTls.Session? = null,
     nativeRequested: () -> Boolean = { false },
-    private val nativeContext: android.content.Context? = null) : AutoCloseable {
+    private val nativeContext: android.content.Context? = null,
+    private val nowUs: () -> Long = { System.nanoTime() / 1000L },
+    private val diskStore: BakedCastDiskStore = BakedCastDiskStore(nativeContext?.cacheDir)) : AutoCloseable {
     private data class Segment(val sequence: Long, val durationUs: Long,
         val heap: app.apexview.tiled.HeapFragmentLease?, val native: app.apexview.tiled.NativeFragmentLease?) : AutoCloseable {
         init { check((heap == null) != (native == null)) }
         override fun close() { if (native != null) native.close() else heap?.close() }
         val name get() = "view-$sequence.ts"
+        val readLease: app.apexview.tiled.FragmentReadLease get() = heap ?: requireNotNull(native)
+        var longestPlaylistUs = 0L
     }
 
     private val relay = ComposedCmafRelay(address, peer, liveHls = true, tls = tls)
@@ -20,15 +24,17 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     private val window = ArrayDeque<Segment>()
     private var nextSequence = 0L
     private var ended = false
+    private var publicationFailed = false
     private val targetDuration = BakedCastStartupPolicy.TARGET_DURATION_SECONDS
-    private var retainedUs = 0L
+    private data class Retired(val lease: BakedCastDiskStore.Lease, val lifetimeUs: Long, var removedAtUs: Long)
+    private val retired = linkedMapOf<String, Retired>()
     @Volatile private var activeUs = 0L
     val advertisedDurationUs get() = activeUs
     val url get() = relay.url
     internal val diagnosticRelayId get() = relay.diagnosticRelayId
 
     @Synchronized fun append(samples: List<BakedCastTransportStream.Sample>, durationUs: Long) {
-        check(!ended)
+        check(!ended && !publicationFailed)
         require(durationUs in 800_000L..4_000_000L) { "Keep baked Cast segments at or below four seconds" }
         // The queued samples already occupy memory. Forecast only the new
         // exact transport extent, including packet headers and padding.
@@ -42,20 +48,19 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
             native = muxer.nativeSegment(samples, nativeContext)
             packed = if (native == null) muxer.segment(samples) else null
         } finally { forecast.close() }
-        // Keep retired objects available for in-flight fetches, outside the advertised playlist.
-        window.addLast(Segment(nextSequence++, durationUs, packed?.let { app.apexview.tiled.HeapFragmentLease.take(it) }, native))
-        retainedUs += durationUs
-        // Keep at least three target durations advertised, plus retired media for slow clients.
-        while (retainedUs - window.first().durationUs >= BakedCastStartupPolicy.RETAINED_MEDIA_US) {
-            val retired = window.removeFirst()
-            retainedUs -= retired.durationUs
-            retired.close()
+        val segment = Segment(nextSequence, durationUs, packed?.let { app.apexview.tiled.HeapFragmentLease.take(it) }, native)
+        window.addLast(segment)
+        try { publish(); nextSequence++ }
+        catch (failure: Throwable) {
+            publicationFailed = true // mux continuity advanced; this load cannot resume after rejection.
+            check(window.removeLast() === segment)
+            segment.close()
+            throw failure
         }
-        publish()
     }
 
     @Synchronized fun end() {
-        if (ended) return
+        if (ended || publicationFailed) return
         ended = true
         if (window.isNotEmpty()) publish()
     }
@@ -68,6 +73,9 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
                 true
             }
         }.asReversed()
+        val retiring = window.take(window.size - active.size)
+        val now = nowUs()
+        val liveRetired = retired.filterValues { now - it.removedAtUs < it.lifetimeUs }
         val playlist = buildString {
             append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:$targetDuration\n")
             append("#EXT-X-MEDIA-SEQUENCE:${active.first().sequence}\n#EXT-X-INDEPENDENT-SEGMENTS\n")
@@ -84,20 +92,39 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         val native = linkedMapOf<String, app.apexview.tiled.NativeFragmentLease>()
         val manifest = playlist.toByteArray()
         val heap = linkedMapOf<String, app.apexview.tiled.HeapFragmentLease>()
+        val newRetired = linkedMapOf<String, Retired>()
+        val disk = linkedMapOf<String, BakedCastDiskStore.Lease>()
         var published = false
         try {
-            for (segment in window) {
+            // Reserve the new disk extent before changing the served playlist.
+            // Expired files retire on successful publication; readers may still pin them.
+            for (segment in retiring) {
+                check(segment.longestPlaylistUs > 0L)
+                newRetired[segment.name] = Retired(diskStore.put(segment.readLease),
+                    segment.durationUs + segment.longestPlaylistUs, 0L)
+            }
+            (liveRetired + newRetired).forEach { (name, entry) -> disk[name] = entry.lease.retain() }
+            for (segment in active) {
                 segment.heap?.let { heap[segment.name] = it.retain() }
                 segment.native?.let { native[segment.name] = it.retain() }
             }
-            relay.publishResources(mapOf("live.m3u8" to manifest), native = native, sharedHeap = heap)
+            relay.publishResources(mapOf("live.m3u8" to manifest), native = native, sharedHeap = heap, disk = disk)
             published = true
+            // Start the promise after successful publication, not before disk I/O.
+            val committedAt = nowUs()
+            active.forEach { it.longestPlaylistUs = maxOf(it.longestPlaylistUs, duration) }
+            newRetired.values.forEach { it.removedAtUs = committedAt }
+            retired.keys.filter { it !in liveRetired }.forEach { name -> retired.remove(name)?.let { runCatching { it.lease.close() } } }
+            retired.putAll(newRetired)
+            repeat(retiring.size) { val old = window.removeFirst(); runCatching { old.close() } }
             activeUs = duration
         } finally {
             if (!published) {
                 manifest.fill(0)
                 native.values.forEach { runCatching { it.close() } }
                 heap.values.forEach { runCatching { it.close() } }
+                disk.values.forEach { runCatching { it.close() } }
+                newRetired.values.forEach { runCatching { it.lease.close() } }
             }
         }
     }
@@ -108,7 +135,9 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
             window.forEach { runCatching { it.close() } }
             window.clear()
             activeUs = 0L
-            retainedUs = 0L
+            retired.values.forEach { runCatching { it.lease.close() } }
+            retired.clear()
+            diskStore.close()
         }
     }
 }
@@ -117,8 +146,8 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
 internal object BakedCastStartupPolicy {
     const val TARGET_DURATION_SECONDS = 4L
     const val STARTUP_MEDIA_US = 3 * TARGET_DURATION_SECONDS * 1_000_000L
-    // Keep the existing byte/time retention ceiling. Advertise a longer
-    // measured window without retaining any additional transport segments.
+    // Advertise a 20s media window. Removed URI lifetime is measured on
+    // the serving clock, independently of the producer's media speed.
     const val ADVERTISED_MEDIA_US = 20_000_000L
     const val RETAINED_MEDIA_US = 28_000_000L
     fun ready(segments: Long, mediaUs: Long): Boolean = segments >= 3 && mediaUs >= STARTUP_MEDIA_US

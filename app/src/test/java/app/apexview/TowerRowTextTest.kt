@@ -5,6 +5,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TowerRowTextTest {
+    @Test fun visiblePreparationReusesOnlyEqualTextAndEvictsOffscreenRows() {
+        val cache = TowerVisibleTextCache(maxRows = 2)
+        val state = CardState(1, listOf(null, null, null), listOf(null, null, null),
+            100L, null, null, false)
+        cache.beginFrame()
+        val original = cache.prepare("1", "VER", state, 200, 8, Settings.KMH, null)
+        cache.endFrame()
+        cache.beginFrame()
+        org.junit.Assert.assertSame(original, cache.prepare("1", "VER", state.copy(runningMs = 500L), 200, 8, Settings.KMH, null))
+        val changed = cache.prepare("1", "VER", state, 201, 7, Settings.KMH, null)
+        assertEquals(TowerRowText.prepare("VER", state, 201, 7, Settings.KMH), changed)
+        org.junit.Assert.assertNotSame(original, changed)
+        val sectors = listOf(SectorCell("28.123", Pace.GREEN), null, null)
+        val sectorChanged = cache.prepare("1", "VER", state, 201, 7, Settings.KMH, sectors)
+        assertEquals(TowerRowText.prepare("VER", state, 201, 7, Settings.KMH, sectors), sectorChanged)
+        cache.endFrame()
+        cache.beginFrame()
+        cache.prepare("2", "LEC", state, 190, 7, Settings.KMH, null)
+        cache.endFrame()
+        cache.beginFrame()
+        val reentered = cache.prepare("1", "VER", state, 201, 7, Settings.KMH, sectors)
+        org.junit.Assert.assertNotSame(sectorChanged, reentered)
+        assertEquals(sectorChanged, reentered)
+    }
+
+
     @Test fun preparesStableVisualAndAccessibilityTextWithoutChangingSpeedUnits() {
         val state = CardState(position = 1, sectors = listOf(null, null, null),
             lapSectors = listOf(null, null, null), runningMs = null, lastLap = null,

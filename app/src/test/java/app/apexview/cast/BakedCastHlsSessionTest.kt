@@ -22,8 +22,10 @@ class BakedCastHlsSessionTest {
         // These payloads exercise transport framing and sequence retention.
         val video = byteArrayOf(0, 0, 0, 1, 0x65)
         val audio = BakedAacAdts.wrap(byteArrayOf(1), 48_000, 2)
-        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress()).use { session ->
+        var clock = 0L
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = { clock }).use { session ->
             repeat(32) { index ->
+                clock = index * 1_000_000L
                 val time = index * 1_000_000L
                 session.append(listOf(
                     BakedCastTransportStream.Sample(time, video, video = true, keyFrame = true),
@@ -35,7 +37,8 @@ class BakedCastHlsSessionTest {
             assertTrue(playlist.contains("view-31.ts"))
             assertFalse(playlist.contains("view-11.ts"))
             assertEquals(20_000_000L, session.advertisedDurationUs)
-            assertTrue(runCatching { URL(URL(session.url), "view-0.ts").readBytes() }.isFailure)
+            // Removed at t=20s, promised through t=41s. At t=31s a new GET must work.
+            assertTrue(URL(URL(session.url), "view-0.ts").readBytes().isNotEmpty())
             val segment = URL(URL(session.url), "view-11.ts").readBytes()
             assertEquals(0, segment.size % 188)
             val pids = (segment.indices step 188).map { offset ->
@@ -63,8 +66,8 @@ class BakedCastHlsSessionTest {
     @Test fun unevenSegmentsRetainAndAdvertiseRoundedWindows() {
         val video = byteArrayOf(0, 0, 0, 1, 0x65)
         val audio = BakedAacAdts.wrap(byteArrayOf(1), 48_000, 2)
-        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress()).use { session ->
-            var time = 0L
+        var time = 0L
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = { time }).use { session ->
             repeat(16) {
                 session.append(listOf(
                     BakedCastTransportStream.Sample(time, video, true, true),
@@ -76,10 +79,56 @@ class BakedCastHlsSessionTest {
             assertEquals(21_000_000L, session.advertisedDurationUs)
             assertTrue(url.readText().contains("#EXT-X-MEDIA-SEQUENCE:9"))
             assertTrue(URL(url, "view-6.ts").readBytes().isNotEmpty())
-            assertTrue(runCatching { URL(url, "view-5.ts").readBytes() }.isFailure)
+            assertTrue(URL(url, "view-5.ts").readBytes().isNotEmpty())
             session.end()
             assertTrue(url.readText().contains("#EXT-X-ENDLIST"))
         }
+    }
+
+    @Test fun promisedLifetimeUsesWallClockAndAllowsNewRangeReaders() {
+        val samples = listOf(BakedCastTransportStream.Sample(0, byteArrayOf(0, 0, 0, 1, 0x65), true, true),
+            BakedCastTransportStream.Sample(0, BakedAacAdts.wrap(byteArrayOf(1), 48_000, 2), false))
+        var clock = 0L
+        BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), nowUs = { clock }).use { session ->
+            fun append() = session.append(samples, 1_000_000L)
+            repeat(20) { clock = it * 666_667L; append() }
+            val uri = URL(URL(session.url), "view-0.ts")
+            val expected = uri.readBytes()
+            clock = 14_000_000L; append() // remove first URI at this serving-clock instant
+            clock = 34_999_999L; append()
+            assertTrue(uri.readBytes().contentEquals(expected))
+            val range = uri.openConnection() as java.net.HttpURLConnection
+            try {
+                range.setRequestProperty("Range", "bytes=1-5")
+                assertEquals(206, range.responseCode)
+                assertTrue(range.inputStream.use { it.readBytes() }.contentEquals(expected.copyOfRange(1, 6)))
+            } finally { range.disconnect() }
+            clock = 35_000_000L; append()
+            assertTrue(runCatching { uri.readBytes() }.isFailure)
+        }
+    }
+
+    @Test fun quotaRefusalDoesNotReplacePreviouslyAdvertisedPlaylist() {
+        val parent = Files.createTempDirectory("baked-quota-test").toFile()
+        val disk = BakedCastDiskStore(parent, maxBytes = 1)
+        val samples = listOf(BakedCastTransportStream.Sample(0, byteArrayOf(0, 0, 0, 1, 0x65), true, true),
+            BakedCastTransportStream.Sample(0, BakedAacAdts.wrap(byteArrayOf(1), 48_000, 2), false))
+        try {
+            BakedCastHlsSession("127.0.0.1", InetAddress.getLoopbackAddress(), diskStore = disk).use { session ->
+                repeat(20) { session.append(samples, 1_000_000L) }
+                val url = URL(session.url)
+                val before = url.readText()
+                org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                    session.append(samples, 1_000_000L)
+                }
+                org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                    session.append(samples, 1_000_000L)
+                }
+                assertEquals(before, url.readText())
+                assertTrue(URL(url, "view-0.ts").readBytes().isNotEmpty())
+                assertEquals(0L, disk.bytesInUse())
+            }
+        } finally { parent.deleteRecursively() }
     }
 
     @Test fun invalidAdtsLengthIsRejectedBeforeMux() {

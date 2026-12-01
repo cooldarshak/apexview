@@ -1,0 +1,31 @@
+package app.apexview.cast
+
+import app.apexview.tiled.HeapFragmentLease
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Test
+
+class BakedCastDiskStoreTest {
+    @Test fun quotaIncludesPinnedReadersAndTeardownDoesNotDeleteTheirMedia() {
+        val parent = Files.createTempDirectory("baked-disk-lease-test").toFile()
+        try {
+            val store = BakedCastDiskStore(parent, maxBytes = 8, maxFiles = 1)
+            HeapFragmentLease.take(ByteArray(8) { it.toByte() }).use { source ->
+                val producer = store.put(source)
+                val reader = producer.retain()
+                producer.close()
+                assertEquals(8L, store.bytesInUse())
+                assertThrows(IllegalArgumentException::class.java) { store.put(source) }
+                store.close()
+                val out = ByteArrayOutputStream()
+                reader.writeTo(out, 2, 4)
+                assertArrayEquals(byteArrayOf(2,3,4,5), out.toByteArray())
+                reader.close()
+                reader.close()
+                assertEquals(0L, store.bytesInUse())
+                assertTrue(parent.listFiles().orEmpty().isEmpty())
+            }
+        } finally { parent.deleteRecursively() }
+    }
+}

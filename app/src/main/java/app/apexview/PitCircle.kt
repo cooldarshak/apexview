@@ -164,6 +164,7 @@ internal class PitCircleData(val referenceMs: Long, val ring: List<OnCircle>, va
 internal fun pitCircleData(app: AppState, timing: SessionTiming, now: Long, basis: PitBasis,
     positionedCars: List<Car>? = null,
     projection: NativeCircuitProjection? = null,
+    cornerFractions: List<Pair<Int, Float>>? = null,
 ): PitCircleData? {
     val flags = timing.flags.at(now, app.settings.nativeRustStitching)
     val leader = basis.leader
@@ -198,8 +199,9 @@ internal fun pitCircleData(app: AppState, timing: SessionTiming, now: Long, basi
     // Cars without one go where their gap puts them, the way MultiViewer lays out its circle:
     // the leader by the time since it crossed the line, everyone else that far behind it.
     if (placed.size < timing.laps.size) {
+        val present = placed.mapTo(HashSet(placed.size)) { it.number }
         val missing = timing.laps.filter { (number, laps) ->
-            placed.none { it.number == number } && !laps.retiredAt(now) && laps.inPitSince(now) == null
+            number !in present && !laps.retiredAt(now) && laps.inPitSince(now) == null
         }
         val leaderAt = leader?.let { number ->
             ring.firstOrNull { it.car.number == number }?.at
@@ -235,7 +237,7 @@ internal fun pitCircleData(app: AppState, timing: SessionTiming, now: Long, basi
     return PitCircleData(referenceMs, ring, inLane, gaps, chosen?.car?.number, ghost, near?.ahead,
         turn, lane?.let { profile.timeFraction(it.entry) },
         lane?.let { (profile.timeFraction(it.exit) - profile.timeFraction(it.entry)).mod(1f) },
-        timing.corners.map { it.number to profile.timeFraction(projection?.progress(it.x, it.y) ?: timing.geometry.progress(it.x, it.y)) },
+        cornerFractions ?: timing.corners.map { it.number to profile.timeFraction(projection?.progress(it.x, it.y) ?: timing.geometry.progress(it.x, it.y)) },
         leaderLaps?.lapAt(now), green.size, lossMs, lane?.stops, saved != null, app.pitGapsToLeader, flags.track)
 }
 
@@ -252,7 +254,14 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
     val projection = remember(timing.geometry, app.settings.nativeRustStitching) {
         if (app.settings.nativeRustStitching) NativeCircuitProjection(timing.geometry) else null
     }
-    val data = pitCircleData(app, timing, now, rememberPitBasis(app, timing, now), positionedCars, projection)
+    val basis = rememberPitBasis(app, timing, now)
+    val corners = remember(timing.geometry, timing.corners, basis.profile, projection) {
+        timing.corners.map { corner ->
+            corner.number to basis.profile.timeFraction(projection?.progress(corner.x, corner.y)
+                ?: timing.geometry.progress(corner.x, corner.y))
+        }
+    }
+    val data = pitCircleData(app, timing, now, basis, positionedCars, projection, corners)
     val (centre, radius) = pitCircleFrame(app, with(LocalDensity.current) { LABEL_ROOM.toPx() })
     PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = app.settings.overlayRendererMode) { targets ->
         CarTargets(app, targets, onTap = { number -> app.pitDriver = if (app.pitDriver == number) null else number })

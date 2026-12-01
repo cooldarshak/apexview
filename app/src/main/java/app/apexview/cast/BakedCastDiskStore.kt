@@ -1,0 +1,109 @@
+package app.apexview.cast
+
+import app.apexview.tiled.FragmentReadLease
+import java.io.File
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.file.Files
+
+/** Session-private clear TS only. The disk quota includes retired files with
+ * in-flight readers. No full-segment copy or memory mapping on a GET. */
+internal class BakedCastDiskStore(
+    private val parent: File?,
+    private val maxBytes: Long = 128L * 1024 * 1024,
+    private val maxFiles: Int = 128,
+) : AutoCloseable {
+    init { require(maxBytes > 0 && maxFiles > 0) }
+    private var directory: File? = null
+    private var closed = false
+    private var bytes = 0L
+    private var files = 0
+    @Synchronized fun bytesInUse() = bytes
+
+    internal class Entry(val file: File, val size: Int, val store: BakedCastDiskStore) {
+        var owners = 1
+    }
+
+    internal class Lease(private val entry: Entry) : FragmentReadLease {
+        private var closed = false
+        override val size get() = entry.size
+        override val storageIdentity: Any get() = entry
+        override val nativeBacked get() = false
+
+        @Synchronized fun retain(): Lease {
+            check(!closed)
+            synchronized(entry) { check(entry.owners > 0); entry.owners++ }
+            return Lease(entry)
+        }
+
+        @Synchronized override fun readTo(target: ByteArray, offset: Int, start: Int, count: Int) {
+            check(!closed)
+            require(start >= 0 && count >= 0 && start <= size - count &&
+                offset >= 0 && offset <= target.size - count)
+            RandomAccessFile(entry.file, "r").use { input ->
+                input.seek(start.toLong()); input.readFully(target, offset, count)
+            }
+        }
+
+        @Synchronized override fun writeTo(output: OutputStream, start: Int, count: Int) {
+            check(!closed)
+            require(start >= 0 && count >= 0 && start <= size - count)
+            if (count == 0) return
+            val scratch = ByteArray(minOf(count, 32 * 1024))
+            try {
+                RandomAccessFile(entry.file, "r").use { input ->
+                    input.seek(start.toLong())
+                    var remaining = count
+                    while (remaining > 0) {
+                        val n = minOf(remaining, scratch.size)
+                        input.readFully(scratch, 0, n)
+                        output.write(scratch, 0, n)
+                        remaining -= n
+                    }
+                }
+            } finally { scratch.fill(0) }
+        }
+
+        @Synchronized override fun close() {
+            if (closed) return
+            closed = true
+            val last = synchronized(entry) { check(entry.owners > 0); --entry.owners == 0 }
+            if (last) entry.store.release(entry)
+        }
+    }
+
+    // Called by the single publisher, never the UI or socket acquisition path.
+    @Synchronized fun put(source: FragmentReadLease): Lease {
+        check(!closed)
+        require(source.size > 0 && source.size.toLong() <= maxBytes - bytes && files < maxFiles) {
+            "Baked Cast retired media exceeds bounded disk budget"
+        }
+        val dir = directory ?: (if (parent == null) Files.createTempDirectory("pitwall-baked-")
+            else Files.createTempDirectory(parent.toPath(), "pitwall-baked-")).toFile().also { directory = it }
+        val file = File.createTempFile("segment-", ".ts", dir)
+        bytes += source.size; files++
+        try {
+            file.outputStream().use { source.writeTo(it, 0, source.size) }
+            check(file.length() == source.size.toLong()) { "Incomplete baked Cast disk write" }
+            return Lease(Entry(file, source.size, this))
+        } catch (failure: Throwable) {
+            release(Entry(file, source.size, this))
+            throw failure
+        }
+    }
+
+    @Synchronized private fun release(entry: Entry) {
+        // If deletion fails, do not advertise the quota as available.
+        if (entry.file.delete() || !entry.file.exists()) {
+            bytes -= entry.size; files--
+        }
+        if (closed && files == 0) directory?.delete()
+    }
+
+    @Synchronized override fun close() {
+        closed = true
+        // Reader leases can outlive publication, so never recursively remove
+        // the directory while a reader still owns a file.
+        if (files == 0) directory?.delete()
+    }
+}
