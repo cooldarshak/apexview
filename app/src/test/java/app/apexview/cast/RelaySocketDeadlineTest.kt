@@ -64,4 +64,48 @@ class RelaySocketDeadlineTest {
         }finally{relay.close();relay.close()}
         assertTrue(old.all{it==0.toByte()})
     }
+
+    @Test fun actualRelayRetirementIsAcknowledgedOnlyAfterServingAndReaderExit() {
+        for (live in listOf(false, true)) {
+            val relay = ComposedCmafRelay("127.0.0.1", InetAddress.getLoopbackAddress(), liveHls = live)
+            val inventory = CastRetirementInventory<ComposedCmafRelay>(2) { it.retirementVerified() }
+            val bytes = ByteArray(16 * 1024 * 1024) { 12 }
+            try {
+                relay.publishResources(mapOf("fixture.m4s" to bytes))
+                val url = URL(URL(relay.url), "fixture.m4s")
+                Socket().use { client ->
+                    client.receiveBufferSize = 1024
+                    client.soTimeout = 5000
+                    client.connect(InetSocketAddress(url.host, url.port))
+                    client.getOutputStream().apply {
+                        write(("GET ${url.path} HTTP/1.1\r\nHost: ${url.host}\r\n\r\n").toByteArray())
+                        flush()
+                    }
+                    val header = StringBuilder()
+                    while (!header.endsWith("\r\n\r\n") && header.length < 4096) {
+                        val b = client.getInputStream().read()
+                        check(b >= 0)
+                        header.append(b.toChar())
+                    }
+                    assertTrue(header.startsWith("HTTP/1.1 200 OK"))
+                    assertEquals(1, relay.resourceSnapshot().readers)
+                    inventory.track(relay)
+                    assertTrue(inventory.hasPending())
+                    assertFalse(relay.retirementVerified())
+                    relay.revokeServing()
+                    assertFalse(relay.retirementVerified())
+                    assertThrows(java.io.IOException::class.java) {
+                        url.openConnection().apply { connectTimeout = 1000; readTimeout = 1000 }.getInputStream().use { it.read() }
+                    }
+                    relay.close()
+                    val until = System.nanoTime() + 5_000_000_000L
+                    while (inventory.hasPending() && System.nanoTime() < until) Thread.sleep(20)
+                    assertFalse("Route replacement stays blocked until true retirement", inventory.hasPending())
+                    assertEquals(0, relay.resourceSnapshot().readers)
+                    assertTrue(bytes.all { it == 0.toByte() })
+                }
+            } finally { relay.close() }
+        }
+    }
+
 }

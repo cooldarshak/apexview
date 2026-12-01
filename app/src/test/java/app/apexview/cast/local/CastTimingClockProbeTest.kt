@@ -95,4 +95,58 @@ class CastTimingClockProbeTest {
         assertTrue(third.getLong("probeSequence")>second.getLong("probeSequence"))
         assertNull(clock.position("a",1,true,1f,0))
     }
+
+    @Test fun framedJitterCoverageSeparatesMissingAndReplayedSamplesFromMeasuredError() {
+        var now = 1000L
+        val sender = CastTimingClockProbe { now }
+        val receiver = ReceiverClockProbeGate()
+        val transport = Any()
+        fun wire(body: org.json.JSONObject): org.json.JSONObject {
+            val out = java.io.ByteArrayOutputStream()
+            FcastProtocol.write(out, FcastProtocol.Packet(FcastProtocol.TIMING, body))
+            val packet = requireNotNull(FcastProtocol.read(java.io.ByteArrayInputStream(out.toByteArray())))
+            assertEquals(FcastProtocol.TIMING, packet.opcode)
+            return requireNotNull(packet.body)
+        }
+        val errors = mutableListOf<Long>()
+        var missing = 0
+        var duplicates = 0
+        repeat(120) { n ->
+            now += 1600L
+            val epoch = (n / 40).toLong()
+            val speed = if (n < 40) 1f else 1.5f
+            val running = n !in 80..99
+            val base = 20000L + n * 1000L
+            val outward = 25L + (n * 13L) % 110L
+            val inward = 30L + (n * 29L) % 145L
+            val request = wire(requireNotNull(sender.request("fixture", epoch)))
+            now += outward
+            val reported = base + if (running) (outward * speed).toLong() else 0L
+            val reply = wire(requireNotNull(receiver.reply(transport, request, "fixture", epoch, reported, running, speed)))
+            assertNull(receiver.reply(transport, request, "fixture", epoch, reported, running, speed))
+            if (n % 10 == 0) {
+                now += 1200
+                assertNull(sender.position("fixture", epoch, running, speed, 0))
+                missing++
+            } else {
+                now += inward
+                assertTrue(sender.accept(reply, "fixture", epoch))
+                val actual = reported + if (running) (inward * speed).toLong() else 0L
+                val projected = requireNotNull(sender.position("fixture", epoch, running, speed, 0))
+                errors += kotlin.math.abs(projected - actual)
+                val start = app.apexview.cast.CastMapCoverage.sampleWindowStart(projected, running, speed)
+                val window = app.apexview.cast.CastMapCoverage.coverage(start, actual, app.apexview.cast.CastTimingProtocol.MAX_PREDICTION_STEPS)
+                assertFalse(window.expired)
+                assertFalse(window.startsAhead)
+                assertFalse(sender.accept(reply, "fixture", epoch))
+                duplicates++
+            }
+        }
+        assertEquals(12, missing)
+        assertEquals(108, duplicates)
+        assertEquals(108, errors.size)
+        val p95 = errors.sorted()[kotlin.math.ceil(errors.size * .95).toInt() - 1]
+        assertTrue("Synthetic transport p95 clock error = $p95 ms", p95 <= 300)
+    }
+
 }

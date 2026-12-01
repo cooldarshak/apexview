@@ -125,4 +125,57 @@ class OriginRecoveryDataSourceTest {
         assertEquals(1,source.closes)
         assertFalse(gate.acquire(key,::observe).probe)
     }
+
+    @Test fun realMedia3RedirectKeepsLogicalOriginProbeUntilResponseCloses() {
+        // Two loopback origins, actual DefaultHttpDataSource redirect, no F1 credentials.
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        val destination = java.net.ServerSocket(0, 1, loopback)
+        val redirect = java.net.ServerSocket(0, 1, loopback)
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(2)
+        fun respond(server: java.net.ServerSocket, response: String) =
+            workers.submit {
+                server.accept().use { socket ->
+                    socket.soTimeout = 3000
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break }
+                    socket.getOutputStream().apply { write(response.toByteArray(Charsets.US_ASCII)); flush() }
+                }
+            }
+        val target = "http://127.0.0.1:${destination.localPort}/media"
+        val source = "http://127.0.0.1:${redirect.localPort}/redirect"
+        val originalKey = "http://127.0.0.1:${redirect.localPort}"
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(originalKey, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val initial = respond(redirect, "HTTP/1.1 302 Found\r\nLocation: $target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        val final = respond(destination, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nAB")
+        val upstream = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(3000).setReadTimeoutMs(3000).createDataSource()
+        val probe = OriginRecoveryDataSource(upstream, gate, ::observe)
+        try {
+            val request = DataSpec.Builder().setUri(Uri.parse(source)).build()
+            assertEquals(2L, probe.open(request))
+            assertEquals(target, probe.uri.toString())
+            val replacement = OriginRecoveryDataSource(
+                androidx.media3.datasource.DefaultHttpDataSource.Factory().createDataSource(), gate, ::observe, true)
+            try { assertThrows(ConnectException::class.java) { replacement.open(request) } }
+            finally { replacement.close() }
+            val bytes = ByteArray(2)
+            var count = 0
+            while (count < bytes.size) {
+                val n = probe.read(bytes, count, bytes.size - count)
+                assertTrue(n > 0)
+                count += n
+            }
+            assertArrayEquals(byteArrayOf(65, 66), bytes)
+            assertThrows(ConnectException::class.java) { gate.acquire(originalKey, ::observe, speculative = true) }
+            probe.close()
+            assertFalse(gate.acquire(originalKey, ::observe).probe)
+            initial.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            final.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            probe.close()
+            redirect.close(); destination.close(); workers.shutdownNow()
+        }
+    }
+
 }

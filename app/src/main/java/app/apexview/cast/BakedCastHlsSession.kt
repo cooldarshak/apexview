@@ -158,12 +158,14 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     // No HLS monitor: explicit stop must withdraw access even if a disk
     // publication currently owns the mux and playlist transaction.
     internal fun revokeServing(){relay.revokeServing()}
+    private var closeStarted = false
     @Volatile private var closeVerified = false
     internal fun retirementVerified(): Boolean = closeVerified && relay.retirementVerified()
 
     @Synchronized override fun close() {
+        if (closeStarted) return
+        closeStarted = true
         ended = true
-        var success = false
         val steps = app.apexview.scene.SceneReleaseSteps { step, error ->
             android.util.Log.w("PitwallCast", "BAKED_HLS_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
         }
@@ -174,8 +176,7 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         retired.values.forEach { steps.run("retired-segment") { it.lease.close() } }
         retired.clear()
         steps.run("disk-store") { diskStore.close() }
-        success = steps.failedCount == 0
-        closeVerified = success
+        closeVerified = steps.failedCount == 0
     }
 }
 
