@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 from statistics import median
-from emulator_shards import PROFILES, digest, require, validate_guest, verify
+from emulator_shards import PROFILES, HUD_SHARDS, digest, require, validate_guest, verify
 from analyze_hud_candidates import LABELS, activation, compare, read_rows, stats
 
 def select(root, layout, source):
@@ -17,7 +17,7 @@ def select(root, layout, source):
     for profile in ("phone31","tv31-lowram"):
         api,target,arch,device,ram = PROFILES[profile]
         rows = [r for p,m in manifests if m["profile"]==profile and
-                m["mode"] in (("full",) if layout=="serial" else ("hud50","surface50"))
+                m["mode"] in (("full",) if layout=="serial" else HUD_SHARDS)
                 for r in read_rows(p)]
         comparisons=compare(rows)
         def add(kind,family,scope,chosen):

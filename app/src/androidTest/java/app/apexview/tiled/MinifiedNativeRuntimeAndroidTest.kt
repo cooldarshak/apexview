@@ -13,9 +13,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MinifiedNativeRuntimeAndroidTest {
     @Test fun actualMinifiedTargetLoadsRustAndExecutesExactFloorLookup() {
+        Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_BEGIN")
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals(0, context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)
+        Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_LOAD")
         assertTrue("Native library unavailable", NativeHotPath.available())
+        Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_FLOOR")
         val indices = IntArray(2)
         assertTrue("Native JNI descriptor or implementation failed",
             NativeHotPath.floorIndices(arrayOf(longArrayOf(10,20,20,90), longArrayOf(15,50)),

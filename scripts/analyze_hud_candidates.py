@@ -102,9 +102,10 @@ def report(root,layout,proof,source):
     for p in sorted(Path(root).glob("*/pitwall-shard-manifest.json")):
         manifest=json.loads(p.read_text())
         mode=manifest["mode"]
-        if mode not in ("full","hud50","surface50"): continue
+        expected_by_mode={"full":18,"hud50":14,"surface50":4,"hud-map50":6,"hud-tower50":7,"hud-combined50":5}
+        if mode not in expected_by_mode: continue
         rows=compare(read_rows(p.parent))
-        expected={"full":18,"hud50":14,"surface50":4}[mode]
+        expected=expected_by_mode[mode]
         if len(rows)!=expected: raise ValueError(f"incomplete HUD comparison inventory {mode}: {len(rows)} != {expected}")
         out.append(dict(profile=manifest["profile"],mode=mode,source=source,comparisons=rows))
     return dict(note="Emulator clear synthetic video submissions; not display FPS. One pair per candidate and profile; no physical or sustained acceptance.",runs=out)

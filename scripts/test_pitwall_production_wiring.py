@@ -696,7 +696,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("needs: build", matrix)
         self.assertIn("needs.build.result == 'success'", matrix)
         self.assertIn("fail-fast: false", matrix)
-        self.assertIn("max-parallel: 9", matrix)
+        self.assertIn("max-parallel: 17", matrix)
         self.assertIn("fromJSON(needs.build.outputs.test_matrix)", matrix)
         from emulator_shards import matrix as emulator_matrix
         profiles = emulator_matrix("serial",False)["include"]

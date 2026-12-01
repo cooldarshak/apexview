@@ -83,7 +83,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("c997f08c805bd7ec82233654e417e06fe7c83cba",wf)
         self.assertIn("success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'",wf)
         self.assertIn("PITWALL_BUILT_AT",wf)
-        self.assertIn("max-parallel: 9",wf)
+        self.assertIn("max-parallel: 17",wf)
         from emulator_shards import matrix
         profiles = matrix("serial",False)["include"]
         tv = next(r for r in profiles if r["profile_id"] == "tv31-lowram")
@@ -129,7 +129,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         self.assertRegex(wf,r"host_proof_only:\s*\n\s*description:.*\n\s*type: boolean\n\s*default: false")
         self.assertIn("inputs.host_proof_only && 'host-proof'",wf)
-        self.assertIn("inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'serial') || 'apk'",wf)
+        self.assertIn("inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk'",wf)
         jobs=dict(re.findall(r"^  ([a-z0-9_]+):\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",wf.split("\njobs:\n",1)[1],re.M|re.S))
         for name in ("m75_host_proof","m66_allocator_proof"):
             block=jobs[name]

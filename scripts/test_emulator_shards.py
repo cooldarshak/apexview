@@ -3,34 +3,35 @@ import json
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from collections import Counter
-from emulator_shards import matrix, expected_gates, expected_trials, SHARDS, seal, verify
+from emulator_shards import matrix, expected_gates, expected_trials, shards, seal, verify
 
 class ShardsTest(unittest.TestCase):
     def test_layouts(self):
-        for layout,n in (("serial",3),("parallel",13),("equivalence",15)):
+        for layout,n in (("serial",3),("parallel",17),("equivalence",19)):
             rows=matrix(layout,True)["include"]
             self.assertEqual(len(rows),n)
             self.assertEqual(len({r["artifact_id"] for r in rows}),n)
-        with self.assertRaises(ValueError): matrix("parallel",False)
+        self.assertEqual(len(matrix("parallel",False)["include"]),15)
+        self.assertFalse(any(r["mode"]=="minified" for r in matrix("parallel",False)["include"]))
         with self.assertRaises(ValueError): matrix("equivalence",False)
     def test_partition(self):
         for proof in (False,True):
             self.assertEqual(Counter(expected_gates("full",proof)),
-                Counter(g for s in SHARDS for g in expected_gates(s,proof)))
+                Counter(g for s in shards(proof) for g in expected_gates(s,proof)))
         self.assertEqual(Counter(expected_trials("full")),
-            Counter(t for s in SHARDS for t in expected_trials(s)))
+            Counter(t for s in shards(True) for t in expected_trials(s)))
         self.assertEqual(len(expected_trials("full")),85)
         self.assertEqual(len(set(expected_trials("full"))),85)
     def test_unknown_layout(self):
         with self.assertRaises(ValueError): matrix("invalid",True)
 
-    def fixture(self, root, layout="equivalence"):
+    def fixture(self, root, layout="equivalence", proof_mode=True):
         bundle=root/"bundle"; bundle.write_bytes(b"same signed staged archive")
-        for row in matrix(layout,True)["include"]:
+        for row in matrix(layout,proof_mode)["include"]:
             profile,mode=row["profile_id"],row["mode"]
             d=root/f'g0-instrumentation-api-{row["api"]}-{row["artifact_id"]}'
             d.mkdir()
-            (d/"pitwall-gate-ledger.txt").write_text("\n".join(expected_gates(mode,True))+"\n")
+            (d/"pitwall-gate-ledger.txt").write_text("\n".join(expected_gates(mode,proof_mode))+"\n")
             (d/"pitwall-guest-identity.txt").write_text(f'{profile}|{row["api"]}|{row["arch"]}|0-1|{2000000 if profile=="tv31-lowram" else 3000000}\n')
             if expected_trials(mode):
                 lines=[]
@@ -62,7 +63,17 @@ class ShardsTest(unittest.TestCase):
                     enriched.append(line)
                 lines=enriched
                 (d/"pitwall-overlay-production-test.txt").write_text("\n".join(lines)+"\n")
-            seal(d,profile,mode,True,"source",bundle)
+            seal(d,profile,mode,proof_mode,"source",bundle)
+
+    def test_release_parallel_has_full_inventory_and_missing_shard_is_fatal(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp)
+            self.fixture(root,"parallel",False)
+            verify(root,"parallel",False,"source")
+            p=root/"g0-instrumentation-api-31-tv31-lowram-hud-combined50"/"pitwall-shard-manifest.json"
+            p.unlink()
+            with self.assertRaisesRegex(ValueError,"missing emulator shard"):
+                verify(root,"parallel",False,"source")
 
     def test_complete_equivalence_and_negative_manifests(self):
         with TemporaryDirectory() as temp:

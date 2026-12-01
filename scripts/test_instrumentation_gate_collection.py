@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run_rendernode_instrumentation.sh"
 
 class InstrumentationGateCollectionTest(unittest.TestCase):
-    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False, mode="full"):
+    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False, mode="full", hang_gate=""):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for path in ("app/build/outputs/apk/debug/app-debug.apk",
@@ -147,15 +147,29 @@ exit 0
             sleep = root / "sleep"
             sleep.write_text("#!/bin/sh\nexit 0\n")
             sleep.chmod(0o755)
+            # Even a stray OK footer cannot convert a hung test into a pass.
+            real_timeout = __import__("shutil").which("timeout")
+            watchdog = root / "timeout"
+            watchdog.write_text("#!/usr/bin/env bash\n" +
+                'if [[ -n "$HANG_GATE" && "$*" == *"am instrument"* && "$*" == *"$HANG_GATE"* ]]; then\n' +
+                '  echo "OK (1 test)"; exit 124\nfi\n' +
+                'exec "' + real_timeout + '" "$@"\n')
+            watchdog.chmod(0o755)
             calls = root / "calls"
+            calls.touch()
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        RUNNER_TEMP=str(root), PITWALL_G0_BASELINE_APK=str(root/"baseline.apk"),
-                       CALLS=str(calls), FAILURES=",".join(failures),
+                       CALLS=str(calls), FAILURES=",".join(failures), HANG_GATE=hang_gate,
                        MISSING_MAP=missing_map, MISSING_LONG=missing_long, CURRENT_SCOPE=str(root/"scope"),
                        CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="",
                        PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0")
             result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else [mode]),
                                     cwd=root, env=env, capture_output=True, text=True, timeout=20)
+            if hang_gate:
+                timings=(root/"pitwall-gate-timings.tsv").read_text()
+                self.assertIn("TIMEOUT",timings)
+                self.assertNotIn("\tPASS",timings)
+                self.assertTrue(list(root.glob("pitwall-gate-timeout-*.txt")))
             return result, calls.read_text().splitlines()
 
     def test_parallel_partition_matches_serial_calls(self):
@@ -163,11 +177,19 @@ exit 0
         result, serial = self.run_runner([], minified=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         combined = []
-        for mode in ("integration", "smoke25", "long50", "history-cadence", "hud50", "surface50"):
+        for mode in ("integration", "smoke25", "long50", "history-cadence", "hud-map50", "hud-tower50", "hud-combined50", "minified"):
             result, calls = self.run_runner([], minified=True, mode=mode)
             self.assertEqual(result.returncode, 0, result.stderr)
             combined.extend(calls)
         self.assertEqual(Counter(serial), Counter(combined))
+
+    def test_watchdog_timeout_is_hard_failure(self):
+        result, calls = self.run_runner([], minified=True, mode="minified",
+                                       hang_gate="MinifiedNativeRuntimeAndroidTest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("INSTRUMENTATION_TIMEOUT", result.stderr)
+        self.assertNotIn("retrying", result.stdout)
+        self.assertIn("Mandatory instrumentation failed: MinifiedNativeRuntimeAndroidTest", result.stderr)
 
     def test_parallel_shard_missing_evidence_fails(self):
         result, _ = self.run_runner([], missing_long="HISTORY", mode="history-cadence")

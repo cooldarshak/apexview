@@ -36,10 +36,10 @@ on:
         type: boolean
         default: false
       android_test_layout:
-        description: "Serial control, parallel shards, or both for exact-source equivalence (proof only)"
+        description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
         type: choice
-        options: [serial, parallel, equivalence]
-        default: serial
+        options: [parallel, serial, equivalence]
+        default: parallel
 
 permissions:
   contents: read
@@ -48,7 +48,7 @@ permissions:
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
-  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'serial') || 'apk' }}
+  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk' }}
   cancel-in-progress: true
 
 jobs:
@@ -260,6 +260,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
+      PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
     timeout-minutes: 60
     outputs:
       stage_name: ${{ steps.stage_g0.outputs.name }}
@@ -273,7 +274,7 @@ jobs:
       - name: Validate full test inventory and choose isolated runner matrix
         id: test_matrix
         env:
-          TEST_LAYOUT: ${{ inputs.android_test_layout || 'serial' }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           set -euo pipefail
@@ -539,6 +540,12 @@ jobs:
       - name: Freeze build timestamp across Gradle invocations
         run: echo "PITWALL_BUILT_AT=$(LC_ALL=C date -u '+%b %-d, %H:%M')" >> "$GITHUB_ENV"
 
+      - name: Prepare proof-only HUD frame pacing
+        if: inputs.android_emulator_proof_only == true
+        run: |
+          sdkmanager "cmake;3.22.1"
+          echo 'PITWALL_ENABLE_HUD_SWAPPY=1' >> "$GITHUB_ENV"
+
       - name: Run unit tests, including Kotlin analysis of real synthetic feeds
         run: |
           set +e
@@ -642,12 +649,6 @@ jobs:
           ls -lh "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
 
-      - name: Prepare proof-only HUD frame pacing
-        if: inputs.android_emulator_proof_only == true
-        run: |
-          sdkmanager "cmake;3.22.1"
-          echo 'PITWALL_ENABLE_HUD_SWAPPY=1' >> "$GITHUB_ENV"
-
       - name: Assemble debug APK
         id: assemble_apks
         if: success()
@@ -656,16 +657,15 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew --daemon --no-build-cache :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
-          ./gradlew --stop
-
+ 
       - name: Capture actual APK footprint and runtime dependency graphs
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/pitwall-apk-footprint"
           mkdir -p "$report"
-          ./gradlew --no-daemon :app:dependencies --configuration debugRuntimeClasspath > "$report/debug-dependencies.txt"
-          ./gradlew --no-daemon :app:dependencies --configuration benchmarkRuntimeClasspath > "$report/benchmark-dependencies.txt"
+          ./gradlew --daemon :app:dependencies --configuration debugRuntimeClasspath > "$report/debug-dependencies.txt"
+          ./gradlew --daemon :app:dependencies --configuration benchmarkRuntimeClasspath > "$report/benchmark-dependencies.txt"
           test -s app/build/outputs/mapping/benchmark/mapping.txt
           python3 scripts/apk_footprint_audit.py --debug app/build/outputs/apk/debug/app-debug.apk --benchmark app/build/outputs/apk/benchmark/app-benchmark.apk --output "$report/current.json"
           if [[ "${{ inputs.android_emulator_proof_only }}" == "true" ]]; then
@@ -676,6 +676,10 @@ jobs:
               if [ -f "app/build/outputs/mapping/benchmark/$file.txt" ]; then cp "app/build/outputs/mapping/benchmark/$file.txt" "$report/"; fi
             done
           }
+      - name: Stop reused Gradle daemon
+        if: success()
+        run: ./gradlew --stop
+
       - name: Download Build 972 comparison APK (read only)
         id: baseline972
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
@@ -932,7 +936,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 9
+      max-parallel: 17
       matrix: ${{ fromJSON(needs.build.outputs.test_matrix) }}
     steps:
       - uses: actions/checkout@v4
@@ -1015,6 +1019,8 @@ jobs:
             ${{ runner.temp }}/pitwall-guest-identity.txt
             ${{ runner.temp }}/pitwall-gate-ledger.txt
             ${{ runner.temp }}/pitwall-shard-manifest.json
+            ${{ runner.temp }}/pitwall-gate-timeout-*.txt
+            ${{ runner.temp }}/pitwall-gate-timings.tsv
           if-no-files-found: error
           retention-days: 14
 
@@ -1047,7 +1053,7 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 9
+      max-parallel: 17
       matrix: ${{ fromJSON(needs.hud_select.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
@@ -1128,7 +1134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Download all available instrumentation evidence
-        if: ${{ needs.g0_emulator.result == 'success' || needs.g0_emulator.result == 'failure' }}
+        if: ${{ needs.g0_emulator.result == 'success' || needs.g0_emulator.result == 'failure' || needs.g0_emulator.result == 'cancelled' }}
         uses: actions/download-artifact@v4
         with:
           pattern: g0-instrumentation-api-*
@@ -1154,7 +1160,7 @@ jobs:
           test "$M66_RESULT" = success
       - name: Verify exact-source complete test and raw trial inventory
         env:
-          TEST_LAYOUT: ${{ inputs.android_test_layout || 'serial' }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA"

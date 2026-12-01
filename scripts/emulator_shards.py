@@ -11,14 +11,19 @@ PROFILES = {
     "tv31-lowram": (31, "android-tv", "x86", "tv_1080p", "2048M"),
     "phone36": (36, "google_apis", "x86_64", "pixel_2", "3072M"),
 }
-SHARDS = ("integration", "smoke25", "long50", "history-cadence", "hud50", "surface50")
+SHARDS = ("integration", "smoke25", "long50", "history-cadence",
+          "hud-map50", "hud-tower50", "hud-combined50")
+HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50")
+
+def shards(proof):
+    return SHARDS + (("minified",) if proof else ())
 def matrix(layout, proof):
-    if layout not in ("serial", "parallel", "equivalence") or (layout != "serial" and not proof):
-        raise ValueError("parallel/equivalence allowed only for non-distributable proof")
+    if layout not in ("serial", "parallel", "equivalence") or (layout == "equivalence" and not proof):
+        raise ValueError("duplicated serial/parallel equivalence allowed only for non-distributable proof")
     rows = []
     for profile, (api, target, arch, device, ram) in PROFILES.items():
         modes = ("tls-only",) if api == 36 else (
-            ("full",) if layout == "serial" else SHARDS if layout == "parallel" else ("full",) + SHARDS)
+            ("full",) if layout == "serial" else shards(proof) if layout == "parallel" else ("full",) + shards(proof))
         for mode in modes:
             artifact = profile if mode in ("full", "tls-only") else profile + "-" + mode
             rows.append(dict(profile_id=profile, api=api, target=target, arch=arch,
@@ -39,15 +44,17 @@ def expected_gates(mode, proof):
         gate("SurfaceDecoderSceneInstrumentationTest",1),gate("SingleDecoderSceneInstrumentationTest",1),
         gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",2),
         gate("ArchiveSegmentDeliveryAndroidTest",2),tls]
-    if proof: integration += [gate("MinifiedNativeRuntimeAndroidTest",1)]
+    minified = [gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]
     long = [gate("OverlayProductionComparisonAndroidTest",1,s,"long50") for s in ("OFF","BOTH","MAP","TOWER")]
     history = [gate("OverlayProductionComparisonAndroidTest",1,"BOTH",p) for p in ("history50","cadence50")]
     hud = [gate("OverlayProductionComparisonAndroidTest",1,s,"atlas50") for s in ("MAP","TOWER")]
     hud += [gate("OverlayProductionComparisonAndroidTest",1,"BOTH","coord50")]
     surfaces=[gate("OverlayProductionComparisonAndroidTest",1,s,"surface50") for s in ("MAP","TOWER","BOTH")]
-    return {"full":integration+smoke+long+history+hud+surfaces, "integration":integration,
-            "smoke25":smoke,"long50":long,"history-cadence":history,"hud50":hud,"surface50":surfaces}[mode]
+    return {"full":integration+smoke+long+history+hud+surfaces+minified, "integration":integration,
+            "smoke25":smoke,"long50":long,"history-cadence":history,"hud50":hud,"surface50":surfaces,
+            "hud-map50":[hud[0]],"hud-tower50":[hud[1]],"hud-combined50":[hud[2]]+surfaces,
+            "minified":minified}[mode]
 
 def expected_trials(mode):
     smoke = [( "smoke25",scope,i) for scope,n in (("BOTH",18),("MAP",18),("TOWER",6)) for i in range(1,n+1)]
@@ -58,7 +65,11 @@ def expected_trials(mode):
     hud += [("coord50","BOTH",i) for i in (1,2)]
     surfaces=[("surface50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
     return {"full":smoke+long+history+hud+surfaces,"smoke25":smoke,"long50":long,"history-cadence":history,
-            "hud50":hud,"surface50":surfaces,"integration":[],"tls-only":[]}[mode]
+            "hud50":hud,"surface50":surfaces,
+            "hud-map50":[t for t in hud if t[:2]==("atlas50","MAP")],
+            "hud-tower50":[t for t in hud if t[:2]==("atlas50","TOWER")],
+            "hud-combined50":[t for t in hud if t[0]=="coord50"]+surfaces,
+            "minified":[],"integration":[],"tls-only":[]}[mode]
 
 def digest(path):
     with Path(path).open("rb") as f:
@@ -162,13 +173,18 @@ def verify(root,layout,proof,source):
         found[k]=d
     require(set(found)==set(wanted),"missing emulator shard")
     require(len({d["bundle"] for d in found.values()})==1,"different staged APK bundles")
-    if layout=="equivalence":
+    if layout!="serial":
         for profile in ("phone31","tv31-lowram"):
-            full=found[profile,"full"]
-            split=[found[profile,s] for s in SHARDS]
-            for field in ("gates","trials"):
-                canon=lambda a:Counter(json.dumps(x,sort_keys=True) for x in a)
-                require(canon(full[field])==canon([x for d in split for x in d[field]]),f"{profile}: serial/parallel {field} mismatch")
+            split=[found[profile,s] for s in shards(proof)]
+            require(Counter(g for d in split for g in d["gates"])==Counter(expected_gates("full",proof)),
+                    f"{profile}: parallel gates differ from full")
+            require(Counter((r[0],r[1],int(r[2])) for d in split for r in d["trials"])==Counter(expected_trials("full")),
+                    f"{profile}: parallel trials differ from full")
+            if layout=="equivalence":
+                full=found[profile,"full"]
+                for field in ("gates","trials"):
+                    canon=lambda a:Counter(json.dumps(x,sort_keys=True) for x in a)
+                    require(canon(full[field])==canon([x for d in split for x in d[field]]),f"{profile}: serial/parallel {field} mismatch")
     print(f"PASS: {len(found)} complete exact-source emulator artifacts ({layout})")
 
 if __name__=="__main__":

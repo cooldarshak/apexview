@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|hud50|surface50) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|hud50|surface50|hud-map50|hud-tower50|hud-combined50|minified) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -12,7 +12,9 @@ apk="app/build/outputs/apk/debug/app-debug.apk"
 tests="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 test -s "$apk"
 test -s "$tests"
-adb wait-for-device
+timeout --kill-after=15s 120s adb wait-for-device
+timing_report="${RUNNER_TEMP:?}/pitwall-gate-timings.tsv"
+printf 'class\tscope\tproof\tseconds\tstatus\n' > "$timing_report"
 
 # Collect independent test failures, but keep installation/boot prerequisites fatal.
 # Every gate is mandatory; no failed assertion is converted to a passing build.
@@ -28,15 +30,24 @@ finish_gates() {
 # binders have stabilized. The Build 686 runner hit DeadObjectException
 # immediately after an otherwise successful emulator boot. Require
 # consecutive healthy activity and package-manager service probes.
+services_verified=0
+android_services_healthy() {
+  [[ "$(timeout 10s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] &&
+    timeout 10s adb shell am get-current-user >/dev/null 2>&1 &&
+    timeout 10s adb shell pm path android >/dev/null 2>&1
+}
 wait_for_android_services() {
   local attempt healthy=0
+  # Recheck both services before every invocation; only repeat the full
+  # three-sample boot guard when starting or recovering from a failed probe.
+  if [[ "$services_verified" == 1 ]] && android_services_healthy; then return 0; fi
+  services_verified=0
   for attempt in $(seq 1 45); do
-    if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] &&
-       adb shell am get-current-user >/dev/null 2>&1 &&
-       adb shell pm path android >/dev/null 2>&1; then
+    if android_services_healthy; then
       healthy=$((healthy + 1))
       if [[ "$healthy" -ge 3 ]]; then
         echo "Android services stable after $attempt checks."
+        services_verified=1
         return 0
       fi
     else
@@ -58,29 +69,53 @@ run_required_instrumentation() {
   local -a extra=()
   if [[ $# -ge 4 ]]; then extra=(-e overlayScope "$4"); fi
   if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
-  local attempt
+  local attempt rc diagnostic limit=300 gate_started=$SECONDS
+  case "$class_name" in
+    *OverlayProductionComparisonAndroidTest) limit=1200 ;;
+    *MinifiedNativeRuntimeAndroidTest) limit=180 ;;
+  esac
   for attempt in 1 2; do
-    wait_for_android_services
-    if adb shell am instrument -w \
+    wait_for_android_services || return 1
+    echo "START instrumentation $class_name scope=${4:-} proof=${5:-} timeout=${limit}s attempt=$attempt"
+    rc=0
+    timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w \
         -e class "$class_name" "${extra[@]}" \
         app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner \
-        > "$output" 2>&1; then
+        > "$output" 2>&1 || rc=$?
+    if [[ "$rc" == 0 ]]; then
       if grep -Fq "$expected_footer" "$output"; then
         cat "$output"
         if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
           printf '%s|%s|%s|%s\n' "${class_name##*.}" "${4:-}" "${5:-}" "$expected_footer" >> "$PITWALL_GATE_LEDGER"
         fi
+        printf '%s\t%s\t%s\t%s\tPASS\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
         return 0
       fi
     fi
     cat "$output"
+    if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+      echo "INSTRUMENTATION_TIMEOUT $class_name after ${limit}s; hard failure, no retry" | tee -a "$output" >&2
+      diagnostic="${RUNNER_TEMP:?}/pitwall-gate-timeout-${class_name##*.}-${4:-none}-${5:-none}.txt"
+      {
+        timeout 15s adb shell dumpsys activity instrumentation || true
+        timeout 15s adb shell ps -A || true
+        timeout 15s adb logcat -d -t 1000 || true
+      } > "$diagnostic" 2>&1
+      timeout 15s adb shell am force-stop app.apexview_custom.test || true
+      timeout 15s adb shell am force-stop app.apexview_custom || true
+      services_verified=0
+      printf '%s\t%s\t%s\t%s\tTIMEOUT\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
+      return 1
+    fi
     if [[ "$attempt" == "1" ]] &&
        grep -Eq 'DeadObjectException|DeadSystemException|Can.t find service: activity' "$output" &&
        ! grep -q '^INSTRUMENTATION_STATUS_CODE:' "$output"; then
       echo "Activity service died before test startup; retrying once after rechecking boot."
+      services_verified=0
       sleep 3
       continue
     fi
+    printf '%s\t%s\t%s\t%s\tFAIL\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
     echo "Mandatory instrumentation $class_name did not pass." >&2
     return 1
   done
@@ -170,11 +205,11 @@ if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
 fi
 if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   # Fresh hosted emulator only; verify actual signed upgrade and data retention.
-  adb install -r "$PITWALL_G0_BASELINE_APK"
+  timeout --kill-after=15s 120s adb install -r "$PITWALL_G0_BASELINE_APK"
   adb shell "run-as app.apexview_custom sh -c 'mkdir -p files && printf g0-baseline > files/g0-upgrade-marker'"
 fi
-adb install -r "$apk"
-adb install -r "$tests"
+timeout --kill-after=15s 120s adb install -r "$apk"
+timeout --kill-after=15s 120s adb install -r "$tests"
 if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   [[ "$(adb shell run-as app.apexview_custom cat files/g0-upgrade-marker | tr -d '\r')" == "g0-baseline" ]]
   adb shell run-as app.apexview_custom rm files/g0-upgrade-marker
@@ -300,9 +335,12 @@ done
 cat "$cadence_report" >> "$report"
 fi
 
-if [[ "$mode" == full || "$mode" == hud50 ]]; then
-# Independent game-style texture atlas comparison, real Track/tower + video.
-for scope in MAP TOWER; do
+if [[ "$mode" == full || "$mode" == hud50 || "$mode" == hud-map50 || "$mode" == hud-tower50 ]]; then
+# Keep paired variants for one panel on the same independent guest.
+scopes=(MAP TOWER)
+if [[ "$mode" == hud-map50 ]]; then scopes=(MAP); fi
+if [[ "$mode" == hud-tower50 ]]; then scopes=(TOWER); fi
+for scope in "${scopes[@]}"; do
   atlas_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-ATLAS50-$scope.txt"
   adb logcat -c
   run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
@@ -317,6 +355,8 @@ for scope in MAP TOWER; do
   done
   cat "$atlas_report" >> "$report"
 done
+fi
+if [[ "$mode" == full || "$mode" == hud50 || "$mode" == hud-combined50 ]]; then
 coord_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-COORD50-BOTH.txt"
 adb logcat -c
 run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
@@ -329,7 +369,7 @@ for requested in false true; do
 done
 cat "$coord_report" >> "$report"
 fi
-if [[ "$mode" == full || "$mode" == surface50 ]]; then
+if [[ "$mode" == full || "$mode" == surface50 || "$mode" == hud-combined50 ]]; then
 for scope in MAP TOWER BOTH; do
   panel_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-SURFACE50-$scope.txt"
   adb logcat -c
@@ -386,15 +426,26 @@ run_required_instrumentation \
 cat "$delivery_report" >> "$report"
 
 run_tls_gate
+fi
 # Only the non-distributable proof job includes native libraries in benchmark.
-# Run last: the minified target replaces debug, never the other way around.
-if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == "1" ]]; then
+# Full serial retains the original test order; parallel runs this on its own guest.
+if [[ "$mode" == minified && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" != "1" ]]; then
+  echo "Minified proof requires the proof-only native APK" >&2
+  exit 2
+fi
+if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == "1" ]]; then
   minified_report="${RUNNER_TEMP:?}/pitwall-minified-native-runtime.txt"
   benchmark="app/build/outputs/apk/benchmark/app-benchmark.apk"
+  # Ensure no prior debug instrumentation or target process survives replacement.
+  timeout 15s adb shell am force-stop app.apexview_custom.test
+  timeout 15s adb shell am force-stop app.apexview_custom
   if [[ ! -s "$benchmark" ]] ||
-     ! adb install -r "$benchmark" >> "$report" 2>&1; then
+     ! timeout --kill-after=15s 120s adb install -r "$benchmark" >> "$report" 2>&1; then
     failed_gates+=("MinifiedNativeRuntimeInstall")
   else
+    # Fresh process after installing same-signature non-debuggable benchmark.
+    timeout 15s adb shell am force-stop app.apexview_custom.test
+    timeout 15s adb shell am force-stop app.apexview_custom
     adb logcat -c
     run_required_instrumentation app.apexview.tiled.MinifiedNativeRuntimeAndroidTest \
       'OK (1 test)' "$minified_report" || failed_gates+=("MinifiedNativeRuntimeAndroidTest")
@@ -404,6 +455,5 @@ if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == "1" ]]; then
     fi
     cat "$minified_report" >> "$report"
   fi
-fi
 fi
 finish_gates
