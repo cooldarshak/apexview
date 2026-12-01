@@ -91,6 +91,10 @@ internal class SceneGraphicsOwners(private val onChange: (Long, Owner?, Owner?) 
             checkpoint.ids.none { it in owners || it in pending } &&
             owners.values.none { it.conflictsWithCast(checkpoint.group) } &&
             pending.all { owners[it]?.conflictsWithCast(checkpoint.group) == false }
+    @Synchronized fun retirementFailureCount(): Long = unverifiedRetirements
+    @Synchronized fun castGroupRetirementVerified(group: Long, baseline: Long): Boolean =
+        unverifiedRetirements == baseline && owners.values.none { it.castGroup == group } &&
+            pending.all { owners[it] != null && owners[it]?.castGroup != group }
     @Synchronized fun snapshot(): Map<Long, Owner> = LinkedHashMap(owners)
     @Synchronized private fun diagnosticSnapshot() = LinkedHashMap(owners) to
         " scenePendingRetirements=${pending.size} sceneUnverifiedRetirements=$unverifiedRetirements sceneFailedRetirementSteps=$failedRetirementSteps scenePeakOwners=$peakOwners scenePeakEglContexts=$peakContexts scenePeakEglWindows=$peakWindows scenePeakDecoderTextures=$peakDecoderTextures scenePeakScope=PROCESS_LIFETIME"

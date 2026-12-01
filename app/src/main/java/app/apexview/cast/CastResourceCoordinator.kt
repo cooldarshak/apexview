@@ -38,12 +38,20 @@ internal class CastResourceCoordinator {
     private val retiredNative = mutableListOf<NativeComposedCastSession>()
     private val retiredBaked = mutableListOf<BakedCastLiveSession>()
     private val closingBaked = CastRetirementInventory<BakedCastLiveSession>(2) { owner ->
-        owner.mediaRetirementVerified() && app.apexview.scene.SceneGraphicsOwners.process.snapshot().values.none { it.castGroup == owner.graphicsGroup }
+        owner.mediaRetirementVerified() && owner.graphicsRetirementVerified()
     }
     private val closingArchive = CastRetirementInventory<SceneCastRelay>(2) { it.retirementVerified() }
     private val closingNative = CastRetirementInventory<NativeComposedCastSession>(2) { it.retirementVerified() }
+    private var retirementAdmissionFailed = false
+    private fun trackRetirement(action: () -> Unit) {
+        try { action() }
+        catch (failure: Exception) {
+            retirementAdmissionFailed = true
+            android.util.Log.e("PitwallCast", "CAST_RETIREMENT_INVENTORY_FAILED type=${failure.javaClass.simpleName}")
+        }
+    }
     val active get() = archive != null || baked != null || native != null || direct != null
-    val hasRetiredMedia get() = retiredArchive.isNotEmpty() || retiredNative.isNotEmpty() ||
+    val hasRetiredMedia get() = retirementAdmissionFailed || retiredArchive.isNotEmpty() || retiredNative.isNotEmpty() ||
         retiredBaked.isNotEmpty() || closingBaked.hasPending() || closingArchive.hasPending() || closingNative.hasPending()
 
     /** A second replacement before confirmation would accumulate unbounded media. */
@@ -69,17 +77,29 @@ internal class CastResourceCoordinator {
 
     fun closeBakedSession(owner: BakedCastLiveSession?) {
         if (owner == null) return
-        try { owner.close() } finally { closingBaked.track(owner) }
+        try { owner.close() }
+        catch (failure: Exception) {
+            retirementAdmissionFailed = true
+            android.util.Log.e("PitwallCast", "CAST_OWNER_CLOSE_FAILED route=Baked type=${failure.javaClass.simpleName}")
+        } finally { trackRetirement { closingBaked.track(owner) } }
     }
 
     fun closeArchiveSession(owner: SceneCastRelay?) {
         if (owner == null) return
-        try { owner.close() } finally { closingArchive.track(owner) }
+        try { owner.close() }
+        catch (failure: Exception) {
+            retirementAdmissionFailed = true
+            android.util.Log.e("PitwallCast", "CAST_OWNER_CLOSE_FAILED route=Archive type=${failure.javaClass.simpleName}")
+        } finally { trackRetirement { closingArchive.track(owner) } }
     }
 
     fun closeNativeSession(owner: NativeComposedCastSession?) {
         if (owner == null) return
-        try { owner.close() } finally { closingNative.track(owner) }
+        try { owner.close() }
+        catch (failure: Exception) {
+            retirementAdmissionFailed = true
+            android.util.Log.e("PitwallCast", "CAST_OWNER_CLOSE_FAILED route=Native type=${failure.javaClass.simpleName}")
+        } finally { trackRetirement { closingNative.track(owner) } }
     }
 
     private fun closeOwner(owner: AutoCloseable?) {

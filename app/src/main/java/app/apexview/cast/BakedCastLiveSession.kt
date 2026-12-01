@@ -52,6 +52,9 @@ internal class BakedCastLiveSession(
     @Volatile var receiverRendering = false
     @Volatile private var receiverBuffering = false
     internal val graphicsGroup = app.apexview.scene.SceneGraphicsOwners.process.newId()
+    private val graphicsFailureBaseline = app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount()
+    internal fun graphicsRetirementVerified(): Boolean =
+        app.apexview.scene.SceneGraphicsOwners.process.castGroupRetirementVerified(graphicsGroup, graphicsFailureBaseline)
     private val pressure = BakedProducerPressure()
     /** Main owner polls this before changing its one existing player's clock.
      * Pressure is cleared only by publication drain, not by dropping samples. */

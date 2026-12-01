@@ -59,6 +59,8 @@ class SurfaceDecoderSceneInstrumentationTest {
         val activeDecoders = AtomicInteger()
         val maxActiveDecoders = AtomicInteger()
         val correlation = SceneCodecTimestampCorrelation()
+        val previousGraphics = SceneGraphicsOwners.process.snapshot().keys
+        val failureBaseline = SceneGraphicsOwners.process.retirementFailureCount()
         // The renderer owns and periodically drains interval correlation metrics.
         // Capture real callback evidence independently for each surface generation.
         val initialCodecFrame = CountDownLatch(1)
@@ -204,12 +206,47 @@ class SurfaceDecoderSceneInstrumentationTest {
             assertTrue("Codec PTS listener must execute on the recreated real video renderer",
                 recreatedCodecFrame.await(5, TimeUnit.SECONDS))
             assertTrue("Recreated decoder surface must own timestamp correlation", correlation.active)
+            // Repeat on the actual surface and decoder, with rapid old-owner
+            // invalidation followed by a committed seek and layout resize.
+            repeat(3) { cycle ->
+                val frame = CountDownLatch(1)
+                val retiredCallbacks = AtomicInteger()
+                instrumentation.runOnMainSync {
+                    val old = checkNotNull(surface)
+                    old.onFirstFrame = { retiredCallbacks.incrementAndGet() }
+                    old.release()
+                    old.release()
+                    activity.root.removeView(old)
+                    assertFalse(correlation.active)
+                    surface = ProtectedDecoderSceneView(activity, protectedOutput = false).apply {
+                        onFirstFrame = { frame.countDown() }
+                        onFailure = { failures.set(it); frame.countDown() }
+                    }
+                    activity.root.addView(surface, FrameLayout.LayoutParams(-1, -1))
+                    surface!!.bind(playback!!.player, scene(original.map { it.copy(width = it.width * .9f) }),
+                        correlation = correlation)
+                    surface!!.bind(playback!!.player, scene(original), correlation = correlation)
+                    playback!!.player.seekTo(0L)
+                    playback!!.player.play()
+                }
+                assertTrue("No real frame after surface replacement $cycle", frame.await(30, TimeUnit.SECONDS))
+                failures.get()?.let { throw AssertionError(it) }
+                assertEquals("Retired callback escaped its epoch", 0, retiredCallbacks.get())
+                assertTrue(correlation.active)
+                assertTrue(maxActiveDecoders.get() <= 1)
+            }
         } finally {
             instrumentation.runOnMainSync {
                 surface?.release()
                 playback?.release()
                 activity.finish()
             }
+            val retiredBy = SystemClock.elapsedRealtime() + 10000L
+            while (SceneGraphicsOwners.process.snapshot().keys.any { it !in previousGraphics } &&
+                SystemClock.elapsedRealtime() < retiredBy) SystemClock.sleep(20)
+            assertTrue("Actual graphics owners must retire", SceneGraphicsOwners.process.snapshot().keys.all { it in previousGraphics })
+            assertEquals("Release failure must not masquerade as retirement", failureBaseline,
+                SceneGraphicsOwners.process.retirementFailureCount())
         }
     }
 
