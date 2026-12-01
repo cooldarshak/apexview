@@ -144,9 +144,14 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                             if(closing.get())return
                             if(!retireWorker()){main.post{failed()};return}
                             if(w!=width || h!=height || !holder.surface.isValid){main.post{failed()};return}
-                            worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
-                                releaseTarget={},firstPresented=first,surfaceOwnerThread=thread,failed=failed)
-                            main.post{if(!closing.get())ready()}
+                            try {
+                                worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
+                                    releaseTarget={},firstPresented=first,surfaceOwnerThread=thread,failed=failed)
+                                main.post{if(!closing.get())ready()}
+                            }catch(error:RuntimeException){
+                                android.util.Log.w("PitwallOverlayPerf","HUD_RAW_WORKER_ADMISSION_FAILED",error)
+                                main.post{failed()}
+                            }
                         }
                         override fun surfaceDestroyed(holder:SurfaceHolder){
                             if(!retireWorker())main.post{failed()}
