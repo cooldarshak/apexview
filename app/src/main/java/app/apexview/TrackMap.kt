@@ -2,6 +2,7 @@ package app.apexview
 
 import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
+import app.apexview.scene.bakedVisual
 
 
 import androidx.compose.foundation.Canvas
@@ -924,14 +925,14 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     // Full opaque raw rendering preserves static -> ending flag -> events ->
     // moving markers -> labels. Fractional ModulateAlpha is deliberately
     // left to the established exact painter (not a flattened group fade).
-    val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap &&
+    val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap &&
         OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES)) &&
         markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity==1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
-    val fullVisible=completeRaw&&(bakedOwned||rawPresented)
+    val fullVisible=completeRaw&&rawPresented
     val pendingMotion=if(completeRaw&&!fullVisible)remember{MapDotMotion()}else dotMotion
-    if(bakedOwned&&!completeRaw)BakedUnknownLayer()
+    if(bakedOwned&&(markerScene==null||foregroundMode!=TrackForegroundMode.FULL))BakedUnknownLayer()
     val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending) {
         HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending) { alpha ->
             drawFlags(flags,path,sectors,3.5.dp.toPx(),alpha)
@@ -943,7 +944,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             alpha = opacity
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-        if(!fullVisible) Canvas(layer) {
+        if(!fullVisible) Canvas(if(bakedOwned)layer.bakedVisual("map-track-static",listOf(circuit,opacity,width,height))else layer) {
             val start = System.nanoTime()
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -961,7 +962,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         // The retained circuit and event lists never re-record for a pulse frame.
         if (!fullVisible && flags.track.ending) {
             val pulseProbe = remember(fit) { OverlayPerformanceProbe("track-flag-pulse-draw") }
-            Canvas(layer) {
+            Canvas(if(bakedOwned)layer.bakedVisual("map-track-pulse",listOf(eventKey,opacity,width,height),read={listOf(pulse.value)})else layer) {
                 val started = System.nanoTime()
                 val alpha = pulse.value
                 drawFlags(flags, path, sectors, 3.5.dp.toPx(), alpha)
@@ -969,7 +970,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 pulseProbe.record(System.nanoTime() - started, 1, 1)
             }
         }
-        if(!fullVisible) Canvas(layer) {
+        if(!fullVisible) Canvas(if(bakedOwned)layer.bakedVisual("map-track-events",listOf(eventKey,opacity,width,height))else layer) {
             val start = System.nanoTime()
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
@@ -1034,8 +1035,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
                         (composeNodes.recordings - before).toInt())
                 }
-            } else if(bakedOwned&&completeRaw){
-                BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
+            } else if(bakedOwned){
+                BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source,allowEmpty=true){nativeMarkerFailed=true}
             } else key(completeRaw) {
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = if(completeRaw)"track-full-raw" else "track",
                     rawRequired=completeRaw,onRawPresented={rawPresented=it}) { rawPresented=false;nativeMarkerFailed = true }
@@ -1693,12 +1694,12 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     val rasterHeight=height.roundToInt()
     // Exact painter order for opaque ending flags; fractional ModulateAlpha
     // and oversized raw panels keep all original visual layers.
-    val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+    val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
         rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity==1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
-    val fullVisible=completeRaw&&(bakedOwned||rawPresented)
-    if(bakedOwned&&!completeRaw)BakedUnknownLayer()
+    val fullVisible=completeRaw&&rawPresented
+    if(bakedOwned&&markerScene==null)BakedUnknownLayer()
     val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending){
         HudMapBackground(rasterWidth,rasterHeight,density,direction,circuit,events,flags.track.ending){alpha->
             drawFlags(flags,line,sectors,2.5.dp.toPx(),alpha)
@@ -1711,7 +1712,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             alpha = opacity
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-        if(!fullVisible) Canvas(layer) {
+        if(!fullVisible) Canvas(if(bakedOwned)layer.bakedVisual("map-edge-static",listOf(circuit,opacity,width,height))else layer) {
             val start = System.nanoTime()
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -1727,7 +1728,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
         }
         if (!fullVisible && flags.track.ending) {
             val pulseProbe = remember(ribbon) { OverlayPerformanceProbe("edge-flag-pulse-draw") }
-            Canvas(layer) {
+            Canvas(if(bakedOwned)layer.bakedVisual("map-edge-pulse",listOf(eventKey,opacity,width,height),read={listOf(pulse.value)})else layer) {
                 val started = System.nanoTime()
                 val alpha = pulse.value
                 drawFlags(flags, line, sectors, 2.5.dp.toPx(), alpha)
@@ -1736,7 +1737,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 pulseProbe.record(System.nanoTime() - started, 1, 1)
             }
         }
-        if(!fullVisible) Canvas(layer) {
+        if(!fullVisible) Canvas(if(bakedOwned)layer.bakedVisual("map-edge-events",listOf(eventKey,opacity,width,height))else layer) {
             val start = System.nanoTime()
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
@@ -1767,7 +1768,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
                     ?: (sharedClock?.epoch?.value?:0L)
             }.withMediaTime{it}
-            if(bakedOwned&&completeRaw)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
+            if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source,allowEmpty=true){nativeMarkerFailed=true}
             else key(completeRaw){
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,
                     role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw,onRawPresented={rawPresented=it}){rawPresented=false;nativeMarkerFailed=true}

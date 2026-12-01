@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.flow.Flow
 
 /** Explicit owner of an audited visual leaf/group. This is not a generic
@@ -97,15 +98,16 @@ internal fun Modifier.bakedVisual(role:String?,key:List<Any?>,read:()->List<Any?
 
 @Composable
 internal fun BakedTrackedText(owner:BakedVisualOwner?,id:String,text:String,style:TextStyle,
-    modifier:Modifier=Modifier,maxLines:Int=Int.MAX_VALUE,overflow:TextOverflow=TextOverflow.Clip) {
-    Text(text=text,style=style,modifier=modifier,maxLines=maxLines,overflow=overflow,
-        onTextLayout={owner?.layout(id,it)})
+    modifier:Modifier=Modifier,maxLines:Int=Int.MAX_VALUE,overflow:TextOverflow=TextOverflow.Clip,textAlign:TextAlign?=null) {
+    if(owner==null)Text(text=text,style=style,modifier=modifier,maxLines=maxLines,overflow=overflow,textAlign=textAlign)
+    else Text(text=text,style=style,modifier=modifier,maxLines=maxLines,overflow=overflow,textAlign=textAlign,
+        onTextLayout={owner.layout(id,it)})
 }
 @Composable
 internal fun BakedVisualText(role:String?,text:String,style:TextStyle,modifier:Modifier=Modifier,
-    maxLines:Int=Int.MAX_VALUE,overflow:TextOverflow=TextOverflow.Clip) {
-    val owner=rememberBakedVisualOwner(role,listOf(text,style,maxLines,overflow),mapOf("text" to text))
-    BakedTrackedText(owner,"text",text,style,modifier.bakedVisualOwner(owner),maxLines,overflow)
+    maxLines:Int=Int.MAX_VALUE,overflow:TextOverflow=TextOverflow.Clip,textAlign:TextAlign?=null) {
+    val owner=if(LocalBakedViewerRevisions.current!=null)rememberBakedVisualOwner(role,listOf(text,style,maxLines,overflow,textAlign),mapOf("text" to text))else null
+    BakedTrackedText(owner,"text",text,style,modifier.bakedVisualOwner(owner),maxLines,overflow,textAlign)
 }
 
 /** The standard Material indication may draw independently of its Compose

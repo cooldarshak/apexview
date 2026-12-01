@@ -43,6 +43,13 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private var owner:HostedHudOwner?=null
     private var epoch=0L
     private var child:SurfaceControl?=null
+    private var swapped=false
+    private fun publishPresentation(){
+        val layer=child?:return
+        if(!swapped||presented||!layer.isValid)return
+        SurfaceControl.Transaction().use{it.show(layer).apply()}
+        presented=true;onPresentationChanged(true)
+    }
     var presented=false
         private set
     val rawRole:String get()=role
@@ -80,25 +87,29 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                 OverlayAtlasExperiment.requested,OverlayAtlasExperiment.instancing,OverlayAtlasExperiment.damage,
                 attach={pkg ->
                     if(epoch!=generation || owner==null || !isAttachedToWindow)pkg.release()
-                    else try{
-                        child=pkg.surfaceControl
-                        setChildSurfacePackage(pkg)
-                        child?.takeIf{it.isValid}?.let{layer->
-                            SurfaceControl.Transaction().use{transaction->
-                                if(presented)transaction.show(layer)else transaction.hide(layer)
-                                transaction.apply()
-                            }
+                    else {
+                        var transferred=false
+                        try{
+                            val layer=pkg.surfaceControl
+                            check(layer.isValid)
+                            // Hide before attaching, then publish only when both
+                            // embedding and a successful swap belong to this epoch.
+                            SurfaceControl.Transaction().use{it.hide(layer).apply()}
+                            setChildSurfacePackage(pkg)
+                            transferred=true
+                            child=layer
+                            publishPresentation()
+                        }catch(error:RuntimeException){
+                            if(!transferred)pkg.release()
+                            retire();failed()
                         }
-                    }catch(error:RuntimeException){
-                        child=null
-                        pkg.release();retire();failed()
                     }
                 },
                 ready={if(epoch==generation)ticker.invalidateScene()},
                 first={if(epoch==generation){
                     try{
-                        child?.takeIf{it.isValid}?.let{layer->SurfaceControl.Transaction().use{it.show(layer).apply()}}
-                        presented=true;onPresentationChanged(true)
+                        swapped=true
+                        publishPresentation()
                     }catch(error:RuntimeException){retire();failed()}
                 }},
                 failed={if(epoch==generation){retire();failed()}})
@@ -117,6 +128,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     override fun surfaceDestroyed(holder:SurfaceHolder)=retire()
     private fun retire(){
         ++epoch
+        swapped=false
         if(presented){presented=false;onPresentationChanged(false)}
         val old=owner.also{owner=null}
         val layer=child.also{child=null}

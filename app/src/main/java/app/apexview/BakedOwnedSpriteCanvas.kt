@@ -46,7 +46,7 @@ internal class OwnedSpriteRevision {
     }
 }
 @Composable
-internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:OverlaySpriteSource,failed:()->Unit){
+internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:OverlaySpriteSource,allowEmpty:Boolean=false,failed:()->Unit){
     val tree=checkNotNull(LocalBakedViewerRevisions.current)
     val owned=remember(tree,role){OwnedSpriteRevision()}
     val readiness=remember(owned){HudFrameReadiness()}
@@ -59,6 +59,7 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
         onDispose{owned.invalidate();tree.remove(owned,admitted)}
     }
     Canvas(modifier.onGloballyPositioned{coordinates->
+        if(!coordinates.isAttached){owned.geometry=null;return@onGloballyPositioned}
         val w=coordinates.size.width.toFloat();val h=coordinates.size.height.toFloat()
         val a=coordinates.localToRoot(Offset.Zero)
         val b=coordinates.localToRoot(Offset(w,0f))
@@ -70,7 +71,7 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
             val s=current.value
             val t=s.clock();val c=s.contentRevision()
             val frame=s.build(t,size.width.toInt(),size.height.toInt())
-            if(!readiness.observe(frame.ready&&frame.sprites.isNotEmpty(),android.os.SystemClock.uptimeMillis())){
+            if(!readiness.observe(frame.ready&&(allowEmpty||frame.sprites.isNotEmpty()),android.os.SystemClock.uptimeMillis())){
                 // A missing text layout is not a certified transparent frame.
                 view.postInvalidateOnAnimation()
                 return@Canvas
@@ -80,7 +81,7 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
             require(assets.size<=128&&assets.sumOf{it.bytes}<=OVERLAY_SPRITE_BYTE_BUDGET)
             val canvas=drawContext.canvas.nativeCanvas
             frame.sprites.forEach{it.draw(canvas)}
-            if(frame.sprites.isNotEmpty()&&s.clock()==t&&s.contentRevision()==c)owned.drawn(s,t,c,frame)
+            if(frame.ready&&s.clock()==t&&s.contentRevision()==c)owned.drawn(s,t,c,frame)
         }catch(error:RuntimeException){
             android.util.Log.w("PitwallCast","BAKED_OWNED_SPRITE_FALLBACK",error)
             view.post{failure.value()}

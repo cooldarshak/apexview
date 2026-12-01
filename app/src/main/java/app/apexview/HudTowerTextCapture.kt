@@ -1,6 +1,8 @@
 package app.apexview
 
 import androidx.compose.material3.Text
+import app.apexview.scene.BakedVisualText
+import app.apexview.scene.LocalBakedViewerRevisions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -110,7 +112,11 @@ internal class HudTowerTextCapture(private val density:Density,private val direc
 @Composable
 internal fun TowerCapturedText(text:String,style:TextStyle,modifier:Modifier=Modifier,
     textAlign:TextAlign?=null,maxLines:Int=1,capture:HudTowerTextCapture?=null,captureKey:String="") {
-    if(capture==null)Text(text=text,style=style,textAlign=textAlign,maxLines=maxLines,modifier=modifier)
+    if(capture==null){
+        if(LocalBakedViewerRevisions.current!=null&&captureKey.isNotEmpty())
+            BakedVisualText("hud-label:$captureKey",text,style,modifier,maxLines,textAlign=textAlign)
+        else Text(text=text,style=style,textAlign=textAlign,maxLines=maxLines,modifier=modifier)
+    }
     else {
         val token=remember(capture,captureKey){Any()}
         DisposableEffect(capture,captureKey,token){

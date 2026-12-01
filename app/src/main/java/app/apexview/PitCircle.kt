@@ -2,6 +2,7 @@ package app.apexview
 
 import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
+import app.apexview.scene.bakedVisual
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -396,13 +397,13 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     val rasterHeight=height.roundToInt()
     // Exact painter order with a bounded background/arc/geometry budget.
     val bakedOwned=LocalBakedViewerRevisions.current!=null
-    val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+    val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
         rendererMode==OverlayRendererMode.GLES)) && !nativeFailed && opacity==1f &&
         rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
         rasterWidth.toLong()*rasterHeight*4L*(if(chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L
-    if(bakedOwned&&!completeRaw)BakedUnknownLayer()
+    if(bakedOwned&&nativeFailed)BakedUnknownLayer()
     var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
-    val fullVisible=completeRaw&&(bakedOwned||rawPresented)
+    val fullVisible=completeRaw&&rawPresented
     val textCapture=if(completeRaw)remember(density,layoutDirection){HudTowerTextCapture(density,layoutDirection)}else null
     androidx.compose.runtime.SideEffect{textCapture?.suppressVisuals=fullVisible}
     val geometryPaint:DrawScope.()->Unit=remember(geometryKey){
@@ -457,7 +458,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     // full-panel offscreen buffers. Preserve the original single-group blend.
     if(!fullVisible) Box(Modifier.fillMaxSize().graphicsLayer(alpha = opacity)) {
     val layer = Modifier.fillMaxSize()
-    Canvas(layer) {
+    Canvas(if(bakedOwned)layer.bakedVisual("pit-base",listOf(baseKey,opacity,width,height))else layer) {
         val w = size.width.toInt().coerceAtLeast(1)
         val h = size.height.toInt().coerceAtLeast(1)
         val started = System.nanoTime()
@@ -473,11 +474,11 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         drawLayer(baseLayer)
         staticProbe.record(System.nanoTime() - started, 1, changed)
     }
-    Canvas(layer) {
+    Canvas(if(bakedOwned)layer.bakedVisual("pit-arc",listOf(arcPaint,opacity,width,height))else layer) {
         // The pit-stop arc is dynamic, and must remain UNDER the static outline.
         arcPaint()
     }
-    Canvas(layer) {
+    Canvas(if(bakedOwned)layer.bakedVisual("pit-geometry",listOf(geometryKey,opacity,width,height))else layer) {
         val w = size.width.toInt().coerceAtLeast(1)
         val h = size.height.toInt().coerceAtLeast(1)
         val started = System.nanoTime()
@@ -493,7 +494,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         drawLayer(geometryLayer)
         staticProbe.record(System.nanoTime() - started, 1, changed)
     }
-    if (rendererMode == OverlayRendererMode.COMPOSE || nativeFailed || completeRaw) {
+    if ((!bakedOwned && rendererMode == OverlayRendererMode.COMPOSE) || nativeFailed || completeRaw) {
         Canvas(layer) {
             val started = System.nanoTime()
             foreground(
@@ -517,7 +518,8 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             }
             OverlaySpriteFrame(w, h, sprites)
         }.withMediaTime{mediaTimeMs}
-        OverlayMarkerHost(rendererMode, layer, source, role = "pit") { nativeFailed = true }
+        if(bakedOwned)BakedOwnedSpriteCanvas("map",layer,source,allowEmpty=true){nativeFailed=true}
+        else OverlayMarkerHost(rendererMode, layer, source, role = "pit") { nativeFailed = true }
     }
     }
     // On the circle a tap chooses the car, as holding does on the other maps.
@@ -538,7 +540,8 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.width(with(density) { (radius * 1.5f).toDp() }),
+            Modifier.width(with(density) { (radius * 1.5f).toDp() })
+                 .then(if(bakedOwned)Modifier.bakedVisual("pit-text-group",listOf(statusColor,radius,centre))else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val lap = data.lap
@@ -614,8 +617,7 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             }
             OverlaySpriteFrame(w,h,out,ready=out.isNotEmpty())
         }.withRevision{textCapture.revision}.withMediaTime{mediaTimeMs}
-        if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeFailed=true}
-        else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){rawPresented=false;nativeFailed=true}
+        OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){rawPresented=false;nativeFailed=true}
     }
     }
 }
