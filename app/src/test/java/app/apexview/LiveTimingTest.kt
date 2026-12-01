@@ -41,6 +41,30 @@ class LiveTimingTest {
         assertEquals(false, inbox.offer("b"))
         inbox.cancel()
     }
+    @Test fun liveFrameQueueCountsAFrameUntilItsConsumerFinishes() {
+        val countBound = LiveFrameInbox(1, 20)
+        assertTrue(countBound.offer("in-flight"))
+        val frame = requireNotNull(countBound.frames.tryReceive().getOrNull())
+        assertEquals(false, countBound.offer("x"))
+        countBound.consumed(frame)
+        assertEquals(false, countBound.offer("x")) // Overflow closes the queue; reconnect is required.
+        countBound.cancel()
+
+        val byteBound = LiveFrameInbox(3, 8)
+        assertTrue(byteBound.offer("abcdef"))
+        val first = requireNotNull(byteBound.frames.tryReceive().getOrNull())
+        assertTrue(byteBound.offer("gh"))
+        assertEquals(false, byteBound.offer("i"))
+        byteBound.consumed(first)
+        byteBound.cancel()
+
+        val released = LiveFrameInbox(1, 8)
+        assertTrue(released.offer("first"))
+        val completed = requireNotNull(released.frames.tryReceive().getOrNull())
+        released.consumed(completed)
+        assertTrue(released.offer("next"))
+        released.cancel()
+    }
     private val archive = LiveTimingArchive("token", "test")
     private val t0 = Instant.parse("2026-10-24T20:00:00Z").toEpochMilli()
 

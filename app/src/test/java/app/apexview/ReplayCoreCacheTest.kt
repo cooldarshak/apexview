@@ -12,6 +12,91 @@ import org.junit.rules.TemporaryFolder
 class ReplayCoreCacheTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun nearestCoveredMapAndTowerCanComeFromSeparateCheckpoints() {
+        val cache = ReplayCoreCache(temporary.root, 805)
+        val drivers = mapOf("1" to DriverInfo("1", "VER", 42))
+        val times = LongArray(61) { 91_000L + it * 1000L }
+        val track = DriverTrack(times, FloatArray(times.size) { it.toFloat() },
+            FloatArray(times.size) { it.toFloat() }, times.size)
+        val outline = floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f)
+        val row = DriverLaps.Snapshot(1, List(3) { null }, List(3) { null }, null, null, false, null, null)
+        val laps = mapOf("1" to DriverLaps(longArrayOf(91_000L), listOf(row), longArrayOf()))
+        val map = SessionTiming("Race", drivers, mapOf("1" to track), emptyMap(), outline, true,
+            emptyList(), 1000L, radioBase = LiveTimingArchive.BASE + "2026/Race/")
+        val tower = SessionTiming("Race", drivers, emptyMap(), emptyMap(), FloatArray(0), false,
+            emptyList(), 1000L, laps = laps, radioBase = LiveTimingArchive.BASE + "2026/Race/").apply {
+            archivePartial = true
+            previewTowerFromUtc = 91_000L
+            towerThroughUtc = 250_000L
+        }
+        assertTrue(cache.writePreview(map, 100_000L, 101_000L) {})
+        // The earlier map ends before the later write, so it cannot be copied
+        // into that checkpoint. Both windows cover the intermediate playhead.
+        assertTrue(cache.writePreview(tower, 180_000L, 181_000L) {})
+        val preview = requireNotNull(cache.readPreview(140_000L,
+            playhead = ReplayPlayhead(140_000L, 141_000L, 0L)) {})
+        assertEquals(track.at(141_000L), preview.tracks.getValue("1").at(141_000L))
+        assertEquals(1, preview.laps.getValue("1").at(141_000L)?.position)
+        // The same saved result must discard only the map after a later seek.
+        val afterSeek = requireNotNull(preview.previewAt(181_000L))
+        assertTrue(afterSeek.tracks.isEmpty())
+        assertTrue(afterSeek.outline.isEmpty())
+        assertEquals(1, afterSeek.laps.getValue("1").at(181_000L)?.position)
+        assertNull(preview.previewAt(300_000L))
+    }
+
+    @Test fun separateCheckpointsWithDifferentSourceOrClockAreNeverCombined() {
+        val times = LongArray(61) { 91_000L + it * 1000L }
+        val outline = floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f)
+        val driver = mapOf("1" to DriverInfo("1", "VER", 42))
+        val track = DriverTrack(times, FloatArray(times.size), FloatArray(times.size), times.size)
+        val row = DriverLaps.Snapshot(1, List(3) { null }, List(3) { null }, null, null, false, null, null)
+        val laps = mapOf("1" to DriverLaps(longArrayOf(91_000L), listOf(row), longArrayOf()))
+        for ((index, variant) in listOf("path", "clock", "driver").withIndex()) {
+            val cache = ReplayCoreCache(temporary.root, 810L + index)
+            val map = SessionTiming("Race", driver, mapOf("1" to track), emptyMap(), outline, true,
+                emptyList(), 1000L, radioBase = LiveTimingArchive.BASE + "2026/Race/")
+            val otherDriver = if (variant == "driver") mapOf("1" to DriverInfo("1", "LEC", 42)) else driver
+            val tower = SessionTiming("Race", otherDriver, emptyMap(), emptyMap(), FloatArray(0), false,
+                emptyList(), if (variant == "clock") 1100L else 1000L, laps = laps,
+                radioBase = LiveTimingArchive.BASE + if (variant == "path") "2026/Other/" else "2026/Race/").apply {
+                archivePartial = true
+                previewTowerFromUtc = 91_000L
+                towerThroughUtc = 250_000L
+            }
+            assertTrue(cache.writePreview(map, 100_000L, 101_000L) {})
+            assertTrue(cache.writePreview(tower, 180_000L, 181_000L) {})
+            val result = requireNotNull(cache.readPreview(140_000L,
+                playhead = ReplayPlayhead(140_000L, 141_000L, 0L)) {})
+            assertTrue("$variant checkpoints were combined", result.tracks.isEmpty() || result.laps.isEmpty())
+        }
+    }
+
+    @Test fun writingANewPanelDoesNotBorrowThePriorPanelWithConflictingDrivers() {
+        val cache = ReplayCoreCache(temporary.root, 815)
+        val times = LongArray(61) { 91_000L + it * 1000L }
+        val track = DriverTrack(times, FloatArray(times.size), FloatArray(times.size), times.size)
+        val outline = floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f)
+        val row = DriverLaps.Snapshot(1, List(3) { null }, List(3) { null }, null, null, false, null, null)
+        val map = SessionTiming("Race", mapOf("1" to DriverInfo("1", "VER", 42)),
+            mapOf("1" to track), emptyMap(), outline, true, emptyList(), 1000L,
+            radioBase = LiveTimingArchive.BASE + "2026/Race/")
+        val tower = SessionTiming("Race", mapOf("1" to DriverInfo("1", "LEC", 42)),
+            emptyMap(), emptyMap(), FloatArray(0), false, emptyList(), 1000L,
+            laps = mapOf("1" to DriverLaps(longArrayOf(91_000L), listOf(row), longArrayOf())),
+            radioBase = LiveTimingArchive.BASE + "2026/Race/").apply {
+            archivePartial = true
+            previewTowerFromUtc = 91_000L
+            towerThroughUtc = 200_000L
+        }
+        assertTrue(cache.writePreview(map, 100_000L, 101_000L) {})
+        assertTrue(cache.writePreview(tower, 140_000L, 141_000L) {})
+        val restored = requireNotNull(cache.readPreview(140_000L,
+            playhead = ReplayPlayhead(140_000L, 141_000L, 0L)) {})
+        assertTrue(restored.tracks.isEmpty())
+        assertEquals(1, restored.laps.getValue("1").at(141_000L)?.position)
+    }
+
     @Test fun distantCheckpointsRemainAvailableAndCorruptNewestDoesNotDestroyOlder() {
         val cache = ReplayCoreCache(temporary.root, 802)
         val times = LongArray(601) { 1000L + it * 1000L }

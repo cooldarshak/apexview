@@ -14,7 +14,8 @@ PROFILES = {
 SHARDS = ("integration", "smoke25", "long50", "history50", "cadence50",
           "hud-map50", "hud-tower50", "hud-combined50",
           "hud-map25", "hud-tower25", "hud-combined25", "raw50", "raw25")
-HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50","raw50")
+HUD_SHARDS = ("hud-map50", "hud-tower50", "hud-combined50", "raw50",
+              "hud-map25", "hud-tower25", "hud-combined25", "raw25")
 
 def shards(proof):
     return SHARDS + (("minified",) if proof else ())

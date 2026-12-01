@@ -10,6 +10,9 @@ CODES = {"M": 23, "N": 24, "N_MR1": 25, "O": 26, "O_MR1": 27,
          "P": 28, "Q": 29, "R": 30, "S": 31, "S_V2": 32,
          "TIRAMISU": 33, "UPSIDE_DOWN_CAKE": 34, "VANILLA_ICE_CREAM": 35, "BAKLAVA": 36}
 API_CHECK = re.compile(r'\bSDK_INT\s*(>=|<=|==|!=|>|<)\s*(?:(?:Build\.)?VERSION_CODES\.)?(\d+|[A-Z][A-Z_0-9]*)')
+API_CHECK_REVERSED = re.compile(r'\b(?:(?:Build\.)?VERSION_CODES\.)?(\d+|[A-Z][A-Z_0-9]*)\s*'
+                                r'(>=|<=|==|!=|>|<)\s*(?:(?:android\.os\.)?(?:Build\.)?VERSION\.)?SDK_INT\b')
+REVERSED_OPERATORS = {">=": "<=", "<=": ">=", ">": "<", "<": ">", "==": "==", "!=": "!="}
 API_ANNOTATION = re.compile(r'@(?:\w+\.)?(RequiresApi|TargetApi)\b')
 CATEGORIES = {
     "surface": re.compile(r'\b(SurfaceControl|SurfaceView|TextureView|SurfaceTexture|setVideoSurface\w*|eglSwapBuffers|eglCreate\w*Surface|MediaCodec)\b'),
@@ -36,6 +39,12 @@ def scan_text(path, source):
         for match in API_CHECK.finditer(line):
             op, value = match.groups()
             api = int(value) if value.isdigit() else CODES.get(value)
+            hits.append({"path": path, "line": index, "category": "api_guard", "api": api,
+                         "operator": op, "classification": classify(op, api), "source": stripped[:300]})
+        for match in API_CHECK_REVERSED.finditer(line):
+            value, reversed_op = match.groups()
+            api = int(value) if value.isdigit() else CODES.get(value)
+            op = REVERSED_OPERATORS[reversed_op]
             hits.append({"path": path, "line": index, "category": "api_guard", "api": api,
                          "operator": op, "classification": classify(op, api), "source": stripped[:300]})
         if API_ANNOTATION.search(line):

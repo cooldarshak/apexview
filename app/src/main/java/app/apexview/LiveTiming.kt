@@ -1728,25 +1728,24 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             circuitKey = ref.circuitKey, laps = laps, radioBase = BASE + path, geometry = geometry,
         ).apply { archivePartial = true }
         val previewStarted = android.os.SystemClock.elapsedRealtime()
-        val previewTarget = playhead()
-        replayCache?.readPreview(previewTarget?.positionMs ?: replayPositionMs, nativeRequested(), previewTarget) {
+        val previewTarget = playhead() ?: ReplayPlayhead(replayPositionMs, watchedUtc, timingOffsetMs)
+        replayCache?.readPreview(previewTarget.positionMs, nativeRequested(), previewTarget) {
             loadJob.ensureActive()
         }?.let { preview ->
-            // Disk IO may finish after another seek. Check the latest clock
-            // before publication, in addition to the UI owner's generation gate.
-            val latest = playhead() ?: previewTarget
-            val utc = latest?.utcAt(preview.startUtc)
-            val covered = utc == null || preview.tracks.values.any { it.hasPositionAt(utc) } ||
-                utc >= (preview.previewTowerFromUtc ?: Long.MAX_VALUE) &&
-                utc <= (preview.previewTowerThroughUtc ?: Long.MIN_VALUE) &&
-                preview.laps.values.any { it.hasRankAt(utc) }
-            if (!covered) return@let
-            publish(preview.partial().apply {
-                publicationStage = ReplayTimingStage.SAVED_WINDOW
-                previewTowerFromUtc = preview.previewTowerFromUtc ?: firstTrackUtc
-                towerThroughUtc = preview.previewTowerThroughUtc ?: lastTrackUtc ?: Long.MIN_VALUE
-            })
-            progress("Replay startup snapshot hit · ${android.os.SystemClock.elapsedRealtime() - previewStarted}ms")
+            // Recheck on the publication owner, after disk I/O and dispatch to
+            // Main. A seek may invalidate just one panel, not necessarily both.
+            val published = withContext(Dispatchers.Main) {
+                loadJob.ensureActive()
+                val latest = playhead() ?: previewTarget
+                val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext false
+                onPartial(covered.partial().apply {
+                    publicationStage = ReplayTimingStage.SAVED_WINDOW
+                    previewTowerFromUtc = covered.previewTowerFromUtc ?: firstTrackUtc
+                    towerThroughUtc = covered.previewTowerThroughUtc ?: lastTrackUtc ?: Long.MIN_VALUE
+                })
+                true
+            }
+            if (published) progress("Replay startup snapshot hit · ${android.os.SystemClock.elapsedRealtime() - previewStarted}ms")
         }
         val cacheStarted = android.os.SystemClock.elapsedRealtime()
         val cached = replayCache?.read(nativeRequested()) { loadJob.ensureActive() }

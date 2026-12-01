@@ -22,6 +22,38 @@ internal class ReplayCore(
     val previewTowerThroughUtc: Long? = null,
 )
 
+internal data class ReplayPreviewSource(val path: String, val type: String, val startUtc: Long)
+
+/** Drop an uncovered panel before publication, including after a seek during disk I/O. */
+internal fun ReplayCore.previewAt(utc: Long): ReplayCore? {
+    val map = outline.size >= 8 && outline.size % 2 == 0 && tracks.values.any { it.hasPositionAt(utc) }
+    val tower = utc >= (previewTowerFromUtc ?: Long.MAX_VALUE) &&
+        utc <= (previewTowerThroughUtc ?: Long.MIN_VALUE) && laps.values.any { it.hasRankAt(utc) }
+    if (!map && !tower) return null
+    if (map && tower) return this
+    return ReplayCore(path, type, drivers, if (map) tracks else emptyMap(),
+        if (tower) states else emptyMap(), if (map) outline else FloatArray(0),
+        map && hasStartFinish, startUtc, if (tower) laps else emptyMap(), parts,
+        if (tower) previewTowerFromUtc else Long.MIN_VALUE,
+        if (tower) previewTowerThroughUtc else Long.MIN_VALUE)
+}
+
+private fun ReplayCore.source() = ReplayPreviewSource(path, type, startUtc)
+
+/** Do not combine panels from a changed archive/clock or conflicting driver identity. */
+private fun compatiblePreviewDrivers(left: Map<String, DriverInfo>, right: Map<String, DriverInfo>): Boolean {
+    val shared = left.keys.intersect(right.keys)
+    return shared.isNotEmpty() && shared.all { number ->
+        val a = left.getValue(number)
+        val b = right.getValue(number)
+        a.number == b.number && a.tla == b.tla && a.color == b.color &&
+            a.firstName == b.firstName && a.lastName == b.lastName && a.team == b.team
+    }
+}
+
+private fun ReplayCore.compatiblePreview(other: ReplayCore): Boolean =
+    source() == other.source() && compatiblePreviewDrivers(drivers, other.drivers)
+
 /** Map and tower readiness are independent, including when one topic is absent. */
 internal object ReplayPreviewCoverage {
     const val MAP = 1
@@ -72,7 +104,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
     }
 
     fun readPreview(positionMs: Long, nativeStorage: Boolean = false,
-                    playhead: ReplayPlayhead? = null, checkActive: () -> Unit): ReplayCore? {
+                    playhead: ReplayPlayhead? = null, expectedSource: ReplayPreviewSource? = null,
+                    checkActive: () -> Unit): ReplayCore? {
         if (positionMs < 0L) return null
         // Small header scan; the existing global 16MiB/12-file budget still applies.
         val candidates = preview.parentFile?.listFiles()?.filter(::isOwnPreview).orEmpty()
@@ -81,20 +114,33 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 val distance = kotlin.math.abs(center - positionMs)
                 if (distance <= PREVIEW_REUSE_MS) Triple(file, distance, file.lastModified()) else null
             }.sortedWith(compareBy<Triple<File, Long, Long>> { it.second }.thenByDescending { it.third })
+        var first: ReplayCore? = null
+        var map: ReplayCore? = null
+        var tower: ReplayCore? = null
         for ((file, _, _) in candidates) {
             checkActive()
             val restored = readFile(file, positionMs, nativeStorage, checkActive) ?: continue
-            if (playhead != null) {
-                val utc = playhead.utcAt(restored.startUtc)
-                val map = restored.tracks.values.any { it.hasPositionAt(utc) }
-                val tower = utc >= (restored.previewTowerFromUtc ?: Long.MAX_VALUE) &&
-                    utc <= (restored.previewTowerThroughUtc ?: Long.MIN_VALUE) &&
-                    restored.laps.values.any { it.hasRankAt(utc) }
-                if (!map && !tower) continue
-            }
-            return restored
+            if (expectedSource != null && restored.source() != expectedSource) continue
+            if (playhead == null) return restored
+            val covered = restored.previewAt(playhead.utcAt(restored.startUtc)) ?: continue
+            val anchor = first
+            if (anchor != null && !anchor.compatiblePreview(covered)) continue
+            if (anchor == null) first = covered
+            if (map == null && covered.tracks.isNotEmpty()) map = covered
+            if (tower == null && covered.laps.isNotEmpty()) tower = covered
+            if (map != null && tower != null) break
         }
-        return null
+        val anchor = first ?: return null
+        val mapCore = map
+        val towerCore = tower
+        if (mapCore == null || towerCore == null || mapCore === towerCore) return anchor
+        // Candidate order is nearest first, independently for each panel. The
+        // selected result retains at most one decoded owner for each panel.
+        val drivers = LinkedHashMap(anchor.drivers)
+        for ((number, driver) in mapCore.drivers + towerCore.drivers) drivers.putIfAbsent(number, driver)
+        return ReplayCore(anchor.path, anchor.type, drivers, mapCore.tracks, towerCore.states,
+            mapCore.outline, mapCore.hasStartFinish, anchor.startUtc, towerCore.laps, emptyList(),
+            towerCore.previewTowerFromUtc, towerCore.previewTowerThroughUtc)
     }
 
     private fun readFile(file: File, previewPositionMs: Long?, nativeStorage: Boolean, checkActive: () -> Unit,
@@ -267,9 +313,9 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         // Never borrow from a different archive, corrected clock or authoritative
         // empty index. Do not decode an old snapshot when both panels are ready.
         val prior = if ((!hasMap && !session.positionsIndexed) || (!hasTower && !session.towerIndexed))
-            readPreview(positionMs, false, checkActive = checkActive)?.takeIf {
-                it.path == path && it.type == session.type && it.startUtc == session.startUtcMs
-            } else null
+            readPreview(positionMs, false, ReplayPlayhead(positionMs, utcMs, 0L),
+                ReplayPreviewSource(path, session.type, session.startUtcMs), checkActive)
+                ?.takeIf { compatiblePreviewDrivers(it.drivers, session.drivers) } else null
         val priorMap = prior?.takeIf { !hasMap && !session.positionsIndexed &&
             it.outline.size >= 8 && it.tracks.values.any { track -> track.hasPositionAt(utcMs) } }
         val priorTower = prior?.takeIf { !hasTower && !session.towerIndexed &&

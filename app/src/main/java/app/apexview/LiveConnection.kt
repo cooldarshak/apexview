@@ -321,38 +321,43 @@ object LiveConnection {
         try {
             var subscribed = false
             for (frame in inbox.frames) {
-                inbox.consumed(frame)
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                for (raw in frame.split(RS)) {
-                    if (raw.isBlank()) continue
-                    val message = JSONObject(raw)
-                    when (message.optInt("type", -1)) {
-                        // The handshake's reply is an empty object: now ask for the topics.
-                        -1 -> if (!subscribed) {
-                            subscribed = true
-                            val subscribe = JSONObject()
-                                .put("type", 1)
-                                .put("invocationId", "0")
-                                .put("target", "Subscribe")
-                                .put("arguments", JSONArray().put(JSONArray(TOPICS)))
-                            socket.send(subscribe.toString() + RS)
+                try {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    for (raw in frame.split(RS)) {
+                        if (raw.isBlank()) continue
+                        val message = JSONObject(raw)
+                        when (message.optInt("type", -1)) {
+                            // The handshake's reply is an empty object: now ask for the topics.
+                            -1 -> if (!subscribed) {
+                                subscribed = true
+                                val subscribe = JSONObject()
+                                    .put("type", 1)
+                                    .put("invocationId", "0")
+                                    .put("target", "Subscribe")
+                                    .put("arguments", JSONArray().put(JSONArray(TOPICS)))
+                                socket.send(subscribe.toString() + RS)
+                            }
+                            // Changes from before the first state are in it.
+                            1 -> if (ready && message.optString("target") == "feed") {
+                                val args = message.optJSONArray("arguments") ?: continue
+                                val data = args.opt(1) ?: continue
+                                deliver(Message(args.optString(0), data, parseUtc(args.optString(2)), false), owner)
+                            }
+                            3 -> {
+                                message.optString("error").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
+                                val state = message.optJSONObject("result") ?: continue
+                                Log.i(TAG, "subscribed: " + state.keys().asSequence().joinToString())
+                                subscribedTo(state, owner)
+                                setStatus(null, owner)
+                            }
+                            6 -> socket.send("""{"type":6}""" + RS)
+                            7 -> throw IOException(message.optString("error").ifEmpty { "the server closed the connection" })
                         }
-                        // Changes from before the first state are in it.
-                        1 -> if (ready && message.optString("target") == "feed") {
-                            val args = message.optJSONArray("arguments") ?: continue
-                            val data = args.opt(1) ?: continue
-                            deliver(Message(args.optString(0), data, parseUtc(args.optString(2)), false), owner)
-                        }
-                        3 -> {
-                            message.optString("error").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
-                            val state = message.optJSONObject("result") ?: continue
-                            Log.i(TAG, "subscribed: " + state.keys().asSequence().joinToString())
-                            subscribedTo(state, owner)
-                            setStatus(null, owner)
-                        }
-                        6 -> socket.send("""{"type":6}""" + RS)
-                        7 -> throw IOException(message.optString("error").ifEmpty { "the server closed the connection" })
                     }
+                } finally {
+                    // The consumer still owns the frame while JSON parsing and
+                    // delivery are in progress; retain its admission budget.
+                    inbox.consumed(frame)
                 }
             }
         } finally {
@@ -494,19 +499,24 @@ object LiveConnection {
 internal class LiveFrameInbox(private val maxFrames: Int = 128, private val maxChars: Long = 8L * 1024 * 1024) {
     val frames = Channel<String>(maxFrames)
     private var chars = 0L
+    private var items = 0
     private var closed = false
     @Synchronized fun offer(frame: String): Boolean {
         if (closed) return false
-        if (frame.length.toLong() > maxChars - chars || !frames.trySend(frame).isSuccess) {
+        if (items >= maxFrames || frame.length.toLong() > maxChars - chars || !frames.trySend(frame).isSuccess) {
             close(IOException("Live timing frame queue exceeded its bounded budget"))
             return false
         }
         chars += frame.length
+        items++
         return true
     }
-    @Synchronized fun consumed(frame: String) { chars = (chars - frame.length).coerceAtLeast(0L) }
+    @Synchronized fun consumed(frame: String) {
+        chars = (chars - frame.length).coerceAtLeast(0L)
+        items = (items - 1).coerceAtLeast(0)
+    }
     @Synchronized fun close(error: IOException) { closed = true; frames.close(error) }
-    @Synchronized fun cancel() { closed = true; frames.cancel(); chars = 0L }
+    @Synchronized fun cancel() { closed = true; frames.cancel(); chars = 0L; items = 0 }
 }
 
 internal sealed interface LiveCatchupEvent {

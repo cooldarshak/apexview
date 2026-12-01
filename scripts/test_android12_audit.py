@@ -40,5 +40,19 @@ class Android12AuditTest(unittest.TestCase):
         categories = {hit["category"] for hit in hits}
         self.assertTrue({"surface", "jni_reflection_r8", "performance", "dependency"} <= categories)
 
+    def test_inventory_normalizes_sdk_guard_with_version_on_left(self):
+        source = '\n'.join([
+            'if (31 <= Build.VERSION.SDK_INT) {',
+            'if (30 >= android.os.Build.VERSION.SDK_INT) {',
+            'if (Build.VERSION_CODES.TIRAMISU <= Build.VERSION.SDK_INT) {',
+            'if (Build.VERSION_CODES.FUTURE_RELEASE != Build.VERSION.SDK_INT) {',
+        ])
+        guards = [h for h in scan_text("app/Example.kt", source) if h["category"] == "api_guard"]
+        self.assertEqual([1, 2, 3, 4], [h["line"] for h in guards])
+        self.assertEqual([">=", "<=", ">=", "!="], [h["operator"] for h in guards])
+        self.assertEqual(["always-true-on-supported-os", "always-false-on-supported-os",
+                          "supported-version-dependent", "manual-review"],
+                         [h["classification"] for h in guards])
+
 if __name__ == "__main__":
     unittest.main()

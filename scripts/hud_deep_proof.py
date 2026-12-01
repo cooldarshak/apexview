@@ -8,38 +8,106 @@ from statistics import median
 from emulator_shards import PROFILES, HUD_SHARDS, digest, require, validate_guest, verify
 from analyze_hud_candidates import LABELS, activation, compare, read_rows, stats
 
+RATES = (25, 50)
+RATE_METRICS = ("submitted_1x_per_s", "submitted_15x_per_s")
+
+def control_trial(family, chosen):
+    return 2 if family in ("atlas25", "atlas50") and chosen > 2 else 1
+
+def validate_requested_candidate(row, family, trial):
+    """Verify the measured trial actually requested the selected implementation.
+
+    Runtime fallback is retained as evidence and assessed separately by
+    activation(); a missing or different request is a corrupt proof record.
+    """
+    truth = lambda value: str(value).lower()
+    if family.startswith(("atlas", "coord")):
+        coord = family.startswith("coord")
+        expected = {
+            "atlasRequested": coord or trial != 1,
+            "instancingRequested": not coord and trial == 3,
+            "damageRequested": not coord and trial == 4,
+            "coordinatedRequested": coord and trial == 2,
+            "hints": not coord and trial == 5,
+            "rawRequested": not coord and trial == 6,
+            "swappyRequested": not coord and trial == 7,
+            "fineTower": not coord and trial == 8,
+        }
+        require(all(row.get(key) == truth(value) for key, value in expected.items()),
+                "wrong deep candidate request")
+    elif family.startswith("surface"):
+        require(row.get("panelStrategy") == str(trial - 1), "wrong deep panel request")
+    elif family.startswith("raw"):
+        require(row.get("fullRawRequested") == truth(trial != 1) and
+                row.get("combinedRaw") == truth(trial == 3), "wrong deep raw request")
+    else:
+        raise ValueError("unknown deep candidate family")
+
+def shortlist(comparisons, scope, fps):
+    """Choose a candidate for more testing, never a performance winner.
+
+    Preserve the existing repeated trials even when no candidate improves.
+    A least-bad candidate is explicitly marked exploratory, never a winner.
+    Pixel and physical-device acceptance remain separate for every candidate.
+    """
+    active = []
+    for c in comparisons:
+        if c["scope"] != scope or not c["proof"].endswith(str(fps)):
+            continue
+        if not c["activation"].startswith("ACTIVE"):
+            continue
+        a, b = c["control_metrics"], c["candidate_metrics"]
+        if any(a[k] <= 0 for k in RATE_METRICS):
+            continue
+        beneficial = (all(b[k] >= a[k] for k in RATE_METRICS) and
+            any(b[k] > a[k] for k in RATE_METRICS) and
+            b["pss_after_mib"] <= a["pss_after_mib"])
+        active.append((c, beneficial))
+    if not active:
+        return None
+    def score(item):
+        c, beneficial = item
+        a, b = c["control_metrics"], c["candidate_metrics"]
+        return (beneficial, min(b[k] / a[k] for k in RATE_METRICS),
+                -(b["pss_after_mib"] - a["pss_after_mib"]), c["proof"], c["candidate"])
+    c, beneficial = max(active, key=score)
+    chosen = next(i for i, name in LABELS[c["proof"]].items() if name == c["candidate"])
+    return c["proof"], chosen, beneficial
+
 def select(root, layout, source):
     with contextlib.redirect_stdout(sys.stderr):
         verify(root, layout, True, source)
     manifests = [(p.parent,json.loads(p.read_text())) for p in Path(root).glob("*/pitwall-shard-manifest.json")]
     bundle = manifests[0][1]["bundle"]
     jobs = []
+    decisions = []
     for profile in ("phone31","tv31-lowram"):
         api,target,arch,device,ram = PROFILES[profile]
         rows = [r for p,m in manifests if m["profile"]==profile and
                 m["mode"] in (("full",) if layout=="serial" else HUD_SHARDS)
                 for r in read_rows(p)]
-        comparisons=compare(r for r in rows if r.get("proof","").endswith("50"))
-        def add(kind,family,scope,chosen):
-            jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}",profile_id=profile,
+        comparisons=compare(rows)
+        def add(kind,family,scope,chosen,fps):
+            jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}-{fps}",profile_id=profile,
                 api=api,target=target,arch=arch,device=device,ram=ram,
-                kind=kind,family=family,scope=scope,chosen=chosen))
-        winners={}
-        for scope in ("MAP","TOWER","BOTH"):
-            eligible=[c for c in comparisons if c["scope"]==scope and c["activation"].startswith("ACTIVE")]
-            def score(c):
-                a,b=c["control_metrics"],c["candidate_metrics"]
-                return (min(b[k]/a[k] for k in ("submitted_1x_per_s","submitted_15x_per_s")),
-                        -(b["pss_after_mib"]-a["pss_after_mib"]),c["proof"],c["candidate"])
-            if eligible:
-                c=max(eligible,key=score)
-                chosen=next(i for i,n in LABELS[c["proof"]].items() if n==c["candidate"])
-                winners[scope]=(c["proof"],chosen)
-                add("repeat",c["proof"],scope,chosen)
-        add("thermal","atlas50","MAP",5)
-        family,chosen=winners.get("BOTH",("surface50",1))
-        add("endurance",family,"BOTH",chosen)
-    return dict(source=source,bundle=bundle,include=jobs)
+                kind=kind,family=family,scope=scope,chosen=chosen,source_fps=fps))
+        for fps in RATES:
+            candidates={}
+            for scope in ("MAP","TOWER","BOTH"):
+                selected=shortlist(comparisons,scope,fps)
+                status = ("SHORTLIST_FOR_REPEAT_ONLY" if selected and selected[2] else
+                    "EXPLORATORY_REPEAT_NO_SCREENING_GAIN" if selected else "NO_ACTIVE_SCREENING_CANDIDATE")
+                decisions.append(dict(profile_id=profile,scope=scope,source_fps=fps,
+                    status=status,
+                    family=selected[0] if selected else None,chosen=selected[1] if selected else None))
+                if selected:
+                    candidates[scope]=selected[:2]
+                    add("repeat",selected[0],scope,selected[1],fps)
+            # These controls remain mandatory even if screening finds no candidate.
+            add("thermal",f"atlas{fps}","MAP",5,fps)
+            family,chosen=candidates.get("BOTH",(f"surface{fps}",1))
+            add("endurance",family,"BOTH",chosen,fps)
+    return dict(source=source,bundle=bundle,include=jobs,decisions=decisions)
 
 def rows_for(root,job):
     root=Path(root)
@@ -52,14 +120,17 @@ def rows_for(root,job):
         rows=[dict(re.findall(r"(\w+)=([^\s]+)",l)) for l in (root/f"block-{block}.log").read_text().splitlines()
               if "PitwallOverlayTrial" in l and " fixture=" in l]
         chosen=job["chosen"]; kind=job["kind"]; family=job["family"]
-        control=2 if family=="atlas50" and chosen>2 else 1
+        control=control_trial(family,chosen)
         order=[chosen] if kind=="endurance" else [control,chosen]
         if kind=="repeat" and block%2==0: order.reverse()
         require([int(r["trial"]) for r in rows]==order,"wrong deep candidate/order")
         for r in rows:
             require((r["runKind"],r["proof"],r["scope"],int(r["block"]),int(r["chosen"]))==
                 (kind,family,job["scope"],block,chosen),"wrong deep identity")
-            require(r["fixture"]=="22drivers_22rows_clear_atlas50" and r["sourceFps"]=="50" and
+            validate_requested_candidate(r,family,int(r["trial"]))
+            fps=job["source_fps"]
+            require(fps in RATES and family.endswith(str(fps)),"wrong deep source rate")
+            require(r["fixture"]==f"22drivers_22rows_clear_atlas{fps}" and r["sourceFps"]==str(fps) and
                 r["correlationOwned"]=="true","wrong deep fixture")
             duration={"repeat":30000,"thermal":300000,"endurance":900000}[kind]
             for phase in ("1x","15x"):
@@ -94,17 +165,18 @@ def summarize(groups,job):
             max_thermal=int(candidate["maxThermal"]),energy_delta_nwh=candidate["energyDeltaNWh"],
             seeks=int(candidate["seeks"]),display_hz=float(candidate["displayHz"]))
         if kind!="endurance":
-            control=2 if family=="atlas50" and chosen>2 else 1
+            control=control_trial(family,chosen)
             c=by[control]; a=stats(c); b=stats(candidate)
             active &= activation(c,family,control) in ("ACTIVE","CONTROL")
             entry["control"]=a
             entry["control_peak_pss_kib"]=int(c["peakPssKiB"])
             entry["control_energy_delta_nwh"]=c["energyDeltaNWh"]
-            deltas.append({k:100*(b[k]/a[k]-1) for k in ("submitted_1x_per_s","submitted_15x_per_s")})
+            require(all(a[k]>0 for k in RATE_METRICS),"nonpositive control submission rate")
+            deltas.append({k:100*(b[k]/a[k]-1) for k in RATE_METRICS})
         measurements.append(entry)
     return dict(job=job,fully_active=active,measurements=measurements,
                 median_paired_change_pct={k:median(d[k] for d in deltas) for k in deltas[0]} if deltas else {},
-                conclusion="EMULATOR_ONLY_NOT_PHYSICAL_ACCEPTANCE" if active else "UNSUPPORTED_OR_MIXED_NO_ACCEPTANCE")
+                conclusion="REPEATED_EMULATOR_EVIDENCE_NOT_A_WIN_OR_PHYSICAL_ACCEPTANCE" if active else "UNSUPPORTED_OR_MIXED_NO_ACCEPTANCE")
 
 def finish(root,selection,screen,layout,source,output):
     s=json.loads(Path(selection).read_text())
@@ -118,7 +190,8 @@ def finish(root,selection,screen,layout,source,output):
         require(d["files"]=={f.name:digest(f) for f in p.parent.glob("block-*")},"deep digest mismatch")
         found[ident]=summarize(rows_for(p.parent,job),job)
     require(set(found)==set(wanted),"missing deep proof")
-    Path(output).write_text(json.dumps(dict(source=source,bundle=s["bundle"],results=found),indent=2)+"\n")
+    Path(output).write_text(json.dumps(dict(source=source,bundle=s["bundle"],
+        decisions=s["decisions"],results=found),indent=2)+"\n")
 
 if __name__=="__main__":
     action,*a=sys.argv[1:]

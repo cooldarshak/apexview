@@ -1,7 +1,29 @@
 import tempfile
 import unittest
+import json
 from pathlib import Path
-from hud_deep_proof import rows_for
+from unittest.mock import patch
+from hud_deep_proof import control_trial, rows_for, select, shortlist, summarize, validate_requested_candidate
+from test_analyze_hud_candidates import row
+
+
+def comparison(fps=25, candidate=3, active="ACTIVE", speed1=11, speed15=11, pss=100):
+    from analyze_hud_candidates import LABELS
+    return dict(proof=f"atlas{fps}", scope="MAP", candidate=LABELS[f"atlas{fps}"][candidate],
+        activation=active,
+        control_metrics=dict(submitted_1x_per_s=10, submitted_15x_per_s=10, pss_after_mib=100),
+        candidate_metrics=dict(submitted_1x_per_s=speed1, submitted_15x_per_s=speed15, pss_after_mib=pss))
+
+
+def trial_line(fps, block, trial, *, fixture_fps=None):
+    r = row(trial, proof=f"atlas{fps}", scope="MAP", instancedFrames="100" if trial == 3 else "0",
+        runKind="repeat", block=str(block), chosen="3", fixture=f"22drivers_22rows_clear_atlas{fixture_fps or fps}",
+        sourceFps=str(fps), correlationOwned="true", peakPssKiB="120000", maxThermal="-1",
+        energyDeltaNWh="unavailable", seeks="0", displayHz="60", atlasRequested="true",
+        instancingRequested=str(trial == 3).lower(), damageRequested="false", coordinatedRequested="false",
+        hints="false", rawRequested="false", swappyRequested="false", fineTower="false")
+    return "PitwallOverlayTrial " + " ".join(f"{key}={value}" for key, value in r.items()) + "\n"
+
 
 class DeepProofTest(unittest.TestCase):
     def test_missing_blocks_rejected(self):
@@ -15,3 +37,100 @@ class DeepProofTest(unittest.TestCase):
             (root/"block-0.log").write_text("")
             with self.assertRaisesRegex(ValueError,"footer"):
                 rows_for(root,dict(kind="endurance"))
+
+    def test_shortlist_keeps_exploratory_repeats_without_claiming_a_win(self):
+        candidates = [comparison(active="NOT_ACTIVE", speed1=30),
+            comparison(speed1=9), comparison(speed15=9), comparison(pss=101),
+            comparison(speed1=10, speed15=10)]
+        self.assertEqual(("atlas25", 3, False), shortlist(candidates, "MAP", 25))
+        self.assertEqual(("atlas25", 3, True), shortlist([comparison()], "MAP", 25))
+        self.assertIsNone(shortlist([comparison(active="NOT_ACTIVE")], "MAP", 25))
+        self.assertIsNone(shortlist([comparison(fps=50)], "MAP", 25))
+        self.assertIsNone(shortlist([comparison()], "TOWER", 25))
+
+    def test_25fps_and_50fps_have_separate_jobs_and_mandatory_controls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for profile in ("phone31", "tv31-lowram"):
+                for mode in ("hud-map25", "hud-map50"):
+                    folder = root / f"{profile}-{mode}"
+                    folder.mkdir()
+                    (folder / "pitwall-shard-manifest.json").write_text(json.dumps(
+                        dict(profile=profile, mode=mode, bundle="bundle")))
+            def screening_rows(folder):
+                fps = 25 if folder.name.endswith("25") else 50
+                return [row(1, proof=f"atlas{fps}", atlasFrames="0"),
+                    row(2, proof=f"atlas{fps}"),
+                    row(3, proof=f"atlas{fps}", instancedFrames="100",
+                        videoSubmitted1x="660", videoSubmitted15x="330")]
+            # Use the real comparison code to verify both shard sets are read.
+            with patch("hud_deep_proof.verify"), patch("hud_deep_proof.read_rows", side_effect=screening_rows):
+                selection = select(root, "parallel", "source")
+            self.assertEqual(12, len(selection["decisions"]))
+            self.assertEqual(4, sum(d["status"] == "SHORTLIST_FOR_REPEAT_ONLY" for d in selection["decisions"]))
+            self.assertEqual(8, sum(d["status"] == "NO_ACTIVE_SCREENING_CANDIDATE" for d in selection["decisions"]))
+            for profile in ("phone31", "tv31-lowram"):
+                for fps in (25, 50):
+                    jobs = [j for j in selection["include"] if j["profile_id"] == profile and j["source_fps"] == fps]
+                    self.assertEqual({"repeat", "thermal", "endurance"}, {j["kind"] for j in jobs})
+                    self.assertEqual(f"surface{fps}", next(j for j in jobs if j["kind"] == "endurance")["family"])
+                    self.assertEqual(1, next(j for j in jobs if j["kind"] == "endurance")["chosen"])
+            self.assertEqual(len(selection["include"]), len({j["id"] for j in selection["include"]}))
+
+    def test_exploratory_screen_still_gets_six_block_repeat_job(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for profile in ("phone31", "tv31-lowram"):
+                folder = root / profile
+                folder.mkdir()
+                (folder / "pitwall-shard-manifest.json").write_text(json.dumps(
+                    dict(profile=profile, mode="hud-map50", bundle="bundle")))
+            with patch("hud_deep_proof.verify"), patch("hud_deep_proof.read_rows", return_value=[]), \
+                    patch("hud_deep_proof.compare", return_value=[comparison(fps=50, speed1=9)]):
+                result = select(root, "parallel", "source")
+            exploratory = [d for d in result["decisions"] if d["status"] == "EXPLORATORY_REPEAT_NO_SCREENING_GAIN"]
+            self.assertEqual(2, len(exploratory))
+            self.assertEqual(2, sum(j["kind"] == "repeat" for j in result["include"]))
+
+    def test_six_counterbalanced_blocks_use_matching_atlas_control_at_both_rates(self):
+        for fps in (25, 50):
+            with self.subTest(fps=fps), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for block in range(1, 7):
+                    (root / f"block-{block}.txt").write_text("OK (1 test)\n")
+                    order = (2, 3) if block % 2 else (3, 2)
+                    (root / f"block-{block}.log").write_text("".join(trial_line(fps, block, t) for t in order))
+                job = dict(kind="repeat", family=f"atlas{fps}", scope="MAP", chosen=3, source_fps=fps)
+                self.assertEqual(2, control_trial(job["family"], 3))
+                groups = rows_for(root, job)
+                self.assertEqual(6, len(groups))
+                self.assertIn("NOT_A_WIN", summarize(groups, job)["conclusion"])
+                (root / "block-1.log").write_text(trial_line(fps, 1, 2, fixture_fps=50 if fps == 25 else 25) +
+                    trial_line(fps, 1, 3))
+                with self.assertRaisesRegex(ValueError, "wrong deep fixture"):
+                    rows_for(root, job)
+
+    def test_repeat_rejects_wrong_order_and_missing_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for block in range(1, 7):
+                (root / f"block-{block}.txt").write_text("OK (1 test)\n")
+                (root / f"block-{block}.log").write_text(trial_line(25, block, 2) + trial_line(25, block, 3))
+            job = dict(kind="repeat", family="atlas25", scope="MAP", chosen=3, source_fps=25)
+            with self.assertRaisesRegex(ValueError, "candidate/order"):
+                rows_for(root, job)
+            (root / "block-6.log").unlink()
+            with self.assertRaisesRegex(ValueError, "block inventory"):
+                rows_for(root, job)
+
+    def test_candidate_identity_is_not_inferred_from_positive_counters(self):
+        row25 = dict(atlasRequested="true", instancingRequested="false", damageRequested="false",
+            coordinatedRequested="false", hints="false", rawRequested="false", swappyRequested="false", fineTower="false")
+        validate_requested_candidate(row25, "atlas25", 2)
+        with self.assertRaisesRegex(ValueError, "candidate request"):
+            validate_requested_candidate(row25, "atlas25", 3)
+        with self.assertRaisesRegex(ValueError, "panel request"):
+            validate_requested_candidate(dict(panelStrategy="1"), "surface25", 3)
+        with self.assertRaisesRegex(ValueError, "raw request"):
+            validate_requested_candidate(dict(fullRawRequested="true", combinedRaw="false"), "raw50", 3)
+        validate_requested_candidate(dict(fullRawRequested="true", combinedRaw="true"), "raw50", 3)
