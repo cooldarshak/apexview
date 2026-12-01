@@ -232,6 +232,36 @@ class ReplayStartupPublicationTest {
         assertTrue(owner.at(video(9001L))!!.laps.isEmpty())
         assertTrue(owner.at(video(999L))!!.laps.isEmpty())
     }
+    @Test fun oneHundredMixedSeeksKeepOnlyIndependentCoveredPanels() {
+        val owner=ReplayStartupPublication()
+        val saved=window(ReplayTimingStage.SAVED_WINDOW).apply {
+            previewTowerFromUtc=1000L
+            towerThroughUtc=9000L
+        }
+        owner.offer(saved,video(2000))
+        repeat(100) { step ->
+            val utc=when(step%5) {
+                0 -> 2000L
+                1 -> 6000L
+                2 -> 9001L
+                3 -> 999L
+                else -> 3000L
+            }
+            val visible=owner.at(video(utc))!!
+            assertEquals(step.toString(), utc in 1000L..4000L,visible.tracks.isNotEmpty())
+            assertEquals(step.toString(), utc in 1000L..9000L,visible.laps.isNotEmpty())
+        }
+        owner.offer(window(ReplayTimingStage.TOPICS,emptyMap(),emptyMap()).apply {
+            positionsIndexed=true
+            towerIndexed=true
+        },video(2000))
+        repeat(100) { step ->
+            val visible=owner.at(video(if(step%2==0) 2000 else 6000))!!
+            assertTrue(visible.tracks.isEmpty())
+            assertTrue(visible.laps.isEmpty())
+        }
+    }
+
     @Test fun retryOfIncompleteArchiveRetainsOnlyCoveredPanelsUntilNewDataArrives() {
         val owner = ReplayStartupPublication()
         owner.offer(window(ReplayTimingStage.TOPICS), video(2000))

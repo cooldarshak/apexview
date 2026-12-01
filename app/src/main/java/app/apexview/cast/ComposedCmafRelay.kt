@@ -177,6 +177,11 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
     }
     override fun close() {
         revokeServing()
-        if(resourcesClosed.compareAndSet(false,true))resources.close()
+        if(resourcesClosed.compareAndSet(false,true)) {
+            val steps = app.apexview.scene.SceneReleaseSteps { step, error ->
+                android.util.Log.w("PitwallCast", "COMPOSED_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
+            }
+            steps.run("resources") { resources.close() }
+        }
     }
 }

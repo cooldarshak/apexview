@@ -223,7 +223,8 @@ class AppState(
         private set
     private var bakedRecoveryUsed = false
     internal val bakedQualityTransitionActive get() = bakedQualityRestartPending
-    val castingActive: Boolean get() = castResources.active
+    private var reconnectingDirect by mutableStateOf<app.apexview.cast.DirectCastRoute?>(null)
+    val castingActive: Boolean get() = castResources.active || reconnectingDirect != null
     /** Baked production is not local presentation. */
     internal val castControllerOnly: Boolean get() =
         app.apexview.cast.CastRecoveryPolicy.controllerOnly(castPlaybackHandedOff, bakedCastSession != null, bakedQualityRestartPending || bakedRecoveryPending)
@@ -293,7 +294,7 @@ class AppState(
         get() = castCoordinator.playbackId
         set(value) {
             castTimingClockProbe.invalidate()
-        googleTimingClockProbe.invalidate()
+            googleTimingClockProbe.invalidate()
             castCoordinator.beginLoad(value)
             watchLocalLoad(value)
             remoteCaptionTracks = emptyList()
@@ -579,7 +580,18 @@ class AppState(
                         castAwaitingTvApprovalCode = null
                         localConnectionJob?.cancel(); localConnectionJob = null
                         castPreparationJob?.cancel(); castPreparationJob = null
-                        releaseCastRelay(retainConnectionService=retry); castBusy = false
+                        val reconnectRoute = directCast?.takeIf { route ->
+                            retry && castPlaybackHandedOff && tiles.singleOrNull()?.let { tile ->
+                                tile.id == route.tileId && tile.contentId == route.contentId &&
+                                    tile.channel.channelId == route.channel && tile.feed.sourceStream.profileLabel == route.label
+                            } == true
+                        }
+                        if (reconnectRoute != null) {
+                            remoteCastClock.update(castFramePositionMs, false, playbackSpeed, durationMs)
+                            reconnectingDirect = reconnectRoute
+                            releaseCastRelay(resumeLocal=false, retainConnectionService=true, preserveDirectHandoff=true)
+                        } else releaseCastRelay(retainConnectionService=retry)
+                        castBusy = false
                         if (retry) {
                             castBusy = true
                             castStatus = "TV connection interrupted. Reconnecting securely…"; message = castStatus
@@ -603,6 +615,7 @@ class AppState(
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (attempt == localConnectionGeneration) {
+                    if (reconnectingDirect != null) releaseCastRelay()
                     castBusy = false; castStatus = "Unable to connect to the TV: ${error.javaClass.simpleName}"; message = castStatus
                 }
             } finally {
@@ -658,7 +671,22 @@ class AppState(
                         localReady = true; castBusy = false
                         castStatus = "Connected securely to $castDeviceName."
                         message = castStatus
-                        startFullSceneCast()
+                        val reconnectRoute = reconnectingDirect
+                        if (reconnectRoute != null) {
+                            val tile = tiles.singleOrNull()?.takeIf {
+                                it.id == reconnectRoute.tileId && it.contentId == reconnectRoute.contentId &&
+                                    it.channel.channelId == reconnectRoute.channel && it.feed.sourceStream.profileLabel == reconnectRoute.label
+                            }
+                            if (tile != null && localDirectSupported && localWidevineSupported &&
+                                (!(towerOpen || mapMode != MapMode.OFF) || localTimingSupported)) {
+                                prepareDirectCast(tile)
+                                if (directCast == null) releaseCastRelay()
+                            } else {
+                                releaseCastRelay()
+                                castStatus = "The previous TV route is no longer available. Playback returned to this device."
+                                message = castStatus
+                            }
+                        } else startFullSceneCast()
                     }
                 }
                 protocol.UI_CONTROL -> if (body != null) {
@@ -764,6 +792,7 @@ class AppState(
                     if (!castCoordinator.accepts(body?.optString("playbackId").orEmpty()) || !castingActive) return
                     localLoadWatchdog?.cancel(); localLoadWatchdog = null
                     castSceneConfirmed = true
+                    reconnectingDirect = null
                     android.util.Log.i("PitwallCast", "LOCAL_LOAD_RENDERED id=$localLoadId")
                     castResources.confirmRendering()
                     if (bakedCastSession == null) {
@@ -1643,7 +1672,9 @@ class AppState(
         message = reason
     }
     private fun releaseCastRelay(resumeLocal: Boolean = true, preserveQualityRestart: Boolean = false,
-                                 preserveBakedRecovery: Boolean = false,retainConnectionService:Boolean=false) {
+                                 preserveBakedRecovery: Boolean = false,retainConnectionService:Boolean=false,
+                                 preserveDirectHandoff: Boolean = false) {
+        if (!preserveDirectHandoff) reconnectingDirect = null
         if (!preserveBakedRecovery) {
             bakedRecoveryJob?.cancel(); bakedRecoveryJob = null
             bakedRecoveryPending = false
@@ -1680,9 +1711,11 @@ class AppState(
                 singleDecoderScenePlayer?.archiveSceneSession?.configureNativeClear(context)
             if (singleDecoderSceneActive) singleDecoderScenePlayer?.setAudible(!mutedAll)
             else tiles.forEach { it.feed.setAudible(it.audible && !mutedAll) }
-        } else castPlaybackHandedOff = false
-        remoteWallClockBaseMs = null
-        castSourceWallClockBaseMs = null
+        } else if (!preserveDirectHandoff) castPlaybackHandedOff = false
+        if (!preserveDirectHandoff) {
+            remoteWallClockBaseMs = null
+            castSourceWallClockBaseMs = null
+        }
     }
     /** Only a confirmed baked route gets one bounded congestion restart. No
      * retry for authentication, protection, format or initial-start failures. */
@@ -1777,7 +1810,7 @@ class AppState(
         castResources.retireNative()
         castResources.retireArchive()
         directCast = state; localLoadId = java.util.UUID.randomUUID().toString(); castSceneConfirmed = false
-        remoteCastClock.update(target, playing, playbackSpeed, durationMs)
+        remoteCastClock.update(target, playing && reconnectingDirect == null, playbackSpeed, durationMs)
         val custom = JSONObject().put("pitwallDirect", true).put("pitwallScene", scene).put("playbackId", localLoadId)
             .put("pitwallLicense", app.apexview.cast.local.ReceiverLicenseRequest(tile.contentId, listOf(channel), channel).encode())
             .apply { if (localDirectQualitySupported) put("pitwallQualityHeight", qualityFor(tile).targetHeight) }
@@ -8128,7 +8161,8 @@ class AppState(
             app.apexview.tiled.NativeFragmentLease.trim()
         }
         if (castingActive) {
-            remoteCastClock.update(castFramePositionMs, playing, playbackSpeed, durationMs)
+            remoteCastClock.update(castFramePositionMs, playing && reconnectingDirect == null, playbackSpeed, durationMs)
+            if (reconnectingDirect != null && directCast == null) { showChrome(); return }
             if (localChosen) localConnection?.send(if (playing) app.apexview.cast.local.FcastProtocol.RESUME else app.apexview.cast.local.FcastProtocol.PAUSE)
             else if (!googleHasPlayed && googleLoadId.isNotEmpty()) {
                 googlePendingControls.play(googleLoadId, playing)
@@ -8471,8 +8505,8 @@ class AppState(
     fun chooseSpeed(value: Float) {
         if (value != playbackSpeed) castTimingClockProbe.invalidate()
         if (castingActive) {
-            remoteCastClock.update(castFramePositionMs, playing && !castRemoteBuffering, value, durationMs)
-            if (localChosen) localConnection?.send(app.apexview.cast.local.FcastProtocol.SET_SPEED, JSONObject().put("speed", value))
+            remoteCastClock.update(castFramePositionMs, playing && !castRemoteBuffering && reconnectingDirect == null, value, durationMs)
+            if (localChosen && (reconnectingDirect == null || directCast != null)) localConnection?.send(app.apexview.cast.local.FcastProtocol.SET_SPEED, JSONObject().put("speed", value))
             else ownedGoogleRemoteClient()?.setPlaybackRate(value.toDouble())
         }
         val slower = value < playbackSpeed
@@ -8583,7 +8617,8 @@ class AppState(
         if (bakedCastSession != null) releaseCastRelay()
         if (castingActive) {
             val target = if (durationMs > 0) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
-            remoteCastClock.update(target, playing, playbackSpeed, durationMs)
+            remoteCastClock.update(target, playing && reconnectingDirect == null, playbackSpeed, durationMs)
+            if (reconnectingDirect != null && directCast == null) { positionMs=target; showChrome(); return }
             if (localChosen) localConnection?.send(app.apexview.cast.local.FcastProtocol.SEEK, JSONObject().put("time", target / 1000.0))
             else if (!googleHasPlayed && googleLoadId.isNotEmpty()) {
                 googlePendingControls.seek(googleLoadId, target)
