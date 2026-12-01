@@ -69,6 +69,13 @@ def stats(row):
         result[metric]=round(count/swaps,4) if count is not None and swaps>0 else None
     incremental=optional_number(row,"incrementalUploads")
     result["incremental_uploads_per_swap"]=round(incremental/swaps,3) if incremental is not None and swaps>0 else None
+    # Maxima are per worker, not simultaneous process/driver allocation.
+    for counter,metric in (("maxWorkerTextureBytes","max_worker_logical_texture_mib"),
+                           ("maxWorkerUploadScratchBytes","max_worker_upload_scratch_mib")):
+        amount=optional_number(row,counter)
+        if amount is not None and amount>4*1024*1024:
+            raise ValueError("HUD worker allocation exceeds logical budget: "+counter)
+        result[metric]=round(amount/(1024*1024),4) if amount is not None else None
     peak=optional_number(row,"peakPssKiB")
     if peak is not None and peak<max(number(row,"pssBeforeKiB"),number(row,"pssAfterKiB")):
         raise ValueError("invalid peak PSS")

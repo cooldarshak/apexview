@@ -46,7 +46,8 @@ class HudAnalysisTest(unittest.TestCase):
     def test_measured_damage_memory_and_latch_metrics_keep_unknown_separate(self):
         metrics=stats(row(4,damagedFrames="25",instancedFrames="0",peakPssKiB="122880",
             graphicsAfterKiB="0",latch1x="300",latch15x="-1",incrementalUploads="5",
-            frames="200",deadlineMisses="50"))
+            frames="200",deadlineMisses="50",maxWorkerTextureBytes="1048576",
+            maxWorkerUploadScratchBytes="65536"))
         self.assertEqual(0.25,metrics["damage_fraction"])
         self.assertEqual(120,metrics["peak_pss_mib"])
         self.assertIsNone(metrics["graphics_after_mib"])
@@ -54,6 +55,11 @@ class HudAnalysisTest(unittest.TestCase):
         self.assertIsNone(metrics["latched_15x_per_s"])
         self.assertEqual(0.05,metrics["incremental_uploads_per_swap"])
         self.assertEqual(0.25,metrics["window_deadline_miss_fraction"])
+        self.assertEqual(1.0,metrics["max_worker_logical_texture_mib"])
+        self.assertEqual(0.0625,metrics["max_worker_upload_scratch_mib"])
+        self.assertIsNone(stats(row(1))["max_worker_logical_texture_mib"])
+        with self.assertRaisesRegex(ValueError,"logical budget"):
+            stats(row(4,maxWorkerTextureBytes="4194305"))
         self.assertIsNone(stats(row(1))["peak_pss_mib"])
         with self.assertRaisesRegex(ValueError,"activation exceeds"):
             stats(row(4,damagedFrames="101"))

@@ -52,9 +52,12 @@ internal data class OverlayAtlasProof(val frames: Long = 0L, val atlasFrames: Lo
     val fallbackFrames: Long = 0L, val drawCalls: Long = 0L, val uploads: Long = 0L,
     val instancedFrames: Long = 0L, val damagedFrames: Long = 0L,
     val coordinatedTicks: Long = 0L, val sharedTicks: Long = 0L, val hintedFrames: Long = 0L,
-    val swappyFrames:Long=0L,val fineFrames:Long=0L,val incrementalUploads:Long=0L) {
+    val swappyFrames:Long=0L,val fineFrames:Long=0L,val incrementalUploads:Long=0L,
+    val maxWorkerTextureBytes:Long=0L,val maxWorkerUploadScratchBytes:Long=0L) {
     operator fun plus(other: OverlayAtlasProof) = OverlayAtlasProof(frames + other.frames,
         atlasFrames + other.atlasFrames, fallbackFrames + other.fallbackFrames,
         drawCalls + other.drawCalls, uploads + other.uploads, instancedFrames + other.instancedFrames, damagedFrames + other.damagedFrames,
-        coordinatedTicks + other.coordinatedTicks, sharedTicks + other.sharedTicks, hintedFrames + other.hintedFrames, swappyFrames + other.swappyFrames,fineFrames+other.fineFrames,incrementalUploads+other.incrementalUploads)
+        coordinatedTicks + other.coordinatedTicks, sharedTicks + other.sharedTicks, hintedFrames + other.hintedFrames, swappyFrames + other.swappyFrames,fineFrames+other.fineFrames,incrementalUploads+other.incrementalUploads,
+        maxOf(maxWorkerTextureBytes,other.maxWorkerTextureBytes),
+        maxOf(maxWorkerUploadScratchBytes,other.maxWorkerUploadScratchBytes))
 }

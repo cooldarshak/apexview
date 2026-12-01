@@ -260,15 +260,13 @@ internal class OverlayNativeSpriteCache {
         }
         if (!node.hasDisplayList()) {
             val canvas = node.beginRecording(asset.width, asset.height)
-            var complete = false
-            try { asset.paint(canvas); complete = true }
-            finally {
-                node.endRecording()
-                if (!complete) {
-                    nodes.remove(asset.damageId)
-                    bytes -= asset.bytes
-                    node.discardDisplayList()
-                }
+            try {
+                try { asset.paint(canvas) } finally { node.endRecording() }
+            } catch (failure: Throwable) {
+                nodes.remove(asset.damageId)
+                bytes -= asset.bytes
+                node.discardDisplayList()
+                throw failure
             }
             recordings++
         }
@@ -424,7 +422,9 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             if(renderer.lastUsedInstancing) 1L else 0L, if(renderer.lastUsedDamage) 1L else 0L,
                             hintedFrames=if(hint.active) 1L else 0L,swappyFrames=if(renderer.lastUsedSwappy)1L else 0L,
                             fineFrames=if(frame.sprites.any{it.asset.fineTowerRegion})1L else 0L,
-                            incrementalUploads=renderer.incrementalUploads-incrementalBefore))
+                            incrementalUploads=renderer.incrementalUploads-incrementalBefore,
+                            maxWorkerTextureBytes=renderer.peakLogicalTextureBytes,
+                            maxWorkerUploadScratchBytes=renderer.peakUploadScratchBytes))
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())

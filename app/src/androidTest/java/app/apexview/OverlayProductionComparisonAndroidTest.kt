@@ -434,6 +434,12 @@ class OverlayProductionComparisonAndroidTest {
                         assertEquals("Complete panel surface fallback",expected,panels.first)
                         assertTrue("No embedded panel draw",panels.second>0L)
                     }
+                    if (atlasProof || rawProof) {
+                        assertTrue("Logical GPU cache exceeds per-worker budget",
+                            atlasStats.maxWorkerTextureBytes <= OVERLAY_SPRITE_BYTE_BUDGET)
+                        assertTrue("Padded upload scratch exceeds per-worker budget",
+                            atlasStats.maxWorkerUploadScratchBytes <= OVERLAY_SPRITE_BYTE_BUDGET)
+                    }
                     if (atlasProof) {
                         assertTrue("No actual overlay swaps for atlas comparison", atlasStats.frames > 0)
                         if (!candidate.atlas) assertEquals(0L, atlasStats.atlasFrames)
@@ -467,6 +473,8 @@ class OverlayProductionComparisonAndroidTest {
                         "fullRawRequested=${candidate.fullRaw} combinedRaw=${candidate.combinedRaw} fullRawViews=${fullRawPresented(root)} " +
                         "swappyRequested=${candidate.swappy} swappyFrames=${atlasStats.swappyFrames} " +
                         "fineTower=${candidate.fineTower} fineFrames=${atlasStats.fineFrames} incrementalUploads=${atlasStats.incrementalUploads} panelStrategy=${candidate.panelStrategy} panelActive=${panels.first} panelDraws=${panels.second} panelArea=${panels.third} " +
+                        "maxWorkerTextureBytes=${if(atlasProof||rawProof)atlasStats.maxWorkerTextureBytes else -1L} " +
+                        "maxWorkerUploadScratchBytes=${if(atlasProof||rawProof)atlasStats.maxWorkerUploadScratchBytes else -1L} " +
                         "runKind=$runKind block=$block chosen=$chosen peakPssKiB=$peakPss maxThermal=$maxThermal energyDeltaNWh=$energyDelta " +
                         "minChunkSubmissions=${if(sustained)minChunkSubmissions else -1L} seeks=$seeks displayHz=${activity.display?.refreshRate?:-1f}")
                 }
