@@ -118,4 +118,28 @@ assert.deepEqual(messages.at(-1),{type:'clockReply',kind:'clockReply',playbackId
   probeSequence:1,positionMs:12345,running:true,speed:1.5});
 video.seeking=true;before=messages.length;
 custom({senderId:'phone',data:probe});assert.equal(messages.length,before);
+// Saturate the actual transport with replayed, malformed and stale probes.
+video.seeking=false;
+before=messages.length;
+for(let i=0;i<600;i++)custom({senderId:'phone',data:probe});
+assert.equal(messages.length,before);
+const second={...probe,probeSequence:2};
+video.currentTime=NaN;
+custom({senderId:'phone',data:second});
+assert.equal(messages.length,before);
+video.currentTime=13;
+custom({senderId:'phone',data:second});
+assert.equal(messages.length,before+1);
+assert.equal(messages.at(-1).positionMs,13000);
+const nextEpoch={...probe,clockEpoch:1,probeSequence:1};
+custom({senderId:'phone',data:nextEpoch});
+assert.equal(messages.length,before+2);
+custom({senderId:'phone',data:{...second,probeSequence:999}});
+assert.equal(messages.length,before+2);
+mediaInfo={contentId:'timed',customData:{playbackId:'previous'}};
+custom({senderId:'phone',data:{...nextEpoch,probeSequence:2}});
+assert.equal(messages.length,before+2);
+mediaInfo={contentId:'timed',customData:{playbackId:'timed1'}};
+custom({senderId:'phone',data:{...nextEpoch,probeSequence:2}});
+assert.equal(messages.length,before+3);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');
