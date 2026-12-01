@@ -187,6 +187,8 @@ run_g0_gate() {
 }
 
 wait_for_android_services
+# Longer proof runs must retain start and terminal samples even if system logging is noisy.
+adb logcat -G 16M >/dev/null 2>&1 || echo "Log buffer resize unavailable; raw proof inventory still required."
 # Record actual guest resources, not just the requested AVD configuration.
 # This is a constrained x86 Android TV functional/stress proxy, NOT TCL GPU/codec proof.
 if [[ "${PITWALL_TEST_PROFILE:-}" == "tv31-lowram" ]]; then
@@ -515,9 +517,12 @@ cat "$texture_report" >> "$report"
 # Real clear shared-texture pixel check. An assumption skip on unsupported
 # emulator EGL is capability evidence only, never a physical GPU pass.
 async_report="${RUNNER_TEMP:?}/pitwall-async-latch-instrumentation.txt"
+adb logcat -c
 run_required_instrumentation \
   app.apexview.scene.SceneAsyncTextureLatchAndroidTest \
   'OK (1 test)' "$async_report" || failed_gates+=("SceneAsyncTextureLatchAndroidTest")
+adb logcat -d -s PitwallLatchProof:I '*:S' >> "$async_report"
+if ! grep -Eq "LATCH_PROOF_(ACTIVE|UNSUPPORTED)" "$async_report"; then failed_gates+=("SceneAsyncTextureLatchEvidence"); fi
 cat "$async_report" >> "$report"
 
 cast_report="${RUNNER_TEMP:?}/pitwall-baked-cast-instrumentation.txt"
@@ -545,8 +550,19 @@ cat "$delivery_report" >> "$report"
 run_extra_integration_gate() {
   local class_name="$1" count="$2" output
   output="${RUNNER_TEMP:?}/pitwall-extra-${class_name##*.}.txt"
+  adb logcat -c
   run_required_instrumentation "$class_name" "$count" "$output" ||
       failed_gates+=("${class_name##*.}")
+  case "$class_name" in
+    *ArchiveStartupPlaybackAndroidTest)
+      adb logcat -d -s PitwallArchiveProof:I '*:S' >> "$output"
+      for marker in ARCHIVE_MATCHED_SUMMARY ARCHIVE_VISIBLE_HANDOFF ARCHIVE_VISIBLE_ROLLBACK; do
+        grep -q "$marker" "$output" || failed_gates+=("$marker")
+      done ;;
+    *BakedCastEncodedAvAndroidTest)
+      adb logcat -d -s PitwallCastProof:I '*:S' >> "$output"
+      grep -q BAKED_REAL_AV_PROOF "$output" || failed_gates+=("BakedCastEncodedAvEvidence") ;;
+  esac
   cat "$output" >> "$report"
 }
 run_extra_integration_gate app.apexview.tiled.HevcSingleDecoderInstrumentationTest 'OK (2 tests)'
@@ -560,8 +576,18 @@ fi
 if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
   route_report="$RUNNER_TEMP/pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
   adb logcat -c
+  # Stream the relevant tag through the whole soak, rather than rely on
+  # the finite device log ring surviving >30 minutes of playback.
+  route_log="$RUNNER_TEMP/pitwall-route-soak-stream.log"
+  adb logcat -v brief -s PitwallR4Soak:I '*:S' > "$route_log" 2>&1 &
+  route_logger=$!
   run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
-  adb logcat -d -s PitwallR4Soak:I '*:S' >> "$route_report" || true
+  kill "$route_logger" 2>/dev/null || true
+  wait "$route_logger" 2>/dev/null || true
+  cat "$route_log" >> "$route_report"
+  if ! grep -q R4_ROUTE_SOAK_COMPLETE "$route_report"; then
+    adb logcat -d -s PitwallR4Soak:I '*:S' >> "$route_report" || true
+  fi
   if ! grep -q 'R4_ROUTE_SOAK_COMPLETE' "$route_report"; then failed_gates+=("R4RouteOwnershipSoakEvidence"); fi
   cat "$route_report" >> "$report"
 fi

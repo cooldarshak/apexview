@@ -86,6 +86,9 @@ case "$*" in
       *) echo 'OK (1 test)' ;;
     esac ;;
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
+  'logcat -d -s PitwallLatchProof:I '*) echo LATCH_PROOF_ACTIVE ;;
+  'logcat -d -s PitwallArchiveProof:I '*) echo ARCHIVE_MATCHED_SUMMARY; echo ARCHIVE_VISIBLE_HANDOFF; echo ARCHIVE_VISIBLE_ROLLBACK ;;
+  'logcat -d -s PitwallCastProof:I '*) echo BAKED_REAL_AV_PROOF ;;
   'logcat -d -s PitwallR4Soak:I '*) echo R4_ROUTE_SOAK_COMPLETE ;;
   'logcat -d -s PitwallOverlayTrial:I '*)
     scope="$(cat "$CURRENT_SCOPE")"

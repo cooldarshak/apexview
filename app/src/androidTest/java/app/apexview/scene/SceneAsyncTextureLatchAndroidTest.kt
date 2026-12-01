@@ -38,6 +38,7 @@ class SceneAsyncTextureLatchAndroidTest {
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
                 EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_NONE), 0, configs, 0, 1, count, 0))
+            if(count[0]<=0) android.util.Log.i("PitwallLatchProof","LATCH_PROOF_UNSUPPORTED reason=NO_EGL_CONFIG")
             assumeTrue(count[0] > 0)
             val config = requireNotNull(configs[0])
             context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
@@ -57,6 +58,7 @@ class SceneAsyncTextureLatchAndroidTest {
                 GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, param, GLES20.GL_CLAMP_TO_EDGE)
             owner = SceneAsyncTextureLatch.tryCreate(display, config, context, texture, false,
                 Handler(Looper.getMainLooper()))
+            if(owner==null) android.util.Log.i("PitwallLatchProof","LATCH_PROOF_UNSUPPORTED reason=SHARED_EGL_FENCE")
             assumeTrue("Device does not expose independent shared EGL fence admission", owner != null)
             val latch = requireNotNull(owner)
             val events = LinkedBlockingQueue<SceneAsyncTextureLatch.Event>()
@@ -140,6 +142,7 @@ class SceneAsyncTextureLatchAndroidTest {
                 val deadline=System.nanoTime()+9_000_000_000L
                 while(SceneGraphicsOwners.process.snapshot().values.any { it.backend=="LATCH_RETIRING" } && System.nanoTime()<deadline) Thread.sleep(25)
                 assertFalse("Real fence owner failed to retire",SceneGraphicsOwners.process.snapshot().values.any { it.backend=="LATCH_RETIRING" })
+                android.util.Log.i("PitwallLatchProof","LATCH_PROOF_ACTIVE realPixels=true delayedFenceRetired=true")
             }
         } finally {
             try { producer?.release() } finally {
