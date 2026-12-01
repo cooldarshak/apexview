@@ -124,11 +124,14 @@ internal class BakedCastGpuCapture(
                 if (!overlay.submit(targetSurface, width, height)) {
                     if (!main.postDelayed({ submitOverlay() }, 16L))
                         gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
-                } else gl.post {
-                    if (pending !== request) return@post
-                    request.placement = placement
-                    request.overlayRevision = revision
-                    complete(request)
+                } else {
+                    val submittedRevision=revision?.takeIf{it==overlay.reusableRevision()}
+                    gl.post {
+                        if (pending !== request) return@post
+                        request.placement = placement
+                        request.overlayRevision = submittedRevision
+                        complete(request)
+                    }
                 }
             } catch (error: Exception) {
                 gl.post { fail(request, error) }

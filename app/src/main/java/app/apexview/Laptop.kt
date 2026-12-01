@@ -1,5 +1,8 @@
 package app.apexview
 
+import app.apexview.scene.LocalBakedViewerRevisions
+import app.apexview.scene.BakedUnknownLayer
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -226,6 +229,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
         var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
         while (true) {
             val sampleEpoch=app.hudClockEpoch
+            if(sharedHudClock!=null && sharedHudClock.epoch.value!=sampleEpoch){delay(16L);continue}
             val now = sharedHudClock?.metadata?.value ?: app.mapTimeMs() ?: 0L
             // Capture mutable Compose state on main before entering the worker.
             // Newly loaded speed data must still appear at a paused playhead.
@@ -306,15 +310,17 @@ internal fun TimingTowerContents(
                     .coerceIn((minimumRowHeight / contentScale).coerceAtMost(ROW_HEIGHT.value), ROW_HEIGHT.value).dp
             }
             var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
-            val alternate = rendererMode != OverlayRendererMode.COMPOSE && !nativeFailed
+            val bakedOwned=LocalBakedViewerRevisions.current!=null
+            val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
             val cache=if(alternate)remember(density,direction){TowerSpriteCache(density,direction)}else null
             val panelWidth=with(baseDensity){maxWidth.toPx()}
             val panelHeight=with(baseDensity){maxHeight.toPx()}
-            val rawComplete=alternate && rendererMode==OverlayRendererMode.GLES &&
-                OverlayAtlasExperiment.rawSurface && OverlayAtlasExperiment.completeRawTower &&
+            val rawComplete=alternate && (bakedOwned || (rendererMode==OverlayRendererMode.GLES &&
+                OverlayAtlasExperiment.rawSurface && OverlayAtlasExperiment.completeRawTower)) &&
                 panelWidth>0f && panelHeight>0f && panelWidth*panelHeight<=1024f*1024f
+            if(bakedOwned&&!rawComplete)BakedUnknownLayer()
             val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
             Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)) {
             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp)) {
@@ -400,7 +406,8 @@ internal fun TimingTowerContents(
                         OverlaySpriteFrame(width,height,out)
                     }
                 }
-                OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true){
+                if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source){nativeFailed=true}
+                else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true){
                     nativeFailed=true
                 }
             }

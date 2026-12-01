@@ -38,15 +38,17 @@ internal class BakedCastOverlay(
     // Enable only for an explicitly owned immutable/simple overlay proof.
     private val exactRevisionReuse: Boolean = false,
     private val transitiveRevision: (() -> List<Long>?)? = null,
+    private val viewerRevisions:BakedViewerRevisions?=null,
 ) {
     private val content = RenderNode("PitwallCastViewerLayers")
     private var revision = 0L
     private var recorded = false
     fun reusableRevision(): BakedOverlayRevision? {
-        if (!exactRevisionReuse || !hasRecordedFrame()) return null
+        if ((!exactRevisionReuse && viewerRevisions==null) || !hasRecordedFrame()) return null
         // Root-only reuse is reserved for the direct immutable fixture. A
         // supplied provider returning null means incomplete child coverage.
-        val descendants = transitiveRevision?.let { it() ?: return null } ?: emptyList()
+        val descendants = if(viewerRevisions!=null) viewerRevisions.revision()?:return null
+            else transitiveRevision?.let { it() ?: return null } ?: emptyList()
         if(descendants.size>128) return null
         return BakedOverlayRevision(revision,descendants.toList())
     }
@@ -62,6 +64,7 @@ internal class BakedCastOverlay(
             return
         }
         recorded = false
+        viewerRevisions?.invalidate()
         revision++
         try {
             content.setPosition(0, 0, width, height)
@@ -74,6 +77,7 @@ internal class BakedCastOverlay(
                 content.endRecording()
             }
             recorded = true
+            viewerRevisions?.recorded()
         } catch (failure: Throwable) {
             // An interrupted recording may still have a valid-looking native
             // display list. It is not a complete frame or reusable revision.
@@ -100,7 +104,7 @@ internal class BakedCastOverlay(
         return true
     }
 
-    fun clear() { recorded = false; revision++; content.discardDisplayList() }
+    fun clear() { recorded = false; viewerRevisions?.invalidate(); revision++; content.discardDisplayList() }
 }
 
 @Composable

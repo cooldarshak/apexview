@@ -1,5 +1,8 @@
 package app.apexview
 
+import app.apexview.scene.LocalBakedViewerRevisions
+import app.apexview.scene.BakedUnknownLayer
+
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -505,6 +508,7 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
             lockFocused = lockFocused,
         )
         if (showControls && showLockControl) {
+            BakedUnknownLayer()
             MapControls(app, timing) { lockFocused = it }
         }
     }
@@ -817,8 +821,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val scLabel = remember(measurer) { measurer.label("SC", 8.sp) }
     val direction = LocalLayoutDirection.current
     var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
+    val bakedOwned=LocalBakedViewerRevisions.current!=null
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
-    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose) && !nativeMarkerFailed) {
+    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose || bakedOwned) && !nativeMarkerFailed) {
         remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedMapMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
                 names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity)
@@ -917,11 +922,12 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val rasterHeight=height.roundToInt()
     // Leave half the existing bounded sprite budget for moving markers.
     // Animated flags and translucent panels keep their established path.
-    val completeRaw=OverlayAtlasExperiment.completeRawMap &&
-        OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES &&
+    val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap &&
+        OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES)) &&
         markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity==1f &&
         !flags.track.ending && rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
         rasterWidth.toLong()*rasterHeight*4<=OVERLAY_SPRITE_BYTE_BUDGET/2
+    if(bakedOwned&&!completeRaw)BakedUnknownLayer()
     val baseAsset=if(completeRaw) remember(circuit,events,rasterWidth,rasterHeight,density,direction) {
         OverlaySpriteAsset(rasterWidth,rasterHeight,density,direction) { circuit();events() }
     }else null
@@ -1016,6 +1022,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
                         (composeNodes.recordings - before).toInt())
                 }
+            } else if(bakedOwned&&completeRaw){
+                BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
             } else key(completeRaw) {
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = if(completeRaw)"track-full-raw" else "track",
                     rawRequired=completeRaw) { nativeMarkerFailed = true }
@@ -1642,7 +1650,8 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
         count
     }
     var nativeMarkerFailed by remember(rendererMode, ribbon) { mutableStateOf(false) }
-    val markerScene = if (rendererMode != OverlayRendererMode.COMPOSE && !nativeMarkerFailed) {
+    val bakedOwned=LocalBakedViewerRevisions.current!=null
+    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeMarkerFailed) {
         remember(timing.drivers, timing.showsPushLaps, names, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedEdgeMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
                 names, dotSizeDp, density, direction, scLabel, opacity)
@@ -1672,10 +1681,11 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     // Exact static/flag painters, never flatten fractional ModulateAlpha or
     // animated ending flags. Oversize/raw-ineligible panels keep all original
     // layers and the supported marker-only renderer.
-    val completeRaw=OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
-        rendererMode==OverlayRendererMode.GLES && markerScene!=null && opacity==1f &&
+    val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+        rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity==1f &&
         !flags.track.ending && rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
         rasterWidth.toLong()*rasterHeight*4L<=OVERLAY_SPRITE_BYTE_BUDGET/2L
+    if(bakedOwned&&!completeRaw)BakedUnknownLayer()
     val baseAsset=if(completeRaw)remember(circuit,events,rasterWidth,rasterHeight,density,direction){
         OverlaySpriteAsset(rasterWidth,rasterHeight,density,direction){circuit();events()}
     }else null
@@ -1736,7 +1746,8 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 baseAsset?.let{sprites.add(0,OverlaySpritePlacement(it,0f,0f))}
                 OverlaySpriteFrame(w, h, sprites)
             }.withRevision{sharedClock?.epoch?.value?:0L}
-            key(completeRaw){
+            if(bakedOwned&&completeRaw)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeMarkerFailed=true}
+            else key(completeRaw){
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,
                     role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw){nativeMarkerFailed=true}
             }

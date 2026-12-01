@@ -1,5 +1,8 @@
 package app.apexview
 
+import app.apexview.scene.LocalBakedViewerRevisions
+import app.apexview.scene.BakedUnknownLayer
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -390,10 +393,12 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
     val rasterWidth=width.roundToInt()
     val rasterHeight=height.roundToInt()
     // Exact painter order with a bounded background/arc/geometry budget.
-    val completeRaw=OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
-        rendererMode==OverlayRendererMode.GLES && !nativeFailed && opacity==1f &&
+    val bakedOwned=LocalBakedViewerRevisions.current!=null
+    val completeRaw=(bakedOwned || (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
+        rendererMode==OverlayRendererMode.GLES)) && !nativeFailed && opacity==1f &&
         rasterWidth in 1..1022 && rasterHeight in 1..1022 &&
         rasterWidth.toLong()*rasterHeight*4L*(if(chosen!=null&&ghost!=null)3L else 1L)<=OVERLAY_SPRITE_BYTE_BUDGET/2L
+    if(bakedOwned&&!completeRaw)BakedUnknownLayer()
     val textCapture=if(completeRaw)remember(density,layoutDirection){HudTowerTextCapture(density,layoutDirection)}else null
     val geometryPaint:DrawScope.()->Unit=remember(geometryKey){
         {
@@ -604,7 +609,8 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
             }
             OverlaySpriteFrame(w,h,out)
         }.withRevision{textCapture.revision}
-        OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true){nativeFailed=true}
+        if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source){nativeFailed=true}
+        else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="pit-full-raw",rawRequired=true){nativeFailed=true}
     }
     }
 }
