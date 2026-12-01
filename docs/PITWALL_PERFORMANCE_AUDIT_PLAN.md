@@ -6268,3 +6268,12 @@ HUD-02 candidate and parity/real-video comparison wired. Existing 61 legacy tria
 HUD-05 bounded age/damage candidate, native EGL extension bridge and MAP/TOWER A/B wiring. 69 trials per API31; all old cases preserved. Window-surface correctness and Android CI pending. Do not dispatch before full HUD scope coding complete.
 
 HUD-03 scheduling coordinator and HUD-07 isolated ADPF atlas comparison added; separate HUD shard keeps long old tests intact. 73 trials/profile. Full independent surfaces, combined target, Swappy, sustained and visual proof remain open. No intermediate dispatch.
+
+
+## 2026-12-01: consolidated HUD / B972 / R4 audit and full validation dispatch
+
+Scope: HUD-01–07, B972-01–13 and R4-01–08; source ledger checkpoint 12 is authored, not device acceptance. Keep Architecture G, DRM/entitlement, single/multiple decoder, mobile/TV, Google/Pitwall Cast, captions/audio and all existing tests. No default renderer promotion or release publication.
+
+Audit of exact source bbd8b064: independent host suite initially 226/235 passed, nine obsolete wiring/watchdog assertions failed. Updated assertions to enforce current generation-scoped recording, authoritative empty replay semantics, renderer/clip/epoch paths, exact complete Android test inventory, and fail-closed timeout handling. All 235 host tests passed after both audit batches, along with both JavaScript Cast protocol suites. Added mandatory browser pixel proof and lint; captured archive handoff/AV metrics, distinguished active vs unsupported independent EGL fence proof, streamed sustained evidence and bounded deep proof timeouts. Commits b38dfe8 and f0ade22.
+
+Run 991 (46679305794) stopped before SDK setup on the coordinated-change contract because this sole consolidated plan had not been updated; inventory and contract unit tests passed. Corrected here without bypassing any gate. Dispatch a new exact-source internal emulator proof with deep comparisons and parallel complete inventory (API31 phone, constrained API31 Android TV, API36 compatibility). Build 988 (46565407214) is last green baseline; 989/990 cancelled. No compile, real emulator or physical results from the audited revision are established yet. Retain all raw artifacts; compare matched fixture/candidate phases, CPU/PSS/codec submissions/actual compositor timestamps only where measured. SwiftShader is not physical TCL/S22 GPU, HWC, Widevine, refresh/power/thermal proof. No performance or defect-free claim until evidence. Actual physical device acceptance remains outstanding.
