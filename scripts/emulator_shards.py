@@ -11,7 +11,7 @@ PROFILES = {
     "tv31-lowram": (31, "android-tv", "x86", "tv_1080p", "2048M"),
     "phone36": (36, "google_apis", "x86_64", "pixel_2", "3072M"),
 }
-SHARDS = ("integration", "smoke25", "long50", "history-cadence", "hud50")
+SHARDS = ("integration", "smoke25", "long50", "history-cadence", "hud50", "surface50")
 def matrix(layout, proof):
     if layout not in ("serial", "parallel", "equivalence") or (layout != "serial" and not proof):
         raise ValueError("parallel/equivalence allowed only for non-distributable proof")
@@ -31,7 +31,7 @@ def gate(name, count, scope="", proof=""):
 def expected_gates(mode, proof):
     g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
           gate("ArchitectureGBAndroidTest",15)]
-    sprite = gate("OverlaySpriteRendererAndroidTest",6)
+    sprite = gate("OverlaySpriteRendererAndroidTest",7)
     tls = gate("PitwallTlsAndroidTest",2)
     if mode == "tls-only":
         return g0 + [sprite,tls]
@@ -45,18 +45,20 @@ def expected_gates(mode, proof):
     history = [gate("OverlayProductionComparisonAndroidTest",1,"BOTH",p) for p in ("history50","cadence50")]
     hud = [gate("OverlayProductionComparisonAndroidTest",1,s,"atlas50") for s in ("MAP","TOWER")]
     hud += [gate("OverlayProductionComparisonAndroidTest",1,"BOTH","coord50")]
-    return {"full":integration+smoke+long+history+hud, "integration":integration,
-            "smoke25":smoke,"long50":long,"history-cadence":history,"hud50":hud}[mode]
+    surfaces=[gate("OverlayProductionComparisonAndroidTest",1,s,"surface50") for s in ("MAP","TOWER","BOTH")]
+    return {"full":integration+smoke+long+history+hud+surfaces, "integration":integration,
+            "smoke25":smoke,"long50":long,"history-cadence":history,"hud50":hud,"surface50":surfaces}[mode]
 
 def expected_trials(mode):
     smoke = [( "smoke25",scope,i) for scope,n in (("BOTH",18),("MAP",18),("TOWER",6)) for i in range(1,n+1)]
     smoke += [("smoke25","OFF",i) for i in (1,6)]
     long = [("long50",scope,i) for scope,n in (("OFF",1),("BOTH",3),("MAP",4),("TOWER",2)) for i in range(1,n+1)]
     history = [(p,"BOTH",i) for p,n in (("history50",2),("cadence50",5)) for i in range(1,n+1)]
-    hud = [("atlas50",s,i) for s in ("MAP","TOWER") for i in (1,2,3,4,5)]
+    hud = [("atlas50",s,i) for s,n in (("MAP",7),("TOWER",8)) for i in range(1,n+1)]
     hud += [("coord50","BOTH",i) for i in (1,2)]
-    return {"full":smoke+long+history+hud,"smoke25":smoke,"long50":long,"history-cadence":history,
-            "hud50":hud,"integration":[],"tls-only":[]}[mode]
+    surfaces=[("surface50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
+    return {"full":smoke+long+history+hud+surfaces,"smoke25":smoke,"long50":long,"history-cadence":history,
+            "hud50":hud,"surface50":surfaces,"integration":[],"tls-only":[]}[mode]
 
 def digest(path):
     with Path(path).open("rb") as f:
@@ -91,7 +93,25 @@ def raw_trials(root):
                 ticks,shared,hinted=(int(d[k]) for k in ("coordinatedTicks","sharedTicks","hintedFrames"))
                 require(0<=shared<=ticks and (ticks>0 if requested else ticks==0),"invalid coordinated tick proof")
                 require(0<=hinted<=frames and (d["hints"]=="true" or hinted==0),"invalid hint proof")
-                fields += ("atlasRequested","instancingRequested","damageRequested","coordinatedRequested")
+                raw=not coord and d["trial"]=="6"
+                swappy=not coord and d["trial"]=="7"
+                fine=not coord and d["trial"]=="8"
+                require(d["rawRequested"]==str(raw).lower() and d["swappyRequested"]==str(swappy).lower()
+                    and d["fineTower"]==str(fine).lower(),"wrong extra HUD candidate")
+                require(0<=int(d["rawViews"])<=int(raw),"invalid raw surface proof")
+                require(0<=int(d["swappyFrames"])<=frames and (swappy or int(d["swappyFrames"])==0),"invalid Swappy proof")
+                require(0<=int(d["fineFrames"])<=frames and (fine or int(d["fineFrames"])==0),"invalid fine-region proof")
+                require(int(d["incrementalUploads"])>=0,"invalid incremental upload proof")
+                fields += ("atlasRequested","instancingRequested","damageRequested","coordinatedRequested",
+                           "rawRequested","swappyRequested","fineTower")
+            if d["proof"]=="surface50":
+                strategy=int(d["trial"])-1
+                require(d["panelStrategy"]==str(strategy),"wrong panel strategy")
+                expected=0 if strategy==0 else 1 if strategy==2 or d["scope"]!="BOTH" else 2
+                require(int(d["panelActive"])==expected,"panel fallback or duplicate producer")
+                require((int(d["panelDraws"])>0 and int(d["panelArea"])>0) if expected else
+                        int(d["panelDraws"])==int(d["panelArea"])==0,"missing panel draw proof")
+                fields+=("panelStrategy",)
             key = [d[k] for k in fields]
             long = d["proof"] != "smoke25"
             require(d["fixture"] == ("22drivers_22rows_clear_atlas50" if long else "22drivers_22rows_clear2tile"),"wrong fixture")

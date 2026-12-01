@@ -521,6 +521,8 @@ private fun ViewerLayers(
     captureCaptions: Boolean,
 ) {
     val density = LocalDensity.current
+    val sharedHudClock=rememberHudMediaClock(app)
+    androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock) {
         Box(Modifier.fillMaxSize().recordBakedCastOverlay(captureOverlay, showOnSender = !controllerOnly)) {
         if (captureCaptions && !app.castPlaybackHandedOff && !app.externalDisplayActive) {
             Box(Modifier.fillMaxSize().then(videoTransform)) { ViewerComposedCaptions(app) }
@@ -734,6 +736,7 @@ private fun ViewerLayers(
         }
         }
 
+    }
 }
 
 @Composable

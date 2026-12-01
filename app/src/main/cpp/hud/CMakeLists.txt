@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(pitwall_hud_swappy LANGUAGES CXX)
+find_package(games-frame-pacing REQUIRED CONFIG)
+add_library(pitwall_hud_swappy SHARED hud_swappy.cpp)
+target_compile_features(pitwall_hud_swappy PRIVATE cxx_std_17)
+target_link_libraries(pitwall_hud_swappy PRIVATE games-frame-pacing::swappy_static android EGL log)

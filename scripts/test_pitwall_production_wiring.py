@@ -706,7 +706,7 @@ class ProductionWiringTests(unittest.TestCase):
         tv = next(r for r in profiles if r["profile_id"] == "tv31-lowram")
         self.assertEqual((tv["target"],tv["arch"],tv["ram"]),("android-tv","x86","2048M"))
         self.assertIn("scripts/run_rendernode_instrumentation.sh", matrix)
-        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]", publish)
+        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep]", publish)
         self.assertIn('test "$M75_RESULT" = success', publish)
         self.assertIn('test "$M66_RESULT" = success', publish)
         self.assertIn("needs.build.result == 'success'", publish)

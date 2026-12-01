@@ -18,7 +18,8 @@ import java.nio.ByteOrder
 internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val atlasRequested: Boolean = false,
     private val instancingRequested: Boolean = false,
-    private val damageRequested: Boolean = false) : AutoCloseable {
+    private val damageRequested: Boolean = false,
+    swappyActivity:android.app.Activity?=null) : AutoCloseable {
     private val lease = SceneEglDisplays.acquire()
     private val display = lease.display
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -52,8 +53,13 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private var pendingDamage:HudDamageHistory.Plan?=null
     var lastUsedDamage=false
         private set
+    private var swappy:HudSwappy?=null
+    var lastUsedSwappy=false
+        private set
     private var closed = false
     var uploads = 0L
+        private set
+    var incrementalUploads=0L
         private set
     var lastDrawCalls = 0
         private set
@@ -133,6 +139,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
             GL.glClearColor(0f, 0f, 0f, 0f)
+            if(swappyActivity!=null && surface is android.view.Surface && !damageRequested)
+                swappy=HudSwappy.open(swappyActivity,surface)
         } catch (error: Exception) {
             runCatching { close() }; throw error
         }
@@ -204,6 +212,34 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         if (!atlasRequested || frame.sprites.isEmpty()) return false
         if (atlasTexture != 0 && frame.sprites.all { atlasRegions.containsKey(it.asset) }) return true
         val assets = frame.sprites.map { it.asset }.distinct()
+        // Telemetry often replaces a texture with an equal-sized one. Reuse
+        // obsolete slots without reallocating/reuploading unchanged assets.
+        if(atlasTexture!=0) {
+            val needed=assets.toHashSet()
+            val free=atlasRegions.entries.filter{it.key !in needed}.toMutableList()
+            val replacements=ArrayList<Triple<OverlaySpriteAsset,OverlaySpriteAsset,OverlayAtlasRegion>>()
+            var fits=true
+            for(asset in assets) if(asset !in atlasRegions) {
+                val index=free.indexOfFirst{it.value.width==asset.width&&it.value.height==asset.height}
+                if(index<0){fits=false;break}
+                val old=free.removeAt(index)
+                replacements+=Triple(old.key,asset,old.value)
+            }
+            if(fits) {
+                try {
+                    GL.glBindTexture(GL.GL_TEXTURE_2D,atlasTexture)
+                    for((old,new,region) in replacements) {
+                        uploadAtlasAsset(new,region)
+                        atlasRegions.remove(old);atlasRegions[new]=region
+                        incrementalUploads++
+                    }
+                    return true
+                }catch(error:Exception) {
+                    clearAtlas()
+                    repeat(8){GL.glGetError()}
+                }
+            }
+        }
         val maxSide = IntArray(1)
         GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE,maxSide,0)
         val layout = OverlayAtlasLayout.pack(assets.map { it.width to it.height }, minOf(1024,maxSide[0]))
@@ -351,7 +387,12 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     fun swap() {
         check(!closed)
         val plan=pendingDamage
-        if(lastUsedDamage && plan!=null) {
+        lastUsedSwappy=false
+        val pacing=swappy
+        if(pacing!=null) {
+            check(pacing.swap()) { "HUD Swappy swap failed" }
+            lastUsedSwappy=true
+        } else if(lastUsedDamage && plan!=null) {
             val (x,y,w,h)=plan.repaint.egl(plan.height)
             // A failed damage swap cannot be retried as a second ordinary swap;
             // the worker's established fallback retires this EGL owner.
@@ -364,6 +405,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         if (closed) return
         closed = true
         try {
+            swappy?.close();swappy=null
             if (context != EGL14.EGL_NO_CONTEXT && window != EGL14.EGL_NO_SURFACE &&
                 EGL14.eglMakeCurrent(display, window, window, context)) {
                 clearIndividualTextures()

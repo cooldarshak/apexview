@@ -31,6 +31,10 @@ on:
         description: "Compile internal test APKs and run Android emulator gates; never publish installable APKs"
         type: boolean
         default: false
+      hud_deep_proof:
+        description: "Repeat shortlisted HUD candidates, sustained ADPF and seek endurance (internal proof only)"
+        type: boolean
+        default: false
       android_test_layout:
         description: "Serial control, parallel shards, or both for exact-source equivalence (proof only)"
         type: choice
@@ -638,6 +642,12 @@ jobs:
           ls -lh "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
 
+      - name: Prepare proof-only HUD frame pacing
+        if: inputs.android_emulator_proof_only == true
+        run: |
+          sdkmanager "cmake;3.22.1"
+          echo 'PITWALL_ENABLE_HUD_SWAPPY=1' >> "$GITHUB_ENV"
+
       - name: Assemble debug APK
         id: assemble_apks
         if: success()
@@ -659,7 +669,7 @@ jobs:
           test -s app/build/outputs/mapping/benchmark/mapping.txt
           python3 scripts/apk_footprint_audit.py --debug app/build/outputs/apk/debug/app-debug.apk --benchmark app/build/outputs/apk/benchmark/app-benchmark.apk --output "$report/current.json"
           if [[ "${{ inputs.android_emulator_proof_only }}" == "true" ]]; then
-            python3 scripts/verify_minified_native_packaging.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk > "$report/minified-native-packaging.json"
+            python3 scripts/verify_minified_native_packaging.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk --require-swappy > "$report/minified-native-packaging.json"
           fi
           cp app/build/outputs/mapping/benchmark/{mapping,usage,seeds,configuration}.txt "$report/" 2>/dev/null || {
             for file in usage seeds configuration; do
@@ -1008,9 +1018,110 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  hud_select:
+    needs: [build, g0_emulator]
+    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: g0-instrumentation-api-*
+          path: ${{ runner.temp }}/screen
+      - id: select
+        env:
+          TEST_LAYOUT: ${{ inputs.android_test_layout }}
+        run: python3 scripts/hud_deep_proof.py select "$RUNNER_TEMP/screen" "$TEST_LAYOUT" "$GITHUB_SHA" "$RUNNER_TEMP/selection.json" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hud-deep-selection
+          path: ${{ runner.temp }}/selection.json
+          if-no-files-found: error
+
+  hud_deep:
+    needs: [build, hud_select]
+    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.hud_select.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix: ${{ fromJSON(needs.hud_select.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download exact build's encrypted internal test bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs and check manifest
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+            echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: hud-deep-selection
+          path: ${{ runner.temp }}/hud-selection
+      - name: Execute repeated or sustained HUD proof
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          HUD_PROFILE: ${{ matrix.profile_id }}
+          HUD_KIND: ${{ matrix.kind }}
+          HUD_FAMILY: ${{ matrix.family }}
+          HUD_SCOPE: ${{ matrix.scope }}
+          HUD_CHOSEN: ${{ matrix.chosen }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: bash scripts/run_hud_deep_proof.sh
+      - name: Seal exact bundle and deep trial evidence
+        env:
+          JOB_ID: ${{ matrix.id }}
+        run: python3 scripts/hud_deep_proof.py seal "$RUNNER_TEMP/hud-deep" "$RUNNER_TEMP/hud-selection/selection.json" "$JOB_ID" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hud-deep-${{ matrix.id }}
+          path: ${{ runner.temp }}/hud-deep
+          if-no-files-found: error
+
   g0_publish:
     name: G.0 final APK publication gate
-    needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof]
+    needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1048,6 +1159,35 @@ jobs:
         run: |
           python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA"
           python3 scripts/analyze_hud_candidates.py "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA" "$RUNNER_TEMP/pitwall-hud-comparison.json"
+      - name: Require requested deep proof
+        if: ${{ inputs.hud_deep_proof == true }}
+        env:
+          SELECT_RESULT: ${{ needs.hud_select.result }}
+          DEEP_RESULT: ${{ needs.hud_deep.result }}
+        run: |
+          test "$SELECT_RESULT" = success
+          test "$DEEP_RESULT" = success
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.hud_deep_proof == true }}
+        with:
+          name: hud-deep-selection
+          path: ${{ runner.temp }}/hud-selection
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.hud_deep_proof == true }}
+        with:
+          pattern: hud-deep-*
+          path: ${{ runner.temp }}/hud-deep-results
+      - name: Verify all repeated and sustained evidence
+        if: ${{ inputs.hud_deep_proof == true }}
+        env:
+          TEST_LAYOUT: ${{ inputs.android_test_layout }}
+        run: python3 scripts/hud_deep_proof.py finish "$RUNNER_TEMP/hud-deep-results" "$RUNNER_TEMP/hud-selection/selection.json" "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$GITHUB_SHA" "$RUNNER_TEMP/hud-deep-comparison.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.hud_deep_proof == true }}
+        with:
+          name: hud-deep-comparison
+          path: ${{ runner.temp }}/hud-deep-comparison.json
+          if-no-files-found: error
       - name: Retain matched HUD screening report
         uses: actions/upload-artifact@v4
         with:

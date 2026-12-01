@@ -7,7 +7,7 @@ from emulator_shards import matrix, expected_gates, expected_trials, SHARDS, sea
 
 class ShardsTest(unittest.TestCase):
     def test_layouts(self):
-        for layout,n in (("serial",3),("parallel",11),("equivalence",13)):
+        for layout,n in (("serial",3),("parallel",13),("equivalence",15)):
             rows=matrix(layout,True)["include"]
             self.assertEqual(len(rows),n)
             self.assertEqual(len({r["artifact_id"] for r in rows}),n)
@@ -19,8 +19,8 @@ class ShardsTest(unittest.TestCase):
                 Counter(g for s in SHARDS for g in expected_gates(s,proof)))
         self.assertEqual(Counter(expected_trials("full")),
             Counter(t for s in SHARDS for t in expected_trials(s)))
-        self.assertEqual(len(expected_trials("full")),73)
-        self.assertEqual(len(set(expected_trials("full"))),73)
+        self.assertEqual(len(expected_trials("full")),85)
+        self.assertEqual(len(set(expected_trials("full"))),85)
     def test_unknown_layout(self):
         with self.assertRaises(ValueError): matrix("invalid",True)
 
@@ -54,6 +54,11 @@ class ShardsTest(unittest.TestCase):
                         line+=f" instancingRequested={boolean(inst)} instancedFrames={20 if inst else 0}"
                         line+=f" damageRequested={boolean(damage)} damagedFrames={20 if damage else 0}"
                         line+=f" coordinatedRequested={boolean(coordinated)} coordinatedTicks={20 if coordinated else 0} sharedTicks={10 if coordinated else 0} hintedFrames={20 if hints else 0}"
+                        line+=f" rawRequested={boolean(hud and i==6)} rawViews={1 if hud and i==6 else 0} swappyRequested={boolean(hud and i==7)} swappyFrames={20 if hud and i==7 else 0} fineTower={boolean(hud and i==8)} fineFrames={20 if hud and i==8 else 0} incrementalUploads=0"
+                    if "proof=surface50 " in line:
+                        strategy=int(line.split(" trial=")[1].split()[0])-1
+                        active=0 if strategy==0 else 2 if strategy==1 and "scope=BOTH " in line else 1
+                        line+=f" panelStrategy={strategy} panelActive={active} panelDraws={20 if active else 0} panelArea={100 if active else 0}"
                     enriched.append(line)
                 lines=enriched
                 (d/"pitwall-overlay-production-test.txt").write_text("\n".join(lines)+"\n")

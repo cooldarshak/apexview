@@ -25,6 +25,8 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     }
 }
 
+val hudSwappyProof = System.getenv("PITWALL_ENABLE_HUD_SWAPPY") == "1"
+
 android {
     namespace = "app.apexview"
     // Compose 1.13 and Material3 1.5 AAR metadata require Android API 37.
@@ -162,7 +164,16 @@ android {
         }
     }
 
+    if (hudSwappyProof) {
+        ndkVersion = "28.2.13676358"
+        externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
+        defaultConfig {
+            ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
+            externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
+        }
+    }
     buildFeatures {
+        if (hudSwappyProof) prefab = true
         compose = true
         buildConfig = true
     }
@@ -170,6 +181,7 @@ android {
 
 dependencies {
     val media3 = "1.11.1"
+    if (hudSwappyProof) implementation("androidx.games:games-frame-pacing:2.1.3")
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")

@@ -207,7 +207,8 @@ internal class TowerVisibleTextCache(private val maxRows: Int = 32) {
 /** One painter for the control and both panel-level candidates. */
 private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, widthCache: TowerTextWidthCache,
     region: Int, pixelWidth: Float, pixelHeight: Float, unit: Float, fontScale: Float,
-    driver: DriverInfo?, state: CardState, tyre: Tyre?, highlight: Boolean, content: TowerRowText) {
+    driver: DriverInfo?, state: CardState, tyre: Tyre?, highlight: Boolean, content: TowerRowText,
+    basePart:Int=-1) {
     val (name, lastLap, bestLap, position, interval, leader, gearText, speed, sectors) = content
     val rowVisualHeight = pixelHeight / unit
     val mid = rowVisualHeight / 2f
@@ -246,7 +247,7 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
 
     when (region) {
         0 -> {
-            if (highlight || state.retired) {
+            if ((basePart==-1 || basePart==0) && (highlight || state.retired)) {
                 paint.color = Color.White.copy(
                     alpha = if (highlight) .12f else .025f
                 ).toArgb()
@@ -256,6 +257,7 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
                     rowVisualHeight, 3f, 3f, paint
                 )
             }
+            if(basePart==-1 || basePart==1) {
             val delta = state.positionChange ?: 0
             label(position, 9f, if (delta == 0) mid else upper,
                 12f, 18f, bold = true, centered = true)
@@ -272,10 +274,14 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
                 22f, mid - badge, 64f, mid + badge, 3f, 3f, paint
             )
             label(name, 43f, mid, 10f, 40f, bold = true, centered = true)
+            }
+            if(basePart==-1 || basePart==2) {
             ring(79f, upper, radius, Color(0xFF28A8F8))
             label(gearText, 79f, upper, 8f, radius * 2,
                 bold = true, centered = true)
             label(speed, 79f, lower, 8f, 29f, secondary, centered = true)
+            }
+            if(basePart==-1 || basePart==3) {
             label("LAST", 96f, upper, 6f, 18f, secondary)
             label("BEST", 96f, lower, 6f, 18f, secondary)
             label(lastLap, 115f, upper, 9f, 40f,
@@ -286,6 +292,7 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
             label("LDR", 158f, lower, 6f, 13f, secondary)
             label(interval, 172f, upper, 8f, 29f)
             label(leader, 172f, lower, 8f, 29f, secondary)
+            }
         }
         1 -> {
             sectors.forEachIndexed { index, sector ->
@@ -336,7 +343,8 @@ internal fun towerSpriteBaseRight(width: Int, unit: Float, highlight: Boolean, r
     if (highlight || retired) width else ceil(203f * unit).toInt().coerceIn(0, width)
 
 /** Bounded immutable visual regions for one visible tower panel, not one GL worker per driver. */
-internal class TowerSpriteCache(private val density: Density, private val direction: LayoutDirection) {
+internal class TowerSpriteCache(private val density: Density, private val direction: LayoutDirection,
+    private val fine:Boolean=OverlayAtlasExperiment.fineTower) {
     private data class Key(val visual: Any, val region: Int, val width: Int, val height: Int, val left: Int, val right: Int)
     private val assets = LinkedHashMap<Key, OverlaySpriteAsset>(128, .75f, true)
     private var bytes = 0L
@@ -355,15 +363,13 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         if (unit <= 0f) return
         val content = textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
-        val visual = arrayOf(keys.base, keys.sectors, keys.tyre)
-        for (region in 0..2) {
-            val left = when (region) { 0 -> 0; 1 -> floor(200f * unit).toInt(); else -> floor(330f * unit).toInt() }
-            val right = when (region) { 0 -> towerSpriteBaseRight(width, unit, highlight, state.retired); 1 -> ceil(332f * unit).toInt(); else -> ceil(361f * unit).toInt() }.coerceAtMost(width)
+        fun appendRegion(region:Int,part:Int,visual:Any,left:Int,right:Int) {
+            val boundedRight=right.coerceAtMost(width)
             // Split wide regions so asset dimensions stay bounded, including landscape resize.
             var x = left
-            while (x < right) {
-                val end = minOf(right, x + 1024)
-                val key = Key(visual[region], region, width, height, x, end)
+            while (x < boundedRight) {
+                val end = minOf(boundedRight, x + 1024)
+                val key = Key(visual, region*8+part+1, width, height, x, end)
                 val offset = x
                 val a = assets[key] ?: OverlaySpriteAsset(end - offset, height, density, direction) {
                     val canvas = drawContext.canvas.nativeCanvas
@@ -371,9 +377,10 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                     try {
                         canvas.translate(-offset.toFloat(), 0f)
                         drawTowerRegion(canvas, paint, widthCache, region, width.toFloat(), height.toFloat(),
-                            unit, towerFontScale, driver, state, tyre, highlight, content)
+                            unit, towerFontScale, driver, state, tyre, highlight, content,part)
                     } finally { canvas.restoreToCount(saved) }
                 }.also {
+                    if(fine&&part>=0)it.markFineTowerRegion()
                     assets[key] = it
                     bytes += it.bytes
                     while (assets.size > 128 || bytes > OVERLAY_SPRITE_BYTE_BUDGET) {
@@ -386,5 +393,19 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                 x = end
             }
         }
+        val base=keys.base
+        if(!fine) appendRegion(0,-1,base,0,towerSpriteBaseRight(width,unit,highlight,state.retired))
+        else {
+            // Each painter subset has its own exact content key. Do not
+            // re-rasterize the driver badge, lap fields or tyres on speed-only updates.
+            if(highlight||state.retired) appendRegion(0,0,listOf(highlight,state.retired),0,width)
+            appendRegion(0,1,listOf(base.name,base.position,base.positionChange,base.teamColor),
+                0,ceil(69f*unit).toInt())
+            appendRegion(0,2,listOf(base.gear,base.speed),floor(60f*unit).toInt(),ceil(98f*unit).toInt())
+            appendRegion(0,3,listOf(base.lastLap,base.bestLap,base.interval,base.leader,base.inPit,
+                base.lastPace,base.bestPace),floor(92f*unit).toInt(),ceil(205f*unit).toInt())
+        }
+        appendRegion(1,-1,keys.sectors,floor(200f*unit).toInt(),ceil(332f*unit).toInt())
+        appendRegion(2,-1,keys.tyre,floor(330f*unit).toInt(),ceil(361f*unit).toInt())
     }
 }

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|hud50) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|hud50|surface50) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -188,7 +188,7 @@ run_overlay_comparison_gate() {
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.apexview.OverlaySpriteRendererAndroidTest \
-    'OK (6 tests)' "$overlay_comparison_report"; then
+    'OK (7 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
   cat "$overlay_comparison_report" >> "$report"
@@ -308,10 +308,11 @@ for scope in MAP TOWER; do
   run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$atlas_report" "$scope" atlas50 || failed_gates+=("OverlayProductionAtlas50-$scope")
   adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$atlas_report" || true
-  for variant in "false false false false" "true false false false" "true true false false" "true false true false" "true false false true"; do
-    read -r requested instancing damage hints <<< "$variant"
-    if [[ "$(grep -c "hints=$hints .*scope=$scope .*proof=atlas50 .*atlasRequested=$requested .*instancingRequested=$instancing .*damageRequested=$damage " "$atlas_report" || true)" -ne 1 ]]; then
-      failed_gates+=("OverlayProductionAtlas50Evidence-$scope-$requested-$instancing-$damage-$hints")
+  max=7
+  if [[ "$scope" == TOWER ]]; then max=8; fi
+  for ordinal in $(seq 1 "$max"); do
+    if [[ "$(grep -c "trial=$ordinal .*scope=$scope .*proof=atlas50 " "$atlas_report" || true)" -ne 1 ]]; then
+      failed_gates+=("OverlayProductionAtlas50Evidence-$scope-$ordinal")
     fi
   done
   cat "$atlas_report" >> "$report"
@@ -327,6 +328,23 @@ for requested in false true; do
   fi
 done
 cat "$coord_report" >> "$report"
+fi
+if [[ "$mode" == full || "$mode" == surface50 ]]; then
+for scope in MAP TOWER BOTH; do
+  panel_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-SURFACE50-$scope.txt"
+  adb logcat -c
+  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+    'OK (1 test)' "$panel_report" "$scope" surface50 || failed_gates+=("OverlayProductionSurface50-$scope")
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$panel_report" || true
+  max=1
+  if [[ "$scope" == BOTH ]]; then max=2; fi
+  for strategy in $(seq 0 "$max"); do
+    if [[ "$(grep -c "scope=$scope .*proof=surface50 .*panelStrategy=$strategy " "$panel_report" || true)" -ne 1 ]]; then
+      failed_gates+=("OverlayProductionSurface50Evidence-$scope-$strategy")
+    fi
+  done
+  cat "$panel_report" >> "$report"
+done
 fi
 
 if [[ "$mode" == full || "$mode" == integration ]]; then

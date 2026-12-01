@@ -12,12 +12,16 @@ from emulator_shards import verify
 
 LABELS = {
     "atlas50": {1:"individual GLES textures",2:"atlas",3:"atlas + ES3 instancing",
-                4:"atlas + partial damage",5:"atlas + ADPF"},
+                4:"atlas + partial damage",5:"atlas + ADPF",6:"atlas + independent raw marker surface",
+                7:"atlas + Swappy",8:"atlas + fine tower regions"},
     "coord50": {1:"independent atlas tickers",2:"coordinated atlas tickers"},
+    "surface50": {1:"complete panel window control",2:"independent complete panel SurfacePackage",3:"combined complete panel SurfacePackage"},
 }
 COUNTER = {("atlas50",2):"atlasFrames",("atlas50",3):"instancedFrames",
            ("atlas50",4):"damagedFrames",("atlas50",5):"hintedFrames",
-           ("coord50",2):"coordinatedTicks"}
+           ("coord50",2):"coordinatedTicks",("atlas50",6):"rawViews",
+           ("atlas50",7):"swappyFrames",("atlas50",8):"fineFrames",
+           ("surface50",2):"panelDraws",("surface50",3):"panelDraws"}
 
 def number(row,key):
     return int(row[key])
@@ -32,25 +36,31 @@ def stats(row):
     result["cpu_core_pct"]=round(number(row,"cpuMs")*100/number(row,"elapsedMs"),2)
     result["pss_before_mib"]=round(number(row,"pssBeforeKiB")/1024,2)
     result["pss_after_mib"]=round(number(row,"pssAfterKiB")/1024,2)
-    result["window_p95_ms"]=round(number(row,"p95Ns")/1e6,3)
+    result["window_p95_ms"]=None if number(row,"p95Ns")<0 else round(number(row,"p95Ns")/1e6,3)
     result["window_gpu_p95_ms"]=None if number(row,"gpuP95Ns")<0 else round(number(row,"gpuP95Ns")/1e6,3)
     swaps=number(row,"overlaySwaps")
-    if swaps<=0: raise ValueError("missing overlay swap evidence")
-    result["draw_calls_per_swap"]=round(number(row,"overlayDrawCalls")/swaps,3)
-    result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3)
-    result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4)
+    if swaps<=0 and row["proof"]!="surface50": raise ValueError("missing overlay swap evidence")
+    result["draw_calls_per_swap"]=round(number(row,"overlayDrawCalls")/swaps,3) if swaps else None
+    result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
+    result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4) if swaps else None
     result["overlay_swaps"]=swaps
     return result
 
 def activation(row,proof,trial):
     swaps=number(row,"overlaySwaps")
-    if trial==1: return "CONTROL"
+    if trial==1:
+        if row.get("atlasRequested")=="true" and (swaps<=0 or number(row,"atlasFallbackFrames")!=0 or number(row,"atlasFrames")!=swaps):
+            return "MIXED_ATLAS_FALLBACK"
+        return "CONTROL"
     count=number(row,COUNTER[proof,trial])
+    if proof=="surface50": return "ACTIVE_EMBEDDED_PANEL" if count>0 else "NOT_ACTIVE"
     if count<=0: return "NOT_ACTIVE"
     # A partial update is expected only on frames with a small changed region.
     # Even then, report duty cycle; no inference from presence alone.
-    if trial==4 and proof=="atlas50": return "ACTIVE_DAMAGE"
     if number(row,"atlasFallbackFrames")>0: return "MIXED_ATLAS_FALLBACK"
+    if trial==4 and proof=="atlas50": return "ACTIVE_DAMAGE"
+    if trial==6 and proof=="atlas50": return "ACTIVE_RAW_MARKERS"
+    if trial==8 and proof=="atlas50": return "ACTIVE_FINE_REGIONS" if count==swaps else "MIXED_ACTIVATION"
     if proof=="coord50": return "ACTIVE_COORDINATOR"
     return "ACTIVE" if count==swaps else "MIXED_ACTIVATION"
 
@@ -65,7 +75,7 @@ def compare(rows):
     result=[]
     for (proof,scope,trial),row in sorted(indexed.items()):
         if trial==1: continue
-        baseline=1 if proof=="coord50" or trial==2 else 2
+        baseline=1 if proof in ("coord50","surface50") or trial==2 else 2
         control=indexed[proof,scope,baseline]
         a,b=stats(control),stats(row)
         status=activation(row,proof,trial)
@@ -92,9 +102,10 @@ def report(root,layout,proof,source):
     for p in sorted(Path(root).glob("*/pitwall-shard-manifest.json")):
         manifest=json.loads(p.read_text())
         mode=manifest["mode"]
-        if mode not in ("full","hud50"): continue
+        if mode not in ("full","hud50","surface50"): continue
         rows=compare(read_rows(p.parent))
-        if len(rows)!=9: raise ValueError("incomplete HUD comparison inventory")
+        expected={"full":18,"hud50":14,"surface50":4}[mode]
+        if len(rows)!=expected: raise ValueError(f"incomplete HUD comparison inventory {mode}: {len(rows)} != {expected}")
         out.append(dict(profile=manifest["profile"],mode=mode,source=source,comparisons=rows))
     return dict(note="Emulator clear synthetic video submissions; not display FPS. One pair per candidate and profile; no physical or sustained acceptance.",runs=out)
 

@@ -1,0 +1,130 @@
+"""Exact-bundle second-stage HUD proof; no new compilation or release."""
+import json
+import contextlib
+import re
+import sys
+from pathlib import Path
+from statistics import median
+from emulator_shards import PROFILES, digest, require, validate_guest, verify
+from analyze_hud_candidates import LABELS, activation, compare, read_rows, stats
+
+def select(root, layout, source):
+    with contextlib.redirect_stdout(sys.stderr):
+        verify(root, layout, True, source)
+    manifests = [(p.parent,json.loads(p.read_text())) for p in Path(root).glob("*/pitwall-shard-manifest.json")]
+    bundle = manifests[0][1]["bundle"]
+    jobs = []
+    for profile in ("phone31","tv31-lowram"):
+        api,target,arch,device,ram = PROFILES[profile]
+        rows = [r for p,m in manifests if m["profile"]==profile and
+                m["mode"] in (("full",) if layout=="serial" else ("hud50","surface50"))
+                for r in read_rows(p)]
+        comparisons=compare(rows)
+        def add(kind,family,scope,chosen):
+            jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}",profile_id=profile,
+                api=api,target=target,arch=arch,device=device,ram=ram,
+                kind=kind,family=family,scope=scope,chosen=chosen))
+        winners={}
+        for scope in ("MAP","TOWER","BOTH"):
+            eligible=[c for c in comparisons if c["scope"]==scope and c["activation"].startswith("ACTIVE")]
+            def score(c):
+                a,b=c["control_metrics"],c["candidate_metrics"]
+                return (min(b[k]/a[k] for k in ("submitted_1x_per_s","submitted_15x_per_s")),
+                        -(b["pss_after_mib"]-a["pss_after_mib"]),c["proof"],c["candidate"])
+            if eligible:
+                c=max(eligible,key=score)
+                chosen=next(i for i,n in LABELS[c["proof"]].items() if n==c["candidate"])
+                winners[scope]=(c["proof"],chosen)
+                add("repeat",c["proof"],scope,chosen)
+        add("thermal","atlas50","MAP",5)
+        family,chosen=winners.get("BOTH",("surface50",1))
+        add("endurance",family,"BOTH",chosen)
+    return dict(source=source,bundle=bundle,include=jobs)
+
+def rows_for(root,job):
+    root=Path(root)
+    blocks=range(1,7) if job["kind"]=="repeat" else (0,)
+    expected_files={f"block-{b}.{ext}" for b in blocks for ext in ("txt","log")}
+    require({p.name for p in root.glob("block-*")}==expected_files,"wrong deep block inventory")
+    groups=[]
+    for block in blocks:
+        require(re.search(r"(?m)^OK \(1 test\)\s*$",(root/f"block-{block}.txt").read_text()),"instrumentation footer missing")
+        rows=[dict(re.findall(r"(\w+)=([^\s]+)",l)) for l in (root/f"block-{block}.log").read_text().splitlines()
+              if "PitwallOverlayTrial" in l and " fixture=" in l]
+        chosen=job["chosen"]; kind=job["kind"]; family=job["family"]
+        control=2 if family=="atlas50" and chosen>2 else 1
+        order=[chosen] if kind=="endurance" else [control,chosen]
+        if kind=="repeat" and block%2==0: order.reverse()
+        require([int(r["trial"]) for r in rows]==order,"wrong deep candidate/order")
+        for r in rows:
+            require((r["runKind"],r["proof"],r["scope"],int(r["block"]),int(r["chosen"]))==
+                (kind,family,job["scope"],block,chosen),"wrong deep identity")
+            require(r["fixture"]=="22drivers_22rows_clear_atlas50" and r["sourceFps"]=="50" and
+                r["correlationOwned"]=="true","wrong deep fixture")
+            duration={"repeat":30000,"thermal":300000,"endurance":900000}[kind]
+            for phase in ("1x","15x"):
+                require(int(r["videoPhase"+phase+"Ms"])>=duration and
+                    int(r["videoSubmitted"+phase])>=2 and int(r["videoCodecCallbacks"+phase])>=2,"truncated/stalled deep trial")
+            require(int(r["peakPssKiB"])>=max(int(r["pssBeforeKiB"]),int(r["pssAfterKiB"])),"invalid PSS peak")
+            if kind!="repeat": require(int(r["minChunkSubmissions"])>=2,"stalled sustained trial")
+            require(int(r["seeks"])==(100 if kind=="endurance" else 0),"wrong seek count")
+            stats(r)
+        groups.append(rows)
+    return groups
+
+def seal(root,selection,job_id,bundle):
+    root=Path(root); s=json.loads(Path(selection).read_text())
+    job=next(j for j in s["include"] if j["id"]==job_id)
+    require(digest(bundle)==s["bundle"],"different APK bundle")
+    rows_for(root,job)
+    guest=validate_guest(root,job["profile_id"])
+    data=dict(job=job,source=s["source"],bundle=s["bundle"],guest=guest,
+              files={p.name:digest(p) for p in root.glob("block-*")})
+    (root/"deep-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
+
+def summarize(groups,job):
+    chosen=job["chosen"]; family=job["family"]; kind=job["kind"]
+    measurements=[]; deltas=[]; active=True
+    for rows in groups:
+        by={int(r["trial"]):r for r in rows}
+        candidate=by[chosen]
+        status=activation(candidate,family,chosen)
+        active &= status.startswith("ACTIVE") or status=="CONTROL" and kind=="endurance"
+        entry=dict(activation=status,metrics=stats(candidate),peak_pss_kib=int(candidate["peakPssKiB"]),
+            max_thermal=int(candidate["maxThermal"]),energy_delta_nwh=candidate["energyDeltaNWh"],
+            seeks=int(candidate["seeks"]),display_hz=float(candidate["displayHz"]))
+        if kind!="endurance":
+            control=2 if family=="atlas50" and chosen>2 else 1
+            c=by[control]; a=stats(c); b=stats(candidate)
+            active &= activation(c,family,control) in ("ACTIVE","CONTROL")
+            entry["control"]=a
+            entry["control_peak_pss_kib"]=int(c["peakPssKiB"])
+            entry["control_energy_delta_nwh"]=c["energyDeltaNWh"]
+            deltas.append({k:100*(b[k]/a[k]-1) for k in ("submitted_1x_per_s","submitted_15x_per_s")})
+        measurements.append(entry)
+    return dict(job=job,fully_active=active,measurements=measurements,
+                median_paired_change_pct={k:median(d[k] for d in deltas) for k in deltas[0]} if deltas else {},
+                conclusion="EMULATOR_ONLY_NOT_PHYSICAL_ACCEPTANCE" if active else "UNSUPPORTED_OR_MIXED_NO_ACCEPTANCE")
+
+def finish(root,selection,screen,layout,source,output):
+    s=json.loads(Path(selection).read_text())
+    require(s==select(screen,layout,source),"selection not reproducible from sealed screen")
+    wanted={j["id"]:j for j in s["include"]}; found={}
+    for p in Path(root).glob("*/deep-manifest.json"):
+        d=json.loads(p.read_text()); job=d["job"]; ident=job["id"]
+        require(ident in wanted and job==wanted[ident] and ident not in found,"unexpected/duplicate deep job")
+        require(p.parent.name=="hud-deep-"+ident and d["source"]==source and d["bundle"]==s["bundle"],"wrong deep source/bundle")
+        require(d["guest"]==validate_guest(p.parent,job["profile_id"]),"wrong guest")
+        require(d["files"]=={f.name:digest(f) for f in p.parent.glob("block-*")},"deep digest mismatch")
+        found[ident]=summarize(rows_for(p.parent,job),job)
+    require(set(found)==set(wanted),"missing deep proof")
+    Path(output).write_text(json.dumps(dict(source=source,bundle=s["bundle"],results=found),indent=2)+"\n")
+
+if __name__=="__main__":
+    action,*a=sys.argv[1:]
+    if action=="select":
+        result=select(*a[:3]); Path(a[3]).write_text(json.dumps(result,sort_keys=True)+"\n")
+        print("matrix="+json.dumps({"include":result["include"]},separators=(",",":")))
+    elif action=="seal": seal(*a)
+    elif action=="finish": finish(*a)
+    else: raise ValueError(action)

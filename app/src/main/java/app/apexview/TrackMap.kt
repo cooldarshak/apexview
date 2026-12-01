@@ -203,7 +203,7 @@ internal fun rememberMapTime(app: AppState): Long = rememberMapTimeState(app).va
  * independent Compose text and accessibility updates across the next frame. */
 @Composable
 internal fun rememberMapTimeState(app: AppState): State<Long> =
-    if (app.isTv) rememberTvMapTimeState { app.mapTimeMs() ?: 0L }
+    LocalHudMediaClock.current?.metadata ?: if (app.isTv) rememberTvMapTimeState { app.mapTimeMs() ?: 0L }
     else rememberMapRenderTimeState(app)
 
 internal fun shouldShareOnboardBadgeClock(inPip: Boolean, timingAvailable: Boolean,
@@ -255,6 +255,7 @@ internal fun rememberMapRenderTime(app: AppState): Long = rememberMapRenderTimeS
 
 @Composable
 private fun rememberMapRenderTimeState(app: AppState): State<Long> {
+    LocalHudMediaClock.current?.metadata?.let { return it }
     val now = remember(app) { mutableLongStateOf(app.mapTimeMs() ?: 0L) }
     LaunchedEffect(app) {
         var lastPublishedAtMs = Long.MIN_VALUE
@@ -728,7 +729,7 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     // Keep the clock mounted; the per-snapshot sampler above still sees new data.
     val motionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
         timing.live, timing.startUtcMs)
-    val drawClock = rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
+    val drawClock = LocalHudMediaClock.current?.motion ?: rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
     val motion = remember(timing, drawSampler, drawClock) {
         OverlayMotionSource(drawClock, drawSampler::sampleForDraw)
@@ -1425,7 +1426,7 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
     // Keep the clock mounted; the per-snapshot sampler above still sees new data.
     val motionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
         timing.live, timing.startUtcMs)
-    val drawClock = rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
+    val drawClock = LocalHudMediaClock.current?.motion ?: rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
     val motion = remember(timing, drawSampler, drawClock) {
         OverlayMotionSource(drawClock, drawSampler::sampleForDraw)

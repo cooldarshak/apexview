@@ -138,6 +138,14 @@ class OverlaySpriteRendererAndroidTest {
                 val uploaded = gl.uploads
                 repeat(20) { n -> gl.draw(frame.copy(sprites=frame.sprites.map { it.copy(x=it.x+n) }),swap=false) }
                 assertEquals(uploaded,gl.uploads); assertEquals(1,gl.lastDrawCalls)
+                val replacement=OverlaySpriteAsset(16,16,Density(1f),LayoutDirection.Ltr){drawRect(Color.Green)}
+                val changed=frame.copy(sprites=frame.sprites.mapIndexed { index,sprite ->
+                    if(index==0)sprite.copy(asset=replacement)else sprite
+                })
+                gl.draw(changed,swap=false)
+                assertEquals(uploaded+1,gl.uploads)
+                assertEquals(1L,gl.incrementalUploads)
+                assertTrue(gl.lastUsedAtlas)
                 // Padded page cannot hold a max-width legacy asset; preserve fallback.
                 val wide = OverlaySpriteAsset(1024,4,Density(1f),LayoutDirection.Ltr) { drawRect(Color.Green) }
                 gl.draw(OverlaySpriteFrame(128,128,listOf(OverlaySpritePlacement(wide,0f,0f))),swap=false)
@@ -247,5 +255,38 @@ class OverlaySpriteRendererAndroidTest {
         }
         val thread=Thread(task,"OverlayDamageWindowParity").apply { start() }
         try { task.get(90,TimeUnit.SECONDS) } finally { thread.join(1000) }
+    }
+
+    @Test fun fineTowerRegionsKeepUnchangedAssetsAndPixels() {
+        val density=Density(1f)
+        val driver=DriverInfo("1","MAX",android.graphics.Color.BLUE)
+        val sectors=List(3){SectorCell("28.123",Pace.GREEN,listOf(1,2,3,0,1,2))}
+        val state=CardState(1,sectors,sectors,0L,SectorCell("1:24.123",Pace.GREEN),"+0.321",
+            false,toLeader="+0.321",ahead="+0.123",bestLap=SectorCell("1:23.123",Pace.PURPLE))
+        val legacy=TowerSpriteCache(density,LayoutDirection.Ltr,false)
+        val fine=TowerSpriteCache(density,LayoutDirection.Ltr,true)
+        fun frame(cache:TowerSpriteCache,speed:Int):List<OverlaySpritePlacement> {
+            val out=ArrayList<OverlaySpritePlacement>()
+            cache.beginFrame()
+            cache.append(out,361,32,0,driver,"1",state,Tyre("SOFT",4),speed,6,"km/h",true,null)
+            cache.endFrame()
+            return out
+        }
+        fun pixels(sprites:List<OverlaySpritePlacement>):IntArray {
+            val bitmap=android.graphics.Bitmap.createBitmap(361,32,android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                val canvas=android.graphics.Canvas(bitmap)
+                sprites.forEach{canvas.drawBitmap(it.asset.bitmap(),it.x,it.y,null)}
+                return IntArray(361*32).also{bitmap.getPixels(it,0,361,0,0,361,32)}
+            }finally{bitmap.recycle()}
+        }
+        val first=frame(fine,250)
+        val second=frame(fine,251)
+        assertEquals(6,first.size)
+        assertEquals(5,first.zip(second).count{(a,b)->a.asset===b.asset})
+        val expected=pixels(frame(legacy,251));val actual=pixels(second)
+        for(i in expected.indices) for(shift in intArrayOf(0,8,16,24))
+            assertTrue("tower pixel $i channel $shift",
+                kotlin.math.abs((expected[i] ushr shift and 255)-(actual[i] ushr shift and 255))<=3)
     }
 }

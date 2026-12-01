@@ -50,6 +50,9 @@ internal class OverlaySpriteAsset(
     init { require(width in 1..1024 && height in 1..1024) }
     val bytes: Long get() = width.toLong() * height * 4L
     val damageId: Long = nextOverlayAssetId.incrementAndGet()
+    var fineTowerRegion=false
+        private set
+    fun markFineTowerRegion() {check(raster==null);fineTowerRegion=true}
     fun paint(canvas: AndroidCanvas) {
         CanvasDrawScope().draw(density, direction, Canvas(canvas),
             Size(width.toFloat(), height.toFloat()), block = painter)
@@ -285,7 +288,8 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
 internal class OverlayGlMarkerView(context: Context, private val role: String = "map",
     private val atlasRequested: Boolean = OverlayAtlasExperiment.requested,
     private val instancingRequested: Boolean = OverlayAtlasExperiment.instancing,
-    private val damageRequested: Boolean = OverlayAtlasExperiment.damage, private val failed: () -> Unit) :
+    private val damageRequested: Boolean = OverlayAtlasExperiment.damage,
+    private val swappyRequested:Boolean=OverlayAtlasExperiment.swappy, private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
     private val assets = HashSet<OverlaySpriteAsset>(64)
@@ -313,7 +317,11 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        worker = OverlayGlWorker(context.applicationContext, surface, role, atlasRequested, instancingRequested, damageRequested, failed); ticker.invalidateScene()
+        val activity=if(swappyRequested)HudSwappy.activity(context)else null
+        val window=if(activity!=null)android.view.Surface(surface)else null
+        worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
+            releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,failed=failed)
+        ticker.invalidateScene()
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         ticker.invalidateScene()
@@ -329,9 +337,12 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     }
 }
 
-private class OverlayGlWorker(context: Context, private val surface: SurfaceTexture, private val role: String,
+internal class OverlayGlWorker(context: Context, private val surface: Any, private val role: String,
     private val atlasRequested: Boolean, private val instancingRequested: Boolean,
-    private val damageRequested: Boolean, private val failed: () -> Unit) {
+    private val damageRequested: Boolean,
+    private val releaseTarget: () -> Unit,
+    private val firstPresented: () -> Unit = {}, private val swappyActivity:android.app.Activity?=null,
+    private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context)
     private val thread = HandlerThread("PitwallOverlayGL").apply { start() }
     private val handler = Handler(thread.looper)
@@ -341,6 +352,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
     private val closed = AtomicBoolean(false)
     private val failureReported = AtomicBoolean(false)
     private var gl: OverlayGlSprites? = null
+    private var presented=false
     private val probe = OverlayPerformanceProbe("$role-gl-render-swap")
     private val submitProbe = OverlayPerformanceProbe("$role-gl-render-submit")
     private val swapProbe = OverlayPerformanceProbe("$role-gl-swap")
@@ -358,8 +370,9 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
             try {
                 if (!closed.get()) mailbox.take()?.let { frame ->
                     val start = System.nanoTime()
-                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested).also { gl = it }
+                    val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity).also { gl = it }
                     val before = renderer.uploads
+                    val incrementalBefore=renderer.incrementalUploads
                     val renderStarted = System.nanoTime()
                     val tracing = android.os.Trace.isEnabled()
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.submit")
@@ -375,6 +388,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                     try { renderer.swap() } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
+                    if(!presented) { presented=true;main.post { if(!closed.get() && !failureReported.get()) firstPresented() } }
                     // Record only non-empty successfully swapped overlay frames; no per-frame
                     // diagnostic allocation for the production default.
                     if (OverlayAtlasExperiment.recording && renderer.lastDrawCalls > 0) {
@@ -382,7 +396,9 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                         proof.set(proof.get() + OverlayAtlasProof(1L, if (atlas) 1L else 0L,
                             if (atlasRequested && !atlas) 1L else 0L, renderer.lastDrawCalls.toLong(), uploads.toLong(),
                             if(renderer.lastUsedInstancing) 1L else 0L, if(renderer.lastUsedDamage) 1L else 0L,
-                            hintedFrames=if(hint.active) 1L else 0L))
+                            hintedFrames=if(hint.active) 1L else 0L,swappyFrames=if(renderer.lastUsedSwappy)1L else 0L,
+                            fineFrames=if(frame.sprites.any{it.asset.fineTowerRegion})1L else 0L,
+                            incrementalUploads=renderer.incrementalUploads-incrementalBefore))
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
@@ -406,7 +422,7 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE " + error.javaClass.simpleName)
             } finally {
                 try { hint.close() } finally {
-                    try { surface.release() } finally { thread.quitSafely() }
+                    try { releaseTarget() } finally { thread.quitSafely() }
                 }
             }
         }
@@ -417,7 +433,11 @@ private class OverlayGlWorker(context: Context, private val surface: SurfaceText
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", onNativeFailure: () -> Unit) {
     var glFailed by remember(mode) { mutableStateOf(false) }
-    if (mode == OverlayRendererMode.GLES && !glFailed) {
+    var rawFailed by remember(mode) { mutableStateOf(false) }
+    if (mode==OverlayRendererMode.GLES && OverlayAtlasExperiment.rawSurface && !rawFailed) {
+        AndroidView(factory={ OverlayRawMarkerView(it,role) { rawFailed=true } },
+            modifier=modifier,update={it.update(source)})
+    } else if (mode == OverlayRendererMode.GLES && !glFailed) {
         AndroidView(factory = { OverlayGlMarkerView(it, role) { glFailed = true } },
             modifier = modifier, update = { it.update(source) })
     } else {

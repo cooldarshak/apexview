@@ -219,11 +219,12 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
         timing.live, timing.startUtcMs)
     var sample by remember(app, sessionOwner) { mutableStateOf<TowerSample?>(null) }
     val currentTiming by rememberUpdatedState(timing)
-    LaunchedEffect(app, sessionOwner, nativeRequested) {
+    val sharedHudClock=LocalHudMediaClock.current
+    LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock) {
         val probe = OverlayPerformanceProbe("phone-tv-tower-sample")
         var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
         while (true) {
-            val now = app.mapTimeMs() ?: 0L
+            val now = sharedHudClock?.motion?.value ?: app.mapTimeMs() ?: 0L
             // Capture mutable Compose state on main before entering the worker.
             // Newly loaded speed data must still appear at a paused playhead.
             val source = currentTiming
