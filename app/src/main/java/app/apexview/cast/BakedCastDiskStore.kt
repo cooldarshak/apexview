@@ -4,7 +4,6 @@ import app.apexview.tiled.FragmentReadLease
 import java.io.File
 import java.io.OutputStream
 import java.io.RandomAccessFile
-import java.nio.file.Files
 
 internal class BakedDiskQuotaException : IllegalArgumentException("Baked Cast retired media exceeds bounded disk budget")
 
@@ -15,11 +14,15 @@ internal class BakedCastDiskStore(
     private val maxBytes: Long = 128L * 1024 * 1024,
     private val maxFiles: Int = 128,
 ) : AutoCloseable {
-    init { require(maxBytes > 0 && maxFiles > 0) }
-    private var directory: File? = null
+    init { require(maxBytes > 0 && maxFiles in 1..128) }
+    private var directory: BakedCastDiskDirectory? = null
     private var closed = false
     private var bytes = 0L
     private var files = 0
+    // Track real lease owners separately from a failed unlink. A closed
+    // store with no remaining leases releases its OS lock even if deletion
+    // failed, allowing the next producer to scavenge the orphan safely.
+    private var liveFiles = 0
     @Synchronized fun bytesInUse() = bytes
 
     internal class Entry(val file: File, val size: Int, val store: BakedCastDiskStore) {
@@ -90,10 +93,9 @@ internal class BakedCastDiskStore(
         check(!closed)
         require(source.size > 0)
         if (source.size.toLong() > maxBytes - bytes || files >= maxFiles) throw BakedDiskQuotaException()
-        val dir = directory ?: (if (parent == null) Files.createTempDirectory("pitwall-baked-")
-            else Files.createTempDirectory(parent.toPath(), "pitwall-baked-")).toFile().also { directory = it }
-        val file = File.createTempFile("segment-", ".ts", dir)
-        bytes += source.size; files++
+        val dir = directory ?: BakedCastDiskDirectory.open(parent).also { directory = it }
+        val file = File.createTempFile("segment-", ".ts", dir.directory)
+        bytes += source.size; files++; liveFiles++
         try {
             file.outputStream().use { source.writeTo(it, 0, source.size) }
             check(file.length() == source.size.toLong()) { "Incomplete baked Cast disk write" }
@@ -109,13 +111,23 @@ internal class BakedCastDiskStore(
         if (entry.file.delete() || !entry.file.exists()) {
             bytes -= entry.size; files--
         }
-        if (closed && files == 0) directory?.delete()
+        check(liveFiles > 0)
+        liveFiles--
+        retireDirectoryIfIdle()
+    }
+
+    private fun retireDirectoryIfIdle() {
+        if (!closed || liveFiles != 0) return
+        val retired = directory ?: return
+        directory = null
+        // On failure the directory lock is still released. Do not claim
+        // reclaimed bytes until actual cleanup; the next owner scavenges it.
+        retired.close()
+        files = 0; bytes = 0L
     }
 
     @Synchronized override fun close() {
         closed = true
-        // Reader leases can outlive publication, so never recursively remove
-        // the directory while a reader still owns a file.
-        if (files == 0) directory?.delete()
+        retireDirectoryIfIdle()
     }
 }

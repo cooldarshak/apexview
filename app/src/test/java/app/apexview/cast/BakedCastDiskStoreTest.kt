@@ -44,7 +44,8 @@ class BakedCastDiskStoreTest {
                 reader.close()
                 reader.close()
                 assertEquals(0L, store.bytesInUse())
-                assertTrue(parent.listFiles().orEmpty().isEmpty())
+                val root=parent.resolve(BakedCastDiskDirectory.ROOT)
+                assertTrue(root.listFiles().orEmpty().none { it.name.startsWith("session-") })
             }
         } finally { parent.deleteRecursively() }
     }
