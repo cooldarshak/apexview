@@ -60,7 +60,7 @@ internal class HudDamageHistory {
     fun committed(plan:Plan) {
         if(width!=plan.width || height!=plan.height) history.clear()
         width=plan.width; height=plan.height; previous=plan.sprites
-        history.addFirst(plan.logical)
+        history.add(0,plan.logical)
         while(history.size>4) history.removeLast()
     }
     fun reset() { previous=null; history.clear(); width=0; height=0 }

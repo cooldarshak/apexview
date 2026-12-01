@@ -32,19 +32,37 @@ import java.util.concurrent.TimeUnit
 
 /** A replay reads only bytes present at registration; appends belong to the live queue. */
 internal class ReplayPrefixInputStream(input: InputStream, private var remaining: Long) : FilterInputStream(input) {
+    init { require(remaining >= 0L) }
+
     override fun read(): Int {
-        if (remaining <= 0) return -1
+        if (remaining == 0L) return -1
         val value = `in`.read()
-        if (value >= 0) remaining--
+        if (value < 0) throw java.io.EOFException("Live timing replay prefix truncated")
+        remaining--
         return value
     }
     override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || offset > bytes.size - length)
+            throw IndexOutOfBoundsException()
         if (length == 0) return 0
-        if (remaining <= 0) return -1
+        if (remaining == 0L) return -1
         val count = `in`.read(bytes, offset, minOf(length.toLong(), remaining).toInt())
-        if (count > 0) remaining -= count
+        if (count < 0) throw java.io.EOFException("Live timing replay prefix truncated")
+        remaining -= count
         return count
     }
+    override fun skip(count: Long): Long {
+        if (count <= 0L || remaining == 0L) return 0L
+        val skipped = `in`.skip(minOf(count, remaining))
+        remaining -= skipped
+        return skipped
+    }
+    override fun available(): Int = minOf(remaining, `in`.available().toLong()).toInt()
+    // A caller must not rewind the underlying file without restoring the
+    // exact prefix budget. Replay is intentionally a forward-only stream.
+    override fun markSupported() = false
+    override fun mark(readlimit: Int) = Unit
+    override fun reset(): Unit = throw IOException("Live timing replay prefix is forward-only")
 }
 
 /**
