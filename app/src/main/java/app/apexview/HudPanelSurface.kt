@@ -6,7 +6,6 @@ import android.view.SurfaceControlViewHost
 import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.getValue
@@ -41,7 +40,7 @@ internal class HudPanelSurfaceView(context:Context,
     private fun publish(){
         val child=layer?:return
         if(!committed||published||!child.isValid)return
-        SurfaceControl.Transaction().use{it.show(child).apply()}
+        SurfaceControl.Transaction().use{it.setVisibility(child,true).apply()}
         published=true;onPresentationChanged(true)
     }
     private var host:SurfaceControlViewHost?=null
@@ -88,15 +87,15 @@ internal class HudPanelSurfaceView(context:Context,
                 }
                 embedded=view
                 draws=0
-                val params=WindowManager.LayoutParams(width,height,
-                    WindowManager.LayoutParams.TYPE_APPLICATION,0,PixelFormat.TRANSLUCENT)
-                actual.setView(view,params)
+                // Public API30 overload; the WindowManager.LayoutParams
+                // overload is hidden, and the new host-specific one is API37.
+                actual.setView(view,width,height)
                 val pkg=checkNotNull(actual.surfacePackage)
                 var transferred=false
                 try{
                     val child=pkg.surfaceControl
                     check(child.isValid)
-                    SurfaceControl.Transaction().use{it.hide(child).apply()}
+                    SurfaceControl.Transaction().use{it.setVisibility(child,false).apply()}
                     setChildSurfacePackage(pkg)
                     transferred=true;layer=child
                 }catch(error:RuntimeException){if(!transferred)pkg.release();throw error}
@@ -140,7 +139,7 @@ internal class HudPanelSurfaceView(context:Context,
         committed=false
         if(published){published=false;onPresentationChanged(false)}
         val child=layer.also{layer=null}
-        if(child!=null&&child.isValid)try{SurfaceControl.Transaction().use{it.hide(child).reparent(child,null).apply()}}catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_DETACH_FAILED",error)}
+        if(child!=null&&child.isValid)try{SurfaceControl.Transaction().use{it.setVisibility(child,false).reparent(child,null).apply()}}catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_DETACH_FAILED",error)}
         if(quarantined)return
         val old=host
         val view=embedded

@@ -3,6 +3,22 @@ from pathlib import Path
 from android12_audit import classify, scan_text, review_guards, REVIEWED_GUARDS, MAIN_PREFIX
 
 class Android12AuditTest(unittest.TestCase):
+    def test_hud_surface_hosts_use_public_api31_compatible_calls(self):
+        root = Path(__file__).resolve().parents[1] / MAIN_PREFIX
+        for name, layer in (("HudPanelSurface.kt", "child"), ("OverlayRawMarkerView.kt", "layer")):
+            source = (root / name).read_text()
+            self.assertIn("actual.setView(view,width,height)", source, name)
+            self.assertNotIn("actual.setView(view,params)", source, name)
+            self.assertNotIn("SurfaceControlViewHost.LayoutParams(", source, name)
+            self.assertNotRegex(source, r"\bit\.(?:show|hide)\(")
+            self.assertIn("it.setVisibility(" + layer + ",false).reparent(" + layer + ",null).apply()", source)
+            self.assertIn("setChildSurfacePackage(pkg)", source)
+            self.assertIn("it.setVisibility(" + layer + ",true).apply()", source)
+        raw = (root / "OverlayRawMarkerView.kt").read_text()
+        self.assertIn("isFocusableInTouchMode=false", raw)
+        self.assertIn("isClickable=false", raw)
+        self.assertIn("interactive->HudRawIneligibility.INTERACTIVE", (root / "HudPanelEligibility.kt").read_text())
+
     def test_reviewed_production_paths_have_no_obsolete_guards(self):
         root = Path(__file__).resolve().parents[1] / "app/src/main/java/app/apexview"
         for name in ("MainActivity.kt", "Reminders.kt", "scene/SingleDecoderSceneView.kt",

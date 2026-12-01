@@ -47,7 +47,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private fun publishPresentation(){
         val layer=child?:return
         if(!swapped||presented||!layer.isValid)return
-        SurfaceControl.Transaction().use{it.show(layer).apply()}
+        SurfaceControl.Transaction().use{it.setVisibility(layer,true).apply()}
         presented=true;onPresentationChanged(true)
     }
     var presented=false
@@ -94,7 +94,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                             check(layer.isValid)
                             // Hide before attaching, then publish only when both
                             // embedding and a successful swap belong to this epoch.
-                            SurfaceControl.Transaction().use{it.hide(layer).apply()}
+                            SurfaceControl.Transaction().use{it.setVisibility(layer,false).apply()}
                             setChildSurfacePackage(pkg)
                             transferred=true
                             child=layer
@@ -135,7 +135,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         // SurfaceView owns the attached package reference. Only detach its
         // hierarchy here; ViewHost and EGL teardown belong to their Looper.
         if(layer!=null && layer.isValid)try{
-            SurfaceControl.Transaction().use{it.hide(layer).reparent(layer,null).apply()}
+            SurfaceControl.Transaction().use{it.setVisibility(layer,false).reparent(layer,null).apply()}
         }catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_RAW_DETACH_FAILED",error)}
         old?.close()
     }
@@ -165,6 +165,9 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                     setZOrderOnTop(true)
                     holder.setFormat(PixelFormat.TRANSLUCENT)
                     isFocusable=false
+                    isFocusableInTouchMode=false
+                    isClickable=false
+                    isLongClickable=false
                     importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     holder.addCallback(object:SurfaceHolder.Callback{
                         override fun surfaceCreated(holder:SurfaceHolder)=Unit
@@ -186,10 +189,9 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                         }
                     })
                 }
-                val params=WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_APPLICATION,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                    PixelFormat.TRANSLUCENT)
-                actual.setView(view,params)
+                // Use the public API30 size overload. Raw planes are visual
+                // only; interactive layouts are excluded by HudPanelEligibility.
+                actual.setView(view,width,height)
                 val pkg=checkNotNull(actual.surfacePackage)
                 main.post{if(closing.get())pkg.release()else attach(pkg)}
             }catch(error:RuntimeException){
