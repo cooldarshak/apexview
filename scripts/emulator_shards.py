@@ -35,7 +35,7 @@ def matrix(layout, proof):
                              device=device, ram=ram, mode=mode, artifact_id=artifact))
     # Schedule the previously slowest measured and longest new blocks first.
     # This is a scheduling hint, never a substitute for any mandatory gate.
-    priority = {"full": 1000, "minified": 100, "long50": 14, "smoke25": 10,
+    priority = {"full": 1000, "minified": 100, "route-soak": 90, "full50-BOTH": 35, "full25-BOTH": 35, "long50": 14, "smoke25": 10,
                 "integration": 8, "tls-only": 4}
     rows.sort(key=lambda r: -priority.get(r["mode"], 2 + len(expected_trials(r["mode"]))))
     return {"include": rows}

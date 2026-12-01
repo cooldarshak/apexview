@@ -83,6 +83,9 @@ class OverlayProductionComparisonAndroidTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
         val args=InstrumentationRegistry.getArguments()
+        val expectedHz=args.getString("overlayExpectedHz")?.let { raw ->
+            requireNotNull(raw.toFloatOrNull()).also { require(it in setOf(50f,60f,120f)) }
+        }
         val proof = args.getString("overlayProof") ?: "smoke25"
         val runKind=args.getString("overlayRunKind")?:"screen"
         require(runKind in setOf("screen","repeat","thermal","endurance"))
@@ -413,6 +416,12 @@ class OverlayProductionComparisonAndroidTest {
                 val fastElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
                 val fastLatched = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
                 val fastFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
+                expectedHz?.let { hz ->
+                    for (phase in listOf(normalFlow,fastFlow)) {
+                        assertTrue("Requested display mode $hz Hz not held: "+phase.refreshMin+".."+phase.refreshMax,
+                            kotlin.math.abs(phase.refreshMin-hz)<=0.5f && kotlin.math.abs(phase.refreshMax-hz)<=0.5f)
+                    }
+                }
                 if (longProof) {
                     assertTrue("No distinct positive latch timestamps", normalLatched >= 2 && fastLatched >= 2)
                     instrumentation.runOnMainSync {
