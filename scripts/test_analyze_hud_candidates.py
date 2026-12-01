@@ -1,5 +1,5 @@
 import unittest
-from analyze_hud_candidates import activation, compare
+from analyze_hud_candidates import activation, compare, stats
 
 def row(trial,**kw):
     r=dict(proof="atlas50",scope="MAP",trial=str(trial),overlaySwaps="100",
@@ -42,3 +42,22 @@ class HudAnalysisTest(unittest.TestCase):
                 self.assertEqual("MIXED_ACTIVATION",activation(row(3,scope="BOTH",panelDraws="5",panelActive="1",panelArea="0"),panel,3))
                 with self.assertRaises(ValueError):
                     activation(row(3,scope="MAP",fullRawViews="1"),raw,3)
+
+    def test_measured_damage_memory_and_latch_metrics_keep_unknown_separate(self):
+        metrics=stats(row(4,damagedFrames="25",instancedFrames="0",peakPssKiB="122880",
+            graphicsAfterKiB="0",latch1x="300",latch15x="-1",incrementalUploads="5",
+            frames="200",deadlineMisses="50"))
+        self.assertEqual(0.25,metrics["damage_fraction"])
+        self.assertEqual(120,metrics["peak_pss_mib"])
+        self.assertIsNone(metrics["graphics_after_mib"])
+        self.assertEqual(10,metrics["latched_1x_per_s"])
+        self.assertIsNone(metrics["latched_15x_per_s"])
+        self.assertEqual(0.05,metrics["incremental_uploads_per_swap"])
+        self.assertEqual(0.25,metrics["window_deadline_miss_fraction"])
+        self.assertIsNone(stats(row(1))["peak_pss_mib"])
+        with self.assertRaisesRegex(ValueError,"activation exceeds"):
+            stats(row(4,damagedFrames="101"))
+        with self.assertRaisesRegex(ValueError,"peak PSS"):
+            stats(row(4,peakPssKiB="1"))
+        with self.assertRaisesRegex(ValueError,"deadline misses"):
+            stats(row(4,frames="10",deadlineMisses="11"))

@@ -61,7 +61,9 @@ def shortlist(comparisons, scope, fps):
             continue
         beneficial = (all(b[k] >= a[k] for k in RATE_METRICS) and
             any(b[k] > a[k] for k in RATE_METRICS) and
-            b["pss_after_mib"] <= a["pss_after_mib"])
+            b["pss_after_mib"] <= a["pss_after_mib"] and
+            (a.get("peak_pss_mib") is None or b.get("peak_pss_mib") is None or
+             b["peak_pss_mib"] <= a["peak_pss_mib"]))
         active.append((c, beneficial))
     if not active:
         return None
@@ -156,6 +158,8 @@ def seal(root,selection,job_id,bundle):
 def summarize(groups,job):
     chosen=job["chosen"]; family=job["family"]; kind=job["kind"]
     measurements=[]; deltas=[]; active=True
+    regression_blocks=[]
+    display_mismatch=False
     for rows in groups:
         by={int(r["trial"]):r for r in rows}
         candidate=by[chosen]
@@ -163,7 +167,8 @@ def summarize(groups,job):
         active &= status.startswith("ACTIVE") or status=="CONTROL" and kind=="endurance"
         entry=dict(activation=status,metrics=stats(candidate),peak_pss_kib=int(candidate["peakPssKiB"]),
             max_thermal=int(candidate["maxThermal"]),energy_delta_nwh=candidate["energyDeltaNWh"],
-            seeks=int(candidate["seeks"]),display_hz=float(candidate["displayHz"]))
+            seeks=int(candidate["seeks"]),display_hz=float(candidate["displayHz"]),
+            physical_presentation=candidate.get("physicalPresentation","UNAVAILABLE"))
         if kind!="endurance":
             control=control_trial(family,chosen)
             c=by[control]; a=stats(c); b=stats(candidate)
@@ -171,12 +176,39 @@ def summarize(groups,job):
             entry["control"]=a
             entry["control_peak_pss_kib"]=int(c["peakPssKiB"])
             entry["control_energy_delta_nwh"]=c["energyDeltaNWh"]
+            entry["control_max_thermal"]=int(c["maxThermal"])
+            entry["control_display_hz"]=float(c["displayHz"])
+            entry["control_physical_presentation"]=c.get("physicalPresentation","UNAVAILABLE")
             require(all(a[k]>0 for k in RATE_METRICS),"nonpositive control submission rate")
-            deltas.append({k:100*(b[k]/a[k]-1) for k in RATE_METRICS})
+            delta={k:100*(b[k]/a[k]-1) for k in RATE_METRICS}
+            deltas.append(delta)
+            regressions=[k for k in RATE_METRICS if b[k]<a[k]]
+            if entry["peak_pss_kib"]>entry["control_peak_pss_kib"]:
+                regressions.append("peak_pss_kib")
+            if int(candidate["pssAfterKiB"])>int(c["pssAfterKiB"]):
+                regressions.append("settled_pss_kib")
+            if entry["display_hz"]<=0 or entry["control_display_hz"]<=0 or abs(entry["display_hz"]-entry["control_display_hz"])>0.1:
+                display_mismatch=True
+                regressions.append("display_rate_not_matched")
+            entry["paired_regressions"]=regressions
+            entry["paired_change_pct"]=delta
+            if regressions:
+                regression_blocks.append(dict(block=len(measurements)+1,metrics=regressions))
         measurements.append(entry)
+    paired_medians={k:median(d[k] for d in deltas) for k in deltas[0]} if deltas else {}
+    # Conservative shortlist evidence only. A speed increase on one block
+    # cannot erase another block's regression or an unmeasured display.
+    # This does not establish visual parity, device acceptance or promotion.
+    repeat_eligible=(kind=="repeat" and len(deltas)==6 and active and not regression_blocks
+        and any(v>0 for v in paired_medians.values()))
     return dict(job=job,fully_active=active,measurements=measurements,
-                median_paired_change_pct={k:median(d[k] for d in deltas) for k in deltas[0]} if deltas else {},
-                conclusion="REPEATED_EMULATOR_EVIDENCE_NOT_A_WIN_OR_PHYSICAL_ACCEPTANCE" if active else "UNSUPPORTED_OR_MIXED_NO_ACCEPTANCE")
+                median_paired_change_pct=paired_medians,regression_blocks=regression_blocks,
+                display_rate_matched=not display_mismatch if deltas else None,
+                repeated_no_regression_gain=repeat_eligible,
+                physical_acceptance="NOT_ESTABLISHED",
+                conclusion=("REPEATED_EMULATOR_GAIN_NOT_A_WIN_OR_PHYSICAL_ACCEPTANCE" if repeat_eligible else
+                    "REPEATED_EMULATOR_EVIDENCE_NOT_A_WIN_OR_PHYSICAL_ACCEPTANCE" if active else
+                    "UNSUPPORTED_OR_MIXED_NO_ACCEPTANCE"))
 
 def finish(root,selection,screen,layout,source,output):
     s=json.loads(Path(selection).read_text())

@@ -32,6 +32,13 @@ for (_proof,_trial),_counter in list(COUNTER.items()):
 def number(row,key):
     return int(row[key])
 
+def optional_number(row, key):
+    value=row.get(key)
+    if value is None or value.upper()=="UNAVAILABLE":
+        return None
+    n=int(value)
+    return None if n < 0 else n
+
 def stats(row):
     result={}
     for phase in ("1x","15x"):
@@ -39,7 +46,11 @@ def stats(row):
         if elapsed<=0: raise ValueError("nonpositive measurement")
         result["submitted_"+phase+"_per_s"]=round(number(row,"videoSubmitted"+phase)*1000/elapsed,3)
         result["codec_"+phase+"_per_s"]=round(number(row,"videoCodecCallbacks"+phase)*1000/elapsed,3)
-    result["cpu_core_pct"]=round(number(row,"cpuMs")*100/number(row,"elapsedMs"),2)
+        latched=optional_number(row,"latch"+phase)
+        result["latched_"+phase+"_per_s"]=None if latched is None else round(latched*1000/elapsed,3)
+    elapsed=number(row,"elapsedMs")
+    if elapsed<=0: raise ValueError("nonpositive total measurement")
+    result["cpu_core_pct"]=round(number(row,"cpuMs")*100/elapsed,2)
     result["pss_before_mib"]=round(number(row,"pssBeforeKiB")/1024,2)
     result["pss_after_mib"]=round(number(row,"pssAfterKiB")/1024,2)
     result["window_p95_ms"]=None if number(row,"p95Ns")<0 else round(number(row,"p95Ns")/1e6,3)
@@ -50,6 +61,27 @@ def stats(row):
     result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
     result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4) if swaps else None
     result["overlay_swaps"]=swaps
+    for counter,metric in (("damagedFrames","damage_fraction"),("instancedFrames","instanced_fraction"),
+                           ("hintedFrames","hinted_fraction"),("swappyFrames","swappy_fraction")):
+        count=optional_number(row,counter)
+        if count is not None and count>swaps:
+            raise ValueError("overlay activation exceeds swapped frames: "+counter)
+        result[metric]=round(count/swaps,4) if count is not None and swaps>0 else None
+    incremental=optional_number(row,"incrementalUploads")
+    result["incremental_uploads_per_swap"]=round(incremental/swaps,3) if incremental is not None and swaps>0 else None
+    peak=optional_number(row,"peakPssKiB")
+    if peak is not None and peak<max(number(row,"pssBeforeKiB"),number(row,"pssAfterKiB")):
+        raise ValueError("invalid peak PSS")
+    result["peak_pss_mib"]=None if peak is None else round(peak/1024,2)
+    # A zero/unreported graphics PSS from the emulator is not a measurement
+    # of zero graphics allocation. Keep unknown values out of deltas.
+    graphics=optional_number(row,"graphicsAfterKiB")
+    result["graphics_after_mib"]=round(graphics/1024,2) if graphics else None
+    frames=optional_number(row,"frames")
+    missed=optional_number(row,"deadlineMisses")
+    if frames is not None and missed is not None and missed>frames:
+        raise ValueError("window deadline misses exceed measured frames")
+    result["window_deadline_miss_fraction"]=round(missed/frames,4) if frames and missed is not None else None
     return result
 
 def activation(row,proof,trial):
@@ -106,6 +138,8 @@ def compare(rows):
             control=LABELS[proof][baseline],activation=status,control_activation=control_status,
             candidate_metrics=b,control_metrics=a,delta=delta,
             candidate_active_count=number(row,COUNTER[proof,trial]),
+            control_physical_presentation=control.get("physicalPresentation","UNAVAILABLE"),
+            candidate_physical_presentation=row.get("physicalPresentation","UNAVAILABLE"),
             conclusion="SCREENING_ONLY_NO_ACCEPTANCE"))
     return result
 

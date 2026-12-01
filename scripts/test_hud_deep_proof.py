@@ -134,3 +134,33 @@ class DeepProofTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "raw request"):
             validate_requested_candidate(dict(fullRawRequested="true", combinedRaw="false"), "raw50", 3)
         validate_requested_candidate(dict(fullRawRequested="true", combinedRaw="true"), "raw50", 3)
+
+    def test_repeated_gain_cannot_hide_peak_or_single_block_regression(self):
+        def parsed(fps, block, trial):
+            import re
+            return dict(re.findall(r"(\w+)=([^\s]+)",trial_line(fps,block,trial)))
+        job=dict(kind="repeat",family="atlas25",scope="MAP",chosen=3,source_fps=25)
+        groups=[]
+        for block in range(1,7):
+            control=parsed(25,block,2)
+            candidate=parsed(25,block,3)
+            candidate["videoSubmitted1x"]="630"
+            candidate["videoSubmitted15x"]="330"
+            groups.append([control,candidate])
+        summary=summarize(groups,job)
+        self.assertTrue(summary["repeated_no_regression_gain"])
+        self.assertEqual("NOT_ESTABLISHED",summary["physical_acceptance"])
+        groups[0][1]["peakPssKiB"]="130000"
+        summary=summarize(groups,job)
+        self.assertFalse(summary["repeated_no_regression_gain"])
+        self.assertEqual(["peak_pss_kib"],summary["regression_blocks"][0]["metrics"])
+        groups[0][1]["peakPssKiB"]="120000"
+        groups[1][1]["videoSubmitted15x"]="299"
+        summary=summarize(groups,job)
+        self.assertFalse(summary["repeated_no_regression_gain"])
+        self.assertIn("submitted_15x_per_s",summary["regression_blocks"][0]["metrics"])
+        groups[1][1]["videoSubmitted15x"]="330"
+        groups[2][1]["displayHz"]="120"
+        summary=summarize(groups,job)
+        self.assertFalse(summary["display_rate_matched"])
+        self.assertFalse(summary["repeated_no_regression_gain"])
