@@ -51,7 +51,7 @@ internal class BakedCastOverlay(
         // supplied provider returning null means incomplete child coverage.
         val descendants = if(viewerRevisions!=null) viewerRevisions.revision()?:return null
             else transitiveRevision?.let { it() ?: return null } ?: emptyList()
-        if(descendants.size>128) return null
+        if(descendants.size>MAX_BAKED_VISUAL_OWNERS+1) return null
         return BakedOverlayRevision(revision,descendants.toList())
     }
 

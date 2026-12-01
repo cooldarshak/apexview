@@ -359,7 +359,6 @@ internal fun FloatingPanel(
     val ownedTower=if(tower)Modifier.bakedVisual("tower-panel",
         listOf(spot.x,spot.y,shownWidthPx,shownHeightPx,opacity,locked,app.arranging,
             density.density,density.fontScale,Color.Black.copy(alpha=0.72f),16f))else Modifier
-    if(tower && !locked && app.arranging)BakedUnknownLayer()
     Box(
         Modifier
             .offset { IntOffset(spot.x.roundToInt(), spot.y.roundToInt()) }
@@ -523,7 +522,7 @@ private fun TowerEditHandle(
     val finishEdit by rememberUpdatedState(finish)
     val step = with(LocalDensity.current) { 16.dp.toPx() }
     Box(
-        modifier.size(target)
+        modifier.size(target).bakedVisual("tower-edit:$label",listOf(icon,label,adjusting,target))
             .onFocusChanged {
                 if (!it.isFocused && adjusting) {
                     adjusting = false

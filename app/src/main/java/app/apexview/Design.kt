@@ -1,5 +1,8 @@
 package app.apexview
 
+import app.apexview.scene.rememberBakedRole
+import app.apexview.scene.bakedVisual
+
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -192,8 +195,10 @@ fun Modifier.pressable(enabled: Boolean = true, scaleTo: Float = 0.97f, onClick:
         tween(if (reducedMotion) 0 else Motion.PRESS_MS, easing = EaseOut),
         label = "press",
     )
+    val visualRole=rememberBakedRole("press-feedback")
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
+        .bakedVisual(visualRole,listOf(enabled,scaleTo,ringed),read={listOf(scale,ringed)})
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()
@@ -218,7 +223,9 @@ fun Modifier.tvFocusRing(): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val ringed = focused && (isTv || keyboard)
+    val visualRole=rememberBakedRole("focus-ring")
     this
+        .bakedVisual(visualRole,listOf(ringed),read={listOf(ringed)})
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()

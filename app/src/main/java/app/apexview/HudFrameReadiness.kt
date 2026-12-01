@@ -10,7 +10,7 @@ internal class HudFrameReadiness(private val initialTimeoutMs:Long=2_000L,
     fun observe(ready:Boolean,nowMs:Long):Boolean {
         if(ready){readyOnce=true;missingSince=null;return true}
         val start=missingSince?:nowMs.also{missingSince=it}
-        check(nowMs-start < if(readyOnce)replacementTimeoutMs else initialTimeoutMs) {
+        check(nowMs-start < (if(readyOnce)replacementTimeoutMs else initialTimeoutMs)) {
             "HUD frame never became ready"
         }
         return false

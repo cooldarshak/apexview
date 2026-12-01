@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 /** Main-thread ownership, not a hash of the root RenderNode. Unknown content,
  * duplicate roles, incomplete layout and uncommitted descendant revisions all
  * prohibit reuse. Bound the registry even while old transitions are exiting. */
+internal const val MAX_BAKED_VISUAL_OWNERS=192
 internal class BakedViewerRevisions {
     private data class Child(val role:String?,val supplemental:Boolean,val read:()->Long?)
     private val children=LinkedHashMap<Any,Child>()
@@ -29,7 +30,7 @@ internal class BakedViewerRevisions {
     fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read)
     private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?):Boolean{
         check(token !in children)
-        if(children.size>=64){overflow++;generation++;recorded=null;return false}
+        if(children.size>=MAX_BAKED_VISUAL_OWNERS){overflow++;generation++;recorded=null;return false}
         children[token]=Child(role,supplemental,read);generation++;recorded=null;return true
     }
     fun remove(token:Any,admitted:Boolean){

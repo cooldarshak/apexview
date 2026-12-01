@@ -67,6 +67,12 @@ internal class BakedVisualOwner {
 }
 
 @Composable
+internal fun rememberBakedRole(prefix:String):String? {
+    val tree=LocalBakedViewerRevisions.current?:return null
+    return remember(tree,prefix){tree.allocateRole(prefix)}
+}
+
+@Composable
 internal fun rememberBakedVisualOwner(role:String?,key:List<Any?>,texts:Map<String,String> = emptyMap(),
     read:()->List<Any?>?={emptyList()}):BakedVisualOwner? {
     val tree=LocalBakedViewerRevisions.current?:return null
@@ -122,8 +128,9 @@ private class BakedInteractionSource(private val delegate:MutableInteractionSour
     fun revision():Long?=if(touched)null else 0L
 }
 @Composable
-internal fun rememberBakedInteractionSource(role:String):MutableInteractionSource? {
+internal fun rememberBakedInteractionSource(role:String?):MutableInteractionSource? {
     val tree=LocalBakedViewerRevisions.current?:return null
+    if(role==null)return null
     val source=remember(tree,role){BakedInteractionSource(MutableInteractionSource())}
     DisposableEffect(tree,role,source){
         val admitted=tree.addSupplemental(source,role,source::revision)

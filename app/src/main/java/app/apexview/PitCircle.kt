@@ -78,7 +78,6 @@ fun PitCircleView(app: AppState, timing: SessionTiming) {
             .requiredSize(with(density) { panel.w.toDp() }, with(density) { panel.h.toDp() })
     ) {
         PitCircle(app, timing, panel.w, panel.h)
-        BakedUnknownLayer() // independent interactive flip/gap controls
         Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             GlyphButton(
                 Icons.Rounded.SwapHoriz,
@@ -269,7 +268,7 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
     }
     val data = pitCircleData(app, timing, now, basis, positionedCars, projection, corners)
     val (centre, radius) = pitCircleFrame(app, with(LocalDensity.current) { LABEL_ROOM.toPx() })
-    PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = app.settings.overlayRendererMode, mediaTimeMs = now) { targets ->
+    PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,interactive=true), mediaTimeMs = now) { targets ->
         CarTargets(app, targets, onTap = { number -> app.pitDriver = if (app.pitDriver == number) null else number })
     }
 }

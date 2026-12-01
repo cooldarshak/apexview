@@ -1,5 +1,9 @@
 package app.apexview
 
+import app.apexview.scene.rememberBakedRole
+import app.apexview.scene.rememberBakedInteractionSource
+import app.apexview.scene.bakedVisual
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -171,9 +175,12 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
 /** A minimum 48dp, semantic icon action with TV D-pad focus feedback. */
 @Composable
 fun GlyphButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, backdrop: Float = 1f, onClick: () -> Unit) {
+    val role=rememberBakedRole("glyph-button")
+    val interaction=rememberBakedInteractionSource(role?.let{"$it:indication"})
     FilledTonalIconButton(
         onClick = onClick,
-        modifier = modifier.tvFocusRing().size(48.dp),
+        interactionSource=interaction,
+        modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,backdrop,description)),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
             containerColor = Color.Black.copy(alpha = 0.3f + 0.4f * backdrop.coerceIn(0f, 1f)),
             contentColor = Ink.primary,

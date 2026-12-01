@@ -16,6 +16,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,8 +42,12 @@ internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, rowOffscreen: Boolean = true, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:()->Unit={}, onClick: () -> Unit,
 ) {
+    val visualInteraction=rememberUpdatedState(onVisualInteraction)
+    val watch=Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value()}.pointerInput(Unit){
+        awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);visualInteraction.value()}
+    }
     if (!renderContent) {
         val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
             state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, tyre?.compound, tyre?.laps) {
@@ -46,7 +56,7 @@ internal fun TvTowerRow(
         val interaction=rememberBakedInteractionSource("tower-row:$number")
         val click=if(interaction==null)Modifier.clickable(onClick=onClick)
             else Modifier.clickable(interactionSource=interaction,indication=LocalIndication.current,onClick=onClick)
-        Box(Modifier.fillMaxWidth().height(rowHeight).tvFocusRing().then(click)
+        Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().then(click)
             .semantics { contentDescription = summary }.clipToBounds())
         return
     }
@@ -98,7 +108,7 @@ internal fun TvTowerRow(
     // 86.8% tower-only app deadline misses (43.5% in the Build 582 baseline) and
     // substantially longer RenderThread command flushing. Recheck on device.
     // Retain the independent snapshot-deduplication fix from Build 583.
-    Canvas(Modifier.fillMaxWidth().height(rowHeight).tvFocusRing().clickable(onClick = onClick)
+    Canvas(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().clickable(onClick = onClick)
         .semantics { contentDescription = accessibleSummary }.clipToBounds()
         .then(if (rowOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)) {
         val startedNs = System.nanoTime()

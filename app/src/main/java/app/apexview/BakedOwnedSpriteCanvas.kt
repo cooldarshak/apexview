@@ -46,12 +46,13 @@ internal class OwnedSpriteRevision {
     }
 }
 @Composable
-internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:OverlaySpriteSource,allowEmpty:Boolean=false,failed:()->Unit){
+internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:OverlaySpriteSource,allowEmpty:Boolean=false,onReady:(Boolean)->Unit={},failed:()->Unit){
     val tree=checkNotNull(LocalBakedViewerRevisions.current)
     val owned=remember(tree,role){OwnedSpriteRevision()}
     val readiness=remember(owned){HudFrameReadiness()}
     val current=rememberUpdatedState(source)
     val failure=rememberUpdatedState(failed)
+    val readyCallback=rememberUpdatedState(onReady)
     val view=LocalView.current
     SideEffect{owned.source=source}
     DisposableEffect(tree,owned){
@@ -81,10 +82,13 @@ internal fun BakedOwnedSpriteCanvas(role:String,modifier:Modifier,source:Overlay
             require(assets.size<=128&&assets.sumOf{it.bytes}<=OVERLAY_SPRITE_BYTE_BUDGET)
             val canvas=drawContext.canvas.nativeCanvas
             frame.sprites.forEach{it.draw(canvas)}
-            if(frame.ready&&s.clock()==t&&s.contentRevision()==c)owned.drawn(s,t,c,frame)
+            if(frame.ready&&s.clock()==t&&s.contentRevision()==c){
+                owned.drawn(s,t,c,frame)
+                view.post{readyCallback.value(true)}
+            }
         }catch(error:RuntimeException){
             android.util.Log.w("PitwallCast","BAKED_OWNED_SPRITE_FALLBACK",error)
-            view.post{failure.value()}
+            view.post{readyCallback.value(false);failure.value()}
         }
     }
 }

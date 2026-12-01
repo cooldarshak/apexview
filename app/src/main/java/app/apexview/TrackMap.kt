@@ -3,6 +3,8 @@ package app.apexview
 import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
 import app.apexview.scene.bakedVisual
+import app.apexview.scene.rememberBakedInteractionSource
+import androidx.compose.foundation.LocalIndication
 
 
 import androidx.compose.foundation.Canvas
@@ -337,7 +339,6 @@ internal fun CarTargets(
     val target = 44.dp
     val half = with(LocalDensity.current) { target.toPx() / 2 }
     if (app.isTv) {
-        BakedUnknownLayer() // focus and press indications have independent drawing state
         DriverFocusTargets(positions, half, onTap, onHold)
     } else {
         val latestPositions = rememberUpdatedState(positions)
@@ -378,13 +379,14 @@ internal fun DriverFocusTargets(
     val hold = rememberUpdatedState(onHold)
     positions.forEachIndexed { index, (number, _) ->
         key(number) {
-            Box(remember(index, number, half, target) {
-                Modifier.offset {
-                    val p = latest.value.getOrNull(index)?.second ?: Offset.Zero
-                    IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
-                }.size(target).tvFocusRing()
-                    .combinedClickable(onLongClick = { hold.value(number) }) { select.value(number) }
-            })
+            val interaction=rememberBakedInteractionSource("map-target:$number")
+            val click=if(interaction==null)Modifier.combinedClickable(onLongClick={hold.value(number)}){select.value(number)}
+                else Modifier.combinedClickable(interactionSource=interaction,indication=LocalIndication.current,
+                    onLongClick={hold.value(number)}){select.value(number)}
+            Box(Modifier.offset {
+                val p = latest.value.getOrNull(index)?.second ?: Offset.Zero
+                IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
+            }.size(target).tvFocusRing().then(click))
         }
     }
 }
@@ -510,7 +512,6 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
             lockFocused = lockFocused,
         )
         if (showControls && showLockControl) {
-            BakedUnknownLayer()
             MapControls(app, timing) { lockFocused = it }
         }
     }
@@ -585,7 +586,7 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
         }
 
         // Top-right of the track: lock, and the move grip beside it.
-        MapControl(at(bounds.right, bounds.top).onFocusChanged { onLockFocus(it.isFocused) }.pressable(scaleTo = 1f, onClick = app::toggleMapLock).tvFocusRing()) {
+        MapControl("map-lock",listOf(app.mapLocked),at(bounds.right, bounds.top).onFocusChanged { onLockFocus(it.isFocused) }.pressable(scaleTo = 1f, onClick = app::toggleMapLock).tvFocusRing()) {
             Icon(
                 if (app.mapLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                 if (app.mapLocked) "Unlock the map" else "Lock the map",
@@ -594,7 +595,7 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
             )
         }
         var remoteEdit by remember { mutableStateOf<String?>(null) }
-        if (!app.mapLocked) MapControl(
+        if (!app.mapLocked) MapControl("map-move",listOf(remoteEdit),
             at(bounds.right - control, bounds.top)
                 .onKeyEvent { event ->
                     if (remoteEdit != "move") return@onKeyEvent false
@@ -627,7 +628,7 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
             Icon(Icons.Rounded.OpenWith, "Move the map", tint = Color.White, modifier = Modifier.size(18.dp))
         }
         // Bottom-right of the track: resize, keeping the track's shape and centre.
-        if (!app.mapLocked) MapControl(
+        if (!app.mapLocked) MapControl("map-resize",listOf(remoteEdit),
             at(bounds.right, bounds.bottom)
                 .onKeyEvent { event ->
                     if (remoteEdit != "resize") return@onKeyEvent false
@@ -672,8 +673,8 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
 
 /** A 44dp target with a small dark disc behind its icon, so it reads over any picture. */
 @Composable
-private fun MapControl(modifier: Modifier, icon: @Composable () -> Unit) {
-    Box(modifier.size(44.dp), contentAlignment = Alignment.Center) {
+private fun MapControl(role:String,key:List<Any?>,modifier: Modifier, icon: @Composable () -> Unit) {
+    Box(modifier.size(44.dp).bakedVisual(role,key), contentAlignment = Alignment.Center) {
         Box(Modifier.size(30.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) { icon() }
     }
 }
@@ -750,11 +751,15 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
                 else timing.geometry.progress(car.x, car.y)
         })
     }
+    val rawMode=hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
+        interactive=(app.isTv&&app.settings.mapDriverSelection)||app.arranging||
+            shouldShowMapControls(app.isTv||app.layoutMode==LayoutMode.TV,app.arranging,
+                app.combinedOverlaysFloating,app.combinedOverlaysDocked&&!app.trackLogoAnchored))
     TrackDrawingContent(timing, width, height, turn, app.mapOpacity, app.mapDotSizeDp, app.mapLabelSizeSp,
         now, cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
         } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
-        rendererMode = app.settings.overlayRendererMode)
+        rendererMode = rawMode)
 }
 
 /** Diagnostic ablations are internal only; FULL remains the shipping control. */
@@ -1487,12 +1492,14 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
                 else timing.geometry.progress(car.x, car.y)
         })
     }
+    val rawMode=hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
+        interactive=app.isTv&&app.settings.mapDriverSelection)
     EdgeDrawingContent(timing, width, height, inset, screenCornerRadius, app.mapOpacity, now,
         cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), dotSizeDp = app.mapDotSizeDp, labelSizeSp = app.mapLabelSizeSp,
         targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
         } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
-        rendererMode = app.settings.overlayRendererMode)
+        rendererMode = rawMode)
 }
 
 @Composable

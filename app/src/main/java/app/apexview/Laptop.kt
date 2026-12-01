@@ -262,7 +262,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     val onTop = app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString()
     TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
         onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
-        normalizedSectors = visible.normalizedSectors, rendererMode = app.settings.overlayRendererMode, sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
+        normalizedSectors = visible.normalizedSectors, rendererMode = hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv), sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
 }
 
 /** The phone and TV receiver use this same table; receiver data is already sampled on the phone. */
@@ -317,10 +317,11 @@ internal fun TimingTowerContents(
                     .coerceIn((minimumRowHeight / contentScale).coerceAtMost(ROW_HEIGHT.value), ROW_HEIGHT.value).dp
             }
             var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
+            var rawInteraction by remember(rendererMode) { mutableStateOf(false) }
             val bakedOwned=LocalBakedViewerRevisions.current!=null
             // The actual panel backdrop and each visible row's interaction
             // owner are now registered separately; no blanket unknown layer.
-            val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed
+            val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed && !rawInteraction
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
             val cache=if(alternate)remember(density,direction){TowerSpriteCache(density,direction)}else null
@@ -331,7 +332,7 @@ internal fun TimingTowerContents(
                 panelWidth>0f && panelHeight>0f && panelWidth*panelHeight<=1024f*1024f
             if(bakedOwned&&!rawComplete)BakedUnknownLayer()
             var rawPresented by remember(rawComplete,LocalHudCombinedRaw.current){mutableStateOf(false)}
-            val fullVisible=rawComplete&&(bakedOwned||rawPresented)
+            val fullVisible=rawComplete&&rawPresented
             val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
             androidx.compose.runtime.SideEffect{capture?.suppressVisuals=fullVisible}
             Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)) {
@@ -370,7 +371,8 @@ internal fun TimingTowerContents(
                         // timing sample. The native row preserves the broadcast columns,
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
-                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||(rawComplete&&!fullVisible), rowOffscreen = rowOffscreen) { onDriver(number) }
+                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||(rawComplete&&!fullVisible), rowOffscreen = rowOffscreen,
+                            onVisualInteraction={if(rawComplete&&!bakedOwned)rawInteraction=true}) { onDriver(number) }
                     }
                 }
                 }
@@ -418,7 +420,7 @@ internal fun TimingTowerContents(
                         OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
                     }.withMediaTime{sampleMediaTimeMs}
                 }
-                if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source){nativeFailed=true}
+                if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source,onReady={rawPresented=it}){rawPresented=false;nativeFailed=true}
                 else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){
                     rawPresented=false;nativeFailed=true
                 }

@@ -5,6 +5,8 @@ import app.apexview.scene.LocalBakedViewerRevisions
 import app.apexview.scene.BakedUnknownLayer
 import app.apexview.scene.BakedVisualText
 import app.apexview.scene.bakedVisual
+import app.apexview.scene.rememberBakedRole
+import app.apexview.scene.rememberBakedInteractionSource
 
 import android.app.Activity
 import android.graphics.Rect
@@ -864,10 +866,15 @@ private fun Modifier.mapGestures(app: AppState, density: androidx.compose.ui.uni
 
 @Composable
 private fun Glyph(icon: ImageVector, description: String, size: Int = 24, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val role=rememberBakedRole("tile-glyph")
+    val interaction=rememberBakedInteractionSource(role?.let{"$it:indication"})
     PlayerHint(description) { hint ->
+        // Tooltip is a separate popup. Until its exact visual lifecycle is
+        // available, any interaction invalidates capture reuse.
         IconButton(
             onClick = onClick,
-            modifier = modifier.then(hint).tvFocusRing().size(48.dp),
+            interactionSource=interaction,
+            modifier = modifier.then(hint).tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,description,size)),
             colors = IconButtonDefaults.iconButtonColors(
                 containerColor = Ink.surfaceHigh.copy(alpha = 0.72f),
                 contentColor = Ink.primary,
@@ -1652,9 +1659,11 @@ private fun TileView(
             Modifier.align(Alignment.BottomEnd).padding(end = 52.dp, bottom = if (number != null) 46.dp else 10.dp),
             enter = fadeIn(fade), exit = fadeOut(tween(if (reducedMotion) 0 else 600, easing = EaseOut)),
         ) {
-            BakedUnknownLayer()
+            if(transition.isRunning)BakedUnknownLayer()
+            val listen="Listen to ${tile.channel.driverName ?: tile.channel.title}"
             Row(
                 Modifier
+                    .bakedVisual("tile:${tile.id}:audio-hint",listOf(listen))
                     .pressable { app.setAudio(tile, byUser = true); app.dismissAudioHint() }
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black.copy(alpha = 0.6f))
@@ -1663,7 +1672,7 @@ private fun TileView(
             ) {
                 Icon(Icons.Rounded.VolumeUp, null, tint = Ink.primary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Listen to ${tile.channel.driverName ?: tile.channel.title}", style = Type.footnote.copy(color = Ink.primary))
+                BakedVisualText("tile:${tile.id}:audio-text",listen, style = Type.footnote.copy(color = Ink.primary))
             }
         }
 
@@ -1726,21 +1735,22 @@ private fun TileView(
         }
 
         if (app.isTv && app.chromeVisible && app.arranging) {
-            BakedUnknownLayer()
             Box(Modifier.align(Alignment.BottomStart).size(minOf(48.dp, tileWidth / 2f))
+                .bakedVisual("tile:${tile.id}:move",listOf(tileWidth))
                 .remoteFeedEdit(app, tile, resize = false), contentAlignment = Alignment.Center) {
-                Text("Move", style = Type.footnote, color = Color.White,
+                BakedVisualText("tile:${tile.id}:move-text","Move", style = Type.footnote.copy(color = Color.White),
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.8f)).padding(3.dp))
             }
         }
         AnimatedVisibility(app.chromeVisible && app.arranging,
             Modifier.align(Alignment.BottomEnd), enter = fadeIn(fade), exit = fadeOut(fade)) {
-            BakedUnknownLayer()
+            if(transition.isRunning)BakedUnknownLayer()
             val remoteHandle = if (app.isTv) Modifier.remoteFeedEdit(app, tile, resize = true) else Modifier
             Box(
                 Modifier
                     .size(minOf(48.dp, tileWidth / 2f))
                     .then(remoteHandle)
+                    .bakedVisual("tile:${tile.id}:resize",listOf(tileWidth))
                     .pointerInput(tile.id) {
                         detectDragGestures(
                             onDragStart = { app.beginArrange(tile) },
@@ -1786,7 +1796,8 @@ private fun Modifier.remoteFeedEdit(app: AppState, tile: Tile, resize: Boolean):
             true
         }.pressable(scaleTo = 1f) {
             if (editing) finish() else { app.beginArrange(tile); editing = true }
-        }.background(if (editing) Ink.accent.copy(alpha = 0.7f) else Color.Transparent)
+        }.bakedVisual("tile:${tile.id}:remote-edit:$resize",listOf(editing,resize))
+        .background(if (editing) Ink.accent.copy(alpha = 0.7f) else Color.Transparent)
         .semantics { contentDescription = if (editing) "$description with arrows, OK to finish" else "$description: ${tile.channel.title}" }
 }
 
@@ -1914,10 +1925,12 @@ private fun TileHeader(app: AppState, tile: Tile) {
             .zIndex(tile.z)
     ) {
         AnimatedVisibility(app.chromeVisible && !app.castControllerOnly, Modifier.fillMaxWidth(), enter = fadeIn(fade), exit = fadeOut(fade)) {
-            BakedUnknownLayer()
+            if(transition.isRunning)BakedUnknownLayer()
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .bakedVisual("tile:${tile.id}:header",listOf(tile.channel.title,tile.channel.teamColor,
+                        tile.pinned,app.tiles.size,app.isMainTile(tile),tile.audible,app.mutedAll))
                     .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
                     .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1936,7 +1949,7 @@ private fun TileHeader(app: AppState, tile: Tile) {
                             Box(Modifier.size(8.dp).clip(CircleShape).background(Color(it)))
                             Spacer(Modifier.width(6.dp))
                         }
-                        Text(tile.channel.title, Modifier.weight(1f, fill = false), style = Type.footnote.copy(color = Ink.primary, shadow = overlayShadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        BakedVisualText("tile:${tile.id}:header-title",tile.channel.title, modifier=Modifier.weight(1f, fill = false), style = Type.footnote.copy(color = Ink.primary, shadow = overlayShadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Ink.primary, modifier = Modifier.size(18.dp))
                         if (tile.pinned) Icon(Icons.Rounded.PushPin, "Pinned", tint = Ink.primary, modifier = Modifier.padding(start = 4.dp).size(14.dp))
                     }
