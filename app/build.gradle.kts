@@ -26,6 +26,23 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 }
 
 val hudSwappyProof = System.getenv("PITWALL_ENABLE_HUD_SWAPPY") == "1"
+val hudSwappyAssets = layout.buildDirectory.dir("generated/hudSwappyAssets")
+val hudSwappyAar = if (hudSwappyProof) configurations.detachedConfiguration(
+    dependencies.create("androidx.games:games-frame-pacing:2.1.3@aar")
+).apply { isTransitive = false } else null
+val prepareHudSwappyAttribution = if (hudSwappyProof) tasks.register<Exec>("prepareHudSwappyAttribution") {
+    val script = rootProject.file("scripts/prepare_hud_swappy_attribution.py")
+    inputs.file(script)
+    inputs.files(checkNotNull(hudSwappyAar))
+    outputs.dir(hudSwappyAssets)
+    doFirst {
+        commandLine("python3",script.absolutePath,checkNotNull(hudSwappyAar).singleFile.absolutePath,
+            hudSwappyAssets.get().asFile.absolutePath)
+    }
+} else null
+if (prepareHudSwappyAttribution != null) {
+    tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareHudSwappyAttribution) }
+}
 
 android {
     namespace = "app.apexview"
@@ -69,6 +86,7 @@ android {
         }
         buildConfigField("String", "CAST_RECEIVER_APP_ID", "\"$castReceiverId\"")
         buildConfigField("String", "BUILT_AT", "\"$builtAt\"")
+        buildConfigField("boolean", "HUD_SWAPPY_PROOF", hudSwappyProof.toString())
         // Where updates come from (owner/repo on GitHub). A fork points this at its own releases.
         buildConfigField("String", "UPDATE_REPO", "\"cooldarshak/apexview\"")
     }
@@ -164,8 +182,11 @@ android {
         }
     }
 
+    // Nonshipping benchmark host; the release source set remains unchanged.
+    sourceSets.getByName("benchmark").java.srcDir("src/debug/java")
     if (hudSwappyProof) {
         sourceSets.getByName("main").assets.srcDir("src/hudSwappyProof/assets")
+        sourceSets.getByName("main").assets.srcDir(hudSwappyAssets)
         ndkVersion = "28.2.13676358"
         externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
         defaultConfig {
@@ -182,7 +203,7 @@ android {
 
 dependencies {
     val media3 = "1.11.1"
-    if (hudSwappyProof) implementation("androidx.games:games-frame-pacing:2.1.3")
+    if (hudSwappyProof) implementation("androidx.games:games-frame-pacing") { version { strictly("2.1.3") } }
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")

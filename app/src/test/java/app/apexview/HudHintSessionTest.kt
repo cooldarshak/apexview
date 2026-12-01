@@ -63,6 +63,17 @@ class HudHintSessionTest {
         assertFalse(hint.active)
     }
 
+    @Test fun failedRetirementCannotBeReportedAsClean() {
+        val hint=HudHintSession(true,{1L},{object:HudHintSession.Session{
+            override fun report(workNs:Long)=Unit
+            override fun close(){error("fixture close failure")}
+        }})
+        hint.report(100)
+        assertThrows(IllegalStateException::class.java){hint.close()}
+        assertFalse(hint.active)
+        assertThrows(IllegalStateException::class.java){hint.close()}
+    }
+
     @Test fun wrongThreadCannotReportOrCloseOwnerSession() {
         val fake = Fake()
         var thread = 1L

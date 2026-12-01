@@ -3,5 +3,6 @@
     <!-- Benchmark-only. Shipping debug/release manifests remain unchanged. -->
     <application>
         <profileable android:shell="true" />
+        <activity android:name=".scene.SingleDecoderSceneTestActivity" android:exported="false" />
     </application>
 </manifest>

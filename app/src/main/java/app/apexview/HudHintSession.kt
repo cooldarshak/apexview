@@ -15,6 +15,7 @@ internal class HudHintSession(private val enabled: Boolean,
     private var attempted = false
     private var retired = false
     private var session: Session? = null
+    private var retirementFailure: RuntimeException? = null
     val active get() = session != null && !retired
 
     fun report(workNs: Long) {
@@ -36,12 +37,18 @@ internal class HudHintSession(private val enabled: Boolean,
     }
 
     override fun close() {
+        retirementFailure?.let { throw IllegalStateException("ADPF retirement unverified",it) }
         if (retired) return
         check(owner == null || owner == threadId()) { "HUD hint retired off render owner" }
         retired = true
         val old = session
         session = null
         try { old?.close() }
-        catch (failure: RuntimeException) { reportFailure(failure) }
+        catch (failure: RuntimeException) {
+            retirementFailure=failure
+            session=old // Retain the unverified platform handle with this owner.
+            reportFailure(failure)
+            throw failure
+        }
     }
 }

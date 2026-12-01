@@ -67,6 +67,11 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     fun takePresentationProof()=presentation?.take()?:OverlayAtlasProof()
     fun pollPresentation(){presentation?.poll()}
     fun hasPendingPresentation()=presentation?.hasPending()==true
+    fun finishPresentationProof():OverlayAtlasProof {
+        val probe=presentation?:return OverlayAtlasProof()
+        probe.close()
+        return probe.take()
+    }
     private var legacyVbo = 0
     var lastUsedInstancing = false
         private set
@@ -494,7 +499,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         lastUsedSwappy=false
         val pacing=swappy
         fenceProbe?.beforeSwap()
-        val presentId=presentation?.beforeSwap()
+        val presentId=if(lastDrawCalls>0)presentation?.beforeSwap() else null
         try {
         if(pacing!=null) {
             check(pacing.swap()) { "HUD Swappy swap failed" }

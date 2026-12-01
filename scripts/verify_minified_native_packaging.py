@@ -4,6 +4,7 @@ import json
 import sys
 import struct
 import zipfile
+from prepare_hud_swappy_attribution import BLOBS, PREFIX, verify_blob
 
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 MACHINES = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86": 3, "x86_64": 62}
@@ -45,6 +46,20 @@ def swappy_inventory(path):
             result[abi]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
         return result
 
+def swappy_notices(path):
+    with zipfile.ZipFile(path) as apk:
+        result = {}
+        for name, expected in BLOBS.items():
+            asset = "assets/" + PREFIX + name + ".txt"
+            if apk.namelist().count(asset) != 1:
+                raise ValueError("Missing or duplicate upstream attribution: " + asset)
+            data = apk.read(asset)
+            verify_blob(name, data)
+            result[name] = expected
+        if "assets/" + PREFIX + "NOTICE.txt" not in apk.namelist():
+            raise ValueError("Missing Pitwall dependency attribution")
+        return result
+
 def compare(debug, benchmark, require_swappy=False):
     before, after = inventory(debug), inventory(benchmark)
     if before != after:
@@ -54,7 +69,10 @@ def compare(debug, benchmark, require_swappy=False):
         swappy_debug,swappy_minified=swappy_inventory(debug),swappy_inventory(benchmark)
         if swappy_debug!=swappy_minified:
             raise ValueError("Debug/minified Swappy JNI bytes differ")
-        result["swappy"]={"debug":swappy_debug,"minified":swappy_minified,"runtime":"NOT_TESTED"}
+        notices=swappy_notices(debug)
+        if notices!=swappy_notices(benchmark):
+            raise ValueError("Debug/minified upstream attribution differs")
+        result["swappy"]={"debug":swappy_debug,"minified":swappy_minified,"notices":notices,"runtime":"NOT_TESTED"}
     return result
 
 if __name__ == "__main__":

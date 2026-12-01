@@ -542,7 +542,10 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
         val release=Runnable {
             var safe=!initializationRetirementFailed
             handler.removeCallbacks(pollPresentation)
-            try { gl?.close() } catch (error: Exception) {
+            try {
+                if(OverlayAtlasExperiment.recording) gl?.let{proof.set(proof.get()+it.finishPresentationProof())}
+                gl?.close()
+            } catch (error: Exception) {
                 safe=false
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_CLOSE",error)
             }

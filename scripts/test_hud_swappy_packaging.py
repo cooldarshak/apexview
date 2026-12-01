@@ -3,7 +3,8 @@ import unittest
 import zipfile
 import struct
 from pathlib import Path
-from verify_minified_native_packaging import swappy_inventory, ABIS
+from verify_minified_native_packaging import swappy_inventory, swappy_notices, ABIS
+from prepare_hud_swappy_attribution import verify_blob, blob_id, BLOBS, PREFIX
 
 class HudSwappyPackagingTest(unittest.TestCase):
     def test_four_abis_and_wrong_architecture(self):
@@ -24,3 +25,21 @@ class HudSwappyPackagingTest(unittest.TestCase):
                         swappy_inventory(path)
                 else:
                     self.assertEqual(set(swappy_inventory(path)),set(ABIS))
+
+    def test_exact_upstream_notice_is_required(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"notice.apk"
+            fixture={name: ("fixture "+name).encode() for name in BLOBS}
+            with patch.dict(BLOBS, {name:blob_id(data) for name,data in fixture.items()}, clear=True):
+                with zipfile.ZipFile(path,"w") as apk:
+                    for name,data in fixture.items():
+                        apk.writestr("assets/"+PREFIX+name+".txt",data)
+                    apk.writestr("assets/"+PREFIX+"NOTICE.txt",b"attribution")
+                self.assertEqual(swappy_notices(path),BLOBS)
+                with self.assertRaisesRegex(ValueError,"digest mismatch"):
+                    verify_blob("LICENSE",b"tampered")
+                with zipfile.ZipFile(path,"w") as apk:
+                    apk.writestr("assets/"+PREFIX+"LICENSE.txt",fixture["LICENSE"])
+                with self.assertRaisesRegex(ValueError,"Missing or duplicate"):
+                    swappy_notices(path)
