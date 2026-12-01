@@ -504,6 +504,7 @@ jobs:
 
       - name: Validate full-scene receiver protocol and JavaScript
         run: |
+          set -euo pipefail
           node tools/test_cast_receiver.mjs
           node tools/test_cast_layout_receiver.mjs
           node --check web/cast/receiver.mjs
@@ -550,6 +551,8 @@ jobs:
           echo 'PITWALL_ENABLE_HUD_SWAPPY=1' >> "$GITHUB_ENV"
 
       - name: Run unit tests, including Kotlin analysis of real synthetic feeds
+        env:
+          PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           set +e
           OUTPUT_PARAMETER_DIR="$RUNNER_TEMP/apexview-hevc-output-parameters"
@@ -564,7 +567,7 @@ jobs:
           fi
           echo "APEXVIEW_HEVC_OUTPUT_PARAMETER_DIR=$OUTPUT_PARAMETER_DIR" >> "$GITHUB_ENV"
           chmod +x ./gradlew
-          ./gradlew --daemon --no-build-cache testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin
+          ./gradlew --daemon --no-build-cache --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -ne 0 ]; then
             echo "::group::Detailed JVM unit-test failures"
@@ -660,7 +663,7 @@ jobs:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --daemon --no-build-cache :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+          ./gradlew --daemon --no-build-cache --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
  
       - name: Capture actual APK footprint and runtime dependency graphs
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'

@@ -152,15 +152,21 @@ class B972RemainingPolicyTest {
         assertFalse(budget.tryRecover(code, false, 0))
         assertFalse(budget.tryRecover(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, true, 0))
         assertTrue(budget.tryRecover(code, true, 0))
-        assertFalse(budget.tryRecover(code, true, 6000))
+        assertFalse(budget.tryRecover(code, true, 4000)) // same recovery cycle
+        budget.notReady()
         budget.ready()
-        assertFalse(budget.tryRecover(code, true, 4999))
-        assertTrue(budget.tryRecover(code, true, 6000))
+        assertFalse(budget.tryRecover(code, true, 4999)) // real spacing boundary, not clock rollback
+        assertTrue(budget.tryRecover(code, true, 5000))
+        budget.ready() // duplicate READY must not reset a spent cycle
+        assertFalse(budget.tryRecover(code, true, 10000))
+        budget.notReady()
         budget.ready()
-        assertTrue(budget.tryRecover(code, true, 12000))
+        assertTrue(budget.tryRecover(code, true, 10000))
+        budget.notReady()
         budget.ready()
-        assertFalse(budget.tryRecover(code, true, 18000))
+        assertFalse(budget.tryRecover(code, true, 59999)) // three recoveries in rolling minute
         assertTrue(budget.tryRecover(code, true, 60000))
+        assertFalse(budget.tryRecover(code, true, 59999)) // stale clock
     }
 
     @Test fun fastCaptureUsesTwentyFiveFpsBudgetWithoutArtificialWarmupDelay() {

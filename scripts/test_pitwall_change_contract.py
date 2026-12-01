@@ -76,6 +76,22 @@ class CoordinatedChangeContractTests(unittest.TestCase):
             stanza = publish.split("- name: " + step, 1)[1].split("- name:", 1)[0]
             self.assertIn("inputs.android_emulator_proof_only != true", stanza)
 
+    def test_full_ci_collects_independent_compile_and_lint_errors_and_fails_closed(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-debug-apk.yml").read_text()
+        step = workflow.split("- name: Run unit tests, including Kotlin analysis of real synthetic feeds",1)[1].split("- name:",1)[0]
+        self.assertIn("--continue testDebugUnitTest",step)
+        for task in (":app:lintDebug", ":app:compileDebugAndroidTestKotlin", ":app:compileBenchmarkKotlin", ":macrobenchmark:compileDebugKotlin", ":macrobenchmark:compileBenchmarkKotlin"):
+            self.assertIn(task, step)
+        self.assertIn("exit \"$TEST_STATUS\"",step)
+        receiver = workflow.split("- name: Validate full-scene receiver protocol and JavaScript",1)[1].split("- name:",1)[0]
+        self.assertIn("set -euo pipefail",receiver)
+        self.assertIn("run_cast_browser_pixel_proof.py | tee",receiver)
+        assemble = workflow.split("- name: Assemble debug APK",1)[1].split("- name:",1)[0]
+        self.assertIn("--continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark",assemble)
+        self.assertIn("PITWALL_MINIFIED_NATIVE_PROOF:",step)
+        self.assertIn("PITWALL_MINIFIED_NATIVE_PROOF:",assemble)
+
     def test_workflow_changes_are_subject_to_same_contract(self):
         self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))
         self.assertEqual(2, len(validate_change_set([".github/workflows/android-debug-apk.yml"])))
