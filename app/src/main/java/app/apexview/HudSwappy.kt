@@ -32,7 +32,7 @@ internal class HudSwappy private constructor():AutoCloseable {
             return null
         }
         fun open(activity:Activity,surface:Surface):HudSwappy? {
-            if(!library.value || !admitted.compareAndSet(false,true))return null
+            if(!surface.isValid || !library.value || !admitted.compareAndSet(false,true))return null
             var success=false
             try {
                 success=nativeOpen(activity,surface)

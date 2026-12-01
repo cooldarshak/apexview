@@ -118,7 +118,8 @@ class OverlaySpriteRendererAndroidTest {
         }
         val frame = OverlaySpriteFrame(128,128,assets.mapIndexed { i,a ->
             OverlaySpritePlacement(a,(i%6*12).toFloat()+.25f,(i/6*12).toFloat()+.5f,
-                rotationDegrees=if(i%3==0) 9f else 0f)
+                rotationDegrees=if(i%3==0) 9f else 0f,
+                clip=if(i%2==0)OverlaySpriteClip(5f,4f,53f,43f)else null)
         })
         val task = FutureTask {
             fun pixels(): ByteArray {
@@ -184,7 +185,8 @@ class OverlaySpriteRendererAndroidTest {
         }
         val frame=OverlaySpriteFrame(128,128,assets.mapIndexed { i,a ->
             OverlaySpritePlacement(a,(i%6*12).toFloat()+.25f,(i/6*12).toFloat()+.5f,
-                rotationDegrees=if(i%3==0) 9f else 0f)
+                rotationDegrees=if(i%3==0) 9f else 0f,
+                clip=if(i%2==0)OverlaySpriteClip(5f,4f,53f,43f)else null)
         })
         val task=FutureTask {
             fun pixels():ByteArray {
@@ -227,7 +229,8 @@ class OverlaySpriteRendererAndroidTest {
         val frames = (0 until 12).map { n ->
             OverlaySpriteFrame(size,size, listOf(
                 OverlaySpritePlacement(blue,20f,20f),
-                OverlaySpritePlacement(red,(8+(n%6)*4).toFloat(),(10+(n%4)*4).toFloat())))
+                OverlaySpritePlacement(red,(8+(n%6)*4).toFloat(),(10+(n%4)*4).toFloat(),
+                    rotationDegrees=n*7f,clip=OverlaySpriteClip(2f,5f,(28+n).toFloat(),38f))))
         } + OverlaySpriteFrame(size,size,emptyList())
         val task = FutureTask {
             fun render(damage:Boolean): Pair<List<ByteArray>,Int> {

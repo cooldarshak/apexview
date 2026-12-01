@@ -15,11 +15,12 @@ class HudSwappyPackagingTest(unittest.TestCase):
                 with zipfile.ZipFile(path,"w") as apk:
                     for abi in ABIS:
                         data=bytearray(64)
-                        data[:4]=b"\x7fELF";data[5]=1
+                        data[:4]=b"\x7fELF";data[4]=2 if abi in ("arm64-v8a","x86_64") else 1;data[5]=1;data[6]=1
+                        struct.pack_into("<H",data,16,3)
                         struct.pack_into("<H",data,18,3 if wrong and abi=="arm64-v8a" else machines[abi])
                         apk.writestr(f"lib/{abi}/libpitwall_hud_swappy.so",bytes(data)+symbols)
                 if wrong:
-                    with self.assertRaisesRegex(ValueError,"ABI mismatch"):
+                    with self.assertRaisesRegex(ValueError,"Invalid shared ELF ABI"):
                         swappy_inventory(path)
                 else:
                     self.assertEqual(set(swappy_inventory(path)),set(ABIS))

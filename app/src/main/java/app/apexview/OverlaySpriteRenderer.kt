@@ -475,7 +475,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             fineFrames=if(frame.sprites.any{it.asset.fineTowerRegion})1L else 0L,
                             incrementalUploads=renderer.incrementalUploads-incrementalBefore,
                             maxWorkerTextureBytes=renderer.peakLogicalTextureBytes,
-                            maxWorkerUploadScratchBytes=renderer.peakUploadScratchBytes))
+                            maxWorkerUploadScratchBytes=renderer.peakUploadScratchBytes)+renderer.takeFenceProof())
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())

@@ -60,6 +60,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     var lastUsedAtlas = false
         private set
     private var instanced: OverlayInstancedSprites? = null
+    private var fenceProbe:HudGpuFenceProbe?=null
+    fun takeFenceProof()=fenceProbe?.take()?:OverlayAtlasProof()
     private var legacyVbo = 0
     var lastUsedInstancing = false
         private set
@@ -111,6 +113,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             val es3=instancingRequested && atlasRequested && open(3)
             if(!es3) { EGL14.eglGetError(); check(open(2)) }
             if(es3) {
+                if(OverlayAtlasExperiment.recording)fenceProbe=HudGpuFenceProbe()
                 instanced=OverlayInstancedSprites.create()
                 val ids=IntArray(1)
                 android.opengl.GLES30.glGenBuffers(1,ids,0); legacyVbo=ids[0]
@@ -127,14 +130,17 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 damageAvailable="EGL_EXT_buffer_age" in extensions && "EGL_KHR_partial_update" in extensions &&
                     "EGL_KHR_swap_buffers_with_damage" in extensions && app.apexview.tiled.NativeHotPath.available()
             }
+            val precision=IntArray(1)
+            GL.glGetShaderPrecisionFormat(GL.GL_FRAGMENT_SHADER,GL.GL_HIGH_FLOAT,IntArray(2),0,precision,0)
+            val clipPrecision=if(precision[0]>0)"highp" else "mediump"
             vertexShader = shader(GL.GL_VERTEX_SHADER, """
                 attribute vec2 aPosition;
                 attribute vec2 aUv;
                 attribute vec4 aClip;
                 uniform vec2 uViewport;
                 varying mediump vec2 vUv;
-                varying mediump vec2 vPoint;
-                varying mediump vec4 vClip;
+                varying $clipPrecision vec2 vPoint;
+                varying $clipPrecision vec4 vClip;
                 void main() {
                     gl_Position = vec4(aPosition.x / uViewport.x * 2.0 - 1.0,
                         1.0 - aPosition.y / uViewport.y * 2.0, 0.0, 1.0);
@@ -147,8 +153,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 precision mediump float;
                 uniform sampler2D uTexture;
                 varying mediump vec2 vUv;
-                varying mediump vec2 vPoint;
-                varying mediump vec4 vClip;
+                varying $clipPrecision vec2 vPoint;
+                varying $clipPrecision vec4 vClip;
                 void main() {
                     if(vPoint.x<vClip.x || vPoint.y<vClip.y || vPoint.x>=vClip.z || vPoint.y>=vClip.w) discard;
                     gl_FragColor = texture2D(uTexture, vUv);
@@ -464,6 +470,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         val plan=pendingDamage
         lastUsedSwappy=false
         val pacing=swappy
+        fenceProbe?.beforeSwap()
+        try {
         if(pacing!=null) {
             check(pacing.swap()) { "HUD Swappy swap failed" }
             lastUsedSwappy=true
@@ -474,7 +482,11 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             check(app.apexview.tiled.NativeHotPath.overlayDamage(true,x,y,w,h)==1) { "HUD damage swap failed" }
         } else check(EGL14.eglSwapBuffers(display, window))
         plan?.let { damageHistory?.committed(it) }
-        pendingDamage=null
+        fenceProbe?.poll()
+        }catch(error:Throwable){
+            damageHistory?.reset();lastUsedDamage=false
+            throw error
+        }finally{pendingDamage=null}
     }
     override fun close() {
         if (closed) return
@@ -488,6 +500,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         if(context!=EGL14.EGL_NO_CONTEXT && window!=EGL14.EGL_NO_SURFACE)
             steps.run("make-current") { check(EGL14.eglMakeCurrent(display,window,window,context));current=true }
         if(current) {
+            steps.run("fence") { fenceProbe?.close() };fenceProbe=null
             steps.run("textures") { clearIndividualTextures() }
             steps.run("atlas") { clearAtlas() }
             steps.run("instancing") { instanced?.close() };instanced=null

@@ -51,7 +51,10 @@ def compare(debug, benchmark, require_swappy=False):
         raise ValueError("Debug/minified packaged JNI bytes differ")
     result={"debug": before, "minified": after, "runtimeJni": "NOT_TESTED"}
     if require_swappy:
-        result["swappy"]={"debug":swappy_inventory(debug),"minified":swappy_inventory(benchmark),"runtime":"NOT_TESTED"}
+        swappy_debug,swappy_minified=swappy_inventory(debug),swappy_inventory(benchmark)
+        if swappy_debug!=swappy_minified:
+            raise ValueError("Debug/minified Swappy JNI bytes differ")
+        result["swappy"]={"debug":swappy_debug,"minified":swappy_minified,"runtime":"NOT_TESTED"}
     return result
 
 if __name__ == "__main__":

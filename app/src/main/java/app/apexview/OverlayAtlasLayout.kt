@@ -54,11 +54,16 @@ internal data class OverlayAtlasProof(val frames: Long = 0L, val atlasFrames: Lo
     val instancedFrames: Long = 0L, val damagedFrames: Long = 0L,
     val coordinatedTicks: Long = 0L, val sharedTicks: Long = 0L, val hintedFrames: Long = 0L,
     val swappyFrames:Long=0L,val fineFrames:Long=0L,val incrementalUploads:Long=0L,
-    val maxWorkerTextureBytes:Long=0L,val maxWorkerUploadScratchBytes:Long=0L) {
+    val maxWorkerTextureBytes:Long=0L,val maxWorkerUploadScratchBytes:Long=0L,
+    val gpuFenceSupported:Long=0L,val gpuFenceCompleted:Long=0L,val gpuFenceSkipped:Long=0L,
+    val gpuFenceFailed:Long=0L,val maxGpuFenceObservationNs:Long=0L) {
     operator fun plus(other: OverlayAtlasProof) = OverlayAtlasProof(frames + other.frames,
         atlasFrames + other.atlasFrames, fallbackFrames + other.fallbackFrames,
         drawCalls + other.drawCalls, uploads + other.uploads, instancedFrames + other.instancedFrames, damagedFrames + other.damagedFrames,
         coordinatedTicks + other.coordinatedTicks, sharedTicks + other.sharedTicks, hintedFrames + other.hintedFrames, swappyFrames + other.swappyFrames,fineFrames+other.fineFrames,incrementalUploads+other.incrementalUploads,
         maxOf(maxWorkerTextureBytes,other.maxWorkerTextureBytes),
-        maxOf(maxWorkerUploadScratchBytes,other.maxWorkerUploadScratchBytes))
+        maxOf(maxWorkerUploadScratchBytes,other.maxWorkerUploadScratchBytes),
+        maxOf(gpuFenceSupported,other.gpuFenceSupported),gpuFenceCompleted+other.gpuFenceCompleted,
+        gpuFenceSkipped+other.gpuFenceSkipped,gpuFenceFailed+other.gpuFenceFailed,
+        maxOf(maxGpuFenceObservationNs,other.maxGpuFenceObservationNs))
 }

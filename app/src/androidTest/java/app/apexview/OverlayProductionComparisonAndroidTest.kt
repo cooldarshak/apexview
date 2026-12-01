@@ -472,6 +472,7 @@ class OverlayProductionComparisonAndroidTest {
                         "rawRequested=${candidate.rawSurface} rawViews=${rawPresented(root)} " +
                         "fullRawRequested=${candidate.fullRaw} combinedRaw=${candidate.combinedRaw} fullRawViews=${fullRawPresented(root)} " +
                         "swappyRequested=${candidate.swappy} swappyFrames=${atlasStats.swappyFrames} " +
+                        "gpuFenceSupported=${atlasStats.gpuFenceSupported} gpuFenceCompleted=${atlasStats.gpuFenceCompleted} gpuFenceSkipped=${atlasStats.gpuFenceSkipped} gpuFenceFailed=${atlasStats.gpuFenceFailed} maxGpuFenceObservationNs=${atlasStats.maxGpuFenceObservationNs} " +
                         "fineTower=${candidate.fineTower} fineFrames=${atlasStats.fineFrames} incrementalUploads=${atlasStats.incrementalUploads} panelStrategy=${candidate.panelStrategy} panelActive=${panels.first} panelDraws=${panels.second} panelArea=${panels.third} " +
                         "maxWorkerTextureBytes=${if(atlasProof||rawProof)atlasStats.maxWorkerTextureBytes else -1L} " +
                         "maxWorkerUploadScratchBytes=${if(atlasProof||rawProof)atlasStats.maxWorkerUploadScratchBytes else -1L} " +
