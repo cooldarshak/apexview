@@ -568,10 +568,12 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
   # Ensure no prior debug instrumentation or target process survives replacement.
   timeout 15s adb shell am force-stop app.apexview_custom.test
   timeout 15s adb shell am force-stop app.apexview_custom
-  # The target must preserve app-private files across the signed replacement.
-  if ! timeout 15s adb shell run-as app.apexview_custom sh -c '"mkdir -p files; printf pitwall-r4-upgrade-v1 > files/r4-upgrade-marker"' >> "$report" 2>&1; then
-    failed_gates+=("MinifiedUpgradeSeed")
-  fi
+  # Exercise production preferences/serialization before signed replacement.
+  seed_report="$RUNNER_TEMP/pitwall-extra-R4UpgradeSeedAndroidTest.txt"
+  run_required_instrumentation app.apexview.tiled.R4UpgradeSeedAndroidTest 'OK (1 test)' "$seed_report" || failed_gates+=("MinifiedUpgradeSeed")
+  cat "$seed_report" >> "$report"
+  timeout 15s adb shell am force-stop app.apexview_custom.test
+  timeout 15s adb shell am force-stop app.apexview_custom
   if [[ ! -s "$benchmark" ]] ||
      ! timeout --kill-after=15s 120s adb install -r "$benchmark" >> "$report" 2>&1; then
     failed_gates+=("MinifiedNativeRuntimeInstall")
