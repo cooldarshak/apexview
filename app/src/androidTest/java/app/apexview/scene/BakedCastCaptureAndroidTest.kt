@@ -33,6 +33,8 @@ import app.apexview.MapMode
 import app.apexview.CaptionAppearance
 import app.apexview.TrackFlags
 import app.apexview.LocalHudProofFlagAlpha
+import app.apexview.LocalHudProofTileFocus
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.media3.common.Player
@@ -133,6 +135,8 @@ class BakedCastCaptureAndroidTest {
         val appScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
         var app:AppState?=null
         var offlineFeed:FeedPlayer?=null
+        var productionView:ComposeView?=null
+        val tileFocus=FocusRequester()
         val timing=if(production)offlineHudTiming()else null
         val cueFixture=if(production)OfflineHudCuePlayer()else null
         val videoColor=java.util.concurrent.atomic.AtomicInteger(Color.RED)
@@ -242,7 +246,7 @@ class BakedCastCaptureAndroidTest {
                 }}
                 val view = ComposeView(activity).apply {
                     setContent {
-                        if(production){AppTheme { CompositionLocalProvider(LocalHudProofFlagAlpha provides flagAlpha){
+                        if(production){AppTheme { CompositionLocalProvider(LocalHudProofFlagAlpha provides flagAlpha,LocalHudProofTileFocus provides (991 to tileFocus)){
                             ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
                                 emptyList(),false,true,overlay,true,ownership)
                             SideEffect{firstOverlay.countDown()}
@@ -257,6 +261,7 @@ class BakedCastCaptureAndroidTest {
                         }
                     }
                 }
+                if(production)productionView=view
                 activity.root.addView(view, FrameLayout.LayoutParams(if(production)640 else 64,if(production)400 else 64))
             }
             assertTrue(firstOverlay.await(10, TimeUnit.SECONDS))
@@ -367,7 +372,7 @@ class BakedCastCaptureAndroidTest {
                     checkNotNull(result.get())
                 }
                 changed("actual onboard badge and tile") {
-                    app!!.settings.onboardMetrics=OnboardMetric.entries.toSet()
+                    OnboardMetric.entries.forEach{app!!.settings.updateOnboardMetric(it,true)}
                     app!!.tiles.add(tile)
                 }
                 changed("same-clock onboard driver change") {
@@ -375,6 +380,17 @@ class BakedCastCaptureAndroidTest {
                 }
                 changed("tile header and chrome") {app!!.showChrome()}
                 changed("tile pin indication") {tile.pinned=true}
+                // The actual header's keyboard focus and state layer must
+                // participate in the same complete vector, not root-only reuse.
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_TAB)
+                revision=awaitRevision();prior=read(forceFresh=true)
+                changed("actual tile header focus",requirePixels=false){tileFocus.requestFocus()}
+                val second=Tile(992,0L,Channel("Offline driver three",3,racingNumber=3,driverName="Driver Three"),checkNotNull(offlineFeed)).apply{
+                    x=100f;y=140f;w=430f;h=240f;z=2f
+                }
+                changed("second overlapping tile"){app!!.tiles.add(second)}
+                changed("tile painter order"){tile.z=3f}
+                changed("remove overlapping tile"){app!!.tiles.remove(second)}
                 changed("thermal hold message") {tile.coolingOff=true}
                 changed("decoder hold message") {tile.coolingOff=false;tile.heldForDecoder=true}
                 changed("speed hold message") {tile.heldForDecoder=false;tile.heldForSpeed=true}
@@ -392,7 +408,29 @@ class BakedCastCaptureAndroidTest {
                 assertTrue("Live buffer indication must submit fresh",freshOnly)
                 read(forceFresh=true);read()
                 instrumentation.runOnMainSync{offlineFeed!!.publishOfflineHudProofVisual("Ready")}
-                awaitRevision()
+                revision=awaitRevision()
+                assertEquals(0L,checkNotNull(capture).captureFailureCount)
+                read(forceFresh=true)
+                instrumentation.runOnMainSync{overlay.rejectRecordingForProof(true)}
+                val rejectionDeadline=android.os.SystemClock.uptimeMillis()+5_000L
+                var rejected=false
+                while(android.os.SystemClock.uptimeMillis()<rejectionDeadline){
+                    instrumentation.runOnMainSync{rejected=!overlay.hasRecordedFrame()&&overlay.reusableRevision()==null}
+                    if(rejected)break
+                    android.os.SystemClock.sleep(40)
+                }
+                assertTrue("Interrupted actual recording cannot remain reusable",rejected)
+                instrumentation.runOnMainSync{overlay.rejectRecordingForProof(false)}
+                revision=awaitRevision(revision)
+                assertTrue("Recovered recording differs from fresh",same(read(),read(forceFresh=true)))
+                val view=checkNotNull(productionView)
+                instrumentation.runOnMainSync{
+                    activity.root.removeView(view);view.disposeComposition()
+                    assertFalse(overlay.hasRecordedFrame());assertTrue(overlay.reusableRevision()==null)
+                    activity.root.addView(view,FrameLayout.LayoutParams(640,400))
+                }
+                awaitRevision(revision)
+                assertTrue("Detached/recreated scene differs from fresh",same(read(),read(forceFresh=true)))
                 assertEquals(0L,checkNotNull(capture).captureFailureCount)
                 return
             }

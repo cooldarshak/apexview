@@ -1011,6 +1011,7 @@ jobs:
             ${{ runner.temp }}/pitwall-surface-scene-instrumentation.txt
             ${{ runner.temp }}/pitwall-texture-scene-instrumentation.txt
             ${{ runner.temp }}/pitwall-baked-cast-instrumentation.txt
+            ${{ runner.temp }}/pitwall-hud-panel-parity-instrumentation.txt
             ${{ runner.temp }}/pitwall-archive-delivery-instrumentation.txt
             ${{ runner.temp }}/pitwall-emulator-profile.txt
             ${{ runner.temp }}/pitwall-overlay-comparison-api-*-instrumentation.txt

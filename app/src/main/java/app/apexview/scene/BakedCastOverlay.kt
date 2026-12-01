@@ -4,6 +4,8 @@ import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.RenderNode
 import android.view.Surface
+import app.apexview.BuildConfig
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
@@ -43,6 +45,9 @@ internal class BakedCastOverlay(
     private val content = RenderNode("PitwallCastViewerLayers")
     private var revision = 0L
     private var recorded = false
+    private val proofRejected=mutableStateOf(false)
+    private class ProofRecordingRejected:RuntimeException()
+    internal fun rejectRecordingForProof(value:Boolean){check(BuildConfig.DEBUG);proofRejected.value=value}
     private data class SealedPicture(val width:Int,val height:Int,val children:List<Long>)
     private var lastSealed:SealedPicture?=null
     fun reusableRevision(): BakedOverlayRevision? {
@@ -74,6 +79,7 @@ internal class BakedCastOverlay(
             try {
                 context.canvas = Canvas(recording)
                 scope.drawContent()
+                if(BuildConfig.DEBUG&&proofRejected.value)throw ProofRecordingRejected()
             } finally {
                 context.canvas = display
                 content.endRecording()
@@ -90,6 +96,7 @@ internal class BakedCastOverlay(
             // display list. It is not a complete frame or reusable revision.
             lastSealed=null;revision++
             content.discardDisplayList()
+            if(BuildConfig.DEBUG&&failure is ProofRecordingRejected)return
             throw failure
         }
         if (showOnSender) display.nativeCanvas.drawRenderNode(content)
