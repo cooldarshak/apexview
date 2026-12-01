@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from android12_audit import classify, scan_text
+from android12_audit import classify, scan_text, review_guards, REVIEWED_GUARDS, MAIN_PREFIX
 
 class Android12AuditTest(unittest.TestCase):
     def test_reviewed_production_paths_have_no_obsolete_guards(self):
@@ -13,6 +13,19 @@ class Android12AuditTest(unittest.TestCase):
         self.assertIn("alarms.canScheduleExactAlarms()", (root / "Reminders.kt").read_text())
         for name in ("scene/SingleDecoderSceneView.kt", "scene/ProtectedDecoderSceneView.kt"):
             self.assertIn("Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS", (root / name).read_text())
+
+    def test_exact_nine_reviewed_production_guards(self):
+        root = Path(__file__).resolve().parents[1]
+        records = []
+        for name in REVIEWED_GUARDS:
+            path = MAIN_PREFIX + name
+            records += scan_text(path, (root / path).read_text())
+        result = review_guards(records)
+        self.assertTrue(result["complete"], result)
+        self.assertEqual(9,result["reviewed"])
+        extra = scan_text(MAIN_PREFIX + "New.kt", "if (Build.VERSION.SDK_INT >= 35) newer()")
+        self.assertFalse(review_guards(records + extra)["complete"])
+        self.assertFalse(review_guards([h for h in records if h["path"]!=MAIN_PREFIX+"FeedPlayer.kt"])["complete"])
 
     def test_classifies_only_supported_sdk_domain(self):
         self.assertEqual("always-true-on-supported-os", classify(">=", 31))

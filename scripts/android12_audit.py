@@ -18,7 +18,11 @@ CATEGORIES = {
     "surface": re.compile(r'\b(SurfaceControl|SurfaceView|TextureView|SurfaceTexture|setVideoSurface\w*|eglSwapBuffers|eglCreate\w*Surface|MediaCodec)\b'),
     "jni_reflection_r8": re.compile(r'\b(System\.loadLibrary|RegisterNatives|JNI_OnLoad|Class\.forName|GetMethodID|GetFieldID|external\s+fun|native\s+\w+|proguardFiles|isMinifyEnabled|consumerProguardFiles)\b|^-keep'),
     "performance": re.compile(r'\b(PerformanceHintManager|FrameMetrics|FrameTimeline|setFrameRate|Choreographer|RenderNode|Trace\.beginSection|allocateDirect)\b'),
-    "dependency": re.compile(r'\b(implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|compileSdk|minSdk|targetSdk)\s*[(=]'),
+    "reflective_dispatch": re.compile(r'\b(Class\.forName|getDeclaredMethod|getDeclaredConstructor|getMethod|getField|ServiceLoader|MethodHandles|dlsym|dlopen|FindClass|GetStaticMethodID)\b|OPTIONS_PROVIDER_CLASS_NAME'),
+    "surface_public_api": re.compile(r'\b(SurfaceControlViewHost|SurfacePackage|setChildSurfacePackage|createWindowContext|registerFrameCommitCallback|setZOrderOnTop|setFrameRate|PerformanceHintManager)\b'),
+    "native_abi": re.compile(r'\b(abiFilters|ANDROID_ABI|CARGO_NDK|JNI_OnLoad|RegisterNatives|System\.loadLibrary|target_arch)\b'),
+    "manifest_component": re.compile(r'<(?:activity|service|receiver|provider|meta-data|uses-permission|uses-feature)\b'),
+    "dependency": re.compile(r'\b(implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|compileSdk|minSdk|targetSdk|coreLibraryDesugaring|isCoreLibraryDesugaringEnabled|jvmTarget|sourceCompatibility|targetCompatibility)\s*[(=]'),
 }
 
 def classify(op, api):
@@ -56,9 +60,46 @@ def scan_text(path, source):
                              "classification": "inventory-only", "source": stripped[:300]})
     return hits
 
+# Reviewed conditions on supported API31+; exact anchors retain vendor fallbacks.
+MAIN_PREFIX = "app/src/main/java/app/apexview/"
+REVIEWED_GUARDS = {
+    "FeedPlayer.kt": [("SDK_INT == 31", "API31 TCL G09-specific codec workaround")],
+    "Calendar.kt": [("SDK_INT >= 33", "notification permission API33")],
+    "Reminders.kt": [("SDK_INT >= 33", "notification permission API33")],
+    "PitwallInstallStatusReceiver.kt": [("SDK_INT >= 33", "typed parcelable API33; legacy overload API31/32")],
+    "Transcriber.kt": [
+        ("private val onDevice = Build.VERSION.SDK_INT >= 33", "audio-source speech requires API33"),
+        ("private val service: ComponentName? = if (Build.VERSION.SDK_INT < 33)", "disable incompatible file speech below API33"),
+        ("private val hasService = Build.VERSION.SDK_INT >= 33", "speech availability for file input API33+"),
+    ],
+    "WindowFrameDiagnostics.kt": [("SDK_INT >= 36", "FRAME_TIMELINE_VSYNC_ID API36")],
+    "cast/local/PitwallDiscovery.kt": [("SDK_INT >= 34", "hostAddresses API34; legacy IPv4 path retained")],
+}
+
+def review_guards(records):
+    reviewed, unknown = [], []
+    for hit in records:
+        if hit["category"] != "api_guard" or not hit["path"].startswith(MAIN_PREFIX):
+            continue
+        path = hit["path"][len(MAIN_PREFIX):]
+        matches = [(anchor, reason) for anchor, reason in REVIEWED_GUARDS.get(path, ())
+                   if anchor in hit["source"]]
+        if len(matches) == 1 and hit["classification"] == "supported-version-dependent":
+            hit["review"] = matches[0][1]
+            reviewed.append((path, matches[0][0]))
+        else:
+            unknown.append(hit)
+    expected = {(p,a) for p, rules in REVIEWED_GUARDS.items() for a,_ in rules}
+    missing = sorted(expected-set(reviewed))
+    duplicate = len(reviewed) != len(set(reviewed))
+    return {"expected":len(expected),"reviewed":len(reviewed),"unreviewed":unknown,
+            "missing_anchors":missing,"duplicate":duplicate,
+            "complete":not unknown and not missing and not duplicate}
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--require-reviewed-production-guards", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
@@ -77,12 +118,16 @@ def main():
     for record in records:
         category = record["category"] + ":" + record["classification"]
         summary[category] = summary.get(category, 0) + 1
+    review = review_guards(records)
     output = {"min_api": MIN_API, "files_scanned": count, "summary": summary,
+              "reviewed_production_guards": review,
               "limitations": "Line-level inventory; condition nesting, dependencies and vendor capability need human review. Not a performance or DRM proof.",
               "findings": records}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"files_scanned": count, "summary": summary}, sort_keys=True))
+    print(json.dumps({"files_scanned": count, "summary": summary, "reviewed_production_guards": review}, sort_keys=True))
+    if args.require_reviewed_production_guards and not review["complete"]:
+        raise SystemExit("Production API guards require explicit classification")
 
 if __name__ == "__main__":
     main()
