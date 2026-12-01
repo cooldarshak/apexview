@@ -696,7 +696,7 @@ class OverlayProductionComparisonAndroidTest {
 }
 
 /** Shared offline map/tower timing data for production renderer and clear cast proof. */
-internal fun offlineHudTiming(historyProof:Boolean=true):SessionTiming {
+internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE):SessionTiming {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
                 if (index % 2 == 0) (cos(angle) * 5000).toFloat() else (sin(angle) * 3500).toFloat()
@@ -737,7 +737,7 @@ internal fun offlineHudTiming(historyProof:Boolean=true):SessionTiming {
             }
             return SessionTiming("Qualifying", drivers, tracks, states, outline, true,
                 listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f)), 0L,
-                laps = laps, tyres = tyres,
+                laps = laps, tyres = tyres,flags=fixtureFlags,
                 marshalSectors = listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f), Corner(3, -5000f, 0f))).also {
                 if (historyProof) it.speeds = drivers.keys.withIndex().associate { (index, number) ->
                     number to SpeedLog(historyTimes,

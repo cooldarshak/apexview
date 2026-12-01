@@ -23,6 +23,11 @@ import app.apexview.AppState
 import app.apexview.AppTheme
 import app.apexview.ViewerLayers
 import app.apexview.offlineHudTiming
+import app.apexview.MapMode
+import app.apexview.CaptionAppearance
+import androidx.media3.common.Player
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -118,6 +123,8 @@ class BakedCastCaptureAndroidTest {
         val appScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
         var app:AppState?=null
         val timing=if(production)offlineHudTiming()else null
+        val cueFixture=if(production)OfflineHudCuePlayer()else null
+        val videoColor=java.util.concurrent.atomic.AtomicInteger(Color.RED)
         var childRevision=0L
         var childKnown=true
         var child:RenderNode?=null
@@ -170,7 +177,7 @@ class BakedCastCaptureAndroidTest {
                         capture = BakedCastGpuCapture(gl, 64, 64, overlay, { target ->
                             val canvas = target.surface.lockCanvas(null)
                             try {
-                                canvas.drawColor(Color.RED)
+                                canvas.drawColor(videoColor.get())
                                 canvas.drawRect(0f, 0f, 64f, 8f, android.graphics.Paint().apply { color = Color.BLUE })
                             } finally { target.surface.unlockCanvasAndPost(canvas) }
                         }, {})
@@ -219,12 +226,13 @@ class BakedCastCaptureAndroidTest {
                 if(nested) {child=RenderNode("PitwallNestedRevisionProof").apply{setPosition(0,0,64,64)};recordChild(false)}
                 if(production){app=AppState(activity,appScope,"PitwallOfflineProof","0"){}.apply{
                     installOfflineHudProof(checkNotNull(timing),8_000L,640f,400f)
+                    installOfflineHudProofCaptions(checkNotNull(cueFixture).player)
                 }}
                 val view = ComposeView(activity).apply {
                     setContent {
                         if(production){AppTheme {
                             ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
-                                emptyList(),false,true,overlay,false,ownership)
+                                emptyList(),false,true,overlay,true,ownership)
                             SideEffect{firstOverlay.countDown()}
                         }}else Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
                             val isMoved = moved.value
@@ -258,8 +266,19 @@ class BakedCastCaptureAndroidTest {
                 }
                 val initialRevision=awaitRevision()
                 val initial=read()
+                val firstCapture=checkNotNull(capture)
+                val firstSubmit=firstCapture.overlaySubmitCount
+                val firstLatch=firstCapture.overlayLatchCount
+                val firstVideo=firstCapture.videoLatchCount
                 repeat(3){assertTrue("Unchanged HUD pixel drift",same(initial,read()))}
-                assertTrue("No actual ViewerLayers reuse",checkNotNull(capture).overlayReuseCount>0)
+                assertTrue("No actual ViewerLayers reuse",firstCapture.overlayReuseCount>0)
+                assertEquals(firstSubmit,firstCapture.overlaySubmitCount)
+                assertEquals(firstLatch,firstCapture.overlayLatchCount)
+                assertEquals(firstVideo+3,firstCapture.videoLatchCount)
+                videoColor.set(Color.MAGENTA)
+                assertFalse("Fresh video was not latched during unchanged HUD reuse",same(initial,read()))
+                assertEquals(firstSubmit,firstCapture.overlaySubmitCount)
+                videoColor.set(Color.RED)
                 assertTrue("Reused vs new capture differ",same(initial,read(forceFresh=true)))
                 instrumentation.runOnMainSync{app!!.installOfflineHudProof(checkNotNull(timing),8_000L,640f,400f,opacity=0.25f)}
                 val changedRevision=awaitRevision(initialRevision)
@@ -271,6 +290,42 @@ class BakedCastCaptureAndroidTest {
                 val movedPixels=read()
                 assertFalse("Actual timing seek did not change pixels",same(changed,movedPixels))
                 assertTrue("Seek capture vs fresh differ",same(movedPixels,read(forceFresh=true)))
+                var revision=awaitRevision()
+                var prior=movedPixels
+                fun changed(label:String,requirePixels:Boolean=true,update:()->Unit){
+                    instrumentation.runOnMainSync{update()}
+                    revision=awaitRevision(revision)
+                    val actual=read()
+                    if(requirePixels)assertFalse("$label did not change the actual capture",same(prior,actual))
+                    assertTrue("$label differs from forced fresh",same(actual,read(forceFresh=true)))
+                    prior=actual
+                }
+                val current=checkNotNull(timing)
+                changed("same-clock caption cue") {checkNotNull(cueFixture).publish("Offline caption one")}
+                changed("same-clock caption appearance") {app!!.installOfflineHudProofCaptions(cueFixture!!.player,CaptionAppearance(180,90))}
+                changed("caption clear") {cueFixture!!.publish("")}
+                changed("tower font and opacity") {app!!.installOfflineHudProof(current,25_000L,640f,400f,opacity=.25f,towerAlpha=.5f,towerScale=1.3f)}
+                changed("panel resize/rotation") {app!!.installOfflineHudProof(current,25_000L,640f,400f,opacity=.25f,mapFraction=.45f,rotation=18f)}
+                changed("edge map") {app!!.installOfflineHudProof(current,25_000L,640f,400f,mode=MapMode.EDGE)}
+                changed("pit map") {app!!.installOfflineHudProof(current,25_000L,640f,400f,mode=MapMode.PIT)}
+                changed("pit travel direction") {app!!.pitCircleFlipped=!app!!.pitCircleFlipped}
+                changed("pit gap selection") {app!!.pitGapsToLeader=!app!!.pitGapsToLeader}
+                changed("visibility") {app!!.installOfflineHudProof(current,25_000L,640f,400f,mode=MapMode.OFF,withTower=true)}
+                changed("source replacement",requirePixels=false) {app!!.installOfflineHudProof(offlineHudTiming(),25_000L,640f,400f)}
+                // Unknown cue ownership must allow a real fresh draw, never reuse.
+                val unknownBitmap=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888).apply{eraseColor(Color.GREEN)}
+                instrumentation.runOnMainSync{cueFixture!!.publishCue(Cue.Builder().setBitmap(unknownBitmap).setPosition(.5f).setLine(.5f,Cue.LINE_TYPE_FRACTION).setSize(.2f).build())}
+                val unknownDeadline=android.os.SystemClock.uptimeMillis()+5_000
+                var unknown=false
+                while(android.os.SystemClock.uptimeMillis()<unknownDeadline&&!unknown){
+                    instrumentation.runOnMainSync{unknown=overlay.reusableRevision()==null}
+                    if(!unknown)android.os.SystemClock.sleep(40)
+                }
+                assertTrue("Mutable bitmap cue was certified",unknown)
+                val unsupported=read();assertTrue("Unowned cue fresh parity",same(unsupported,read(forceFresh=true)))
+                instrumentation.runOnMainSync{cueFixture!!.publish("")}
+                awaitRevision()
+                assertEquals(0L,checkNotNull(capture).captureFailureCount)
                 return
             }
             val first = read()
@@ -319,4 +374,26 @@ class BakedCastCaptureAndroidTest {
             instrumentation.runOnMainSync { appScope.cancel();app?.close();activity.finish() }
         }
     }
+}
+
+/** In-process synthetic Player cue publication; no media/network/DRM access.
+ * The real ComposedCaptionOverlay installs and removes its real listener. */
+private class OfflineHudCuePlayer {
+    private val listeners=LinkedHashSet<Player.Listener>()
+    private var group=CueGroup(emptyList(),0L)
+    val player:Player=java.lang.reflect.Proxy.newProxyInstance(Player::class.java.classLoader,
+        arrayOf(Player::class.java)){self,method,args->
+        when(method.name){
+            "getCurrentCues"->group
+            "addListener"->{listeners.add(args!![0] as Player.Listener);null}
+            "removeListener"->{listeners.remove(args!![0] as Player.Listener);null}
+            "equals"->self===args?.get(0)
+            "hashCode"->System.identityHashCode(self)
+            "toString"->"OfflineHudCuePlayer"
+            else->error("Unexpected offline cue Player call: "+method.name)
+        }
+    } as Player
+    fun publish(text:String){group=CueGroup(if(text.isEmpty())emptyList()else listOf(Cue.Builder().setText(text).build()),0L);notifyCues()}
+    fun publishCue(cue:Cue){group=CueGroup(listOf(cue),0L);notifyCues()}
+    private fun notifyCues(){listeners.toList().forEach{it.onCues(group)}}
 }

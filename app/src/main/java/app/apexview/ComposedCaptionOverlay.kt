@@ -44,11 +44,10 @@ internal fun ComposedCaptionOverlay(
             onDispose { player.removeListener(listener) }
         }
     }
-    if(player!=null&&enabled&&LocalBakedViewerRevisions.current!=null&&bakedCaptionInputsSupported(cues)){
+    if(player!=null&&enabled&&LocalBakedViewerRevisions.current!=null){
         BakedCaptionCanvas(player,cues,publication,appearance,modifier)
         return
     }
-    if (player != null && enabled) BakedUnknownLayer() // unsupported cue ownership keeps established AndroidView
     if (player != null && enabled) AndroidView(
         factory = { context ->
             SubtitleView(context).apply {

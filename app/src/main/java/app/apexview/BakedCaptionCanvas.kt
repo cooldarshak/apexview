@@ -82,6 +82,9 @@ internal fun BakedCaptionCanvas(player:Player,cues:List<Cue>,publication:Long,
         }
     }
     DisposableEffect(subtitle){onDispose{subtitle.setCues(emptyList())}}
+    // All cue kinds still use the real SubtitleView painter in the private
+    // capture. An unsupported span/bitmap never authorizes reuse, but it is
+    // not omitted from the fresh frame merely because ownership is unknown.
     Canvas(modifier.bakedVisual("captions",listOf(player,publication,appearance,userRevision,direction),
         read={
             if(!bakedCaptionInputsSupported(cues))null

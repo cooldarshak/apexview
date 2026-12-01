@@ -43,13 +43,13 @@ def gate(name, count, scope="", proof=""):
 def expected_gates(mode, proof):
     g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
           gate("ArchitectureGBAndroidTest",15)]
-    sprite = gate("OverlaySpriteRendererAndroidTest",9)
+    sprite = gate("OverlaySpriteRendererAndroidTest",11)
     tls = gate("PitwallTlsAndroidTest",2)
     if mode == "tls-only":
         return g0 + [sprite,tls]
     integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,
         gate("SurfaceDecoderSceneInstrumentationTest",1),gate("SingleDecoderSceneInstrumentationTest",1),
-        gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",3),
+        gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",4),
         gate("ArchiveSegmentDeliveryAndroidTest",2),tls]
     minified = [gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]

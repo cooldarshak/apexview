@@ -5384,23 +5384,33 @@ class AppState(
      * has one; otherwise guesses from the timing feed's start and lets the user line it up.
      */
     private var offlineHudProofClock by mutableStateOf<Long?>(null)
+    internal var offlineHudProofCaptionPlayer by mutableStateOf<Player?>(null)
+        private set
+    internal var offlineHudProofCaptionAppearance by mutableStateOf(CaptionAppearance())
+        private set
+    internal fun installOfflineHudProofCaptions(player:Player?,appearance:CaptionAppearance=CaptionAppearance()){
+        check(BuildConfig.DEBUG&&offlineHudProofClock!=null&&tiles.isEmpty())
+        offlineHudProofCaptionPlayer=player;offlineHudProofCaptionAppearance=appearance
+    }
     /** Instrumentation-only, clear synthetic timing, no media player or network credentials.
      * Release builds and an occupied viewer cannot install this fixture. */
     internal fun installOfflineHudProof(session:SessionTiming,clock:Long,width:Float,height:Float,
-        opacity:Float=0.65f,withTower:Boolean=true){
+        opacity:Float=0.65f,withTower:Boolean=true,mode:MapMode=MapMode.TRACK,
+        towerAlpha:Float=0.9f,towerScale:Float=1f,mapFraction:Float=.60f,rotation:Float=0f,locked:Boolean=true){
         check(BuildConfig.DEBUG&&tiles.isEmpty())
-        check(width>0&&height>0&&opacity in 0f..1f)
+        check(width>0&&height>0&&opacity in 0f..1f&&towerAlpha in 0f..1f&&mapFraction in .25f.. .75f&&towerScale>0f)
         offlineHudProofClock=clock
+        if(timing!==session)replayPreviewGeneration.incrementAndGet()
         timing=session
         layoutMode=LayoutMode.CUSTOM
         snapMode=false
-        mapMode=MapMode.TRACK
-        mapLocked=true;towerLocked=true
-        mapOpacity=opacity;towerOpen=withTower
+        mapMode=mode
+        mapLocked=locked;towerLocked=locked
+        mapOpacity=opacity;towerOpen=withTower;towerOpacity=towerAlpha;towerFontScale=towerScale
         chromeVisible=false
         canvasW=width;canvasH=height
-        mapPanel.x=0f;mapPanel.y=0f;mapPanel.w=width*.60f;mapPanel.h=height
-        towerSpot.place(Area(width*.60f,0f,width*.40f,height))
+        mapPanel.x=0f;mapPanel.y=0f;mapPanel.w=width*mapFraction;mapPanel.h=height;mapPanel.rotation=rotation
+        towerSpot.place(Area(width*mapFraction,0f,width*(1f-mapFraction),height))
     }
     internal fun updateOfflineHudProofClock(clock:Long){
         check(BuildConfig.DEBUG&&offlineHudProofClock!=null&&tiles.isEmpty())

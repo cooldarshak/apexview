@@ -1500,6 +1500,9 @@ internal fun PlaybackVideoCanvas(
 
 @Composable
 private fun ViewerComposedCaptions(app: AppState) {
+    if(BuildConfig.DEBUG)app.offlineHudProofCaptionPlayer?.let{player->
+        ComposedCaptionOverlay(player,true,app.offlineHudProofCaptionAppearance,Modifier.fillMaxSize());return
+    }
     val captionFeed = app.captionSourceFeed
     ComposedCaptionOverlay(captionFeed?.player, app.settings.subtitles && captionFeed?.captionOutputReady == true,
         app.settings.captionAppearance, Modifier.fillMaxSize())

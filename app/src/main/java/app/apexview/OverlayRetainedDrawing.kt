@@ -3,6 +3,7 @@ package app.apexview
 import android.graphics.RenderNode
 import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -179,8 +180,13 @@ internal fun overlayFlagPulseAlpha(elapsedNs: Long): Float {
 }
 
 /** Pass this State into Canvas; read .value only inside the Canvas draw lambda. */
+// Debug clear fixtures can freeze the actual production painter at one exact
+// animation value or change it while the media clock remains paused.
+internal val LocalHudProofFlagAlpha=compositionLocalOf<State<Float>?>{null}
 @Composable
 internal fun rememberOverlayFlagPulse(active: Boolean): State<Float> {
+    val override=if(BuildConfig.DEBUG)LocalHudProofFlagAlpha.current else null
+    if(active&&override!=null)return override
     val pulse = remember { mutableFloatStateOf(1f) }
     LaunchedEffect(active) {
         if (!active) {

@@ -59,6 +59,14 @@ internal class BakedCastGpuCapture(
     private var nextReuseOverlay = false
     internal var overlayReuseCount = 0L
         private set
+    private val overlaySubmits=java.util.concurrent.atomic.AtomicLong()
+    internal val overlaySubmitCount get()=overlaySubmits.get()
+    internal var overlayLatchCount=0L
+        private set
+    internal var videoLatchCount=0L
+        private set
+    internal var captureFailureCount=0L
+        private set
     private var completedRequests = 0
     private var maxVideoMs = 0L
     private var maxOverlayMs = 0L
@@ -125,6 +133,7 @@ internal class BakedCastGpuCapture(
                     if (!main.postDelayed({ submitOverlay() }, 16L))
                         gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
                 } else {
+                    overlaySubmits.incrementAndGet()
                     val submittedRevision=revision?.takeIf{it==overlay.reusableRevision()}
                     gl.post {
                         if (pending !== request) return@post
@@ -153,7 +162,7 @@ internal class BakedCastGpuCapture(
         maxVideoMs = maxOf(maxVideoMs, (request.videoReadyNs - request.startedNs) / 1_000_000L)
         maxOverlayMs = maxOf(maxOverlayMs, (request.overlayReadyNs - request.startedNs) / 1_000_000L)
         if (++completedRequests % 100 == 0) {
-            android.util.Log.i("PitwallCast", "BAKED_GPU_LAYERS maxVideoMs=$maxVideoMs maxOverlayMs=$maxOverlayMs samples=100")
+            android.util.Log.i("PitwallCast", "BAKED_GPU_LAYERS maxVideoMs=$maxVideoMs maxOverlayMs=$maxOverlayMs samples=100 overlaySubmits=$overlaySubmitCount overlayLatches=$overlayLatchCount videoLatches=$videoLatchCount overlayReuses=$overlayReuseCount captureFailures=$captureFailureCount")
             maxVideoMs = 0L; maxOverlayMs = 0L
         }
         request.complete(placement)
@@ -164,6 +173,7 @@ internal class BakedCastGpuCapture(
         pending = null
         gl.removeCallbacks(request.timeout)
         captureFailed = true
+        captureFailureCount++
         latchedOverlayRevision = null
         nextOverlayRevision = null
         nextReuseOverlay = false
@@ -176,8 +186,8 @@ internal class BakedCastGpuCapture(
         try {
             val video = checkNotNull(video)
             val ui = checkNotNull(ui)
-            video.latch()
-            if (!nextReuseOverlay) ui.latch()
+            video.latch();videoLatchCount++
+            if (!nextReuseOverlay) {ui.latch();overlayLatchCount++}
             shader.draw(video.id, video.matrix, ui.id, ui.matrix, placement)
             check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Cast layer draw failed" }
             if (nextReuseOverlay) overlayReuseCount++
@@ -185,6 +195,7 @@ internal class BakedCastGpuCapture(
         } catch (failure: Exception) {
             // Latch or shader failure makes the input pair indeterminate.
             captureFailed = true
+            captureFailureCount++
             latchedOverlayRevision = null
             throw failure
         } finally {
