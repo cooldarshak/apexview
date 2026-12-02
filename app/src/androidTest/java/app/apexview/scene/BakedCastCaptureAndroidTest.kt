@@ -282,7 +282,9 @@ class BakedCastCaptureAndroidTest {
                         }else{candidate=null;stable=0}
                         android.os.SystemClock.sleep(40)
                     }
-                    error("Actual ViewerLayers never sealed a stable required map/tower revision")
+                    var diagnostic=""
+                    instrumentation.runOnMainSync{diagnostic=overlay.captureReadiness()}
+                    error("Actual ViewerLayers never sealed a stable required map/tower revision: $diagnostic")
                 }
                 fun same(a:ByteBuffer,b:ByteBuffer):Boolean=(0 until a.capacity()).all{
                     kotlin.math.abs((a.get(it).toInt() and 255)-(b.get(it).toInt() and 255))<=2

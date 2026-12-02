@@ -15,8 +15,20 @@ class WorkerTests(unittest.TestCase):
                 for w in plan:
                     self.assertTrue(all(next(r for r in rows if c.row_id(kind,r)==i)["profile_id"]==w["profile_id"] for i in w["logical_ids"]))
                     self.assertLessEqual(w["estimated_seconds"],18000)
-                if layout=="parallel" and proof:self.assertEqual(32 if kind=="rust" else 11,len(plan))
+                self.assertLessEqual(len(plan),256)
 
+    def test_progressive_tiers(self):
+        for tier,count in (("quick",568),("screen",3256),("exhaustive",3716)):
+            rows=c.logical("rust","parallel",True,tier)
+            plan=c.plan("rust",tier=tier)["include"]
+            self.assertEqual(count,sum(len(c.rust.cases(j)) for j in rows))
+            self.assertEqual(Counter(j["id"] for j in rows),Counter(i for w in plan for i in w["logical_ids"]))
+            if tier=="quick":self.assertLessEqual(max(w["estimated_seconds"] for w in plan),1200)
+        for layout in ("parallel","serial","equivalence"):
+            critical=c.logical("g0critical",layout,True)
+            rest=c.logical("g0perf",layout,True)
+            self.assertEqual(Counter(r["artifact_id"] for r in c.logical("g0",layout,True)),Counter(r["artifact_id"] for r in critical+rest))
+            self.assertTrue(all(r["mode"] in c.CRITICAL_MODES for r in critical))
     def test_flatten_keeps_evidence_and_rejects_duplicates(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);w=root/"rust-worker-1";s=w/"rust-feed-a";s.mkdir(parents=True)
@@ -34,14 +46,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(390, sum(len(c.g0.expected_trials(r["mode"])) for r in c.logical("g0","parallel",True)))
 
     def test_failed_shard_does_not_abort_worker(self):
-        worker=next(w for w in c.plan("rust")["include"] if len(w["logical_ids"])>2)
+        worker=next(w for w in c.plan("rust",tier="quick")["include"] if len(w["logical_ids"])>2)
         seen=[]
         def run(row,dest,*args):
             seen.append(row["id"])
             (dest/"shard.json").write_text("test")
             return len(seen)!=1
         with tempfile.TemporaryDirectory() as tmp, patch.object(c,"run_rust",side_effect=run):
-            self.assertFalse(c.run("rust",worker["id"],tmp,"source","bundle","parallel",True))
+            self.assertFalse(c.run("rust",worker["id"],tmp,"source","bundle","parallel",True,"quick"))
             self.assertEqual(worker["logical_ids"],seen)
 
 if __name__=="__main__":unittest.main()

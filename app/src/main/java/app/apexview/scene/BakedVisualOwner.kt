@@ -40,6 +40,7 @@ internal class BakedVisualOwner(private val changed:()->Unit={}) {
         if(key!=next||expected!=required){key=next;expected=required;layouts.keys.retainAll(expected.keys);changed()}
         extra=read
     }
+    fun permitsEmptyWidth():Boolean=expected.isNotEmpty()&&expected.values.all{it.isEmpty()}
     fun layout(id:String,value:TextLayoutResult){
         if((id in expected||key==null&&layouts.size<16)&&layouts[id]!=value){layouts[id]=value;changed()}
     }
@@ -100,7 +101,7 @@ internal fun Modifier.bakedVisualOwner(owner:BakedVisualOwner?):Modifier {
         val w=c.size.width.toFloat();val h=c.size.height.toFloat()
         val a=c.localToRoot(Offset.Zero);val b=c.localToRoot(Offset(w,0f));val d=c.localToRoot(Offset(0f,h))
         val clipped=c.boundsInRoot()
-        owner.geometry=listOf(a.x,a.y,b.x,b.y,d.x,d.y,w,h,clipped.left,clipped.top,clipped.right,clipped.bottom).takeIf{it.all(Float::isFinite)&&w>0f&&h>0f}
+        owner.geometry=listOf(a.x,a.y,b.x,b.y,d.x,d.y,w,h,clipped.left,clipped.top,clipped.right,clipped.bottom).takeIf{it.all(Float::isFinite)&&(w>0f||w==0f&&owner.permitsEmptyWidth())&&h>0f}
     }.drawWithContent{owner.draw{drawContent()}}
 }
 @Composable

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -402,7 +404,7 @@ internal fun DriverFocusTargets(
             }.onPreviewKeyEvent { event ->
                 // A remote OK key is not consistently translated into a click by
                 // all Android TV input devices. Consume precisely one gesture.
-                if(event.key!=Key.DirectionCenter)return@onPreviewKeyEvent false
+                if(event.key!=Key.DirectionCenter&&event.key!=Key.Enter&&event.key!=Key.NumPadEnter)return@onPreviewKeyEvent false
                 when(event.type){
                     KeyEventType.KeyDown->{
                         if(!remotePressed){remotePressed=true;remoteHeld=false}
@@ -416,7 +418,7 @@ internal fun DriverFocusTargets(
                     }
                     else->false
                 }
-            }.tvFocusRing().then(click).bakedFeedback("map-target:$number:feedback",interaction))
+            }.tvFocusRing().focusable().focusProperties { canFocus=false }.then(click).bakedFeedback("map-target:$number:feedback",interaction))
         }
     }
 }

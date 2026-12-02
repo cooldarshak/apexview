@@ -6,3 +6,8 @@
 -keep class com.google.android.gms.cast.framework.CastOptions {
     public java.lang.String getReceiverApplicationId();
 }
+
+-keep class app.apexview.R4UpgradeProof { *; }
+-keep class androidx.tracing.Trace { *; }
+-keep class app.apexview.BuildConfig { *; }
+-keep class app.apexview.scene.SingleDecoderSceneTestActivity { *; }

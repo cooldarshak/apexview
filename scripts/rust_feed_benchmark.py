@@ -34,7 +34,8 @@ REQUIRED_MEM=("pssKiB","rssKiB","platformGraphicsKiB","platformNativeHeapKiB","p
 def require(ok,message):
     if not ok: raise ValueError(message)
 
-def matrix():
+def matrix(tier="exhaustive"):
+    require(tier in ("quick","screen","exhaustive"),"invalid research tier")
     jobs=[]
     def add(profile,quality,fps,feeds,scope,kind):
         api,target,arch,device,ram=PROFILES[profile]
@@ -50,6 +51,8 @@ def matrix():
         for quality,counts in (("hd704",(1,4,8)),("fhd1088",(1,2,4))):
             for feeds in counts:
                 for scope in SCOPES:add(profile,quality,50,feeds,scope,"quality")
+    if tier!="exhaustive":
+        jobs=[dict(j,tier=tier) for j in jobs if j["kind"] in ("screen","quality")]
     require(len(jobs)<=256 and len({j["id"] for j in jobs})==len(jobs),"invalid Actions matrix")
     return {"include":jobs}
 
@@ -59,6 +62,9 @@ def cases(job):
     elif kind=="screen": names=[v["id"] for v in SPEC["variants"] if scope in v["scopes"]]
     elif kind=="quality": names=["compose","native","engine"]
     else:names=["native","engine"]
+    if job.get("tier")=="quick" and scope!="OFF":
+        shortlist={"compose","native","engine","hybrid_gles_native","hybrid_gles_compose","hybrid_native_compose","hybrid_compose_native"}
+        names=[n for n in names if n in shortlist]
     result=[]
     blocks=range(1,7) if kind=="repeat" else (0,)
     for block in blocks:
@@ -67,6 +73,9 @@ def cases(job):
         for name in order:
             result.append(dict(id=f"b{block}-{name}",variant=name,block=block,runKind="endurance" if kind=="endurance" else "screen"))
     return result
+
+def phase_ms(job,case):
+    return 300000 if case["runKind"]=="endurance" else 10000 if job.get("tier") in ("quick","screen") else 30000
 
 def fields(line):
     return dict(re.findall(r"(\w+)=([^\s]+)",line))
@@ -137,7 +146,10 @@ def parse_case(directory,job,case,emulator=True):
     require(overlay["fineTower"]==truth(v.get("fineTower") and scope in ("TOWER","BOTH")),"wrong fine-tower request")
     require(integer(overlay,"panelStrategy")==v.get("panelStrategy",0),"wrong panel strategy")
     require(overlay["correlationOwned"]=="true","missing real decoder correlation")
-    duration=300000 if case["runKind"]=="endurance" else 30000
+    duration=phase_ms(job,case)
+    if job.get("tier") in ("quick","screen"):
+        require(r.get("requestedPhaseMs")==str(duration),"wrong short-screen protocol")
+    elif "requestedPhaseMs" in r:require(r["requestedPhaseMs"]==str(duration),"wrong exhaustive protocol")
     require(integer(overlay,"seeks")== (100 if case["runKind"]=="endurance" else 0),"wrong stress seek count")
     if case["runKind"]=="endurance":require(integer(overlay,"minChunkSubmissions")>=2,"stalled 10-minute soak")
     phases={}; phase=None; segments=[]; samples=[]
@@ -222,6 +234,7 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
                 logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","ApexviewSingleDecoder:I","PitwallOverlayPerf:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
                 try:
                     cmd=["adb","shell","am","instrument","-w","-e","class",CLASS,"-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
+                    if job.get("tier") in ("quick","screen"):cmd+=["-e","feedScreenPhaseMs",str(phase_ms(job,case))]
                     if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]
                     if expected_hz:cmd+=["-e","overlayExpectedHz",str(expected_hz)]
                     with txt.open("w") as output:
@@ -248,9 +261,9 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
         (out/"shard.json").write_text(json.dumps(shard,sort_keys=True)+"\n")
     return all(r["status"]=="PASS" for r in records)
 
-def report(root,source,out):
+def report(root,source,out,tier="exhaustive"):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    wanted={j["id"]:j for j in matrix()["include"]};found=set();errors=[];results=[];bundle_ids=set();apk_ids=set()
+    wanted={j["id"]:j for j in matrix(tier)["include"]};found=set();errors=[];results=[];bundle_ids=set();apk_ids=set()
     for path in sorted(Path(root).glob("*/shard.json")):
         try:
             d=json.loads(path.read_text());job=d["job"];jid=job["id"]
@@ -307,8 +320,18 @@ def report(root,source,out):
     for key,r in screen.items():
         p,q,f,n,s,v=key;previous=screen.get((p,q,f,n-1,s,v))
         if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
+    shortlist=[]
+    for group,items in groups.items():
+        eligible=[r for r in items if r["status"]=="PASS" and r["activation"]!="PARTIAL_OR_UNSUPPORTED"]
+        def values(r):
+            m=r["metrics"]
+            return (-float(m["submitted_1x_per_s"]),-float(m["submitted_15x_per_s"]),float(m["peak_pss_mib"]),float(m["cpu_core_pct"]))
+        for r in eligible:
+            a=values(r)
+            if not any(all(x<=y for x,y in zip(values(o),a)) and any(x<y for x,y in zip(values(o),a)) for o in eligible if o is not r):
+                shortlist.append(dict(group=group,variant=r["case"]["variant"],metrics=r["metrics"],qualification="REQUIRES_REPEATED_FULL_DURATION"))
     counts=dict(Counter(r["status"] for r in results))
-    summary=dict(source=source,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
+    summary=dict(source=source,research_tier=tier,qualification="FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SHORT_SCREEN_NOT_ACCEPTANCE",planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     with (out/"measurements.csv").open("w",newline="") as f:
         metric_keys=sorted({k for r in results for k in r.get("metrics",{})})

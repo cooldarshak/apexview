@@ -35,6 +35,11 @@ on:
         description: "Exhaustive 1–8 feed Rust playback and HUD combinations (internal proof only)"
         type: boolean
         default: false
+      rust_research_tier:
+        description: "Quick candidate screen, all renderer short screen, or exhaustive full-duration research"
+        type: choice
+        options: [quick, screen, exhaustive]
+        default: quick
       hud_deep_proof:
         description: "Repeat shortlisted HUD candidates, sustained ADPF and seek endurance (internal proof only)"
         type: boolean
@@ -284,6 +289,7 @@ jobs:
     outputs:
       stage_name: ${{ steps.stage_g0.outputs.name }}
       test_matrix: ${{ steps.test_matrix.outputs.matrix }}
+      critical_matrix: ${{ steps.test_matrix.outputs.critical_matrix }}
       rust_feed_matrix: ${{ steps.test_matrix.outputs.rust_matrix }}
     steps:
       - name: Check out source
@@ -300,10 +306,12 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s scripts -p 'test_emulator_shards.py' -v
           python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
-          echo "matrix=$(python3 scripts/ci_workers.py plan g0 "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
+          echo "critical_matrix=$(python3 scripts/ci_workers.py plan g0critical "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 scripts/ci_workers.py plan g0perf "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
           python3 -m unittest discover -s scripts -p 'test_rust_feed_benchmark.py' -v
           python3 -m unittest discover -s scripts -p 'test_ci_workers.py' -v
-          echo "rust_matrix=$(python3 scripts/ci_workers.py plan rust "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
+          echo "rust_matrix=$(python3 scripts/ci_workers.py plan rust "$TEST_LAYOUT" "$MINIFIED_PROOF" "${{ inputs.rust_research_tier || 'quick' }}")" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci_workers.py estimate "${{ inputs.rust_research_tier || 'quick' }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enforce coordinated change contract before SDK/Gradle
         run: |
@@ -750,6 +758,7 @@ jobs:
           test -s app/build/outputs/mapping/benchmark/mapping.txt
           python3 scripts/apk_footprint_audit.py --debug app/build/outputs/apk/debug/app-debug.apk --benchmark app/build/outputs/apk/benchmark/app-benchmark.apk --output "$report/current.json"
           if [[ "${{ inputs.android_emulator_proof_only }}" == "true" ]]; then
+            python3 scripts/verify_proof_dex.py app/build/outputs/apk/benchmark/app-benchmark.apk
             python3 scripts/verify_minified_native_packaging.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk --require-swappy > "$report/minified-native-packaging.json"
             python3 scripts/stage_hud_swappy_jni.py verify "$report/swappy-staged-jni.json" "$GITHUB_SHA" app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk > "$report/swappy-packaged-source-verification.json"
           fi
@@ -764,7 +773,7 @@ jobs:
 
       - name: Download Build 972 comparison APK (read only)
         id: baseline972
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (inputs.android_emulator_proof_only != true || inputs.rust_research_tier == 'exhaustive')
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -1012,12 +1021,85 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  g0_emulator:
-    name: G.0 worker ${{ matrix.id }}
+  g0_critical:
+    name: Critical correctness ${{ matrix.id }}
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.build.outputs.critical_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download exact build's encrypted internal test bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs and check manifest
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+            echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
+          fi
+      - name: Execute mandatory exact-source Android instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_TEST_PROFILE: ${{ matrix.profile_id }}
+          CI_WORKER: ${{ matrix.id }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
+          PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/ci_workers.py run g0critical "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
+      - name: Retain per-API instrumentation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g0-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/g0-worker
+          if-no-files-found: error
+          retention-days: 14
+
+  g0_emulator:
+    name: G.0 worker ${{ matrix.id }}
+    needs: [build, g0_critical]
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -1075,7 +1157,7 @@ jobs:
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/ci_workers.py run g0 "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
+          script: python3 scripts/ci_workers.py run g0perf "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
       - name: Retain per-API instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -1087,10 +1169,10 @@ jobs:
 
   rust_feed_matrix:
     name: Rust feeds ${{ matrix.id }}
-    needs: build
-    if: ${{ inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
+    needs: [build, g0_critical]
+    if: ${{ inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: ${{ inputs.rust_research_tier == 'exhaustive' && 120 || 90 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -1146,7 +1228,7 @@ jobs:
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/ci_workers.py run rust "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" 1
+          script: python3 scripts/ci_workers.py run rust "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" 1 "${{ inputs.rust_research_tier || 'quick' }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1156,8 +1238,8 @@ jobs:
           retention-days: 14
 
   rust_feed_report:
-    needs: [build, rust_feed_matrix]
-    if: ${{ always() && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success' }}
+    needs: [build, g0_critical, rust_feed_matrix]
+    if: ${{ always() && needs.g0_critical.result == 'success' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1169,7 +1251,7 @@ jobs:
       - name: Normalize original Rust shard evidence
         run: python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-feed-results"
       - name: Verify exact inventory and retain every failed and successful result
-        run: python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-feed-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-feed-summary"
+        run: python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-feed-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-feed-summary" "${{ inputs.rust_research_tier || 'quick' }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1179,7 +1261,7 @@ jobs:
           retention-days: 14
 
   hud_select:
-    needs: [build, g0_emulator]
+    needs: [build, g0_critical, g0_emulator]
     if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
     outputs:
@@ -1283,14 +1365,14 @@ jobs:
 
   g0_publish:
     name: G.0 final APK publication gate
-    needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]
+    needs: [build, g0_critical, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Download all available instrumentation evidence
-        if: ${{ needs.g0_emulator.result == 'success' || needs.g0_emulator.result == 'failure' || needs.g0_emulator.result == 'cancelled' }}
+        if: ${{ needs.g0_critical.result != 'skipped' || needs.g0_emulator.result != 'skipped' }}
         uses: actions/download-artifact@v4
         with:
           pattern: g0-worker-*
@@ -1309,11 +1391,13 @@ jobs:
       - name: Require every emulator shard and both M75/M66 host proofs to succeed
         if: ${{ always() }}
         env:
+          CRITICAL_RESULT: ${{ needs.g0_critical.result }}
           MATRIX_RESULT: ${{ needs.g0_emulator.result }}
           M75_RESULT: ${{ needs.m75_host_proof.result }}
           M66_RESULT: ${{ needs.m66_allocator_proof.result }}
         run: |
           set -euo pipefail
+          test "$CRITICAL_RESULT" = success
           test "$MATRIX_RESULT" = success
           test "$M75_RESULT" = success
           test "$M66_RESULT" = success

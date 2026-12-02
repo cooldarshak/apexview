@@ -109,7 +109,7 @@ internal class BakedCastOverlay(
     /** Main thread only; readiness is the real RenderNode list, not an animation timer. */
     fun hasRecordedFrame(): Boolean = recorded && content.hasDisplayList() && content.width > 0 && content.height > 0
 
-    internal fun captureReadiness(): String = "recorded=${hasRecordedFrame()} descendantsReady=${viewerRevisions?.captureReady()} revisionReady=${reusableRevision()!=null}"
+    internal fun captureReadiness(): String = "recorded=${hasRecordedFrame()} descendantsReady=${viewerRevisions?.captureReady()} revisionReady=${reusableRevision()!=null} owners=${viewerRevisions?.diagnostic()}"
 
     /** Main thread only. Clear the entire buffer, then post one transparent overlay. */
     fun submit(surface: Surface, width: Int, height: Int): Boolean {

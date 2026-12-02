@@ -210,7 +210,7 @@ android {
     }
 
     // Nonshipping benchmark host; the release source set remains unchanged.
-    sourceSets.getByName("benchmark").java.srcDir("src/debug/java")
+    sourceSets.named("benchmark") { kotlin.directories += "src/debug/java" }
     if (hudSwappyProof) {
         sourceSets.getByName("main").assets.srcDir("src/hudSwappyProof/assets")
         ndkVersion = "28.2.13676358"
@@ -242,6 +242,9 @@ android {
 
 dependencies {
     val media3 = "1.11.1"
+    if (System.getenv("PITWALL_MINIFIED_NATIVE_PROOF") == "1") {
+        add("benchmarkImplementation", "androidx.tracing:tracing:1.2.0")
+    }
     if (hudSwappyProof) implementation("androidx.games:games-frame-pacing") { version { strictly("2.1.3") } }
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))

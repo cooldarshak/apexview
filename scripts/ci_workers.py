@@ -10,12 +10,12 @@ import time
 import emulator_shards as g0
 import rust_feed_benchmark as rust
 
-G0_WORKERS_PER_PROFILE = 5
-RUST_WORKERS_PER_PROFILE = 16
+G0_WORKERS_PER_PROFILE = 10
+CRITICAL_MODES={"integration","minified","route-soak","tls-only"}
 
 def weight(kind, row):
     if kind == "rust":
-        return 15 + sum(720 if c["runKind"] == "endurance" else 95
+        return 15 + sum(720 if c["runKind"] == "endurance" else (rust.phase_ms(row,c)*2/1000+35)
                         for c in rust.cases(row))
     mode = row["mode"]
     if mode == "minified": return 300
@@ -24,31 +24,41 @@ def weight(kind, row):
     if mode == "smoke25": return 45 + 8 * len(g0.expected_trials(mode))
     return 45 + 90 * len(g0.expected_trials(mode))
 
-def logical(kind, layout, proof):
-    if kind not in ("rust","g0"): raise ValueError(kind)
-    return (rust.matrix() if kind == "rust" else g0.matrix(layout, proof))["include"]
+def logical(kind, layout, proof, tier="exhaustive"):
+    if kind=="rust":return rust.matrix(tier)["include"]
+    if kind not in ("g0","g0critical","g0perf"):raise ValueError(kind)
+    rows=g0.matrix(layout,proof)["include"]
+    if kind=="g0critical":return [r for r in rows if r["mode"] in CRITICAL_MODES]
+    if kind=="g0perf":return [r for r in rows if r["mode"] not in CRITICAL_MODES]
+    return rows
 
 def row_id(kind, row):
     return row["id"] if kind == "rust" else row["artifact_id"]
 
-def plan(kind, layout="parallel", proof=True):
-    rows = logical(kind, layout, proof)
+def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
+    rows = logical(kind, layout, proof,tier)
     workers = []
     for profile in dict.fromkeys(r["profile_id"] for r in rows):
         group = [r for r in rows if r["profile_id"] == profile]
         # Keep full diagnostic runs independent of split proof jobs.
-        full = [r for r in group if kind == "g0" and r["mode"] == "full"]
+        full = [r for r in group if kind != "rust" and r["mode"] == "full"]
         group = [r for r in group if r not in full]
-        limit = RUST_WORKERS_PER_PROFILE if kind == "rust" else G0_WORKERS_PER_PROFILE
-        bins = [{"rows": [], "seconds": 0} for _ in range(min(limit,len(group)))]
-        for row in sorted(group, key=lambda r: (-weight(kind,r),row_id(kind,r))):
-            slot = min(bins,key=lambda b:b["seconds"])
-            slot["rows"].append(row)
-            slot["seconds"] += weight(kind,row)
+        # Pack by a wall-clock target, not a fixed worker count. Existing
+        # indivisible exhaustive shards may exceed the target; report that.
+        cap=1200 if kind=="rust" else 900
+        bins=[]
+        for row in sorted(group,key=lambda r:(-weight(kind,r),row_id(kind,r))):
+            seconds=weight(kind,row)
+            compatible=[b for b in bins if b["seconds"]+seconds<=cap]
+            if kind=="g0critical":compatible=[] # integration, soak, minified in parallel
+            slot=max(compatible,key=lambda b:b["seconds"]) if compatible else None
+            if slot is None:
+                slot={"rows":[],"seconds":0};bins.append(slot)
+            slot["rows"].append(row);slot["seconds"]+=seconds
         bins.extend({"rows":[r],"seconds":weight(kind,r)} for r in full)
         for i,b in enumerate(bins):
             first=b["rows"][0]
-            workers.append(dict(id=f"{profile}-w{i+1:02}",profile_id=profile,
+            workers.append(dict(id=f"{profile}-{kind}-w{i+1:02}",profile_id=profile,
                 **{k:first[k] for k in ("api","target","arch","device","ram")},
                 logical_ids=[row_id(kind,r) for r in b["rows"]],
                 estimated_seconds=b["seconds"]))
@@ -57,6 +67,7 @@ def plan(kind, layout="parallel", proof=True):
     actual=collections.Counter(x for w in workers for x in w["logical_ids"])
     if expected!=actual or any(n!=1 for n in actual.values()):
         raise ValueError("worker plan lost or duplicated a logical shard")
+    if len(workers)>256:raise ValueError("Actions matrix exceeds 256 jobs")
     if any(w["estimated_seconds"]>5*3600 for w in workers):
         raise ValueError("worker estimate exceeds 5h safety budget")
     return {"include":workers}
@@ -83,12 +94,12 @@ def run_rust(row,dest,source,bundle,prepared):
                 raise RuntimeError("app state reset failed: "+pkg)
     return rust.run_job(row,dest,source,bundle,prepared=prepared)
 
-def run(kind, worker, output, source, bundle, layout, proof):
+def run(kind, worker, output, source, bundle, layout, proof,tier="exhaustive"):
     output=Path(output).resolve()
     output.mkdir(parents=True,exist_ok=True)
     bundle=str(Path(bundle).resolve())
-    rows={row_id(kind,r):r for r in logical(kind,layout,proof)}
-    selected=next(w for w in plan(kind,layout,proof)["include"] if w["id"]==worker)
+    rows={row_id(kind,r):r for r in logical(kind,layout,proof,tier)}
+    selected=next(w for w in plan(kind,layout,proof,tier)["include"] if w["id"]==worker)
     failures=[]
     start=time.monotonic()
     prepared=False
@@ -131,11 +142,14 @@ def flatten(root):
 def main():
     action,*args=sys.argv[1:]
     if action=="plan":
-        kind,layout,proof=args
-        print(json.dumps(plan(kind,layout,proof=="1"),separators=(",",":")))
+        kind,layout,proof,*tier=args
+        print(json.dumps(plan(kind,layout,proof=="1",*(tier or ["exhaustive"])),separators=(",",":")))
     elif action=="run":
-        kind,worker,out,source,bundle,layout,proof=args
-        sys.exit(0 if run(kind,worker,out,source,bundle,layout,proof=="1") else 1)
+        kind,worker,out,source,bundle,layout,proof,*tier=args
+        sys.exit(0 if run(kind,worker,out,source,bundle,layout,proof=="1",*(tier or ["exhaustive"])) else 1)
+    elif action=="estimate":
+        tier=args[0];workers=plan("rust",tier=tier)["include"];rows=logical("rust","parallel",True,tier)
+        print(f"Research tier: {tier}; {sum(len(rust.cases(r)) for r in rows)} cases; {len(workers)} workers; longest estimated workload {max(w['estimated_seconds'] for w in workers)/60:.1f} min; aggregate estimated runner hours {sum(w['estimated_seconds'] for w in workers)/3600:.1f}. Not a wall-clock guarantee.")
     elif action=="flatten": flatten(args[0])
     else: raise ValueError(action)
 if __name__=="__main__":main()

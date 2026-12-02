@@ -19,6 +19,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -50,6 +53,7 @@ class HudPanelParityAndroidTest {
         val target=java.util.concurrent.atomic.AtomicReference<Pair<String,Offset>?>()
         val drawnEpoch=java.util.concurrent.atomic.AtomicInteger(-1)
         val focus=FocusRequester()
+        private val inputManager=java.util.concurrent.atomic.AtomicReference<InputModeManager?>()
         val mapFocused=java.util.concurrent.atomic.AtomicBoolean(false)
         val timing=offlineHudTiming()
         private val old=listOf(OverlayAtlasExperiment.rawSurface,OverlayAtlasExperiment.completeRawMap,
@@ -61,6 +65,8 @@ class HudPanelParityAndroidTest {
             instrumentation.runOnMainSync{
                 view=ComposeView(activity).apply{
                     setContent { AppTheme {
+                        val manager=LocalInputModeManager.current
+                        SideEffect{inputManager.set(manager)}
                         val f=current.value
                         key(f.epoch) {
                             CompositionLocalProvider(LocalHudProofFlagAlpha provides pulse){
@@ -208,7 +214,10 @@ class HudPanelParityAndroidTest {
         fun focusMap(){
             instrumentation.setInTouchMode(false)
             instrumentation.waitForIdleSync()
-            main{focus.requestFocus()}
+            main{
+                checkNotNull(inputManager.get()).requestInputMode(InputMode.Keyboard)
+                focus.requestFocus()
+            }
             instrumentation.waitForIdleSync()
             await("actual map target focus"){mapFocused.get()}
         }
@@ -254,7 +263,9 @@ class HudPanelParityAndroidTest {
         Harness().use{h->
             for(map in listOf(MapMode.TRACK,MapMode.EDGE,MapMode.PIT))for(alpha in listOf(0f,.55f,1f)){
                 val f=Fixture(0,Host.CONTROL,map,alpha,ending=map!=MapMode.PIT)
-                h.set(f,0,0);val expected=h.picture()
+                h.set(f,0,0)
+                if(alpha!=0f||map==MapMode.PIT)h.await("presented nonblank $map control"){h.picture().any{it and 0xffffff!=0}}
+                val expected=h.picture()
                 h.set(f.copy(host=Host.RAW),1,0)
                 parity("$map raw alpha $alpha",expected,h.picture(),alpha==0f&&map!=MapMode.PIT)
                 h.set(f.copy(host=Host.HWUI),0,1)

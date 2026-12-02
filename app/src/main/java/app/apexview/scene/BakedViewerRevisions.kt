@@ -25,7 +25,7 @@ internal class BakedViewerRevisions {
     // RenderNode can independently redraw without the parent draw lambda.
     // Wake that parent once to reseal the complete ordered picture.
     fun observeRootWake():Long=rootWake.longValue
-    fun childChanged(){recorded=null;rootWake.longValue=++wakeSerial}
+    fun childChanged(){recorded=null;recordedGeneration=-1L;rootWake.longValue=++wakeSerial}
     // Unknown-but-drawn content can submit fresh. An incomplete replacement
     // sprite plane cannot submit even a fresh partial frame.
     fun captureReady():Boolean=rootKey!=null&&recordedGeneration==generation&&children.values.all{try{it.ready()}catch(_:RuntimeException){false}}
@@ -75,6 +75,8 @@ internal class BakedViewerRevisions {
     fun invalidate(){recorded=null;recordedGeneration=-1L}
     fun recorded(){recordedGeneration=generation;recorded=current()}
     fun revision():List<Long>?=current()?.takeIf{it==recorded}
+    fun diagnostic():String="generation=$generation recorded=$recordedGeneration overflow=$overflow expected=$expected unresolved="+
+        children.values.filter{try{it.read()==null}catch(_:RuntimeException){true}}.map{it.role}
 }
 internal val LocalBakedViewerRevisions=compositionLocalOf<BakedViewerRevisions?>{null}
 
