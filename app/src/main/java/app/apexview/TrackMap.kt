@@ -57,6 +57,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalDensity
@@ -376,6 +377,7 @@ internal fun DriverFocusTargets(
     onHold: (String) -> Unit,
     proofFocus: androidx.compose.ui.focus.FocusRequester? = null,
     proofNumber: String? = null,
+    proofFocused: ((Boolean) -> Unit)? = null,
 ) {
     val target = with(LocalDensity.current) { (half * 2).toDp() }
     val latest = rememberUpdatedState(positions)
@@ -387,12 +389,34 @@ internal fun DriverFocusTargets(
             val click=if(interaction==null)Modifier.combinedClickable(onLongClick={hold.value(number)}){select.value(number)}
                 else Modifier.combinedClickable(interactionSource=interaction,indication=null,
                     onLongClick={hold.value(number)}){select.value(number)}
+            var remotePressed by remember { mutableStateOf(false) }
+            var remoteHeld by remember { mutableStateOf(false) }
             Box(Modifier.offset {
                 val p = latest.value.getOrNull(index)?.second ?: Offset.Zero
                 IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
             }.size(target).then(
                 if(proofFocus!=null&&number==proofNumber)Modifier.focusRequester(proofFocus) else Modifier
-            ).tvFocusRing().then(click).bakedFeedback("map-target:$number:feedback",interaction))
+            ).onFocusChanged {
+                if(!it.isFocused){remotePressed=false;remoteHeld=false}
+                if(number==proofNumber)proofFocused?.invoke(it.isFocused)
+            }.onPreviewKeyEvent { event ->
+                // A remote OK key is not consistently translated into a click by
+                // all Android TV input devices. Consume precisely one gesture.
+                if(event.key!=Key.DirectionCenter)return@onPreviewKeyEvent false
+                when(event.type){
+                    KeyEventType.KeyDown->{
+                        if(!remotePressed){remotePressed=true;remoteHeld=false}
+                        if(event.nativeKeyEvent.isLongPress&&!remoteHeld){remoteHeld=true;hold.value(number)}
+                        true
+                    }
+                    KeyEventType.KeyUp->{
+                        if(remotePressed&&!remoteHeld&&!event.nativeKeyEvent.isCanceled)select.value(number)
+                        remotePressed=false;remoteHeld=false
+                        true
+                    }
+                    else->false
+                }
+            }.tvFocusRing().then(click).bakedFeedback("map-target:$number:feedback",interaction))
         }
     }
 }

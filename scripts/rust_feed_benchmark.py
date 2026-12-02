@@ -190,7 +190,7 @@ def parse_case(directory,job,case,emulator=True):
 def adb(*args,timeout=30,check=True):
     return subprocess.run(["adb",*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout,check=check).stdout.strip().replace("\r","")
 
-def run_job(job,out,source,bundle,physical=False,expected_hz=None):
+def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     require(not (out/"shard.json").exists(),"refusing stale output")
     adb("wait-for-device",timeout=120)
@@ -207,8 +207,9 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None):
     apks={name:digest(path) for name,path in (("debug",APK),("tests",TEST_APK),("benchmark",BENCH_APK)) if path.is_file()}
     require({"debug","tests"}<=set(apks),"missing exact APKs")
     if not physical:require("benchmark" in apks,"missing exact benchmark target")
-    adb("install","-r","-t",str(APK),timeout=300)
-    adb("install","-r","-t",str(TEST_APK),timeout=300)
+    if not prepared:
+        adb("install","-r","-t",str(APK),timeout=300)
+        adb("install","-r","-t",str(TEST_APK),timeout=300)
     inventory=cases(job);records=[];bundle_hash=digest(bundle) if bundle else None
     for case in inventory:
         stem=case["id"];txt=out/f"{stem}.txt";log=out/f"{stem}.log"

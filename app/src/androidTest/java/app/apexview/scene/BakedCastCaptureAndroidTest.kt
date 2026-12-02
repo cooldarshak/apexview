@@ -270,13 +270,19 @@ class BakedCastCaptureAndroidTest {
                 // registry or a timer that assumes the surface has drawn.
                 fun awaitRevision(previous:BakedOverlayRevision?=null):BakedOverlayRevision {
                     val deadline=android.os.SystemClock.uptimeMillis()+15_000L
+                    var candidate:BakedOverlayRevision?=null
+                    var stable=0
                     while(android.os.SystemClock.uptimeMillis()<deadline){
                         var value:BakedOverlayRevision?=null
                         instrumentation.runOnMainSync{value=overlay.reusableRevision()}
-                        if(value!=null&&value!=previous)return checkNotNull(value)
+                        if(value!=null&&value!=previous){
+                            stable=if(value==candidate)stable+1 else 1
+                            candidate=value
+                            if(stable>=4)return checkNotNull(value)
+                        }else{candidate=null;stable=0}
                         android.os.SystemClock.sleep(40)
                     }
-                    error("Actual ViewerLayers never sealed the required map/tower revision")
+                    error("Actual ViewerLayers never sealed a stable required map/tower revision")
                 }
                 fun same(a:ByteBuffer,b:ByteBuffer):Boolean=(0 until a.capacity()).all{
                     kotlin.math.abs((a.get(it).toInt() and 255)-(b.get(it).toInt() and 255))<=2

@@ -235,7 +235,8 @@ class OverlaySpriteRendererAndroidTest {
         val task = FutureTask {
             fun render(damage:Boolean): Pair<List<ByteArray>,Int> {
                 val reader = android.media.ImageReader.newInstance(size,size,
-                    android.graphics.PixelFormat.RGBA_8888,3)
+                    android.graphics.PixelFormat.RGBA_8888,3,
+                    android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or android.hardware.HardwareBuffer.USAGE_CPU_READ_OFTEN)
                 try {
                     val out = ArrayList<ByteArray>()
                     var active = 0
@@ -244,7 +245,7 @@ class OverlaySpriteRendererAndroidTest {
                         for ((index,frame) in frames.withIndex()) {
                             gl.draw(frame,swap=false)
                             android.opengl.GLES20.glFinish()
-                            val stamp=(index+1L)*1_000_000_000L
+                            val stamp=android.os.SystemClock.elapsedRealtimeNanos()
                             assertTrue(android.opengl.EGLExt.eglPresentationTimeANDROID(android.opengl.EGL14.eglGetCurrentDisplay(),android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW),stamp))
                             gl.swap()
                             if (gl.lastUsedDamage) active++

@@ -300,9 +300,10 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s scripts -p 'test_emulator_shards.py' -v
           python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
-          echo "matrix=$(python3 scripts/emulator_shards.py matrix "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 scripts/ci_workers.py plan g0 "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
           python3 -m unittest discover -s scripts -p 'test_rust_feed_benchmark.py' -v
-          echo "rust_matrix=$(python3 scripts/rust_feed_benchmark.py matrix)" >> "$GITHUB_OUTPUT"
+          python3 -m unittest discover -s scripts -p 'test_ci_workers.py' -v
+          echo "rust_matrix=$(python3 scripts/ci_workers.py plan rust "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
 
       - name: Enforce coordinated change contract before SDK/Gradle
         run: |
@@ -599,7 +600,7 @@ jobs:
             # inputs. Both proof APKs will package these exact bytes.
             HUD_NATIVE_TASKS=(:app:externalNativeBuildDebug :app:stripDebugDebugSymbols)
           fi
-          ./gradlew --daemon --no-build-cache --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
+          ./gradlew --daemon --no-build-cache --parallel --max-workers=4 --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -ne 0 ]; then
             echo "::group::Detailed JVM unit-test failures"
@@ -717,7 +718,7 @@ jobs:
       - name: Generate verified independent camera inputs for Rust feed matrix
         if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
         timeout-minutes: 25
-        run: python3 tools/generate_rust_feed_benchmark.py "$RUNNER_TEMP/apexview-hevc-tile-fixtures" --jobs 2
+        run: python3 tools/generate_rust_feed_benchmark.py "$RUNNER_TEMP/apexview-hevc-tile-fixtures" --jobs 4
 
       - name: Stage identical Swappy JNI inputs for both proof APKs
         if: inputs.android_emulator_proof_only == true
@@ -736,7 +737,7 @@ jobs:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --daemon --no-build-cache --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+          ./gradlew --daemon --no-build-cache --parallel --max-workers=4 --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
  
       - name: Capture actual APK footprint and runtime dependency graphs
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
@@ -1012,11 +1013,11 @@ jobs:
           retention-days: 14
 
   g0_emulator:
-    name: G.0 ${{ matrix.profile_id }} ${{ matrix.mode }} instrumentation
+    name: G.0 worker ${{ matrix.id }}
     needs: build
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'full' && 300 || matrix.mode == 'route-soak' && 40 || 60 }}
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -1059,7 +1060,8 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           PITWALL_TEST_PROFILE: ${{ matrix.profile_id }}
-          PITWALL_GATE_LEDGER: ${{ runner.temp }}/pitwall-gate-ledger.txt
+          CI_WORKER: ${{ matrix.id }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         with:
           api-level: ${{ matrix.api }}
@@ -1073,41 +1075,13 @@ jobs:
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: bash scripts/run_rendernode_instrumentation.sh ${{ matrix.mode }}
-      - name: Validate and seal shard evidence
-        env:
-          TEST_PROFILE: ${{ matrix.profile_id }}
-          TEST_MODE: ${{ matrix.mode }}
-          MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
-        run: |
-          python3 scripts/emulator_shards.py seal "$RUNNER_TEMP" "$TEST_PROFILE" "$TEST_MODE" "$MINIFIED_PROOF" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: python3 scripts/ci_workers.py run g0 "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
       - name: Retain per-API instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: g0-instrumentation-api-${{ matrix.api }}-${{ matrix.artifact_id }}
-          path: |
-            ${{ runner.temp }}/pitwall-rendernode-instrumentation.txt
-            ${{ runner.temp }}/pitwall-tls-api-*-instrumentation.txt
-            ${{ runner.temp }}/pitwall-g0-api-*-instrumentation.txt
-            ${{ runner.temp }}/pitwall-surface-scene-instrumentation.txt
-            ${{ runner.temp }}/pitwall-texture-scene-instrumentation.txt
-            ${{ runner.temp }}/pitwall-baked-cast-instrumentation.txt
-            ${{ runner.temp }}/pitwall-hud-panel-parity-instrumentation.txt
-            ${{ runner.temp }}/pitwall-archive-delivery-instrumentation.txt
-            ${{ runner.temp }}/pitwall-emulator-profile.txt
-            ${{ runner.temp }}/pitwall-overlay-comparison-api-*-instrumentation.txt
-            ${{ runner.temp }}/pitwall-overlay-production-*.txt
-            ${{ runner.temp }}/pitwall-minified-native-runtime.txt
-            ${{ runner.temp }}/pitwall-async-latch-instrumentation.txt
-            ${{ runner.temp }}/pitwall-guest-identity.txt
-            ${{ runner.temp }}/pitwall-gate-ledger.txt
-            ${{ runner.temp }}/pitwall-shard-manifest.json
-            ${{ runner.temp }}/pitwall-gate-timeout-*.txt
-            ${{ runner.temp }}/pitwall-gate-timings.tsv
-            ${{ runner.temp }}/pitwall-gate-reports/*.txt
-            ${{ runner.temp }}/pitwall-apk-identities.txt
-            ${{ runner.temp }}/pitwall-extra-*.txt
+          name: g0-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/g0-worker
           if-no-files-found: error
           retention-days: 14
 
@@ -1116,7 +1090,7 @@ jobs:
     needs: build
     if: ${{ inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -1159,6 +1133,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUST_FEED_JOB: ${{ matrix.id }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -1171,11 +1146,11 @@ jobs:
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/rust_feed_benchmark.py run "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: python3 scripts/ci_workers.py run rust "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rust-feed-${{ matrix.id }}
+          name: rust-worker-${{ matrix.id }}
           path: ${{ runner.temp }}/rust-feed
           if-no-files-found: error
           retention-days: 14
@@ -1189,8 +1164,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: rust-feed-*
+          pattern: rust-worker-*
           path: ${{ runner.temp }}/rust-feed-results
+      - name: Normalize original Rust shard evidence
+        run: python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-feed-results"
       - name: Verify exact inventory and retain every failed and successful result
         run: python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-feed-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-feed-summary"
       - uses: actions/upload-artifact@v4
@@ -1211,8 +1188,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: g0-instrumentation-api-*
+          pattern: g0-worker-*
           path: ${{ runner.temp }}/screen
+      - name: Normalize original G0 shard evidence
+        run: python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/screen"
       - id: select
         env:
           TEST_LAYOUT: ${{ inputs.android_test_layout }}
@@ -1314,8 +1293,11 @@ jobs:
         if: ${{ needs.g0_emulator.result == 'success' || needs.g0_emulator.result == 'failure' || needs.g0_emulator.result == 'cancelled' }}
         uses: actions/download-artifact@v4
         with:
-          pattern: g0-instrumentation-api-*
+          pattern: g0-worker-*
           path: ${{ runner.temp }}/g0-instrumentation-reports
+      - name: Normalize original G0 shard evidence
+        if: always()
+        run: python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/g0-instrumentation-reports"
       - name: Retain combined instrumentation report
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

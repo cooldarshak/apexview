@@ -186,8 +186,9 @@ class OverlayProductionComparisonAndroidTest {
         val initialAllocatorCount=Media3MemoryOwners.snapshot().first
         val initialRetirementFailures=app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount()
         val replayRoot=if(runKind=="endurance")java.io.File(activity.cacheDir,"r4-soak-"+java.util.UUID.randomUUID()).apply{check(mkdirs())} else null
-        val replayFixture=if(replayRoot!=null)offlineHudTiming() else null
+        val replayFixture=if(replayRoot!=null)offlineHudTiming(archiveProof=true) else null
         val replayCache=replayRoot?.let{ReplayCoreCache(it,987654321L)}
+        if(replayFixture!=null)check(replayFixture.radioBase.startsWith(LiveTimingArchive.BASE)&&!replayFixture.live)
         try {
             OverlayAtlasExperiment.recording = recordOverlayProof
             if(feedProof){
@@ -918,6 +919,7 @@ class OverlayProductionComparisonAndroidTest {
             val w=with(density){minOf(maxWidth.toPx(),960f).toDp()}
             val h=with(density){minOf(maxHeight.toPx(),500f).toDp()}
             if(combinedRaw)HudCombinedRawSurface(Modifier.size(w,h),panels)
+            else if(panelStrategy==2) HudPanelSurface(Modifier.size(w,h),true,panels)
             else Box(Modifier.size(w,h)){panels()}
         } else if(panelStrategy==2) HudPanelSurface(Modifier.fillMaxSize(),true,panels)
         else panels()
@@ -925,7 +927,7 @@ class OverlayProductionComparisonAndroidTest {
 }
 
 /** Shared offline map/tower timing data for production renderer and clear cast proof. */
-internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE):SessionTiming {
+internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE,archiveProof:Boolean=false):SessionTiming {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
                 if (index % 2 == 0) (cos(angle) * 5000).toFloat() else (sin(angle) * 3500).toFloat()
@@ -967,6 +969,7 @@ internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=
             return SessionTiming("Qualifying", drivers, tracks, states, outline, true,
                 listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f)), 0L,
                 laps = laps, tyres = tyres,flags=fixtureFlags,
+                radioBase = if(archiveProof) LiveTimingArchive.BASE + "Offline/PitwallProof/" else "",
                 marshalSectors = listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f), Corner(3, -5000f, 0f))).also {
                 if (historyProof) it.speeds = drivers.keys.withIndex().associate { (index, number) ->
                     number to SpeedLog(historyTimes,

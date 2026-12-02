@@ -50,6 +50,7 @@ class HudPanelParityAndroidTest {
         val target=java.util.concurrent.atomic.AtomicReference<Pair<String,Offset>?>()
         val drawnEpoch=java.util.concurrent.atomic.AtomicInteger(-1)
         val focus=FocusRequester()
+        val mapFocused=java.util.concurrent.atomic.AtomicBoolean(false)
         val timing=offlineHudTiming()
         private val old=listOf(OverlayAtlasExperiment.rawSurface,OverlayAtlasExperiment.completeRawMap,
             OverlayAtlasExperiment.completeRawTower,OverlayAtlasExperiment.recording,OverlayAtlasExperiment.requested,
@@ -80,7 +81,7 @@ class HudPanelParityAndroidTest {
                                                             val point=points.firstOrNull{(n,p)->p.x>=20f&&p.x<=w-20f&&p.y>=20f&&p.y<=h-20f&&
                                                                 points.none{(other,q)->other!=n&&abs(q.x-p.x)<=40f&&abs(q.y-p.y)<=40f}}
                                                             SideEffect{target.set(point)}
-                                                            DriverFocusTargets(points,20f,{selected.set(it)},{held.set(it)},focus,point?.first)
+                                                            DriverFocusTargets(points,20f,{selected.set(it)},{held.set(it)},focus,point?.first){mapFocused.set(it)}
                                                         }) else null
                                                     // The raw candidate deliberately returns to control for independently
                                                     // drawn controls/focus. HWUI retains real interaction in its host.
@@ -209,8 +210,17 @@ class HudPanelParityAndroidTest {
             instrumentation.waitForIdleSync()
             main{focus.requestFocus()}
             instrumentation.waitForIdleSync()
+            await("actual map target focus"){mapFocused.get()}
         }
-        fun key(code:Int){instrumentation.sendKeyDownUpSync(code);instrumentation.waitForIdleSync()}
+        fun key(code:Int){
+            val down=SystemClock.uptimeMillis()
+            for(action in listOf(KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP)){
+                val event=KeyEvent(down,SystemClock.uptimeMillis(),action,code,0,0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,InputDevice.SOURCE_DPAD)
+                assertTrue("remote input injection",instrumentation.uiAutomation.injectInputEvent(event,true))
+            }
+            instrumentation.waitForIdleSync()
+        }
         override fun close(){
             main{
                 activity.root.removeView(view)

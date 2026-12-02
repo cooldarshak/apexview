@@ -150,6 +150,9 @@ android {
                 else signingConfigs.getByName("debug")
             matchingFallbacks += "release"
             isDebuggable = false
+            if (System.getenv("PITWALL_MINIFIED_NATIVE_PROOF") == "1") {
+                proguardFile("proguard-instrumentation-proof.pro")
+            }
         }
         // The release build under its own app ID, to smoke-test shrinking on a phone without
         // replacing the installed app.

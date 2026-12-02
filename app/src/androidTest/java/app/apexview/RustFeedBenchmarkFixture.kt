@@ -85,7 +85,8 @@ internal class RustFeedBenchmarkFixture private constructor(
     }
 
     companion object {
-        private const val LOGICAL_SECONDS=104
+        // 58.1 s seek + 45 s media at 1.5x + a scheduling margin; never loop.
+        private const val LOGICAL_SECONDS=120
         private data class Box(val name:String,val start:Int,val end:Int)
         private fun boxes(bytes:ByteArray,start:Int=0,end:Int=bytes.size):List<Box>{
             val result=ArrayList<Box>();var at=start
@@ -170,7 +171,7 @@ internal class RustFeedBenchmarkFixture private constructor(
                     HevcArchiveVodSession.Input("camera-$i",parsed,null,init,report,checkNotNull(parsed.segments.first().initializationSegment))
                 }
                 require(hashes.distinct().size==feeds){"Duplicated camera inputs"}
-                val digest=sha(("retime-v2|104|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
+                val digest=sha(("retime-v2|$LOGICAL_SECONDS|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
                 val session=HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()),inputs,"camera-0")
                 owner=session
                 session.configureNativeBudget(instrumentation.targetContext)

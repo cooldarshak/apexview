@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Sync
@@ -567,7 +568,8 @@ internal fun PitCircleDrawing(timing: SessionTiming, data: PitCircleData?, width
                     timing.totalLaps != null -> "$lap/${timing.totalLaps}"
                     else -> "Lap $lap"
                 },
-                style = Type.largeTitle,maxLines=Int.MAX_VALUE,capture=textCapture,captureKey="lap",bakedNamespace="pit",
+                style = Type.largeTitle,modifier=if(bakedOwned)Modifier.widthIn(min=1.dp)else Modifier,
+                maxLines=Int.MAX_VALUE,capture=textCapture,captureKey="lap",bakedNamespace="pit",
             )
             TowerCapturedText(
                 status,
