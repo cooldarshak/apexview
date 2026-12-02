@@ -125,16 +125,19 @@ class HevcSingleDecoderInstrumentationTest {
             )
 
             val hardwareCandidates = hevcDecoders.filter { it.isHardwareAccelerated }
+            val eligibleCandidates = hardwareCandidates.ifEmpty {
+                hevcDecoders.filter { ClearEmulatorCodecProof.permitted(it) }
+            }
             assertTrue(
                 "No hardware-accelerated HEVC decoder is advertised by Android. " +
                     "Device codec diagnostics: {$codecDiagnostics}",
-                hardwareCandidates.isNotEmpty()
+                eligibleCandidates.isNotEmpty()
             )
 
             // Prefer a candidate whose advertised capabilities accept the extracted format,
             // but do not reject the candidate solely on this advisory preflight. configure()
             // below is the definitive test and its exception will be preserved in the failure.
-            val hardwareCodecInfo = hardwareCandidates.sortedByDescending { codec ->
+            val hardwareCodecInfo = eligibleCandidates.sortedByDescending { codec ->
                 runCatching {
                     codec.getCapabilitiesForType(mime!!).isFormatSupported(format)
                 }.getOrDefault(false)
@@ -150,14 +153,14 @@ class HevcSingleDecoderInstrumentationTest {
             )
             assertTrue(
                 "Selected HEVC codec is not hardware accelerated: ${hardwareCodecInfo.name}",
-                hardwareCodecInfo.isHardwareAccelerated
+                hardwareCodecInfo.isHardwareAccelerated || ClearEmulatorCodecProof.permitted(hardwareCodecInfo)
             )
 
             // Exactly one hardware decoder is instantiated for the complete 50-frame stream.
             decoder = MediaCodec.createByCodecName(hardwareCodecInfo.name)
             decoderInstancesCreated++
             val decoderName = decoder.name
-            assertTrue("Created decoder is not hardware accelerated", decoder.codecInfo.isHardwareAccelerated)
+            assertTrue("Created decoder is not an eligible proof decoder", decoder.codecInfo.isHardwareAccelerated || ClearEmulatorCodecProof.permitted(decoder.codecInfo))
             decoder.configure(format, outputReader.surface, null, 0)
             decoder.start()
 
@@ -239,8 +242,8 @@ class HevcSingleDecoderInstrumentationTest {
             }
             Log.i(
                 LOG_TAG,
-                "SYNTHETIC_SINGLE_HARDWARE_DECODER_PASS asset=$assetName decoder=$decoderName " +
-                    "hardwareAccelerated=true decoderInstancesCreated=$decoderInstancesCreated " +
+                (if(decoder.codecInfo.isHardwareAccelerated) "SYNTHETIC_SINGLE_HARDWARE_DECODER_PASS" else "SYNTHETIC_SINGLE_EMULATOR_DECODER_PASS") +
+                    " asset=$assetName decoder=$decoderName hardwareAccelerated=${decoder.codecInfo.isHardwareAccelerated} hardwareProof=${if(decoder.codecInfo.isHardwareAccelerated) "PASS" else "NOT_TESTED"} decoderInstancesCreated=$decoderInstancesCreated " +
                     "outputSurfacesCreated=1 outputSurfaceFrames=${renderedFrames.get()} " +
                     "decoderFrames=$decodedFrames dimensions=${outputWidth}x${outputHeight} metrics={$metricSummary}"
             )

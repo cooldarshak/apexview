@@ -94,7 +94,7 @@ internal class BakedCastGpuCapture(
         request.timeout = Runnable {
             val elapsedMs = (System.nanoTime() - request.startedNs) / 1_000_000L
             android.util.Log.w("PitwallCast", "BAKED_GPU_TIMEOUT elapsedMs=$elapsedMs videoReady=${request.videoReady} overlayReady=${request.uiReady} placementReady=${request.placement != null}")
-            fail(request, IllegalStateException("Timed out drawing clear Cast layers"))
+            fail(request, IllegalStateException("Timed out drawing clear Cast layers: videoReady=${request.videoReady} overlayReady=${request.uiReady} placementReady=${request.placement != null} elapsedMs=$elapsedMs"))
         }
         pending = request
         val deadlineMs = if (deliveredFrame) 750L else 2_000L

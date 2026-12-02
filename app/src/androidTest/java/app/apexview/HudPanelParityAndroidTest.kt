@@ -63,7 +63,7 @@ class HudPanelParityAndroidTest {
                         val f=current.value
                         key(f.epoch) {
                             CompositionLocalProvider(LocalHudProofFlagAlpha provides pulse){
-                                Box(Modifier.fillMaxSize().background(Color.Black).drawWithContent{drawContent();drawnEpoch.set(f.epoch)}){
+                                Box(Modifier.fillMaxSize().background(Color.Black).drawWithContent{drawContent(); if(drawnEpoch.get()!=f.epoch) view.viewTreeObserver.registerFrameCommitCallback{drawnEpoch.set(f.epoch)}}){
                                     val content:@Composable ()->Unit={
                                         val map:@Composable (Modifier)->Unit={modifier->
                                             BoxWithConstraints(modifier){
@@ -88,7 +88,7 @@ class HudPanelParityAndroidTest {
                                                     when(f.map){
                                                         MapMode.TRACK->TrackDrawingContent(timing,w,h,0f,f.alpha,5f,8f,f.time,cars,
                                                             null,flags,leader="1",rendererMode=mode,targets=targets)
-                                                        MapMode.EDGE->EdgeDrawingContent(timing,w,h,26f,8f,f.alpha,f.time,cars,
+                                                        MapMode.EDGE->EdgeDrawingContent(timing,w,h,if(f.interactive) 60f else 26f,8f,f.alpha,f.time,cars,
                                                             null,flags,leader="1",dotSizeDp=5f,labelSizeSp=8f,rendererMode=mode,targets=targets)
                                                         MapMode.PIT->{
                                                             val data=PitCircleData(85_000L,cars.filter{it.number!="3"}.mapIndexed{i,c->
@@ -264,7 +264,7 @@ class HudPanelParityAndroidTest {
         Harness().use{h->
             // One real Edge target at a known perimeter: verify actual tap
             // and hold using the existing driver target composable.
-            val f=Fixture(0,Host.CONTROL,MapMode.EDGE,.7f,both=true,interactive=true)
+            val f=Fixture(0,Host.CONTROL,MapMode.EDGE,.7f,both=true,interactive=true,width=720,height=440)
             h.set(f,0,0)
             h.await("real unobstructed map target"){h.target.get()!=null}
             val target=checkNotNull(h.target.get())
@@ -278,17 +278,17 @@ class HudPanelParityAndroidTest {
             h.selected.set(null)
             // Tower occupies the right half. A row tap must still reach its
             // original LazyColumn through the raw-to-control handoff.
-            h.touch(350f,70f)
+            h.touch(580f,70f)
             h.await("driver selection"){h.selected.get()!=null}
             h.selected.set(null)
-            h.touch(350f,235f,endY=75f)
+            h.touch(580f,235f,endY=75f)
             assertFalse("Tower scroll did not change visible rows",before.contentEquals(h.picture()))
-            h.touch(350f,70f);h.await("scrolled driver selection"){h.selected.get()!=null}
+            h.touch(580f,70f);h.await("scrolled driver selection"){h.selected.get()!=null}
             // The exact same production targets remain focusable by a D-pad.
             h.selected.set(null);h.key(KeyEvent.KEYCODE_DPAD_DOWN);h.key(KeyEvent.KEYCODE_DPAD_CENTER)
             h.await("D-pad driver selection"){h.selected.get()!=null}
             h.set(f.copy(host=Host.HWUI),0,2)
-            h.selected.set(null);h.touch(350f,70f)
+            h.selected.set(null);h.touch(580f,70f)
             h.await("embedded tower tap"){h.selected.get()!=null}
             // Recreate geometry while the media time is unchanged.
             h.set(f.copy(host=Host.HWUI,width=400,height=280),0,2)
@@ -296,7 +296,7 @@ class HudPanelParityAndroidTest {
             // Interactive raw map does not install a topmost raw map plane;
             // tower raw owner retires on the first real touch.
             h.set(f.copy(host=Host.RAW),1,0)
-            h.selected.set(null);h.touch(350f,70f)
+            h.selected.set(null);h.touch(580f,70f)
             h.await("raw tower interaction returned to Compose"){h.rawHosts()==0}
             h.await("first raw tower tap preserved"){h.selected.get()!=null}
             h.set(f.copy(host=Host.CONTROL,time=25_000),0,0)

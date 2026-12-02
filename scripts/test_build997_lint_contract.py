@@ -12,7 +12,9 @@ class Build997LintContract(unittest.TestCase):
             with self.subTest(name=name):
                 source = (JAVA / name).read_text()
                 self.assertIn("if(Build.VERSION.SDK_INT>=34)", source)
-                self.assertIn("pendingPackage?.release();pendingPackage=null", source)
+                self.assertIn("packageAttached=false", source)
+                self.assertIn("!packageAttached||", source)
+                self.assertNotIn("pendingPackage", source)
                 self.assertIn("setChildSurfacePackage(pkg)", source)
                 self.assertIn(readiness, source)
                 self.assertNotIn('SuppressLint("NewApi")', source)

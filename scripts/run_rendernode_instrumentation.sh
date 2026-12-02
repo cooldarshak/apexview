@@ -76,7 +76,12 @@ run_required_instrumentation() {
   local expected_footer="$2"
   local output="$3"
   local -a extra=()
-  if [[ $# -ge 4 ]]; then extra=(-e overlayScope "$4"); fi
+  local runner=androidx.test.runner.AndroidJUnitRunner
+  if [[ "$class_name" == *MinifiedNativeRuntimeAndroidTest ]]; then runner=app.apexview.tiled.MinifiedNativeProofRunner; fi
+  if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+    extra+=(-e pitwallClearEmulatorCodecProof true)
+  fi
+  if [[ $# -ge 4 ]]; then extra+=(-e overlayScope "$4"); fi
   if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
@@ -92,7 +97,7 @@ run_required_instrumentation() {
     rc=0
     timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w \
         -e class "$class_name" "${extra[@]}" \
-        app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner \
+        "app.apexview_custom.test/$runner" \
         > "$output" 2>&1 || rc=$?
     if [[ "$rc" == 0 ]]; then
       if [[ "$(grep -Fxc "$expected_footer" < <(tr -d '\r' < "$output") || true)" == 1 ]] &&
@@ -111,7 +116,9 @@ run_required_instrumentation() {
       echo "INSTRUMENTATION_TIMEOUT $class_name after ${limit}s; hard failure, no retry" | tee -a "$output" >&2
       diagnostic="${RUNNER_TEMP:?}/pitwall-gate-timeout-${class_name##*.}-${4:-none}-${5:-none}.txt"
       {
-        timeout 15s adb shell dumpsys activity instrumentation || true
+        timeout 15s adb shell dumpsys activity || true
+        timeout 15s adb shell pm list instrumentation || true
+        timeout 15s adb logcat -d -s PitwallMinifiedProof:I PitwallHudSwappy:I AndroidRuntime:E TestRunner:I ActivityManager:I '*:S' || true
         timeout 15s adb shell ps -A || true
         timeout 15s adb logcat -d -t 1000 || true
       } > "$diagnostic" 2>&1
@@ -529,6 +536,7 @@ cast_report="${RUNNER_TEMP:?}/pitwall-baked-cast-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.scene.BakedCastCaptureAndroidTest \
   'OK (4 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
+adb logcat -d -s PitwallCast:V AndroidRuntime:E '*:S' >> "$cast_report" || true
 cat "$cast_report" >> "$report"
 
 panel_report="${RUNNER_TEMP:?}/pitwall-hud-panel-parity-instrumentation.txt"
@@ -554,6 +562,12 @@ run_extra_integration_gate() {
   run_required_instrumentation "$class_name" "$count" "$output" ||
       failed_gates+=("${class_name##*.}")
   case "$class_name" in
+    *HevcSingleDecoderInstrumentationTest)
+      adb logcat -d -s ApexviewHevcProof:I '*:S' >> "$output"
+      [[ "$(grep -c 'SYNTHETIC_SINGLE_.*_DECODER_PASS asset=' "$output" || true)" == 2 ]] || failed_gates+=("SingleDecoderEvidence") ;;
+    *HevcComposedPlaybackInstrumentationTest)
+      adb logcat -d -s ApexviewHevcMedia3:I '*:S' >> "$output"
+      grep -Eq 'MEDIA3_COMPOSED_CMAF_(EMULATOR_)?PASS decoder=' "$output" || failed_gates+=("ComposedDecoderEvidence") ;;
     *ArchiveStartupPlaybackAndroidTest)
       adb logcat -d -s PitwallArchiveProof:I '*:S' >> "$output"
       for marker in ARCHIVE_MATCHED_SUMMARY ARCHIVE_VISIBLE_HANDOFF ARCHIVE_VISIBLE_ROLLBACK; do
@@ -619,7 +633,7 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
     adb logcat -c
     run_required_instrumentation app.apexview.tiled.MinifiedNativeRuntimeAndroidTest \
       'OK (1 test)' "$minified_report" || failed_gates+=("MinifiedNativeRuntimeAndroidTest")
-    adb logcat -d -s PitwallMinifiedProof:I '*:S' >> "$minified_report" || true
+    adb logcat -d -s PitwallMinifiedProof:I PitwallHudSwappy:I AndroidRuntime:E '*:S' >> "$minified_report" || true
     if ! grep -q 'MINIFIED_NATIVE_RUNTIME_OK' "$minified_report"; then
       failed_gates+=("MinifiedNativeRuntimeEvidence")
     fi

@@ -242,7 +242,9 @@ class OverlaySpriteRendererAndroidTest {
                     OverlayGlSprites(reader.surface,size,size,atlasRequested=true,
                         damageRequested=damage).use { gl ->
                         for (frame in frames) {
-                            gl.draw(frame)
+                            gl.draw(frame,swap=false)
+                            android.opengl.GLES20.glFinish()
+                            gl.swap()
                             if (gl.lastUsedDamage) active++
                             val deadline = android.os.SystemClock.elapsedRealtime()+3000L
                             var image = reader.acquireNextImage()

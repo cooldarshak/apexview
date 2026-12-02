@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="app.apexview.tiled.MinifiedNativeProofRunner"
+        android:targetPackage="app.apexview_custom" />
+</manifest>

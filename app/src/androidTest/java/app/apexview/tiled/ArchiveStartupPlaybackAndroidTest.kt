@@ -469,7 +469,7 @@ class ArchiveStartupPlaybackAndroidTest {
             val nativeRoute = app.apexview.cast.NativeComposedCastSession(
                 listOf(F1DashFeedCapture.Feed("fixture",Uri.fromFile(File(dir,"fixture.mpd")).toString()),
                     F1DashFeedCapture.Feed("second",Uri.fromFile(File(dir,"second.mpd")).toString())),
-                "PitwallOfflineProof","","",factory,"127.0.0.1",address,720,"en",false,
+                "PitwallOfflineProof","offline-fixture-ascendon","offline-fixture-entitlement",factory,"127.0.0.1",address,720,"en",false,
                 session.durationUs / 1000L,0L,0L,"fixture",tls=tls,nativeContext=context)
             native = nativeRoute
             val bakedRoute = app.apexview.cast.BakedCastLiveSession("127.0.0.1",address,reader,

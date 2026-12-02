@@ -20,10 +20,9 @@ import org.junit.Assert.*
 /** Actual clear display-window JNI lifecycle. Uses platform EGL directly so
  * the same test APK can verify the R8-minified bridge without debug classes. */
 internal object HudSwappyRuntimeFixture {
-    fun verify() {
+    fun verify(instrumentation: android.app.Instrumentation = InstrumentationRegistry.getInstrumentation()) {
         assertEquals(BuildConfig.HUD_SWAPPY_PROOF,HudSwappy.packaged)
         if(!BuildConfig.HUD_SWAPPY_PROOF)return
-        val instrumentation=InstrumentationRegistry.getInstrumentation()
         val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {

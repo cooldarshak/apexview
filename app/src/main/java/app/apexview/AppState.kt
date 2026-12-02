@@ -578,8 +578,14 @@ class AppState(
                             app.apexview.cast.local.PitwallRememberedPeers.contains(context, secured.session.trustKey))
                         localConnection = null; localReady = false
                         castAwaitingTvApprovalCode = null
-                        localConnectionJob?.cancel(); localConnectionJob = null
-                        castPreparationJob?.cancel(); castPreparationJob = null
+                        // Main.immediate cancellation can execute the old finally inline.
+                        // Revoke its slot before cancel so it cannot retire the retained service.
+                        val disconnectedJob=localConnectionJob
+                        localConnectionJob=null
+                        disconnectedJob?.cancel()
+                        val disconnectedPreparation=castPreparationJob
+                        castPreparationJob=null
+                        disconnectedPreparation?.cancel()
                         val reconnectRoute = directCast?.takeIf { route ->
                             retry && castPlaybackHandedOff && tiles.singleOrNull()?.let { tile ->
                                 tile.id == route.tileId && tile.contentId == route.contentId &&

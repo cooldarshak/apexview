@@ -444,7 +444,7 @@ class OverlayProductionComparisonAndroidTest {
                     (energyBefore-energyAfter).toString() else "UNAVAILABLE"
                 val (frames, missed) = samples.snapshot()
                 val durations = frames.map { it.total }.filter { it > 0L }.sorted()
-                if (scope != OverlayScope.OFF && candidate.panelStrategy==0)
+                if (scope != OverlayScope.OFF && candidate.panelStrategy==0 && !candidate.fullRaw)
                     assertTrue("No actual window animation for ${candidate.mode} / $scope", durations.size >= 10)
                 // Separate SurfaceView video can update without host-window FrameMetrics.
                 val deadlineMisses = frames.count { it.deadline > 0L && it.total > it.deadline }
@@ -462,7 +462,7 @@ class OverlayProductionComparisonAndroidTest {
                     if(rawProof) {
                         val expected=if(!candidate.fullRaw)0 else if(candidate.combinedRaw)1 else scope.panels
                         assertEquals("Complete raw panel not actually presented",expected,fullRawPresented(root))
-                        assertTrue("No fresh overlay swaps",atlasStats.frames>0L)
+                        assertTrue("No fresh overlay swaps",atlasStats.frames >= if(candidate.fullRaw) 10L else 1L)
                     }
                     val panels=panelStats(root)
                     if(candidate.panelStrategy!=0) {

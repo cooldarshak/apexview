@@ -166,7 +166,6 @@ class HevcComposedPlaybackInstrumentationTest {
                 SystemClock.sleep(10L)
             }
 
-            val player = playback!!.player
             val selectedDecoder = decoderName.get()
             assertNotNull("Media3 never initialized a video decoder", selectedDecoder)
             val codecInfo = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
@@ -174,7 +173,7 @@ class HevcComposedPlaybackInstrumentationTest {
             assertNotNull("Selected decoder is not listed by MediaCodec", codecInfo)
             assertTrue(
                 "Media3 selected a non-hardware HEVC decoder: $selectedDecoder",
-                codecInfo!!.isHardwareAccelerated
+                codecInfo!!.isHardwareAccelerated || ClearEmulatorCodecProof.permitted(codecInfo)
             )
             assertEquals("Media3 must initialize one video decoder", 1, decoderInitializations.get())
             assertEquals("The composed player must never have parallel video decoders", 1, maxActiveDecoders.get())
@@ -205,7 +204,8 @@ class HevcComposedPlaybackInstrumentationTest {
             }
             Log.i(
                 LOG_TAG,
-                "MEDIA3_COMPOSED_CMAF_PASS decoder=$selectedDecoder hardwareAccelerated=true " +
+                (if(checkNotNull(codecInfo).isHardwareAccelerated) "MEDIA3_COMPOSED_CMAF_PASS" else "MEDIA3_COMPOSED_CMAF_EMULATOR_PASS") +
+                    " decoder=$selectedDecoder hardwareAccelerated=${codecInfo.isHardwareAccelerated} hardwareProof=${if(codecInfo.isHardwareAccelerated) "PASS" else "NOT_TESTED"} " +
                     "decoderInitializations=${decoderInitializations.get()} " +
                     "maxActiveVideoDecoders=${maxActiveDecoders.get()} outputSurfaces=1 " +
                     "samples=$extractedSamples renderedFrames=${renderedFrames.get()} " +

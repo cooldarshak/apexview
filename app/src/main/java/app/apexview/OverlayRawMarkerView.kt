@@ -44,18 +44,14 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private var owner:HostedHudOwner?=null
     private var epoch=0L
     private var child:SurfaceControl?=null
-    private var pendingPackage:SurfaceControlViewHost.SurfacePackage?=null
+    private var packageAttached=false
     private var swapped=false
     private fun publishPresentation(){
-        if(!swapped||presented)return
+        if(!swapped||!packageAttached||presented)return
         if(Build.VERSION.SDK_INT>=34){ // publish committed child
             val layer=child?:return
             if(!layer.isValid)return
             SurfaceControl.Transaction().use{it.setVisibility(layer,true).apply()}
-        }else{
-            val pkg=pendingPackage?:return
-            setChildSurfacePackage(pkg)
-            pendingPackage=null
         }
         presented=true;onPresentationChanged(true)
     }
@@ -109,11 +105,12 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                                 transferred=true
                                 child=layer
                             }else{
-                                // Public API30 embedding; defer until this epoch swaps.
-                                check(pendingPackage==null)
-                                pendingPackage=pkg
+                                // API31-33: embed first so the hosted window can actually
+                                // acquire buffers; keep the Compose fallback until a swap.
+                                setChildSurfacePackage(pkg)
                                 transferred=true
                             }
+                            packageAttached=true
                             publishPresentation()
                         }catch(error:RuntimeException){
                             if(!transferred)pkg.release()
@@ -146,7 +143,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         ++epoch
         swapped=false
         if(presented){presented=false;onPresentationChanged(false)}
-        pendingPackage?.release();pendingPackage=null
+        packageAttached=false
         val old=owner.also{owner=null}
         val layer=child.also{child=null}
         // SurfaceView owns the attached package reference. Only detach its

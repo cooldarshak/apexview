@@ -12,9 +12,13 @@ import org.junit.runner.RunWith
  * installed under the exact same application/signing identity. */
 @RunWith(AndroidJUnit4::class)
 class MinifiedNativeRuntimeAndroidTest {
-    @Test fun actualMinifiedTargetLoadsRustAndExecutesExactFloorLookup() {
+    @Test fun actualMinifiedTargetLoadsRustAndExecutesExactFloorLookup() =
+        verifyMinifiedNativeRuntime(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation())
+}
+
+internal fun verifyMinifiedNativeRuntime(instrumentation: android.app.Instrumentation) {
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_BEGIN")
-        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val context = instrumentation.targetContext
         assertEquals(0, context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)
         app.apexview.R4UpgradeProof.verify(context)
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_LOAD")
@@ -71,7 +75,6 @@ class MinifiedNativeRuntimeAndroidTest {
         assertEquals("app.apexview_custom",context.packageName)
         assertEquals(31,application.minSdkVersion)
         assertEquals(36,application.targetSdkVersion)
-        app.apexview.HudSwappyRuntimeFixture.verify()
+        app.apexview.HudSwappyRuntimeFixture.verify(instrumentation)
         Log.i("PitwallMinifiedProof", "MINIFIED_NATIVE_RUNTIME_OK abi=${Build.SUPPORTED_ABIS.firstOrNull()} process64=${Process.is64Bit()}")
-    }
 }

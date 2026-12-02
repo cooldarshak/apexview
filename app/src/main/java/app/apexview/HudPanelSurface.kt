@@ -37,21 +37,16 @@ internal class HudPanelSurfaceView(context:Context,
     var onPresentationChanged:(Boolean)->Unit={}
     private var layer:SurfaceControl?=null
     // On API31-33 SurfacePackage has no public child SurfaceControl accessor.
-    // Keep the package detached until the actual frame has committed.
-    private var pendingPackage:SurfaceControlViewHost.SurfacePackage?=null
+    // Attach the API31-33 package before requesting a frame; it cannot be hidden via public child control.
+    private var packageAttached=false
     private var committed=false
     private var published=false
     private fun publish(){
-        if(!committed||published)return
+        if(!committed||!packageAttached||published)return
         if(Build.VERSION.SDK_INT>=34){ // publish committed child
             val child=layer?:return
             if(!child.isValid)return
             SurfaceControl.Transaction().use{it.setVisibility(child,true).apply()}
-        }else{
-            val pkg=pendingPackage?:return
-            // setChildSurfacePackage takes ownership on successful attachment.
-            setChildSurfacePackage(pkg)
-            pendingPackage=null
         }
         published=true;onPresentationChanged(true)
     }
@@ -110,9 +105,12 @@ internal class HudPanelSurfaceView(context:Context,
                         check(child.isValid)
                         SurfaceControl.Transaction().use{it.setVisibility(child,false).apply()}
                         setChildSurfacePackage(pkg)
-                        transferred=true;layer=child
+                        transferred=true;layer=child;packageAttached=true
                     }catch(error:RuntimeException){if(!transferred)pkg.release();throw error}
-                }else pendingPackage=pkg
+                }else{
+                    try{setChildSurfacePackage(pkg);packageAttached=true}
+                    catch(error:RuntimeException){pkg.release();throw error}
+                }
                 // A draw callback alone is not a committed buffer. Use the
                 // actual hardware renderer frame-commit callback (API29+).
                 view.post{
@@ -152,7 +150,7 @@ internal class HudPanelSurfaceView(context:Context,
         ++epoch
         committed=false
         if(published){published=false;onPresentationChanged(false)}
-        pendingPackage?.release();pendingPackage=null
+        packageAttached=false
         val child=layer.also{layer=null}
         if(child!=null&&child.isValid)try{SurfaceControl.Transaction().use{it.setVisibility(child,false).reparent(child,null).apply()}}catch(error:RuntimeException){android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_DETACH_FAILED",error)}
         if(quarantined)return
