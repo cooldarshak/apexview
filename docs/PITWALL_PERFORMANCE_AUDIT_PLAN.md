@@ -6339,3 +6339,7 @@ Existing coordinator families now also test the integrated atlas/instancing/fine
 See `docs/handovers/RUST_FEED_MATRIX_COVERAGE_2026-12-02.md`. Existing mandatory gates remain intact. Real source feeds are composed during playback, not pre-encoded atlases. New exhaustive proof matrix and independent partial/final report are gated on the exact staged bundle; no renderer promotion or hardware/DRM acceptance is inferred from an emulator.
 
 - Exhaustive Rust feed proof now has separate dispatch/concurrency, pre/post live ownership evidence, repeat medians/ranges and successive-feed deltas; see `docs/handovers/RUST_FEED_MATRIX_COVERAGE_2026-12-02.md`.
+
+
+### Build 1003/1004 regression correction
+Build 1003: 43 passed, 8 failed, 3 skipped; all raw screening jobs completed. Remaining failures were map D-pad, HUD transparent draw readiness, minified runner registration, actual window sprite parity, fine tower raster parity, Cast RenderNode readiness, and one missing ImageReader frame. Build 1004: four old host assertions omitted new Rust matrix dependencies. Correct exact workflow inventory, use AGP's single registered custom runner with ordinary AndroidJUnitRunner for non-minified cases, leave strict pixel/frame assertions intact, request a real root redraw when Cast recording is unavailable, guard tile raster edges, synchronize test consumer to producer. Runtime corrections require Android validation. Existing exhaustive matrix and original 10-minute duration remain.

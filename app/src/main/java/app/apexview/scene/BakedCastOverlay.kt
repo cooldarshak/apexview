@@ -46,6 +46,9 @@ internal class BakedCastOverlay(
     private var revision = 0L
     private var recorded = false
     private val proofRejected=mutableStateOf(false)
+    private val captureWake=androidx.compose.runtime.mutableLongStateOf(0L)
+    private var lastWake=0L
+    internal fun requestRecording(){captureWake.longValue=++lastWake}
     private class ProofRecordingRejected:RuntimeException()
     internal fun rejectRecordingForProof(value:Boolean){check(BuildConfig.DEBUG);proofRejected.value=value}
     private data class SealedPicture(val width:Int,val height:Int,val children:List<Long>)
@@ -61,6 +64,7 @@ internal class BakedCastOverlay(
     }
 
     fun record(scope: ContentDrawScope, showOnSender: Boolean = true) {
+        captureWake.longValue
         viewerRevisions?.observeRootWake()
         val context = scope.drawContext
         val display = context.canvas

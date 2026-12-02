@@ -101,7 +101,7 @@ android {
         val versionSerial = appRun * 2 + if (isOfficial) 1 else 0
         versionCode = 100_000 + versionSerial
         versionName = "1.0.$versionSerial"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "app.apexview.tiled.MinifiedNativeProofRunner"
         val builtAt = System.getenv("PITWALL_BUILT_AT")?.takeIf { it.matches(Regex("[A-Za-z]{3} [0-9]{1,2}, [0-9]{2}:[0-9]{2}")) }
             ?: LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))
         val castReceiverId = System.getenv("PITWALL_CAST_RECEIVER_ID").orEmpty().trim().uppercase()

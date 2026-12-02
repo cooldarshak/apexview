@@ -133,6 +133,7 @@ internal class BakedCastGpuCapture(
                 }
                 if (!overlay.submit(targetSurface, width, height)) {
                     request.producerState = overlay.captureReadiness()
+                    if(!overlay.hasRecordedFrame())overlay.requestRecording()
                     if (!main.postDelayed({ submitOverlay() }, 16L))
                         gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
                 } else {

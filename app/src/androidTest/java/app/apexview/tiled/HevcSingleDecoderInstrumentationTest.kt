@@ -216,6 +216,9 @@ class HevcSingleDecoderInstrumentationTest {
                             decodedFrames++
                             // Render each decoded picture into the same ImageReader Surface.
                             decoder.releaseOutputBuffer(outputIndex, true)
+                            val frameDeadline=SystemClock.elapsedRealtime()+RENDER_TIMEOUT_MS
+                            while(renderedFrames.get()<decodedFrames && SystemClock.elapsedRealtime()<frameDeadline) SystemClock.sleep(RENDER_POLL_MS)
+                            assertEquals("ImageReader failed to consume decoded frame $decodedFrames",decodedFrames,renderedFrames.get())
                         }
                     }
                 }

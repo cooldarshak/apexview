@@ -89,7 +89,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         tv = next(r for r in profiles if r["profile_id"] == "tv31-lowram")
         self.assertEqual((tv["api"],tv["target"],tv["arch"],tv["ram"],tv["mode"]),(31,"android-tv","x86","2048M","full"))
         self.assertIn("fail-fast: false",wf)
-        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep]",wf)
+        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]",wf)
         self.assertIn("success() && needs.g0_emulator.result == 'success'",wf)
         self.assertIn("g0-encrypted-stage-",wf)
         self.assertIn("architecture_g0_stage.py unpack",wf)
@@ -106,7 +106,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         jobs=wf.split("\njobs:\n",1)[1]
         self.assertEqual(re.findall(r"^  ([a-z0-9_]+):$", jobs, re.M),
-                         ["m75_host_proof","m66_allocator_proof","android_unit_proof","build","g0_emulator","hud_select","hud_deep","g0_publish"])
+                         ["m75_host_proof","m66_allocator_proof","android_unit_proof","build","g0_emulator","rust_feed_matrix","rust_feed_report","hud_select","hud_deep","g0_publish"])
         self.assertEqual(wf.count("name: Architecture G.0 host kernel and Android ABI feasibility"),1)
         self.assertEqual(wf.count("cargo clippy --locked --all-targets -- -D warnings"),1)
         self.assertEqual(wf.count("target/release/slice_bench "),1)
@@ -148,10 +148,10 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         for forbidden in ("secrets.", "APK_SIGNING", "assembleDebug", "assembleBenchmark", "cargo ndk"):
             self.assertNotIn(forbidden,android)
         self.assertIn("inputs.android_unit_proof_only && 'android-unit-proof'",wf)
-        for name in ("g0_emulator","g0_publish"):
+        for name in ("g0_emulator","rust_feed_matrix","rust_feed_report","g0_publish"):
             self.assertIn("needs.build.result == 'success'",jobs[name])
-        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep]",jobs["g0_publish"])
-        for name in ("M75_RESULT","M66_RESULT","MATRIX_RESULT"):
+        self.assertIn("needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]",jobs["g0_publish"])
+        for name in ("M75_RESULT","M66_RESULT","MATRIX_RESULT","RUST_FEED_RESULT","RUST_REPORT_RESULT"):
             self.assertIn(f'test "${name}" = success',jobs["g0_publish"])
         self.assertIn("m75_native_fixture.py",jobs["m75_host_proof"])
         self.assertIn("run_media3_allocator_probe.py",jobs["m66_allocator_proof"])

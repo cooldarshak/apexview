@@ -63,7 +63,7 @@ class HudPanelParityAndroidTest {
                         val f=current.value
                         key(f.epoch) {
                             CompositionLocalProvider(LocalHudProofFlagAlpha provides pulse){
-                                Box(Modifier.fillMaxSize().background(Color.Black).drawWithContent{drawContent(); if(drawnEpoch.get()!=f.epoch) view.viewTreeObserver.registerFrameCommitCallback{drawnEpoch.set(f.epoch)}}){
+                                Box(Modifier.fillMaxSize().background(Color.Black).drawWithContent{drawContent(); drawnEpoch.set(f.epoch)}){
                                     val content:@Composable ()->Unit={
                                         val map:@Composable (Modifier)->Unit={modifier->
                                             BoxWithConstraints(modifier){
@@ -204,7 +204,12 @@ class HudPanelParityAndroidTest {
             event(MotionEvent.ACTION_UP,x,endY)
             instrumentation.waitForIdleSync()
         }
-        fun focusMap(){main{focus.requestFocus()};instrumentation.waitForIdleSync()}
+        fun focusMap(){
+            instrumentation.setInTouchMode(false)
+            instrumentation.waitForIdleSync()
+            main{focus.requestFocus()}
+            instrumentation.waitForIdleSync()
+        }
         fun key(code:Int){instrumentation.sendKeyDownUpSync(code);instrumentation.waitForIdleSync()}
         override fun close(){
             main{

@@ -76,8 +76,7 @@ run_required_instrumentation() {
   local expected_footer="$2"
   local output="$3"
   local -a extra=()
-  local runner=androidx.test.runner.AndroidJUnitRunner
-  if [[ "$class_name" == *MinifiedNativeRuntimeAndroidTest ]]; then runner=app.apexview.tiled.MinifiedNativeProofRunner; fi
+  local runner=app.apexview.tiled.MinifiedNativeProofRunner
   if [[ $# -ge 4 ]]; then extra+=(-e overlayScope "$4"); fi
   if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
   if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then

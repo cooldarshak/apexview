@@ -241,17 +241,21 @@ class OverlaySpriteRendererAndroidTest {
                     var active = 0
                     OverlayGlSprites(reader.surface,size,size,atlasRequested=true,
                         damageRequested=damage).use { gl ->
-                        for (frame in frames) {
+                        for ((index,frame) in frames.withIndex()) {
                             gl.draw(frame,swap=false)
                             android.opengl.GLES20.glFinish()
+                            val stamp=(index+1L)*1_000_000_000L
+                            assertTrue(android.opengl.EGLExt.eglPresentationTimeANDROID(android.opengl.EGL14.eglGetCurrentDisplay(),android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW),stamp))
                             gl.swap()
                             if (gl.lastUsedDamage) active++
                             val deadline = android.os.SystemClock.elapsedRealtime()+3000L
                             var image = reader.acquireNextImage()
-                            while(image==null && android.os.SystemClock.elapsedRealtime()<deadline) {
+                            while(android.os.SystemClock.elapsedRealtime()<deadline && (image==null || image.timestamp!=stamp)) {
+                                image?.let{check(it.timestamp<stamp){"Unexpected future buffer ${it.timestamp} > $stamp"};it.close()}
                                 android.os.SystemClock.sleep(2)
                                 image=reader.acquireNextImage()
                             }
+                            assertEquals("Missing exact queued frame timestamp",stamp,requireNotNull(image).timestamp)
                             requireNotNull(image) { "No clear window buffer delivered" }.use { acquired ->
                                 val plane=acquired.planes.single()
                                 check(plane.pixelStride==4)
@@ -298,7 +302,12 @@ class OverlaySpriteRendererAndroidTest {
             val bitmap=android.graphics.Bitmap.createBitmap(361,32,android.graphics.Bitmap.Config.ARGB_8888)
             try {
                 val canvas=android.graphics.Canvas(bitmap)
-                sprites.forEach{it.asset.rasterLease().use{lease->canvas.drawBitmap(lease.bitmap,it.x,it.y,null)}}
+                sprites.forEach{sprite->
+                    val saved=canvas.save()
+                    try{sprite.clip?.let{canvas.clipRect(it.left,it.top,it.right,it.bottom)}
+                        sprite.asset.rasterLease().use{lease->canvas.drawBitmap(lease.bitmap,sprite.x,sprite.y,null)}
+                    }finally{canvas.restoreToCount(saved)}
+                }
                 return IntArray(361*32).also{bitmap.getPixels(it,0,361,0,0,361,32)}
             }finally{bitmap.recycle()}
         }

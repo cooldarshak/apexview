@@ -28,7 +28,7 @@ APK=Path("app/build/outputs/apk/debug/app-debug.apk")
 TEST_APK=Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
 BENCH_APK=Path("app/build/outputs/apk/benchmark/app-benchmark.apk")
 CLASS="app.apexview.OverlayProductionComparisonAndroidTest"
-RUNNER="app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner"
+RUNNER="app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner"
 REQUIRED_MEM=("pssKiB","rssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","sceneGraphicsOwners","sceneEglContexts","sceneEglWindows","sceneDecoderTextures","hudRasterBytes","hudGpuReservedBytes","hudWorkers","externalCodecGpu")
 
 def require(ok,message):

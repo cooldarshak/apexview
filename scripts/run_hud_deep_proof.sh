@@ -29,7 +29,7 @@ for block in $blocks; do
   timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w -e class app.apexview.OverlayProductionComparisonAndroidTest \
     -e overlayScope "$HUD_SCOPE" -e overlayProof "$HUD_FAMILY" -e overlayRunKind "$HUD_KIND" \
     -e overlayCandidate "$HUD_CHOSEN" -e overlayBlock "$block" \
-    app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner > "$out/block-$block.txt" 2>&1 || rc=$?
+    app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/block-$block.txt" 2>&1 || rc=$?
   kill "$logger" 2>/dev/null || true
   wait "$logger" 2>/dev/null || true
   trap - EXIT

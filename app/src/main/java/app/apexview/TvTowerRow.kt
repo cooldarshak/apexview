@@ -381,10 +381,12 @@ internal class TowerSpriteCache(private val density: Density, private val direct
             // Split wide regions so asset dimensions stay bounded, including landscape resize.
             var x = left
             while (x < boundedRight) {
-                val end = minOf(boundedRight, x + 1024)
+                val end = minOf(boundedRight, x + if(fine&&region==0&&part>=0)1016 else 1024)
                 val key = Key(visual, region*8+part+1, width, height, x, end)
-                val offset = x
-                val a = assets[key] ?: OverlaySpriteAsset(end - offset, height, density, direction) {
+                val guard=if(fine&&region==0&&part>=0) 4 else 0
+                val offset=(x-guard).coerceAtLeast(0)
+                val rasterRight=(end+guard).coerceAtMost(width)
+                val a = assets[key] ?: OverlaySpriteAsset(rasterRight - offset, height, density, direction) {
                     val canvas = drawContext.canvas.nativeCanvas
                     val saved = canvas.save()
                     try {
@@ -402,7 +404,8 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                         iterator.remove()
                     }
                 }
-                out += OverlaySpritePlacement(a, x.toFloat(), top.toFloat())
+                out += OverlaySpritePlacement(a, offset.toFloat(), top.toFloat(),
+                    clip=if(guard>0)OverlaySpriteClip(x.toFloat(),top.toFloat(),end.toFloat(),(top+height).toFloat()) else null)
                 x = end
             }
         }
@@ -418,7 +421,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
             val telemetry=listOf(base.gear,base.speed)
             val lap=listOf(base.lastLap,base.bestLap,base.interval,base.leader,base.inPit,
                 base.lastPace,base.bestPace)
-            val identityEnd=floor(64f*unit).toInt().coerceIn(0,width)
+            val identityEnd=floor(67f*unit).toInt().coerceIn(0,width)
             val telemetryEnd=floor(94f*unit).toInt().coerceIn(identityEnd,width)
             val baseEnd=ceil(203f*unit).toInt().coerceIn(telemetryEnd,width)
             // Fractional/small scale can put neighboring glyph coverage in a
