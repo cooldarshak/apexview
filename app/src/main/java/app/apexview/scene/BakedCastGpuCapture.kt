@@ -116,7 +116,7 @@ internal class BakedCastGpuCapture(
                 if (closed || pending !== request) return
                 val elapsed = System.nanoTime() - request.startedNs
                 if (elapsed >= deadlineMs * 1_000_000L) return
-                request.producerState = overlay.captureReadiness()
+                request.producerState = "main-dispatched"
                 val placement = overlay.placement()
                 val revision = overlay.reusableRevision()
                 if (revision != null && revision == latchedOverlayRevision) {
@@ -132,6 +132,7 @@ internal class BakedCastGpuCapture(
                     return
                 }
                 if (!overlay.submit(targetSurface, width, height)) {
+                    request.producerState = overlay.captureReadiness()
                     if (!main.postDelayed({ submitOverlay() }, 16L))
                         gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
                 } else {

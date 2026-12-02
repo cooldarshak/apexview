@@ -15,13 +15,13 @@ LABELS = {
     "atlas50": {1:"individual GLES textures",2:"atlas",3:"atlas + ES3 instancing",
                 4:"atlas + partial damage",5:"atlas + ADPF",6:"atlas + independent raw marker surface",
                 7:"atlas + Swappy",8:"atlas + fine tower regions"},
-    "coord50": {1:"independent atlas tickers",2:"coordinated atlas tickers"},
+    "coord50": {1:"independent atlas tickers",2:"coordinated atlas tickers",3:"combined atlas + ES3 instancing + fine tower + coordinator",4:"native RenderNode reference"},
     "surface50": {1:"complete panel window control",2:"independent complete panel SurfacePackage",3:"combined complete panel SurfacePackage"},
     "raw50": {1:"window GLES markers and Compose panel control",2:"complete independent raw panels",3:"one combined raw GLES panel"},
 }
 COUNTER = {("atlas50",2):"atlasFrames",("atlas50",3):"instancedFrames",
            ("atlas50",4):"damagedFrames",("atlas50",5):"hintedFrames",
-           ("coord50",2):"coordinatedTicks",("atlas50",6):"rawViews",
+           ("coord50",2):"coordinatedTicks",("coord50",3):"instancedFrames",("atlas50",6):"rawViews",
            ("atlas50",7):"swappyFrames",("atlas50",8):"fineFrames",
            ("surface50",2):"panelDraws",("surface50",3):"panelDraws",("raw50",2):"fullRawViews",("raw50",3):"fullRawViews"}
 
@@ -98,7 +98,8 @@ def stats(row):
     swaps=number(row,"overlaySwaps")
     for key in ("overlaySwaps","overlayDrawCalls","overlayUploads","atlasFrames","cpuMs","pssBeforeKiB","pssAfterKiB","videoSubmitted1x","videoSubmitted15x","videoCodecCallbacks1x","videoCodecCallbacks15x"):
         if number(row,key)<0: raise ValueError("negative observed count: "+key)
-    if swaps<=0 and row["proof"] not in ("surface50","surface25","full25","full50"): raise ValueError("missing overlay swap evidence")
+    native_reference=row["proof"] in ("coord25","coord50") and row.get("trial")=="4" and row.get("mapBackend")==row.get("towerBackend")=="NATIVE"
+    if swaps<=0 and not native_reference and row["proof"] not in ("surface50","surface25","full25","full50"): raise ValueError("missing overlay swap evidence")
     result["draw_calls_per_swap"]=round(number(row,"overlayDrawCalls")/swaps,3) if swaps else None
     result["uploads_per_swap"]=round(number(row,"overlayUploads")/swaps,3) if swaps else None
     result["atlas_fraction"]=round(number(row,"atlasFrames")/swaps,4) if swaps else None
@@ -162,6 +163,14 @@ def activation(row,proof,trial):
     swaps=number(row,"overlaySwaps")
     if proof in ("full25","full50"):
         return "CONTROL" if (trial-1)%5==0 else "ACTIVE_RENDERER_FIXTURE"
+    if proof in ("coord25","coord50") and trial==4:
+        if swaps!=0 or row.get("mapBackend")!="NATIVE" or row.get("towerBackend")!="NATIVE":
+            raise ValueError("invalid native reference")
+        return "CONTROL_NATIVE_REFERENCE"
+    if proof in ("coord25","coord50") and trial==3:
+        if swaps<=0 or number(row,"instancedFrames")==0 or number(row,"fineFrames")==0 or number(row,"coordinatedTicks")==0:
+            return "NOT_ACTIVE"
+        return "ACTIVE_COMBINED_ENGINE" if number(row,"atlasFrames")==number(row,"instancedFrames")==swaps and number(row,"atlasFallbackFrames")==0 else "MIXED_ACTIVATION"
     if trial==1:
         if row.get("atlasRequested")=="true" and (swaps<=0 or number(row,"atlasFallbackFrames")!=0 or number(row,"atlasFrames")!=swaps):
             return "MIXED_ATLAS_FALLBACK"
@@ -201,13 +210,13 @@ def compare(rows):
         indexed[key]=row
     result=[]
     for (proof,scope,trial),row in sorted(indexed.items()):
-        if trial==1: continue
-        baseline=1 if proof in ("coord50","surface50","coord25","surface25","raw50","raw25") or trial==2 else 2
+        if trial==1 or (proof in ("coord25","coord50") and trial==4): continue
+        baseline=4 if proof in ("coord25","coord50") and trial==3 else 1 if proof in ("coord50","surface50","coord25","surface25","raw50","raw25") or trial==2 else 2
         control=indexed[proof,scope,baseline]
         a,b=stats(control),stats(row)
         status=activation(row,proof,trial)
         control_status=activation(control,proof,baseline)
-        if control_status not in ("CONTROL","ACTIVE"):
+        if control_status not in ("CONTROL","ACTIVE","CONTROL_NATIVE_REFERENCE"):
             status="CONTROL_NOT_FULLY_ACTIVE"
         delta={key:round(b[key]-a[key],3) for key in a if a[key] is not None and b[key] is not None}
         result.append(dict(proof=proof,scope=scope,candidate=LABELS[proof][trial],
@@ -256,8 +265,8 @@ def report(root,layout,proof,source):
     for p in sorted(Path(root).glob("*/pitwall-shard-manifest.json")):
         manifest=json.loads(p.read_text())
         mode=manifest["mode"]
-        expected_by_mode={"full":44,"raw50":4,"raw25":4,"hud50":14,"surface50":4,"hud-map50":6,"hud-tower50":7,"hud-combined50":5,
-                          "hud-map25":6,"hud-tower25":7,"hud-combined25":5}
+        expected_by_mode={"full":46,"raw50":4,"raw25":4,"hud50":15,"surface50":4,"hud-map50":6,"hud-tower50":7,"hud-combined50":6,
+                          "hud-map25":6,"hud-tower25":7,"hud-combined25":6}
         if mode=="full" or mode.startswith(("full25-","full50-")):
             rows=backend_matrix(read_rows(p.parent))
             expected=68 if mode=="full" else 15 if mode.endswith("-both") else 1 if mode.endswith("-off") else 9

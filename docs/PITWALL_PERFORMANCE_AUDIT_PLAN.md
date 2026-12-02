@@ -6330,3 +6330,6 @@ See [consolidated audit and correction batch](handovers/BUILD_1001_RUNTIME_AUDIT
 
 ### Build 1001/1002 follow-up: engine activation and runtime correction
 See [BUILD_1002_GAME_ENGINE_DEEP_DIVE_2026-12-02.md](handovers/BUILD_1002_GAME_ENGINE_DEEP_DIVE_2026-12-02.md). Separate base renderer matrix, isolated feature proof and sustained combined-candidate acceptance. Preserve all gates and 10-minute soak.
+
+### Matched game-engine combination proof
+Existing coordinator families now also test the integrated atlas/instancing/fine-tower/coordinator candidate against a same-run Native/Native reference, with six counterbalanced repeats, no unsupported activation claims, and unchanged prior test cases. See Build 1002 follow-up handover.

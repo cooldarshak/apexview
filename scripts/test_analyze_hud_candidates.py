@@ -25,6 +25,21 @@ class HudAnalysisTest(unittest.TestCase):
                      row(3,instancedFrames="100")])
         self.assertEqual(a["activation"],"MIXED_ATLAS_FALLBACK")
         self.assertEqual(b["activation"],"CONTROL_NOT_FULLY_ACTIVE")
+    def test_combined_engine_compared_directly_to_native(self):
+        for fps in (25,50):
+            proof=f"coord{fps}"
+            control=row(1,proof=proof,scope="BOTH")
+            coordinated=row(2,proof=proof,scope="BOTH",coordinatedTicks="100")
+            combined=row(3,proof=proof,scope="BOTH",instancedFrames="100",coordinatedTicks="100",fineFrames="30",videoSubmitted1x="630")
+            native=row(4,proof=proof,scope="BOTH",mapBackend="NATIVE",towerBackend="NATIVE",overlaySwaps="0",atlasFrames="0",overlayDrawCalls="0",overlayUploads="0")
+            result=compare([control,coordinated,combined,native])
+            self.assertEqual(2,len(result))
+            self.assertEqual("ACTIVE_COMBINED_ENGINE",result[1]["activation"])
+            self.assertEqual("CONTROL_NATIVE_REFERENCE",result[1]["control_activation"])
+            self.assertEqual(1,result[1]["delta"]["submitted_1x_per_s"])
+            self.assertEqual("NOT_ACTIVE",activation(dict(combined,fineFrames="0"),proof,3))
+            self.assertEqual("MIXED_ACTIVATION",activation(dict(combined,instancedFrames="50"),proof,3))
+
     def test_duplicate_rejected(self):
         with self.assertRaises(ValueError): compare([row(1),row(1)])
 

@@ -264,7 +264,10 @@ class OverlayProductionComparisonAndroidTest {
                     if(scope==OverlayScope.BOTH)listOf(control.copy(ordinal=3,panelStrategy=2))else emptyList()
             } else if(coordProof) listOf(
                 Trial(OverlayRendererMode.GLES,false,1,atlas=true),
-                Trial(OverlayRendererMode.GLES,false,2,atlas=true,coordinated=true)
+                Trial(OverlayRendererMode.GLES,false,2,atlas=true,coordinated=true),
+                // Same guest/fixture/scope: integrated game-engine candidate vs native.
+                Trial(OverlayRendererMode.GLES,false,3,atlas=true,coordinated=true,instancing=true,fineTower=true),
+                Trial(OverlayRendererMode.NATIVE,false,4)
             ) else if (atlasProof) listOf(
                 Trial(OverlayRendererMode.GLES, false, 1),
                 Trial(OverlayRendererMode.GLES, false, 2, atlas = true),
@@ -311,7 +314,7 @@ class OverlayProductionComparisonAndroidTest {
                 "screen"->candidatesForProof
                 "endurance"->listOf(candidatesForProof.single{it.ordinal==chosen})
                 else->{
-                    val controlOrdinal=if(proof in setOf("full25","full50"))((chosen-1)/5)*5+1 else if(proof in setOf("atlas50", "atlas25") && chosen>2)2 else 1
+                    val controlOrdinal=if(proof in setOf("full25","full50"))((chosen-1)/5)*5+1 else if(coordProof && chosen==3)4 else if(proof in setOf("atlas50", "atlas25") && chosen>2)2 else 1
                     val pair=listOf(candidatesForProof.single{it.ordinal==controlOrdinal},
                         candidatesForProof.single{it.ordinal==chosen})
                     if(block%2==0&&runKind in setOf("repeat","thermal"))pair.reversed()else pair
@@ -476,7 +479,7 @@ class OverlayProductionComparisonAndroidTest {
                         assertTrue("Padded upload scratch exceeds per-worker budget",
                             atlasStats.maxWorkerUploadScratchBytes <= OVERLAY_SPRITE_BYTE_BUDGET)
                     }
-                    if (atlasProof) {
+                    if (atlasProof && candidate.mode==OverlayRendererMode.GLES) {
                         assertTrue("No actual overlay swaps for atlas comparison", atlasStats.frames > 0)
                         if (!candidate.atlas) assertEquals(0L, atlasStats.atlasFrames)
                         if(candidate.coordinated) assertTrue("Coordinator never ran",atlasStats.coordinatedTicks>0)
@@ -484,6 +487,8 @@ class OverlayProductionComparisonAndroidTest {
                         // Fallback is retained evidence, not a performance win.
                         assertEquals(atlasStats.frames, if (candidate.atlas)
                             atlasStats.atlasFrames + atlasStats.fallbackFrames else atlasStats.frames)
+                    } else if(coordProof) {
+                        assertEquals("Native reference cannot report GLES swaps",0L,atlasStats.frames)
                     }
                     Log.i("PitwallOverlayTrial", "backend=${candidate.mode} hints=${candidate.hints} trial=${candidate.ordinal} " +
                         "frames=${durations.size} elapsedMs=$elapsed cpuMs=$cpuMs p50Ns=${percentile(durations,50)} " +

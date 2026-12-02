@@ -15,6 +15,7 @@ RATE_METRICS = ("submitted_1x_per_s", "submitted_15x_per_s")
 
 def control_trial(family, chosen):
     if family in ("full25","full50"): return ((chosen-1)//5)*5+1
+    if family in ("coord25","coord50") and chosen==3: return 4
     return 2 if family in ("atlas25", "atlas50") and chosen > 2 else 1
 
 def validate_requested_candidate(row, family, trial):
@@ -27,17 +28,20 @@ def validate_requested_candidate(row, family, trial):
     if family.startswith(("atlas", "coord")):
         coord = family.startswith("coord")
         expected = {
-            "atlasRequested": coord or trial != 1,
-            "instancingRequested": not coord and trial == 3,
+            "atlasRequested": (coord and trial!=4) or (not coord and trial!=1),
+            "instancingRequested": trial == 3,
             "damageRequested": not coord and trial == 4,
-            "coordinatedRequested": coord and trial == 2,
+            "coordinatedRequested": coord and trial in (2,3),
             "hints": not coord and trial == 5,
             "rawRequested": not coord and trial == 6,
             "swappyRequested": not coord and trial == 7,
-            "fineTower": not coord and trial == 8,
+            "fineTower": (coord and trial==3) or (not coord and trial==8),
         }
         require(all(row.get(key) == truth(value) for key, value in expected.items()),
                 "wrong deep candidate request")
+        if coord:
+            backend="NATIVE" if trial==4 else "GLES"
+            require(row.get("mapBackend")==row.get("towerBackend")==backend,"wrong combined renderer reference")
     elif family in ("full25","full50"):
         index=trial-1
         pairs=(("COMPOSE","COMPOSE"),("COMPOSE","NATIVE"),("NATIVE","COMPOSE"),("NATIVE","NATIVE"),("GLES","GLES"))
@@ -113,6 +117,10 @@ def select(root, layout, source):
                 if selected:
                     candidates[scope]=selected[:2]
                     add("repeat",selected[0],scope,selected[1],fps)
+            # Repeat combined engine vs native even if the screening pair is not shortlisted.
+            # If either feature falls back, repeated result stays NOT_A_WIN.
+            if any(r.get("proof")==f"coord{fps}" and r.get("trial")=="3" for r in rows) and candidates.get("BOTH")!=(f"coord{fps}",3):
+                add("repeat",f"coord{fps}","BOTH",3,fps,"-combined-native")
             # These controls remain mandatory even if screening finds no candidate.
             add("thermal",f"atlas{fps}","MAP",5,fps)
             family,chosen=candidates.get("BOTH",(f"surface{fps}",1))
@@ -237,7 +245,7 @@ def summarize(groups,job):
         if kind!="endurance":
             control=control_trial(family,chosen)
             c=by[control]; a=stats(c); b=stats(candidate)
-            active &= activation(c,family,control) in ("ACTIVE","CONTROL")
+            active &= activation(c,family,control) in ("ACTIVE","CONTROL","CONTROL_NATIVE_REFERENCE")
             entry["control"]=a
             entry["control_memory_samples"]=c.get("memorySamples")
             entry["control_peak_pss_kib"]=int(c["peakPssKiB"])

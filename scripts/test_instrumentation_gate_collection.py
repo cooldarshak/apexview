@@ -135,8 +135,9 @@ case "$*" in
       exit 0
     fi
     if [[ "$(cat "$CURRENT_PROOF")" == "coord50" ]]; then
-      for requested in false true; do
-        echo "map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=BOTH proof=coord50 coordinatedRequested=$requested overlaySwaps=10"
+      for trial in 1 2 3 4; do
+        requested=false; [[ "$trial" == 2 || "$trial" == 3 ]] && requested=true
+        echo "trial=$trial map=TRACK fixture=22drivers_22rows_clear_atlas50 scope=BOTH proof=coord50 coordinatedRequested=$requested overlaySwaps=10"
       done
       exit 0
     fi
@@ -159,8 +160,9 @@ case "$*" in
       exit 0
     fi
     if [[ "$(cat "$CURRENT_PROOF")" == "coord25" ]]; then
-      for requested in false true; do
-        echo "map=TRACK fixture=22drivers_22rows_clear_atlas25 scope=BOTH proof=coord25 coordinatedRequested=$requested overlaySwaps=10"
+      for trial in 1 2 3 4; do
+        requested=false; [[ "$trial" == 2 || "$trial" == 3 ]] && requested=true
+        echo "trial=$trial map=TRACK fixture=22drivers_22rows_clear_atlas25 scope=BOTH proof=coord25 coordinatedRequested=$requested overlaySwaps=10"
       done
       exit 0
     fi

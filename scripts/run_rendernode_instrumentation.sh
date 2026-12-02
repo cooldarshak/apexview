@@ -386,9 +386,9 @@ adb logcat -c
 run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$coord_report" BOTH coord50 || failed_gates+=("OverlayProductionCoordinator50")
 adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$coord_report" || true
-for requested in false true; do
-  if [[ "$(grep -c "scope=BOTH .*proof=coord50 .*coordinatedRequested=$requested " "$coord_report" || true)" -ne 1 ]]; then
-    failed_gates+=("OverlayProductionCoordinator50Evidence-$requested")
+for trial in 1 2 3 4; do
+  if [[ "$(grep -c "trial=$trial .*scope=BOTH .*proof=coord50 " "$coord_report" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionCoordinator50Evidence-$trial")
   fi
 done
 cat "$coord_report" >> "$report"
@@ -438,9 +438,9 @@ adb logcat -c
 run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$coord_report" BOTH coord25 || failed_gates+=("OverlayProductionCoordinator25")
 adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$coord_report" || true
-for requested in false true; do
-  if [[ "$(grep -c "scope=BOTH .*proof=coord25 .*coordinatedRequested=$requested " "$coord_report" || true)" -ne 1 ]]; then
-    failed_gates+=("OverlayProductionCoordinator25Evidence-$requested")
+for trial in 1 2 3 4; do
+  if [[ "$(grep -c "trial=$trial .*scope=BOTH .*proof=coord25 " "$coord_report" || true)" -ne 1 ]]; then
+    failed_gates+=("OverlayProductionCoordinator25Evidence-$trial")
   fi
 done
 cat "$coord_report" >> "$report"

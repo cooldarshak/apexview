@@ -89,7 +89,7 @@ def expected_trials(mode):
     long = [("long50",scope,i) for scope,n in (("OFF",1),("BOTH",3),("MAP",4),("TOWER",2)) for i in range(1,n+1)]
     history = [(p,"BOTH",i) for p,n in (("history50",2),("cadence50",5)) for i in range(1,n+1)]
     hud = [("atlas50",s,i) for s,n in (("MAP",7),("TOWER",8)) for i in range(1,n+1)]
-    hud += [("coord50","BOTH",i) for i in (1,2)]
+    hud += [("coord50","BOTH",i) for i in (1,2,3,4)]
     surfaces=[("surface50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
     def at25(trials):
         return [(family.replace("50","25"),scope,i) for family,scope,i in trials]
@@ -123,25 +123,29 @@ def raw_trials(root):
                       "foreground","rowOffscreen","intervalNs","frozen","sourceFps")
             if d["proof"] in ("atlas50","coord50","atlas25","coord25"):
                 coord=d["proof"] in ("coord50","coord25")
-                require(d["atlasRequested"] == ("true" if coord or d["trial"]!="1" else "false"),"wrong atlas candidate")
+                native_reference=coord and d["trial"]=="4"
+                if coord:
+                    expected_backend="NATIVE" if native_reference else "GLES"
+                    require(d["scope"]=="BOTH" and d["map"]=="TRACK" and d["mapBackend"]==d["towerBackend"]==expected_backend,"wrong combined renderer reference")
+                require(d["atlasRequested"] == ("true" if (coord and not native_reference) or (not coord and d["trial"]!="1") else "false"),"wrong atlas candidate")
                 require(d["hints"]==("true" if not coord and d["trial"]=="5" else "false"),"wrong hint candidate")
                 require(d["instancingRequested"] == ("true" if d["trial"]=="3" else "false"),"wrong instancing candidate")
                 frames,active,fallback = (int(d[k]) for k in ("overlaySwaps","atlasFrames","atlasFallbackFrames"))
-                require(frames>0 and active>=0 and fallback>=0 and
+                require((frames==0 if native_reference else frames>0) and active>=0 and fallback>=0 and
                         (active+fallback==frames if d["atlasRequested"]=="true" else active==fallback==0),"invalid atlas swap proof")
                 instanced=int(d["instancedFrames"])
                 require(0<=instanced<=active and (d["instancingRequested"]=="true" or instanced==0),"invalid instanced swap proof")
                 damaged=int(d["damagedFrames"])
-                require(d["damageRequested"] == ("true" if d["trial"]=="4" else "false"),"wrong damage candidate")
+                require(d["damageRequested"] == ("true" if not coord and d["trial"]=="4" else "false"),"wrong damage candidate")
                 require(0<=damaged<=frames and (d["damageRequested"]=="true" or damaged==0),"invalid damage swap proof")
-                requested=coord and d["trial"]=="2"
+                requested=coord and d["trial"] in ("2","3")
                 require(d["coordinatedRequested"]==str(requested).lower(),"wrong coordinated candidate")
                 ticks,shared,hinted=(int(d[k]) for k in ("coordinatedTicks","sharedTicks","hintedFrames"))
                 require(0<=shared<=ticks and (ticks>0 if requested else ticks==0),"invalid coordinated tick proof")
                 require(0<=hinted<=frames and (d["hints"]=="true" or hinted==0),"invalid hint proof")
                 raw=not coord and d["trial"]=="6"
                 swappy=not coord and d["trial"]=="7"
-                fine=not coord and d["trial"]=="8"
+                fine=(coord and d["trial"]=="3") or (not coord and d["trial"]=="8")
                 require(d["rawRequested"]==str(raw).lower() and d["swappyRequested"]==str(swappy).lower()
                     and d["fineTower"]==str(fine).lower(),"wrong extra HUD candidate")
                 require(0<=int(d["rawViews"])<=int(raw),"invalid raw surface proof")

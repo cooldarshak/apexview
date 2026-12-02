@@ -154,6 +154,17 @@ class DeepProofTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "block inventory"):
                 rows_for(root, job)
 
+    def test_combined_engine_control_is_native(self):
+        self.assertEqual(4,control_trial("coord25",3))
+        self.assertEqual(4,control_trial("coord50",3))
+        self.assertEqual(1,control_trial("coord50",2))
+        flags=dict(atlasRequested="true",instancingRequested="true",damageRequested="false",coordinatedRequested="true",hints="false",rawRequested="false",swappyRequested="false",fineTower="true",mapBackend="GLES",towerBackend="GLES")
+        validate_requested_candidate(flags,"coord50",3)
+        with self.assertRaisesRegex(ValueError,"candidate request"):
+            validate_requested_candidate(dict(flags,fineTower="false"),"coord50",3)
+        native=dict(flags,atlasRequested="false",instancingRequested="false",coordinatedRequested="false",fineTower="false",mapBackend="NATIVE",towerBackend="NATIVE")
+        validate_requested_candidate(native,"coord50",4)
+
     def test_candidate_identity_is_not_inferred_from_positive_counters(self):
         row25 = dict(atlasRequested="true", instancingRequested="false", damageRequested="false",
             coordinatedRequested="false", hints="false", rawRequested="false", swappyRequested="false", fineTower="false")

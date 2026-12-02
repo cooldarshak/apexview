@@ -38,8 +38,8 @@ class ShardsTest(unittest.TestCase):
                 Counter(g for s in shards(proof) for g in expected_gates(s,proof)))
         self.assertEqual(Counter(expected_trials("full")),
             Counter(t for s in shards(True) for t in expected_trials(s)))
-        self.assertEqual(len(expected_trials("full")),191)
-        self.assertEqual(len(set(expected_trials("full"))),191)
+        self.assertEqual(len(expected_trials("full")),195)
+        self.assertEqual(len(set(expected_trials("full"))),195)
     def test_unknown_layout(self):
         with self.assertRaises(ValueError): matrix("invalid",True)
 
@@ -71,18 +71,22 @@ class ShardsTest(unittest.TestCase):
                     coord=any(f"proof=coord{n} " in line for n in (25,50))
                     if hud or coord:
                         i=int(line.split(" trial=")[1].split()[0])
-                        atlas=coord or i!=1
-                        inst=hud and i==3
+                        native=coord and i==4
+                        atlas=(coord and not native) or (hud and i!=1)
+                        inst=(hud or coord) and i==3
                         damage=hud and i==4
                         hints=hud and i==5
-                        coordinated=coord and i==2
+                        coordinated=coord and i in (2,3)
+                        if coord:
+                            backend="NATIVE" if native else "GLES"
+                            line=line.replace("mapBackend=COMPOSE towerBackend=COMPOSE",f"mapBackend={backend} towerBackend={backend}")
                         if hints: line=line.replace("hints=false","hints=true")
                         boolean=lambda v: str(v).lower()
-                        line+=f" atlasRequested={boolean(atlas)} overlaySwaps=20 atlasFrames={20 if atlas else 0} atlasFallbackFrames=0"
+                        line+=f" atlasRequested={boolean(atlas)} overlaySwaps={0 if native else 20} atlasFrames={20 if atlas else 0} atlasFallbackFrames=0"
                         line+=f" instancingRequested={boolean(inst)} instancedFrames={20 if inst else 0}"
                         line+=f" damageRequested={boolean(damage)} damagedFrames={20 if damage else 0}"
                         line+=f" coordinatedRequested={boolean(coordinated)} coordinatedTicks={20 if coordinated else 0} sharedTicks={10 if coordinated else 0} hintedFrames={20 if hints else 0}"
-                        line+=f" rawRequested={boolean(hud and i==6)} rawViews={1 if hud and i==6 else 0} swappyRequested={boolean(hud and i==7)} swappyFrames={20 if hud and i==7 else 0} fineTower={boolean(hud and i==8)} fineFrames={20 if hud and i==8 else 0} incrementalUploads=0"
+                        line+=f" rawRequested={boolean(hud and i==6)} rawViews={1 if hud and i==6 else 0} swappyRequested={boolean(hud and i==7)} swappyFrames={20 if hud and i==7 else 0} fineTower={boolean((hud and i==8) or (coord and i==3))} fineFrames={20 if (hud and i==8) or (coord and i==3) else 0} incrementalUploads=0"
                     if any(f"proof=surface{n} " in line for n in (25,50)):
                         strategy=int(line.split(" trial=")[1].split()[0])-1
                         active=0 if strategy==0 else 2 if strategy==1 and "scope=BOTH " in line else 1
