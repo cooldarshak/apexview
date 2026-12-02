@@ -1,0 +1,37 @@
+import unittest
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parents[1]
+WF=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
+INIT=(ROOT/"scripts/ci_compile_cache.gradle").read_text()
+
+class CompileCacheTest(unittest.TestCase):
+    def test_cache_only_compilers_fresh_tests(self):
+        self.assertIn("JavaCompile",INIT)
+        self.assertIn('task.class.name.contains("KotlinCompile")',INIT)
+        self.assertIn('doNotCacheIf("CI cache is compiler-only") { !compiler }',INIT)
+        self.assertIn("task.outputs.upToDateWhen { false }",INIT)
+        self.assertEqual(2,WF.count("--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle"))
+        self.assertEqual(2,WF.count("path: ${{ runner.temp }}/pitwall-gradle-compile-cache"))
+        self.assertNotIn("configuration-cache/",WF)
+        save=WF.split("name: Save bounded compiler-only Gradle task cache",1)[1].split("- name:",1)[0]
+        self.assertIn("success() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'",save)
+        self.assertNotIn("keystore",save)
+        self.assertNotIn("app/build",save)
+    def test_native_verification_parallel_and_mandatory(self):
+        native=WF.split("  native_kernel_checks:\n",1)[1].split("  build:\n",1)[0]
+        for cmd in ("cargo test --locked","cargo clippy --locked --all-targets -- -D warnings","cargo +nightly-2025-11-15 test --locked --lib"):
+            self.assertIn(cmd,native)
+        critical=WF.split("  g0_critical:\n",1)[1].split("  g0_emulator:\n",1)[0]
+        self.assertIn("needs: [build, native_kernel_checks]",critical)
+        self.assertIn("needs.native_kernel_checks.result == 'success'",critical)
+        publish=WF.split("  g0_publish:\n",1)[1]
+        self.assertIn('test "$NATIVE_RESULT" = success',publish)
+        self.assertIn("verify_architecture_g0_apk.sh",WF)
+    def test_native_cache_exact_source_and_image(self):
+        cache=WF.split("name: Restore exact native release compiler outputs",1)[1].split("- name:",1)[0]
+        for value in ("steps.native_cache_image.outputs.version","Cargo.lock","Cargo.toml","rust-toolchain.toml","src/**",".cargo/**"):
+            self.assertIn(value,cache)
+        self.assertNotIn("restore-keys",cache)
+        self.assertNotIn("keystore",cache)
+        self.assertIn("cargo ndk --platform 29",WF)

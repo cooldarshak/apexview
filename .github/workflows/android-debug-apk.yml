@@ -278,6 +278,38 @@ jobs:
             ${{ runner.temp }}/pitwall-cast-browser-proof.txt
           if-no-files-found: warn
 
+  native_kernel_checks:
+    name: Native kernel tests, Clippy and sanitizers
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fresh native kernel tests and sanitizers
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/pitwall-native-checks"
+          mkdir -p "$report"
+          cd native/architecture-g
+          rustup toolchain install 1.91.1 --profile minimal --component rustfmt --component clippy
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          # Separate pinned host-only diagnostic toolchain; Android stays on 1.91.1.
+          rustup toolchain install nightly-2025-11-15 --profile minimal
+          RUSTFLAGS="-Zsanitizer=address" CARGO_TARGET_DIR="$RUNNER_TEMP/pitwall-ga-asan-target" \
+            ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:exitcode=98" LSAN_OPTIONS="exitcode=98" \
+            cargo +nightly-2025-11-15 test --locked --lib --target x86_64-unknown-linux-gnu -- --test-threads=1 2>&1 | tee "$report/ga-asan-lsan.txt"
+      - name: Retain sanitizer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-native-kernel-checks
+          path: ${{ runner.temp }}/pitwall-native-checks
+          if-no-files-found: error
+          retention-days: 14
+
   build:
     if: ${{ (github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
     name: Test and build debug APK
@@ -361,6 +393,20 @@ jobs:
           path: ${{ runner.temp }}/pitwall-cargo-ndk
           key: pitwall-cargo-ndk-v1-ubuntu24-${{ runner.arch }}-rust1.91.1-4.1.2
 
+      - name: Identify runner for native compiler cache
+        id: native_cache_image
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Restore exact native release compiler outputs
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/architecture-g/target/release
+            native/architecture-g/target/aarch64-linux-android/release
+            native/architecture-g/target/armv7-linux-androideabi/release
+            native/architecture-g/target/i686-linux-android/release
+            native/architecture-g/target/x86_64-linux-android/release
+          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs', '.github/workflows/android-debug-apk.yml') }}
       - name: Architecture G.0 host kernel and Android ABI feasibility
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         timeout-minutes: 20
@@ -384,13 +430,6 @@ jobs:
           rustup toolchain install 1.91.1 --profile minimal --component rustfmt --component clippy --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
           rustc -Vv > "$report/toolchain.txt"
           g++ --version >> "$report/toolchain.txt"
-          cargo test --locked
-          cargo clippy --locked --all-targets -- -D warnings
-          # Separate pinned host-only diagnostic toolchain; Android stays on 1.91.1.
-          rustup toolchain install nightly-2025-11-15 --profile minimal
-          RUSTFLAGS="-Zsanitizer=address" CARGO_TARGET_DIR="$RUNNER_TEMP/pitwall-ga-asan-target" \
-            ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:exitcode=98" LSAN_OPTIONS="exitcode=98" \
-            cargo +nightly-2025-11-15 test --locked --lib --target x86_64-unknown-linux-gnu -- --test-threads=1 2>&1 | tee "$report/ga-asan-lsan.txt"
           cargo build --locked --release --bins
           target/release/feasibility_bench "$report/fixtures/kernel-vectors.txt" | tee "$report/kernel-host.txt"
           g++ -std=c++17 -O3 -Wall -Wextra control.cpp -o "$report/control"
@@ -430,6 +469,29 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && github.ref_name != github.event.repository.default_branch }}
+      - name: Restore compiler-only Gradle task cache
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-gradle-compile-cache
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-
+      - name: Configure bounded build workers
+        run: |
+          set -euo pipefail
+          cores="$(nproc)"
+          mem="$(awk '/MemTotal:/ {print int($2/1024)}' /proc/meminfo)"
+          workers="$cores"
+          if (( workers > 4 )); then workers=4; fi
+          heap=2048
+          if (( mem >= 12000 )); then heap=4096; fi
+          echo "PITWALL_BUILD_WORKERS=$workers" >> "$GITHUB_ENV"
+          echo "PITWALL_GRADLE_HEAP=$heap" >> "$GITHUB_ENV"
+          echo "Build host: $cores CPUs, ${mem} MiB, $workers Gradle workers, ${heap} MiB Gradle heap" >> "$GITHUB_STEP_SUMMARY"
+
 
       - name: Report Google Cast overlay receiver capability
         run: |
@@ -582,7 +644,9 @@ jobs:
       - name: Prepare proof-only HUD frame pacing
         if: inputs.android_emulator_proof_only == true
         run: |
-          sdkmanager "cmake;3.22.1"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ ! -x "$sdk/cmake/3.22.1/bin/cmake" ]; then sdkmanager "cmake;3.22.1"; fi
+          test -x "$sdk/cmake/3.22.1/bin/cmake"
           echo 'PITWALL_ENABLE_HUD_SWAPPY=1' >> "$GITHUB_ENV"
 
       - name: Run unit tests, including Kotlin analysis of real synthetic feeds
@@ -608,7 +672,7 @@ jobs:
             # inputs. Both proof APKs will package these exact bytes.
             HUD_NATIVE_TASKS=(:app:externalNativeBuildDebug :app:stripDebugDebugSymbols)
           fi
-          ./gradlew --daemon --no-build-cache --parallel --max-workers=4 --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
+          ./gradlew --daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --parallel --max-workers="$PITWALL_BUILD_WORKERS" --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -ne 0 ]; then
             echo "::group::Detailed JVM unit-test failures"
@@ -745,8 +809,14 @@ jobs:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --daemon --no-build-cache --parallel --max-workers=4 --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+          ./gradlew --daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --parallel --max-workers="$PITWALL_BUILD_WORKERS" --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
  
+      - name: Save bounded compiler-only Gradle task cache
+        if: success() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-gradle-compile-cache
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Capture actual APK footprint and runtime dependency graphs
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         run: |
@@ -1023,8 +1093,8 @@ jobs:
 
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
-    needs: build
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
+    needs: [build, native_kernel_checks]
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1365,7 +1435,7 @@ jobs:
 
   g0_publish:
     name: G.0 final APK publication gate
-    needs: [build, g0_critical, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]
+    needs: [build, g0_critical, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1391,12 +1461,14 @@ jobs:
       - name: Require every emulator shard and both M75/M66 host proofs to succeed
         if: ${{ always() }}
         env:
+          NATIVE_RESULT: ${{ needs.native_kernel_checks.result }}
           CRITICAL_RESULT: ${{ needs.g0_critical.result }}
           MATRIX_RESULT: ${{ needs.g0_emulator.result }}
           M75_RESULT: ${{ needs.m75_host_proof.result }}
           M66_RESULT: ${{ needs.m66_allocator_proof.result }}
         run: |
           set -euo pipefail
+          test "$NATIVE_RESULT" = success
           test "$CRITICAL_RESULT" = success
           test "$MATRIX_RESULT" = success
           test "$M75_RESULT" = success
