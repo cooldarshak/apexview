@@ -59,6 +59,39 @@ class RelayResourceStoreTest {
             assertSame(RelayResourceStore.Acquisition.Missing, store.tryAcquire("b"))
         }
     }
+    @Test fun expiredDiskEntryCannotBeReacquiredButPinnedQuotaIsReleasedOnlyAfterFinalReader(){
+        val parent=java.nio.file.Files.createTempDirectory("relay-expired-disk").toFile()
+        try {
+            val clock=java.util.concurrent.atomic.AtomicLong(0L)
+            BakedCastDiskStore(parent,maxBytes=4,maxFiles=1).use { disk ->
+                RelayResourceStore(nowUs=clock::get).use { relay ->
+                    app.apexview.tiled.HeapFragmentLease.take(byteArrayOf(1,2,3,4)).use { source ->
+                        val producer=disk.put(source)
+                        try {
+                            relay.publish(emptyMap(),disk=mapOf("old.ts" to producer.retain()))
+                            val reader=requireNotNull(relay.acquire("old.ts"))
+                            try {
+                                producer.expireAt(100L)
+                                clock.set(100L)
+                                relay.expireDisk()
+                                producer.close()
+                                assertNull(relay.acquire("old.ts"))
+                                assertEquals(4L,disk.bytesInUse())
+                                assertThrows(BakedDiskQuotaException::class.java){disk.put(source)}
+                                val out=ByteArrayOutputStream()
+                                reader.writeTo(out,1,2)
+                                assertArrayEquals(byteArrayOf(2,3),out.toByteArray())
+                            } finally { reader.close() }
+                            assertEquals(0L,disk.bytesInUse())
+                            disk.put(source).use { assertEquals(4L,disk.bytesInUse()) }
+                            assertEquals(0L,disk.bytesInUse())
+                        } finally { producer.close() }
+                    }
+                }
+            }
+        } finally { parent.deleteRecursively() }
+    }
+
     @Test fun malformedAndOverflowingRangesFailClosed() {
         assertEquals(RelayHttpRange(0, 99), RelayHttpRange.parse(null, 100))
         assertEquals(RelayHttpRange(5, 99), RelayHttpRange.parse("bytes=5-", 100))

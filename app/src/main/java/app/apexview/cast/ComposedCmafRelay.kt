@@ -163,6 +163,10 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
                 "Content-Length: $length\r\n${cors}Accept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n$extra\r\n").toByteArray())
             if (request[0] == "GET") body.writeTo(output, start, length)
             output.flush()
+            // The last byte has been handed to the socket. Release the
+            // immutable reader before diagnostics, so logging cannot pin an
+            // expired disk extent. The finally block also handles write errors.
+            body.close()
             if (request[0] == "GET") {
                 val kind = when {
                     name.endsWith(".mpd") || name.endsWith(".m3u8") -> "PLAYLIST"

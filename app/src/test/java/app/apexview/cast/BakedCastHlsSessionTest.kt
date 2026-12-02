@@ -123,17 +123,42 @@ class BakedCastHlsSessionTest {
                 repeat(21) { session.append(samples, 1_000_000L) }
                 assertEquals(size, disk.bytesInUse())
                 val playlist = URL(session.url)
-                assertTrue(URL(playlist,"view-0.ts").readBytes().isNotEmpty())
-                clock.set(21_000_000L)
-                // Quota is exactly one retired URI. Its expiry must be
-                // reclaimed before writing the next retired URI.
-                session.append(samples,1_000_000L)
-                assertEquals(size,disk.bytesInUse())
-                assertTrue(runCatching { URL(playlist,"view-0.ts").readBytes() }.isFailure)
-                assertTrue(URL(playlist,"view-1.ts").readBytes().isNotEmpty())
-                assertTrue(playlist.readText().contains("#EXT-X-MEDIA-SEQUENCE:2"))
+                // A Content-Length HTTP reader can return before the server
+                // exits its finally block. This test requires an UNPINNED
+                // extent, so consume the real socket through EOF. The server
+                // closes the socket only after releasing its read lease.
+                repeat(16) { index ->
+                    val old=URL(playlist,"view-$index.ts")
+                    assertEquals(size,readCompletedHttpBody(old).size.toLong())
+                    clock.set((index+1)*21_000_000L)
+                    session.append(samples,1_000_000L)
+                    assertEquals(size,disk.bytesInUse())
+                    assertTrue(runCatching { old.readBytes() }.isFailure)
+                    assertTrue(playlist.readText().contains("#EXT-X-MEDIA-SEQUENCE:${index+2}\n"))
+                }
+                assertEquals(size,readCompletedHttpBody(URL(playlist,"view-16.ts")).size.toLong())
             }
         } finally { parent.deleteRecursively() }
+    }
+
+    private fun readCompletedHttpBody(url: URL): ByteArray {
+        return java.net.Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress(url.host,url.port),5000)
+            socket.soTimeout=5000
+            socket.getOutputStream().apply {
+                write("GET ${url.file} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                flush()
+            }
+            val raw=socket.getInputStream().readBytes() // Actual EOF, not Content-Length completion.
+            val text=raw.toString(Charsets.ISO_8859_1)
+            val split=text.indexOf("\r\n\r\n")
+            assertTrue("Complete successful HTTP response required",split>0&&text.startsWith("HTTP/1.1 200 OK\r\n"))
+            val length=text.substring(0,split).lineSequence().first{it.startsWith("Content-Length:",ignoreCase=true)}
+                .substringAfter(':').trim().toInt()
+            val body=raw.copyOfRange(split+4,raw.size)
+            assertEquals(length,body.size)
+            body
+        }
     }
 
     @Test fun quotaRefusalDoesNotReplacePreviouslyAdvertisedPlaylist() {
