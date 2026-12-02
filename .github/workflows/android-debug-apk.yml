@@ -121,7 +121,7 @@ jobs:
             git -C "$source_dir" checkout --detach FETCH_HEAD
             test "$(git -C "$source_dir" rev-parse HEAD)" = "$pin"
             cmake -S "$source_dir" -B "$source_dir/ci-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGIT_SUBMODULE=OFF
-            cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel 2
+            cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel "$PITWALL_BUILD_WORKERS"
             install -m 755 "$source_dir/src/kvazaar" "$tool_dir/kvazaar"
           fi
           "$tool_dir/kvazaar" --version
@@ -283,7 +283,7 @@ jobs:
           if-no-files-found: warn
 
   native_kernel_checks:
-    name: Native kernel tests, Clippy and sanitizers
+    name: Native kernel, host regression and browser validation
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -305,6 +305,14 @@ jobs:
           RUSTFLAGS="-Zsanitizer=address" CARGO_TARGET_DIR="$RUNNER_TEMP/pitwall-ga-asan-target" \
             ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:exitcode=98" LSAN_OPTIONS="exitcode=98" \
             cargo +nightly-2025-11-15 test --locked --lib --target x86_64-unknown-linux-gnu -- --test-threads=1 2>&1 | tee "$report/ga-asan-lsan.txt"
+      - name: Fresh full host regression suite
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Verify offline receiver pixels in Chromium
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 tools/run_cast_browser_pixel_proof.py --ci-offline-no-sandbox 2>&1 | tee "$RUNNER_TEMP/pitwall-native-checks/cast-browser-proof.txt"
       - name: Retain sanitizer evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -348,12 +356,20 @@ jobs:
           MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s scripts -p 'test_emulator_shards.py' -v
-          python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
+          if [[ "$GITHUB_REF" != refs/heads/feature/architecture-g-rust-stitching ]]; then
+            python3 -m unittest discover -s scripts -p 'test_emulator_shards.py' -v
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/feature/architecture-g-rust-stitching ]]; then
+            python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
+          fi
           echo "critical_matrix=$(python3 scripts/ci_workers.py plan g0critical "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
           echo "matrix=$(python3 scripts/ci_workers.py plan g0perf "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
-          python3 -m unittest discover -s scripts -p 'test_rust_feed_benchmark.py' -v
-          python3 -m unittest discover -s scripts -p 'test_ci_workers.py' -v
+          if [[ "$GITHUB_REF" != refs/heads/feature/architecture-g-rust-stitching ]]; then
+            python3 -m unittest discover -s scripts -p 'test_rust_feed_benchmark.py' -v
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/feature/architecture-g-rust-stitching ]]; then
+            python3 -m unittest discover -s scripts -p 'test_ci_workers.py' -v
+          fi
           echo "rust_matrix=$(python3 scripts/ci_workers.py plan rust "$TEST_LAYOUT" "$MINIFIED_PROOF" "${{ inputs.rust_research_tier || 'quick' }}")" >> "$GITHUB_OUTPUT"
           python3 scripts/ci_workers.py estimate "${{ inputs.rust_research_tier || 'quick' }}" >> "$GITHUB_STEP_SUMMARY"
 
@@ -405,9 +421,12 @@ jobs:
           path: ${{ runner.temp }}/pitwall-cargo-ndk
           key: pitwall-cargo-ndk-v1-ubuntu24-${{ runner.arch }}-rust1.91.1-4.1.2
 
-      - name: Identify runner for native compiler cache
+      - name: Identify compatible native compiler environment
         id: native_cache_image
-        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          fingerprint="$({ cat /etc/os-release; gcc --version; g++ --version; ld --version; ldd --version; uname -m; } | sha256sum | cut -c1-24)"
+          echo "version=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Restore exact native release compiler outputs
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         uses: actions/cache@v4
@@ -554,6 +573,7 @@ jobs:
 
 
       - name: Validate physical FrameTimeline comparison tool
+        if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching'
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Upload the full-scene playback sample
@@ -571,7 +591,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pitwall-kvazaar-tool
-          key: pitwall-kvazaar-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.runner_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
+          key: pitwall-kvazaar-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
 
       - name: Build Kvazaar HEVC encoder with tile support
         timeout-minutes: 15
@@ -586,7 +606,7 @@ jobs:
           git -C "$source_dir" checkout --detach FETCH_HEAD
           cmake -S "$source_dir" -B "$source_dir/ci-build" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF -DGIT_SUBMODULE=OFF
-          cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel 2
+          cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel "$PITWALL_BUILD_WORKERS"
             install -m 755 "$source_dir/src/kvazaar" "$tool_dir/kvazaar"
           fi
           "$tool_dir/kvazaar" --version
@@ -684,7 +704,7 @@ jobs:
             # inputs. Both proof APKs will package these exact bytes.
             HUD_NATIVE_TASKS=(:app:externalNativeBuildDebug :app:stripDebugDebugSymbols)
           fi
-          ./gradlew --daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --parallel --max-workers="$PITWALL_BUILD_WORKERS" --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
+          ./gradlew --daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --parallel --max-workers="$PITWALL_BUILD_WORKERS" --profile --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -ne 0 ]; then
             echo "::group::Detailed JVM unit-test failures"
@@ -724,7 +744,7 @@ jobs:
           exit "$TEST_STATUS"
 
       - name: Verify offline receiver pixels in Chromium
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref != 'refs/heads/feature/architecture-g-rust-stitching' }}
         run: |
           set -euo pipefail
           # A hosted Ubuntu worker can deny Chromium's user namespace sandbox.
@@ -836,7 +856,7 @@ jobs:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --parallel --max-workers="$PITWALL_BUILD_WORKERS" --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+          ./gradlew --daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --parallel --max-workers="$PITWALL_BUILD_WORKERS" --profile --continue :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :macrobenchmark:assembleBenchmark
  
       - name: Save bounded compiler-only Gradle task cache
         if: success() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
@@ -864,6 +884,14 @@ jobs:
               if [ -f "app/build/outputs/mapping/benchmark/$file.txt" ]; then cp "app/build/outputs/mapping/benchmark/$file.txt" "$report/"; fi
             done
           }
+      - name: Retain Gradle task timing profiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-gradle-task-timings
+          path: build/reports/profile/**
+          if-no-files-found: warn
+          retention-days: 14
       - name: Stop reused Gradle daemon
         if: success()
         run: ./gradlew --stop

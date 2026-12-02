@@ -239,6 +239,8 @@ class HudPanelParityAndroidTest {
                 OverlayAtlasExperiment.requested=old[4];OverlayAtlasExperiment.instancing=old[5];OverlayAtlasExperiment.damage=old[6]
                 activity.finish()
             }
+            check(activity.awaitDestroyed()){ "HUD proof Activity did not retire" }
+            instrumentation.waitForIdleSync()
             await("all raw/HWUI owners retired"){HudRawSurfaceAdmission.count()==baseline}
         }
     }

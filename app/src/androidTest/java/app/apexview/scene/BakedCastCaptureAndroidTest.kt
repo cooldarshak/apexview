@@ -35,8 +35,12 @@ import app.apexview.TrackFlags
 import app.apexview.LocalHudProofFlagAlpha
 import app.apexview.HudProofTileFocus
 import app.apexview.LocalHudProofTileFocus
-import androidx.compose.ui.focus.FocusManager
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
@@ -141,7 +145,8 @@ class BakedCastCaptureAndroidTest {
         var productionView:ComposeView?=null
         val tileFocus=FocusRequester()
         val tileFocused=java.util.concurrent.atomic.AtomicBoolean(false)
-        val focusManager=AtomicReference<FocusManager?>()
+        val awayFocus=FocusRequester()
+        val awayFocused=java.util.concurrent.atomic.AtomicBoolean(false)
         val focusProof=HudProofTileFocus(991,tileFocus){tileFocused.set(it)}
         val timing=if(production)offlineHudTiming()else null
         val cueFixture=if(production)OfflineHudCuePlayer()else null
@@ -253,10 +258,14 @@ class BakedCastCaptureAndroidTest {
                 val view = ComposeView(activity).apply {
                     setContent {
                         if(production){AppTheme { CompositionLocalProvider(LocalHudProofFlagAlpha provides flagAlpha,LocalHudProofTileFocus provides focusProof){
-                            val manager=LocalFocusManager.current
-                            SideEffect{focusManager.set(manager)}
-                            ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
-                                emptyList(),false,true,overlay,true,ownership)
+                            Box(Modifier.fillMaxSize()){
+                                ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
+                                    emptyList(),false,true,overlay,true,ownership)
+                                // A focus sink outside the captured scene avoids
+                                // root clearFocus automatically refocusing a child.
+                                Box(Modifier.size(1.dp).focusRequester(awayFocus)
+                                    .onFocusChanged{awayFocused.set(it.isFocused)}.focusable())
+                            }
                             SideEffect{firstOverlay.countDown()}
                         }}}else Canvas(Modifier.fillMaxSize().recordBakedCastOverlay(overlay, showOnSender = !moved.value)) {
                             val isMoved = moved.value
@@ -404,13 +413,15 @@ class BakedCastCaptureAndroidTest {
                 // TAB may already land on the header, depending on device focus
                 // traversal. Do not mistake a repeated focus request for a change.
                 if(tileFocused.get()){
-                    changed("clear actual tile header focus",requirePixels=false){checkNotNull(focusManager.get()).clearFocus(force=true)}
+                    changed("clear actual tile header focus",requirePixels=false){check(awayFocus.requestFocus())}
+                    assertTrue("Alternate target never gained focus",awayFocused.get())
                     assertFalse("Header focus was not cleared",tileFocused.get())
                 }
                 changed("actual tile header focus",requirePixels=false){tileFocus.requestFocus()}
                 assertTrue("Header never acquired actual keyboard focus",tileFocused.get())
                 // Check the reverse retained-layer transform as well.
-                changed("actual tile header focus release",requirePixels=false){checkNotNull(focusManager.get()).clearFocus(force=true)}
+                changed("actual tile header focus release",requirePixels=false){check(awayFocus.requestFocus())}
+                assertTrue("Alternate target never gained focus",awayFocused.get())
                 assertFalse("Header retained focus",tileFocused.get())
                 val second=Tile(992,0L,Channel("Offline driver three",3,racingNumber=3,driverName="Driver Three"),checkNotNull(offlineFeed)).apply{
                     x=100f;y=140f;w=430f;h=240f;z=2f

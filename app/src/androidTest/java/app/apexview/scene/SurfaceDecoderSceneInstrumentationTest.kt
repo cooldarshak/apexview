@@ -261,6 +261,8 @@ class SurfaceDecoderSceneInstrumentationTest {
                 playback?.release()
                 activity.finish()
             }
+            assertTrue("Scene proof Activity did not retire",activity.awaitDestroyed())
+            instrumentation.waitForIdleSync()
             val retiredBy = SystemClock.elapsedRealtime() + 10000L
             while (SceneGraphicsOwners.process.snapshot().keys.any { it !in previousGraphics } &&
                 SystemClock.elapsedRealtime() < retiredBy) SystemClock.sleep(20)

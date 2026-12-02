@@ -9,7 +9,7 @@ class CompileCacheTest(unittest.TestCase):
     def test_cache_only_compilers_fresh_tests(self):
         self.assertIn("JavaCompile",INIT)
         self.assertIn('task.class.name.contains("KotlinCompile")',INIT)
-        self.assertIn('doNotCacheIf("CI cache is compiler-only") { !compiler }',INIT)
+        self.assertIn('doNotCacheIf("CI cache is compiler-only") { !(compiler || androidBytecode) }',INIT)
         self.assertIn("task.outputs.upToDateWhen { false }",INIT)
         self.assertEqual(2,WF.count("--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle"))
         self.assertEqual(2,WF.count("path: ${{ runner.temp }}/pitwall-gradle-compile-cache"))

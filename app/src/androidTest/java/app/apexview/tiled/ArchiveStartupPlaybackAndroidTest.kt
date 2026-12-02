@@ -407,6 +407,8 @@ class ArchiveStartupPlaybackAndroidTest {
                 replacement?.release(); fallback?.release()
                 activity.finish()
             }
+            assertTrue("Archive proof Activity did not retire",activity.awaitDestroyed())
+            instrument.waitForIdleSync()
             dir.deleteRecursively()
         }
     }
@@ -495,6 +497,9 @@ class ArchiveStartupPlaybackAndroidTest {
             java.net.Socket(address,java.net.URI(archiveRoute.googleCastMediaUrl).port).use { oldReader ->
                 oldReader.soTimeout = 5000
                 oldReader.getOutputStream().apply { write("GET ".toByteArray());flush() }
+                // A TCP connect alone does not prove that accept() has admitted
+                // the connection. Exercise the exact reader owned by the relay.
+                until("Exact archive reader admitted"){archiveRoute.hasAdmittedSocket(oldReader.localPort)}
                 main {
                     coordinator.retireArchive()
                     coordinator.native = nativeRoute

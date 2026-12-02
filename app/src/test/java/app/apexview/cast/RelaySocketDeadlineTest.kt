@@ -108,4 +108,35 @@ class RelaySocketDeadlineTest {
         }
     }
 
+    @Test fun admittedPartialRequestsAreClosedDuringConcurrentRetirement(){
+        val address=InetAddress.getByName("127.0.0.1")
+        repeat(8){
+            val relay=ComposedCmafRelay("127.0.0.1",address)
+            val clients=ArrayList<Socket>()
+            try{
+                val port=URL(relay.url).port
+                repeat(6){
+                    val client=Socket(address,port)
+                    clients.add(client)
+                    client.soTimeout=5000
+                    client.getOutputStream().apply{write("GET ".toByteArray());flush()}
+                }
+                val admittedBy=System.nanoTime()+5_000_000_000L
+                while(!clients.all{relay.hasAdmittedSocket(it.localPort)}&&System.nanoTime()<admittedBy)Thread.sleep(10)
+                assertTrue(clients.all{relay.hasAdmittedSocket(it.localPort)})
+                relay.close()
+                val retiredBy=System.nanoTime()+5_000_000_000L
+                while(!relay.retirementVerified()&&System.nanoTime()<retiredBy)Thread.sleep(10)
+                assertTrue(relay.retirementVerified())
+                for(client in clients){
+                    // A read timeout is a failure, never evidence of closure.
+                    val ended=try{client.getInputStream().read()==-1}catch(_:java.net.SocketException){true}
+                    assertTrue("Retired partial HTTP client remains open",ended)
+                }
+            }finally{
+                clients.forEach{runCatching{it.close()}}
+                relay.close()
+            }
+        }
+    }
 }

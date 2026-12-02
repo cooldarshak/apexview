@@ -135,6 +135,14 @@ run_required_instrumentation() {
       sleep 3
       continue
     fi
+    diagnostic="$RUNNER_TEMP/pitwall-gate-failure-${class_name##*.}-${4:-none}-${5:-none}.txt"
+    {
+      timeout 15s adb logcat -b crash -d -v threadtime || true
+      timeout 15s adb logcat -d -t 1500 -v threadtime || true
+      timeout 15s adb shell dumpsys activity exit-info app.apexview_custom || true
+      timeout 15s adb shell dumpsys activity exit-info app.apexview_custom.test || true
+      timeout 15s adb shell dumpsys meminfo app.apexview_custom || true
+    } > "$diagnostic" 2>&1
     printf '%s\t%s\t%s\t%s\tFAIL\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
     echo "Mandatory instrumentation $class_name did not pass." >&2
     return 1
@@ -603,10 +611,15 @@ if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE
   # the finite device log ring surviving the 10-minute playback stress.
   route_log="$RUNNER_TEMP/pitwall-route-soak-stream.log"
   adb logcat -v brief -s PitwallR4Soak:I '*:S' > "$route_log" 2>&1 &
+  # Persist crash/kill/codec diagnostics continuously, not just the memory tag.
+  adb logcat -b crash -b main -b system -v threadtime -s AndroidRuntime:E libc:F DEBUG:V ActivityManager:I lmkd:I lowmemorykiller:I MediaCodec:W SurfaceFlinger:W PitwallR4Stage:I '*:S' > "$RUNNER_TEMP/pitwall-route-soak-crashes.log" 2>&1 &
+  crash_logger=$!
   route_logger=$!
   run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
   kill "$route_logger" 2>/dev/null || true
   wait "$route_logger" 2>/dev/null || true
+  kill "$crash_logger" 2>/dev/null || true
+  wait "$crash_logger" 2>/dev/null || true
   cat "$route_log" >> "$route_report"
   if ! grep -q R4_ROUTE_SOAK_COMPLETE "$route_report"; then
     adb logcat -d -s PitwallR4Soak:I '*:S' >> "$route_report" || true

@@ -34,12 +34,16 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
         executeExistingDelayedTasksAfterShutdownPolicy = false
     }
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val socketAdmissionLock=Any()
+    internal fun hasAdmittedSocket(remotePort:Int):Boolean=synchronized(socketAdmissionLock){
+        sockets.any{it.port==remotePort&&!it.isClosed}
+    }
     private val closed = AtomicBoolean(false)
     private val resourcesClosed=AtomicBoolean(false)
     @Volatile private var releaseFailed = false
     @Volatile private var releaseCompleted = false
     internal fun retirementVerified(): Boolean = releaseCompleted && !releaseFailed && server.isClosed &&
-        accepting.isTerminated && workers.isTerminated && deadlines.isTerminated && resources.retirementVerified()
+        accepting.isTerminated && workers.isTerminated && deadlines.isTerminated && sockets.isEmpty() && resources.retirementVerified()
     private val resources = RelayResourceStore(nowUs = nowUs)
     internal fun expireDisk() { if (liveHls) resources.expireDisk() }
     private val relayId = java.util.UUID.randomUUID().toString()
@@ -69,21 +73,26 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
     init { accepting.execute {
         while (!closed.get()) {
             val socket = try { server.accept() } catch (_: Exception) { break }
-            if (closed.get() || peer != null && socket.inetAddress != peer || sockets.size >= 9) { socket.close(); continue }
-            socket.soTimeout = 8_000; sockets += socket
-            if (closed.get()) { sockets -= socket; runCatching { socket.close() }; continue }
+            val admitted=synchronized(socketAdmissionLock){
+                if(closed.get()||peer!=null&&socket.inetAddress!=peer||sockets.size>=9)false
+                else {sockets.add(socket);true}
+            }
+            if(!admitted){runCatching{socket.close()};continue}
+            try{socket.soTimeout=8_000}catch(_:java.io.IOException){
+                runCatching{socket.close()};synchronized(socketAdmissionLock){sockets.remove(socket)};continue
+            }
             val deadline = try {
                 deadlines.schedule({ runCatching { socket.close() } }, requestDeadlineMs, TimeUnit.MILLISECONDS)
             } catch (_: RuntimeException) {
-                sockets -= socket; runCatching { socket.close() }; continue
+                runCatching { socket.close() }; synchronized(socketAdmissionLock){sockets.remove(socket)}; continue
             }
             try {
                 workers.execute {
                     try { socket.use { runCatching { serve(it) } } }
-                    finally { deadline.cancel(false); sockets -= socket }
+                    finally { deadline.cancel(false); synchronized(socketAdmissionLock){sockets.remove(socket)} }
                 }
             } catch (_: RuntimeException) {
-                deadline.cancel(false); sockets -= socket; runCatching { socket.close() }
+                deadline.cancel(false); runCatching { socket.close() }; synchronized(socketAdmissionLock){sockets.remove(socket)}
             }
         }
     } }
@@ -175,7 +184,9 @@ internal class ComposedCmafRelay(address: String, private val peer: InetAddress?
             android.util.Log.w("PitwallCast", "COMPOSED_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
         }
         steps.run("server") { server.close() }
-        sockets.forEach { socket -> steps.run("admitted-socket") { socket.close() } }; sockets.clear()
+        val admitted=synchronized(socketAdmissionLock){sockets.toList()}
+        admitted.forEach { socket -> steps.run("admitted-socket") { socket.close() } }
+        synchronized(socketAdmissionLock){sockets.removeAll(admitted.toSet())}
         steps.run("acceptor") { accepting.shutdownNow() }
         steps.run("deadlines") { deadlines.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }

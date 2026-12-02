@@ -46,12 +46,16 @@ class R4RouteOwnershipSoakAndroidTest {
         sample("baseline")
         sampler.scheduleWithFixedDelay({try{sample("active-sample")}catch(t:Throwable){samplingFailure.compareAndSet(null,t)}},5,20,java.util.concurrent.TimeUnit.SECONDS)
         try { do {
+            Log.i("PitwallR4Stage","cycle=${cycleCounter.get()} stage=layout-panel-begin")
             HudPanelParityAndroidTest().actualTowerScrollMapTapHoldDpadAndPanelRecreation()
             settle();sample("layout-panel-retired")
+            Log.i("PitwallR4Stage","cycle=${cycleCounter.get()} stage=video-surface-begin")
             SurfaceDecoderSceneInstrumentationTest().oneDecoderSurfaceLayerMaintainsCameraIdentityAcrossLayoutReconfiguration()
             settle();sample("video-surface-retired")
+            Log.i("PitwallR4Stage","cycle=${cycleCounter.get()} stage=archive-decoder-begin")
             ArchiveStartupPlaybackAndroidTest().visibleFallbackHandoffAndCancellationRestoreRealMedia3Decoder()
             settle();sample("archive-decoder-retired")
+            Log.i("PitwallR4Stage","cycle=${cycleCounter.get()} stage=cast-route-begin")
             ArchiveStartupPlaybackAndroidTest().appScreenOffAndStopRetireArchiveNativeAndBakedOwnersEvenOnProducerFailure()
             settle();sample("cast-route-retired")
             samplingFailure.get()?.let{throw AssertionError("Active memory sampling failed",it)}

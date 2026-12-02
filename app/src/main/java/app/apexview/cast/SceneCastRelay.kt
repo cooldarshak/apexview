@@ -31,7 +31,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
         throw error
     }
     /** Direct HLS URL loaded by Google's Default Media Receiver after the Cast session starts. */
-    val googleCastMediaUrl get() = "$scheme://$address:${server.localPort}/s/$token/master.m3u8"
+    val googleCastMediaUrl = "$scheme://$address:${server.localPort}/s/$token/master.m3u8"
     private val workers = java.util.concurrent.ThreadPoolExecutor(4, 4, 0, java.util.concurrent.TimeUnit.SECONDS,
         java.util.concurrent.ArrayBlockingQueue(8))
     private val accepting = Executors.newSingleThreadExecutor()
@@ -40,7 +40,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     @Volatile private var releaseFailed = false
     @Volatile private var releaseCompleted = false
     internal fun retirementVerified(): Boolean = releaseCompleted && !releaseFailed && server.isClosed &&
-        accepting.isTerminated && workers.isTerminated && deadlines.isTerminated && playlists.retirementVerified()
+        accepting.isTerminated && workers.isTerminated && deadlines.isTerminated && activeSockets.isEmpty() && playlists.retirementVerified()
     private val publicationLock = Any()
     private val relayStartedNs = System.nanoTime()
     private val relayId = java.util.UUID.randomUUID().toString()
@@ -55,6 +55,10 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     @Volatile private var resources: Map<String, Uri> = emptyMap()
     @Volatile private var metadataReady = false
     private val activeSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+    private val socketAdmissionLock=Any()
+    internal fun hasAdmittedSocket(remotePort:Int):Boolean=synchronized(socketAdmissionLock){
+        activeSockets.any{it.port==remotePort&&!it.isClosed}
+    }
     private val selectedAudio = session.audioUris[programmeLabel]
         ?: session.audioUri.takeIf { programmeLabel == session.clockLabel }
     private data class CaptionTrack(val index: Int, val masterTag: String, val segments: List<Uri>)
@@ -62,10 +66,14 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     init { accepting.execute {
         while (!stopped.get()) {
             val socket = try { server.accept() } catch (_: IOException) { break }
-            socket.soTimeout = 8_000
-            if (stopped.get() || (peer != null && socket.inetAddress != peer) || activeSockets.size >= 12) { socket.close(); continue }
-            activeSockets += socket
-            if (stopped.get()) { activeSockets -= socket; runCatching { socket.close() }; continue }
+            val admitted=synchronized(socketAdmissionLock){
+                if(stopped.get()||(peer!=null&&socket.inetAddress!=peer)||activeSockets.size>=12)false
+                else {activeSockets.add(socket);true}
+            }
+            if(!admitted){runCatching{socket.close()};continue}
+            try{socket.soTimeout=8_000}catch(_:IOException){
+                runCatching{socket.close()};synchronized(socketAdmissionLock){activeSockets.remove(socket)};continue
+            }
             // Absolute request lifetime includes queue wait and blocked socket writes.
             // Closing this exact socket cannot interrupt an unrelated worker.
             var deadline: java.util.concurrent.ScheduledFuture<*>?=null
@@ -74,10 +82,10 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
                 val ownedDeadline=checkNotNull(deadline)
                 workers.execute {
                     try { socket.use { if(!it.isClosed) runCatching { serve(it) } } }
-                    finally { ownedDeadline.cancel(false);activeSockets -= socket }
+                    finally { ownedDeadline.cancel(false);synchronized(socketAdmissionLock){activeSockets.remove(socket)} }
                 }
             } catch (_: RuntimeException) {
-                deadline?.cancel(false);activeSockets -= socket;runCatching { socket.close() }
+                deadline?.cancel(false);runCatching { socket.close() };synchronized(socketAdmissionLock){activeSockets.remove(socket)}
             }
         }
     } }
@@ -329,8 +337,12 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
             android.util.Log.w("PitwallCast", "ARCHIVE_RELAY_RELEASE_FAILED step=$step type=${error.javaClass.simpleName}")
         }
         steps.run("server") { server.close() }
-        activeSockets.forEach { socket -> steps.run("admitted-socket") { socket.close() } }
-        activeSockets.clear()
+        // Once stopped is set, the admission lock excludes later registration.
+        // Snapshot before closing: weakly consistent iteration plus clear can
+        // otherwise lose a socket during accept/worker retirement.
+        val admitted=synchronized(socketAdmissionLock){activeSockets.toList()}
+        admitted.forEach { socket -> steps.run("admitted-socket") { socket.close() } }
+        synchronized(socketAdmissionLock){activeSockets.removeAll(admitted.toSet())}
         steps.run("acceptor") { accepting.shutdownNow() }
         steps.run("workers") { workers.shutdownNow() }
         steps.run("deadlines") { deadlines.shutdownNow() }
