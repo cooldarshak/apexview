@@ -40,6 +40,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.pointerInput
@@ -279,6 +280,7 @@ internal fun TimingTowerContents(
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     rowOffscreen: Boolean = true,
     sampleMediaTimeMs: Long? = null,
+    proofScrollIdle: ((Boolean)->Unit)? = null,
     onDriver: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -294,6 +296,10 @@ internal fun TimingTowerContents(
             LocalDensity provides Density(baseDensity.density * contentScale, baseDensity.fontScale)
         ) {
             val listState = rememberLazyListState()
+            if(proofScrollIdle!=null){
+                val idle=!listState.isScrollInProgress
+                androidx.compose.runtime.SideEffect{proofScrollIdle(idle)}
+            }
             // One bounded histogram for the entire visible tower, not one log per row.
             // Same renderer and probe contract on phone and Pitwall Cast receiver.
             val rowDrawProbe = remember(television) {
@@ -342,7 +348,11 @@ internal fun TimingTowerContents(
             androidx.compose.runtime.SideEffect{capture?.suppressVisuals=fullVisible}
             Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)
                 .then(if(rawComplete&&!bakedOwned)Modifier.pointerInput(Unit){
-                    awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);rawInteraction=true}
+                    awaitEachGesture{
+                        awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                        while(awaitPointerEvent(PointerEventPass.Final).changes.any{it.pressed}){}
+                        rawInteraction=true
+                    }
                 }else Modifier)) {
             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp)) {
                 TowerSessionHeader(header,capture)
@@ -429,7 +439,7 @@ internal fun TimingTowerContents(
                     }.withMediaTime{sampleMediaTimeMs}
                 }
                 if(bakedOwned)BakedOwnedSpriteCanvas("tower",Modifier.fillMaxSize(),source,visible=fullVisible,onReady={rawPresented=it}){rawPresented=false;nativeFailed=true}
-                else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize(),source,role="tower-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){
+                else OverlayMarkerHost(rendererMode,Modifier.fillMaxSize().zIndex(-1f),source,role="tower-full-raw",rawRequired=true,onRawPresented={rawPresented=it}){
                     rawPresented=false;nativeFailed=true
                 }
             }

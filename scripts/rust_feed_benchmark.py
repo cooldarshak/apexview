@@ -12,6 +12,7 @@ import math
 import os
 import re
 import statistics
+import shutil
 import subprocess
 import sys
 import time
@@ -61,7 +62,10 @@ def cases(job):
     if scope=="OFF": names=["off"]
     elif kind=="screen": names=[v["id"] for v in SPEC["variants"] if scope in v["scopes"]]
     elif kind=="quality": names=["compose","native","engine"]
-    else:names=["native","engine"]
+    else:
+        names=["native"]
+        selected=job.get("selected_variant","engine")
+        if selected is not None:names.append(selected)
     if job.get("tier")=="quick" and scope!="OFF":
         shortlist={"compose","native","engine","hybrid_gles_native","hybrid_gles_compose","hybrid_native_compose","hybrid_compose_native"}
         names=[n for n in names if n in shortlist]
@@ -202,9 +206,29 @@ def parse_case(directory,job,case,emulator=True):
 def adb(*args,timeout=30,check=True):
     return subprocess.run(["adb",*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout,check=check).stdout.strip().replace("\r","")
 
+def validate_checkpoint(previous,out,job,source,bundle_hash,apks,guest,qemu,physical=False):
+    inventory=cases(job)
+    require(not physical and previous["source"]==source and previous["bundle"]==bundle_hash
+        and previous["apks"]==apks and previous["job"]==job and previous["expected"]==inventory
+        and previous["guest"]==guest and previous["emulator"]==qemu,"checkpoint identity mismatch")
+    records=previous["records"]
+    require(len(records)<=len(inventory),"extra checkpoint cases")
+    for c,record in zip(inventory,records):
+        require(record["case"]==c and record["status"] in ("PASS","FAIL"),"checkpoint case mismatch")
+        if record["status"]=="PASS":
+            require(record["raw"]=={ext:digest(out/f"{c['id']}.{ext}") for ext in ("txt","log")},"checkpoint raw hash mismatch")
+            data=parse_case(out,job,c,qemu)
+            require(all(record[k]==v for k,v in data.items()),"checkpoint evidence mismatch")
+    return records
+
 def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    require(not (out/"shard.json").exists(),"refusing stale output")
+    previous=None
+    if (out/"shard.json").exists():
+        require(not physical,"refusing stale physical evidence")
+        try:previous=json.loads((out/"shard.json").read_text())
+        except (ValueError,OSError):previous={}
+
     adb("wait-for-device",timeout=120)
     adb("logcat","-G","32M",check=False)
     for _ in range(45):
@@ -223,7 +247,33 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
         adb("install","-r","-t",str(APK),timeout=300)
         adb("install","-r","-t",str(TEST_APK),timeout=300)
     inventory=cases(job);records=[];bundle_hash=digest(bundle) if bundle else None
-    for case in inventory:
+    if previous is not None:
+        try:
+            records=validate_checkpoint(previous,out,job,source,bundle_hash,apks,guest,qemu,physical)
+            # Repeats and endurance pairs must remain independently matched.
+            if job["kind"] in ("repeat","endurance") and (len(records)!=len(inventory) or any(r["status"]!="PASS" for r in records)):
+                raise ValueError("incomplete paired group must be repeated together")
+        except (ValueError,KeyError,OSError,TypeError) as exc:
+            history=out/"previous-attempts"/str(time.time_ns())
+            history.mkdir(parents=True)
+            for file in out.iterdir():
+                if file.is_file():shutil.move(str(file),history/file.name)
+            (history/"recovery-reason.txt").write_text(str(exc)+"\n")
+            (out/"pitwall-guest-identity.txt").write_text("|".join(guest)+"\n")
+            records=[]
+    def seal():
+        shard=dict(schema=1,source=source,bundle=bundle_hash,job=job,guest=guest,emulator=qemu,apks=apks,expected=inventory,records=records)
+        temp=out/"shard.tmp"
+        temp.write_text(json.dumps(shard,sort_keys=True)+"\n")
+        temp.replace(out/"shard.json")
+    for index,case in enumerate(inventory):
+        if index<len(records) and records[index]["status"]=="PASS":
+            print(f"REUSED VERIFIED {job['id']} {case['id']}",flush=True)
+            continue
+        if index<len(records):
+            history=out/"previous-attempts"/case["id"]/str(time.time_ns())
+            history.mkdir(parents=True)
+            for file in out.glob(case["id"]+".*"):shutil.copy2(file,history/file.name)
         stem=case["id"];txt=out/f"{stem}.txt";log=out/f"{stem}.log"
         print(f"START {job['id']} {stem}",flush=True)
         try:
@@ -254,16 +304,20 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
             data=dict(status="FAIL",error=str(error))
             try:(out/f"{stem}.diagnostic.txt").write_text(adb("logcat","-d","-t","300",check=False))
             except Exception:pass
-        records.append(dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)}))
+        record=dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)})
+        if index<len(records):records[index]=record
+        else:records.append(record)
         print(f"{data['status']} {job['id']} {stem}: {data.get('activation',data.get('error',''))}",flush=True)
         # Retain progressive manifests in case GitHub stops the runner.
-        shard=dict(schema=1,source=source,bundle=bundle_hash,job=job,guest=guest,emulator=qemu,apks=apks,expected=inventory,records=records)
-        (out/"shard.json").write_text(json.dumps(shard,sort_keys=True)+"\n")
+        seal()
     return all(r["status"]=="PASS" for r in records)
 
-def report(root,source,out,tier="exhaustive"):
+def report(root,source,out,tier="exhaustive",selection=None):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    wanted={j["id"]:j for j in matrix(tier)["include"]};found=set();errors=[];results=[];bundle_ids=set();apk_ids=set()
+    selected=json.loads(Path(selection).read_text()) if selection else None
+    require((tier=="adaptive")==bool(selected),"adaptive report needs its sealed selection")
+    if selected:require(selected["source"]==source,"selection source mismatch")
+    wanted={j["id"]:j for j in (selected["jobs"] if selected else matrix(tier)["include"])};found=set();errors=[];results=[];bundle_ids=set();apk_ids=set()
     for path in sorted(Path(root).glob("*/shard.json")):
         try:
             d=json.loads(path.read_text());job=d["job"];jid=job["id"]
@@ -291,6 +345,7 @@ def report(root,source,out,tier="exhaustive"):
         errors.append("missing shard "+jid)
         results.extend(dict(job=wanted[jid],case=c,status="MISSING") for c in cases(wanted[jid]))
     if len(bundle_ids)!=1 or len(apk_ids)!=1:errors.append("multiple/missing exact APK bundles")
+    if selected and (bundle_ids!={selected["bundle"]} or apk_ids!={json.dumps(selected["apks"],sort_keys=True)}):errors.append("adaptive APK/bundle mismatch")
     comparisons=[];groups=defaultdict(list)
     for r in results:
         j=r["job"];groups[(j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],j["kind"])].append(r)
@@ -331,7 +386,7 @@ def report(root,source,out,tier="exhaustive"):
             if not any(all(x<=y for x,y in zip(values(o),a)) and any(x<y for x,y in zip(values(o),a)) for o in eligible if o is not r):
                 shortlist.append(dict(group=group,variant=r["case"]["variant"],metrics=r["metrics"],qualification="REQUIRES_REPEATED_FULL_DURATION"))
     counts=dict(Counter(r["status"] for r in results))
-    summary=dict(source=source,research_tier=tier,qualification="FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SHORT_SCREEN_NOT_ACCEPTANCE",planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
+    summary=dict(source=source,research_tier=tier,qualification="FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SELECTED_REPEATS_NOT_EXHAUSTIVE" if tier=="adaptive" else "SHORT_SCREEN_NOT_ACCEPTANCE",bundle=next(iter(bundle_ids)) if len(bundle_ids)==1 else None,apks=json.loads(next(iter(apk_ids))) if len(apk_ids)==1 else None,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     with (out/"measurements.csv").open("w",newline="") as f:
         metric_keys=sorted({k for r in results for k in r.get("metrics",{})})

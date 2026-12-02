@@ -48,7 +48,11 @@ internal fun TvTowerRow(
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
     val watch=if(onVisualInteraction==null)Modifier else Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value?.invoke()}.pointerInput(Unit){
-        awaitEachGesture{awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);visualInteraction.value?.invoke()}
+        awaitEachGesture{
+            awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+            while(awaitPointerEvent(PointerEventPass.Final).changes.any{it.pressed}){}
+            visualInteraction.value?.invoke()
+        }
     }
     val summary = remember(driver?.tla, number, state.position, state.inPit, state.retired, state.stopped,
         state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, tyre?.compound, tyre?.laps) {

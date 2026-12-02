@@ -2,7 +2,7 @@
 """Generate distinct, motion-constrained clear HEVC camera assets for device Rust composition.
 
 Encode four independent one-second GOPs per source. Android retimes only the
-CMAF mfhd/tfdt to make a 104-second finite HLS timeline; no pre-composed atlas.
+CMAF mfhd/tfdt to make a 120-second finite HLS timeline; no pre-composed atlas.
 """
 import argparse
 import hashlib
@@ -55,8 +55,30 @@ def generate(root,quality,width,height,fps,index):
     digest=verify(path,width,height,fps)
     return dict(asset=str(path.relative_to(root)),quality=quality,width=width,height=height,fps=fps,camera=index,seconds=SECONDS,sha256=digest,bytes=path.stat().st_size)
 
+def verify_manifest(root):
+    manifest=json.loads((root/"rust-feed/manifest.json").read_text())
+    if manifest.get("schema")!=1 or manifest.get("logicalSeconds")!=120 or manifest.get("encoder")!="Kvazaar" or manifest.get("motionConstraint")!="frametilemargin":
+        raise ValueError("wrong cached fixture protocol")
+    expected={(q,fps,i):(w,h) for q,(w,h,n,rates) in TIERS.items() for fps in rates for i in range(n)}
+    seen=set();digests={}
+    for r in manifest["sources"]:
+        k=(r["quality"],r["fps"],r["camera"])
+        if k not in expected or k in seen:raise ValueError("wrong cached camera inventory")
+        q,fps,i=k;w,h=expected[k]
+        rel=f"rust-feed/{q}/{fps}/feed-{i}.mp4"
+        path=root/rel
+        if r["asset"]!=rel or (r["width"],r["height"],r["seconds"])!=(w,h,SECONDS) or path.stat().st_size!=r["bytes"]:
+            raise ValueError("wrong cached camera metadata")
+        digest=verify(path,w,h,fps)
+        if digest!=r["sha256"]:raise ValueError("cached camera hash mismatch")
+        seen.add(k);digests.setdefault((q,fps),set()).add(digest)
+    if seen!=set(expected) or any(len(v)!=sum(1 for q,fps,i in expected if (q,fps)==k) for k,v in digests.items()):
+        raise ValueError("missing or duplicate cached camera")
+    print(json.dumps(dict(sources=len(seen),bytes=sum(r["bytes"] for r in manifest["sources"]),verified=True,cache_revalidated=True)))
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);p.add_argument("--verify-only",action="store_true");a=p.parse_args()
+    if a.verify_only:return verify_manifest(a.output)
     tasks=[(a.output,q,w,h,fps,i) for q,(w,h,n,rates) in TIERS.items() for fps in rates for i in range(n)]
     with ThreadPoolExecutor(max_workers=max(1,min(4,a.jobs))) as pool:
         rows=list(pool.map(lambda t:generate(*t),tasks))
@@ -64,7 +86,7 @@ def main():
         for fps in rates:
             digests=[r["sha256"] for r in rows if r["quality"]==q and r["fps"]==fps]
             if len(digests)!=n or len(set(digests))!=n: raise ValueError("duplicate or missing camera assets")
-    manifest=dict(schema=1,encoder="Kvazaar",logicalSeconds=104,motionConstraint="frametilemargin",sources=rows)
+    manifest=dict(schema=1,encoder="Kvazaar",logicalSeconds=120,motionConstraint="frametilemargin",sources=rows)
     (a.output/"rust-feed/manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
     print(json.dumps(dict(sources=len(rows),bytes=sum(r["bytes"] for r in rows),verified=True)))
 if __name__=="__main__":main()

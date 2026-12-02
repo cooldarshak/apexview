@@ -123,6 +123,7 @@ internal class RustFeedBenchmarkFixture private constructor(
             require(quality=="sd576"||fps==50)
             val assets=instrumentation.context.assets
             val manifest=JSONObject(assets.open("rust-feed/manifest.json").bufferedReader().use{it.readText()})
+            check(manifest.getInt("logicalSeconds")==LOGICAL_SECONDS)
             val records=manifest.getJSONArray("sources")
             val root=java.nio.file.Files.createTempDirectory(instrumentation.targetContext.cacheDir.toPath(),"rust-feed-bench").toFile()
             var owner:HevcArchiveVodSession?=null

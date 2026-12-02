@@ -42,9 +42,13 @@ internal fun verifyMinifiedNativeRuntime(instrumentation: android.app.Instrument
         val index = NativeHotPath.replayIndexCreate()
         assertTrue(index > 0)
         try {
+            assertTrue(NativeHotPath.replayIndexMark(index,0L,0L))
             assertTrue(NativeHotPath.replayIndexMark(index,100L,24L))
             assertTrue(NativeHotPath.replayIndexMark(index,200L,48L))
+            assertEquals(0L,NativeHotPath.replayIndexOffset(index,100L))
             assertEquals(24L,NativeHotPath.replayIndexOffset(index,150L))
+            assertEquals(24L,NativeHotPath.replayIndexOffset(index,200L))
+            assertEquals(48L,NativeHotPath.replayIndexOffset(index,201L))
         } finally { NativeHotPath.replayIndexClose(index) }
         // The debug test APK cannot link arbitrary obfuscated wrappers.
         // Exercise the preserved native ABI directly with deterministic release.

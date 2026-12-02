@@ -40,6 +40,10 @@ on:
         type: choice
         options: [quick, screen, exhaustive]
         default: quick
+      rust_adaptive_proof:
+        description: "After quick/all-renderer screening, automatically repeat matched active candidates"
+        type: boolean
+        default: true
       hud_deep_proof:
         description: "Repeat shortlisted HUD candidates, sustained ADPF and seek endurance (internal proof only)"
         type: boolean
@@ -329,9 +333,17 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Restore historical Rust worker durations
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/rust-worker-history.json
+          key: pitwall-rust-timing-v1-${{ inputs.rust_research_tier || 'quick' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pitwall-rust-timing-v1-${{ inputs.rust_research_tier || 'quick' }}-
+
       - name: Validate full test inventory and choose isolated runner matrix
         id: test_matrix
         env:
+          PITWALL_CI_TIMING_PATH: ${{ runner.temp }}/rust-worker-history.json
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
@@ -406,7 +418,7 @@ jobs:
             native/architecture-g/target/armv7-linux-androideabi/release
             native/architecture-g/target/i686-linux-android/release
             native/architecture-g/target/x86_64-linux-android/release
-          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs', '.github/workflows/android-debug-apk.yml') }}
+          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs') }}
       - name: Architecture G.0 host kernel and Android ABI feasibility
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         timeout-minutes: 20
@@ -787,10 +799,25 @@ jobs:
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_25fps.mp4" 25
 
+      - name: Restore content-addressed synthetic camera fixtures
+        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
+        id: camera_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/apexview-hevc-tile-fixtures/rust-feed
+          key: pitwall-camera-v2-${{ runner.arch }}-${{ steps.runner_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba-${{ hashFiles('tools/generate_rust_feed_benchmark.py') }}
       - name: Generate verified independent camera inputs for Rust feed matrix
         if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
         timeout-minutes: 25
-        run: python3 tools/generate_rust_feed_benchmark.py "$RUNNER_TEMP/apexview-hevc-tile-fixtures" --jobs 4
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/apexview-hevc-tile-fixtures"
+          if [[ "${{ steps.camera_cache.outputs.cache-hit }}" == true ]] && python3 tools/generate_rust_feed_benchmark.py "$root" --verify-only; then
+            echo "Revalidated exact cached camera fixtures."
+          else
+            rm -rf "$root/rust-feed"
+            python3 tools/generate_rust_feed_benchmark.py "$root" --jobs 4
+          fi
 
       - name: Stage identical Swappy JNI inputs for both proof APKs
         if: inputs.android_emulator_proof_only == true
@@ -1135,6 +1162,22 @@ jobs:
             echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
             echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
           fi
+      - name: Preserve previous G0 attempt evidence
+        if: github.run_attempt > 1
+        id: old_evidence
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: g0-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/g0-prior-evidence
+      - name: Retain previous failed G0 attempt
+        if: github.run_attempt > 1 && steps.old_evidence.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: g0-history-${{ matrix.id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/g0-prior-evidence
+          if-no-files-found: error
+          retention-days: 14
       - name: Execute mandatory exact-source Android instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -1161,6 +1204,7 @@ jobs:
         with:
           name: g0-worker-${{ matrix.id }}
           path: ${{ runner.temp }}/g0-worker
+          overwrite: true
           if-no-files-found: error
           retention-days: 14
 
@@ -1208,6 +1252,22 @@ jobs:
             echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
             echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
           fi
+      - name: Preserve previous G0 attempt evidence
+        if: github.run_attempt > 1
+        id: old_evidence
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: g0-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/g0-prior-evidence
+      - name: Retain previous failed G0 attempt
+        if: github.run_attempt > 1 && steps.old_evidence.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: g0-history-${{ matrix.id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/g0-prior-evidence
+          if-no-files-found: error
+          retention-days: 14
       - name: Execute mandatory exact-source Android instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -1234,6 +1294,7 @@ jobs:
         with:
           name: g0-worker-${{ matrix.id }}
           path: ${{ runner.temp }}/g0-worker
+          overwrite: true
           if-no-files-found: error
           retention-days: 14
 
@@ -1281,10 +1342,18 @@ jobs:
             echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
             echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
           fi
+      - name: Restore exact-run checkpoint on retry
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/rust-feed
       - name: Execute all independent Rust feed benchmark cases
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUST_FEED_JOB: ${{ matrix.id }}
+          PITWALL_WORKER_LOGICAL_IDS: ${{ toJSON(matrix.logical_ids) }}
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
         with:
           api-level: ${{ matrix.api }}
@@ -1304,6 +1373,7 @@ jobs:
         with:
           name: rust-worker-${{ matrix.id }}
           path: ${{ runner.temp }}/rust-feed
+          overwrite: true
           if-no-files-found: error
           retention-days: 14
 
@@ -1322,11 +1392,291 @@ jobs:
         run: python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-feed-results"
       - name: Verify exact inventory and retain every failed and successful result
         run: python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-feed-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-feed-summary" "${{ inputs.rust_research_tier || 'quick' }}"
+      - name: Collect successful first-attempt worker timings
+        if: success() && github.run_attempt == 1
+        run: python3 scripts/ci_workers.py timing-history "$RUNNER_TEMP/rust-feed-results" "$RUNNER_TEMP/rust-worker-history.json" "${{ inputs.rust_research_tier || 'quick' }}"
+      - name: Save measured scheduling weights
+        if: success() && github.run_attempt == 1
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/rust-worker-history.json
+          key: pitwall-rust-timing-v1-${{ inputs.rust_research_tier || 'quick' }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rust-feed-complete-comparison
           path: ${{ runner.temp }}/rust-feed-summary
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_adaptive_select:
+    name: Select matched active Rust candidates
+    needs: [rust_feed_report]
+    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && needs.rust_feed_report.result == 'success' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      has_candidates: ${{ steps.select.outputs.has_candidates }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-feed-complete-comparison
+          path: ${{ runner.temp }}/rust-feed-summary
+      - name: Select full-duration comparisons from sealed screening
+        id: select
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_adaptive.py select "$RUNNER_TEMP/rust-feed-summary/summary.json" "$GITHUB_SHA" "$RUNNER_TEMP/selection.json" > "$RUNNER_TEMP/adaptive-matrix.json"
+          echo "matrix=$(cat "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
+          echo "has_candidates=$(python3 -c 'import json,sys; print(str(bool(json.load(open(sys.argv[1]))["include"])).lower())' "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-adaptive-selection
+          path: ${{ runner.temp }}/selection.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_adaptive_matrix:
+    name: Rust selected repeat ${{ matrix.id }}
+    needs: [build, rust_adaptive_select]
+    if: ${{ needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.rust_adaptive_select.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download exact build's encrypted internal test bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs and check manifest
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Download sealed adaptive selection
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-adaptive-selection
+          path: ${{ runner.temp }}/rust-adaptive-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+            echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
+          fi
+      - name: Execute selected six-pair full-duration comparison
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUST_FEED_JOB: ${{ matrix.id }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-adaptive/rust-feed-$RUST_FEED_JOB" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-adaptive-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/rust-adaptive
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_adaptive_report:
+    name: Verify selected full-duration Rust comparisons
+    needs: [rust_adaptive_select, rust_adaptive_matrix]
+    if: ${{ always() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-adaptive-selection
+          path: ${{ runner.temp }}/rust-adaptive-selection
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-adaptive-worker-*
+          path: ${{ runner.temp }}/rust-adaptive-results
+      - name: Verify exact selected inventory and repeated evidence
+        run: |
+          python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-adaptive-results"
+          python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-adaptive-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-adaptive-summary" adaptive "$RUNNER_TEMP/rust-adaptive-selection/selection.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-adaptive-comparison
+          path: ${{ runner.temp }}/rust-adaptive-summary
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_endurance_select:
+    name: Select sustained Rust comparisons
+    needs: [rust_adaptive_report]
+    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && needs.rust_adaptive_report.result == 'success' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      has_candidates: ${{ steps.select.outputs.has_candidates }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-adaptive-comparison
+          path: ${{ runner.temp }}/rust-adaptive-summary
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-adaptive-selection
+          path: ${{ runner.temp }}/rust-adaptive-selection
+      - name: Select full-duration comparisons from sealed screening
+        id: select
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_adaptive.py select-endurance "$RUNNER_TEMP/rust-adaptive-summary/summary.json" "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$GITHUB_SHA" "$RUNNER_TEMP/selection.json" > "$RUNNER_TEMP/adaptive-matrix.json"
+          echo "matrix=$(cat "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
+          echo "has_candidates=$(python3 -c 'import json,sys; print(str(bool(json.load(open(sys.argv[1]))["include"])).lower())' "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-endurance-selection
+          path: ${{ runner.temp }}/selection.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_endurance_matrix:
+    name: Rust sustained proof ${{ matrix.id }}
+    needs: [build, rust_endurance_select]
+    if: ${{ needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.rust_endurance_select.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download exact build's encrypted internal test bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs and check manifest
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Download sealed adaptive selection
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-endurance-selection
+          path: ${{ runner.temp }}/rust-endurance-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+            echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
+          fi
+      - name: Execute selected ten-minute endurance comparisons
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUST_FEED_JOB: ${{ matrix.id }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-endurance/rust-feed-$RUST_FEED_JOB" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-endurance-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/rust-endurance
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_endurance_report:
+    name: Verify sustained Rust comparisons
+    needs: [rust_endurance_select, rust_endurance_matrix]
+    if: ${{ always() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-endurance-selection
+          path: ${{ runner.temp }}/rust-endurance-selection
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-endurance-worker-*
+          path: ${{ runner.temp }}/rust-endurance-results
+      - name: Verify exact selected inventory and repeated evidence
+        run: |
+          python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-endurance-results"
+          python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-endurance-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-endurance-summary" adaptive "$RUNNER_TEMP/rust-endurance-selection/selection.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-endurance-comparison
+          path: ${{ runner.temp }}/rust-endurance-summary
+          overwrite: true
           if-no-files-found: error
           retention-days: 14
 
@@ -1435,7 +1785,7 @@ jobs:
 
   g0_publish:
     name: G.0 final APK publication gate
-    needs: [build, g0_critical, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]
+    needs: [build, g0_critical, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1496,6 +1846,28 @@ jobs:
         run: |
           test "$RUST_FEED_RESULT" = success
           test "$RUST_REPORT_RESULT" = success
+      - name: Require requested adaptive comparisons
+        if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' }}
+        env:
+          SELECT_RESULT: ${{ needs.rust_adaptive_select.result }}
+          HAS_CANDIDATES: ${{ needs.rust_adaptive_select.outputs.has_candidates }}
+          ADAPTIVE_RESULT: ${{ needs.rust_adaptive_matrix.result }}
+          REPORT_RESULT: ${{ needs.rust_adaptive_report.result }}
+          ENDURANCE_SELECT_RESULT: ${{ needs.rust_endurance_select.result }}
+          ENDURANCE_MATRIX_RESULT: ${{ needs.rust_endurance_matrix.result }}
+          ENDURANCE_REPORT_RESULT: ${{ needs.rust_endurance_report.result }}
+        run: |
+          set -euo pipefail
+          test "$SELECT_RESULT" = success
+          if [ "$HAS_CANDIDATES" = true ]; then
+            test "$ADAPTIVE_RESULT" = success
+            test "$REPORT_RESULT" = success
+            test "$ENDURANCE_SELECT_RESULT" = success
+            test "$ENDURANCE_MATRIX_RESULT" = success
+            test "$ENDURANCE_REPORT_RESULT" = success
+          else
+            echo "No matched active candidate: screening is not an acceptance result." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/download-artifact@v4
         if: ${{ inputs.hud_deep_proof == true }}
         with:

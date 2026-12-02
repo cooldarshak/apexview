@@ -11,9 +11,10 @@ class MinifiedNativeProofRunner : AndroidJUnitRunner() {
     private var minified=false
     override fun onCreate(arguments: Bundle?) {
         minified=arguments?.getString("class")=="app.apexview.tiled.MinifiedNativeRuntimeAndroidTest"
-        if(!minified){super.onCreate(arguments);return}
-        Log.i("PitwallMinifiedProof","MINIFIED_PLATFORM_RUNNER_CREATE")
-        start()
+        if(minified)Log.i("PitwallMinifiedProof","MINIFIED_PLATFORM_RUNNER_CREATE")
+        // Initialize MonitoringInstrumentation registries, lifecycle monitors and
+        // argument state. Only discovery is bypassed in onStart, not initialization.
+        super.onCreate(arguments)
     }
     override fun onStart() {
         if(!minified){super.onStart();return}

@@ -1,6 +1,7 @@
 """Duration-balanced emulator workers. Keep logical shard IDs and raw evidence."""
 import collections
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -35,8 +36,22 @@ def logical(kind, layout, proof, tier="exhaustive"):
 def row_id(kind, row):
     return row["id"] if kind == "rust" else row["artifact_id"]
 
+def historical_weights(tier):
+    path=os.environ.get("PITWALL_CI_TIMING_PATH")
+    if not path:return {}
+    try:
+        d=json.loads(Path(path).read_text())
+        if d.get("schema")!=1 or d.get("tier")!=tier:return {}
+        return {k:float(v) for k,v in d["seconds"].items() if isinstance(v,(int,float)) and math.isfinite(v) and 1<=v<=18000}
+    except (OSError,ValueError,KeyError,TypeError):return {}
+
 def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
     rows = logical(kind, layout, proof,tier)
+    history=historical_weights(tier) if kind=="rust" else {}
+    def estimate(row):
+        base=weight(kind,row)
+        old=history.get(row_id(kind,row))
+        return max(base*.5,old*1.15) if old is not None else base
     workers = []
     for profile in dict.fromkeys(r["profile_id"] for r in rows):
         group = [r for r in rows if r["profile_id"] == profile]
@@ -47,8 +62,8 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
         # indivisible exhaustive shards may exceed the target; report that.
         cap=1200 if kind=="rust" else 900
         bins=[]
-        for row in sorted(group,key=lambda r:(-weight(kind,r),row_id(kind,r))):
-            seconds=weight(kind,row)
+        for row in sorted(group,key=lambda r:(-estimate(r),row_id(kind,r))):
+            seconds=estimate(row)
             compatible=[b for b in bins if b["seconds"]+seconds<=cap]
             if kind=="g0critical":compatible=[] # integration, soak, minified in parallel
             slot=max(compatible,key=lambda b:b["seconds"]) if compatible else None
@@ -99,15 +114,23 @@ def run(kind, worker, output, source, bundle, layout, proof,tier="exhaustive"):
     output.mkdir(parents=True,exist_ok=True)
     bundle=str(Path(bundle).resolve())
     rows={row_id(kind,r):r for r in logical(kind,layout,proof,tier)}
-    selected=next(w for w in plan(kind,layout,proof,tier)["include"] if w["id"]==worker)
+    explicit=os.environ.get("PITWALL_WORKER_LOGICAL_IDS")
+    if explicit:
+        ids=json.loads(explicit)
+        if not isinstance(ids,list) or not ids or len(ids)!=len(set(ids)) or any(key not in rows or not worker.startswith(rows[key]["profile_id"]+"-") for key in ids):raise ValueError("invalid worker inventory")
+        selected={"logical_ids":ids}
+    else:
+        selected=next(w for w in plan(kind,layout,proof,tier)["include"] if w["id"]==worker)
     failures=[]
     start=time.monotonic()
     prepared=False
+    timings={}
     for index,key in enumerate(selected["logical_ids"]):
         row=rows[key]
         name=("rust-feed-"+key if kind=="rust" else f'g0-instrumentation-api-{row["api"]}-{key}')
         dest=output/name
-        dest.mkdir(exist_ok=False)
+        dest.mkdir(exist_ok=(kind=="rust"))
+        shard_started=time.monotonic()
         print(f"WORKER {worker} START {key}",flush=True)
         try:
             if kind=="rust":
@@ -120,17 +143,21 @@ def run(kind, worker, output, source, bundle, layout, proof,tier="exhaustive"):
             (dest/"worker-error.txt").write_text(str(exc)+"\n")
             failures.append(key)
             if kind=="rust": prepared=False
-        print(f"WORKER {worker} END {key} failed={key in failures}",flush=True)
+        timings[key]=round(time.monotonic()-shard_started,3)
+        print(f"WORKER {worker} END {key} failed={key in failures} elapsed={timings[key]}",flush=True)
         (output/"worker-progress.json").write_text(json.dumps(dict(worker=worker,source=source,
-             planned=selected["logical_ids"],attempted=index+1,failed=failures,
+             planned=selected["logical_ids"],attempted=index+1,failed=failures,shard_seconds=timings,
              elapsed_seconds=round(time.monotonic()-start)))+"\n")
     return not failures
 
 def flatten(root):
     """Restore original artifact layout, rejecting duplicate logical IDs."""
     root=Path(root)
+    measurements={}
     for worker in sorted(root.glob("*-worker-*")):
         if not worker.is_dir(): continue
+        progress=worker/"worker-progress.json"
+        if progress.is_file():measurements[worker.name]=json.loads(progress.read_text())
         for shard in sorted(worker.iterdir()):
             if not shard.is_dir(): continue
             if not re.fullmatch(r"(?:g0-instrumentation-api-|rust-feed-)[A-Za-z0-9_-]+",shard.name):
@@ -138,6 +165,23 @@ def flatten(root):
             dest=root/shard.name
             if dest.exists(): raise ValueError("duplicate logical shard "+shard.name)
             shard.rename(dest)
+    if measurements:(root/"worker-timing-inventory.json").write_text(json.dumps(measurements,indent=2)+"\n")
+
+def timing_history(root, out, tier):
+    raw=json.loads((Path(root)/"worker-timing-inventory.json").read_text())
+    expected={j["id"] for j in rust.matrix(tier)["include"]}
+    seconds={}
+    sources=set()
+    for progress in raw.values():
+        sources.add(progress["source"])
+        if progress["failed"] or progress["attempted"]!=len(progress["planned"]):
+            raise ValueError("incomplete worker timings")
+        for k,v in progress["shard_seconds"].items():
+            if k in seconds or k not in expected or not math.isfinite(v) or not 1<=v<=18000:
+                raise ValueError("invalid timing")
+            seconds[k]=v
+    if set(seconds)!=expected or len(sources)!=1:raise ValueError("incomplete timing inventory")
+    Path(out).write_text(json.dumps(dict(schema=1,tier=tier,seconds=seconds)))
 
 def main():
     action,*args=sys.argv[1:]
@@ -151,5 +195,6 @@ def main():
         tier=args[0];workers=plan("rust",tier=tier)["include"];rows=logical("rust","parallel",True,tier)
         print(f"Research tier: {tier}; {sum(len(rust.cases(r)) for r in rows)} cases; {len(workers)} workers; longest estimated workload {max(w['estimated_seconds'] for w in workers)/60:.1f} min; aggregate estimated runner hours {sum(w['estimated_seconds'] for w in workers)/3600:.1f}. Not a wall-clock guarantee.")
     elif action=="flatten": flatten(args[0])
+    elif action=="timing-history":timing_history(*args)
     else: raise ValueError(action)
 if __name__=="__main__":main()

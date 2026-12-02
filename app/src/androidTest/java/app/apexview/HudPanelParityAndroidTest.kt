@@ -55,6 +55,7 @@ class HudPanelParityAndroidTest {
         val focus=FocusRequester()
         private val inputManager=java.util.concurrent.atomic.AtomicReference<InputModeManager?>()
         val mapFocused=java.util.concurrent.atomic.AtomicBoolean(false)
+        val towerIdle=java.util.concurrent.atomic.AtomicBoolean(false)
         val timing=offlineHudTiming()
         private val old=listOf(OverlayAtlasExperiment.rawSurface,OverlayAtlasExperiment.completeRawMap,
             OverlayAtlasExperiment.completeRawTower,OverlayAtlasExperiment.recording,OverlayAtlasExperiment.requested,
@@ -119,7 +120,7 @@ class HudPanelParityAndroidTest {
                                                 val backend=if(f.host==Host.RAW||f.host==Host.COMBINED_RAW)OverlayRendererMode.GLES else OverlayRendererMode.COMPOSE
                                                 TimingTowerContents(timing,sample.rows,sample.header,sample.tyres,sample.speeds,
                                                     "1","km/h",false,normalizedSectors=sample.normalizedSectors,
-                                                    rendererMode=backend,sampleMediaTimeMs=f.time){selected.set(it)}
+                                                    rendererMode=backend,sampleMediaTimeMs=f.time,proofScrollIdle={towerIdle.set(it)}){selected.set(it)}
                                             }
                                         }
                                         if(f.both&&f.overlap){
@@ -308,6 +309,7 @@ class HudPanelParityAndroidTest {
             h.await("driver selection"){h.selected.get()!=null}
             h.selected.set(null)
             h.touch(580f,235f,endY=75f)
+            h.await("tower fling retired"){h.towerIdle.get()}
             assertFalse("Tower scroll did not change visible rows",before.contentEquals(h.picture()))
             h.touch(580f,70f);h.await("scrolled driver selection"){h.selected.get()!=null}
             // The exact same production targets remain focusable by a D-pad.

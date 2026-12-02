@@ -8,6 +8,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -23,24 +24,32 @@ import androidx.compose.ui.text.style.TextAlign
  * subtree fingerprint: callers enumerate the actual painter inputs and
  * text layouts. Unknown independently drawn content must register separately.
  * Geometry and publication are sealed only after the real draw succeeds. */
-internal class BakedVisualOwner(private val changed:()->Unit={}) {
+internal class BakedVisualOwner(private val changed:()->Unit={}, private val clippedLeaf:Boolean=false) {
     private data class Picture(val input:List<Any?>,val geometry:List<Float>,
         val text:List<TextLayoutResult>,val external:List<Any?>)
     private var key:List<Any?>?=null
     private var expected:Map<String,String> = emptyMap()
     private val layouts=LinkedHashMap<String,TextLayoutResult>(8)
     var geometry:List<Float>?=null
-        set(value){if(field!=value){field=value;changed()}}
+        set(value){if(field!=value){field=value;drawn=null;clippedPicture=null;changed()}}
     var extra:()->List<Any?>?={emptyList()}
     private var drawn:Picture?=null
     private var serial=0L
+    private var clippedPicture:Picture?=null
     fun configure(input:List<Any?>,texts:Map<String,String>,read:()->List<Any?>?){
         require(texts.size<=16)
         val next=input.toList();val required=texts.toMap()
         if(key!=next||expected!=required){key=next;expected=required;layouts.keys.retainAll(expected.keys);changed()}
         extra=read
     }
-    fun permitsEmptyWidth():Boolean=expected.isNotEmpty()&&expected.values.all{it.isEmpty()}
+    // Text leaves are explicitly clipped below. A measured zero-area text
+    // leaf contributes no pixels; do not wait for a layout/draw callback
+    // that Compose may legitimately omit for a fully clipped child.
+    fun permitsClippedText():Boolean=clippedLeaf&&expected.isNotEmpty()
+    private fun invisibleText():Boolean {
+        val g=geometry?:return false
+        return permitsClippedText()&&(g[8]>=g[10]||g[9]>=g[11])
+    }
     fun layout(id:String,value:TextLayoutResult){
         if((id in expected||key==null&&layouts.size<16)&&layouts[id]!=value){layouts[id]=value;changed()}
     }
@@ -55,7 +64,16 @@ internal class BakedVisualOwner(private val changed:()->Unit={}) {
         }
         return Picture(k,g,text,extra()?.toList()?:return null)
     }
-    fun revision():Long?=try{current()?.takeIf{it==drawn}?.let{serial}}catch(_:RuntimeException){null}
+    fun revision():Long?=try{
+        if(invisibleText()){
+            val empty=Picture(checkNotNull(key),checkNotNull(geometry),emptyList(),checkNotNull(extra()).toList())
+            if(clippedPicture!=empty){clippedPicture=empty;serial++}
+            serial
+        }else{
+            clippedPicture=null
+            current()?.takeIf{it==drawn}?.let{serial}
+        }
+    }catch(_:RuntimeException){null}
     fun draw(content:()->Unit){
         val before=current()
         val previous=drawn
@@ -68,7 +86,7 @@ internal class BakedVisualOwner(private val changed:()->Unit={}) {
             if(different)changed()
         }
     }
-    fun clear(){drawn=null;geometry=null;layouts.clear()}
+    fun clear(){drawn=null;clippedPicture=null;geometry=null;layouts.clear()}
 }
 
 @Composable
@@ -79,13 +97,13 @@ internal fun rememberBakedRole(prefix:String):String? {
 
 @Composable
 internal fun rememberBakedVisualOwner(role:String?,key:List<Any?>,texts:Map<String,String> = emptyMap(),
-    read:()->List<Any?>?={emptyList()}):BakedVisualOwner? {
+    clippedLeaf:Boolean=false,read:()->List<Any?>?={emptyList()}):BakedVisualOwner? {
     val tree=LocalBakedViewerRevisions.current?:return null
     if(role==null)return null
     val density=LocalDensity.current
     val direction=LocalLayoutDirection.current
     val config=LocalConfiguration.current
-    val owner=remember(tree,role){BakedVisualOwner(tree::childChanged)}
+    val owner=remember(tree,role,clippedLeaf){BakedVisualOwner(tree::childChanged,clippedLeaf)}
     SideEffect{owner.configure(key+listOf(density.density,density.fontScale,direction,
         config.uiMode,config.locales.toLanguageTags(),config.densityDpi),texts,read)}
     DisposableEffect(tree,role,owner){
@@ -101,7 +119,7 @@ internal fun Modifier.bakedVisualOwner(owner:BakedVisualOwner?):Modifier {
         val w=c.size.width.toFloat();val h=c.size.height.toFloat()
         val a=c.localToRoot(Offset.Zero);val b=c.localToRoot(Offset(w,0f));val d=c.localToRoot(Offset(0f,h))
         val clipped=c.boundsInRoot()
-        owner.geometry=listOf(a.x,a.y,b.x,b.y,d.x,d.y,w,h,clipped.left,clipped.top,clipped.right,clipped.bottom).takeIf{it.all(Float::isFinite)&&(w>0f||w==0f&&owner.permitsEmptyWidth())&&h>0f}
+        owner.geometry=listOf(a.x,a.y,b.x,b.y,d.x,d.y,w,h,clipped.left,clipped.top,clipped.right,clipped.bottom).takeIf{it.all(Float::isFinite)&&((w>0f&&h>0f)||(owner.permitsClippedText()&&w>=0f&&h>=0f))}
     }.drawWithContent{owner.draw{drawContent()}}
 }
 @Composable
@@ -118,8 +136,8 @@ internal fun BakedTrackedText(owner:BakedVisualOwner?,id:String,text:String,styl
 @Composable
 internal fun BakedVisualText(role:String?,text:String,style:TextStyle,modifier:Modifier=Modifier,
     maxLines:Int=Int.MAX_VALUE,overflow:TextOverflow=TextOverflow.Clip,textAlign:TextAlign?=null) {
-    val owner=if(LocalBakedViewerRevisions.current!=null)rememberBakedVisualOwner(role,listOf(text,style,maxLines,overflow,textAlign),mapOf("text" to text))else null
-    BakedTrackedText(owner,"text",text,style,modifier.bakedVisualOwner(owner),maxLines,overflow,textAlign)
+    val owner=if(LocalBakedViewerRevisions.current!=null)rememberBakedVisualOwner(role,listOf(text,style,maxLines,overflow,textAlign),mapOf("text" to text),clippedLeaf=true)else null
+    BakedTrackedText(owner,"text",text,style,(if(owner!=null)modifier.clipToBounds().bakedVisualOwner(owner)else modifier),maxLines,overflow,textAlign)
 }
 
 /** Private clear capture only. The normal Material/RenderThread indication

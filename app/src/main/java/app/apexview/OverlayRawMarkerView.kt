@@ -46,6 +46,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private var child:SurfaceControl?=null
     private var packageAttached=false
     private var swapped=false
+    private var workerReady=false
     private fun publishPresentation(){
         if(!swapped||!packageAttached||presented)return
         if(Build.VERSION.SDK_INT>=34){ // publish committed child
@@ -61,7 +62,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     internal val surfaceGeneration: Long get() = epoch
     private val ticker=OverlayFrameTicker(this,{ frame ->
         val active=owner
-        if(active!=null && frame.width==active.width && frame.height==active.height) {
+        if(workerReady && active!=null && frame.width==active.width && frame.height==active.height) {
             active.submit(frame)
         }
     },"$role-raw-sample",failed)
@@ -119,7 +120,18 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
                         }
                     }
                 },
-                ready={if(epoch==generation)ticker.invalidateScene()},
+                forwardTouch={event->
+                    // Child and parent windows are in this process. Deliver the
+                    // original gesture in root coordinates, without system injection.
+                    if(epoch==generation&&isAttachedToWindow){
+                        val root=rootView
+                        val own=IntArray(2);val origin=IntArray(2)
+                        getLocationOnScreen(own);root.getLocationOnScreen(origin)
+                        event.offsetLocation((own[0]-origin[0]).toFloat(),(own[1]-origin[1]).toFloat())
+                        root.dispatchTouchEvent(event)
+                    }
+                },
+                ready={if(epoch==generation){workerReady=true;ticker.invalidateScene()}},
                 first={if(epoch==generation){
                     try{
                         swapped=true
@@ -143,6 +155,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     private fun retire(){
         ++epoch
         swapped=false
+        workerReady=false
         if(presented){presented=false;onPresentationChanged(false)}
         packageAttached=false
         val old=owner.also{owner=null}
@@ -163,6 +176,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
     private val atlas:Boolean,private val instancing:Boolean,private val damage:Boolean,
     private val swappyActivity:android.app.Activity?,
     private val attach:(SurfaceControlViewHost.SurfacePackage)->Unit,
+    private val forwardTouch:(android.view.MotionEvent)->Unit,
     private val ready:()->Unit,private val first:()->Unit,private val failed:()->Unit) {
     private val thread=HandlerThread("PitwallRawHud-$role").apply{start()}
     private val handler=Handler(thread.looper)
@@ -184,11 +198,17 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                     isFocusableInTouchMode=false
                     isClickable=false
                     isLongClickable=false
+                    setOnTouchListener{_,event->
+                        val copy=android.view.MotionEvent.obtain(event)
+                        if(!main.post{try{forwardTouch(copy)}finally{copy.recycle()}})copy.recycle()
+                        true
+                    }
                     importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     holder.addCallback(object:SurfaceHolder.Callback{
                         override fun surfaceCreated(holder:SurfaceHolder)=Unit
                         override fun surfaceChanged(holder:SurfaceHolder,format:Int,w:Int,h:Int){
                             if(closing.get())return
+                            if(worker!=null&&w==width&&h==height&&holder.surface.isValid)return
                             if(!retireWorker()){main.post{failed()};return}
                             if(w!=width || h!=height || !holder.surface.isValid){main.post{failed()};return}
                             try {
@@ -207,7 +227,13 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                 }
                 // Use the public API30 size overload. Raw planes are visual
                 // only; interactive layouts are excluded by HudPanelEligibility.
+                // Only the public API30 size overload is available on Android 12.
+                // Same-process visual planes relay real input to the original
+                // host on API31; API33+ supports an empty touch region.
                 actual.setView(view,width,height)
+                if(Build.VERSION.SDK_INT>=33){
+                    view.post{view.rootSurfaceControl?.setTouchableRegion(android.graphics.Region())}
+                }
                 val pkg=checkNotNull(actual.surfacePackage)
                 main.post{if(closing.get())pkg.release()else attach(pkg)}
             }catch(error:RuntimeException){

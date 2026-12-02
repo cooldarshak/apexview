@@ -17,6 +17,9 @@ class Android12AuditTest(unittest.TestCase):
         raw = (root / "OverlayRawMarkerView.kt").read_text()
         self.assertIn("isFocusableInTouchMode=false", raw)
         self.assertIn("isClickable=false", raw)
+        self.assertIn("if(Build.VERSION.SDK_INT>=33)",raw)
+        self.assertIn("setTouchableRegion(android.graphics.Region())",raw)
+        self.assertIn("root.dispatchTouchEvent(event)",raw)
         self.assertIn("interactive->HudRawIneligibility.INTERACTIVE", (root / "HudPanelEligibility.kt").read_text())
 
     def test_reviewed_production_paths_have_no_obsolete_guards(self):
@@ -45,7 +48,7 @@ class Android12AuditTest(unittest.TestCase):
         self.assertEqual(expected, result["expected"])
         self.assertEqual(5, len(REVIEWED_GUARDS["Transcriber.kt"]))
         self.assertEqual(2, len(REVIEWED_GUARDS["HudPanelSurface.kt"]))
-        self.assertEqual(2, len(REVIEWED_GUARDS["OverlayRawMarkerView.kt"]))
+        self.assertEqual(3, len(REVIEWED_GUARDS["OverlayRawMarkerView.kt"]))
         guard = next(h for h in records if h["category"] == "api_guard")
         self.assertFalse(review_guards(records + [guard.copy()])["complete"])
         extra = scan_text(MAIN_PREFIX + "New.kt", "if (Build.VERSION.SDK_INT >= 35) newer()")

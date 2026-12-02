@@ -81,6 +81,7 @@ REVIEWED_GUARDS = {
     "OverlayRawMarkerView.kt": [
         ("if(Build.VERSION.SDK_INT>=34){ // publish committed child", "API34 public child visibility after EGL swap; API31-33 attached before frame readiness"),
         ("if(Build.VERSION.SDK_INT>=34){ // acquire public child control", "API34 getSurfaceControl; API31-33 public immediate SurfacePackage transfer"),
+        ("if(Build.VERSION.SDK_INT>=33){", "API33 public touchable region; API31-32 same-process pointer forwarding"),
     ],
     "WindowFrameDiagnostics.kt": [("SDK_INT >= 36", "FRAME_TIMELINE_VSYNC_ID API36")],
     "cast/local/PitwallDiscovery.kt": [("SDK_INT >= 34", "hostAddresses API34; legacy IPv4 path retained")],
