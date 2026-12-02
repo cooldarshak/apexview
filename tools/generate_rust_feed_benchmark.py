@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Generate distinct, motion-constrained clear HEVC camera assets for device Rust composition.
+
+Encode four independent one-second GOPs per source. Android retimes only the
+CMAF mfhd/tfdt to make a 52-second finite HLS timeline; no pre-composed atlas.
+"""
+import argparse
+import hashlib
+import json
+import struct
+import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+from pathlib import Path
+
+SECONDS=4
+TIERS={"sd576":(1024,576,8,(25,50)), "hd704":(1280,704,8,(50,)), "fhd1088":(1920,1088,4,(50,))}
+
+def run(args):
+    subprocess.run(args,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+
+def box_names(raw):
+    at=0; names=[]
+    while at<len(raw):
+        if len(raw)-at<8: raise ValueError("truncated MP4 box")
+        size,kind=struct.unpack_from(">I4s",raw,at)
+        if size<8 or size>len(raw)-at: raise ValueError("invalid MP4 box")
+        names.append(kind);at+=size
+    return names
+
+def verify(path,width,height,fps):
+    result=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_streams","-show_packets","-show_entries","stream=width,height,codec_name,codec_tag_string,avg_frame_rate,time_base:packet=pts,dts,duration,flags","-of","json",str(path)]))
+    stream,=result["streams"]
+    if (stream["width"],stream["height"],stream["codec_name"],stream["codec_tag_string"])!=(width,height,"hevc","hvc1"): raise ValueError("unexpected camera format")
+    if Fraction(stream["avg_frame_rate"])!=fps: raise ValueError("wrong camera cadence")
+    packets=result["packets"]; step=Fraction(1,fps)/Fraction(stream["time_base"])
+    if step.denominator!=1 or len(packets)!=SECONDS*fps: raise ValueError("wrong camera sample count")
+    for index,p in enumerate(packets):
+        if int(p["pts"])!=index*step or int(p["dts"])!=index*step or int(p["duration"])!=step: raise ValueError("noncontiguous camera timing")
+        if ("K" in p["flags"])!=(index%fps==0): raise ValueError("non-independent camera GOP")
+    raw=path.read_bytes()
+    if box_names(raw)!=[b"ftyp",b"moov"]+[b"moof",b"mdat"]*SECONDS: raise ValueError("unexpected CMAF shape")
+    return hashlib.sha256(raw).hexdigest()
+
+def generate(root,quality,width,height,fps,index):
+    path=root/"rust-feed"/quality/str(fps)/f"feed-{index}.mp4"
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rust-camera-") as temp:
+        yuv=Path(temp)/"source.yuv"; hevc=Path(temp)/"source.hevc"
+        # Every source differs in its actual encoded pixels, not just its label.
+        run(["ffmpeg","-hide_banner","-loglevel","error","-nostdin","-y","-f","lavfi","-i",f"testsrc2=size={width}x{height}:rate={fps}","-vf",f"hue=h={index*41},drawbox=x={16+index*36}:y=16:w=32:h=32:color=white:t=fill","-frames:v",str(SECONDS*fps),"-pix_fmt","yuv420p","-f","rawvideo",str(yuv)])
+        run(["kvazaar","--input",str(yuv),"--input-res",f"{width}x{height}","--input-fps",str(fps),"--input-format","P420","--frames",str(SECONDS*fps),"--output",str(hevc),"--preset","ultrafast","--qp","34","--period",str(fps),"--vps-period","0","--gop","0","--no-open-gop","--tiles","2x2","--slices","tiles","--no-wpp","--mv-constraint","frametilemargin","--no-tmvp","--threads","1","--no-info","--no-psnr","--hash","none"])
+        run(["ffmpeg","-hide_banner","-loglevel","error","-nostdin","-y","-r",str(fps),"-f","hevc","-i",str(hevc),"-c:v","copy","-tag:v","hvc1","-video_track_timescale","90000","-movflags","+frag_keyframe+empty_moov+default_base_moof+skip_trailer",str(path)])
+    digest=verify(path,width,height,fps)
+    return dict(asset=str(path.relative_to(root)),quality=quality,width=width,height=height,fps=fps,camera=index,seconds=SECONDS,sha256=digest,bytes=path.stat().st_size)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);a=p.parse_args()
+    tasks=[(a.output,q,w,h,fps,i) for q,(w,h,n,rates) in TIERS.items() for fps in rates for i in range(n)]
+    with ThreadPoolExecutor(max_workers=max(1,min(4,a.jobs))) as pool:
+        rows=list(pool.map(lambda t:generate(*t),tasks))
+    for q,(_,_,n,rates) in TIERS.items():
+        for fps in rates:
+            digests=[r["sha256"] for r in rows if r["quality"]==q and r["fps"]==fps]
+            if len(digests)!=n or len(set(digests))!=n: raise ValueError("duplicate or missing camera assets")
+    manifest=dict(schema=1,encoder="Kvazaar",logicalSeconds=52,motionConstraint="frametilemargin",sources=rows)
+    (a.output/"rust-feed/manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+    print(json.dumps(dict(sources=len(rows),bytes=sum(r["bytes"] for r in rows),verified=True)))
+if __name__=="__main__":main()
