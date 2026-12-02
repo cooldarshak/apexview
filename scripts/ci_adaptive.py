@@ -246,7 +246,7 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
             if issues:flags.append("CROSS_WORKLOAD_REVIEW_REQUIRED")
         sustained=[]
         for q in endurance_plan["jobs"]:
-            if group(q)==group(j) and q.get("selected_variant")==name:
+            if group(q)[:5]==group(j)[:5] and q.get("selected_variant")==name:
                 ep=pairs(endurance,q);issues=review(ep,1)
                 sustained.append(dict(workload=group(q),pairs=ep,issues=issues))
                 if issues:flags.append("ENDURANCE_REVIEW_REQUIRED")

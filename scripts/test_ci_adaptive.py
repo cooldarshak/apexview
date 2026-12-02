@@ -127,6 +127,9 @@ class AdaptiveTests(unittest.TestCase):
         self.assertTrue(any(r["cross_workload"] for r in result["candidates"]))
         self.assertTrue(any(r["qualification"]=="ELIGIBLE_FOR_PHYSICAL_COMPARISON_NOT_PROMOTED" for r in result["candidates"]))
         self.assertTrue(any("MATCHED_ENDURANCE_NOT_EXECUTED_FOR_THIS_WORKLOAD" in r["issues"] for r in result["candidates"]))
+        matched=[r for r in result["candidates"] if r["workload"][3]==8 and r["endurance"]]
+        self.assertTrue(matched)
+        self.assertTrue(all("MATCHED_ENDURANCE_NOT_EXECUTED_FOR_THIS_WORKLOAD" not in r["issues"] for r in matched))
         soak["bundle"]="wrong"
         with self.assertRaisesRegex(ValueError,"decision APK identity mismatch"):
             c.decision_evidence(screen,repeat,plan,soak,soak_plan,"sha")

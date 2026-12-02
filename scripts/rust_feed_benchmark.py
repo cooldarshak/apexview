@@ -418,7 +418,9 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
             if enabled and emulator_gone():
                 raise EmulatorTransportLost("CI emulator absent before shard")
             return _run_job(job,out,source,bundle,physical,expected_hz,prepared,reset_packages)
-        except (EmulatorTransportLost,OSError,subprocess.SubprocessError) as exc:
+        except (EmulatorTransportLost,OSError,subprocess.SubprocessError,RuntimeError) as exc:
+            if isinstance(exc,EmulatorRecoveryExhausted):raise
+            if isinstance(exc,RuntimeError) and not isinstance(exc,EmulatorTransportLost) and str(exc)!="Android services not ready":raise
             if not enabled or not emulator_gone():raise
             # A genuine application failure must remain a failure, including
             # when a subsequent case loses the emulator. Never erase it.
@@ -480,9 +482,11 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
     if previous is not None:
         try:
             records=validate_checkpoint(previous,out,job,source,bundle_hash,apks,guest,qemu,physical)
-            # Repeats and endurance pairs must remain independently matched.
-            if job["kind"] in ("repeat","endurance") and (len(records)!=len(inventory) or any(r["status"]!="PASS" for r in records)):
-                raise ValueError("incomplete paired group must be repeated together")
+            # All multi-variant comparison groups, including screening,
+            # must retain a common guest and attempt. A complete sealed shard
+            # is reusable; partial or failed matched groups are rerun intact.
+            if len(records)!=len(inventory) or any(r["status"]!="PASS" for r in records):
+                raise ValueError("incomplete matched group must be repeated together")
         except (ValueError,KeyError,OSError,TypeError) as exc:
             history=out/"previous-attempts"/str(time.time_ns())
             history.mkdir(parents=True)

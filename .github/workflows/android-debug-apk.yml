@@ -19,6 +19,10 @@ on:
       - '**/*.md'
   workflow_dispatch:
     inputs:
+      resume_run_id:
+        description: "Completed focused proof run ID to resume (same APK; no publication)"
+        type: string
+        default: ''
       host_proof_only:
         description: "Run isolated M75/M66 host tests only (no Android build, signing or APK)"
         type: boolean
@@ -61,13 +65,13 @@ permissions:
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
-  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && inputs.rust_feed_matrix_proof && format('rust-feed-{0}', inputs.rust_research_tier || 'focused') || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk' }}
+  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.resume_run_id && format('resume-{0}', inputs.resume_run_id) || inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && inputs.rust_feed_matrix_proof && format('rust-feed-{0}', inputs.rust_research_tier || 'focused') || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk' }}
   cancel-in-progress: true
 
 jobs:
   validate_repair_dispatch:
     name: Validate targeted repair dispatch contract
-    if: ${{ inputs.rust_research_tier == 'repair' }}
+    if: ${{ !inputs.resume_run_id && (inputs.rust_research_tier == 'repair') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -91,7 +95,7 @@ jobs:
 
   m75_host_proof:
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}
+    if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true) }}
     runs-on: ubuntu-24.04
     # A cold upstream encoder build consumed 15+ minutes in Build 1000.
     # Keep a bounded infrastructure watchdog, separate from device endurance.
@@ -181,7 +185,7 @@ jobs:
 
   m66_allocator_proof:
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}
+    if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -224,7 +228,7 @@ jobs:
 
   android_unit_proof:
     name: Android JVM boundary verification (no APK)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ !inputs.resume_run_id && (github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -317,7 +321,7 @@ jobs:
 
   native_kernel_checks:
     name: Native kernel, host regression and browser validation
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true }}
+    if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -356,7 +360,7 @@ jobs:
           retention-days: 14
 
   build:
-    if: ${{ (github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
+    if: ${{ !inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -1230,7 +1234,7 @@ jobs:
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' }}
+    if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1320,7 +1324,7 @@ jobs:
   g0_soak:
     name: Route ownership soak ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' && needs.build.outputs.has_soak == 'true' }}
+    if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' && needs.build.outputs.has_soak == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1410,7 +1414,7 @@ jobs:
   g0_emulator:
     name: G.0 worker ${{ matrix.id }}
     needs: [build, g0_critical]
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair' }}
+    if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
@@ -1500,7 +1504,7 @@ jobs:
   rust_feed_matrix:
     name: Rust feeds ${{ matrix.id }}
     needs: [build, g0_critical]
-    if: ${{ inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
+    if: ${{ !inputs.resume_run_id && (inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.rust_research_tier == 'exhaustive' && 120 || 90 }}
     strategy:
@@ -1581,7 +1585,7 @@ jobs:
 
   rust_feed_report:
     needs: [build, g0_critical, rust_feed_matrix]
-    if: ${{ always() && needs.g0_critical.result == 'success' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success' }}
+    if: ${{ always() && !inputs.resume_run_id && (needs.g0_critical.result == 'success' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1618,11 +1622,195 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  resume_prepare:
+    name: Validate and restore original research evidence
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_run_id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      source: ${{ steps.prepare.outputs.source }}
+      stage_name: ${{ steps.prepare.outputs.stage_name }}
+      matrix: ${{ steps.prepare.outputs.matrix }}
+    steps:
+      - name: Reject conflicting continuation dispatch
+        env:
+          EMULATOR: ${{ inputs.android_emulator_proof_only }}
+          RUST: ${{ inputs.rust_feed_matrix_proof }}
+          ADAPTIVE: ${{ inputs.rust_adaptive_proof }}
+          HUD: ${{ inputs.hud_deep_proof }}
+          TIER: ${{ inputs.rust_research_tier }}
+          LAYOUT: ${{ inputs.android_test_layout }}
+          HOST: ${{ inputs.host_proof_only }}
+          UNIT: ${{ inputs.android_unit_proof_only }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/feature/architecture-g-rust-stitching
+          test "$EMULATOR" = true
+          test "$RUST" = true
+          test "$ADAPTIVE" = true
+          test "$HUD" = true
+          test "$TIER" = focused
+          test "$LAYOUT" = parallel
+          test "$HOST" = false
+          test "$UNIT" = false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate continuation tooling regression suite
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Verify original artifacts, APK bytes and raw benchmark evidence
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          ORIGINAL_RUN: ${{ inputs.resume_run_id }}
+        run: python3 scripts/ci_resume.py prepare "$GITHUB_REPOSITORY" "$ORIGINAL_RUN" "$GITHUB_SHA" "$RUNNER_TEMP/resume"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.prepare.outputs.stage_name }}
+          path: ${{ runner.temp }}/resume/stage/g0-stage.gpg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resume-verified-screen
+          path: ${{ runner.temp }}/resume/screen
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resume-original-provenance
+          path: |
+            ${{ runner.temp }}/resume/provenance.json
+            ${{ runner.temp }}/resume/hud-deep-comparison.json
+            ${{ runner.temp }}/resume/pitwall-hud-comparison.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve validated original G0 and HUD raw evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: resume-verified-original-g0-hud
+          path: |
+            ${{ runner.temp }}/resume/g0
+            ${{ runner.temp }}/resume/hud
+            ${{ runner.temp }}/resume/selection
+          if-no-files-found: error
+          retention-days: 14
+
+  resume_screen:
+    name: Resume failed Rust shards ${{ matrix.id }}
+    needs: [resume_prepare]
+    if: ${{ inputs.resume_run_id != '' && needs.resume_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.resume_prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download exact build's encrypted internal test bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.resume_prepare.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs and check manifest
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.resume_prepare.outputs.stage_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+            echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
+          fi
+      - name: Execute all independent Rust feed benchmark cases
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+          RUST_FEED_JOB: ${{ matrix.id }}
+          TESTED_SOURCE: ${{ needs.resume_prepare.outputs.source }}
+          PITWALL_WORKER_LOGICAL_IDS: ${{ toJSON(matrix.logical_ids) }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/ci_workers.py run rust "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$TESTED_SOURCE" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" 1 "${{ inputs.rust_research_tier || 'focused' }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resume-rust-worker-${{ matrix.id }}
+          path: ${{ runner.temp }}/rust-feed
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+  resume_report:
+    name: Merge original and repaired Rust screen evidence
+    needs: [resume_prepare, resume_screen]
+    if: ${{ always() && inputs.resume_run_id != '' && needs.resume_prepare.result == 'success' && needs.resume_screen.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: resume-verified-screen
+          path: ${{ runner.temp }}/screen
+      - uses: actions/download-artifact@v4
+        with:
+          name: resume-original-provenance
+          path: ${{ runner.temp }}/provenance
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: resume-rust-worker-*
+          path: ${{ runner.temp }}/repair
+      - name: Require complete 562-case original-source screen
+        run: python3 scripts/ci_resume.py merge "$RUNNER_TEMP/screen" "$RUNNER_TEMP/repair" "$RUNNER_TEMP/provenance/provenance.json" "$RUNNER_TEMP/rust-feed-summary"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-feed-complete-comparison
+          path: ${{ runner.temp }}/rust-feed-summary
+          if-no-files-found: error
+          retention-days: 14
+
   rust_adaptive_select:
     name: Select matched active Rust candidates
-    needs: [rust_feed_report]
-    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_feed_report.result == 'success' }}
+    needs: [rust_feed_report, resume_prepare, resume_report]
+    if: ${{ always() && !cancelled() && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && ((!inputs.resume_run_id && needs.rust_feed_report.result == 'success') || (inputs.resume_run_id && needs.resume_report.result == 'success')) }}
     runs-on: ubuntu-24.04
+    env:
+      TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       has_candidates: ${{ steps.select.outputs.has_candidates }}
@@ -1636,7 +1824,7 @@ jobs:
         id: select
         run: |
           set -euo pipefail
-          python3 scripts/ci_adaptive.py select "$RUNNER_TEMP/rust-feed-summary/summary.json" "$GITHUB_SHA" "$RUNNER_TEMP/selection.json" > "$RUNNER_TEMP/adaptive-matrix.json"
+          python3 scripts/ci_adaptive.py select "$RUNNER_TEMP/rust-feed-summary/summary.json" "$TESTED_SOURCE" "$RUNNER_TEMP/selection.json" > "$RUNNER_TEMP/adaptive-matrix.json"
           echo "matrix=$(cat "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
           echo "has_candidates=$(python3 -c 'import json,sys; print(str(bool(json.load(open(sys.argv[1]))["include"])).lower())' "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -1649,9 +1837,11 @@ jobs:
 
   rust_adaptive_matrix:
     name: Rust selected repeat ${{ matrix.id }}
-    needs: [build, rust_adaptive_select]
-    if: ${{ needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true' }}
+    needs: [build, rust_adaptive_select, resume_prepare]
+    if: ${{ always() && !cancelled() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true' }}
     runs-on: ubuntu-24.04
+    env:
+      TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -1671,12 +1861,12 @@ jobs:
       - name: Download exact build's encrypted internal test bundle
         uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.build.outputs.stage_name }}
+          name: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.stage_name || needs.build.outputs.stage_name }}
           path: ${{ runner.temp }}/g0-stage
       - name: Restore exact APKs and check manifest
         env:
           STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
-          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+          STAGE_NAME: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.stage_name || needs.build.outputs.stage_name }}
         run: |
           set -euo pipefail
           python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
@@ -1716,7 +1906,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-adaptive/rust-feed-$RUST_FEED_JOB" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-adaptive/rust-feed-$RUST_FEED_JOB" "$TESTED_SOURCE" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1728,9 +1918,11 @@ jobs:
 
   rust_adaptive_report:
     name: Verify selected full-duration Rust comparisons
-    needs: [rust_adaptive_select, rust_adaptive_matrix]
+    needs: [rust_adaptive_select, rust_adaptive_matrix, resume_prepare]
     if: ${{ always() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true' }}
     runs-on: ubuntu-24.04
+    env:
+      TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -1744,7 +1936,7 @@ jobs:
       - name: Verify exact selected inventory and repeated evidence
         run: |
           python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-adaptive-results"
-          python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-adaptive-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-adaptive-summary" adaptive "$RUNNER_TEMP/rust-adaptive-selection/selection.json"
+          python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-adaptive-results" "$TESTED_SOURCE" "$RUNNER_TEMP/rust-adaptive-summary" adaptive "$RUNNER_TEMP/rust-adaptive-selection/selection.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1756,9 +1948,11 @@ jobs:
 
   rust_endurance_select:
     name: Select sustained Rust comparisons
-    needs: [rust_adaptive_report]
-    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_adaptive_report.result == 'success' }}
+    needs: [rust_adaptive_report, resume_prepare]
+    if: ${{ always() && !cancelled() && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_adaptive_report.result == 'success' }}
     runs-on: ubuntu-24.04
+    env:
+      TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       has_candidates: ${{ steps.select.outputs.has_candidates }}
@@ -1776,7 +1970,7 @@ jobs:
         id: select
         run: |
           set -euo pipefail
-          python3 scripts/ci_adaptive.py select-endurance "$RUNNER_TEMP/rust-adaptive-summary/summary.json" "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$GITHUB_SHA" "$RUNNER_TEMP/selection.json" > "$RUNNER_TEMP/adaptive-matrix.json"
+          python3 scripts/ci_adaptive.py select-endurance "$RUNNER_TEMP/rust-adaptive-summary/summary.json" "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$TESTED_SOURCE" "$RUNNER_TEMP/selection.json" > "$RUNNER_TEMP/adaptive-matrix.json"
           echo "matrix=$(cat "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
           echo "has_candidates=$(python3 -c 'import json,sys; print(str(bool(json.load(open(sys.argv[1]))["include"])).lower())' "$RUNNER_TEMP/adaptive-matrix.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -1789,9 +1983,11 @@ jobs:
 
   rust_endurance_matrix:
     name: Rust sustained proof ${{ matrix.id }}
-    needs: [build, rust_endurance_select]
-    if: ${{ needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true' }}
+    needs: [build, rust_endurance_select, resume_prepare]
+    if: ${{ always() && !cancelled() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true' }}
     runs-on: ubuntu-24.04
+    env:
+      TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -1811,12 +2007,12 @@ jobs:
       - name: Download exact build's encrypted internal test bundle
         uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.build.outputs.stage_name }}
+          name: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.stage_name || needs.build.outputs.stage_name }}
           path: ${{ runner.temp }}/g0-stage
       - name: Restore exact APKs and check manifest
         env:
           STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
-          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+          STAGE_NAME: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.stage_name || needs.build.outputs.stage_name }}
         run: |
           set -euo pipefail
           python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
@@ -1856,7 +2052,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-endurance/rust-feed-$RUST_FEED_JOB" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-endurance/rust-feed-$RUST_FEED_JOB" "$TESTED_SOURCE" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1868,9 +2064,11 @@ jobs:
 
   rust_endurance_report:
     name: Verify sustained Rust comparisons
-    needs: [rust_endurance_select, rust_endurance_matrix, rust_adaptive_report, rust_feed_report]
+    needs: [rust_endurance_select, rust_endurance_matrix, rust_adaptive_report, rust_feed_report, resume_prepare]
     if: ${{ always() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true' }}
     runs-on: ubuntu-24.04
+    env:
+      TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -1884,7 +2082,7 @@ jobs:
       - name: Verify exact selected inventory and repeated evidence
         run: |
           python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-endurance-results"
-          python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-endurance-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-endurance-summary" adaptive "$RUNNER_TEMP/rust-endurance-selection/selection.json"
+          python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-endurance-results" "$TESTED_SOURCE" "$RUNNER_TEMP/rust-endurance-summary" adaptive "$RUNNER_TEMP/rust-endurance-selection/selection.json"
       - uses: actions/download-artifact@v4
         if: ${{ inputs.rust_research_tier == 'focused' && success() }}
         with:
@@ -1904,7 +2102,7 @@ jobs:
         if: ${{ inputs.rust_research_tier == 'focused' && success() }}
         run: |
           set -euo pipefail
-          python3 scripts/ci_adaptive.py decision "$RUNNER_TEMP/rust-decision-screen/summary.json" "$RUNNER_TEMP/rust-decision-repeat/summary.json" "$RUNNER_TEMP/rust-decision-plan/selection.json" "$RUNNER_TEMP/rust-endurance-summary/summary.json" "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$GITHUB_SHA" "$RUNNER_TEMP/rust-endurance-summary/decision-evidence.json"
+          python3 scripts/ci_adaptive.py decision "$RUNNER_TEMP/rust-decision-screen/summary.json" "$RUNNER_TEMP/rust-decision-repeat/summary.json" "$RUNNER_TEMP/rust-decision-plan/selection.json" "$RUNNER_TEMP/rust-endurance-summary/summary.json" "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$TESTED_SOURCE" "$RUNNER_TEMP/rust-endurance-summary/decision-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1917,7 +2115,7 @@ jobs:
   hud_thermal:
     name: HUD thermal ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' }}
+    if: ${{ !inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success') }}
     runs-on: ubuntu-24.04
     # A thermal execution part is one matched 20-minute pair, never two
     # consecutive pairs. Bound infrastructure without shortening any trial.
@@ -2000,7 +2198,7 @@ jobs:
 
   hud_select:
     needs: [build, g0_critical, g0_soak, g0_emulator]
-    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ !inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -2024,7 +2222,7 @@ jobs:
 
   hud_deep:
     needs: [build, hud_select]
-    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.hud_select.result == 'success' }}
+    if: ${{ !inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.hud_select.result == 'success') }}
     runs-on: ubuntu-24.04
     # A thermal execution part is one matched 20-minute pair, never two
     # consecutive pairs. Bound infrastructure without shortening any trial.
@@ -2107,7 +2305,7 @@ jobs:
   g0_publish:
     name: ${{ inputs.rust_research_tier == 'repair' && 'Targeted CI repair evidence gate' || 'G.0 final APK publication gate' }}
     needs: [validate_repair_dispatch, build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_thermal, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
-    if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
+    if: ${{ always() && !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2301,5 +2499,68 @@ jobs:
         with:
           name: apexview-hevc-single-decoder-instrumentation
           path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  resume_final:
+    name: Complete original-source continuation research gate
+    needs: [resume_prepare, resume_screen, resume_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.resume_run_id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require all continuation stages
+        env:
+          PREPARE: ${{ needs.resume_prepare.result }}
+          SCREEN: ${{ needs.resume_screen.result }}
+          MERGE: ${{ needs.resume_report.result }}
+          SELECT: ${{ needs.rust_adaptive_select.result }}
+          REPEAT: ${{ needs.rust_adaptive_matrix.result }}
+          REPEAT_REPORT: ${{ needs.rust_adaptive_report.result }}
+          END_SELECT: ${{ needs.rust_endurance_select.result }}
+          END: ${{ needs.rust_endurance_matrix.result }}
+          END_REPORT: ${{ needs.rust_endurance_report.result }}
+        run: |
+          set -euo pipefail
+          for status in "$PREPARE" "$SCREEN" "$MERGE" "$SELECT" "$REPEAT" "$REPEAT_REPORT" "$END_SELECT" "$END" "$END_REPORT"; do
+            test "$status" = success
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-feed-complete-comparison
+          path: ${{ runner.temp }}/screen
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-adaptive-comparison
+          path: ${{ runner.temp }}/repeat
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-adaptive-selection
+          path: ${{ runner.temp }}/repeat-plan
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-endurance-comparison
+          path: ${{ runner.temp }}/endurance
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-endurance-selection
+          path: ${{ runner.temp }}/endurance-plan
+      - uses: actions/download-artifact@v4
+        with:
+          name: resume-original-provenance
+          path: ${{ runner.temp }}/original
+      - name: Recompute complete decision and verify provenance
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/final"
+          python3 scripts/ci_resume.py final "$RUNNER_TEMP/screen/continuation-provenance.json" "$RUNNER_TEMP/screen/summary.json" "$RUNNER_TEMP/repeat/summary.json" "$RUNNER_TEMP/repeat-plan/selection.json" "$RUNNER_TEMP/endurance/summary.json" "$RUNNER_TEMP/endurance-plan/selection.json" "$RUNNER_TEMP/endurance/decision-evidence.json" "$RUNNER_TEMP/original/hud-deep-comparison.json" "$RUNNER_TEMP/original/pitwall-hud-comparison.json" "$RUNNER_TEMP/final/continuation-decision.json"
+          cp "$RUNNER_TEMP/original/"*comparison.json "$RUNNER_TEMP/final/"
+          cp "$RUNNER_TEMP/endurance/decision-evidence.json" "$RUNNER_TEMP/final/"
+          echo 'Complete original-source combined emulator evidence. Physical acceptance remains required. No distributable APK.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-combined-continuation-decision
+          path: ${{ runner.temp }}/final
           if-no-files-found: error
           retention-days: 14
