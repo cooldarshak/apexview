@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
@@ -27,11 +28,22 @@ import androidx.compose.ui.text.style.TextAlign
 internal class BakedVisualOwner(private val changed:()->Unit={}, private val clippedLeaf:Boolean=false) {
     private data class Picture(val input:List<Any?>,val geometry:List<Float>,
         val text:List<TextLayoutResult>,val external:List<Any?>)
+    // Root invalidation cannot invalidate a retained descendant graphics layer.
+    // Observe this state in the owning draw, so a layout/configuration change
+    // schedules the actual leaf to draw again even at a paused media clock.
+    private val drawWake=mutableLongStateOf(0L)
+    private var wakeSerial=0L
+    private fun invalidateOwner(){
+        drawn=null
+        clippedPicture=null
+        drawWake.longValue=++wakeSerial
+        changed()
+    }
     private var key:List<Any?>?=null
     private var expected:Map<String,String> = emptyMap()
     private val layouts=LinkedHashMap<String,TextLayoutResult>(8)
     var geometry:List<Float>?=null
-        set(value){if(field!=value){field=value;drawn=null;clippedPicture=null;changed()}}
+        set(value){if(field!=value){field=value;invalidateOwner()}}
     var extra:()->List<Any?>?={emptyList()}
     private var drawn:Picture?=null
     private var serial=0L
@@ -39,8 +51,8 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
     fun configure(input:List<Any?>,texts:Map<String,String>,read:()->List<Any?>?){
         require(texts.size<=16)
         val next=input.toList();val required=texts.toMap()
-        if(key!=next||expected!=required){key=next;expected=required;layouts.keys.retainAll(expected.keys);changed()}
         extra=read
+        if(key!=next||expected!=required){key=next;expected=required;layouts.keys.retainAll(expected.keys);invalidateOwner()}
     }
     // Text leaves are explicitly clipped below. A measured zero-area text
     // leaf contributes no pixels; do not wait for a layout/draw callback
@@ -51,7 +63,7 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
         return permitsClippedText()&&(g[8]>=g[10]||g[9]>=g[11])
     }
     fun layout(id:String,value:TextLayoutResult){
-        if((id in expected||key==null&&layouts.size<16)&&layouts[id]!=value){layouts[id]=value;changed()}
+        if((id in expected||key==null&&layouts.size<16)&&layouts[id]!=value){layouts[id]=value;invalidateOwner()}
     }
     private fun current():Picture? {
         val k=key?:return null
@@ -75,6 +87,7 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
         }
     }catch(_:RuntimeException){null}
     fun draw(content:()->Unit){
+        drawWake.longValue
         val before=current()
         val previous=drawn
         drawn=null
@@ -85,6 +98,15 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
             drawn=before
             if(different)changed()
         }
+    }
+    fun diagnostic():String=when{
+        key==null->"unconfigured"
+        geometry==null->"unplaced"
+        invisibleText()->"clipped"
+        expected.keys.any{it !in layouts}->"missing-text-layout"
+        expected.any{(id,text)->layouts[id]?.layoutInput?.text?.text!=text}->"stale-text-layout"
+        drawn==null->"awaiting-owner-draw"
+        else->"drawn-picture-mismatch"
     }
     fun clear(){drawn=null;clippedPicture=null;geometry=null;layouts.clear()}
 }
@@ -107,7 +129,7 @@ internal fun rememberBakedVisualOwner(role:String?,key:List<Any?>,texts:Map<Stri
     SideEffect{owner.configure(key+listOf(density.density,density.fontScale,direction,
         config.uiMode,config.locales.toLanguageTags(),config.densityDpi),texts,read)}
     DisposableEffect(tree,role,owner){
-        val admitted=tree.addSupplemental(owner,role,owner::revision)
+        val admitted=tree.addSupplemental(owner,role,owner::revision,owner::diagnostic)
         onDispose{owner.clear();tree.remove(owner,admitted)}
     }
     return owner

@@ -1927,11 +1927,12 @@ private fun TargetGlow(on: Boolean, role:String) {
  * tap targets used to sit over the main feed's speaker.
  */
 /** Debug-only focus access to the real tile header, not a substitute painter. */
-internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<Pair<Int,androidx.compose.ui.focus.FocusRequester>?>{null}
+internal data class HudProofTileFocus(val id:Int,val requester:FocusRequester,val onFocus:(Boolean)->Unit)
+internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<HudProofTileFocus?>{null}
 
 @Composable
 private fun TileHeader(app: AppState, tile: Tile) {
-    val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.first==tile.id}?.second else null
+    val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.id==tile.id} else null
     val density = LocalDensity.current
     val fade = tween<Float>(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut)
     Box(
@@ -1954,7 +1955,7 @@ private fun TileHeader(app: AppState, tile: Tile) {
                 // Takes the width left over, so what follows sits at the feed's right edge.
                 Box(Modifier.weight(1f)) {
                     Row(
-                        Modifier.then(if(proofFocus!=null)Modifier.focusRequester(proofFocus)else Modifier).tvFocusRing()
+                        Modifier.then(if(proofFocus!=null)Modifier.focusRequester(proofFocus.requester).onFocusChanged{proofFocus.onFocus(it.isFocused)}else Modifier).tvFocusRing()
                             .semantics { contentDescription = "Change ${tile.channel.title} feed" }
                             .pressable { app.openTileMenu(tile); app.showChrome() }
                             .heightIn(min = 48.dp)

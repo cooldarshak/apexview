@@ -62,4 +62,38 @@ class BakedSupplementalRevisionsTest {
         tree.remove(unknown,true);tree.recorded()
         assertNotNull(tree.revision())
     }
+    @Test fun transformedOwnerMustDrawAgainBeforeRootCanCertify(){
+        val tree=BakedViewerRevisions()
+        tree.configure(listOf(640,400),emptySet())
+        val owner=BakedVisualOwner(tree::childChanged)
+        tree.addSupplemental(owner,"transformed-leaf",owner::revision,owner::diagnostic)
+        fun geometry(x:Float)=listOf(x,0f,x+20f,0f,x,10f,20f,10f,x,0f,x+20f,10f)
+        owner.configure(listOf("initial"),emptyMap()){emptyList()}
+        owner.geometry=geometry(0f)
+        owner.draw{}
+        tree.recorded()
+        val initial=tree.revision()
+        assertNotNull(initial)
+        owner.geometry=geometry(2f)
+        tree.recorded()
+        assertNull(tree.revision())
+        assertEquals("awaiting-owner-draw",owner.diagnostic())
+        owner.draw{}
+        tree.recorded()
+        val focused=tree.revision()
+        assertNotNull(focused)
+        assertNotEquals(initial,focused)
+        owner.geometry=geometry(0f)
+        tree.recorded()
+        assertNull(tree.revision())
+        owner.draw{}
+        tree.recorded()
+        assertNotNull(tree.revision())
+        assertNotEquals(focused,tree.revision())
+        owner.configure(listOf("new content"),emptyMap()){emptyList()}
+        assertNull(tree.revision())
+        owner.draw{}
+        tree.recorded()
+        assertNotNull(tree.revision())
+    }
 }

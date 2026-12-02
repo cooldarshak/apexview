@@ -11,7 +11,7 @@ import androidx.compose.runtime.mutableLongStateOf
  * prohibit reuse. Bound the registry even while old transitions are exiting. */
 internal const val MAX_BAKED_VISUAL_OWNERS=192
 internal class BakedViewerRevisions {
-    private data class Child(val role:String?,val supplemental:Boolean,val read:()->Long?,val ready:()->Boolean)
+    private data class Child(val role:String?,val supplemental:Boolean,val read:()->Long?,val ready:()->Boolean,val diagnostic:(()->String)?)
     private val children=LinkedHashMap<Any,Child>()
     private var overflow=0
     private var generation=0L
@@ -41,11 +41,12 @@ internal class BakedViewerRevisions {
     // Supplemental owners are instantiated at actual visual branches. They
     // cannot satisfy a required map/tower slot or silently replace one.
     fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read,{true})
-    private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?,ready:()->Boolean):Boolean{
+    fun addSupplemental(token:Any,role:String,read:()->Long?,diagnostic:()->String):Boolean=register(token,role,true,read,{true},diagnostic)
+    private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?,ready:()->Boolean,diagnostic:(()->String)?=null):Boolean{
         check(token !in children)
         val required=role!=null&&!supplemental&&role in expected
         if(children.size>=MAX_BAKED_VISUAL_OWNERS||(!required&&children.size>=MAX_BAKED_VISUAL_OWNERS-2)){overflow++;generation++;childChanged();return false}
-        children[token]=Child(role,supplemental,read,ready);generation++;childChanged();return true
+        children[token]=Child(role,supplemental,read,ready,diagnostic);generation++;childChanged();return true
     }
     fun remove(token:Any,admitted:Boolean){
         if(admitted){check(children.remove(token)!=null)}else{check(overflow>0);overflow--}
@@ -76,7 +77,7 @@ internal class BakedViewerRevisions {
     fun recorded(){recordedGeneration=generation;recorded=current()}
     fun revision():List<Long>?=current()?.takeIf{it==recorded}
     fun diagnostic():String="generation=$generation recorded=$recordedGeneration overflow=$overflow expected=$expected unresolved="+
-        children.values.filter{try{it.read()==null}catch(_:RuntimeException){true}}.map{it.role}
+        children.values.filter{try{it.read()==null}catch(_:RuntimeException){true}}.map{child->child.role+(child.diagnostic?.let{read->":"+runCatching{read()}.getOrDefault("diagnostic-unavailable")}?:"")}
 }
 internal val LocalBakedViewerRevisions=compositionLocalOf<BakedViewerRevisions?>{null}
 
