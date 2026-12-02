@@ -204,6 +204,49 @@ def activation(row,variant,scope):
         require(0<=integer(row,k)<=swaps,f"invalid activation counter {k}")
     return ("ACTIVE_COMBINATION" if not missing else "PARTIAL_OR_UNSUPPORTED"),missing
 
+BUFFERED_1X="BUFFERED_1X_PLAYBACK_LIVE_PUBLICATION_NOT_MEASURED"
+LIVE_BOTH="LIVE_PUBLICATION_BOTH_PHASES"
+
+
+def buffered_1x_evidence(before,seeks,end,job,case,duration,emulator):
+    """A fast archive producer can fill the player before the measured phase.
+    Prove contiguous actual Rust-native publications and positive retained
+    buffer at the end, not merely an assertion footer or decoded frames.
+    This exception is NEVER allowed in a sustained/endurance or physical run.
+    """
+    require(emulator and job["feeds"]>1 and case["runKind"]!="endurance" and duration<=30000,
+            "no live archive publication during 1x")
+    require(len(seeks)==1 and seeks[0].get("targetMs")=="0" and
+            seeks[0].get("segment")=="0" and seeks[0].get("epoch")=="1",
+            "buffered 1x missing exact seek fence")
+    require(end.get("case")==case["variant"] and end.get("speed")=="1x",
+            "buffered 1x wrong phase identity")
+    position,buffered=integer(end,"positionMs"),integer(end,"bufferedMs")
+    require(position>=duration and buffered>0,"buffered 1x insufficient verified playback/buffer")
+    prefix={}
+    sessions=set()
+    for s in before:
+        require(s.get("actualStitcher")=="RUST" and s.get("archiveStorage")=="NATIVE_FRAGMENT"
+                and s.get("epoch")=="0","buffered 1x wrong native publication identity")
+        number,length=integer(s,"number"),integer(s,"durationMs")
+        require(number>=0 and length>0 and (number not in prefix or prefix[number]==length),
+                "buffered 1x inconsistent publication prefix")
+        prefix[number]=length
+        sessions.add(s.get("atlasSession"))
+    require(len(sessions)==1 and None not in sessions,"buffered 1x multiple atlas sessions")
+    covered=0;number=0
+    while number in prefix:
+        covered+=prefix[number];number+=1
+    require(number>0 and covered>=position+buffered,
+            "buffered 1x incomplete contiguous native prefix")
+    return dict(qualification=BUFFERED_1X,contiguous_native_segments=number,
+                published_prefix_ms=covered,position_ms=position,remaining_buffer_ms=buffered)
+
+
+def publication_label(*rows):
+    return BUFFERED_1X if any(r.get("publication_qualification")==BUFFERED_1X for r in rows) else LIVE_BOTH
+
+
 def parse_case(directory,job,case,emulator=True):
     stem=case["id"]
     result=(directory/f"{stem}.txt").read_text(errors="replace")
@@ -247,16 +290,20 @@ def parse_case(directory,job,case,emulator=True):
     elif "requestedPhaseMs" in r:require(r["requestedPhaseMs"]==str(duration),"wrong exhaustive protocol")
     require(integer(overlay,"seeks")== (100 if case["runKind"]=="endurance" else 0),"wrong stress seek count")
     if case["runKind"]=="endurance":require(integer(overlay,"minChunkSubmissions")>=2,"stalled 10-minute soak")
-    phases={}; phase=None; segments=[]; samples=[]
+    phases={}; phase=None; segments=[]; samples=[]; before_1x=[]; seeks_1x=[]; phase_ends={}
     for line in lines:
         if "FEED_PHASE_BEGIN " in line:
             phase=fields(line)["speed"];require(phase in ("1x","15x") and phase not in phases,"duplicate phase")
             phases[phase]=[]
         elif "FEED_PHASE_END " in line:
             data=fields(line);require(phase==data["speed"],"unmatched phase")
+            phase_ends[phase]=data
             phase=None
+        elif "ARCHIVE_SEEK_COMMIT " in line and phase=="1x":
+            seeks_1x.append(fields(line))
         elif "ARCHIVE_VOD_SEGMENT " in line:
             data=fields(line);segments.append(data)
+            if "1x" not in phases:before_1x.append(data)
             if phase:phases[phase].append(data)
         elif "FEED_SAMPLE " in line:samples.append(fields(line))
     require(set(phases)=={"1x","15x"} and phase is None,"missing speed phase")
@@ -264,10 +311,13 @@ def parse_case(directory,job,case,emulator=True):
     require(ready["route"]==route and segments,"no actual archive publication")
     if n>1:require(all(s["actualStitcher"]=="RUST" for s in segments),"JVM composition fallback")
     else:require(all(s["actualStitcher"]=="JVM" for s in segments),"unexpected one-source route")
+    buffered_proof=None
     for phase,rows in phases.items():
-        require(rows,"no live archive publication during "+phase)
-        if n>1:require(any(s["archiveStorage"]=="NATIVE_FRAGMENT" for s in rows),"no native fragment delivery in "+phase)
         require(integer(overlay,"videoPhase"+phase+"Ms")>=duration and all(integer(overlay,k+phase)>=2 for k in ("videoSubmitted","videoCodecCallbacks","flowFresh","latch")),"no fresh decoded output at "+phase)
+        if not rows:
+            require(phase=="1x","no live archive publication during "+phase)
+            buffered_proof=buffered_1x_evidence(before_1x,seeks_1x,phase_ends[phase],job,case,duration,emulator)
+        elif n>1:require(any(s["archiveStorage"]=="NATIVE_FRAGMENT" for s in rows),"no native fragment delivery in "+phase)
     memory_count=100 if case["runKind"]=="endurance" else 12
     require(len(samples)==memory_count and all(all(k in m for k in REQUIRED_MEM) for m in samples),"missing process memory sampling")
     require(all(k in retired and k in baseline for k in REQUIRED_MEM),"missing baseline/terminal memory evidence")
@@ -302,7 +352,13 @@ def parse_case(directory,job,case,emulator=True):
         if values:
             metrics["segment_"+k+"_p50"]=statistics.median(values)
             metrics["segment_"+k+"_p95"]=sorted(values)[math.ceil(.95*len(values))-1]
-    return dict(status="PASS",activation=state,activation_issues=issues,fixtureSha256=r["fixtureSha256"],route=route,hardwareProof="HARDWARE_CODEC" if r["hardware"]=="true" else "NOT_TESTED_SOFTWARE_GUEST",metrics=metrics,memory_samples=samples,baseline=baseline,terminal=retired,segments=len(segments),phase_segments={k:len(v) for k,v in phases.items()})
+    evidence=dict(status="PASS",activation=state,activation_issues=issues,fixtureSha256=r["fixtureSha256"],route=route,hardwareProof="HARDWARE_CODEC" if r["hardware"]=="true" else "NOT_TESTED_SOFTWARE_GUEST",metrics=metrics,memory_samples=samples,baseline=baseline,terminal=retired,segments=len(segments),phase_segments={k:len(v) for k,v in phases.items()})
+    # Keep legacy live-publish manifests byte-compatible; buffered proof is
+    # deliberately explicit and cannot be confused with measured 1x production.
+    if buffered_proof:
+        evidence["publication_qualification"]=BUFFERED_1X
+        evidence["buffered_1x_evidence"]=buffered_proof
+    return evidence
 
 def adb(*args,timeout=30,check=True):
     return subprocess.run(["adb",*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout,check=check).stdout.strip().replace("\r","")
@@ -611,7 +667,7 @@ def report(root,source,out,tier="exhaustive",selection=None):
         for r in passed:
             control=ref.get(r["case"]["block"])
             if control and r is not control and r["fixtureSha256"]==control["fixtureSha256"]:
-                comparisons.append(dict(group=group,shard=shard,map=VARIANTS[reference].get("map","TRACK"),variant=r["case"]["variant"],control=reference,block=r["case"]["block"],activation=r["activation"],control_activation=control["activation"],delta={k:round(float(r["metrics"][k])-float(control["metrics"][k]),3) for k in keys},verdict="SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
+                comparisons.append(dict(group=group,shard=shard,map=VARIANTS[reference].get("map","TRACK"),variant=r["case"]["variant"],control=reference,block=r["case"]["block"],activation=r["activation"],control_activation=control["activation"],publication_qualification=publication_label(r,control),delta={k:round(float(r["metrics"][k])-float(control["metrics"][k]),3) for k in keys},verdict="BUFFERED_PLAYBACK_COMPARISON_NOT_LIVE_STITCHING_PROOF" if publication_label(r,control)==BUFFERED_1X else "SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
     # Incremental HUD cost against matching video-only source count; no false additive memory accounting.
     off={workload(items[0]["job"])[:4]:next((r for r in items if r["status"]=="PASS"),None)
          for items in groups.values() if items[0]["job"]["scope"]=="OFF" and items[0]["job"]["kind"] in ("screen","quality")}
@@ -620,18 +676,18 @@ def report(root,source,out,tier="exhaustive",selection=None):
         j=r["job"];baseline=off.get((j["profile_id"],j["quality"],j["fps"],j["feeds"]))
         if r["status"]=="PASS" and baseline and j["scope"]!="OFF" and j["kind"] in ("screen","quality") and r["fixtureSha256"]==baseline["fixtureSha256"]:
             hud_cost.append(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],variant=r["case"]["variant"],activation=r["activation"],control_activation=baseline["activation"],
-                qualification="UNMATCHED_WORKER_SCREEN_ONLY_NOT_CAUSAL",delta={k:round(float(r["metrics"][k])-float(baseline["metrics"][k]),3) for k in keys}))
+                qualification="UNMATCHED_WORKER_SCREEN_ONLY_NOT_CAUSAL",publication_qualification=publication_label(r,baseline),delta={k:round(float(r["metrics"][k])-float(baseline["metrics"][k]),3) for k in keys}))
     # Paired repeat medians and ranges (only fully activated candidates).
     repeat_pairs=defaultdict(list)
     for c in comparisons:
         if c["group"][5]=="repeat" and c["activation"]!="PARTIAL_OR_UNSUPPORTED" and c["control_activation"]!="PARTIAL_OR_UNSUPPORTED":repeat_pairs[(c["group"],c["variant"],c["shard"])].append(c)
-    repeats=[dict(group=g,variant=v,shard=shard,blocks=len(rows),complete_six_blocks={r["block"] for r in rows}==set(range(1,7)) and len(rows)==6,median_delta={k:statistics.median([r["delta"][k] for r in rows]) for k in keys},min_delta={k:min(r["delta"][k] for r in rows) for k in keys},max_delta={k:max(r["delta"][k] for r in rows) for k in keys}) for (g,v,shard),rows in repeat_pairs.items()]
+    repeats=[dict(group=g,variant=v,shard=shard,blocks=len(rows),complete_six_blocks={r["block"] for r in rows}==set(range(1,7)) and len(rows)==6,buffered_blocks=sum(r["publication_qualification"]==BUFFERED_1X for r in rows),median_delta={k:statistics.median([r["delta"][k] for r in rows]) for k in keys},min_delta={k:min(r["delta"][k] for r in rows) for k in keys},max_delta={k:max(r["delta"][k] for r in rows) for k in keys}) for (g,v,shard),rows in repeat_pairs.items()]
     # Compare each successive feed count with the same renderer, source tier, rate and scope.
     screen={(r["job"]["profile_id"],r["job"]["quality"],r["job"]["fps"],r["job"]["feeds"],r["job"]["scope"],r["case"]["variant"]):r for r in results if r["status"]=="PASS" and r["job"]["kind"]=="screen" and r["activation"]!="PARTIAL_OR_UNSUPPORTED" and not (r["job"].get("focused_extra") and r["case"]["variant"]==r["job"].get("control_variant"))}
     scaling=[]
     for key,r in screen.items():
         p,q,f,n,s,v=key;previous=screen.get((p,q,f,n-1,s,v))
-        if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,qualification="CROSS_SHARD_SCREEN_ONLY_NOT_CAUSAL",delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
+        if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,qualification="CROSS_SHARD_SCREEN_ONLY_NOT_CAUSAL",publication_qualification=publication_label(r,previous),delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
     shortlist=[]
     for shard,items in groups.items():
         group=workload(items[0]["job"])
@@ -642,16 +698,16 @@ def report(root,source,out,tier="exhaustive",selection=None):
         for r in eligible:
             a=values(r)
             if not any(all(x<=y for x,y in zip(values(o),a)) and any(x<y for x,y in zip(values(o),a)) for o in eligible if o is not r):
-                shortlist.append(dict(group=group,shard=shard,variant=r["case"]["variant"],metrics=r["metrics"],qualification="REQUIRES_REPEATED_FULL_DURATION"))
+                shortlist.append(dict(group=group,shard=shard,variant=r["case"]["variant"],metrics=r["metrics"],publication_qualification=publication_label(r),qualification="REQUIRES_REPEATED_FULL_DURATION"))
     counts=dict(Counter(r["status"] for r in results))
-    summary=dict(source=source,research_tier=tier,qualification="TARGETED_CI_REPAIR_ONLY_NOT_DECISION_EVIDENCE" if tier=="repair" else "FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SELECTED_REPEATS_NOT_EXHAUSTIVE" if tier=="adaptive" else "SHORT_SCREEN_NOT_ACCEPTANCE",bundle=next(iter(bundle_ids)) if len(bundle_ids)==1 else None,apks=json.loads(next(iter(apk_ids))) if len(apk_ids)==1 else None,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
+    summary=dict(source=source,research_tier=tier,qualification="TARGETED_CI_REPAIR_ONLY_NOT_DECISION_EVIDENCE" if tier=="repair" else "FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SELECTED_REPEATS_NOT_EXHAUSTIVE" if tier=="adaptive" else "SHORT_SCREEN_NOT_ACCEPTANCE",bundle=next(iter(bundle_ids)) if len(bundle_ids)==1 else None,apks=json.loads(next(iter(apk_ids))) if len(apk_ids)==1 else None,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,publication_qualification_counts=dict(Counter(publication_label(r) for r in results if r["status"]=="PASS")),notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     with (out/"measurements.csv").open("w",newline="") as f:
         metric_keys=sorted({k for r in results for k in r.get("metrics",{})})
-        w=csv.DictWriter(f,fieldnames=["source","shard","case_id","profile","quality","fps","feeds","scope","kind","variant","block","status","activation","error","route","hardwareProof","fixtureSha256"]+["metric_"+k for k in metric_keys]);w.writeheader()
+        w=csv.DictWriter(f,fieldnames=["source","shard","case_id","profile","quality","fps","feeds","scope","kind","variant","block","status","activation","error","route","hardwareProof","fixtureSha256","publication_qualification"]+["metric_"+k for k in metric_keys]);w.writeheader()
         for r in results:
             j=r["job"];c=r["case"]
-            w.writerow(dict(source=source,shard=j["id"],case_id=c["id"],profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],kind=j["kind"],variant=c["variant"],block=c["block"],status=r["status"],activation=r.get("activation"),error=r.get("error"),route=r.get("route"),hardwareProof=r.get("hardwareProof"),fixtureSha256=r.get("fixtureSha256"),**{"metric_"+k:v for k,v in r.get("metrics",{}).items()}))
+            w.writerow(dict(source=source,shard=j["id"],case_id=c["id"],profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],kind=j["kind"],variant=c["variant"],block=c["block"],status=r["status"],activation=r.get("activation"),error=r.get("error"),route=r.get("route"),hardwareProof=r.get("hardwareProof"),fixtureSha256=r.get("fixtureSha256"),publication_qualification=publication_label(r) if r["status"]=="PASS" else None,**{"metric_"+k:v for k,v in r.get("metrics",{}).items()}))
     print(json.dumps(dict(planned_shards=len(wanted),observed_shards=len(found),counts=counts,errors=errors[:20])))
     return not errors and counts.get("PASS",0)==summary["planned_cases"] and len(results)==summary["planned_cases"]
 

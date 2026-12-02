@@ -266,11 +266,124 @@ def check_prior_jobs(jobs):
     return status
 
 
+def incorporate_checkpoint(raw,clean,plan,prior,source,bundle,apks,artifact_meta,run_id):
+    """Reuse only whole validated shards from a previous continuation.
+    A previously rejected buffer-backed measurement must now pass the
+    strict new parser, including every original raw hash. It stays in
+    provenance as a rejection; the entire matched group is run again.
+    """
+    require(prior["rerun"]==plan["rerun"] and prior["matrix"]==plan["matrix"] and
+            prior["reused"]==plan["reused"],"checkpoint original plan mismatch")
+    raw=Path(raw);clean=Path(clean);wanted=expected_jobs()
+    still=[];seen=set();recovered={};rejected={};parts=[]
+    for row in plan["matrix"]["include"]:
+        worker=row["id"];name="resume-rust-worker-"+worker
+        folder=raw/name;progress=read(folder/"worker-progress.json")
+        ids=row["logical_ids"]
+        require(progress["source"]==source and progress["worker"]==worker and
+                progress["planned"]==ids and progress["attempted"]==len(ids) and
+                set(progress["shard_seconds"])==set(ids) and
+                set(progress["failed"])<=set(ids),"checkpoint worker inventory mismatch")
+        require({p.name for p in folder.iterdir() if p.is_dir()}=={"rust-feed-"+j for j in ids},
+                "checkpoint missing or extra raw shard")
+        remaining=[]
+        for jid in ids:
+            require(jid not in seen,"duplicate checkpoint shard");seen.add(jid)
+            shard=folder/("rust-feed-"+jid);job=wanted[jid]
+            if jid not in progress["failed"]:
+                checksum=verified_shard(shard,job,source,bundle,apks)
+                shutil.copytree(shard,clean/shard.name)
+                recovered[jid]=dict(worker=worker,artifact=artifact_meta[name],manifest_sha256=checksum,checkpoint_run_id=run_id)
+                continue
+            manifest=read(shard/"shard.json")
+            guest=g0.validate_guest(shard,job["profile_id"])
+            inventory=rust.cases(job)
+            require(manifest["schema"]==1 and manifest["source"]==source and
+                    manifest["bundle"]==bundle and manifest["apks"]==apks and
+                    manifest["guest"]==guest and manifest["emulator"] is True and
+                    manifest["job"]==job and manifest["expected"]==inventory and
+                    len(manifest["records"])==len(inventory),"checkpoint failed shard identity mismatch")
+            reasons=[]
+            for record,case in zip(manifest["records"],inventory):
+                require(record["case"]==case and record["raw"]=={
+                    ext:rust.digest(shard/f"{case['id']}.{ext}") for ext in ("txt","log")},
+                    "checkpoint failed shard raw digest mismatch")
+                parsed=rust.parse_case(shard,job,case)
+                if record["status"]=="PASS":
+                    require(all(record.get(k)==v for k,v in parsed.items()),"checkpoint passing case changed")
+                else:
+                    require(record["status"]=="FAIL" and record.get("error")=="no live archive publication during 1x"
+                            and parsed.get("publication_qualification")==rust.BUFFERED_1X,
+                            "genuine or unclassified checkpoint failure")
+                    reasons.append(dict(case=case["id"],original_error=record["error"],
+                                        revalidated_playback=parsed["buffered_1x_evidence"]))
+            require(reasons,"checkpoint failed shard has no qualified rejection")
+            rejected[jid]=dict(worker=worker,artifact=artifact_meta[name],
+                               original_manifest_sha256=rust.digest(shard/"shard.json"),rejections=reasons)
+            still.append(jid);remaining.append(jid)
+        if remaining:parts.append(dict(row,logical_ids=remaining))
+    require(seen==set(plan["rerun"]) and still,"unsupported empty or incomplete checkpoint repair plan")
+    plan["reused"].update(recovered)
+    plan["rerun"]=still
+    plan["matrix"]={"include":parts}
+    plan["checkpoint"]=dict(run_id=run_id,reused_shards=sorted(recovered),rejected_shards=rejected,
+                            original_pending_shards=prior["rerun"],artifacts=artifact_meta)
+    require(set(plan["reused"]).isdisjoint(still) and set(plan["reused"])|set(still)==set(wanted),
+            "checkpoint combined inventory incomplete")
+    return plan
+
+
+def restore_checkpoint(repo,checkpoint_id,root,plan,source,bundle,apks,original_run_id,contract_sha,artifacts,tooling):
+    meta=api(f"repos/{repo}/actions/runs/{checkpoint_id}")
+    require(str(meta["id"])==checkpoint_id and meta["path"]==WORKFLOW and meta["head_branch"]==BRANCH and
+            meta["event"]=="workflow_dispatch" and meta["status"]=="completed" and meta["conclusion"]=="failure" and
+            meta["repository"]["full_name"].lower()==repo.lower(),"ineligible continuation checkpoint")
+    subprocess.run(["git","merge-base","--is-ancestor",meta["head_sha"],tooling],check=True)
+    jobs=list_all(repo,checkpoint_id,"jobs")
+    statuses={j["name"]:j["conclusion"] for j in jobs}
+    require(len(statuses)==len(jobs) and statuses.get("Validate and restore original research evidence")=="success" and
+            statuses.get("Merge original and repaired Rust screen evidence")=="skipped" and
+            statuses.get("Select matched active Rust candidates")=="skipped",
+            "checkpoint not stopped during screening")
+    names=["resume-rust-worker-"+r["id"] for r in plan["matrix"]["include"]]
+    require(all(statuses.get("Resume failed Rust shards "+row["id"]) in ("success","failure")
+                for row in plan["matrix"]["include"]),"checkpoint worker did not finish")
+    require(any(statuses.get("Resume failed Rust shards "+row["id"])=="failure" for row in plan["matrix"]["include"]),
+            "checkpoint has no failed worker")
+    catalog=artifact_catalog(list_all(repo,checkpoint_id,"artifacts"))
+    raw=root/"checkpoint";raw.mkdir()
+    needed=["resume-original-provenance",*names]
+    require(set(needed)<=set(catalog) and {n for n in catalog if n.startswith("resume-rust-worker-")}==set(names),"checkpoint artifact inventory mismatch")
+    require(all(catalog[n].get("workflow_run",{}).get("id")==int(checkpoint_id) and
+                catalog[n]["workflow_run"]["head_sha"]==meta["head_sha"] for n in needed),"checkpoint archive identity mismatch")
+    provenance_artifact=download(repo,catalog["resume-original-provenance"],raw/"provenance")
+    prior=read(raw/"provenance"/"provenance.json")
+    require(prior["schema"]==1 and prior["qualification"]=="EXACT_APK_RESEARCH_CONTINUATION_ONLY" and
+            prior["original_run_id"]==original_run_id and prior["continuation_run_id"]==checkpoint_id and
+            prior["original_source"]==source and prior["tooling_source"]==meta["head_sha"] and
+            prior["bundle"]==bundle and prior["apks"]==apks and
+            prior["workload_contract_sha256"]==contract_sha and prior["original_artifacts"]==artifacts,
+            "checkpoint original evidence identity mismatch")
+    metadata={name:download(repo,catalog[name],raw/name) for name in names}
+    metadata["resume-original-provenance"]=provenance_artifact
+    for row in plan["matrix"]["include"]:
+        worker=row["id"];name="resume-rust-worker-"+worker
+        progress=read(raw/name/"worker-progress.json")
+        require(bool(progress["failed"])==(statuses["Resume failed Rust shards "+worker]=="failure"),
+                "checkpoint job status disagrees with worker ledger")
+    return incorporate_checkpoint(raw,root/"screen",plan,prior,source,bundle,apks,metadata,checkpoint_id)
+
+
 def prepare(repo,run_id,tooling,root):
     secret=os.environ.pop("STAGING_KEY_MATERIAL","")
     require(len(secret)>=64,"original staging key unavailable")
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=False)
-    require(re.fullmatch("[0-9]+",run_id) and run_id!=os.environ.get("GITHUB_RUN_ID"),"invalid original run id")
+    # One dispatch input, optionally "original_run:failed_continuation_run".
+    require(re.fullmatch(r"[0-9]+(?::[0-9]+)?",run_id),"invalid continuation run specification")
+    run_id,_,checkpoint_id=run_id.partition(":")
+    require(run_id!=os.environ.get("GITHUB_RUN_ID") and
+            (not checkpoint_id or checkpoint_id not in (run_id,os.environ.get("GITHUB_RUN_ID"))),
+            "invalid original/checkpoint run id")
     meta=api(f"repos/{repo}/actions/runs/{run_id}")
     require(str(meta["id"])==run_id and meta["path"]==WORKFLOW and meta["head_branch"]==BRANCH and
             meta["event"]=="workflow_dispatch" and meta["status"]=="completed" and meta["conclusion"]=="failure" and
@@ -333,6 +446,8 @@ def prepare(repo,run_id,tooling,root):
     subprocess.run([sys.executable,"scripts/analyze_hud_candidates.py",str(root/"g0"),"parallel","1",source,str(root/"pitwall-hud-comparison.json")],check=True)
     plan=plan_screen(root/"rust-raw",root/"screen",source,bundle_sha,apks,status,artifacts)
     require(plan["rerun"],"no missing/failed Rust shards to repair")
+    if checkpoint_id:
+        plan=restore_checkpoint(repo,checkpoint_id,root,plan,source,bundle_sha,apks,run_id,contract_sha,artifacts,tooling)
     prior=read(root/"original-reports"/"rust-feed-complete-comparison"/"summary.json")
     require(prior["source"]==source and prior["bundle"]==bundle_sha and prior["apks"]==apks and
             prior["research_tier"]=="focused" and prior["planned_cases"]==sum(len(rust.cases(j)) for j in expected_jobs().values()),"original Rust report identity mismatch")
@@ -379,6 +494,7 @@ def merge(root,repair,provenance,out):
     p["repair_manifest_sha256"]=repairs
     p["combined_screen_sha256"]=rust.digest(out/"summary.json")
     p["combined_counts"]=summary["counts"]
+    p["publication_qualification_counts"]=summary["publication_qualification_counts"]
     dump(out/"continuation-provenance.json",p)
 
 
@@ -401,7 +517,9 @@ def final(provenance,screen,repeat,repeat_plan,endurance,endurance_plan,decision
                 continuation_run_id=p["continuation_run_id"],bundle=p["bundle"],apks=p["apks"],
                 reused_shards=len(p["reused"]),rerun_shards=len(p["rerun"]),case_counts=actual["cases"],
                 hud_jobs=len(read(hud)["results"]),g0_shards=len(p["g0_manifest_sha256"]),
-                provenance=p,decision_sha256=rust.digest(Path(decision)),physical_acceptance="NOT_ESTABLISHED",
+                provenance=p,decision_sha256=rust.digest(Path(decision)),
+                publication_qualification_counts=actual["publication_qualification_counts"],
+                physical_acceptance="NOT_ESTABLISHED",
                 apk_publication=False)
     dump(out,result)
     print("PASS: exact original APK, complete combined evidence, no physical acceptance or publication")

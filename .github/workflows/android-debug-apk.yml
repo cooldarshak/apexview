@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       resume_run_id:
-        description: "Completed focused proof run ID to resume (same APK; no publication)"
+        description: "Original run ID or original:failed-continuation checkpoint IDs (same APK; no publication)"
         type: string
         default: ''
       host_proof_only:

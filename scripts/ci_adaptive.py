@@ -48,7 +48,8 @@ def relative(row,control):
     return dict(variant=row["case"]["variant"],shard=row["job"]["id"],
                 throughput_ratio=pace,peak_pss_ratio=memory,cpu_ratio=cpu,
                 max_gap_ratio=gap,smoothness_proxy=smooth,
-                score=pace-.5*memory-.25*cpu)
+                score=pace-.5*memory-.25*cpu,
+                publication_qualification=rust.publication_label(row,control))
 
 def contenders(rows,control_name,focused):
     # Each candidate must have its OWN matched control in the same shard,
@@ -65,6 +66,9 @@ def contenders(rows,control_name,focused):
             if name==control_name or rust.VARIANTS[name].get("map","TRACK")!=rust.VARIANTS[control_name].get("map","TRACK"):continue
             if control is None or row["fixtureSha256"]!=control["fixtureSha256"]:
                 unmatched.append(dict(variant=name,shard=shard,reason="MISSING_MATCHED_ACTIVE_CONTROL"))
+                continue
+            if rust.publication_label(row)!=rust.publication_label(control):
+                unmatched.append(dict(variant=name,shard=shard,reason="DIFFERENT_LIVE_VS_BUFFERED_PUBLICATION_MODE"))
                 continue
             matched.append(relative(row,control))
     if not matched:return [],matched,unmatched
@@ -215,6 +219,8 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
     def review(pairs,required):
         if len(pairs)!=required:return ["INCOMPLETE_ACTIVE_MATCHED_EVIDENCE"]
         flags=[]
+        if any(p.get("publication_qualification")==rust.BUFFERED_1X for p in pairs):
+            flags.append("BUFFERED_1X_LIVE_STITCHING_NOT_MEASURED")
         # Explicit exploratory tolerances, not user-approved device SLA.
         if statistics.median(x["throughput_ratio"] for x in pairs)<.95:flags.append("PLAYBACK_THROUGHPUT_REGRESSION")
         if statistics.median(x["peak_pss_ratio"] for x in pairs)>1.05:flags.append("PEAK_PSS_REGRESSION")
@@ -261,13 +267,18 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
             rust.require(rows,"missing planned renderer evidence")
             coverage.append(dict(profile=profile,variant=variant,screen_cases=len(rows),
                                  active=sum(active(r) for r in rows),
+                                 buffered_1x=sum(rust.publication_label(r)==rust.BUFFERED_1X for r in rows),
                                  activation_issues=sorted({v for r in rows for v in r.get("activation_issues",[])})))
     return dict(source=source,bundle=screen["bundle"],apks=screen["apks"],
                 cases=dict(screen=screen["planned_cases"],adaptive=repeats["planned_cases"],endurance=endurance["planned_cases"]),
                 status="PHYSICAL_ACCEPTANCE_REQUIRED",coverage=coverage,selection=repeat_plan["decisions"],
+                publication_qualification_counts={stage:dict(__import__("collections").Counter(
+                    rust.publication_label(r) for r in report["results"])) for stage,report in
+                    (("screen",screen),("adaptive",repeats),("endurance",endurance))},
                 candidates=candidates,notes=["All 44 configurations screened per profile; not all permutations.",
                 "Unselected screen-only candidates, unsupported feature activation, close results and workload reversals require explicit review or targeted escalation before promotion.",
                 "Ratios are emulator submissions and process memory, not physical FPS or complete codec/GPU memory.",
+                "Buffered 1x measurements are qualified playback evidence only. A proven contiguous Rust-native prefix and positive remaining player buffer do not establish live stitching throughput during that phase. Mixed publication modes are not ranked as matched screen comparisons; buffered paired results are flagged for review. Endurance still requires live publication at both rates.",
                 "Exploratory tolerances are 5% throughput/PSS, 10% gaps, 10 MiB growth/retirement, 250 ms buffering and 10 percentage points repeat spread; not device acceptance thresholds.",
                 "No production renderer is selected automatically. Actual hardware DRM/live timing, map and tower smoothness, 60/120 Hz, mixed quality, graphics allocations and thermal behavior remain mandatory."])
 

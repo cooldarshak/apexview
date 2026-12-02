@@ -201,3 +201,39 @@ class RepairInventoryTests(unittest.TestCase):
             report=json.loads((root/"summary"/"summary.json").read_text())
             self.assertEqual("TARGETED_CI_REPAIR_ONLY_NOT_DECISION_EVIDENCE",report["qualification"])
             self.assertEqual(report["planned_cases"],report["counts"]["MISSING"])
+
+
+class BufferedPlaybackTests(unittest.TestCase):
+    def proof(self):
+        prefix=[dict(actualStitcher="RUST",archiveStorage="NATIVE_FRAGMENT",epoch="0",
+                     atlasSession="1",number=str(i),durationMs="1000") for i in range(35)]
+        seek=[dict(targetMs="0",segment="0",epoch="1")]
+        end=dict(case="native",speed="1x",positionMs="11412",bufferedMs="23588")
+        job=dict(feeds=7);case=dict(variant="native",runKind="screen")
+        return prefix,seek,end,job,case,10000,True
+
+    def test_buffered_playback_is_not_live_publication(self):
+        result=b.buffered_1x_evidence(*self.proof())
+        self.assertEqual(b.BUFFERED_1X,result["qualification"])
+        self.assertEqual(35000,result["published_prefix_ms"])
+        self.assertEqual(23588,result["remaining_buffer_ms"])
+        self.assertEqual(b.BUFFERED_1X,b.publication_label({},{"publication_qualification":b.BUFFERED_1X}))
+
+    def test_reject_missing_prefix_wrong_route_seek_stall_or_endurance(self):
+        mutations=[
+            lambda x:x[0].pop(5),
+            lambda x:x[0][5].update(actualStitcher="JVM"),
+            lambda x:x[0][5].update(archiveStorage="HEAP"),
+            lambda x:x[0][5].update(atlasSession="2"),
+            lambda x:x[1][0].update(targetMs="1"),
+            lambda x:x[2].update(bufferedMs="0"),
+            lambda x:x[2].update(positionMs="500"),
+            lambda x:x[2].update(bufferedMs="23589"),
+            lambda x:x[4].update(runKind="endurance"),
+            lambda x:x[3].update(feeds=1),
+        ]
+        for change in mutations:
+            args=list(self.proof());change(args)
+            with self.assertRaises(ValueError):b.buffered_1x_evidence(*args)
+        args=list(self.proof());args[-1]=False
+        with self.assertRaises(ValueError):b.buffered_1x_evidence(*args)

@@ -72,7 +72,7 @@ class ResumeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"reused shard changed"):c.merge(screen,repair,provenance,root/"out")
             def report(folder,source,out,tier):
                 self.assertEqual(set(jobs),{f.name.removeprefix("rust-feed-") for f in folder.glob("rust-feed-*")})
-                out.mkdir();c.dump(out/"summary.json",dict(bundle="bundle",apks={},source="source",counts={"PASS":562}));return True
+                out.mkdir();c.dump(out/"summary.json",dict(bundle="bundle",apks={},source="source",counts={"PASS":562},publication_qualification_counts={"LIVE_PUBLICATION_BOTH_PHASES":562}));return True
             with patch.object(c,"verified_shard",return_value="digest"),patch.object(rust,"report",side_effect=report):
                 c.merge(screen,repair,provenance,root/"out")
             merged=c.read(root/"out"/"continuation-provenance.json")
