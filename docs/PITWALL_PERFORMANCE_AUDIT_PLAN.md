@@ -6333,3 +6333,7 @@ See [BUILD_1002_GAME_ENGINE_DEEP_DIVE_2026-12-02.md](handovers/BUILD_1002_GAME_E
 
 ### Matched game-engine combination proof
 Existing coordinator families now also test the integrated atlas/instancing/fine-tower/coordinator candidate against a same-run Native/Native reference, with six counterbalanced repeats, no unsupported activation claims, and unchanged prior test cases. See Build 1002 follow-up handover.
+
+
+### Complete Rust feed-count and combination benchmark extension
+See `docs/handovers/RUST_FEED_MATRIX_COVERAGE_2026-12-02.md`. Existing mandatory gates remain intact. Real source feeds are composed during playback, not pre-encoded atlases. New exhaustive proof matrix and independent partial/final report are gated on the exact staged bundle; no renderer promotion or hardware/DRM acceptance is inferred from an emulator.

@@ -90,6 +90,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         try {
             val created=HostedHudOwner(context.applicationContext,display,token,width,height,role,
                 OverlayAtlasExperiment.requested,OverlayAtlasExperiment.instancing,OverlayAtlasExperiment.damage,
+                swappyActivity=if(OverlayAtlasExperiment.swappy)HudSwappy.activity(context)else null,
                 attach={pkg ->
                     if(epoch!=generation || owner==null || !isAttachedToWindow)pkg.release()
                     else {
@@ -160,6 +161,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
 private class HostedHudOwner(private val context:Context,private val display:Display,
     private val token:IBinder,val width:Int,val height:Int,private val role:String,
     private val atlas:Boolean,private val instancing:Boolean,private val damage:Boolean,
+    private val swappyActivity:android.app.Activity?,
     private val attach:(SurfaceControlViewHost.SurfacePackage)->Unit,
     private val ready:()->Unit,private val first:()->Unit,private val failed:()->Unit) {
     private val thread=HandlerThread("PitwallRawHud-$role").apply{start()}
@@ -191,7 +193,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                             if(w!=width || h!=height || !holder.surface.isValid){main.post{failed()};return}
                             try {
                                 worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
-                                    releaseTarget={},firstPresented=first,surfaceOwnerThread=thread,failed=failed)
+                                    releaseTarget={},firstPresented=first,swappyActivity=swappyActivity,surfaceOwnerThread=thread,failed=failed)
                                 main.post{if(!closing.get())ready()}
                             }catch(error:RuntimeException){
                                 android.util.Log.w("PitwallOverlayPerf","HUD_RAW_WORKER_ADMISSION_FAILED",error)

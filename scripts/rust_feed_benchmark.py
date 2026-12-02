@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Run and verify the complete clear Rust-feed workload matrix.
+
+One case = one process, one ExoPlayer, one concurrent video decoder. Collect
+failures without aborting remaining cases. Do not interpret emulator submits
+as physical FPS or claim unsupported/partial HUD activation as a win.
+"""
+import csv
+import hashlib
+import json
+import math
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from emulator_shards import PROFILES, digest, validate_guest
+
+ROOT=Path(__file__).resolve().parents[1]
+SPEC=json.loads((ROOT/"app/src/androidTest/assets/rust_feed_matrix_variants.json").read_text())
+VARIANTS={v["id"]:v for v in SPEC["variants"]}
+SCOPES=("OFF","MAP","TOWER","BOTH")
+PROOF_PROFILES=("phone31","tv31-lowram")
+APK=Path("app/build/outputs/apk/debug/app-debug.apk")
+TEST_APK=Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
+BENCH_APK=Path("app/build/outputs/apk/benchmark/app-benchmark.apk")
+CLASS="app.apexview.OverlayProductionComparisonAndroidTest"
+RUNNER="app.apexview_custom.test/androidx.test.runner.AndroidJUnitRunner"
+REQUIRED_MEM=("pssKiB","rssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","sceneGraphicsOwners","sceneEglContexts","sceneEglWindows","sceneDecoderTextures","hudRasterBytes","hudGpuReservedBytes","hudWorkers","externalCodecGpu")
+
+def require(ok,message):
+    if not ok: raise ValueError(message)
+
+def matrix():
+    jobs=[]
+    def add(profile,quality,fps,feeds,scope,kind):
+        api,target,arch,device,ram=PROFILES[profile]
+        jobs.append(dict(id=f"{profile}-{quality}-{fps}fps-{feeds}feed-{scope.lower()}-{kind}",profile_id=profile,
+                         api=api,target=target,arch=arch,device=device,ram=ram,quality=quality,fps=fps,feeds=feeds,scope=scope,kind=kind))
+    for profile in PROOF_PROFILES:
+        for fps in (25,50):
+            for feeds in range(1,9):
+                for scope in SCOPES: add(profile,"sd576",fps,feeds,scope,"screen")
+            for feeds in (1,4,8):
+                for scope in ("MAP","TOWER","BOTH"): add(profile,"sd576",fps,feeds,scope,"repeat")
+            for scope in SCOPES: add(profile,"sd576",fps,8,scope,"endurance")
+        for quality,counts in (("hd704",(1,4,8)),("fhd1088",(1,2,4))):
+            for feeds in counts:
+                for scope in SCOPES:add(profile,quality,50,feeds,scope,"quality")
+    require(len(jobs)<=256 and len({j["id"] for j in jobs})==len(jobs),"invalid Actions matrix")
+    return {"include":jobs}
+
+def cases(job):
+    scope,kind=job["scope"],job["kind"]
+    if scope=="OFF": names=["off"]
+    elif kind=="screen": names=[v["id"] for v in SPEC["variants"] if scope in v["scopes"]]
+    elif kind=="quality": names=["compose","native","engine"]
+    else:names=["native","engine"]
+    result=[]
+    blocks=range(1,7) if kind=="repeat" else (0,)
+    for block in blocks:
+        # Counterbalance repeat blocks and deterministic screen order across counts.
+        order=names[::-1] if ((block%2==0) if kind=="repeat" else (job["feeds"]+job["fps"]//25)%2==0) else names
+        for name in order:
+            result.append(dict(id=f"b{block}-{name}",variant=name,block=block,runKind="endurance" if kind=="endurance" else "screen"))
+    return result
+
+def fields(line):
+    return dict(re.findall(r"(\w+)=([^\s]+)",line))
+
+def one(lines,needle):
+    matches=[fields(l) for l in lines if needle in l]
+    require(len(matches)==1,f"expected one {needle}, found {len(matches)}")
+    return matches[0]
+
+def integer(row,key):
+    return int(row[key])
+
+def truth(value):return str(bool(value)).lower()
+
+def activation(row,variant,scope):
+    count=(int(scope in ("MAP","BOTH") and variant["mapBackend"]=="GLES")+int(scope in ("TOWER","BOTH") and variant["towerBackend"]=="GLES"))
+    if not count:
+        if variant.get("panelStrategy"):
+            expected=1 if variant["panelStrategy"]==2 else (2 if scope=="BOTH" else 1)
+            require(integer(row,"panelActive")==expected and integer(row,"panelDraws")>0,"HWUI panel did not activate")
+        return "ACTIVE_REFERENCE",[]
+    swaps=integer(row,"overlaySwaps");require(swaps>0,"no actual GLES swaps")
+    missing=[]
+    if variant.get("atlas") and (integer(row,"atlasFrames")!=swaps or integer(row,"atlasFallbackFrames")!=0):missing.append("ATLAS_PARTIAL")
+    if variant.get("instancing") and integer(row,"instancedFrames")!=swaps:missing.append("INSTANCING_PARTIAL")
+    if variant.get("fineTower") and scope in ("TOWER","BOTH") and variant["towerBackend"]=="GLES" and integer(row,"fineFrames")<=0:missing.append("FINE_TOWER_INACTIVE")
+    if variant.get("coordinated") and integer(row,"coordinatedTicks")<=0:missing.append("COORDINATOR_INACTIVE")
+    if variant.get("coordinated") and count==2 and not variant.get("combinedRaw") and integer(row,"sharedTicks")<=0:missing.append("COORDINATOR_NO_SHARED_TICKS")
+    if variant.get("damage") and integer(row,"damagedFrames")<=0:missing.append("DAMAGE_UNSUPPORTED_OR_INACTIVE")
+    if variant.get("hints") and integer(row,"hintedFrames")!=swaps:missing.append("ADPF_PARTIAL_OR_UNSUPPORTED")
+    if variant.get("swappy") and integer(row,"swappyFrames")!=swaps:missing.append("SWAPPY_PARTIAL_OR_UNSUPPORTED")
+    if variant.get("raw"):
+        expected=1 if variant.get("combinedRaw") else count
+        if integer(row,"rawViews")!=expected:missing.append("RAW_SURFACE_PARTIAL")
+        if variant.get("fullRaw"):require(integer(row,"fullRawViews")==expected,"full raw fallback")
+    for k in ("atlasFrames","instancedFrames","damagedFrames","swappyFrames","hintedFrames","fineFrames"):
+        require(0<=integer(row,k)<=swaps,f"invalid activation counter {k}")
+    return ("ACTIVE_COMBINATION" if not missing else "PARTIAL_OR_UNSUPPORTED"),missing
+
+def parse_case(directory,job,case,emulator=True):
+    stem=case["id"]
+    result=(directory/f"{stem}.txt").read_text(errors="replace")
+    require(result.splitlines().count("OK (1 test)")==1 and not re.search("FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT",result),"instrumentation failure or missing exact footer")
+    lines=(directory/f"{stem}.log").read_text(errors="replace").splitlines()
+    v=VARIANTS[case["variant"]]
+    ready=one(lines,"FEED_SOURCE_READY ")
+    r=one(lines,"FEED_RESULT ")
+    retired=one(lines,"FEED_RETIRED ")
+    overlay=one([l for l in lines if "PitwallOverlayTrial" in l]," fixture=")
+    for k,w in (("feeds",job["feeds"]),("quality",job["quality"]),("fps",job["fps"])):
+        require(all(x.get(k)==str(w) for x in (ready,r,retired)),"wrong source/retirement identity "+k)
+    require(r["case"]==retired["case"]==case["variant"] and r["scope"]==job["scope"] and r["kind"]==case["runKind"],"wrong feed trial identity")
+    require(re.fullmatch("[0-9a-f]{64}",r["fixtureSha256"]) and ready["fixtureSha256"]==r["fixtureSha256"]==overlay["fixtureSha256"],"wrong source bytes")
+    n=job["feeds"];scope=job["scope"];fps=job["fps"]
+    require(integer(ready,"distinct")==n and integer(r,"windows")==integer(r,"distinctSources")==n,"duplicate/missing real camera")
+    require(r["players"]==r["peakDecoders"]==r["activeDecoders"]=="1" and integer(r,"decoderInitializations")>=1,"not a single-player/decoder workload")
+    require(retired["activeDecoders"]=="0" and integer(retired,"decoderInitializations")==integer(retired,"decoderReleases")>=1,"decoder leak")
+    require(r["hardware"]=="true" or (emulator and r["hardware"]=="false" and r["decoder"] in ("c2.android.hevc.decoder","OMX.google.hevc.decoder")),"unqualified codec")
+    if job["quality"]!="mixed":
+        dims={"sd576":(1024,576),"hd704":(1280,704),"fhd1088":(1920,1088)}[job["quality"]]
+        require((integer(r,"sourceWidth"),integer(r,"sourceHeight"))==dims,"wrong source rendition")
+        require(integer(r,"atlasWidth")*integer(r,"atlasHeight")>=n*dims[0]*dims[1],"atlas omitted source pixels")
+    require(overlay["proof"]==f"feeds{fps}" and overlay["scope"]==scope and overlay["sourceFps"]==str(fps) and overlay["map"]==v.get("map","TRACK"),"wrong rendering workload")
+    require(overlay["mapBackend"]==v["mapBackend"] and overlay["towerBackend"]==v["towerBackend"],"renderer fallback")
+    flags={"atlasRequested":"atlas","instancingRequested":"instancing","damageRequested":"damage","coordinatedRequested":"coordinated","hints":"hints","rawRequested":"raw","swappyRequested":"swappy","fullRawRequested":"fullRaw","combinedRaw":"combinedRaw"}
+    for key,flag in flags.items(): require(overlay[key]==truth(v.get(flag)),"wrong requested strategy "+key)
+    require(overlay["fineTower"]==truth(v.get("fineTower") and scope in ("TOWER","BOTH")),"wrong fine-tower request")
+    require(integer(overlay,"panelStrategy")==v.get("panelStrategy",0),"wrong panel strategy")
+    require(overlay["correlationOwned"]=="true","missing real decoder correlation")
+    duration=300000 if case["runKind"]=="endurance" else 30000
+    require(integer(overlay,"seeks")== (100 if case["runKind"]=="endurance" else 0),"wrong stress seek count")
+    if case["runKind"]=="endurance":require(integer(overlay,"minChunkSubmissions")>=2,"stalled 10-minute soak")
+    phases={}; phase=None; segments=[]; samples=[]
+    for line in lines:
+        if "FEED_PHASE_BEGIN " in line:
+            phase=fields(line)["speed"];require(phase in ("1x","15x") and phase not in phases,"duplicate phase")
+            phases[phase]=[]
+        elif "FEED_PHASE_END " in line:
+            data=fields(line);require(phase==data["speed"],"unmatched phase")
+            phase=None
+        elif "ARCHIVE_VOD_SEGMENT " in line:
+            data=fields(line);segments.append(data)
+            if phase:phases[phase].append(data)
+        elif "FEED_SAMPLE " in line:samples.append(fields(line))
+    require(set(phases)=={"1x","15x"} and phase is None,"missing speed phase")
+    route="PASSTHROUGH" if n==1 else "RUST"
+    require(ready["route"]==route and segments,"no actual archive publication")
+    if n>1:require(all(s["actualStitcher"]=="RUST" for s in segments),"JVM composition fallback")
+    else:require(all(s["actualStitcher"]=="JVM" for s in segments),"unexpected one-source route")
+    for phase,rows in phases.items():
+        require(rows,"no live archive publication during "+phase)
+        if n>1:require(any(s["archiveStorage"]=="NATIVE_FRAGMENT" for s in rows),"no native fragment delivery in "+phase)
+        require(integer(overlay,"videoPhase"+phase+"Ms")>=duration and all(integer(overlay,k+phase)>=2 for k in ("videoSubmitted","videoCodecCallbacks","flowFresh","latch")),"no fresh decoded output at "+phase)
+    memory_count=100 if case["runKind"]=="endurance" else 12
+    require(len(samples)==memory_count and all(all(k in m for k in REQUIRED_MEM) for m in samples),"missing process memory sampling")
+    require(all(k in retired for k in REQUIRED_MEM),"missing terminal memory evidence")
+    require(integer(overlay,"peakPssKiB")>=max(integer(overlay,"pssBeforeKiB"),integer(overlay,"pssAfterKiB"),max(integer(m,"pssKiB") for m in samples)),"invalid sampled peak")
+    state,issues=activation(overlay,v,scope)
+    metrics={k:overlay[k] for k in overlay if k not in ("fixture","fixtureSha256")}
+    metrics.update({k:r[k] for k in r if k not in ("fixtureSha256","case","kind")})
+    for speed in ("1x","15x"):
+        elapsed=integer(overlay,"videoPhase"+speed+"Ms")
+        metrics["submitted_"+speed+"_per_s"]=round(integer(overlay,"videoSubmitted"+speed)*1000/elapsed,3)
+        metrics["codec_"+speed+"_per_s"]=round(integer(overlay,"videoCodecCallbacks"+speed)*1000/elapsed,3)
+        metrics["latch_"+speed+"_per_s"]=round(integer(overlay,"latch"+speed)*1000/elapsed,3)
+    metrics["cpu_core_pct"]=round(integer(overlay,"cpuMs")*100/integer(overlay,"elapsedMs"),2)
+    metrics["peak_pss_mib"]=round(integer(overlay,"peakPssKiB")/1024,3)
+    metrics["pss_after_mib"]=round(integer(overlay,"pssAfterKiB")/1024,3)
+    for k in ("fetchMs","composeMs","verifyMs","totalMs","producerCpuMs","sourceInputBytes","outputBytes","cachedBytes","cacheUniqueBytes","cachePinnedBytes","producerSlackMs","producerSlackAt1_5xMs"):
+        values=[int(s[k]) for s in segments if k in s]
+        if values:
+            metrics["segment_"+k+"_p50"]=statistics.median(values)
+            metrics["segment_"+k+"_p95"]=sorted(values)[math.ceil(.95*len(values))-1]
+    return dict(status="PASS",activation=state,activation_issues=issues,fixtureSha256=r["fixtureSha256"],route=route,hardwareProof="HARDWARE_CODEC" if r["hardware"]=="true" else "NOT_TESTED_SOFTWARE_GUEST",metrics=metrics,memory_samples=samples,terminal=retired,segments=len(segments),phase_segments={k:len(v) for k,v in phases.items()})
+
+def adb(*args,timeout=30,check=True):
+    return subprocess.run(["adb",*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout,check=check).stdout.strip().replace("\r","")
+
+def run_job(job,out,source,bundle,physical=False,expected_hz=None):
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    require(not (out/"shard.json").exists(),"refusing stale output")
+    adb("wait-for-device",timeout=120)
+    adb("logcat","-G","32M",check=False)
+    for _ in range(45):
+        if adb("shell","getprop","sys.boot_completed")=="1" and "package:" in adb("shell","pm","path","android"):break
+        time.sleep(2)
+    else:raise RuntimeError("Android services not ready")
+    qemu=adb("shell","getprop","ro.kernel.qemu")=="1"
+    require(qemu!=physical,"wrong physical/emulator mode")
+    guest=[job["profile_id"],adb("shell","getprop","ro.build.version.sdk"),adb("shell","getprop","ro.product.cpu.abi"),adb("shell","cat","/sys/devices/system/cpu/online"),re.search(r"MemTotal:\s+(\d+)",adb("shell","cat","/proc/meminfo")).group(1)]
+    (out/"pitwall-guest-identity.txt").write_text("|".join(guest)+"\n")
+    if not physical:validate_guest(out,job["profile_id"])
+    apks={name:digest(path) for name,path in (("debug",APK),("tests",TEST_APK),("benchmark",BENCH_APK)) if path.is_file()}
+    require({"debug","tests"}<=set(apks),"missing exact APKs")
+    if not physical:require("benchmark" in apks,"missing exact benchmark target")
+    adb("install","-r","-t",str(APK),timeout=300)
+    adb("install","-r","-t",str(TEST_APK),timeout=300)
+    inventory=cases(job);records=[]
+    for case in inventory:
+        stem=case["id"];txt=out/f"{stem}.txt";log=out/f"{stem}.log"
+        print(f"START {job['id']} {stem}",flush=True)
+        try:
+            adb("shell","am","force-stop","app.apexview_custom",check=False)
+            adb("shell","am","force-stop","app.apexview_custom.test",check=False)
+            adb("logcat","-c")
+            with log.open("w") as stream:
+                logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","ApexviewSingleDecoder:I","PitwallOverlayPerf:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
+                try:
+                    cmd=["adb","shell","am","instrument","-w","-e","class",CLASS,"-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
+                    if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]
+                    if expected_hz:cmd+=["-e","overlayExpectedHz",str(expected_hz)]
+                    with txt.open("w") as output:
+                        try:
+                            completed=subprocess.run(cmd+[RUNNER],stdout=output,stderr=subprocess.STDOUT,timeout=1200 if case["runKind"]=="endurance" else 240)
+                            if completed.returncode:output.write(f"\nPROCESS_RETURN_CODE={completed.returncode}\n")
+                        except subprocess.TimeoutExpired:output.write("\nWATCHDOG_TIMEOUT\n")
+                finally:
+                    time.sleep(.4);logger.terminate()
+                    try:logger.wait(5)
+                    except subprocess.TimeoutExpired:logger.kill();logger.wait()
+            if "PROCESS_RETURN_CODE=" in txt.read_text():raise ValueError("instrumentation returned nonzero")
+            data=parse_case(out,job,case,qemu)
+        except Exception as error:
+            if not txt.exists():txt.write_text(str(error)+"\n")
+            if not log.exists():log.write_text("")
+            data=dict(status="FAIL",error=str(error))
+            try:(out/f"{stem}.diagnostic.txt").write_text(adb("logcat","-d","-t","300",check=False))
+            except Exception:pass
+        records.append(dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)}))
+        print(f"{data['status']} {job['id']} {stem}: {data.get('activation',data.get('error',''))}",flush=True)
+        # Retain progressive manifests in case GitHub stops the runner.
+        shard=dict(schema=1,source=source,bundle=digest(bundle) if bundle else None,job=job,guest=guest,emulator=qemu,apks=apks,expected=inventory,records=records)
+        (out/"shard.json").write_text(json.dumps(shard,sort_keys=True)+"\n")
+    return all(r["status"]=="PASS" for r in records)
+
+def report(root,source,out):
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    wanted={j["id"]:j for j in matrix()["include"]};found=set();errors=[];results=[];bundle_ids=set();apk_ids=set()
+    for path in sorted(Path(root).glob("*/shard.json")):
+        try:
+            d=json.loads(path.read_text());job=d["job"];jid=job["id"]
+            require(jid in wanted and jid not in found and wanted[jid]==job,"unexpected/duplicate shard")
+            found.add(jid)
+            require(path.parent.name=="rust-feed-"+jid and d["source"]==source and d["emulator"] is True,"wrong run source")
+            require(d["guest"]==validate_guest(path.parent,job["profile_id"]),"wrong emulator guest")
+            require(re.fullmatch("[0-9a-f]{64}",d["bundle"]),"wrong bundle digest")
+            require(set(d["apks"])=={"debug","tests","benchmark"} and all(re.fullmatch("[0-9a-f]{64}",v) for v in d["apks"].values()),"wrong APK identity")
+            bundle_ids.add(d["bundle"]);apk_ids.add(json.dumps(d["apks"],sort_keys=True))
+            inventory=cases(job);require(d["expected"]==inventory,"wrong case plan")
+            for index,c in enumerate(inventory):
+                if index>=len(d["records"]):results.append(dict(job=job,case=c,status="MISSING"));continue
+                r=d["records"][index]
+                try:
+                    require(r["case"]==c,"case inventory mismatch")
+                    require(r["raw"]=={ext:digest(path.parent/f"{c['id']}.{ext}") for ext in ("txt","log")},"raw evidence hash mismatch")
+                    parsed=parse_case(path.parent,job,c)
+                    require(r["status"]=="PASS" and all(r[k]==v for k,v in parsed.items()),"sealed result mismatch")
+                    results.append(dict(job=job,case=c,**parsed))
+                except Exception as e:results.append(dict(job=job,case=c,status="FAIL",error=r.get("error",str(e))))
+            require(len(d["records"])<=len(inventory),"extra cases")
+        except Exception as e:errors.append(f"{path.parent.name}: {e}")
+    for jid in sorted(set(wanted)-found):
+        errors.append("missing shard "+jid)
+        results.extend(dict(job=wanted[jid],case=c,status="MISSING") for c in cases(wanted[jid]))
+    if len(bundle_ids)!=1 or len(apk_ids)!=1:errors.append("multiple/missing exact APK bundles")
+    comparisons=[];groups=defaultdict(list)
+    for r in results:
+        j=r["job"];groups[(j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],j["kind"])].append(r)
+    keys=("submitted_1x_per_s","submitted_15x_per_s","peak_pss_mib","pss_after_mib","cpu_core_pct")
+    for group,items in groups.items():
+        passed=[r for r in items if r["status"]=="PASS"]
+        ref={r["case"]["block"]:r for r in passed if r["case"]["variant"]=="native"}
+        for r in passed:
+            native=ref.get(r["case"]["block"])
+            if native and r is not native and r["fixtureSha256"]==native["fixtureSha256"]:
+                comparisons.append(dict(group=group,variant=r["case"]["variant"],block=r["case"]["block"],activation=r["activation"],delta={k:round(float(r["metrics"][k])-float(native["metrics"][k]),3) for k in keys},verdict="SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
+    # Incremental HUD cost against matching video-only source count; no false additive memory accounting.
+    off={(g[0],g[1],g[2],g[3]):next((r for r in items if r["status"]=="PASS"),None) for g,items in groups.items() if g[4]=="OFF" and g[5] in ("screen","quality")}
+    hud_cost=[]
+    for r in results:
+        j=r["job"];baseline=off.get((j["profile_id"],j["quality"],j["fps"],j["feeds"]))
+        if r["status"]=="PASS" and baseline and j["scope"]!="OFF" and j["kind"] in ("screen","quality") and r["fixtureSha256"]==baseline["fixtureSha256"]:
+            hud_cost.append(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],variant=r["case"]["variant"],delta={k:round(float(r["metrics"][k])-float(baseline["metrics"][k]),3) for k in keys}))
+    counts=dict(Counter(r["status"] for r in results))
+    summary=dict(source=source,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],comparisons=comparisons,hud_cost=hud_cost,results=results)
+    (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
+    with (out/"measurements.csv").open("w",newline="") as f:
+        metric_keys=sorted({k for r in results for k in r.get("metrics",{})})
+        w=csv.DictWriter(f,fieldnames=["profile","quality","fps","feeds","scope","kind","variant","block","status","activation","error","route","hardwareProof","fixtureSha256"]+["metric_"+k for k in metric_keys]);w.writeheader()
+        for r in results:
+            j=r["job"];c=r["case"]
+            w.writerow(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],kind=j["kind"],variant=c["variant"],block=c["block"],status=r["status"],activation=r.get("activation"),error=r.get("error"),route=r.get("route"),hardwareProof=r.get("hardwareProof"),fixtureSha256=r.get("fixtureSha256"),**{"metric_"+k:v for k,v in r.get("metrics",{}).items()}))
+    print(json.dumps(dict(planned_shards=len(wanted),observed_shards=len(found),counts=counts,errors=errors[:20])))
+    return not errors and counts.get("PASS",0)==summary["planned_cases"] and len(results)==summary["planned_cases"]
+
+def main():
+    action,*args=sys.argv[1:]
+    if action=="matrix":print(json.dumps(matrix(),separators=(",",":")))
+    elif action=="run":
+        jid,out,source,bundle=args
+        job=next(j for j in matrix()["include"] if j["id"]==jid)
+        sys.exit(0 if run_job(job,out,source,bundle) else 1)
+    elif action=="report":sys.exit(0 if report(*args) else 1)
+    elif action=="physical":
+        # Phone-compatible adb/aShell/Bugjaeger workflow: real hardware only.
+        # args: quality fps feeds scope kind output exact SHA expectedHz
+        quality,fps,feeds,scope,kind,out,source,hz=args
+        job=dict(id=f"physical-{quality}-{fps}-{feeds}-{scope}-{kind}",profile_id="physical",quality=quality,fps=int(fps),feeds=int(feeds),scope=scope,kind=kind)
+        require(scope in SCOPES and kind in ("screen","quality","repeat","endurance") and int(feeds) in range(1,9),"invalid physical request")
+        sys.exit(0 if run_job(job,out,source,None,True,float(hz)) else 1)
+    else:raise ValueError(action)
+if __name__=="__main__":main()

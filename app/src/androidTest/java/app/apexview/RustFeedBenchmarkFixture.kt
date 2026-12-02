@@ -74,7 +74,9 @@ internal class RustFeedBenchmarkFixture private constructor(
         return VideoScene(800f,600f,archive.width,archive.height,feeds,windows,
             atlasColumns=archive.atlasColumns,sourceCodedWidth=archive.sourceCodedWidth,
             sourceCodedHeight=archive.sourceCodedHeight,sourceDisplayWidth=archive.sourceDisplayWidth,
-            sourceDisplayHeight=archive.sourceDisplayHeight,sourceFrameRate=fps.toDouble()).also{
+            sourceDisplayHeight=archive.sourceDisplayHeight,
+            sourceRects=archive.mixedSourceRects.map{app.apexview.scene.VideoSourceRect(it.x,it.y,it.width,it.height)},
+            sourceFrameRate=fps.toDouble()).also{
             check(it.quads().size==feeds)
         }
     }
@@ -83,7 +85,7 @@ internal class RustFeedBenchmarkFixture private constructor(
     }
 
     companion object {
-        private const val LOGICAL_SECONDS=52
+        private const val LOGICAL_SECONDS=104
         private data class Box(val name:String,val start:Int,val end:Int)
         private fun boxes(bytes:ByteArray,start:Int=0,end:Int=bytes.size):List<Box>{
             val result=ArrayList<Box>();var at=start
@@ -115,7 +117,9 @@ internal class RustFeedBenchmarkFixture private constructor(
         }
 
         fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String):RustFeedBenchmarkFixture{
-            require(feeds in 1..8&&fps in setOf(25,50)&&quality in setOf("sd576","hd704","fhd1088"))
+            require(feeds in 1..8&&fps in setOf(25,50)&&quality in setOf("sd576","hd704","fhd1088","mixed"))
+            require(quality!="fhd1088"||feeds<=4)
+            require(quality=="sd576"||fps==50)
             val assets=instrumentation.context.assets
             val manifest=JSONObject(assets.open("rust-feed/manifest.json").bufferedReader().use{it.readText()})
             val records=manifest.getJSONArray("sources")
@@ -124,7 +128,8 @@ internal class RustFeedBenchmarkFixture private constructor(
             try{
                 val hashes=ArrayList<String>()
                 val inputs=(0 until feeds).map{i->
-                    val name="rust-feed/$quality/$fps/feed-$i.mp4"
+                    val sourceQuality=if(quality=="mixed")if(i==0)"fhd1088" else "sd576" else quality
+                    val name="rust-feed/$sourceQuality/$fps/feed-$i.mp4"
                     val metadata=(0 until records.length()).map{records.getJSONObject(it)}.single{it.getString("asset")==name}
                     val bytes=assets.open(name).use{it.readBytes()}
                     val digest=sha(bytes);require(digest==metadata.getString("sha256"));hashes.add(digest)
@@ -165,7 +170,7 @@ internal class RustFeedBenchmarkFixture private constructor(
                     HevcArchiveVodSession.Input("camera-$i",parsed,null,init,report,checkNotNull(parsed.segments.first().initializationSegment))
                 }
                 require(hashes.distinct().size==feeds){"Duplicated camera inputs"}
-                val digest=sha(("retime-v1|52|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
+                val digest=sha(("retime-v2|104|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
                 val session=HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()),inputs,"camera-0")
                 owner=session
                 session.configureNativeBudget(instrumentation.targetContext)

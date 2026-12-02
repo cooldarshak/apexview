@@ -500,10 +500,111 @@
       "instancing": true,
       "coordinated": true,
       "fineTower": true
+    },
+    {
+      "id": "engine_raw_markers_swappy",
+      "scopes": [
+        "MAP",
+        "TOWER",
+        "BOTH"
+      ],
+      "mapBackend": "GLES",
+      "towerBackend": "GLES",
+      "atlas": true,
+      "instancing": true,
+      "coordinated": true,
+      "fineTower": true,
+      "raw": true,
+      "swappy": true
+    },
+    {
+      "id": "engine_raw_markers_swappy_adpf",
+      "scopes": [
+        "MAP",
+        "TOWER",
+        "BOTH"
+      ],
+      "mapBackend": "GLES",
+      "towerBackend": "GLES",
+      "atlas": true,
+      "instancing": true,
+      "coordinated": true,
+      "fineTower": true,
+      "raw": true,
+      "hints": true,
+      "swappy": true
+    },
+    {
+      "id": "engine_raw_full_swappy",
+      "scopes": [
+        "MAP",
+        "TOWER",
+        "BOTH"
+      ],
+      "mapBackend": "GLES",
+      "towerBackend": "GLES",
+      "atlas": true,
+      "instancing": true,
+      "coordinated": true,
+      "fineTower": true,
+      "raw": true,
+      "fullRaw": true,
+      "swappy": true
+    },
+    {
+      "id": "engine_raw_full_swappy_adpf",
+      "scopes": [
+        "MAP",
+        "TOWER",
+        "BOTH"
+      ],
+      "mapBackend": "GLES",
+      "towerBackend": "GLES",
+      "atlas": true,
+      "instancing": true,
+      "coordinated": true,
+      "fineTower": true,
+      "raw": true,
+      "fullRaw": true,
+      "hints": true,
+      "swappy": true
+    },
+    {
+      "id": "engine_raw_combined_swappy",
+      "scopes": [
+        "BOTH"
+      ],
+      "mapBackend": "GLES",
+      "towerBackend": "GLES",
+      "atlas": true,
+      "instancing": true,
+      "coordinated": true,
+      "fineTower": true,
+      "raw": true,
+      "fullRaw": true,
+      "combinedRaw": true,
+      "swappy": true
+    },
+    {
+      "id": "engine_raw_combined_swappy_adpf",
+      "scopes": [
+        "BOTH"
+      ],
+      "mapBackend": "GLES",
+      "towerBackend": "GLES",
+      "atlas": true,
+      "instancing": true,
+      "coordinated": true,
+      "fineTower": true,
+      "raw": true,
+      "fullRaw": true,
+      "combinedRaw": true,
+      "hints": true,
+      "swappy": true
     }
   ],
   "notes": [
-    "Raw surface Swappy is not wired by production HostedHudOwner; do not claim it is active.",
+    "Raw Swappy is admitted on the real hosted surface; Swappy has one global owner, so two independent workers may only have partial activation. Do not rank partial activation as full.",
     "Swappy and partial damage are mutually exclusive by OverlayGlSprites admission.",
     "Full raw panels are TRACK-only; HWUI SurfacePackage is a separate Compose-host candidate.",
     "Fine tower is applicable only when tower is present and uses GLES.",

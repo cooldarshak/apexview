@@ -2,7 +2,7 @@
 """Generate distinct, motion-constrained clear HEVC camera assets for device Rust composition.
 
 Encode four independent one-second GOPs per source. Android retimes only the
-CMAF mfhd/tfdt to make a 52-second finite HLS timeline; no pre-composed atlas.
+CMAF mfhd/tfdt to make a 104-second finite HLS timeline; no pre-composed atlas.
 """
 import argparse
 import hashlib
@@ -64,7 +64,7 @@ def main():
         for fps in rates:
             digests=[r["sha256"] for r in rows if r["quality"]==q and r["fps"]==fps]
             if len(digests)!=n or len(set(digests))!=n: raise ValueError("duplicate or missing camera assets")
-    manifest=dict(schema=1,encoder="Kvazaar",logicalSeconds=52,motionConstraint="frametilemargin",sources=rows)
+    manifest=dict(schema=1,encoder="Kvazaar",logicalSeconds=104,motionConstraint="frametilemargin",sources=rows)
     (a.output/"rust-feed/manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
     print(json.dumps(dict(sources=len(rows),bytes=sum(r["bytes"] for r in rows),verified=True)))
 if __name__=="__main__":main()

@@ -129,7 +129,20 @@ class OverlayProductionComparisonAndroidTest {
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val preferences = activity.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
         val oldHints = preferences.getBoolean("overlayPerformanceHints", false)
-        val trial = mutableStateOf(Trial(OverlayRendererMode.COMPOSE, false, 0))
+        val selectedFeedTrial=if(feedProof){
+                val variants=JSONObject(instrumentation.context.assets.open("rust_feed_matrix_variants.json").bufferedReader().use{it.readText()}).getJSONArray("variants")
+                val selected=(0 until variants.length()).map{variants.getJSONObject(it)}.single{it.getString("id")==feedCase}
+                require((0 until selected.getJSONArray("scopes").length()).any{selected.getJSONArray("scopes").getString(it)==scope.name})
+                fun flag(name:String)=selected.optBoolean(name,false)
+                Trial(OverlayRendererMode.valueOf(selected.getString("mapBackend")),flag("hints"),1,
+                    map=MapTrial.valueOf(selected.optString("map","TRACK")),
+                    towerMode=OverlayRendererMode.valueOf(selected.getString("towerBackend")),
+                    atlas=flag("atlas"),instancing=flag("instancing"),damage=flag("damage"),
+                    coordinated=flag("coordinated"),rawSurface=flag("raw"),swappy=flag("swappy"),
+                    panelStrategy=selected.optInt("panelStrategy",0),fineTower=flag("fineTower")&&scope.tower,
+                    fullRaw=flag("fullRaw"),combinedRaw=flag("combinedRaw"))
+        }else null
+        val trial = mutableStateOf(selectedFeedTrial?:Trial(OverlayRendererMode.COMPOSE, false, 0))
         val measurement = AtomicReference<Measurements?>(null)
         val metricsThread = HandlerThread("OverlayComparisonMetrics").apply { start() }
         val frameListener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
@@ -160,6 +173,8 @@ class OverlayProductionComparisonAndroidTest {
         val bufferStarted=AtomicLong(-1L)
         val droppedFrameEvents=AtomicLong()
         val firstFrameMs=AtomicLong(-1L)
+        val prepareStarted=AtomicLong(-1L)
+        val decoderStartFrameMs=AtomicLong(-1L)
         val seekCodecStarted=AtomicLong(0L)
         val seekCodecTarget=AtomicLong(-1L)
         val seekCodecSamples=java.util.concurrent.ConcurrentLinkedQueue<Long>()
@@ -176,6 +191,17 @@ class OverlayProductionComparisonAndroidTest {
         try {
             OverlayAtlasExperiment.recording = recordOverlayProof
             if(feedProof){
+                val c=checkNotNull(selectedFeedTrial)
+                preferences.edit().putBoolean("overlayPerformanceHints",c.hints).apply()
+                OverlayAtlasExperiment.requested=c.atlas
+                OverlayAtlasExperiment.instancing=c.instancing
+                OverlayAtlasExperiment.damage=c.damage
+                OverlayAtlasExperiment.coordinated=c.coordinated
+                OverlayAtlasExperiment.rawSurface=c.rawSurface
+                OverlayAtlasExperiment.completeRawMap=c.fullRaw
+                OverlayAtlasExperiment.completeRawTower=c.fullRaw
+                OverlayAtlasExperiment.swappy=c.swappy
+                OverlayAtlasExperiment.fineTower=c.fineTower
                 val preparing=SystemClock.elapsedRealtime()
                 rustFixture=RustFeedBenchmarkFixture.open(instrumentation,feedCount,sourceFps,feedQuality)
                 archivePrepareMs=SystemClock.elapsedRealtime()-preparing
@@ -253,7 +279,13 @@ class OverlayProductionComparisonAndroidTest {
                     }
                 })
                 video = ProtectedDecoderSceneView(activity, protectedOutput = false).apply {
-                    onFirstFrame = { firstFrameMs.compareAndSet(-1L,SystemClock.elapsedRealtime()-coldStarted);ready.countDown() }
+                    onFirstFrame = {
+                        val now=SystemClock.elapsedRealtime()
+                        firstFrameMs.compareAndSet(-1L,now-coldStarted)
+                        val begin=prepareStarted.get()
+                        if(begin>=0)decoderStartFrameMs.compareAndSet(-1L,now-begin)
+                        ready.countDown()
+                    }
                     onClearVideoSubmittedForTest = { videoSubmissions.incrementAndGet() }
                     onClearVideoFlowForTest={outcome,ns,hz->activeFlow.get()?.observe(outcome,ns,hz)}
                     onClearVideoPresentedForTest={submit,present->activeFlow.get()?.observePresentation(submit,present)}
@@ -269,12 +301,13 @@ class OverlayProductionComparisonAndroidTest {
                     sourceFrameRate = sourceFps.toDouble())
                 video!!.bind(player, requireNotNull(videoScene), correlation = correlation)
                 overlay = ComposeView(activity).apply {
-                    setContent { AppTheme { val selection = trial.value; key(selection) { Fixture(selection.mode, selection.map, scope, selection.towerMode,
-                        if (longProof) ({ player.currentPosition.coerceAtLeast(0L) }) else null,
+                    setContent { AppTheme { val selection = trial.value; key(selection) { if(!feedProof||scope!=OverlayScope.OFF)Fixture(selection.mode, selection.map, scope, selection.towerMode,
+                        if (longProof) ({ player.currentPosition.coerceAtLeast(0L).let{if(feedProof)it%52_000L else it} }) else null,
                         selection.foreground, selection.rowOffscreen, historyProof, cadenceProof,
                         selection.intervalNs, selection.frozen,selection.panelStrategy,rawProof||feedProof,selection.combinedRaw) } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+                prepareStarted.set(SystemClock.elapsedRealtime())
                 player.prepare()
                 player.play()
             }
@@ -331,17 +364,7 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
             val candidatesForProof = if(feedProof){
-                val variants=JSONObject(instrumentation.context.assets.open("rust_feed_matrix_variants.json").bufferedReader().use{it.readText()}).getJSONArray("variants")
-                val selected=(0 until variants.length()).map{variants.getJSONObject(it)}.single{it.getString("id")==feedCase}
-                require((0 until selected.getJSONArray("scopes").length()).any{selected.getJSONArray("scopes").getString(it)==scope.name})
-                fun flag(name:String)=selected.optBoolean(name,false)
-                listOf(Trial(OverlayRendererMode.valueOf(selected.getString("mapBackend")),flag("hints"),1,
-                    map=MapTrial.valueOf(selected.optString("map","TRACK")),
-                    towerMode=OverlayRendererMode.valueOf(selected.getString("towerBackend")),
-                    atlas=flag("atlas"),instancing=flag("instancing"),damage=flag("damage"),
-                    coordinated=flag("coordinated"),rawSurface=flag("raw"),swappy=flag("swappy"),
-                    panelStrategy=selected.optInt("panelStrategy",0),fineTower=flag("fineTower")&&scope.tower,
-                    fullRaw=flag("fullRaw"),combinedRaw=flag("combinedRaw")))
+                listOf(checkNotNull(selectedFeedTrial))
             } else if(rawProof) {
                 val control=Trial(OverlayRendererMode.GLES,false,1)
                 listOf(control,control.copy(ordinal=2,rawSurface=true,fullRaw=true))+
@@ -513,13 +536,16 @@ class OverlayProductionComparisonAndroidTest {
                 val normalElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else normalStarted)
                 val normalLatched = latched.get() - (if (longProof) proofLatchBaseline else normalLatchBefore)
                 val normalFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
-                if(feedProof)Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=1x")
+                if(feedProof)instrumentation.runOnMainSync{
+                    val p=checkNotNull(activePlayer)
+                    Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=1x positionMs=${p.currentPosition} bufferedMs=${p.totalBufferedDuration}")
+                }
                 instrumentation.runOnMainSync { activePlayer?.pause() }
                 SystemClock.sleep(500)
                 val fastLatchBefore = latched.get()
                 val fastStarted = SystemClock.elapsedRealtime()
                 if(feedProof)Log.i("PitwallFeedBench","FEED_PHASE_BEGIN case=$feedCase speed=15x")
-                val fastBefore = startPhase(100L, 1.5f)
+                val fastBefore = startPhase(if(feedProof)58_100L else 100L, 1.5f)
                 waitPhase(if(longProof)phaseMs else 4_000L,1.5f)
                 val fast = if (longProof) {
                     (codecCallbacks.get() - fastBefore.first to videoSubmissions.get() - fastBefore.second).also {
@@ -529,7 +555,10 @@ class OverlayProductionComparisonAndroidTest {
                 val fastElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
                 val fastLatched = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
                 val fastFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
-                if(feedProof)Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=15x")
+                if(feedProof)instrumentation.runOnMainSync{
+                    val p=checkNotNull(activePlayer)
+                    Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=15x positionMs=${p.currentPosition} bufferedMs=${p.totalBufferedDuration}")
+                }
                 expectedHz?.let { hz ->
                     for (phase in listOf(normalFlow,fastFlow)) {
                         assertTrue("Requested display mode $hz Hz not held: "+phase.refreshMin+".."+phase.refreshMax,
@@ -620,7 +649,7 @@ class OverlayProductionComparisonAndroidTest {
                             "fixtureSha256=$fixtureSha sourceWidth=${checkNotNull(rustFixture).archive.sourceDisplayWidth} sourceHeight=${checkNotNull(rustFixture).archive.sourceDisplayHeight} "+
                             "atlasWidth=${scene.atlasWidth} atlasHeight=${scene.atlasHeight} windows=${scene.windows.size} distinctSources=${scene.windows.map{it.source}.distinct().size} "+
                             "players=1 peakDecoders=${peakDecoders.get()} activeDecoders=${activeDecoders.get()} decoderInitializations=${decoderInitializations.get()} decoderReleases=${decoderReleases.get()} decoder=$decoder hardware=${codec.isHardwareAccelerated} "+
-                            "archivePrepareMs=$archivePrepareMs startupMs=${firstFrameMs.get()} gcCount=${delta(gcBefore,"art.gc.gc-count")} gcMs=${delta(gcTimeBefore,"art.gc.gc-time")} allocatedBytes=${delta(allocationBefore,"art.gc.bytes-allocated")} "+
+                            "archivePrepareMs=$archivePrepareMs startupMs=${firstFrameMs.get()} decoderStartupMs=${decoderStartFrameMs.get()} gcCount=${delta(gcBefore,"art.gc.gc-count")} gcMs=${delta(gcTimeBefore,"art.gc.gc-time")} allocatedBytes=${delta(allocationBefore,"art.gc.bytes-allocated")} "+
                             "bufferEpisodes=${bufferCount.get()-buffersBefore} bufferingMs=${(bufferMs.get()-bufferTimeBefore+pendingBuffer).coerceAtLeast(0L)} droppedEvents=${droppedFrameEvents.get()-droppedBefore} "+
                             "seekCodecSamples=${seekTimes.size} seekCodecP95Ms=${percentile(seekTimes,95)} minChunkFresh=$minChunkSubmissions")
                     }
@@ -670,6 +699,7 @@ class OverlayProductionComparisonAndroidTest {
                 activity.finish()
             }
             rustFixture?.close()
+            if(feedProof)instrumentation.waitForIdleSync()
             OverlayAtlasExperiment.requested = false
             OverlayAtlasExperiment.instancing = false
             OverlayAtlasExperiment.damage = false
@@ -797,7 +827,7 @@ class OverlayProductionComparisonAndroidTest {
         }
         val initial = remember(motion) { motion.carsAt(0L).map { Car(it.number, it.x, it.y, it.state) } }
         var historyTower by remember(timing) { mutableStateOf<TowerSample?>(null) }
-        if (historyProof) LaunchedEffect(timing) {
+        if (historyProof && scope.tower) LaunchedEffect(timing) {
             val sampler = OverlayTowerSampler(timing, OverlayPerformanceProbe("history50-tower"), nativeRequested = true)
             val speeds = timing.speeds
             while (true) {

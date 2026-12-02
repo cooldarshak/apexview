@@ -280,6 +280,7 @@ jobs:
     outputs:
       stage_name: ${{ steps.stage_g0.outputs.name }}
       test_matrix: ${{ steps.test_matrix.outputs.matrix }}
+      rust_feed_matrix: ${{ steps.test_matrix.outputs.rust_matrix }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -296,6 +297,8 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_emulator_shards.py' -v
           python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
           echo "matrix=$(python3 scripts/emulator_shards.py matrix "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
+          python3 -m unittest discover -s scripts -p 'test_rust_feed_benchmark.py' -v
+          echo "rust_matrix=$(python3 scripts/rust_feed_benchmark.py matrix)" >> "$GITHUB_OUTPUT"
 
       - name: Enforce coordinated change contract before SDK/Gradle
         run: |
@@ -707,6 +710,11 @@ jobs:
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_25fps.mp4" 25
 
+      - name: Generate verified independent camera inputs for Rust feed matrix
+        if: inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true
+        timeout-minutes: 25
+        run: python3 tools/generate_rust_feed_benchmark.py "$RUNNER_TEMP/apexview-hevc-tile-fixtures" --jobs 2
+
       - name: Stage identical Swappy JNI inputs for both proof APKs
         if: inputs.android_emulator_proof_only == true
         run: |
@@ -1099,6 +1107,96 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  rust_feed_matrix:
+    name: Rust feeds ${{ matrix.id }}
+    needs: build
+    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.build.outputs.rust_feed_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download exact build's encrypted internal test bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs and check manifest
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+            echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
+          fi
+      - name: Execute all independent Rust feed benchmark cases
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUST_FEED_JOB: ${{ matrix.id }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/rust_feed_benchmark.py run "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-feed-${{ matrix.id }}
+          path: ${{ runner.temp }}/rust-feed
+          if-no-files-found: error
+          retention-days: 14
+
+  rust_feed_report:
+    needs: [build, rust_feed_matrix]
+    if: ${{ always() && inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-feed-*
+          path: ${{ runner.temp }}/rust-feed-results
+      - name: Verify exact inventory and retain every failed and successful result
+        run: python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-feed-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-feed-summary"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-feed-complete-comparison
+          path: ${{ runner.temp }}/rust-feed-summary
+          if-no-files-found: error
+          retention-days: 14
+
   hud_select:
     needs: [build, g0_emulator]
     if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
@@ -1202,7 +1300,7 @@ jobs:
 
   g0_publish:
     name: G.0 final APK publication gate
-    needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep]
+    needs: [build, g0_emulator, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1245,9 +1343,13 @@ jobs:
         env:
           SELECT_RESULT: ${{ needs.hud_select.result }}
           DEEP_RESULT: ${{ needs.hud_deep.result }}
+          RUST_FEED_RESULT: ${{ needs.rust_feed_matrix.result }}
+          RUST_REPORT_RESULT: ${{ needs.rust_feed_report.result }}
         run: |
           test "$SELECT_RESULT" = success
           test "$DEEP_RESULT" = success
+          test "$RUST_FEED_RESULT" = success
+          test "$RUST_REPORT_RESULT" = success
       - uses: actions/download-artifact@v4
         if: ${{ inputs.hud_deep_proof == true }}
         with:
