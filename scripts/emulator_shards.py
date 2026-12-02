@@ -14,6 +14,7 @@ PROFILES = {
 SHARDS = ("integration", "smoke25", "long50", "history50", "cadence50",
           "hud-map50", "hud-tower50", "hud-combined50",
           "hud-map25", "hud-tower25", "hud-combined25", "raw50", "raw25")
+CRITICAL_MODES={"integration","minified","route-soak","tls-only"}
 FULL_SCOPES = ("BOTH", "MAP", "TOWER", "OFF")
 FULL_SHARDS = tuple(f"full{fps}-{scope.lower()}" for fps in (25,50) for scope in FULL_SCOPES)
 SHARDS += FULL_SHARDS
@@ -243,9 +244,12 @@ def seal(root, profile, mode, proof, source, bundle):
         reports={p.name:digest(p) for p in sorted(root.glob("pitwall-overlay-production-*.txt"))})
     (root/"pitwall-shard-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
 
-def verify(root,layout,proof,source):
+def verify(root,layout,proof,source,scope="full"):
+    require(scope in ("full","repair"),"unknown verification scope")
+    require(scope!="repair" or (layout=="parallel" and proof),"repair verification requires non-publishable parallel proof")
     root=Path(root)
-    wanted={(r["profile_id"],r["mode"]):r for r in matrix(layout,proof)["include"]}
+    wanted={(r["profile_id"],r["mode"]):r for r in matrix(layout,proof)["include"]
+            if scope=="full" or r["mode"] in CRITICAL_MODES}
     found={}
     for path in root.glob("*/pitwall-shard-manifest.json"):
         d=json.loads(path.read_text()); k=(d["profile"],d["mode"])
@@ -265,7 +269,7 @@ def verify(root,layout,proof,source):
     require(set(found)==set(wanted),"missing emulator shard")
     require(len({d["bundle"] for d in found.values()})==1,"different staged APK bundles")
     require(len({json.dumps(d["apks"],sort_keys=True) for d in found.values()})==1,"different actual APK files")
-    if layout!="serial":
+    if scope=="full" and layout!="serial":
         for profile in ("phone31","tv31-lowram"):
             split=[found[profile,s] for s in shards(proof)]
             require(Counter(g for d in split for g in d["gates"])==Counter(expected_gates("full",proof)),
@@ -287,11 +291,11 @@ def verify(root,layout,proof,source):
         require(Counter((r[0].split(".")[-1],r[1],r[2]) for r in records)==Counter(tuple(g.split("|")[:3]) for g in d["gates"]),"timing gate inventory mismatch")
         timing_summary.setdefault(profile,{})[mode]=sum(int(r[3]) for r in records)
     print(json.dumps({"gate_seconds":timing_summary,"scope":"SUM_INSTRUMENTATION_GATE_SECONDS_NOT_CI_WALL_TIME"},sort_keys=True))
-    print(f"PASS: {len(found)} complete exact-source emulator artifacts ({layout})")
+    print(f"PASS: {len(found)} complete exact-source emulator artifacts ({layout}; {scope})")
 
 if __name__=="__main__":
     action,*args=sys.argv[1:]
     if action=="matrix": print(json.dumps(matrix(args[0],args[1]=="1"),separators=(",",":")))
     elif action=="seal": seal(args[0],args[1],args[2],args[3]=="1",args[4],args[5])
-    elif action=="verify": verify(args[0],args[1],args[2]=="1",args[3])
+    elif action=="verify": verify(args[0],args[1],args[2]=="1",args[3],*args[4:])
     else: raise ValueError(action)

@@ -77,4 +77,45 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(1,progress["attempted"])
             self.assertEqual(worker["logical_ids"][:1],progress["failed"])
 
+    def test_repair_keeps_failed_worker_sequence_and_phone_separate(self):
+        workers=c.plan("rust",tier="repair")["include"]
+        self.assertEqual(2,len(workers))
+        for worker in workers:
+            self.assertEqual([i for i in c.rust.REPAIR_IDS if i.startswith(worker["profile_id"])],worker["logical_ids"])
+
+    def test_partial_history_keeps_only_complete_passed_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            jobs=c.rust.matrix("focused")["include"][:3]
+            ids=[j["id"] for j in jobs]
+            rows=[dict(job=j,case=case,status="PASS" if index==0 else "FAIL") for index,j in enumerate(jobs[:2]) for case in c.rust.cases(j)]
+            summary=root/"summary.json"
+            summary.write_text(c.json.dumps(dict(source="source",research_tier="focused",results=rows)))
+            inv=root/"worker-timing-inventory.json"
+            inv.write_text(c.json.dumps({"worker":dict(source="source",planned=ids,attempted=2,failed=ids[1:2],shard_seconds={ids[0]:10,ids[1]:500})}))
+            out=root/"history.json"
+            c.partial_timing_history(root,summary,out,"focused","source")
+            self.assertEqual({ids[0]:10},c.json.loads(out.read_text())["seconds"])
+            with self.assertRaisesRegex(ValueError,"source/tier"):
+                c.partial_timing_history(root,summary,out,"focused","wrong")
+            bad=c.json.loads(inv.read_text());bad["worker"]["planned"].append(ids[0]);inv.write_text(c.json.dumps(bad))
+            with self.assertRaisesRegex(ValueError,"inventory"):
+                c.partial_timing_history(root,summary,out,"focused","source")
+
+    def test_seed_is_partial_scheduling_only_and_cache_overrides(self):
+        seed=c.json.loads(Path(c.__file__).with_name("ci_rust_timing_seed.json").read_text())
+        expected={j["id"] for j in c.rust.matrix("focused")["include"]}
+        self.assertEqual(202,len(seed["seconds"]))
+        self.assertTrue(set(seed["seconds"])<=expected)
+        self.assertEqual("SCHEDULING_ONLY_PARTIAL_ALLOWED",seed["qualification"])
+        k=next(iter(seed["seconds"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"cache.json"
+            path.write_text(c.json.dumps(dict(schema=1,tier="focused",seconds={k:123})))
+            with patch.dict(c.os.environ,{"PITWALL_CI_TIMING_PATH":str(path)}):
+                weights=c.historical_weights("focused")
+                self.assertEqual(123,weights[k])
+                self.assertEqual(set(seed["seconds"]),set(weights))
+                self.assertEqual({},c.historical_weights("repair"))
+
 if __name__=="__main__":unittest.main()

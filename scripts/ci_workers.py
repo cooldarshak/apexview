@@ -12,7 +12,7 @@ import emulator_shards as g0
 import rust_feed_benchmark as rust
 
 G0_WORKERS_PER_PROFILE = 10
-CRITICAL_MODES={"integration","minified","route-soak","tls-only"}
+CRITICAL_MODES=g0.CRITICAL_MODES
 
 def weight(kind, row):
     if kind == "rust":
@@ -38,13 +38,19 @@ def row_id(kind, row):
     return row["id"] if kind == "rust" else row["artifact_id"]
 
 def historical_weights(tier):
+    def read(path):
+        try:
+            d=json.loads(Path(path).read_text())
+            if d.get("schema")!=1 or d.get("tier")!=tier:return {}
+            return {k:float(v) for k,v in d["seconds"].items() if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and 1<=v<=18000}
+        except (OSError,ValueError,KeyError,TypeError):return {}
+    # B1015 passed shard wall times are scheduling hints, not evidence.
+    # Fresh cache observations override the checked-in seed; missing jobs
+    # still receive conservative formula weights.
+    weights=read(Path(__file__).with_name("ci_rust_timing_seed.json"))
     path=os.environ.get("PITWALL_CI_TIMING_PATH")
-    if not path:return {}
-    try:
-        d=json.loads(Path(path).read_text())
-        if d.get("schema")!=1 or d.get("tier")!=tier:return {}
-        return {k:float(v) for k,v in d["seconds"].items() if isinstance(v,(int,float)) and math.isfinite(v) and 1<=v<=18000}
-    except (OSError,ValueError,KeyError,TypeError):return {}
+    if path:weights.update(read(path))
+    return weights
 
 def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
     rows = logical(kind, layout, proof,tier)
@@ -64,7 +70,11 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
         cap=900 if kind=="rust" and tier in ("focused","quick") else 1200 if kind=="rust" else 1080
         bins=[]
         ordered=sorted(group,key=lambda r:(-estimate(r),row_id(kind,r)))
-        if (kind=="g0perf" or (kind=="rust" and tier=="focused")) and group:
+        if kind=="rust" and tier=="repair":
+            # Keep the TV sequence intact to reproduce cumulative emulator loss.
+            # Separate phone guest; neither group becomes research evidence.
+            bins=[{"rows":group,"seconds":sum(estimate(r) for r in group)}]
+        elif (kind=="g0perf" or (kind=="rust" and tier=="focused")) and group:
             # Two profiles share the 20 standard slots. LPT balances the actual
             # measured (or forecast Rust) shard times instead of a long tail.
             bins=[{"rows":[],"seconds":0} for _ in range(min(G0_WORKERS_PER_PROFILE,len(group)))]
@@ -194,6 +204,47 @@ def timing_history(root, out, tier):
     if set(seconds)!=expected or len(sources)!=1:raise ValueError("incomplete timing inventory")
     Path(out).write_text(json.dumps(dict(schema=1,tier=tier,seconds=seconds)))
 
+def partial_timing_history(root, summary_path, out, tier, source):
+    """Scheduling hints only; a failed research run remains failed.
+    Accept only complete, successfully re-parsed individual shards from
+    the exact report source, and never include missing/failed durations.
+    """
+    if tier=="repair":raise ValueError("repair timings are not full research history")
+    root=Path(root)
+    summary=json.loads(Path(summary_path).read_text())
+    if summary["source"]!=source or summary["research_tier"]!=tier:
+        raise ValueError("wrong timing evidence source/tier")
+    expected={j["id"]:j for j in rust.matrix(tier)["include"]}
+    accepted={}
+    for row in summary["results"]:
+        jid=row["job"]["id"]
+        if jid not in expected or row["job"]!=expected[jid]:
+            raise ValueError("unexpected timing evidence job")
+        accepted.setdefault(jid,[]).append(row)
+    eligible={jid for jid,rows in accepted.items()
+              if all(r["status"]=="PASS" for r in rows)
+              and [r["case"] for r in rows]==rust.cases(expected[jid])}
+    raw=json.loads((root/"worker-timing-inventory.json").read_text())
+    seconds={};planned=set()
+    for progress in raw.values():
+        ids=progress["planned"]
+        if progress["source"]!=source or len(ids)!=len(set(ids)) or planned.intersection(ids) or not set(ids)<=set(expected):
+            raise ValueError("wrong timing worker inventory")
+        planned.update(ids)
+        attempted=progress["attempted"]
+        timings=progress["shard_seconds"]
+        if not 0<=attempted<=len(ids) or set(timings)!=set(ids[:attempted]) or not set(progress["failed"])<=set(timings):
+            raise ValueError("wrong timing attempt inventory")
+        for jid,v in timings.items():
+            if jid not in eligible or jid in progress["failed"]:continue
+            if not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or not 1<=v<=18000:
+                raise ValueError("invalid timing")
+            seconds[jid]=v
+    if not seconds:raise ValueError("no eligible scheduling timings")
+    Path(out).write_text(json.dumps(dict(schema=1,tier=tier,seconds=seconds,source=source,qualification="SCHEDULING_ONLY_PARTIAL_ALLOWED")))
+    print(f"Retained {len(seconds)}/{len(expected)} verified scheduling weights")
+
+
 def main():
     action,*args=sys.argv[1:]
     if action=="plan":
@@ -207,5 +258,6 @@ def main():
         print(f"Research tier: {tier}; {sum(len(rust.cases(r)) for r in rows)} cases; {len(workers)} workers; longest estimated workload {max(w['estimated_seconds'] for w in workers)/60:.1f} min; aggregate estimated runner hours {sum(w['estimated_seconds'] for w in workers)/3600:.1f}. Not a wall-clock guarantee.")
     elif action=="flatten": flatten(args[0])
     elif action=="timing-history":timing_history(*args)
+    elif action=="partial-timing-history":partial_timing_history(*args)
     else: raise ValueError(action)
 if __name__=="__main__":main()

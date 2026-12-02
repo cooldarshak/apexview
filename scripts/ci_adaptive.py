@@ -289,18 +289,26 @@ def verify_decision(evidence,endurance,source):
         "decision artifact stage inventory incomplete")
     return True
 
+def schedule(jobs):
+    # Prioritize longest indivisible matched blocks, without changing
+    # canonical selection, case order, or reproducible decision evidence.
+    def seconds(job):
+        return sum(600 if c["runKind"]=="endurance" else rust.phase_ms(job,c)*2/1000 for c in rust.cases(job))
+    return sorted(jobs,key=lambda j:(-seconds(j),j["profile_id"],j["id"]))
+
+
 def main():
     action,*args=sys.argv[1:]
     if action=="select":
         summary,source,out=args
         result=select(json.loads(Path(summary).read_text()),source)
         Path(out).write_text(json.dumps(result,indent=2)+"\n")
-        print(json.dumps({"include":result["jobs"]},separators=(",",":")))
+        print(json.dumps({"include":schedule(result["jobs"])},separators=(",",":")))
     elif action=="select-endurance":
         summary,selection,source,out=args
         result=select_endurance(json.loads(Path(summary).read_text()),json.loads(Path(selection).read_text()),source)
         Path(out).write_text(json.dumps(result,indent=2)+"\n")
-        print(json.dumps({"include":result["jobs"]},separators=(",",":")))
+        print(json.dumps({"include":schedule(result["jobs"])},separators=(",",":")))
     elif action=="decision":
         screen,repeat,repeat_plan,endurance,endurance_plan,source,out=args
         docs=[json.loads(Path(p).read_text()) for p in (screen,repeat,repeat_plan,endurance,endurance_plan)]

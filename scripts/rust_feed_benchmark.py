@@ -73,7 +73,33 @@ def expand_focused(jobs):
                     focused_variants=["compose_"+style,"native_"+style,"engine_"+style]))
     return expanded
 
+# Explicit CI repair proof, not a research tier for architecture selection.
+# Preserve the failed B1015 TV worker sequence, including the cases after
+# emulator loss, and independent phone controls. Full focused inventory stays intact.
+REPAIR_IDS=(
+    "tv31-lowram-sd576-50fps-8feed-both-screen-exp04",
+    "tv31-lowram-sd576-25fps-1feed-map-screen",
+    "tv31-lowram-sd576-50fps-1feed-map-screen",
+    "tv31-lowram-sd576-50fps-4feed-both-screen-exp05",
+    "tv31-lowram-sd576-50fps-7feed-map-screen",
+    "tv31-lowram-fhd1088-50fps-1feed-map-quality",
+    "tv31-lowram-fhd1088-50fps-1feed-tower-quality",
+    "tv31-lowram-fhd1088-50fps-4feed-map-quality",
+    "tv31-lowram-hd704-50fps-8feed-off-quality",
+    "tv31-lowram-sd576-25fps-3feed-tower-screen",
+    "tv31-lowram-sd576-25fps-7feed-both-screen",
+    "tv31-lowram-sd576-50fps-6feed-off-screen",
+    "phone31-sd576-50fps-7feed-map-screen",
+    "phone31-sd576-50fps-8feed-both-screen",
+    "phone31-sd576-50fps-1feed-off-screen",
+)
+
+
 def matrix(tier="exhaustive"):
+    if tier=="repair":
+        focused={j["id"]:j for j in matrix("focused")["include"]}
+        require(len(REPAIR_IDS)==len(set(REPAIR_IDS)) and set(REPAIR_IDS)<=set(focused),"repair inventory drift")
+        return {"include":[focused[jid] for jid in REPAIR_IDS]}
     require(tier in ("focused","quick","screen","exhaustive"),"invalid research tier")
     jobs=[]
     def add(profile,quality,fps,feeds,scope,kind):
@@ -614,7 +640,7 @@ def report(root,source,out,tier="exhaustive",selection=None):
             if not any(all(x<=y for x,y in zip(values(o),a)) and any(x<y for x,y in zip(values(o),a)) for o in eligible if o is not r):
                 shortlist.append(dict(group=group,shard=shard,variant=r["case"]["variant"],metrics=r["metrics"],qualification="REQUIRES_REPEATED_FULL_DURATION"))
     counts=dict(Counter(r["status"] for r in results))
-    summary=dict(source=source,research_tier=tier,qualification="FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SELECTED_REPEATS_NOT_EXHAUSTIVE" if tier=="adaptive" else "SHORT_SCREEN_NOT_ACCEPTANCE",bundle=next(iter(bundle_ids)) if len(bundle_ids)==1 else None,apks=json.loads(next(iter(apk_ids))) if len(apk_ids)==1 else None,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
+    summary=dict(source=source,research_tier=tier,qualification="TARGETED_CI_REPAIR_ONLY_NOT_DECISION_EVIDENCE" if tier=="repair" else "FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SELECTED_REPEATS_NOT_EXHAUSTIVE" if tier=="adaptive" else "SHORT_SCREEN_NOT_ACCEPTANCE",bundle=next(iter(bundle_ids)) if len(bundle_ids)==1 else None,apks=json.loads(next(iter(apk_ids))) if len(apk_ids)==1 else None,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     with (out/"measurements.csv").open("w",newline="") as f:
         metric_keys=sorted({k for r in results for k in r.get("metrics",{})})

@@ -137,3 +137,22 @@ class ShardsTest(unittest.TestCase):
             report.write_text(raw)
             p.unlink()
             with self.assertRaises(ValueError): verify(root,"equivalence",True,"source")
+
+    def test_repair_g0_scope_never_satisfies_full_gate(self):
+        with TemporaryDirectory() as tmp:
+            import shutil
+            from emulator_shards import CRITICAL_MODES
+            root=Path(tmp)
+            self.fixture(root,"parallel",True)
+            for r in matrix("parallel",True)["include"]:
+                if r["mode"] not in CRITICAL_MODES:
+                    shutil.rmtree(root/f'g0-instrumentation-api-{r["api"]}-{r["artifact_id"]}')
+            verify(root,"parallel",True,"source","repair")
+            with self.assertRaisesRegex(ValueError,"missing emulator shard"):
+                verify(root,"parallel",True,"source")
+            with self.assertRaisesRegex(ValueError,"non-publishable"):
+                verify(root,"parallel",False,"source","repair")
+            p=next(root.glob("*/pitwall-shard-manifest.json"))
+            p.unlink()
+            with self.assertRaisesRegex(ValueError,"missing emulator shard"):
+                verify(root,"parallel",True,"source","repair")

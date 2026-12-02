@@ -319,11 +319,18 @@ def finish(root,selection,screen,layout,source,output):
     Path(output).write_text(json.dumps(dict(source=source,bundle=s["bundle"],
         decisions=s["decisions"],results=found),indent=2)+"\n")
 
+def schedule(jobs):
+    # Long thermal jobs run first instead of waiting behind two waves
+    # of repeat jobs. Keep the exact selection and all paired blocks intact.
+    weights={"thermal":40,"repeat":12,"endurance":10}
+    return sorted(jobs,key=lambda j:(-weights[j["kind"]],j["source_fps"],j["profile_id"],j["id"]))
+
+
 if __name__=="__main__":
     action,*a=sys.argv[1:]
     if action=="select":
         result=select(*a[:3]); Path(a[3]).write_text(json.dumps(result,sort_keys=True)+"\n")
-        print("matrix="+json.dumps({"include":result["include"]},separators=(",",":")))
+        print("matrix="+json.dumps({"include":schedule(result["include"])},separators=(",",":")))
     elif action=="seal": seal(*a)
     elif action=="finish": finish(*a)
     else: raise ValueError(action)

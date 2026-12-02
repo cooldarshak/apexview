@@ -183,3 +183,21 @@ class EmulatorRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch.object(b,"ci_recovery_enabled",return_value=True),patch.object(b,"emulator_gone",return_value=False),patch.object(b,"restart_ci_emulator") as restart,patch.object(b,"_run_job",return_value=False):
             self.assertFalse(b.run_job({"id":"case"},tmp,"source","bundle"))
             restart.assert_not_called()
+
+class RepairInventoryTests(unittest.TestCase):
+    def test_repair_is_exact_focused_subset_not_full_research(self):
+        full=b.matrix("focused")["include"]
+        repair=b.matrix("repair")["include"]
+        self.assertEqual(list(b.REPAIR_IDS),[j["id"] for j in repair])
+        self.assertEqual(15,len(repair))
+        self.assertTrue(all(j in full for j in repair))
+        self.assertEqual(562,sum(len(b.cases(j)) for j in full))
+        self.assertIn("tv31-lowram-sd576-50fps-7feed-map-screen",b.REPAIR_IDS)
+        self.assertTrue(all(j["tier"]=="focused" for j in repair))
+    def test_empty_repair_report_stays_failed_and_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertFalse(b.report(root,"source",root/"summary","repair"))
+            report=json.loads((root/"summary"/"summary.json").read_text())
+            self.assertEqual("TARGETED_CI_REPAIR_ONLY_NOT_DECISION_EVIDENCE",report["qualification"])
+            self.assertEqual(report["planned_cases"],report["counts"]["MISSING"])

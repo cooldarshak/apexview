@@ -36,9 +36,9 @@ on:
         type: boolean
         default: true
       rust_research_tier:
-        description: "Focused phone/TV memory matrix, legacy Quick, all renderer screen, or exhaustive research"
+        description: "Focused/full research or targeted repair (non-publishable; adaptive and HUD deep disabled)"
         type: choice
-        options: [focused, quick, screen, exhaustive]
+        options: [focused, quick, screen, exhaustive, repair]
         default: focused
       rust_adaptive_proof:
         description: "After focused/quick/all-renderer screening, repeat matched active candidates and run endurance"
@@ -65,6 +65,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  validate_repair_dispatch:
+    name: Validate targeted repair dispatch contract
+    if: ${{ inputs.rust_research_tier == 'repair' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      EMULATOR_PROOF: ${{ inputs.android_emulator_proof_only }}
+      RUST_PROOF: ${{ inputs.rust_feed_matrix_proof }}
+      HUD_DEEP: ${{ inputs.hud_deep_proof }}
+      TEST_LAYOUT: ${{ inputs.android_test_layout }}
+      HOST_ONLY: ${{ inputs.host_proof_only }}
+      UNIT_ONLY: ${{ inputs.android_unit_proof_only }}
+    steps:
+      - name: Reject conflicting flags or branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/feature/architecture-g-rust-stitching
+          test "$EMULATOR_PROOF" = true
+          test "$RUST_PROOF" = true
+          test "$HUD_DEEP" = false
+          test "$TEST_LAYOUT" = parallel
+          test "$HOST_ONLY" = false
+          test "$UNIT_ONLY" = false
+
   m75_host_proof:
     name: M75 isolated native stitching proof (no APK)
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}
@@ -96,11 +120,11 @@ jobs:
       - name: Read M75 runner image version
         id: m75_runner_image
         run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
-      - name: Restore pinned Kvazaar cache for M75
-        uses: actions/cache/restore@v4
+      - name: Restore and save shared pinned Kvazaar cache for M75
+        uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pitwall-kvazaar-tool
-          key: pitwall-kvazaar-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.m75_runner_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
+          key: pitwall-kvazaar-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.m75_runner_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
       - name: Install pinned host Rust compiler and HEVC tools
         run: |
           set -euo pipefail
@@ -121,7 +145,7 @@ jobs:
             git -C "$source_dir" checkout --detach FETCH_HEAD
             test "$(git -C "$source_dir" rev-parse HEAD)" = "$pin"
             cmake -S "$source_dir" -B "$source_dir/ci-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGIT_SUBMODULE=OFF
-            cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel "$PITWALL_BUILD_WORKERS"
+            cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel "$(nproc)"
             install -m 755 "$source_dir/src/kvazaar" "$tool_dir/kvazaar"
           fi
           "$tool_dir/kvazaar" --version
@@ -342,6 +366,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 2
+
+      - name: Validate repair dispatch scope before any compilation
+        if: ${{ inputs.rust_research_tier == 'repair' }}
+        env:
+          EMULATOR_PROOF: ${{ inputs.android_emulator_proof_only }}
+          RUST_PROOF: ${{ inputs.rust_feed_matrix_proof }}
+          HUD_DEEP: ${{ inputs.hud_deep_proof }}
+          TEST_LAYOUT: ${{ inputs.android_test_layout }}
+        run: |
+          set -euo pipefail
+          test "$EMULATOR_PROOF" = true
+          test "$RUST_PROOF" = true
+          test "$HUD_DEEP" = false
+          test "$TEST_LAYOUT" = parallel
+          echo "TARGETED CI REPAIR ONLY: no full research or APK publication; adaptive and standalone HUD deep stages are not executed." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore historical Rust worker durations
         uses: actions/cache/restore@v4
@@ -1375,7 +1414,7 @@ jobs:
   g0_emulator:
     name: G.0 worker ${{ matrix.id }}
     needs: [build, g0_critical]
-    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
+    if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
@@ -1559,11 +1598,17 @@ jobs:
         run: python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-feed-results"
       - name: Verify exact inventory and retain every failed and successful result
         run: python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-feed-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-feed-summary" "${{ inputs.rust_research_tier || 'focused' }}"
-      - name: Collect successful first-attempt worker timings
-        if: success() && github.run_attempt == 1
-        run: python3 scripts/ci_workers.py timing-history "$RUNNER_TEMP/rust-feed-results" "$RUNNER_TEMP/rust-worker-history.json" "${{ inputs.rust_research_tier || 'focused' }}"
+      - name: Collect complete passing shard timings even when another shard failed
+        id: timing_history
+        if: ${{ !cancelled() && github.run_attempt == 1 && inputs.rust_research_tier != 'repair' }}
+        continue-on-error: true # scheduling hints are not acceptance evidence
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_workers.py partial-timing-history "$RUNNER_TEMP/rust-feed-results" "$RUNNER_TEMP/rust-feed-summary/summary.json" "$RUNNER_TEMP/rust-worker-history.json" "${{ inputs.rust_research_tier || 'focused' }}" "$GITHUB_SHA"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Save measured scheduling weights
-        if: success() && github.run_attempt == 1
+        if: ${{ !cancelled() && steps.timing_history.outputs.ready == 'true' }}
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/rust-worker-history.json
@@ -1580,7 +1625,7 @@ jobs:
   rust_adaptive_select:
     name: Select matched active Rust candidates
     needs: [rust_feed_report]
-    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && needs.rust_feed_report.result == 'success' }}
+    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_feed_report.result == 'success' }}
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -1716,7 +1761,7 @@ jobs:
   rust_endurance_select:
     name: Select sustained Rust comparisons
     needs: [rust_adaptive_report]
-    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && needs.rust_adaptive_report.result == 'success' }}
+    if: ${{ inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_adaptive_report.result == 'success' }}
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -1977,8 +2022,8 @@ jobs:
           if-no-files-found: error
 
   g0_publish:
-    name: G.0 final APK publication gate
-    needs: [build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
+    name: ${{ inputs.rust_research_tier == 'repair' && 'Targeted CI repair evidence gate' || 'G.0 final APK publication gate' }}
+    needs: [validate_repair_dispatch, build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
     if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -2009,6 +2054,8 @@ jobs:
           SOAK_RESULT: ${{ needs.g0_soak.result }}
           HAS_SOAK: ${{ needs.build.outputs.has_soak }}
           MATRIX_RESULT: ${{ needs.g0_emulator.result }}
+          RESEARCH_TIER: ${{ inputs.rust_research_tier || 'focused' }}
+          REPAIR_DISPATCH_RESULT: ${{ needs.validate_repair_dispatch.result }}
           M75_RESULT: ${{ needs.m75_host_proof.result }}
           M66_RESULT: ${{ needs.m66_allocator_proof.result }}
         run: |
@@ -2021,16 +2068,27 @@ jobs:
             test "$HAS_SOAK" = false
             test "$SOAK_RESULT" = skipped
           fi
-          test "$MATRIX_RESULT" = success
+          if [ "$RESEARCH_TIER" = repair ]; then
+            test "$REPAIR_DISPATCH_RESULT" = success
+            test "$MATRIX_RESULT" = skipped
+          else
+            test "$MATRIX_RESULT" = success
+          fi
           test "$M75_RESULT" = success
           test "$M66_RESULT" = success
       - name: Verify exact-source complete test and raw trial inventory
         env:
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           MINIFIED_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
+          RESEARCH_TIER: ${{ inputs.rust_research_tier || 'focused' }}
         run: |
-          python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA"
-          python3 scripts/analyze_hud_candidates.py "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA" "$RUNNER_TEMP/pitwall-hud-comparison.json"
+          set -euo pipefail
+          if [ "$RESEARCH_TIER" = repair ]; then
+            python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA" repair
+          else
+            python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA"
+            python3 scripts/analyze_hud_candidates.py "$RUNNER_TEMP/g0-instrumentation-reports" "$TEST_LAYOUT" "$MINIFIED_PROOF" "$GITHUB_SHA" "$RUNNER_TEMP/pitwall-hud-comparison.json"
+          fi
       - name: Require requested deep proof
         if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true }}
         env:
@@ -2048,7 +2106,7 @@ jobs:
           test "$RUST_FEED_RESULT" = success
           test "$RUST_REPORT_RESULT" = success
       - name: Require requested adaptive comparisons
-        if: ${{ inputs.android_emulator_proof_only == true && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' }}
+        if: ${{ inputs.android_emulator_proof_only == true && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' }}
         env:
           SELECT_RESULT: ${{ needs.rust_adaptive_select.result }}
           HAS_CANDIDATES: ${{ needs.rust_adaptive_select.outputs.has_candidates }}
@@ -2092,6 +2150,7 @@ jobs:
           path: ${{ runner.temp }}/hud-deep-comparison.json
           if-no-files-found: error
       - name: Retain matched HUD screening report
+        if: ${{ inputs.rust_research_tier != 'repair' }}
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-hud-comparison
@@ -2108,8 +2167,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci_adaptive.py verify-decision "$RUNNER_TEMP/verified-rust-endurance/decision-evidence.json" "$RUNNER_TEMP/verified-rust-endurance/summary.json" "$GITHUB_SHA"
+      - name: Record targeted repair completion
+        if: ${{ success() && inputs.rust_research_tier == 'repair' }}
+        run: echo 'TARGETED CI REPAIR PASSED. Full G.0 performance, complete Rust research, adaptive, endurance and standalone HUD decision evidence NOT established. No distributable APK.' >> "$GITHUB_STEP_SUMMARY"
       - name: Record test-only completion without APK publication
-        if: ${{ success() && inputs.android_emulator_proof_only == true }}
+        if: ${{ success() && inputs.android_emulator_proof_only == true && inputs.rust_research_tier != 'repair' }}
         run: echo 'Intermediate emulator proof passed; no distributable APK published.' >> "$GITHUB_STEP_SUMMARY"
       - name: Download approved exact-source encrypted bundle
         if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}

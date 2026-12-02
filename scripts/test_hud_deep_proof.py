@@ -206,3 +206,9 @@ class DeepProofTest(unittest.TestCase):
         summary=summarize(groups,job)
         self.assertFalse(summary["display_rate_matched"])
         self.assertFalse(summary["repeated_no_regression_gain"])
+
+    def test_scheduling_runs_long_thermal_first_without_changing_selection(self):
+        from hud_deep_proof import schedule
+        jobs=[dict(id=k,kind=k,source_fps=50,profile_id="phone31") for k in ("endurance","repeat","thermal")]
+        self.assertEqual(["thermal","repeat","endurance"],[j["id"] for j in schedule(jobs)])
+        self.assertEqual(["endurance","repeat","thermal"],[j["id"] for j in jobs])
