@@ -1516,6 +1516,7 @@ jobs:
       - name: Execute all independent Rust feed benchmark cases
         uses: reactivecircus/android-emulator-runner@v2
         env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
           RUST_FEED_JOB: ${{ matrix.id }}
           PITWALL_WORKER_LOGICAL_IDS: ${{ toJSON(matrix.logical_ids) }}
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
@@ -1530,6 +1531,8 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
           script: python3 scripts/ci_workers.py run rust "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-feed" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" 1 "${{ inputs.rust_research_tier || 'focused' }}"
       - uses: actions/upload-artifact@v4
@@ -1655,6 +1658,7 @@ jobs:
       - name: Execute selected six-pair or cross-workload full-duration comparison
         uses: reactivecircus/android-emulator-runner@v2
         env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
           RUST_FEED_JOB: ${{ matrix.id }}
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
         with:
@@ -1668,6 +1672,8 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
           script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-adaptive-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-adaptive/rust-feed-$RUST_FEED_JOB" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
@@ -1792,6 +1798,7 @@ jobs:
       - name: Execute selected ten-minute endurance comparisons
         uses: reactivecircus/android-emulator-runner@v2
         env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
           RUST_FEED_JOB: ${{ matrix.id }}
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
         with:
@@ -1805,6 +1812,8 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
           script: python3 scripts/ci_adaptive.py run "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$RUST_FEED_JOB" "$RUNNER_TEMP/rust-endurance/rust-feed-$RUST_FEED_JOB" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4

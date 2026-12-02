@@ -67,4 +67,14 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(c.run("rust",worker["id"],tmp,"source","bundle","parallel",True,"quick"))
             self.assertEqual(worker["logical_ids"],seen)
 
+    def test_transport_recovery_exhaustion_stops_unattempted_shards(self):
+        worker=next(w for w in c.plan("rust",tier="quick")["include"] if len(w["logical_ids"])>2)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c,"run_rust",side_effect=c.rust.EmulatorRecoveryExhausted("dead")) as run:
+            self.assertFalse(c.run("rust",worker["id"],tmp,"source","bundle","parallel",True,"quick"))
+            run.assert_called_once()
+            progress=c.json.loads((Path(tmp)/"worker-progress.json").read_text())
+            self.assertEqual(worker["logical_ids"],progress["planned"])
+            self.assertEqual(1,progress["attempted"])
+            self.assertEqual(worker["logical_ids"][:1],progress["failed"])
+
 if __name__=="__main__":unittest.main()

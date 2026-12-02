@@ -112,12 +112,7 @@ def run_g0(row,dest,source,bundle,proof,index):
     return ok
 
 def run_rust(row,dest,source,bundle,prepared):
-    for pkg in ("app.apexview_custom.test","app.apexview_custom"):
-        if "package:" in rust.adb("shell","pm","path",pkg,check=False):
-            rust.adb("shell","am","force-stop",pkg)
-            if rust.adb("shell","pm","clear",pkg)!="Success":
-                raise RuntimeError("app state reset failed: "+pkg)
-    return rust.run_job(row,dest,source,bundle,prepared=prepared)
+    return rust.run_job(row,dest,source,bundle,prepared=prepared,reset_packages=True)
 
 def run(kind, worker, output, source, bundle, layout, proof,tier="exhaustive"):
     output=Path(output).resolve()
@@ -142,6 +137,7 @@ def run(kind, worker, output, source, bundle, layout, proof,tier="exhaustive"):
         dest.mkdir(exist_ok=(kind=="rust"))
         shard_started=time.monotonic()
         print(f"WORKER {worker} START {key}",flush=True)
+        abort=False
         try:
             if kind=="rust":
                 ok=run_rust(row,dest,source,bundle,prepared)
@@ -152,12 +148,17 @@ def run(kind, worker, output, source, bundle, layout, proof,tier="exhaustive"):
         except Exception as exc:
             (dest/"worker-error.txt").write_text(str(exc)+"\n")
             failures.append(key)
-            if kind=="rust": prepared=False
+            if kind=="rust":
+                prepared=False
+                abort=isinstance(exc,rust.EmulatorRecoveryExhausted)
         timings[key]=round(time.monotonic()-shard_started,3)
         print(f"WORKER {worker} END {key} failed={key in failures} elapsed={timings[key]}",flush=True)
         (output/"worker-progress.json").write_text(json.dumps(dict(worker=worker,source=source,
              planned=selected["logical_ids"],attempted=index+1,failed=failures,shard_seconds=timings,
              elapsed_seconds=round(time.monotonic()-start)))+"\n")
+        if abort:
+            print(f"WORKER {worker} STOP: emulator recovery exhausted; remaining planned shards are unattempted",flush=True)
+            break
     return not failures
 
 def flatten(root):

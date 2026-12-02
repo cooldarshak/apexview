@@ -13,6 +13,7 @@ import os
 import re
 import statistics
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -280,6 +281,94 @@ def parse_case(directory,job,case,emulator=True):
 def adb(*args,timeout=30,check=True):
     return subprocess.run(["adb",*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout,check=check).stdout.strip().replace("\r","")
 
+class EmulatorTransportLost(RuntimeError):
+    """The CI emulator console and ADB transport have both disappeared."""
+
+
+class EmulatorRecoveryExhausted(RuntimeError):
+    """Stop the worker rather than record more failures against a dead device."""
+
+
+CI_EMULATOR_PORT=5554
+CI_EMULATOR_AVD="test"
+CI_EMULATOR_OPTIONS=("-no-window","-no-snapshot","-noaudio","-no-boot-anim","-gpu","swiftshader_indirect","-no-metrics")
+_CI_RESTARTS=0
+
+
+def ci_recovery_enabled(physical=False):
+    # Never restart a physical phone, a TV or an interactive emulator.
+    return not physical and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("PITWALL_CI_EMULATOR_RECOVERY")=="1"
+
+
+def emulator_gone():
+    # ADB errors alone can be transient, or an application test can fail while
+    # the emulator is healthy. Require two independent refusals at the host
+    # emulator console AND unavailable ADB before treating this as infra.
+    for attempt in range(2):
+        try:
+            with socket.create_connection(("127.0.0.1",CI_EMULATOR_PORT),timeout=2):
+                return False
+        except ConnectionRefusedError:
+            pass
+        except OSError:
+            return False
+        try:
+            if adb("get-state",timeout=5)=="device":
+                return False
+        except (OSError,subprocess.SubprocessError):
+            pass
+        if not attempt:time.sleep(.5)
+    return True
+
+
+def restart_ci_emulator(log_path):
+    """Recreate the same AVD with unchanged profile, GPU and resource limits."""
+    global _CI_RESTARTS
+    if _CI_RESTARTS>=2:
+        raise EmulatorRecoveryExhausted("CI emulator restart budget exhausted")
+    if not emulator_gone():
+        raise EmulatorRecoveryExhausted("emulator console is no longer confirmed absent; refusing restart")
+    _CI_RESTARTS+=1
+    sdk=os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME")
+    if not sdk:raise EmulatorRecoveryExhausted("Android SDK unavailable for recovery")
+    cmd=[str(Path(sdk)/"emulator"/"emulator"),"-port",str(CI_EMULATOR_PORT),
+         "-avd",CI_EMULATOR_AVD,*CI_EMULATOR_OPTIONS,"-wipe-data"]
+    with Path(log_path).open("w") as stream:
+        process=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=stream,
+                                 stderr=subprocess.STDOUT,start_new_session=True)
+    try:
+        deadline=time.monotonic()+300
+        while time.monotonic()<deadline:
+            if process.poll() is not None:
+                raise EmulatorRecoveryExhausted("replacement emulator exited; inspect recovery log")
+            try:
+                if (adb("shell","getprop","sys.boot_completed",timeout=10)=="1"
+                    and "package:" in adb("shell","pm","path","android",timeout=10)):
+                    for key in ("window_animation_scale","transition_animation_scale","animator_duration_scale"):
+                        adb("shell","settings","put","global",key,"0",timeout=10)
+                    adb("shell","input","keyevent","82",timeout=10)
+                    return
+            except (OSError,subprocess.SubprocessError):
+                pass
+            time.sleep(2)
+        raise EmulatorRecoveryExhausted("replacement emulator did not boot within 300 seconds")
+    except BaseException:
+        if process.poll() is None:
+            process.terminate()
+            try:process.wait(timeout=10)
+            except subprocess.TimeoutExpired:process.kill();process.wait(timeout=10)
+        raise
+
+
+def archive_transport_attempt(out,error):
+    history=out/"previous-attempts"/str(time.time_ns())
+    history.mkdir(parents=True)
+    for file in out.iterdir():
+        if file.is_file():shutil.move(str(file),history/file.name)
+    (history/"recovery-reason.txt").write_text(str(error)+"\n")
+    return history
+
+
 def validate_checkpoint(previous,out,job,source,bundle_hash,apks,guest,qemu,physical=False):
     inventory=cases(job)
     require(not physical and previous["source"]==source and previous["bundle"]==bundle_hash
@@ -295,7 +384,40 @@ def validate_checkpoint(previous,out,job,source,bundle_hash,apks,guest,qemu,phys
             require(all(record[k]==v for k,v in data.items()),"checkpoint evidence mismatch")
     return records
 
-def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False):
+def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False,reset_packages=False):
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    enabled=ci_recovery_enabled(physical)
+    for attempt in range(2):
+        try:
+            if enabled and emulator_gone():
+                raise EmulatorTransportLost("CI emulator absent before shard")
+            return _run_job(job,out,source,bundle,physical,expected_hz,prepared,reset_packages)
+        except (EmulatorTransportLost,OSError,subprocess.SubprocessError) as exc:
+            if not enabled or not emulator_gone():raise
+            # A genuine application failure must remain a failure, including
+            # when a subsequent case loses the emulator. Never erase it.
+            manifest=out/"shard.json"
+            records=json.loads(manifest.read_text()).get("records",[]) if manifest.is_file() else []
+            genuine_failure=any(r["status"]!="PASS" and r.get("infrastructure")!="EMULATOR_TRANSPORT_LOST" for r in records)
+            if attempt:
+                raise EmulatorRecoveryExhausted("emulator lost again in the same logical shard") from exc
+            if genuine_failure:
+                history=out/"previous-attempts"/str(time.time_ns())
+                history.mkdir(parents=True)
+                (history/"recovery-reason.txt").write_text(str(exc)+"\n")
+            else:
+                # Entire matched group is rerun on the same fresh AVD; never
+                # combine half a comparison from before and after a crash.
+                history=archive_transport_attempt(out,exc)
+            print(f"RECOVER {job['id']}: {exc}",flush=True)
+            try:restart_ci_emulator(history/"emulator-restart.log")
+            except Exception as error:raise EmulatorRecoveryExhausted(str(error)) from error
+            if genuine_failure:return False
+            prepared=False
+    raise EmulatorRecoveryExhausted("unreachable recovery state")
+
+
+def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False,reset_packages=False):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     previous=None
     if (out/"shard.json").exists():
@@ -317,6 +439,14 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
     apks={name:digest(path) for name,path in (("debug",APK),("tests",TEST_APK),("benchmark",BENCH_APK)) if path.is_file()}
     require({"debug","tests"}<=set(apks),"missing exact APKs")
     if not physical:require("benchmark" in apks,"missing exact benchmark target")
+    if reset_packages:
+        for pkg in ("app.apexview_custom.test","app.apexview_custom"):
+            if "package:" in adb("shell","pm","path",pkg,check=False):
+                adb("shell","am","force-stop",pkg)
+                if adb("shell","pm","clear",pkg)!="Success":
+                    raise RuntimeError("app state reset failed: "+pkg)
+    if prepared:
+        prepared=all("package:" in adb("shell","pm","path",pkg,check=False) for pkg in ("app.apexview_custom","app.apexview_custom.test"))
     if not prepared:
         adb("install","-r","-t",str(APK),timeout=300)
         adb("install","-r","-t",str(TEST_APK),timeout=300)
@@ -350,6 +480,7 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
             for file in out.glob(case["id"]+".*"):shutil.copy2(file,history/file.name)
         stem=case["id"];txt=out/f"{stem}.txt";log=out/f"{stem}.log"
         print(f"START {job['id']} {stem}",flush=True)
+        lost=False
         try:
             adb("shell","am","force-stop","app.apexview_custom",check=False)
             adb("shell","am","force-stop","app.apexview_custom.test",check=False)
@@ -376,18 +507,29 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
             if not txt.exists():txt.write_text(str(error)+"\n")
             if not log.exists():log.write_text("")
             data=dict(status="FAIL",error=str(error))
-            try:(out/f"{stem}.diagnostic.txt").write_text(adb("logcat","-d","-t","300",check=False))
-            except Exception:pass
-            try:(out/f"{stem}.crash.log").write_text(adb("logcat","-b","crash","-d",check=False))
-            except Exception:pass
-            try:(out/f"{stem}.exit-info.txt").write_text(adb("shell","dumpsys","activity","exit-info","app.apexview_custom",check=False))
-            except Exception:pass
+            lost=ci_recovery_enabled(physical) and emulator_gone()
+            if lost:
+                # Explicit test assertions and completed instrumentation are
+                # not infrastructure failures, even if the emulator dies later.
+                raw=txt.read_text(errors="replace")
+                asserted=re.search(r"FAILURES!!!|AssertionFailedError|AssertionError|INSTRUMENTATION_STATUS_CODE:\s*-2|OK \(1 test\)",raw)
+                if not asserted and (isinstance(error,(OSError,subprocess.SubprocessError)) or str(error)=="instrumentation returned nonzero" or "WATCHDOG_TIMEOUT" in raw):
+                    data["infrastructure"]="EMULATOR_TRANSPORT_LOST"
+                (out/f"{stem}.diagnostic.txt").write_text("Host emulator console refused and ADB unavailable; live guest diagnostics unavailable.\n")
+            else:
+                try:(out/f"{stem}.diagnostic.txt").write_text(adb("logcat","-d","-t","300",check=False,timeout=10))
+                except Exception:pass
+                try:(out/f"{stem}.crash.log").write_text(adb("logcat","-b","crash","-d",check=False,timeout=10))
+                except Exception:pass
+                try:(out/f"{stem}.exit-info.txt").write_text(adb("shell","dumpsys","activity","exit-info","app.apexview_custom",check=False,timeout=10))
+                except Exception:pass
         record=dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)})
         if index<len(records):records[index]=record
         else:records.append(record)
         print(f"{data['status']} {job['id']} {stem}: {data.get('activation',data.get('error',''))}",flush=True)
         # Retain progressive manifests in case GitHub stops the runner.
         seal()
+        if lost:raise EmulatorTransportLost(f"{job['id']} {stem}: {data.get('error','transport lost')}")
     return all(r["status"]=="PASS" for r in records)
 
 def report(root,source,out,tier="exhaustive",selection=None):

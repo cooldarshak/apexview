@@ -3,6 +3,8 @@ from collections import Counter
 from pathlib import Path
 import tempfile
 import json
+from unittest.mock import patch
+import subprocess
 import rust_feed_benchmark as b
 
 class RustFeedBenchmarkTest(unittest.TestCase):
@@ -125,3 +127,59 @@ class RustFeedBenchmarkTest(unittest.TestCase):
             for old,new in (("actualStitcher=RUST","actualStitcher=JVM"),("peakDecoders=1","peakDecoders=2"),("distinctSources=2","distinctSources=1"),("FEED_PHASE_END speed=15x","FEED_PHASE_END speed=1x"),("fixtureSha256="+sha,"fixtureSha256="+"b"*64),("pssKiB=100","missingPss=100")):
                 log.write_text(valid.replace(old,new,1))
                 with self.assertRaises((ValueError,KeyError)):b.parse_case(path,job,case)
+
+class EmulatorRecoveryTests(unittest.TestCase):
+    def test_recovery_disabled_for_physical_and_non_ci(self):
+        with patch.dict(b.os.environ,{"GITHUB_ACTIONS":"true","PITWALL_CI_EMULATOR_RECOVERY":"1"},clear=True):
+            self.assertTrue(b.ci_recovery_enabled())
+            self.assertFalse(b.ci_recovery_enabled(True))
+        with patch.dict(b.os.environ,{},clear=True):
+            self.assertFalse(b.ci_recovery_enabled())
+
+    def test_console_alive_or_adb_alive_is_not_confirmed_loss(self):
+        with patch.object(b.socket,"create_connection"),patch.object(b,"adb") as adb:
+            self.assertFalse(b.emulator_gone())
+            adb.assert_not_called()
+        with patch.object(b.socket,"create_connection",side_effect=ConnectionRefusedError),patch.object(b,"adb",return_value="device"):
+            self.assertFalse(b.emulator_gone())
+        with patch.object(b.socket,"create_connection",side_effect=ConnectionRefusedError),patch.object(b,"adb",side_effect=subprocess.TimeoutExpired("adb",5)),patch.object(b.time,"sleep"):
+            self.assertTrue(b.emulator_gone())
+
+    def test_confirmed_loss_reruns_entire_group_and_archives_raw(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(b,"ci_recovery_enabled",return_value=True),patch.object(b,"emulator_gone",side_effect=[False,True,False]),patch.object(b,"restart_ci_emulator") as restart:
+            out=Path(tmp)
+            attempts=[]
+            def execute(job,path,source,bundle,physical,hz,prepared,reset):
+                attempts.append((prepared,reset))
+                if len(attempts)==1:
+                    (path/"case.txt").write_text("partial")
+                    (path/"shard.json").write_text(json.dumps({"records":[{"status":"PASS"},{"status":"FAIL","infrastructure":"EMULATOR_TRANSPORT_LOST"}]}))
+                    raise b.EmulatorTransportLost("gone")
+                self.assertFalse((path/"shard.json").exists())
+                return True
+            with patch.object(b,"_run_job",side_effect=execute):
+                self.assertTrue(b.run_job({"id":"case"},out,"source","bundle",prepared=True,reset_packages=True))
+            self.assertEqual([(True,True),(False,True)],attempts)
+            self.assertEqual(["partial"],[p.read_text() for p in out.glob("previous-attempts/*/case.txt")])
+            restart.assert_called_once()
+
+    def test_real_failure_not_retried_after_transport_loss(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(b,"ci_recovery_enabled",return_value=True),patch.object(b,"emulator_gone",side_effect=[False,True]),patch.object(b,"restart_ci_emulator") as restart:
+            out=Path(tmp)
+            (out/"shard.json").write_text(json.dumps({"records":[{"status":"FAIL","error":"assertion"}]}))
+            with patch.object(b,"_run_job",side_effect=b.EmulatorTransportLost("gone")) as execute:
+                self.assertFalse(b.run_job({"id":"case"},out,"source","bundle"))
+                execute.assert_called_once()
+            self.assertEqual("FAIL",json.loads((out/"shard.json").read_text())["records"][0]["status"])
+            restart.assert_called_once()
+
+    def test_repeated_loss_stops_worker(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(b,"ci_recovery_enabled",return_value=True),patch.object(b,"emulator_gone",return_value=True),patch.object(b,"restart_ci_emulator") as restart:
+            with self.assertRaises(b.EmulatorRecoveryExhausted):
+                b.run_job({"id":"case"},tmp,"source","bundle")
+            restart.assert_called_once()
+
+    def test_online_failure_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(b,"ci_recovery_enabled",return_value=True),patch.object(b,"emulator_gone",return_value=False),patch.object(b,"restart_ci_emulator") as restart,patch.object(b,"_run_job",return_value=False):
+            self.assertFalse(b.run_job({"id":"case"},tmp,"source","bundle"))
+            restart.assert_not_called()
