@@ -31,6 +31,10 @@ on:
         description: "Compile internal test APKs and run Android emulator gates; never publish installable APKs"
         type: boolean
         default: false
+      rust_feed_matrix_proof:
+        description: "Exhaustive 1–8 feed Rust playback and HUD combinations (internal proof only)"
+        type: boolean
+        default: false
       hud_deep_proof:
         description: "Repeat shortlisted HUD candidates, sustained ADPF and seek endurance (internal proof only)"
         type: boolean
@@ -48,7 +52,7 @@ permissions:
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
-  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk' }}
+  group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.rust_feed_matrix_proof && 'rust-feed-exhaustive' || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk' }}
   cancel-in-progress: true
 
 jobs:
@@ -276,7 +280,7 @@ jobs:
     env:
       PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
       PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.rust_feed_matrix_proof && 90 || 60 }}
     outputs:
       stage_name: ${{ steps.stage_g0.outputs.name }}
       test_matrix: ${{ steps.test_matrix.outputs.matrix }}
@@ -711,7 +715,7 @@ jobs:
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_25fps.mp4" 25
 
       - name: Generate verified independent camera inputs for Rust feed matrix
-        if: inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true
+        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
         timeout-minutes: 25
         run: python3 tools/generate_rust_feed_benchmark.py "$RUNNER_TEMP/apexview-hevc-tile-fixtures" --jobs 2
 
@@ -1110,9 +1114,9 @@ jobs:
   rust_feed_matrix:
     name: Rust feeds ${{ matrix.id }}
     needs: build
-    if: ${{ inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
+    if: ${{ inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -1178,7 +1182,7 @@ jobs:
 
   rust_feed_report:
     needs: [build, rust_feed_matrix]
-    if: ${{ always() && inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success' }}
+    if: ${{ always() && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1343,11 +1347,15 @@ jobs:
         env:
           SELECT_RESULT: ${{ needs.hud_select.result }}
           DEEP_RESULT: ${{ needs.hud_deep.result }}
-          RUST_FEED_RESULT: ${{ needs.rust_feed_matrix.result }}
-          RUST_REPORT_RESULT: ${{ needs.rust_feed_report.result }}
         run: |
           test "$SELECT_RESULT" = success
           test "$DEEP_RESULT" = success
+      - name: Require requested exhaustive Rust feed proof
+        if: ${{ inputs.rust_feed_matrix_proof == true }}
+        env:
+          RUST_FEED_RESULT: ${{ needs.rust_feed_matrix.result }}
+          RUST_REPORT_RESULT: ${{ needs.rust_feed_report.result }}
+        run: |
           test "$RUST_FEED_RESULT" = success
           test "$RUST_REPORT_RESULT" = success
       - uses: actions/download-artifact@v4

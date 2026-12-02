@@ -191,6 +191,7 @@ class OverlayProductionComparisonAndroidTest {
         try {
             OverlayAtlasExperiment.recording = recordOverlayProof
             if(feedProof){
+                Log.i("PitwallFeedBench","FEED_BASELINE case=$feedCase feeds=$feedCount quality=$feedQuality fps=$sourceFps "+memory(activity).fields)
                 val c=checkNotNull(selectedFeedTrial)
                 preferences.edit().putBoolean("overlayPerformanceHints",c.hints).apply()
                 OverlayAtlasExperiment.requested=c.atlas
@@ -476,7 +477,7 @@ class OverlayProductionComparisonAndroidTest {
                 fun waitPhase(duration:Long,speed:Float) {
                     if(!sustained&&!feedProof){SystemClock.sleep(duration);return}
                     val start=SystemClock.elapsedRealtime()
-                    val chunks=if(runKind=="endurance")50 else if(feedProof&&!sustained)6 else 60
+                    val chunks=if(feedProof&&!sustained)6 else if(runKind=="endurance")50 else 60
                     var prior=videoSubmissions.get()
                     for(i in 1..chunks) {
                         val due=start+duration*i/chunks
@@ -743,7 +744,7 @@ class OverlayProductionComparisonAndroidTest {
             val split=token.indexOf('=')
             if(split<=0)null else token.substring(0,split) to token.substring(split+1)
         }.toMap()
-        val keys=listOf("pssKiB","rssKiB","jvmCommittedBytes","nativeHeapSizeBytes","osAvailableBytes","osThresholdBytes","platformPrivateOtherKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","replayCoreDiskFiles","replayCoreDiskBytes","replayPreviewDiskFiles","replayPreviewDiskBytes","externalCodecGpu")
+        val keys=listOf("pssKiB","rssKiB","jvmCommittedBytes","nativeHeapSizeBytes","osAvailableBytes","osThresholdBytes","platformPrivateOtherKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeEngineOwnedRunning","nativeFragmentLivePayloadBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","replayCoreDiskFiles","replayCoreDiskBytes","replayPreviewDiskFiles","replayPreviewDiskBytes","externalCodecGpu")
         val pss=checkNotNull(values["pssKiB"]?.toIntOrNull()).also{check(it>0)}
         val graphics=values["platformGraphicsKiB"]?:"unavailable"
         return ProofMemory(pss,graphics,keys.joinToString(" "){key->"$key=${values[key]?:"UNAVAILABLE"}"})

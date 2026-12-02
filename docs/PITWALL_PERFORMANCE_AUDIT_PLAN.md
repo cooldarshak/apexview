@@ -6337,3 +6337,5 @@ Existing coordinator families now also test the integrated atlas/instancing/fine
 
 ### Complete Rust feed-count and combination benchmark extension
 See `docs/handovers/RUST_FEED_MATRIX_COVERAGE_2026-12-02.md`. Existing mandatory gates remain intact. Real source feeds are composed during playback, not pre-encoded atlases. New exhaustive proof matrix and independent partial/final report are gated on the exact staged bundle; no renderer promotion or hardware/DRM acceptance is inferred from an emulator.
+
+- Exhaustive Rust feed proof now has separate dispatch/concurrency, pre/post live ownership evidence, repeat medians/ranges and successive-feed deltas; see `docs/handovers/RUST_FEED_MATRIX_COVERAGE_2026-12-02.md`.

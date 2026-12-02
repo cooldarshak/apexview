@@ -112,12 +112,13 @@ def parse_case(directory,job,case,emulator=True):
     require(result.splitlines().count("OK (1 test)")==1 and not re.search("FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT",result),"instrumentation failure or missing exact footer")
     lines=(directory/f"{stem}.log").read_text(errors="replace").splitlines()
     v=VARIANTS[case["variant"]]
+    baseline=one(lines,"FEED_BASELINE ")
     ready=one(lines,"FEED_SOURCE_READY ")
     r=one(lines,"FEED_RESULT ")
     retired=one(lines,"FEED_RETIRED ")
     overlay=one([l for l in lines if "PitwallOverlayTrial" in l]," fixture=")
     for k,w in (("feeds",job["feeds"]),("quality",job["quality"]),("fps",job["fps"])):
-        require(all(x.get(k)==str(w) for x in (ready,r,retired)),"wrong source/retirement identity "+k)
+        require(all(x.get(k)==str(w) for x in (baseline,ready,r,retired)),"wrong source/retirement identity "+k)
     require(r["case"]==retired["case"]==case["variant"] and r["scope"]==job["scope"] and r["kind"]==case["runKind"],"wrong feed trial identity")
     require(re.fullmatch("[0-9a-f]{64}",r["fixtureSha256"]) and ready["fixtureSha256"]==r["fixtureSha256"]==overlay["fixtureSha256"],"wrong source bytes")
     n=job["feeds"];scope=job["scope"];fps=job["fps"]
@@ -162,7 +163,11 @@ def parse_case(directory,job,case,emulator=True):
         require(integer(overlay,"videoPhase"+phase+"Ms")>=duration and all(integer(overlay,k+phase)>=2 for k in ("videoSubmitted","videoCodecCallbacks","flowFresh","latch")),"no fresh decoded output at "+phase)
     memory_count=100 if case["runKind"]=="endurance" else 12
     require(len(samples)==memory_count and all(all(k in m for k in REQUIRED_MEM) for m in samples),"missing process memory sampling")
-    require(all(k in retired for k in REQUIRED_MEM),"missing terminal memory evidence")
+    require(all(k in retired and k in baseline for k in REQUIRED_MEM),"missing baseline/terminal memory evidence")
+    for key in ("media3AllocatorOwners","sceneGraphicsOwners","sceneEglContexts","sceneEglWindows","sceneDecoderTextures","hudWorkers","nativeEngineOwnedRunning","nativeFragmentLiveCapacityBytes"):
+        before,after=baseline.get(key,"UNAVAILABLE"),retired.get(key,"UNAVAILABLE")
+        if before.isdecimal() and after.isdecimal():require(int(after)<=int(before),"retained live owner: "+key)
+        elif n>1 and key in ("nativeEngineOwnedRunning","nativeFragmentLiveCapacityBytes") and after.isdecimal():require(int(after)==0,"retained native ownership: "+key)
     require(integer(overlay,"peakPssKiB")>=max(integer(overlay,"pssBeforeKiB"),integer(overlay,"pssAfterKiB"),max(integer(m,"pssKiB") for m in samples)),"invalid sampled peak")
     state,issues=activation(overlay,v,scope)
     metrics={k:overlay[k] for k in overlay if k not in ("fixture","fixtureSha256")}
@@ -180,7 +185,7 @@ def parse_case(directory,job,case,emulator=True):
         if values:
             metrics["segment_"+k+"_p50"]=statistics.median(values)
             metrics["segment_"+k+"_p95"]=sorted(values)[math.ceil(.95*len(values))-1]
-    return dict(status="PASS",activation=state,activation_issues=issues,fixtureSha256=r["fixtureSha256"],route=route,hardwareProof="HARDWARE_CODEC" if r["hardware"]=="true" else "NOT_TESTED_SOFTWARE_GUEST",metrics=metrics,memory_samples=samples,terminal=retired,segments=len(segments),phase_segments={k:len(v) for k,v in phases.items()})
+    return dict(status="PASS",activation=state,activation_issues=issues,fixtureSha256=r["fixtureSha256"],route=route,hardwareProof="HARDWARE_CODEC" if r["hardware"]=="true" else "NOT_TESTED_SOFTWARE_GUEST",metrics=metrics,memory_samples=samples,baseline=baseline,terminal=retired,segments=len(segments),phase_segments={k:len(v) for k,v in phases.items()})
 
 def adb(*args,timeout=30,check=True):
     return subprocess.run(["adb",*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout,check=check).stdout.strip().replace("\r","")
@@ -204,7 +209,7 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None):
     if not physical:require("benchmark" in apks,"missing exact benchmark target")
     adb("install","-r","-t",str(APK),timeout=300)
     adb("install","-r","-t",str(TEST_APK),timeout=300)
-    inventory=cases(job);records=[]
+    inventory=cases(job);records=[];bundle_hash=digest(bundle) if bundle else None
     for case in inventory:
         stem=case["id"];txt=out/f"{stem}.txt";log=out/f"{stem}.log"
         print(f"START {job['id']} {stem}",flush=True)
@@ -238,7 +243,7 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None):
         records.append(dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)}))
         print(f"{data['status']} {job['id']} {stem}: {data.get('activation',data.get('error',''))}",flush=True)
         # Retain progressive manifests in case GitHub stops the runner.
-        shard=dict(schema=1,source=source,bundle=digest(bundle) if bundle else None,job=job,guest=guest,emulator=qemu,apks=apks,expected=inventory,records=records)
+        shard=dict(schema=1,source=source,bundle=bundle_hash,job=job,guest=guest,emulator=qemu,apks=apks,expected=inventory,records=records)
         (out/"shard.json").write_text(json.dumps(shard,sort_keys=True)+"\n")
     return all(r["status"]=="PASS" for r in records)
 
@@ -290,8 +295,19 @@ def report(root,source,out):
         j=r["job"];baseline=off.get((j["profile_id"],j["quality"],j["fps"],j["feeds"]))
         if r["status"]=="PASS" and baseline and j["scope"]!="OFF" and j["kind"] in ("screen","quality") and r["fixtureSha256"]==baseline["fixtureSha256"]:
             hud_cost.append(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],variant=r["case"]["variant"],delta={k:round(float(r["metrics"][k])-float(baseline["metrics"][k]),3) for k in keys}))
+    # Paired repeat medians and ranges (only fully activated candidates).
+    repeat_pairs=defaultdict(list)
+    for c in comparisons:
+        if c["group"][5]=="repeat" and c["activation"]!="PARTIAL_OR_UNSUPPORTED":repeat_pairs[(c["group"],c["variant"])].append(c)
+    repeats=[dict(group=g,variant=v,blocks=len(rows),complete_six_blocks=len(rows)==6,median_delta={k:statistics.median([r["delta"][k] for r in rows]) for k in keys},min_delta={k:min(r["delta"][k] for r in rows) for k in keys},max_delta={k:max(r["delta"][k] for r in rows) for k in keys}) for (g,v),rows in repeat_pairs.items()]
+    # Compare each successive feed count with the same renderer, source tier, rate and scope.
+    screen={(r["job"]["profile_id"],r["job"]["quality"],r["job"]["fps"],r["job"]["feeds"],r["job"]["scope"],r["case"]["variant"]):r for r in results if r["status"]=="PASS" and r["job"]["kind"]=="screen" and r["activation"]!="PARTIAL_OR_UNSUPPORTED"}
+    scaling=[]
+    for key,r in screen.items():
+        p,q,f,n,s,v=key;previous=screen.get((p,q,f,n-1,s,v))
+        if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
     counts=dict(Counter(r["status"] for r in results))
-    summary=dict(source=source,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],comparisons=comparisons,hud_cost=hud_cost,results=results)
+    summary=dict(source=source,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     with (out/"measurements.csv").open("w",newline="") as f:
         metric_keys=sorted({k for r in results for k in r.get("metrics",{})})

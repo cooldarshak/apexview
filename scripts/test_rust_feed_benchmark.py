@@ -68,3 +68,29 @@ class RustFeedBenchmarkTest(unittest.TestCase):
         self.assertIn("assertEquals(100,seeks)",bench)
         self.assertIn('"endurance"->300_000L',bench)
         self.assertIn("swappyActivity=swappyActivity", (root/"app/src/main/java/app/apexview/OverlayRawMarkerView.kt").read_text())
+
+    def test_valid_raw_evidence_and_reject_fallback(self):
+        job=next(j for j in b.matrix()["include"] if j["kind"]=="screen" and j["feeds"]==2 and j["scope"]=="BOTH")
+        case=next(c for c in b.cases(job) if c["variant"]=="engine")
+        v=b.VARIANTS["engine"];sha="a"*64
+        ident=dict(feeds=2,quality=job["quality"],fps=job["fps"])
+        mem={k:0 for k in b.REQUIRED_MEM};mem["pssKiB"]=100
+        def line(tag,**kw):return tag+" "+" ".join(f"{k}={v}" for k,v in kw.items())
+        overlay=dict(proof=f"feeds{job['fps']}",scope="BOTH",sourceFps=job["fps"],map="TRACK",mapBackend=v["mapBackend"],towerBackend=v["towerBackend"],fixtureSha256=sha,fixture="test",correlationOwned="true",seeks=0,panelStrategy=0,fineTower="true",overlaySwaps=10,atlasFrames=10,atlasFallbackFrames=0,instancedFrames=10,fineFrames=5,coordinatedTicks=10,sharedTicks=5,damagedFrames=0,swappyFrames=0,hintedFrames=0,pssBeforeKiB=100,pssAfterKiB=100,peakPssKiB=100,cpuMs=100,elapsedMs=60000)
+        for k,flag in {"atlasRequested":"atlas","instancingRequested":"instancing","damageRequested":"damage","coordinatedRequested":"coordinated","hints":"hints","rawRequested":"raw","swappyRequested":"swappy","fullRawRequested":"fullRaw","combinedRaw":"combinedRaw"}.items():overlay[k]=b.truth(v.get(flag))
+        for phase in ("1x","15x"):
+            overlay["videoPhase"+phase+"Ms"]=30000
+            for key in ("videoSubmitted","videoCodecCallbacks","flowFresh","latch"):overlay[key+phase]=10
+        rows=[line("FEED_BASELINE",case="engine",**ident,**mem),line("FEED_SOURCE_READY",**ident,distinct=2,fixtureSha256=sha,route="RUST")]
+        for phase in ("1x","15x"):
+            rows.extend([line("FEED_PHASE_BEGIN",speed=phase),line("ARCHIVE_VOD_SEGMENT",actualStitcher="RUST",archiveStorage="NATIVE_FRAGMENT")])
+            rows.extend(line("FEED_SAMPLE",**mem) for _ in range(6))
+            rows.append(line("FEED_PHASE_END",speed=phase))
+        rows.extend([line("FEED_RESULT",**ident,case="engine",scope="BOTH",kind="screen",fixtureSha256=sha,windows=2,distinctSources=2,players=1,peakDecoders=1,activeDecoders=1,decoderInitializations=1,decoderReleases=0,hardware="false",decoder="c2.android.hevc.decoder",sourceWidth=1024,sourceHeight=576,atlasWidth=2048,atlasHeight=576),line("PitwallOverlayTrial",**overlay),line("FEED_RETIRED",case="engine",**ident,activeDecoders=0,decoderInitializations=1,decoderReleases=1,**mem)])
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp);(path/(case["id"]+".txt")).write_text("OK (1 test)\n")
+            log=path/(case["id"]+".log");valid="\n".join(rows);log.write_text(valid)
+            self.assertEqual("ACTIVE_COMBINATION",b.parse_case(path,job,case)["activation"])
+            for old,new in (("actualStitcher=RUST","actualStitcher=JVM"),("peakDecoders=1","peakDecoders=2"),("distinctSources=2","distinctSources=1"),("FEED_PHASE_END speed=15x","FEED_PHASE_END speed=1x"),("fixtureSha256="+sha,"fixtureSha256="+"b"*64),("pssKiB=100","missingPss=100")):
+                log.write_text(valid.replace(old,new,1))
+                with self.assertRaises((ValueError,KeyError)):b.parse_case(path,job,case)
