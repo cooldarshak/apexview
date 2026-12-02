@@ -87,6 +87,23 @@ def shortlist(comparisons, scope, fps):
     chosen = next(i for i, name in LABELS[c["proof"]].items() if name == c["candidate"])
     return c["proof"], chosen, beneficial
 
+def make_job(profile,kind,family,scope,chosen,fps,suffix=""):
+    api,target,arch,device,ram=PROFILES[profile]
+    return dict(id=f"{profile}-{kind}-{scope.lower()}-{fps}{suffix}",profile_id=profile,
+                api=api,target=target,arch=arch,device=device,ram=ram,
+                kind=kind,family=family,scope=scope,chosen=chosen,source_fps=fps)
+
+
+def thermal_jobs():
+    # Fixed controls are independent of the screening shortlist.
+    return [make_job(profile,"thermal",f"atlas{fps}","MAP",5,fps)
+            for profile in ("phone31","tv31-lowram") for fps in RATES]
+
+
+def thermal_selection(source,bundle):
+    return dict(source=source,bundle=digest(bundle),include=thermal_jobs(),decisions=[])
+
+
 def select(root, layout, source):
     with contextlib.redirect_stdout(sys.stderr):
         verify(root, layout, True, source)
@@ -95,16 +112,13 @@ def select(root, layout, source):
     jobs = []
     decisions = []
     for profile in ("phone31","tv31-lowram"):
-        api,target,arch,device,ram = PROFILES[profile]
         rows = [r for p,m in manifests if m["profile"]==profile and
                 m["mode"] in (("full",) if layout=="serial" else HUD_SHARDS)
                 for r in read_rows(p)]
         comparisons=compare(rows)
         backends=backend_matrix([r for p,m in manifests if m["profile"]==profile and m["mode"] in (("full",) if layout=="serial" else FULL_SHARDS) for r in read_rows(p)])
         def add(kind,family,scope,chosen,fps,suffix=""):
-            jobs.append(dict(id=f"{profile}-{kind}-{scope.lower()}-{fps}{suffix}",profile_id=profile,
-                api=api,target=target,arch=arch,device=device,ram=ram,
-                kind=kind,family=family,scope=scope,chosen=chosen,source_fps=fps))
+            jobs.append(make_job(profile,kind,family,scope,chosen,fps,suffix))
         for fps in RATES:
             candidates={}
             for scope in ("MAP","TOWER","BOTH"):
@@ -135,6 +149,7 @@ def select(root, layout, source):
                         return (all(x>=1 for x in rates) and b["pss_after_mib"]<=a["pss_after_mib"],min(rates),-b["pss_after_mib"],-r["trial"])
                     selected=max(options,key=score)
                     add("repeat",f"full{fps}",scope,selected["trial"],fps,"-backend-"+map_mode.lower())
+    require([j for j in jobs if j["kind"]=="thermal"]==thermal_jobs(),"thermal selection drift")
     return dict(source=source,bundle=bundle,include=jobs,decisions=decisions)
 
 MEMORY_FIELDS = ["pssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","nativeFragmentPeakCapacityBytes","nativeEnginePeakPayloadBytes","nativeCompactTimingBytes","nativeCompactCoordinateBytes","nativeCompactTelemetryBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","media3PendingRetirements","media3UnverifiedRetirements","sceneGraphicsOwners","scenePendingRetirements","sceneUnverifiedRetirements","sceneEglContexts","sceneEglWindows","sceneCaptureQueues","sceneDecoderTextures","sceneCaptureTextures","hudRasterBytes","hudRasterPinnedBytes","hudGpuReservedOwners","hudGpuReservedBytes","hudGeometryReservedBytes","hudWorkers","hudQuarantinedWorkers","replayCoreDiskFiles","replayCoreDiskBytes","replayPreviewDiskFiles","replayPreviewDiskBytes","externalCodecGpu"]
@@ -161,14 +176,36 @@ def validate_memory_samples(lines,row):
         require(samples[name]["pssKiB"]==row[key],"PSS/sample identity mismatch")
     return samples
 
-def rows_for(root,job):
+def block_ids(job):
+    return list(range(1,7)) if job["kind"]=="repeat" else [1,2] if job["kind"]=="thermal" else [0]
+
+
+def execution_plan(jobs):
+    """Split only independent thermal pairs; never split a candidate/control pair.
+    Repeat groups stay on one guest for consistent six-block comparison.
+    Endurance runs stay continuous and unchanged.
+    """
+    parts=[]
+    for job in jobs:
+        blocks=block_ids(job)
+        if job["kind"]=="thermal":
+            parts.extend(dict(job,id=job["id"]+f"-block{block}",logical_id=job["id"],blocks=[block]) for block in blocks)
+        else:
+            parts.append(dict(job,logical_id=job["id"],blocks=blocks))
+    require(len(parts)<=256 and len({p["id"] for p in parts})==len(parts),"invalid HUD execution inventory")
+    return schedule(parts)
+
+
+def rows_for(root,job,blocks=None):
     root=Path(root)
-    blocks=range(1,7) if job["kind"]=="repeat" else range(1,3) if job["kind"]=="thermal" else (0,)
+    blocks=block_ids(job) if blocks is None else list(blocks)
+    require(bool(blocks) and len(set(blocks))==len(blocks) and set(blocks)<=set(block_ids(job)),"wrong deep block selection")
     expected_files={f"block-{b}.{ext}" for b in blocks for ext in ("txt","log")}
     require({p.name for p in root.glob("block-*")}==expected_files,"wrong deep block inventory")
     groups=[]
     for block in blocks:
-        require(re.search(r"(?m)^OK \(1 test\)\s*$",(root/f"block-{block}.txt").read_text()),"instrumentation footer missing")
+        raw=(root/f"block-{block}.txt").read_text()
+        require(len(re.findall(r"(?m)^OK \(1 test\)\s*$",raw))==1 and not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed",raw),"instrumentation footer missing or failed")
         lines=(root/f"block-{block}.log").read_text().splitlines()
         rows=[dict(re.findall(r"(\w+)=([^\s]+)",l)) for l in lines
               if "PitwallOverlayTrial" in l and " fixture=" in l]
@@ -219,11 +256,12 @@ def rows_for(root,job):
 
 def seal(root,selection,job_id,bundle):
     root=Path(root); s=json.loads(Path(selection).read_text())
-    job=next(j for j in s["include"] if j["id"]==job_id)
+    part=next(p for p in execution_plan(s["include"]) if p["id"]==job_id)
+    job=next(j for j in s["include"] if j["id"]==part["logical_id"])
     require(digest(bundle)==s["bundle"],"different APK bundle")
-    rows_for(root,job)
+    rows_for(root,job,part["blocks"])
     guest=validate_guest(root,job["profile_id"])
-    data=dict(job=job,source=s["source"],bundle=s["bundle"],guest=guest,
+    data=dict(schema=2,part=part,job=job,source=s["source"],bundle=s["bundle"],guest=guest,
               files={p.name:digest(p) for p in root.glob("block-*")})
     (root/"deep-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
 
@@ -307,22 +345,38 @@ def summarize(groups,job):
 def finish(root,selection,screen,layout,source,output):
     s=json.loads(Path(selection).read_text())
     require(s==select(screen,layout,source),"selection not reproducible from sealed screen")
-    wanted={j["id"]:j for j in s["include"]}; found={}
+    wanted={j["id"]:j for j in s["include"]}
+    parts={p["id"]:p for p in execution_plan(s["include"])}
+    seen=set(); groups={jid:{} for jid in wanted}; guests={jid:{} for jid in wanted}
     for p in Path(root).glob("*/deep-manifest.json"):
-        d=json.loads(p.read_text()); job=d["job"]; ident=job["id"]
-        require(ident in wanted and job==wanted[ident] and ident not in found,"unexpected/duplicate deep job")
+        d=json.loads(p.read_text()); part=d["part"]; ident=part["id"]
+        require(d.get("schema")==2 and ident in parts and part==parts[ident] and ident not in seen,"unexpected/duplicate deep job")
+        job=wanted[part["logical_id"]]
+        require(d["job"]==job,"wrong logical deep job")
         require(p.parent.name=="hud-deep-"+ident and d["source"]==source and d["bundle"]==s["bundle"],"wrong deep source/bundle")
         require(d["guest"]==validate_guest(p.parent,job["profile_id"]),"wrong guest")
         require(d["files"]=={f.name:digest(f) for f in p.parent.glob("block-*")},"deep digest mismatch")
-        found[ident]=summarize(rows_for(p.parent,job),job)
-    require(set(found)==set(wanted),"missing deep proof")
+        rows=rows_for(p.parent,job,part["blocks"])
+        for block,group in zip(part["blocks"],rows):
+            require(block not in groups[job["id"]],"duplicate deep block")
+            groups[job["id"]][block]=group
+            guests[job["id"]][block]=d["guest"]
+        seen.add(ident)
+    require(seen==set(parts),"missing deep proof")
+    found={}
+    for jid,job in wanted.items():
+        blocks=block_ids(job)
+        require(set(groups[jid])==set(blocks),"missing deep block")
+        found[jid]=summarize([groups[jid][b] for b in blocks],job)
+        found[jid]["execution_topology"]="INDEPENDENT_GUEST_PER_MATCHED_THERMAL_PAIR" if job["kind"]=="thermal" else "SINGLE_GUEST_LOGICAL_GROUP"
+        found[jid]["block_guests"]=guests[jid]
     Path(output).write_text(json.dumps(dict(source=source,bundle=s["bundle"],
         decisions=s["decisions"],results=found),indent=2)+"\n")
 
 def schedule(jobs):
     # Long thermal jobs run first instead of waiting behind two waves
     # of repeat jobs. Keep the exact selection and all paired blocks intact.
-    weights={"thermal":40,"repeat":12,"endurance":10}
+    weights={"thermal":20,"repeat":15,"endurance":12}
     return sorted(jobs,key=lambda j:(-weights[j["kind"]],j["source_fps"],j["profile_id"],j["id"]))
 
 
@@ -330,7 +384,12 @@ if __name__=="__main__":
     action,*a=sys.argv[1:]
     if action=="select":
         result=select(*a[:3]); Path(a[3]).write_text(json.dumps(result,sort_keys=True)+"\n")
-        print("matrix="+json.dumps({"include":schedule(result["include"])},separators=(",",":")))
+        print("matrix="+json.dumps({"include":execution_plan([j for j in result["include"] if j["kind"]!="thermal"])},separators=(",",":")))
+    elif action=="thermal-matrix":
+        print(json.dumps({"include":execution_plan(thermal_jobs())},separators=(",",":")))
+    elif action=="thermal-selection":
+        source,bundle,out=a
+        Path(out).write_text(json.dumps(thermal_selection(source,bundle),sort_keys=True)+"\n")
     elif action=="seal": seal(*a)
     elif action=="finish": finish(*a)
     else: raise ValueError(action)

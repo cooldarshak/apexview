@@ -52,6 +52,28 @@ def historical_weights(tier):
     if path:weights.update(read(path))
     return weights
 
+def lpt_bins(rows, count, estimate, kind):
+    bins=[{"rows":[],"seconds":0} for _ in range(count)]
+    for row in sorted(rows,key=lambda r:(-estimate(r),row_id(kind,r))):
+        slot=min(bins,key=lambda b:b["seconds"])
+        slot["rows"].append(row);slot["seconds"]+=estimate(row)
+    return bins
+
+
+def profile_worker_counts(rows, estimate, kind, slots=20):
+    groups={p:[r for r in rows if r["profile_id"]==p] for p in sorted({r["profile_id"] for r in rows})}
+    if len(groups)!=2:return {p:min(G0_WORKERS_PER_PROFILE,len(g)) for p,g in groups.items()}
+    p,q=groups; total=min(slots,len(groups[p])+len(groups[q]))
+    candidates=[]
+    for n in range(max(1,total-len(groups[q])),min(len(groups[p]),total-1)+1):
+        m=total-n
+        bins=lpt_bins(groups[p],n,estimate,kind)+lpt_bins(groups[q],m,estimate,kind)
+        loads=[b["seconds"] for b in bins]
+        candidates.append((max(loads),sum(x*x for x in loads),abs(n-m),n,m))
+    _,_,_,n,m=min(candidates)
+    return {p:n,q:m}
+
+
 def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
     rows = logical(kind, layout, proof,tier)
     history=historical_weights(tier) if kind=="rust" else json.loads(Path(__file__).with_name("ci_g0_timing_seed.json").read_text())["seconds"]
@@ -59,6 +81,9 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
         base=weight(kind,row)
         old=history.get(row_id(kind,row))
         return (max(base*.5,old*1.15) if kind=="rust" else old*1.08) if old is not None else base
+    balanced=(kind=="g0perf" or (kind=="rust" and tier=="focused"))
+    packable=[r for r in rows if kind=="rust" or r["mode"]!="full"]
+    counts=profile_worker_counts(packable,estimate,kind) if balanced else {}
     workers = []
     for profile in dict.fromkeys(r["profile_id"] for r in rows):
         group = [r for r in rows if r["profile_id"] == profile]
@@ -77,10 +102,7 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
         elif (kind=="g0perf" or (kind=="rust" and tier=="focused")) and group:
             # Two profiles share the 20 standard slots. LPT balances the actual
             # measured (or forecast Rust) shard times instead of a long tail.
-            bins=[{"rows":[],"seconds":0} for _ in range(min(G0_WORKERS_PER_PROFILE,len(group)))]
-            for row in ordered:
-                slot=min(bins,key=lambda b:b["seconds"])
-                slot["rows"].append(row);slot["seconds"]+=estimate(row)
+            bins=lpt_bins(group,counts[profile],estimate,kind)
         else:
             for row in ordered:
                 seconds=estimate(row)

@@ -212,3 +212,74 @@ class DeepProofTest(unittest.TestCase):
         jobs=[dict(id=k,kind=k,source_fps=50,profile_id="phone31") for k in ("endurance","repeat","thermal")]
         self.assertEqual(["thermal","repeat","endurance"],[j["id"] for j in schedule(jobs)])
         self.assertEqual(["endurance","repeat","thermal"],[j["id"] for j in jobs])
+
+    def test_thermal_execution_plan_splits_only_complete_pairs(self):
+        from hud_deep_proof import execution_plan
+        jobs=[dict(id=k,kind=k,source_fps=50,profile_id="phone31") for k in ("endurance","repeat","thermal")]
+        parts=execution_plan(jobs)
+        self.assertEqual(4,len(parts))
+        self.assertEqual([("thermal-block1",[1]),("thermal-block2",[2])],[(p["id"],p["blocks"]) for p in parts if p["kind"]=="thermal"])
+        self.assertEqual([1,2,3,4,5,6],next(p["blocks"] for p in parts if p["kind"]=="repeat"))
+        self.assertEqual([0],next(p["blocks"] for p in parts if p["kind"]=="endurance"))
+        self.assertEqual([p["logical_id"] for p in parts[:2]],["thermal","thermal"])
+
+    def test_finish_requires_all_exact_thermal_parts_and_rejects_tampering(self):
+        from hud_deep_proof import execution_plan, finish, seal
+        job=dict(id="phone31-thermal-map-25",kind="thermal",family="atlas25",scope="MAP",chosen=5,source_fps=25,profile_id="phone31")
+        from emulator_shards import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);bundle=root/"bundle";bundle.write_bytes(b"exact")
+            selection=dict(source="source",bundle=digest(bundle),include=[job],decisions=[])
+            plan=root/"selection.json";plan.write_text(json.dumps(selection))
+            output=root/"out.json"
+            with patch("hud_deep_proof.select",return_value=selection),patch("hud_deep_proof.rows_for",side_effect=lambda root,job,blocks: [[b] for b in blocks]),patch("hud_deep_proof.validate_guest",return_value=["phone31"]),patch("hud_deep_proof.summarize",side_effect=lambda groups,job:dict(groups=groups)):
+                dirs=[]
+                for part in execution_plan([job]):
+                    folder=root/("hud-deep-"+part["id"]);folder.mkdir();dirs.append(folder)
+                    for ext in ("txt","log"):(folder/f"block-{part['blocks'][0]}.{ext}").write_text(ext)
+                    seal(folder,plan,part["id"],bundle)
+                finish(root,plan,root,"parallel","source",output)
+                d=json.loads(output.read_text())["results"][job["id"]]
+                self.assertEqual([[1],[2]],d["groups"])
+                manifest=dirs[1]/"deep-manifest.json"
+                saved=manifest.read_text();manifest.unlink()
+                with self.assertRaisesRegex(ValueError,"missing deep proof"):finish(root,plan,root,"parallel","source",output)
+                manifest.write_text(saved)
+                tampered=json.loads(saved);tampered["part"]["blocks"]=[1];manifest.write_text(json.dumps(tampered))
+                with self.assertRaisesRegex(ValueError,"unexpected/duplicate"):finish(root,plan,root,"parallel","source",output)
+                manifest.write_text(saved)
+                (dirs[1]/"block-2.log").write_text("changed")
+                with self.assertRaisesRegex(ValueError,"digest mismatch"):finish(root,plan,root,"parallel","source",output)
+
+    def test_subset_parser_requires_exact_files_and_rejects_failed_footer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            job=dict(kind="thermal")
+            (root/"block-1.txt").write_text("OK (1 test)\nFAILURES!!!\n")
+            (root/"block-1.log").write_text("")
+            with self.assertRaisesRegex(ValueError,"footer"):rows_for(root,job,[1])
+            with self.assertRaisesRegex(ValueError,"block inventory"):rows_for(root,job)
+            with self.assertRaisesRegex(ValueError,"block selection"):rows_for(root,job,[3])
+
+    def test_early_thermal_inventory_is_fixed_and_disjoint(self):
+        from hud_deep_proof import execution_plan, thermal_jobs, thermal_selection
+        from emulator_shards import digest
+        jobs=thermal_jobs()
+        self.assertEqual(4,len(jobs))
+        self.assertEqual({(p,f) for p in ("phone31","tv31-lowram") for f in (25,50)},
+                         {(j["profile_id"],j["source_fps"]) for j in jobs})
+        self.assertTrue(all(j["chosen"]==5 and j["scope"]=="MAP" and j["family"]==f"atlas{j['source_fps']}" for j in jobs))
+        parts=execution_plan(jobs)
+        self.assertEqual(8,len(parts))
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle=Path(tmp)/"bundle";bundle.write_bytes(b"exact")
+            selection=thermal_selection("source",bundle)
+            self.assertEqual(jobs,selection["include"])
+            self.assertEqual(digest(bundle),selection["bundle"])
+            self.assertEqual("source",selection["source"])
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/android-debug-apk.yml").read_text()
+        self.assertIn("hud_thermal_matrix: ${{ steps.test_matrix.outputs.hud_thermal_matrix }}",workflow)
+        early=workflow.split("  hud_thermal:\n",1)[1].split("  hud_select:\n",1)[0]
+        self.assertIn("needs: [build, native_kernel_checks]",early)
+        self.assertNotIn("needs: [build, hud_select]",early)
+        self.assertIn('test "$THERMAL_RESULT" = success',workflow)

@@ -118,4 +118,14 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(set(seed["seconds"]),set(weights))
                 self.assertEqual({},c.historical_weights("repair"))
 
+    def test_weighted_profile_slots_improve_asymmetric_load(self):
+        rows=[dict(profile_id=p,id=f"{p}-{i}",cost=cost) for p,cost in (("phone",10),("tv",30)) for i in range(20)]
+        estimate=lambda r:r["cost"]
+        counts=c.profile_worker_counts(rows,estimate,"rust")
+        self.assertEqual(20,sum(counts.values()))
+        self.assertGreater(counts["tv"],counts["phone"])
+        actual=max(b["seconds"] for p,n in counts.items() for b in c.lpt_bins([r for r in rows if r["profile_id"]==p],n,estimate,"rust"))
+        fixed=max(b["seconds"] for p in counts for b in c.lpt_bins([r for r in rows if r["profile_id"]==p],10,estimate,"rust"))
+        self.assertLessEqual(actual,fixed)
+
 if __name__=="__main__":unittest.main()
