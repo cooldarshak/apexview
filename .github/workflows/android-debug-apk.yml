@@ -1652,7 +1652,7 @@ jobs:
             echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
             echo 'RENDERNODE_EMULATOR_ACCEL=TCG' >> "$GITHUB_ENV"
           fi
-      - name: Execute selected six-pair full-duration comparison
+      - name: Execute selected six-pair or cross-workload full-duration comparison
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUST_FEED_JOB: ${{ matrix.id }}
@@ -1818,7 +1818,7 @@ jobs:
 
   rust_endurance_report:
     name: Verify sustained Rust comparisons
-    needs: [rust_endurance_select, rust_endurance_matrix]
+    needs: [rust_endurance_select, rust_endurance_matrix, rust_adaptive_report, rust_feed_report]
     if: ${{ always() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true' }}
     runs-on: ubuntu-24.04
     steps:
@@ -1835,6 +1835,26 @@ jobs:
         run: |
           python3 scripts/ci_workers.py flatten "$RUNNER_TEMP/rust-endurance-results"
           python3 scripts/rust_feed_benchmark.py report "$RUNNER_TEMP/rust-endurance-results" "$GITHUB_SHA" "$RUNNER_TEMP/rust-endurance-summary" adaptive "$RUNNER_TEMP/rust-endurance-selection/selection.json"
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rust_research_tier == 'focused' && success() }}
+        with:
+          name: rust-feed-complete-comparison
+          path: ${{ runner.temp }}/rust-decision-screen
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rust_research_tier == 'focused' && success() }}
+        with:
+          name: rust-adaptive-comparison
+          path: ${{ runner.temp }}/rust-decision-repeat
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rust_research_tier == 'focused' && success() }}
+        with:
+          name: rust-adaptive-selection
+          path: ${{ runner.temp }}/rust-decision-plan
+      - name: Consolidate source-matched decision evidence and escalation flags
+        if: ${{ inputs.rust_research_tier == 'focused' && success() }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_adaptive.py decision "$RUNNER_TEMP/rust-decision-screen/summary.json" "$RUNNER_TEMP/rust-decision-repeat/summary.json" "$RUNNER_TEMP/rust-decision-plan/selection.json" "$RUNNER_TEMP/rust-endurance-summary/summary.json" "$RUNNER_TEMP/rust-endurance-selection/selection.json" "$GITHUB_SHA" "$RUNNER_TEMP/rust-endurance-summary/decision-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

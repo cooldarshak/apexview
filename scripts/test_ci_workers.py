@@ -18,12 +18,13 @@ class WorkerTests(unittest.TestCase):
                 self.assertLessEqual(len(plan),256)
 
     def test_progressive_tiers(self):
-        for tier,count in (("focused",332),("quick",568),("screen",3256),("exhaustive",3716)):
+        for tier,count in (("focused",562),("quick",568),("screen",3256),("exhaustive",3716)):
             rows=c.logical("rust","parallel",True,tier)
             plan=c.plan("rust",tier=tier)["include"]
             self.assertEqual(count,sum(len(c.rust.cases(j)) for j in rows))
             self.assertEqual(Counter(j["id"] for j in rows),Counter(i for w in plan for i in w["logical_ids"]))
-            if tier in ("quick","focused"):self.assertLessEqual(max(w["estimated_seconds"] for w in plan),1200)
+            if tier=="quick":self.assertLessEqual(max(w["estimated_seconds"] for w in plan),1200)
+            if tier=="focused":self.assertLessEqual(max(w["estimated_seconds"] for w in plan),1800)
         for layout in ("parallel","serial","equivalence"):
             critical=c.logical("g0critical",layout,True)
             soak=c.logical("g0soak",layout,True)
@@ -37,7 +38,7 @@ class WorkerTests(unittest.TestCase):
         self.assertLess(max(w["estimated_seconds"] for w in workers),1300)
         focused=c.plan("rust",tier="focused")["include"]
         self.assertEqual(20,len(focused))
-        self.assertLess(max(w["estimated_seconds"] for w in focused),1200)
+        self.assertLess(max(w["estimated_seconds"] for w in focused),1800)
 
     def test_flatten_keeps_evidence_and_rejects_duplicates(self):
         with tempfile.TemporaryDirectory() as temp:

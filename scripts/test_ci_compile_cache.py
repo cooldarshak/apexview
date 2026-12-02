@@ -56,3 +56,12 @@ class CompileCacheTest(unittest.TestCase):
         self.assertNotIn(label,native)
         self.assertLess(build.index("Run unit tests, including Kotlin"),build.index(label))
         self.assertLess(build.index(label),build.index("Assemble debug APK"))
+
+    def test_focused_decision_report_is_in_required_endurance_gate(self):
+        report=WF.split("  rust_endurance_report:\n",1)[1].split("  hud_select:\n",1)[0]
+        self.assertIn("rust-adaptive-comparison",report)
+        self.assertIn("rust-feed-complete-comparison",report)
+        self.assertIn("scripts/ci_adaptive.py decision",report)
+        self.assertIn("decision-evidence.json",report)
+        self.assertIn("rust-endurance-summary",report)
+        self.assertIn('test "$ENDURANCE_REPORT_RESULT" = success',WF)

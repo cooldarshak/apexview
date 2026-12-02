@@ -35,6 +35,43 @@ REQUIRED_MEM=("pssKiB","rssKiB","platformGraphicsKiB","platformNativeHeapKiB","p
 def require(ok,message):
     if not ok: raise ValueError(message)
 
+# Factorial research is retained in "exhaustive". Focused tests every
+# production baseline, every experimental family on 4/8 feeds at 50fps,
+# and representative isolated HUD and lower-rate interactions.
+FOCUSED_ISOLATED=("gles","atlas","atlas_instanced","engine_adpf","engine_damage",
+                  "engine_swappy","engine_raw_markers","engine_raw_full","hwui_independent")
+FOCUSED_25=("gles","atlas_instanced","engine_adpf","engine_damage","engine_swappy",
+            "engine_raw_full","engine_raw_combined","hwui_combined")
+
+def expand_focused(jobs):
+    expanded=[]
+    for job in jobs:
+        expanded.append(job)
+        if job["kind"]!="screen" or job["scope"]=="OFF":continue
+        rate,n,scope=job["fps"],job["feeds"],job["scope"]
+        if rate==50 and n in (4,8) and scope=="BOTH":
+            extra=[v["id"] for v in SPEC["variants"] if "BOTH" in v["scopes"]
+                   and v.get("map","TRACK")=="TRACK" and v["id"] not in ("compose","native","engine")]
+        elif rate==50 and n==8 and scope in ("MAP","TOWER"):
+            extra=list(FOCUSED_ISOLATED)
+        elif rate==25 and n==8 and scope=="BOTH":
+            extra=list(FOCUSED_25)
+        else:extra=[]
+        # Short, independent groups: fresh Compose control for each worker
+        # shard; all variants use the same exact feed fixture and map style.
+        for i in range(0,len(extra),8):
+            selected=extra[i:i+8]
+            expanded.append(dict(job,id=job["id"]+f"-exp{i//8+1:02}",
+                                 focused_extra=True,control_variant="compose",
+                                 focused_variants=["compose",*selected]))
+        if rate==50 and n==8 and scope=="BOTH":
+            # Layout-specific control, never rank an EDGE/PIT case against TRACK.
+            for style in ("edge","pit"):
+                expanded.append(dict(job,id=job["id"]+"-"+style,
+                    focused_extra=True,control_variant="compose_"+style,
+                    focused_variants=["compose_"+style,"native_"+style,"engine_"+style]))
+    return expanded
+
 def matrix(tier="exhaustive"):
     require(tier in ("focused","quick","screen","exhaustive"),"invalid research tier")
     jobs=[]
@@ -54,6 +91,7 @@ def matrix(tier="exhaustive"):
                 for scope in SCOPES:add(profile,quality,50,feeds,scope,"quality")
     if tier!="exhaustive":
         jobs=[dict(j,tier=tier) for j in jobs if j["kind"] in ("screen","quality")]
+    if tier=="focused":jobs=expand_focused(jobs)
     require(len(jobs)<=256 and len({j["id"] for j in jobs})==len(jobs),"invalid Actions matrix")
     return {"include":jobs}
 
@@ -61,7 +99,7 @@ def cases(job):
     scope,kind=job["scope"],job["kind"]
     if scope=="OFF": names=["off"]
     elif kind=="screen": names=[v["id"] for v in SPEC["variants"] if scope in v["scopes"]]
-    elif kind=="quality": names=["compose","native","engine"]
+    elif kind=="quality" and "selected_variant" not in job: names=["compose","native","engine"]
     else:
         control=job.get("control_variant","native")
         names=[control]
@@ -82,6 +120,13 @@ def cases(job):
         elif kind=="quality":
             names=["compose"]
             if scope=="BOTH":names.extend(("native","engine"))
+    if job.get("focused_variants") is not None:
+        require(job.get("tier")=="focused" and kind=="screen","invalid focused override")
+        names=job["focused_variants"]
+        require(len(names)==len(set(names)) and all(scope in VARIANTS[v]["scopes"] for v in names),
+                "invalid focused variant scope")
+        require(names[0]==job["control_variant"] and len({VARIANTS[v].get("map","TRACK") for v in names})==1,
+                "focused comparison needs matching layout control")
     result=[]
     blocks=range(1,7) if kind=="repeat" else (0,)
     for block in blocks:
@@ -209,6 +254,11 @@ def parse_case(directory,job,case,emulator=True):
     metrics["cpu_core_pct"]=round(integer(overlay,"cpuMs")*100/integer(overlay,"elapsedMs"),2)
     metrics["peak_pss_mib"]=round(integer(overlay,"peakPssKiB")/1024,3)
     metrics["pss_after_mib"]=round(integer(overlay,"pssAfterKiB")/1024,3)
+    # Distinguish sampled memory growth from terminal PSS, which includes
+    # process cache and allocator pools. Unavailable graphics remain unavailable.
+    pss=[integer(m,"pssKiB") for m in samples]
+    metrics["sampled_pss_growth_mib"]=round((statistics.median(pss[-min(5,len(pss)):])-statistics.median(pss[:min(5,len(pss))]))/1024,3)
+    metrics["retired_pss_delta_mib"]=round((integer(retired,"pssKiB")-integer(baseline,"pssKiB"))/1024,3)
     for k in ("fetchMs","composeMs","verifyMs","totalMs","producerCpuMs","sourceInputBytes","outputBytes","cachedBytes","cacheUniqueBytes","cachePinnedBytes","producerSlackMs","producerSlackAt1_5xMs"):
         values=[int(s[k]) for s in segments if k in s]
         if values:
@@ -361,9 +411,12 @@ def report(root,source,out,tier="exhaustive",selection=None):
     if selected and (bundle_ids!={selected["bundle"]} or apk_ids!={json.dumps(selected["apks"],sort_keys=True)}):errors.append("adaptive APK/bundle mismatch")
     comparisons=[];groups=defaultdict(list)
     for r in results:
-        j=r["job"];groups[(j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],j["kind"])].append(r)
-    keys=("submitted_1x_per_s","submitted_15x_per_s","peak_pss_mib","pss_after_mib","cpu_core_pct")
-    for group,items in groups.items():
+        j=r["job"];groups[j["id"]].append(r)
+    def workload(job):
+        return (job["profile_id"],job["quality"],job["fps"],job["feeds"],job["scope"],job["kind"])
+    keys=("submitted_1x_per_s","submitted_15x_per_s","peak_pss_mib","pss_after_mib","cpu_core_pct","sampled_pss_growth_mib","retired_pss_delta_mib")
+    for shard,items in groups.items():
+        group=workload(items[0]["job"])
         passed=[r for r in items if r["status"]=="PASS"]
         job=items[0]["job"]
         reference=job.get("control_variant","compose" if job.get("tier")=="focused" else "native")
@@ -371,9 +424,10 @@ def report(root,source,out,tier="exhaustive",selection=None):
         for r in passed:
             control=ref.get(r["case"]["block"])
             if control and r is not control and r["fixtureSha256"]==control["fixtureSha256"]:
-                comparisons.append(dict(group=group,variant=r["case"]["variant"],control=reference,block=r["case"]["block"],activation=r["activation"],control_activation=control["activation"],delta={k:round(float(r["metrics"][k])-float(control["metrics"][k]),3) for k in keys},verdict="SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
+                comparisons.append(dict(group=group,shard=shard,map=VARIANTS[reference].get("map","TRACK"),variant=r["case"]["variant"],control=reference,block=r["case"]["block"],activation=r["activation"],control_activation=control["activation"],delta={k:round(float(r["metrics"][k])-float(control["metrics"][k]),3) for k in keys},verdict="SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
     # Incremental HUD cost against matching video-only source count; no false additive memory accounting.
-    off={(g[0],g[1],g[2],g[3]):next((r for r in items if r["status"]=="PASS"),None) for g,items in groups.items() if g[4]=="OFF" and g[5] in ("screen","quality")}
+    off={workload(items[0]["job"])[:4]:next((r for r in items if r["status"]=="PASS"),None)
+         for items in groups.values() if items[0]["job"]["scope"]=="OFF" and items[0]["job"]["kind"] in ("screen","quality")}
     hud_cost=[]
     for r in results:
         j=r["job"];baseline=off.get((j["profile_id"],j["quality"],j["fps"],j["feeds"]))
@@ -382,16 +436,17 @@ def report(root,source,out,tier="exhaustive",selection=None):
     # Paired repeat medians and ranges (only fully activated candidates).
     repeat_pairs=defaultdict(list)
     for c in comparisons:
-        if c["group"][5]=="repeat" and c["activation"]!="PARTIAL_OR_UNSUPPORTED" and c["control_activation"]!="PARTIAL_OR_UNSUPPORTED":repeat_pairs[(c["group"],c["variant"])].append(c)
-    repeats=[dict(group=g,variant=v,blocks=len(rows),complete_six_blocks=len(rows)==6,median_delta={k:statistics.median([r["delta"][k] for r in rows]) for k in keys},min_delta={k:min(r["delta"][k] for r in rows) for k in keys},max_delta={k:max(r["delta"][k] for r in rows) for k in keys}) for (g,v),rows in repeat_pairs.items()]
+        if c["group"][5]=="repeat" and c["activation"]!="PARTIAL_OR_UNSUPPORTED" and c["control_activation"]!="PARTIAL_OR_UNSUPPORTED":repeat_pairs[(c["group"],c["variant"],c["shard"])].append(c)
+    repeats=[dict(group=g,variant=v,shard=shard,blocks=len(rows),complete_six_blocks={r["block"] for r in rows}==set(range(1,7)) and len(rows)==6,median_delta={k:statistics.median([r["delta"][k] for r in rows]) for k in keys},min_delta={k:min(r["delta"][k] for r in rows) for k in keys},max_delta={k:max(r["delta"][k] for r in rows) for k in keys}) for (g,v,shard),rows in repeat_pairs.items()]
     # Compare each successive feed count with the same renderer, source tier, rate and scope.
-    screen={(r["job"]["profile_id"],r["job"]["quality"],r["job"]["fps"],r["job"]["feeds"],r["job"]["scope"],r["case"]["variant"]):r for r in results if r["status"]=="PASS" and r["job"]["kind"]=="screen" and r["activation"]!="PARTIAL_OR_UNSUPPORTED"}
+    screen={(r["job"]["profile_id"],r["job"]["quality"],r["job"]["fps"],r["job"]["feeds"],r["job"]["scope"],r["case"]["variant"]):r for r in results if r["status"]=="PASS" and r["job"]["kind"]=="screen" and r["activation"]!="PARTIAL_OR_UNSUPPORTED" and not (r["job"].get("focused_extra") and r["case"]["variant"]==r["job"].get("control_variant"))}
     scaling=[]
     for key,r in screen.items():
         p,q,f,n,s,v=key;previous=screen.get((p,q,f,n-1,s,v))
         if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
     shortlist=[]
-    for group,items in groups.items():
+    for shard,items in groups.items():
+        group=workload(items[0]["job"])
         eligible=[r for r in items if r["status"]=="PASS" and r["activation"]!="PARTIAL_OR_UNSUPPORTED"]
         def values(r):
             m=r["metrics"]
@@ -399,7 +454,7 @@ def report(root,source,out,tier="exhaustive",selection=None):
         for r in eligible:
             a=values(r)
             if not any(all(x<=y for x,y in zip(values(o),a)) and any(x<y for x,y in zip(values(o),a)) for o in eligible if o is not r):
-                shortlist.append(dict(group=group,variant=r["case"]["variant"],metrics=r["metrics"],qualification="REQUIRES_REPEATED_FULL_DURATION"))
+                shortlist.append(dict(group=group,shard=shard,variant=r["case"]["variant"],metrics=r["metrics"],qualification="REQUIRES_REPEATED_FULL_DURATION"))
     counts=dict(Counter(r["status"] for r in results))
     summary=dict(source=source,research_tier=tier,qualification="FULL_DURATION_RESEARCH" if tier=="exhaustive" else "SELECTED_REPEATS_NOT_EXHAUSTIVE" if tier=="adaptive" else "SHORT_SCREEN_NOT_ACCEPTANCE",bundle=next(iter(bundle_ids)) if len(bundle_ids)==1 else None,apks=json.loads(next(iter(apk_ids))) if len(apk_ids)==1 else None,planned_shards=len(wanted),observed_shards=len(found),planned_cases=sum(len(cases(j)) for j in wanted.values()),counts=counts,errors=errors,notes=SPEC["notes"],shortlist=shortlist,comparisons=comparisons,hud_cost=hud_cost,repeat_statistics=repeats,feed_scaling=scaling,results=results)
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")

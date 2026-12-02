@@ -18,17 +18,28 @@ class RustFeedBenchmarkTest(unittest.TestCase):
             self.assertEqual({v["id"] for v in b.SPEC["variants"] if j["scope"] in v["scopes"]},{c["variant"] for c in b.cases(j)})
     def test_focused_keeps_every_feed_scope_and_rate(self):
         jobs=b.matrix("focused")["include"]
-        screens=[j for j in jobs if j["kind"]=="screen"]
+        screens=[j for j in jobs if j["kind"]=="screen" and not j.get("focused_extra")]
         self.assertEqual(128,len(screens))
         self.assertEqual({(p,f,n,s) for p in b.PROOF_PROFILES for f in (25,50) for n in range(1,9) for s in b.SCOPES},
                          {(j["profile_id"],j["fps"],j["feeds"],j["scope"]) for j in screens})
-        self.assertEqual(332,sum(len(b.cases(j)) for j in jobs))
+        self.assertEqual(562,sum(len(b.cases(j)) for j in jobs))
         for j in jobs:
             names={c["variant"] for c in b.cases(j)}
-            self.assertIn("off" if j["scope"]=="OFF" else "compose",names)
-            if j["kind"]=="screen" and j["scope"]!="OFF" and (j["fps"]==50 or j["feeds"] in (1,4,8)):
+            self.assertIn("off" if j["scope"]=="OFF" else j.get("control_variant","compose"),names)
+            if j["kind"]=="screen" and not j.get("focused_extra") and j["scope"]!="OFF" and (j["fps"]==50 or j["feeds"] in (1,4,8)):
                 self.assertTrue({"native","engine"}<=names)
             self.assertTrue(all(b.phase_ms(j,t)==10000 for t in b.cases(j)))
+        for profile in b.PROOF_PROFILES:
+            profile_jobs=[j for j in jobs if j["profile_id"]==profile]
+            self.assertEqual(set(b.VARIANTS),{c["variant"] for j in profile_jobs for c in b.cases(j)})
+            for count in (4,8):
+                heavy=[j for j in profile_jobs if j["fps"]==50 and j["feeds"]==count and j["scope"]=="BOTH" and j["kind"]=="screen"]
+                self.assertEqual({v["id"] for v in b.VARIANTS.values() if "BOTH" in v["scopes"] and (count==8 or v.get("map","TRACK")=="TRACK")},
+                                 {c["variant"] for j in heavy for c in b.cases(j)})
+        for j in jobs:
+            if j.get("focused_extra"):
+                self.assertLessEqual(len(b.cases(j)),9)
+                self.assertEqual(1,len({b.VARIANTS[c["variant"]].get("map","TRACK") for c in b.cases(j)}))
 
     def test_scope_and_compatible_feature_pairs(self):
         for v in b.VARIANTS.values():
