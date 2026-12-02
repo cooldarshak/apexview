@@ -99,10 +99,10 @@ def compare(debug, benchmark, require_swappy=False):
     if require_swappy:
         swappy_debug,swappy_minified=swappy_inventory(debug),swappy_inventory(benchmark)
         if swappy_debug!=swappy_minified:
-            raise ValueError("Debug/minified Swappy JNI bytes differ")
+            raise ValueError(f"Debug/minified Swappy JNI bytes differ: debug={swappy_debug!r}; minified={swappy_minified!r}")
         runtime_debug, runtime_minified = shared_runtime_inventory(debug), shared_runtime_inventory(benchmark)
         if runtime_debug != runtime_minified:
-            raise ValueError("Debug/minified shared C++ runtime bytes differ")
+            raise ValueError(f"Debug/minified shared C++ runtime bytes differ: debug={runtime_debug!r}; minified={runtime_minified!r}")
         notices=swappy_notices(debug)
         if notices!=swappy_notices(benchmark):
             raise ValueError("Debug/minified upstream attribution differs")

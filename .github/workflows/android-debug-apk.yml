@@ -56,7 +56,9 @@ jobs:
     name: M75 isolated native stitching proof (no APK)
     if: ${{ github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A cold upstream encoder build consumed 15+ minutes in Build 1000.
+    # Keep a bounded infrastructure watchdog, separate from device endurance.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,6 +80,14 @@ jobs:
           kotlinc -version
           java -version
           python3 -u tools/synthetic_memory/m75_jvm_reference.py "$RUNNER_TEMP/m75-evidence/fixture" "$RUNNER_TEMP/m75-reference.jar" --compile-only 2>&1 | tee "$RUNNER_TEMP/m75-evidence/jvm-compile.log"
+      - name: Read M75 runner image version
+        id: m75_runner_image
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Restore pinned Kvazaar cache for M75
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-kvazaar-tool
+          key: pitwall-kvazaar-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.m75_runner_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
       - name: Install pinned host Rust compiler and HEVC tools
         run: |
           set -euo pipefail
@@ -89,17 +99,20 @@ jobs:
           fi
           ffmpeg -version
           pin=c997f08c805bd7ec82233654e417e06fe7c83cba
-          source_dir="$RUNNER_TEMP/m75-kvazaar"
-          git init "$source_dir"
-          git -C "$source_dir" fetch --depth 1 https://github.com/ultravideo/kvazaar.git "$pin"
-          git -C "$source_dir" checkout --detach FETCH_HEAD
-          test "$(git -C "$source_dir" rev-parse HEAD)" = "$pin"
-          cmake -S "$source_dir" -B "$source_dir/ci-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGIT_SUBMODULE=OFF
-          cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel 2
-          mkdir -p "$RUNNER_TEMP/m75-bin"
-          install -m 755 "$source_dir/src/kvazaar" "$RUNNER_TEMP/m75-bin/kvazaar"
-          "$RUNNER_TEMP/m75-bin/kvazaar" --version
-          echo "$RUNNER_TEMP/m75-bin" >> "$GITHUB_PATH"
+          tool_dir="$RUNNER_TEMP/pitwall-kvazaar-tool"
+          mkdir -p "$tool_dir"
+          if [ ! -x "$tool_dir/kvazaar" ] || ! "$tool_dir/kvazaar" --version; then
+            source_dir="$RUNNER_TEMP/m75-kvazaar"
+            git init "$source_dir"
+            git -C "$source_dir" fetch --depth 1 https://github.com/ultravideo/kvazaar.git "$pin"
+            git -C "$source_dir" checkout --detach FETCH_HEAD
+            test "$(git -C "$source_dir" rev-parse HEAD)" = "$pin"
+            cmake -S "$source_dir" -B "$source_dir/ci-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGIT_SUBMODULE=OFF
+            cmake --build "$source_dir/ci-build" --target kvazaar-bin --parallel 2
+            install -m 755 "$source_dir/src/kvazaar" "$tool_dir/kvazaar"
+          fi
+          "$tool_dir/kvazaar" --version
+          echo "$tool_dir" >> "$GITHUB_PATH"
       - name: Exercise existing Rust host regression and exact native fixture
         run: |
           set -euo pipefail
@@ -575,9 +588,9 @@ jobs:
           chmod +x ./gradlew
           HUD_NATIVE_TASKS=()
           if [[ "${PITWALL_ENABLE_HUD_SWAPPY:-0}" == "1" ]]; then
-            # Compile/link every configured native ABI in the same diagnostic
-            # pass as Kotlin and lint. APK assembly reuses the task outputs.
-            HUD_NATIVE_TASKS=(:app:externalNativeBuildDebug :app:externalNativeBuildBenchmark)
+            # Compile all four ABIs once and obtain canonical stripped native
+            # inputs. Both proof APKs will package these exact bytes.
+            HUD_NATIVE_TASKS=(:app:externalNativeBuildDebug :app:stripDebugDebugSymbols)
           fi
           ./gradlew --daemon --no-build-cache --continue testDebugUnitTest :app:lintDebug :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin "${HUD_NATIVE_TASKS[@]}"
           TEST_STATUS=$?
@@ -694,6 +707,16 @@ jobs:
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_50fps.mp4"
           python3 tools/generate_overlay_50fps_fixture.py "$TILE_FIXTURE_DIR/pitwall_overlay_25fps.mp4" 25
 
+      - name: Stage identical Swappy JNI inputs for both proof APKs
+        if: inputs.android_emulator_proof_only == true
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/pitwall-apk-footprint"
+          mkdir -p "$report"
+          native_root="app/build/intermediates/stripped_native_libs/debug"
+          python3 scripts/stage_hud_swappy_jni.py stage "$native_root" "$RUNNER_TEMP/pitwall-swappy-jni" "$report/swappy-staged-jni.json" "$GITHUB_SHA"
+          echo "PITWALL_HUD_SWAPPY_JNI_DIR=$RUNNER_TEMP/pitwall-swappy-jni" >> "$GITHUB_ENV"
+
       - name: Assemble debug APK
         id: assemble_apks
         if: success()
@@ -715,6 +738,7 @@ jobs:
           python3 scripts/apk_footprint_audit.py --debug app/build/outputs/apk/debug/app-debug.apk --benchmark app/build/outputs/apk/benchmark/app-benchmark.apk --output "$report/current.json"
           if [[ "${{ inputs.android_emulator_proof_only }}" == "true" ]]; then
             python3 scripts/verify_minified_native_packaging.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk --require-swappy > "$report/minified-native-packaging.json"
+            python3 scripts/stage_hud_swappy_jni.py verify "$report/swappy-staged-jni.json" "$GITHUB_SHA" app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/benchmark/app-benchmark.apk > "$report/swappy-packaged-source-verification.json"
           fi
           cp app/build/outputs/mapping/benchmark/{mapping,usage,seeds,configuration}.txt "$report/" 2>/dev/null || {
             for file in usage seeds configuration; do

@@ -26,6 +26,12 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 }
 
 val hudSwappyProof = System.getenv("PITWALL_ENABLE_HUD_SWAPPY") == "1"
+// Only the exact-source proof workflow supplies this directory, after one
+// successful native build. Both APKs consume the same already-stripped ELF.
+val hudSwappyJniDir = System.getenv("PITWALL_HUD_SWAPPY_JNI_DIR")?.takeIf { it.isNotBlank() }
+require(hudSwappyJniDir == null || (hudSwappyProof && rootProject.file(hudSwappyJniDir).isDirectory)) {
+    "Staged HUD JNI directory requires proof mode and an existing directory"
+}
 val hudSwappyAar = if (hudSwappyProof) configurations.detachedConfiguration(
     dependencies.create("androidx.games:games-frame-pacing:2.1.3@aar")
 ).apply { isTransitive = false } else null
@@ -205,17 +211,27 @@ android {
     if (hudSwappyProof) {
         sourceSets.getByName("main").assets.srcDir("src/hudSwappyProof/assets")
         ndkVersion = "28.2.13676358"
-        externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
+        if (hudSwappyJniDir == null) {
+            externalNativeBuild { cmake { path = file("src/main/cpp/hud/CMakeLists.txt"); version = "3.22.1" } }
+        } else {
+            // Do not invoke CMake again or let variant-specific strip tasks
+            // rewrite the canonical bytes. The staged inputs are stripped
+            // once by the debug native build and audited against both APKs.
+            sourceSets.getByName("main").jniLibs.srcDir(hudSwappyJniDir)
+            packaging { jniLibs { keepDebugSymbols += setOf("**/libpitwall_hud_swappy.so", "**/libc++_shared.so") } }
+        }
         defaultConfig {
             ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
             // Prefab resolves all modules in the pinned AAR, including the
             // shared swappy module, even when our bridge links swappy_static.
             // Match the upstream libc++ ABI for all four proof ABIs.
-            externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
+            if (hudSwappyJniDir == null) {
+                externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
+            }
         }
     }
     buildFeatures {
-        if (hudSwappyProof) prefab = true
+        if (hudSwappyProof && hudSwappyJniDir == null) prefab = true
         compose = true
         buildConfig = true
     }

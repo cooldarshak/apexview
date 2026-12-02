@@ -33,7 +33,14 @@ class HudSwappyPackagingTest(unittest.TestCase):
         self.assertIn('games-frame-pacing::swappy_static', cmake)
         self.assertIn('target_compile_options(pitwall_hud_swappy PRIVATE -O2 -g0)', cmake)
         self.assertIn('target_compile_definitions(pitwall_hud_swappy PRIVATE NDEBUG)', cmake)
-        self.assertIn(':app:externalNativeBuildDebug :app:externalNativeBuildBenchmark', workflow)
+        self.assertIn(':app:externalNativeBuildDebug :app:stripDebugDebugSymbols', workflow)
+        self.assertNotIn(':app:externalNativeBuildBenchmark', workflow)
+        self.assertIn('PITWALL_HUD_SWAPPY_JNI_DIR', gradle)
+        self.assertIn('sourceSets.getByName("main").jniLibs.srcDir(hudSwappyJniDir)', gradle)
+        self.assertIn('keepDebugSymbols += setOf("**/libpitwall_hud_swappy.so", "**/libc++_shared.so")', gradle)
+        self.assertIn('if (hudSwappyProof && hudSwappyJniDir == null) prefab = true', gradle)
+        self.assertLess(workflow.index('Stage identical Swappy JNI inputs for both proof APKs'), workflow.index('- name: Assemble debug APK'))
+        self.assertIn('stage_hud_swappy_jni.py verify', workflow)
         self.assertIn('if [[ "${PITWALL_ENABLE_HUD_SWAPPY:-0}" == "1" ]]; then', workflow)
 
     def test_shared_runtime_four_abis_and_missing_or_wrong_architecture(self):
