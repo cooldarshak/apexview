@@ -376,7 +376,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         if (unit <= 0f) return
         val content = textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
-        fun appendRegion(region:Int,part:Int,visual:Any,left:Int,right:Int) {
+        fun appendRegion(region:Int,part:Int,visual:Any,left:Int,right:Int,paintPart:Int=part) {
             val boundedRight=right.coerceAtMost(width)
             // Split wide regions so asset dimensions stay bounded, including landscape resize.
             var x = left
@@ -390,7 +390,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                     try {
                         canvas.translate(-offset.toFloat(), 0f)
                         drawTowerRegion(canvas, paint, widthCache, region, width.toFloat(), height.toFloat(),
-                            unit, towerFontScale, driver, state, tyre, highlight, content,part)
+                            unit, towerFontScale, driver, state, tyre, highlight, content,paintPart)
                     } finally { canvas.restoreToCount(saved) }
                 }.also {
                     if(fine&&part>=0)it.markFineTowerRegion()
@@ -409,14 +409,28 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         val base=keys.base
         if(!fine) appendRegion(0,-1,base,0,towerSpriteBaseRight(width,unit,highlight,state.retired))
         else {
-            // Each painter subset has its own exact content key. Do not
-            // re-rasterize the driver badge, lap fields or tyres on speed-only updates.
-            if(highlight||state.retired) appendRegion(0,0,listOf(highlight,state.retired),0,width)
-            appendRegion(0,1,listOf(base.name,base.position,base.positionChange,base.teamColor),
-                0,ceil(69f*unit).toInt())
-            appendRegion(0,2,listOf(base.gear,base.speed),floor(60f*unit).toInt(),ceil(98f*unit).toInt())
-            appendRegion(0,3,listOf(base.lastLap,base.bestLap,base.interval,base.leader,base.inPit,
-                base.lastPace,base.bestPace),floor(92f*unit).toInt(),ceil(205f*unit).toInt())
+            // The base painter composites the translucent highlight and antialiased
+            // glyph/badge pixels together. Separating those into overlapping bitmaps
+            // changes premultiplied rounding (API36 parity failure at the badge edge).
+            // Use disjoint pixel tiles with the ORIGINAL painter and exact key dependencies.
+            val backdrop=listOf(highlight,state.retired)
+            val identity=listOf(base.name,base.position,base.positionChange,base.teamColor)
+            val telemetry=listOf(base.gear,base.speed)
+            val lap=listOf(base.lastLap,base.bestLap,base.interval,base.leader,base.inPit,
+                base.lastPace,base.bestPace)
+            val identityEnd=floor(64f*unit).toInt().coerceIn(0,width)
+            val telemetryEnd=floor(94f*unit).toInt().coerceIn(identityEnd,width)
+            val baseEnd=ceil(203f*unit).toInt().coerceIn(telemetryEnd,width)
+            // Fractional/small scale can put neighboring glyph coverage in a
+            // boundary pixel. Conservatively invalidate adjacent tiles there.
+            val fractional=unit!=1f
+            appendRegion(0,1,listOf(backdrop,identity,if(fractional)telemetry else null),
+                0,identityEnd,paintPart=-1)
+            appendRegion(0,2,listOf(backdrop,telemetry,if(fractional)identity else null,if(fractional)lap else null),
+                identityEnd,telemetryEnd,paintPart=-1)
+            appendRegion(0,3,listOf(backdrop,lap,if(fractional)telemetry else null),
+                telemetryEnd,baseEnd,paintPart=-1)
+            if(highlight||state.retired) appendRegion(0,0,backdrop,baseEnd,width,paintPart=-1)
         }
         appendRegion(1,-1,keys.sectors,floor(200f*unit).toInt(),ceil(332f*unit).toInt())
         appendRegion(2,-1,keys.tyre,floor(330f*unit).toInt(),ceil(361f*unit).toInt())

@@ -310,6 +310,26 @@ class OverlaySpriteRendererAndroidTest {
         for(i in expected.indices) for(shift in intArrayOf(0,8,16,24))
             assertTrue("tower pixel $i channel $shift",
                 kotlin.math.abs((expected[i] ushr shift and 255)-(actual[i] ushr shift and 255))<=3)
+        // Exercise the same split at fractional scale and with/without backdrop;
+        // no tolerance increase or blank-reference shortcut.
+        for(width in listOf(220,287,361)) for(highlight in listOf(false,true)) {
+            fun sample(cache:TowerSpriteCache,speed:Int):IntArray {
+                val sprites=ArrayList<OverlaySpritePlacement>()
+                cache.beginFrame()
+                cache.append(sprites,width,32,0,driver,"1",state,Tyre("SOFT",4),speed,6,"km/h",highlight,null)
+                cache.endFrame()
+                return pixels(sprites)
+            }
+            val control=TowerSpriteCache(density,LayoutDirection.Ltr,false)
+            val tiled=TowerSpriteCache(density,LayoutDirection.Ltr,true)
+            for(speed in listOf(250,251,312)) {
+                val full=sample(control,speed); val split=sample(tiled,speed)
+                assertTrue("blank tower reference width=$width",full.any{it!=0})
+                for(i in full.indices) for(shift in intArrayOf(0,8,16,24))
+                    assertTrue("tower width=$width highlight=$highlight speed=$speed pixel=$i channel=$shift",
+                        kotlin.math.abs((full[i] ushr shift and 255)-(split[i] ushr shift and 255))<=3)
+            }
+        }
     }
 
     @Test fun clippedTowerSpriteMatchesReferenceAndDoesNotBleedIntoHeader() {

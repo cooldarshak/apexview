@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run_rendernode_instrumentation.sh"
 
 class InstrumentationGateCollectionTest(unittest.TestCase):
-    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False, mode="full", hang_gate=""):
+    def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False, mode="full", hang_gate="", missing_codec="", emulator_codec=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for path in ("app/build/outputs/apk/debug/app-debug.apk",
@@ -24,6 +24,7 @@ class InstrumentationGateCollectionTest(unittest.TestCase):
 case "$*" in
   'shell getprop sys.boot_completed') echo 1 ;;
   'shell getprop ro.build.version.sdk') echo 31 ;;
+  'shell getprop ro.kernel.qemu') echo "$EMULATOR_CODEC" ;;
   'shell run-as app.apexview_custom cat files/g0-upgrade-marker') echo g0-baseline ;;
   'shell am instrument '*)
     while [[ "$1" != "-e" ]]; do shift; done
@@ -85,6 +86,22 @@ case "$*" in
       BakedCastCaptureAndroidTest) echo 'OK (4 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;
+  'logcat -d -s ApexviewHevcProof:I '*)
+    kind=HARDWARE; hw=true; evidence=PASS
+    if [[ "$EMULATOR_CODEC" == 1 ]]; then kind=EMULATOR; hw=false; evidence=NOT_TESTED; fi
+    if [[ "$MISSING_CODEC" != single ]]; then
+      for asset in reassembled.mp4 reassembled_2x2.mp4; do
+        echo "SYNTHETIC_SINGLE_${kind}_DECODER_PASS asset=$asset decoder=c2.android.hevc.decoder hardwareAccelerated=$hw hardwareProof=$evidence"
+      done
+    fi ;;
+  'logcat -d -s ApexviewHevcMedia3:I '*)
+    if [[ "$MISSING_CODEC" != composed ]]; then
+      if [[ "$EMULATOR_CODEC" == 1 ]]; then
+        echo "MEDIA3_COMPOSED_CMAF_EMULATOR_PASS decoder=c2.android.hevc.decoder hardwareAccelerated=false hardwareProof=NOT_TESTED"
+      else
+        echo "MEDIA3_COMPOSED_CMAF_PASS decoder=fixture.hardware.hevc hardwareAccelerated=true hardwareProof=PASS"
+      fi
+    fi ;;
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
   'logcat -d -s PitwallLatchProof:I '*) echo LATCH_PROOF_ACTIVE ;;
   'logcat -d -s PitwallArchiveProof:I '*) echo ARCHIVE_MATCHED_SUMMARY; echo ARCHIVE_VISIBLE_HANDOFF; echo ARCHIVE_VISIBLE_ROLLBACK ;;
@@ -226,7 +243,8 @@ exit 0
                        CALLS=str(calls), FAILURES=",".join(failures), HANG_GATE=hang_gate,
                        MISSING_MAP=missing_map, MISSING_LONG=missing_long, CURRENT_SCOPE=str(root/"scope"),
                        CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="",
-                       PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0")
+                       PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0",
+                       MISSING_CODEC=missing_codec, EMULATOR_CODEC="1" if emulator_codec else "0")
             result = subprocess.run(["bash", str(RUNNER)] + (["tls-only"] if tls_only else [mode]),
                                     cwd=root, env=env, capture_output=True, text=True, timeout=60)
             if hang_gate:
@@ -235,6 +253,14 @@ exit 0
                 self.assertNotIn("\tPASS", "\n".join(line for line in timings.splitlines() if hang_gate in line))
                 self.assertTrue(list(root.glob("pitwall-gate-timeout-*.txt")))
             return result, calls.read_text().splitlines()
+
+    def test_clear_emulator_codec_evidence_is_required(self):
+        result, _ = self.run_runner([], mode="integration", emulator_codec=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for missing, marker in (("single", "SingleDecoderEvidence"), ("composed", "ComposedDecoderEvidence")):
+            result, _ = self.run_runner([], mode="integration", emulator_codec=True, missing_codec=missing)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(marker, result.stderr)
 
     def test_parallel_partition_matches_serial_calls(self):
         from collections import Counter

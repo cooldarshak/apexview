@@ -6326,3 +6326,7 @@ Run 46712315525 passed 249 host tests, compatibility, Android lint, Kotlin and n
 
 ### Build 1001 runtime audit (2026-12-02)
 See [consolidated audit and correction batch](handovers/BUILD_1001_RUNTIME_AUDIT_2026-12-02.md). Preserve all performance comparisons, 10-minute stress and hardware acceptance; no renderer promotion until required runtime/parity and repeated measurements pass.
+
+
+### Build 1001/1002 follow-up: engine activation and runtime correction
+See [BUILD_1002_GAME_ENGINE_DEEP_DIVE_2026-12-02.md](handovers/BUILD_1002_GAME_ENGINE_DEEP_DIVE_2026-12-02.md). Separate base renderer matrix, isolated feature proof and sustained combined-candidate acceptance. Preserve all gates and 10-minute soak.

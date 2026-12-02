@@ -47,6 +47,7 @@ internal class BakedCastGpuCapture(
         var overlayRevision: BakedOverlayRevision? = null
         var reuseOverlay = false
         var placement: BakedCastVideoPlacement? = null
+        @Volatile var producerState: String = "not-dispatched"
         lateinit var timeout: Runnable
     }
     @Volatile private var pending: Request? = null
@@ -94,7 +95,7 @@ internal class BakedCastGpuCapture(
         request.timeout = Runnable {
             val elapsedMs = (System.nanoTime() - request.startedNs) / 1_000_000L
             android.util.Log.w("PitwallCast", "BAKED_GPU_TIMEOUT elapsedMs=$elapsedMs videoReady=${request.videoReady} overlayReady=${request.uiReady} placementReady=${request.placement != null}")
-            fail(request, IllegalStateException("Timed out drawing clear Cast layers: videoReady=${request.videoReady} overlayReady=${request.uiReady} placementReady=${request.placement != null} elapsedMs=$elapsedMs"))
+            fail(request, IllegalStateException("Timed out drawing clear Cast layers: videoReady=${request.videoReady} overlayReady=${request.uiReady} placementReady=${request.placement != null} elapsedMs=$elapsedMs producer=${request.producerState}"))
         }
         pending = request
         val deadlineMs = if (deliveredFrame) 750L else 2_000L
@@ -115,6 +116,7 @@ internal class BakedCastGpuCapture(
                 if (closed || pending !== request) return
                 val elapsed = System.nanoTime() - request.startedNs
                 if (elapsed >= deadlineMs * 1_000_000L) return
+                request.producerState = overlay.captureReadiness()
                 val placement = overlay.placement()
                 val revision = overlay.reusableRevision()
                 if (revision != null && revision == latchedOverlayRevision) {
@@ -133,6 +135,7 @@ internal class BakedCastGpuCapture(
                     if (!main.postDelayed({ submitOverlay() }, 16L))
                         gl.post { fail(request, IllegalStateException("Cast overlay producer queue closed")) }
                 } else {
+                    request.producerState = "posted-clear-buffer"
                     overlaySubmits.incrementAndGet()
                     val submittedRevision=revision?.takeIf{it==overlay.reusableRevision()}
                     gl.post {

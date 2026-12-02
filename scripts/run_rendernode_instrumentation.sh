@@ -78,11 +78,11 @@ run_required_instrumentation() {
   local -a extra=()
   local runner=androidx.test.runner.AndroidJUnitRunner
   if [[ "$class_name" == *MinifiedNativeRuntimeAndroidTest ]]; then runner=app.apexview.tiled.MinifiedNativeProofRunner; fi
-  if [[ "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
-    extra+=(-e pitwallClearEmulatorCodecProof true)
-  fi
   if [[ $# -ge 4 ]]; then extra+=(-e overlayScope "$4"); fi
   if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
+  if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+    extra+=(-e pitwallClearEmulatorCodecProof true)
+  fi
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
     *OverlayProductionComparisonAndroidTest) limit=1200; if [[ "${5:-}" == full25 || "${5:-}" == full50 ]]; then limit=1800; fi ;;
@@ -564,10 +564,20 @@ run_extra_integration_gate() {
   case "$class_name" in
     *HevcSingleDecoderInstrumentationTest)
       adb logcat -d -s ApexviewHevcProof:I '*:S' >> "$output"
-      [[ "$(grep -c 'SYNTHETIC_SINGLE_.*_DECODER_PASS asset=' "$output" || true)" == 2 ]] || failed_gates+=("SingleDecoderEvidence") ;;
+      for asset in reassembled.mp4 reassembled_2x2.mp4; do
+        pattern="SYNTHETIC_SINGLE_HARDWARE_DECODER_PASS asset=$asset decoder=.*hardwareAccelerated=true hardwareProof=PASS"
+        if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+          pattern="$pattern|SYNTHETIC_SINGLE_EMULATOR_DECODER_PASS asset=$asset decoder=.*hardwareAccelerated=false hardwareProof=NOT_TESTED"
+        fi
+        [[ "$(grep -Ec "$pattern" "$output" || true)" == 1 ]] || failed_gates+=("SingleDecoderEvidence")
+      done ;;
     *HevcComposedPlaybackInstrumentationTest)
       adb logcat -d -s ApexviewHevcMedia3:I '*:S' >> "$output"
-      grep -Eq 'MEDIA3_COMPOSED_CMAF_(EMULATOR_)?PASS decoder=' "$output" || failed_gates+=("ComposedDecoderEvidence") ;;
+      pattern='MEDIA3_COMPOSED_CMAF_PASS decoder=.*hardwareAccelerated=true hardwareProof=PASS'
+      if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+        pattern="$pattern|MEDIA3_COMPOSED_CMAF_EMULATOR_PASS decoder=.*hardwareAccelerated=false hardwareProof=NOT_TESTED"
+      fi
+      grep -Eq "$pattern" "$output" || failed_gates+=("ComposedDecoderEvidence") ;;
     *ArchiveStartupPlaybackAndroidTest)
       adb logcat -d -s PitwallArchiveProof:I '*:S' >> "$output"
       for marker in ARCHIVE_MATCHED_SUMMARY ARCHIVE_VISIBLE_HANDOFF ARCHIVE_VISIBLE_ROLLBACK; do
