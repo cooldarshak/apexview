@@ -16,7 +16,7 @@ def validate_summary(summary,source,tier,jobs):
     rust.require(observed==set(planned),"missing summary inventory")
 
 def select(summary,source):
-    rust.require(summary["research_tier"] in ("quick","screen"),"wrong screening tier")
+    rust.require(summary["research_tier"] in ("focused","quick","screen"),"wrong screening tier")
     validate_summary(summary,source,summary["research_tier"],rust.matrix(summary["research_tier"])["include"])
     groups={}
     for row in summary["results"]:
@@ -26,29 +26,35 @@ def select(summary,source):
         k=(j["profile_id"],j["fps"],j["feeds"],j["scope"])
         groups.setdefault(k,[]).append(row)
     jobs=[];decisions=[]
+    control_name="compose" if summary["research_tier"]=="focused" else "native"
     for base in rust.matrix()["include"]:
         if base["kind"]!="repeat":continue
+        if summary["research_tier"]=="focused" and not (
+            (base["fps"]==50 and (base["scope"]=="BOTH" or base["feeds"]==8))
+            or (base["fps"]==25 and base["feeds"]==8 and base["scope"]=="BOTH")
+        ):continue
         k=(base["profile_id"],base["fps"],base["feeds"],base["scope"])
         eligible=groups.get(k,[])
-        native=next((r for r in eligible if r["case"]["variant"]=="native"),None)
-        if native is None:
-            decisions.append(dict(group=k,reason="NO_ACTIVE_NATIVE_CONTROL"));continue
+        control=next((r for r in eligible if r["case"]["variant"]==control_name),None)
+        if control is None:
+            raise ValueError("No active "+control_name+" control for required adaptive group "+str(k))
         def vector(r):
             m=r["metrics"]
             return (float(m["submitted_1x_per_s"]),float(m["submitted_15x_per_s"]),float(m["peak_pss_mib"]),float(m["cpu_core_pct"]))
-        n=vector(native)
+        n=vector(control)
         def score(r):
             a=vector(r)
             rust.require(all(math.isfinite(v) and v>=0 for v in a+n),"invalid screening metric")
             return min(a[0]/max(.001,n[0]),a[1]/max(.001,n[1]))-0.5*a[2]/max(.001,n[2])-0.25*a[3]/max(.001,n[3])
-        candidates=[r for r in eligible if r is not native and r["fixtureSha256"]==native["fixtureSha256"]]
+        candidates=[r for r in eligible if r is not control and r["fixtureSha256"]==control["fixtureSha256"]]
         if not candidates:
-            decisions.append(dict(group=k,reason="NO_MATCHED_ACTIVE_CANDIDATE"));continue
+            jobs.append(dict(base,tier="adaptive",control_variant=control_name,selected_variant=None))
+            decisions.append(dict(group=k,control=control_name,reason="CONTROL_ONLY_NO_MATCHED_ACTIVE_CANDIDATE"));continue
         winner=max(candidates,key=lambda r:(score(r),r["case"]["variant"]))
         v=winner["case"]["variant"]
-        j=dict(base,tier="adaptive",selected_variant=v)
-        jobs.append(j);decisions.append(dict(group=k,candidate=v,score=score(winner),reason="FULL_DURATION_REPEAT_REQUIRED"))
-    return dict(schema=1,source=source,bundle=summary["bundle"],apks=summary["apks"],jobs=jobs,decisions=decisions)
+        j=dict(base,tier="adaptive",control_variant=control_name,selected_variant=v)
+        jobs.append(j);decisions.append(dict(group=k,control=control_name,candidate=v,score=score(winner),reason="FULL_DURATION_REPEAT_REQUIRED"))
+    return dict(schema=1,source=source,bundle=summary["bundle"],apks=summary["apks"],jobs=jobs,decisions=decisions,screening_tier=summary["research_tier"])
 
 def select_endurance(summary,repeat_selection,source):
     rust.require(repeat_selection["source"]==source and repeat_selection["bundle"]==summary["bundle"] and repeat_selection["apks"]==summary["apks"],"repeat identity mismatch")
@@ -61,10 +67,12 @@ def select_endurance(summary,repeat_selection,source):
     jobs=[];decisions=[]
     for base in rust.matrix()["include"]:
         if base["kind"]!="endurance":continue
+        if repeat_selection.get("screening_tier")=="focused" and base["fps"]==25 and base["scope"]!="BOTH":continue
         k=(base["profile_id"],base["fps"],base["feeds"],base["scope"])
         variant=valid.get(k)
-        jobs.append(dict(base,tier="adaptive",selected_variant=variant))
-        decisions.append(dict(group=k,candidate=variant,reason="VIDEO_ONLY_CONTROL" if base["scope"]=="OFF" else "SIX_ACTIVE_PAIRS" if variant else "NATIVE_ONLY_NO_FULLY_ACTIVE_REPEAT"))
+        control_name="compose" if repeat_selection.get("screening_tier")=="focused" else "native"
+        jobs.append(dict(base,tier="adaptive",control_variant=control_name,selected_variant=variant))
+        decisions.append(dict(group=k,control="off" if base["scope"]=="OFF" else control_name,candidate=variant,reason="VIDEO_ONLY_CONTROL" if base["scope"]=="OFF" else "SIX_ACTIVE_PAIRS" if variant else "CONTROL_ONLY_NO_FULLY_ACTIVE_REPEAT"))
     return dict(schema=1,source=source,bundle=summary["bundle"],apks=summary["apks"],jobs=jobs,decisions=decisions)
 
 def main():

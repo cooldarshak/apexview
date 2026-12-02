@@ -35,3 +35,24 @@ class CompileCacheTest(unittest.TestCase):
         self.assertNotIn("restore-keys",cache)
         self.assertNotIn("keystore",cache)
         self.assertIn("cargo ndk --platform 29",WF)
+
+    def test_soak_parallel_but_mandatory(self):
+        soak=WF.split("  g0_soak:\n",1)[1].split("  g0_emulator:\n",1)[0]
+        self.assertIn("needs: [build, native_kernel_checks]",soak)
+        self.assertIn("scripts/ci_workers.py run g0soak",soak)
+        for name in ("g0_emulator","rust_feed_matrix"):
+            job=__import__("re").split(r"\n  [a-z0-9_]+:\n", WF.split("  "+name+":\n",1)[1],maxsplit=1)[0]
+            self.assertIn("needs: [build, g0_critical]",job)
+            self.assertNotIn("g0_soak",job)
+        publish=WF.split("  g0_publish:\n",1)[1]
+        self.assertIn('test "$SOAK_RESULT" = success',publish)
+        self.assertIn('test "$HAS_SOAK" = false',publish)
+        self.assertIn("Adaptive inventory missing",publish)
+
+    def test_aligned_admission_gate_is_in_apk_job(self):
+        native=WF.split("  native_kernel_checks:\n",1)[1].split("  build:\n",1)[0]
+        build=WF.split("  build:\n",1)[1].split("  g0_critical:\n",1)[0]
+        label="Require actual aligned uniform archive admission JVM proof"
+        self.assertNotIn(label,native)
+        self.assertLess(build.index("Run unit tests, including Kotlin"),build.index(label))
+        self.assertLess(build.index(label),build.index("Assemble debug APK"))

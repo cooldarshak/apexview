@@ -89,7 +89,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         tv = next(r for r in profiles if r["profile_id"] == "tv31-lowram")
         self.assertEqual((tv["api"],tv["target"],tv["arch"],tv["ram"],tv["mode"]),(31,"android-tv","x86","2048M","full"))
         self.assertIn("fail-fast: false",wf)
-        self.assertIn("needs: [build, g0_critical, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]",wf)
+        self.assertIn("needs: [build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]",wf)
         self.assertIn("success() && needs.g0_emulator.result == 'success'",wf)
         self.assertIn("g0-encrypted-stage-",wf)
         self.assertIn("architecture_g0_stage.py unpack",wf)
@@ -106,7 +106,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         jobs=wf.split("\njobs:\n",1)[1]
         self.assertEqual(re.findall(r"^  ([a-z0-9_]+):$", jobs, re.M),
-                         ["m75_host_proof","m66_allocator_proof","android_unit_proof","native_kernel_checks","build","g0_critical","g0_emulator","rust_feed_matrix","rust_feed_report","rust_adaptive_select","rust_adaptive_matrix","rust_adaptive_report","rust_endurance_select","rust_endurance_matrix","rust_endurance_report","hud_select","hud_deep","g0_publish"])
+                         ["m75_host_proof","m66_allocator_proof","android_unit_proof","native_kernel_checks","build","g0_critical","g0_soak","g0_emulator","rust_feed_matrix","rust_feed_report","rust_adaptive_select","rust_adaptive_matrix","rust_adaptive_report","rust_endurance_select","rust_endurance_matrix","rust_endurance_report","hud_select","hud_deep","g0_publish"])
         self.assertEqual(wf.count("name: Architecture G.0 host kernel and Android ABI feasibility"),1)
         self.assertEqual(wf.count("cargo clippy --locked --all-targets -- -D warnings"),1)
         self.assertEqual(wf.count("target/release/slice_bench "),1)
@@ -150,7 +150,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("inputs.android_unit_proof_only && 'android-unit-proof'",wf)
         for name in ("g0_emulator","rust_feed_matrix","rust_feed_report","g0_publish"):
             self.assertIn("needs.build.result == 'success'",jobs[name])
-        self.assertIn("needs: [build, g0_critical, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]",jobs["g0_publish"])
+        self.assertIn("needs: [build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]",jobs["g0_publish"])
         for name in ("M75_RESULT","M66_RESULT","MATRIX_RESULT","RUST_FEED_RESULT","RUST_REPORT_RESULT"):
             self.assertIn(f'test "${name}" = success',jobs["g0_publish"])
         self.assertIn("m75_native_fixture.py",jobs["m75_host_proof"])

@@ -44,14 +44,14 @@ def probe(path):
     return streams[0]
 
 
-def encode_feed(source, raw_yuv, destination):
+def encode_feed(source, raw_yuv, destination, width=FRAME_WIDTH, height=FRAME_HEIGHT, frames=FRAME_COUNT):
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "lavfi", "-i", source,
-        "-frames:v", str(FRAME_COUNT), "-pix_fmt", "yuv420p",
+        "-frames:v", str(frames), "-pix_fmt", "yuv420p",
         "-f", "rawvideo", str(raw_yuv),
     ])
-    expected_yuv_bytes = FRAME_WIDTH * FRAME_HEIGHT * 3 // 2 * FRAME_COUNT
+    expected_yuv_bytes = width * height * 3 // 2 * frames
     actual_yuv_bytes = raw_yuv.stat().st_size
     if actual_yuv_bytes != expected_yuv_bytes:
         raise RuntimeError(
@@ -62,10 +62,10 @@ def encode_feed(source, raw_yuv, destination):
     run([
         "kvazaar",
         "--input", str(raw_yuv),
-        "--input-res", f"{FRAME_WIDTH}x{FRAME_HEIGHT}",
+        "--input-res", f"{width}x{height}",
         "--input-fps", str(FRAME_RATE),
         "--input-format", "P420",
-        "--frames", str(FRAME_COUNT),
+        "--frames", str(frames),
         "--output", str(destination),
         "--period", "25",
         "--vps-period", "0",
@@ -112,6 +112,14 @@ def main():
             encode_feed(source, raw_yuv, destination)
             metadata[filename] = probe(destination)
 
+        aligned = output / "feed_aligned.hevc"
+        encode_feed("testsrc2=size=256x128:rate=25", temp / "aligned.yuv", aligned,
+                    width=256, height=128, frames=2)
+        aligned_metadata = probe(aligned)
+        if (aligned_metadata.get("codec_name"), aligned_metadata.get("width"),
+            aligned_metadata.get("height"), aligned_metadata.get("nb_read_frames")) != ("hevc", 256, 128, "2"):
+            raise RuntimeError("Invalid CTB-aligned uniform admission fixture")
+
     first, second = metadata.values()
     for key in ("codec_name", "width", "height", "r_frame_rate", "nb_read_frames"):
         if first.get(key) != second.get(key):
@@ -145,6 +153,7 @@ def main():
         "frame_rate": FRAME_RATE,
         "frame_count": FRAME_COUNT,
         "feeds": metadata,
+        "aligned_uniform_fixture": dict(aligned_metadata, sha256=hashlib.sha256(aligned.read_bytes()).hexdigest()),
         "independent_bitstreams": hashes,
         "note": (
             "The source feeds are motion-constrained at their picture/tile boundaries. "

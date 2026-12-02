@@ -7,11 +7,11 @@ import org.junit.Test
 
 /** Real parsed SPS/PPS fixture metadata: this never modifies encrypted sample bytes. */
 class HevcMixedArchiveAtlasPlanTest {
-    private fun source(): HevcMixedArchiveAtlasPlan.Source {
+    private fun source(name: String = "feed_a.hevc"): HevcMixedArchiveAtlasPlan.Source {
         val directory = System.getenv("APEXVIEW_HEVC_FIXTURE_DIR")?.let(::File)
         assumeTrue("Independent HEVC fixture directory missing", directory?.isDirectory == true)
-        val stream = File(directory!!, "feed_a.hevc")
-        assumeTrue("Independent HEVC fixture missing", stream.isFile)
+        val stream = File(directory!!, name)
+        assertTrue("Independent HEVC fixture missing: $name", stream.isFile)
         val nals = HevcBitstream.splitAnnexB(stream.readBytes())
         val vps = HevcParameterSets.parseVps(nals.first { it.type == 32 }.bytes)
         val sps = HevcParameterSets.parseSps(nals.first { it.type == 33 }.bytes)
@@ -20,10 +20,9 @@ class HevcMixedArchiveAtlasPlanTest {
     }
 
     @Test fun exactUniformCandidateUsesValidatedSourceGridAndMandatoryAdmission() {
-        val src = source()
-        // Fixture must be fully CTB aligned, otherwise candidate packing may
-        // legitimately fail at a partial non-final edge.
-        assumeTrue(src.sps.width % src.sps.ctbSize == 0 && src.sps.height % src.sps.ctbSize == 0)
+        val src = source("feed_aligned.hevc")
+        // A dedicated aligned source makes this admission test mandatory in fixture CI.
+        assertTrue(src.sps.width % src.sps.ctbSize == 0 && src.sps.height % src.sps.ctbSize == 0)
         val sources = List(3) { src }
         val w = src.sps.width
         val h = src.sps.height

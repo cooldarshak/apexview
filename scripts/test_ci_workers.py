@@ -18,17 +18,27 @@ class WorkerTests(unittest.TestCase):
                 self.assertLessEqual(len(plan),256)
 
     def test_progressive_tiers(self):
-        for tier,count in (("quick",568),("screen",3256),("exhaustive",3716)):
+        for tier,count in (("focused",332),("quick",568),("screen",3256),("exhaustive",3716)):
             rows=c.logical("rust","parallel",True,tier)
             plan=c.plan("rust",tier=tier)["include"]
             self.assertEqual(count,sum(len(c.rust.cases(j)) for j in rows))
             self.assertEqual(Counter(j["id"] for j in rows),Counter(i for w in plan for i in w["logical_ids"]))
-            if tier=="quick":self.assertLessEqual(max(w["estimated_seconds"] for w in plan),1200)
+            if tier in ("quick","focused"):self.assertLessEqual(max(w["estimated_seconds"] for w in plan),1200)
         for layout in ("parallel","serial","equivalence"):
             critical=c.logical("g0critical",layout,True)
+            soak=c.logical("g0soak",layout,True)
             rest=c.logical("g0perf",layout,True)
-            self.assertEqual(Counter(r["artifact_id"] for r in c.logical("g0",layout,True)),Counter(r["artifact_id"] for r in critical+rest))
-            self.assertTrue(all(r["mode"] in c.CRITICAL_MODES for r in critical))
+            self.assertEqual(Counter(r["artifact_id"] for r in c.logical("g0",layout,True)),Counter(r["artifact_id"] for r in critical+soak+rest))
+            self.assertTrue(all(r["mode"] in c.CRITICAL_MODES and r["mode"]!="route-soak" for r in critical))
+            self.assertTrue(all(r["mode"]=="route-soak" for r in soak))
+    def test_measured_g0_plan_fits_twenty_slots(self):
+        workers=c.plan("g0perf","parallel",True)["include"]
+        self.assertEqual(20,len(workers))
+        self.assertLess(max(w["estimated_seconds"] for w in workers),1300)
+        focused=c.plan("rust",tier="focused")["include"]
+        self.assertEqual(20,len(focused))
+        self.assertLess(max(w["estimated_seconds"] for w in focused),1200)
+
     def test_flatten_keeps_evidence_and_rejects_duplicates(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);w=root/"rust-worker-1";s=w/"rust-feed-a";s.mkdir(parents=True)

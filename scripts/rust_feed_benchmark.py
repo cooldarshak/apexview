@@ -36,7 +36,7 @@ def require(ok,message):
     if not ok: raise ValueError(message)
 
 def matrix(tier="exhaustive"):
-    require(tier in ("quick","screen","exhaustive"),"invalid research tier")
+    require(tier in ("focused","quick","screen","exhaustive"),"invalid research tier")
     jobs=[]
     def add(profile,quality,fps,feeds,scope,kind):
         api,target,arch,device,ram=PROFILES[profile]
@@ -63,12 +63,25 @@ def cases(job):
     elif kind=="screen": names=[v["id"] for v in SPEC["variants"] if scope in v["scopes"]]
     elif kind=="quality": names=["compose","native","engine"]
     else:
-        names=["native"]
+        control=job.get("control_variant","native")
+        names=[control]
         selected=job.get("selected_variant","engine")
-        if selected is not None:names.append(selected)
+        if selected is not None:
+            require(selected!=control,"candidate duplicates comparison control")
+            names.append(selected)
     if job.get("tier")=="quick" and scope!="OFF":
         shortlist={"compose","native","engine","hybrid_gles_native","hybrid_gles_compose","hybrid_native_compose","hybrid_compose_native"}
         names=[n for n in names if n in shortlist]
+    if job.get("tier")=="focused" and scope!="OFF":
+        # Compose is the actual default in OverlayRendererMode.fromPreference.
+        # Preserve the production route at every feed count/rate/scope.
+        # Compare both experimental paths at all 50fps counts and 1/4/8 at 25fps.
+        if kind=="screen":
+            names=["compose"]
+            if job["fps"]==50 or job["feeds"] in (1,4,8):names.extend(("native","engine"))
+        elif kind=="quality":
+            names=["compose"]
+            if scope=="BOTH":names.extend(("native","engine"))
     result=[]
     blocks=range(1,7) if kind=="repeat" else (0,)
     for block in blocks:
@@ -79,7 +92,7 @@ def cases(job):
     return result
 
 def phase_ms(job,case):
-    return 300000 if case["runKind"]=="endurance" else 10000 if job.get("tier") in ("quick","screen") else 30000
+    return 300000 if case["runKind"]=="endurance" else 10000 if job.get("tier") in ("focused","quick","screen") else 30000
 
 def fields(line):
     return dict(re.findall(r"(\w+)=([^\s]+)",line))
@@ -151,7 +164,7 @@ def parse_case(directory,job,case,emulator=True):
     require(integer(overlay,"panelStrategy")==v.get("panelStrategy",0),"wrong panel strategy")
     require(overlay["correlationOwned"]=="true","missing real decoder correlation")
     duration=phase_ms(job,case)
-    if job.get("tier") in ("quick","screen"):
+    if job.get("tier") in ("focused","quick","screen"):
         require(r.get("requestedPhaseMs")==str(duration),"wrong short-screen protocol")
     elif "requestedPhaseMs" in r:require(r["requestedPhaseMs"]==str(duration),"wrong exhaustive protocol")
     require(integer(overlay,"seeks")== (100 if case["runKind"]=="endurance" else 0),"wrong stress seek count")
@@ -284,7 +297,7 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
                 logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","ApexviewSingleDecoder:I","PitwallOverlayPerf:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
                 try:
                     cmd=["adb","shell","am","instrument","-w","-e","class",CLASS,"-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
-                    if job.get("tier") in ("quick","screen"):cmd+=["-e","feedScreenPhaseMs",str(phase_ms(job,case))]
+                    if job.get("tier") in ("focused","quick","screen"):cmd+=["-e","feedScreenPhaseMs",str(phase_ms(job,case))]
                     if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]
                     if expected_hz:cmd+=["-e","overlayExpectedHz",str(expected_hz)]
                     with txt.open("w") as output:
@@ -352,11 +365,13 @@ def report(root,source,out,tier="exhaustive",selection=None):
     keys=("submitted_1x_per_s","submitted_15x_per_s","peak_pss_mib","pss_after_mib","cpu_core_pct")
     for group,items in groups.items():
         passed=[r for r in items if r["status"]=="PASS"]
-        ref={r["case"]["block"]:r for r in passed if r["case"]["variant"]=="native"}
+        job=items[0]["job"]
+        reference=job.get("control_variant","compose" if job.get("tier")=="focused" else "native")
+        ref={r["case"]["block"]:r for r in passed if r["case"]["variant"]==reference}
         for r in passed:
-            native=ref.get(r["case"]["block"])
-            if native and r is not native and r["fixtureSha256"]==native["fixtureSha256"]:
-                comparisons.append(dict(group=group,variant=r["case"]["variant"],block=r["case"]["block"],activation=r["activation"],delta={k:round(float(r["metrics"][k])-float(native["metrics"][k]),3) for k in keys},verdict="SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
+            control=ref.get(r["case"]["block"])
+            if control and r is not control and r["fixtureSha256"]==control["fixtureSha256"]:
+                comparisons.append(dict(group=group,variant=r["case"]["variant"],control=reference,block=r["case"]["block"],activation=r["activation"],control_activation=control["activation"],delta={k:round(float(r["metrics"][k])-float(control["metrics"][k]),3) for k in keys},verdict="SCREENING_OR_REPEAT_ONLY_NOT_PHYSICAL_ACCEPTANCE"))
     # Incremental HUD cost against matching video-only source count; no false additive memory accounting.
     off={(g[0],g[1],g[2],g[3]):next((r for r in items if r["status"]=="PASS"),None) for g,items in groups.items() if g[4]=="OFF" and g[5] in ("screen","quality")}
     hud_cost=[]
@@ -367,7 +382,7 @@ def report(root,source,out,tier="exhaustive",selection=None):
     # Paired repeat medians and ranges (only fully activated candidates).
     repeat_pairs=defaultdict(list)
     for c in comparisons:
-        if c["group"][5]=="repeat" and c["activation"]!="PARTIAL_OR_UNSUPPORTED":repeat_pairs[(c["group"],c["variant"])].append(c)
+        if c["group"][5]=="repeat" and c["activation"]!="PARTIAL_OR_UNSUPPORTED" and c["control_activation"]!="PARTIAL_OR_UNSUPPORTED":repeat_pairs[(c["group"],c["variant"])].append(c)
     repeats=[dict(group=g,variant=v,blocks=len(rows),complete_six_blocks=len(rows)==6,median_delta={k:statistics.median([r["delta"][k] for r in rows]) for k in keys},min_delta={k:min(r["delta"][k] for r in rows) for k in keys},max_delta={k:max(r["delta"][k] for r in rows) for k in keys}) for (g,v),rows in repeat_pairs.items()]
     # Compare each successive feed count with the same renderer, source tier, rate and scope.
     screen={(r["job"]["profile_id"],r["job"]["quality"],r["job"]["fps"],r["job"]["feeds"],r["job"]["scope"],r["case"]["variant"]):r for r in results if r["status"]=="PASS" and r["job"]["kind"]=="screen" and r["activation"]!="PARTIAL_OR_UNSUPPORTED"}

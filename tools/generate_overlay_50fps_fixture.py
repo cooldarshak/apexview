@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Independent clear atlas-shaped decode workload; not a native stitch proof."""
+import argparse
 import hashlib
 import json
 import struct
@@ -20,6 +21,12 @@ def main(path: Path, fps: int = 50) -> None:
         "-movflags", "+frag_keyframe+empty_moov+default_base_moof+skip_trailer",
         str(path),
     ], check=True)
+    metadata=verify(path,fps)
+    path.with_suffix(".mp4.json").write_text(json.dumps(metadata,sort_keys=True)+"\n")
+    print(json.dumps(metadata))
+
+def verify(path: Path, fps: int) -> dict:
+    if fps not in (25,50): raise ValueError("unsupported fixture fps")
     info = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams",
         "-show_packets", "-show_entries",
@@ -46,9 +53,20 @@ def main(path: Path, fps: int = 50) -> None:
     first = boxes.index(b"moof")
     assert boxes[:first] == [b"ftyp", b"moov"]
     assert boxes[first:] == [b"moof", b"mdat"] * 52
-    print(json.dumps({"fixture": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
+    return {"fixture": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
                       "width": 1920, "height": 540, "fps": fps, "packets": len(packets),
-                      "durationSeconds": 52, "fragments": 52, "nativeStitchProof": False}))
+                      "durationSeconds": 52, "fragments": 52, "nativeStitchProof": False}
+
+def verify_cached(path: Path, fps: int) -> None:
+    expected=json.loads(path.with_suffix(".mp4.json").read_text())
+    observed=verify(path,fps)
+    if expected!=observed: raise ValueError("cached overlay fixture identity mismatch")
+    print(json.dumps(observed))
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv)>2 else 50)
+    parser=argparse.ArgumentParser()
+    parser.add_argument("path",type=Path)
+    parser.add_argument("fps",type=int,nargs="?",default=50)
+    parser.add_argument("--verify-only",action="store_true")
+    args=parser.parse_args()
+    (verify_cached if args.verify_only else main)(args.path,args.fps)

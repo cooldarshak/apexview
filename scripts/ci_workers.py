@@ -27,9 +27,10 @@ def weight(kind, row):
 
 def logical(kind, layout, proof, tier="exhaustive"):
     if kind=="rust":return rust.matrix(tier)["include"]
-    if kind not in ("g0","g0critical","g0perf"):raise ValueError(kind)
+    if kind not in ("g0","g0critical","g0soak","g0perf"):raise ValueError(kind)
     rows=g0.matrix(layout,proof)["include"]
-    if kind=="g0critical":return [r for r in rows if r["mode"] in CRITICAL_MODES]
+    if kind=="g0critical":return [r for r in rows if r["mode"] in CRITICAL_MODES and r["mode"]!="route-soak"]
+    if kind=="g0soak":return [r for r in rows if r["mode"]=="route-soak"]
     if kind=="g0perf":return [r for r in rows if r["mode"] not in CRITICAL_MODES]
     return rows
 
@@ -47,11 +48,11 @@ def historical_weights(tier):
 
 def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
     rows = logical(kind, layout, proof,tier)
-    history=historical_weights(tier) if kind=="rust" else {}
+    history=historical_weights(tier) if kind=="rust" else json.loads(Path(__file__).with_name("ci_g0_timing_seed.json").read_text())["seconds"]
     def estimate(row):
         base=weight(kind,row)
         old=history.get(row_id(kind,row))
-        return max(base*.5,old*1.15) if old is not None else base
+        return (max(base*.5,old*1.15) if kind=="rust" else old*1.08) if old is not None else base
     workers = []
     for profile in dict.fromkeys(r["profile_id"] for r in rows):
         group = [r for r in rows if r["profile_id"] == profile]
@@ -60,16 +61,25 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
         group = [r for r in group if r not in full]
         # Pack by a wall-clock target, not a fixed worker count. Existing
         # indivisible exhaustive shards may exceed the target; report that.
-        cap=1200 if kind=="rust" else 900
+        cap=900 if kind=="rust" and tier in ("focused","quick") else 1200 if kind=="rust" else 1080
         bins=[]
-        for row in sorted(group,key=lambda r:(-estimate(r),row_id(kind,r))):
-            seconds=estimate(row)
-            compatible=[b for b in bins if b["seconds"]+seconds<=cap]
-            if kind=="g0critical":compatible=[] # integration, soak, minified in parallel
-            slot=max(compatible,key=lambda b:b["seconds"]) if compatible else None
-            if slot is None:
-                slot={"rows":[],"seconds":0};bins.append(slot)
-            slot["rows"].append(row);slot["seconds"]+=seconds
+        ordered=sorted(group,key=lambda r:(-estimate(r),row_id(kind,r)))
+        if (kind=="g0perf" or (kind=="rust" and tier=="focused")) and group:
+            # Two profiles share the 20 standard slots. LPT balances the actual
+            # measured (or forecast Rust) shard times instead of a long tail.
+            bins=[{"rows":[],"seconds":0} for _ in range(min(G0_WORKERS_PER_PROFILE,len(group)))]
+            for row in ordered:
+                slot=min(bins,key=lambda b:b["seconds"])
+                slot["rows"].append(row);slot["seconds"]+=estimate(row)
+        else:
+            for row in ordered:
+                seconds=estimate(row)
+                compatible=[b for b in bins if b["seconds"]+seconds<=cap]
+                if kind in ("g0critical","g0soak"):compatible=[]
+                slot=max(compatible,key=lambda b:b["seconds"]) if compatible else None
+                if slot is None:
+                    slot={"rows":[],"seconds":0};bins.append(slot)
+                slot["rows"].append(row);slot["seconds"]+=seconds
         bins.extend({"rows":[r],"seconds":weight(kind,r)} for r in full)
         for i,b in enumerate(bins):
             first=b["rows"][0]
