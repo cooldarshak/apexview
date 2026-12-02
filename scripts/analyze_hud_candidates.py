@@ -268,7 +268,9 @@ def report(root,layout,proof,source):
         expected=expected_by_mode[mode]
         if len(rows)!=expected: raise ValueError(f"incomplete HUD comparison inventory {mode}: {len(rows)} != {expected}")
         out.append(dict(profile=manifest["profile"],mode=mode,source=source,comparisons=rows))
-    return dict(note="Emulator clear synthetic video submissions; not display FPS. One pair per candidate and profile; no physical or sustained acceptance.",\n                comparison_boundary="Base renderer matrix and isolated feature ablations are distinct. Never label base GLES as the fully optimized game-engine candidate; unsupported damage/raw activation cannot be ranked.",\n                runs=out,backend_matrix=backend_runs)
+    return dict(note="Emulator clear synthetic video submissions; not display FPS. One pair per candidate and profile; no physical or sustained acceptance.",
+                comparison_boundary="Base renderer matrix and isolated feature ablations are distinct. Never label base GLES as the fully optimized game-engine candidate; unsupported damage/raw activation cannot be ranked.",
+                runs=out,backend_matrix=backend_runs)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
