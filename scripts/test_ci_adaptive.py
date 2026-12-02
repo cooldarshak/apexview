@@ -77,7 +77,7 @@ class AdaptiveTests(unittest.TestCase):
         self.assertNotIn("engine_edge",{r["variant"] for r in decision["matched"]})
         self.assertIn("hybrid_gles_compose",{r["variant"] for r in decision["unmatched"]})
         picked=c.select(data,"sha")
-        rows=[dict(job=j,case=t,status="PASS") for j in picked["jobs"] for t in b.cases(j)]
+        rows=[dict(job=j,case=t,status="PASS",activation="ACTIVE_REFERENCE",fixtureSha256="x") for j in picked["jobs"] for t in b.cases(j)]
         matching=[j for j in picked["jobs"] if j["kind"]=="repeat" and j["profile_id"]=="tv31-lowram" and j["fps"]==50 and j["feeds"]==8 and j["scope"]=="BOTH"]
         stats=[dict(group=[j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],"repeat"],shard=j["id"],variant=j["selected_variant"],blocks=6,complete_six_blocks=True) for j in matching]
         report=dict(source="sha",research_tier="adaptive",errors=[],counts={"PASS":len(rows)},planned_cases=len(rows),bundle="bundle",apks={"debug":"debug"},results=rows,repeat_statistics=stats)
@@ -86,6 +86,11 @@ class AdaptiveTests(unittest.TestCase):
         self.assertEqual({"atlas","gles"},{j["selected_variant"] for j in qualified})
         self.assertEqual(2,len({j["id"] for j in qualified}))
         self.assertTrue(all(len(b.cases(j))==2 for j in qualified))
+        target=next(r for r in rows if r["job"]["id"]==stats[0]["shard"] and r["case"]["variant"]==stats[0]["variant"])
+        target["activation"]="PARTIAL_OR_UNSUPPORTED"
+        with self.assertRaisesRegex(ValueError,"repeat aggregate disagrees"):
+            c.select_endurance(report,picked,"sha")
+        target["activation"]="ACTIVE_COMBINATION"
         stats[0]["shard"]="wrong"
         with self.assertRaisesRegex(ValueError,"wrong repeat qualification identity"):
             c.select_endurance(report,picked,"sha")
@@ -100,7 +105,7 @@ class AdaptiveTests(unittest.TestCase):
                     reference=t["variant"]==j.get("control_variant") or t["variant"]=="off"
                     m=dict(submitted_1x_per_s=10 if reference else 12,submitted_15x_per_s=10 if reference else 12,
                            peak_pss_mib=150 if reference else 135,cpu_core_pct=50,
-                           flow_MaxGapNs_1x=100 if reference else 80,flow_MaxGapNs_15x=100 if reference else 80,
+                           flowMaxGapNs1x=100 if reference else 80,flowMaxGapNs15x=100 if reference else 80,
                            sampled_pss_growth_mib=0,retired_pss_delta_mib=0,bufferingMs=0,droppedEvents=0,gcMs=0)
                     rows.append(dict(job=j,case=t,status="PASS",activation="ACTIVE_REFERENCE",fixtureSha256="x",metrics=m))
             stats=[dict(group=[j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],"repeat"],
@@ -112,6 +117,10 @@ class AdaptiveTests(unittest.TestCase):
         soak_plan=c.select_endurance(repeat,plan,"sha")
         soak=make_report(soak_plan)
         result=c.decision_evidence(screen,repeat,plan,soak,soak_plan,"sha")
+        self.assertTrue(c.verify_decision(result,soak,"sha"))
+        damaged=dict(result,coverage=result["coverage"][:-1])
+        with self.assertRaisesRegex(ValueError,"renderer coverage incomplete"):
+            c.verify_decision(damaged,soak,"sha")
         self.assertEqual(88,len(result["coverage"]))
         self.assertEqual("PHYSICAL_ACCEPTANCE_REQUIRED",result["status"])
         self.assertEqual(562,result["cases"]["screen"])
@@ -121,6 +130,13 @@ class AdaptiveTests(unittest.TestCase):
         soak["bundle"]="wrong"
         with self.assertRaisesRegex(ValueError,"decision APK identity mismatch"):
             c.decision_evidence(screen,repeat,plan,soak,soak_plan,"sha")
+
+    def test_actual_flow_metric_names_and_missing_speed(self):
+        baseline=dict(metrics=dict(submitted_1x_per_s=10,submitted_15x_per_s=10,peak_pss_mib=100,cpu_core_pct=50,flowMaxGapNs1x=100,flowMaxGapNs15x=200))
+        candidate=dict(job={"id":"case"},case={"variant":"engine"},metrics=dict(baseline["metrics"],flowMaxGapNs1x=50,flowMaxGapNs15x=300))
+        self.assertEqual(1.5,c.relative(candidate,baseline)["max_gap_ratio"])
+        del candidate["metrics"]["flowMaxGapNs15x"]
+        self.assertIsNone(c.relative(candidate,baseline)["max_gap_ratio"])
 
     def test_wrong_source_rejected(self):
         with self.assertRaisesRegex(ValueError,"source"):c.select(self.summary(),"different")

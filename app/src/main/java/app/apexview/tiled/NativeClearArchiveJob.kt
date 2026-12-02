@@ -11,6 +11,7 @@ import java.nio.ByteOrder
  */
 internal object NativeClearArchiveJob {
     const val MAX_PACKET = NativeStitchingEngine.MAX_ATLAS_PACKET
+    class DeadlineException : IllegalStateException("Native clear worker deadline")
     class OutputCapacityException : IllegalStateException("Native clear output capacity exceeded")
     class BackpressureException(val input: Int, val output: Int) :
         IllegalStateException("Native clear worker backpressure")
@@ -154,6 +155,7 @@ internal object NativeClearArchiveJob {
         val token = submit()
         if (token == NativeStitchingEngine.BACKPRESSURE)
             throw BackpressureException(engine.budget.inputBytes, engine.budget.outputBytes)
+        if (token == NativeStitchingEngine.DEADLINE) throw DeadlineException()
         check(token > 0) { "Native clear admission: $token" }
         val started = System.nanoTime()
         var terminal = false
@@ -168,9 +170,10 @@ internal object NativeClearArchiveJob {
                 if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Native clear cancelled")
                 length = engine.acquire(token)
                 if (length != 0L) { terminal = true; break }
-                check(System.nanoTime() - started < timeoutMs * 1_000_000L) { "Native clear deadline" }
+                if (System.nanoTime() - started >= timeoutMs * 1_000_000L) throw DeadlineException()
                 Thread.sleep(2)
             }
+            if (length == NativeStitchingEngine.DEADLINE) throw DeadlineException()
             if (length == NativeStitchingEngine.OUTPUT_CAPACITY) throw OutputCapacityException()
             if (length == NativeStitchingEngine.BACKPRESSURE)
                 throw BackpressureException(engine.budget.inputBytes, engine.budget.outputBytes)

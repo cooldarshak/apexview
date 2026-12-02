@@ -2089,6 +2089,16 @@ jobs:
           path: ${{ runner.temp }}/pitwall-hud-comparison.json
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == true && inputs.rust_research_tier == 'focused' }}
+        with:
+          name: rust-endurance-comparison
+          path: ${{ runner.temp }}/verified-rust-endurance
+      - name: Require complete consolidated Rust decision evidence
+        if: ${{ inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == true && inputs.rust_research_tier == 'focused' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_adaptive.py verify-decision "$RUNNER_TEMP/verified-rust-endurance/decision-evidence.json" "$RUNNER_TEMP/verified-rust-endurance/summary.json" "$GITHUB_SHA"
       - name: Record test-only completion without APK publication
         if: ${{ success() && inputs.android_emulator_proof_only == true }}
         run: echo 'Intermediate emulator proof passed; no distributable APK published.' >> "$GITHUB_STEP_SUMMARY"

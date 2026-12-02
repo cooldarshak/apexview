@@ -208,6 +208,12 @@ def parse_case(directory,job,case,emulator=True):
     require(overlay["fineTower"]==truth(v.get("fineTower") and scope in ("TOWER","BOTH")),"wrong fine-tower request")
     require(integer(overlay,"panelStrategy")==v.get("panelStrategy",0),"wrong panel strategy")
     require(overlay["correlationOwned"]=="true","missing real decoder correlation")
+    require(overlay.get("flowSchema")=="1","missing video flow schema")
+    for speed in ("1x","15x"):
+        for metric in ("flowMaxGapNs","flowLongGaps","flowFresh","flowTailNs"):
+            require(integer(overlay,metric+speed)>=0,"invalid flow measurement "+metric+speed)
+    for metric in ("startupMs","decoderStartupMs","gcCount","gcMs","bufferingMs","bufferEpisodes","droppedEvents"):
+        require(integer(r,metric)>=0,"invalid playback measurement "+metric)
     duration=phase_ms(job,case)
     if job.get("tier") in ("focused","quick","screen"):
         require(r.get("requestedPhaseMs")==str(duration),"wrong short-screen protocol")
@@ -242,6 +248,10 @@ def parse_case(directory,job,case,emulator=True):
         before,after=baseline.get(key,"UNAVAILABLE"),retired.get(key,"UNAVAILABLE")
         if before.isdecimal() and after.isdecimal():require(int(after)<=int(before),"retained live owner: "+key)
         elif n>1 and key in ("nativeEngineOwnedRunning","nativeFragmentLiveCapacityBytes") and after.isdecimal():require(int(after)==0,"retained native ownership: "+key)
+    if n>1:
+        for key in ("nativeEngineOwnedRunning","nativeEngineReservedBytes","nativeFragmentLiveCapacityBytes"):
+            require(retired.get(key,"").isdecimal() and int(retired[key])==0,
+                    "native retirement not proven: "+key)
     require(integer(overlay,"peakPssKiB")>=max(integer(overlay,"pssBeforeKiB"),integer(overlay,"pssAfterKiB"),max(integer(m,"pssKiB") for m in samples)),"invalid sampled peak")
     state,issues=activation(overlay,v,scope)
     metrics={k:overlay[k] for k in overlay if k not in ("fixture","fixtureSha256")}
@@ -257,6 +267,7 @@ def parse_case(directory,job,case,emulator=True):
     # Distinguish sampled memory growth from terminal PSS, which includes
     # process cache and allocator pools. Unavailable graphics remain unavailable.
     pss=[integer(m,"pssKiB") for m in samples]
+    metrics["native_worker_deadline_events"]=sum("GB_CLEAR_WORKER_DEADLINE " in l for l in lines)
     metrics["sampled_pss_growth_mib"]=round((statistics.median(pss[-min(5,len(pss)):])-statistics.median(pss[:min(5,len(pss))]))/1024,3)
     metrics["retired_pss_delta_mib"]=round((integer(retired,"pssKiB")-integer(baseline,"pssKiB"))/1024,3)
     for k in ("fetchMs","composeMs","verifyMs","totalMs","producerCpuMs","sourceInputBytes","outputBytes","cachedBytes","cacheUniqueBytes","cachePinnedBytes","producerSlackMs","producerSlackAt1_5xMs"):
@@ -367,6 +378,10 @@ def run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=False
             data=dict(status="FAIL",error=str(error))
             try:(out/f"{stem}.diagnostic.txt").write_text(adb("logcat","-d","-t","300",check=False))
             except Exception:pass
+            try:(out/f"{stem}.crash.log").write_text(adb("logcat","-b","crash","-d",check=False))
+            except Exception:pass
+            try:(out/f"{stem}.exit-info.txt").write_text(adb("shell","dumpsys","activity","exit-info","app.apexview_custom",check=False))
+            except Exception:pass
         record=dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)})
         if index<len(records):records[index]=record
         else:records.append(record)
@@ -432,7 +447,8 @@ def report(root,source,out,tier="exhaustive",selection=None):
     for r in results:
         j=r["job"];baseline=off.get((j["profile_id"],j["quality"],j["fps"],j["feeds"]))
         if r["status"]=="PASS" and baseline and j["scope"]!="OFF" and j["kind"] in ("screen","quality") and r["fixtureSha256"]==baseline["fixtureSha256"]:
-            hud_cost.append(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],variant=r["case"]["variant"],delta={k:round(float(r["metrics"][k])-float(baseline["metrics"][k]),3) for k in keys}))
+            hud_cost.append(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],variant=r["case"]["variant"],activation=r["activation"],control_activation=baseline["activation"],
+                qualification="UNMATCHED_WORKER_SCREEN_ONLY_NOT_CAUSAL",delta={k:round(float(r["metrics"][k])-float(baseline["metrics"][k]),3) for k in keys}))
     # Paired repeat medians and ranges (only fully activated candidates).
     repeat_pairs=defaultdict(list)
     for c in comparisons:
@@ -443,7 +459,7 @@ def report(root,source,out,tier="exhaustive",selection=None):
     scaling=[]
     for key,r in screen.items():
         p,q,f,n,s,v=key;previous=screen.get((p,q,f,n-1,s,v))
-        if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
+        if previous:scaling.append(dict(profile=p,quality=q,fps=f,from_feeds=n-1,to_feeds=n,scope=s,variant=v,qualification="CROSS_SHARD_SCREEN_ONLY_NOT_CAUSAL",delta={k:round(float(r["metrics"][k])-float(previous["metrics"][k]),3) for k in keys}))
     shortlist=[]
     for shard,items in groups.items():
         group=workload(items[0]["job"])
@@ -460,10 +476,10 @@ def report(root,source,out,tier="exhaustive",selection=None):
     (out/"summary.json").write_text(json.dumps(summary,indent=2)+"\n")
     with (out/"measurements.csv").open("w",newline="") as f:
         metric_keys=sorted({k for r in results for k in r.get("metrics",{})})
-        w=csv.DictWriter(f,fieldnames=["profile","quality","fps","feeds","scope","kind","variant","block","status","activation","error","route","hardwareProof","fixtureSha256"]+["metric_"+k for k in metric_keys]);w.writeheader()
+        w=csv.DictWriter(f,fieldnames=["source","shard","case_id","profile","quality","fps","feeds","scope","kind","variant","block","status","activation","error","route","hardwareProof","fixtureSha256"]+["metric_"+k for k in metric_keys]);w.writeheader()
         for r in results:
             j=r["job"];c=r["case"]
-            w.writerow(dict(profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],kind=j["kind"],variant=c["variant"],block=c["block"],status=r["status"],activation=r.get("activation"),error=r.get("error"),route=r.get("route"),hardwareProof=r.get("hardwareProof"),fixtureSha256=r.get("fixtureSha256"),**{"metric_"+k:v for k,v in r.get("metrics",{}).items()}))
+            w.writerow(dict(source=source,shard=j["id"],case_id=c["id"],profile=j["profile_id"],quality=j["quality"],fps=j["fps"],feeds=j["feeds"],scope=j["scope"],kind=j["kind"],variant=c["variant"],block=c["block"],status=r["status"],activation=r.get("activation"),error=r.get("error"),route=r.get("route"),hardwareProof=r.get("hardwareProof"),fixtureSha256=r.get("fixtureSha256"),**{"metric_"+k:v for k,v in r.get("metrics",{}).items()}))
     print(json.dumps(dict(planned_shards=len(wanted),observed_shards=len(found),counts=counts,errors=errors[:20])))
     return not errors and counts.get("PASS",0)==summary["planned_cases"] and len(results)==summary["planned_cases"]
 

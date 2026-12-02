@@ -722,13 +722,23 @@ class OverlayProductionComparisonAndroidTest {
             }
             if(sustained||feedProof){
                 val deadline=SystemClock.elapsedRealtime()+15_000L
-                while(SystemClock.elapsedRealtime()<deadline && (app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.any{it !in initialGraphics} || Media3MemoryOwners.snapshot().first>initialAllocatorCount)) Thread.sleep(50)
+                fun nativeRetired(): Boolean {
+                    if (!feedProof || feedCount <= 1) return true
+                    val engine = app.apexview.tiled.NativeStitchingEngine.engineMemorySnapshot()
+                    val fragments = app.apexview.tiled.NativeStitchingEngine.fragmentMemorySnapshot()
+                    return engine != null && engine.size >= 10 && engine[9] == 0L &&
+                        engine[1] == 0L && fragments != null && fragments.size >= 3 && fragments[1] == 0L
+                }
+                while(SystemClock.elapsedRealtime()<deadline &&
+                    (app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.any{it !in initialGraphics} ||
+                        Media3MemoryOwners.snapshot().first>initialAllocatorCount || !nativeRetired())) Thread.sleep(50)
                 val settled=memory(instrumentation.targetContext)
                 Log.i("PitwallOverlayTrial","memoryTerminalSchema=1 proof=$proof scope=$scope runKind=$runKind block=$block "+settled.fields)
                 assertTrue("New graphics owners retained",app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.all{it in initialGraphics})
                 assertTrue("New Media3 owners retained",Media3MemoryOwners.snapshot().first<=initialAllocatorCount)
                 assertEquals(initialRetirementFailures,app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount())
                 if(feedProof){
+                    assertTrue("Native worker/fragment owner not retired within bounded wait", nativeRetired())
                     assertEquals("Decoder not retired",0,activeDecoders.get())
                     assertEquals("Unbalanced decoder lifecycle",decoderInitializations.get(),decoderReleases.get())
                     Log.i("PitwallFeedBench","FEED_RETIRED case=$feedCase feeds=$feedCount quality=$feedQuality fps=$sourceFps "+

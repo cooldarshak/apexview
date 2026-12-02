@@ -15,6 +15,11 @@ def validate_summary(summary,source,tier,jobs):
         observed.add(ident)
     rust.require(observed==set(planned),"missing summary inventory")
 
+ACTIVE_STATES = {"ACTIVE_REFERENCE", "ACTIVE_COMBINATION"}
+
+def active(row):
+    return row.get("activation") in ACTIVE_STATES
+
 def vector(row):
     m=row["metrics"]
     a=tuple(float(m[k]) for k in ("submitted_1x_per_s","submitted_15x_per_s","peak_pss_mib","cpu_core_pct"))
@@ -31,14 +36,14 @@ def relative(row,control):
     # missing measurement with zero or treat window FPS as physical FPS.
     gaps=[]
     for speed in ("1x","15x"):
-        key="flow_MaxGapNs_"+speed
+        key="flowMaxGapNs"+speed
         x=row["metrics"].get(key);y=control["metrics"].get(key)
         try:
             a_gap,n_gap=float(x),float(y)
         except (TypeError,ValueError):continue
         if math.isfinite(a_gap) and math.isfinite(n_gap) and a_gap>0 and n_gap>0:
             gaps.append(a_gap/n_gap)
-    gap=max(gaps) if gaps else None
+    gap=max(gaps) if len(gaps)==2 else None
     smooth=pace if gap is None else min(pace,1/max(.001,gap))
     return dict(variant=row["case"]["variant"],shard=row["job"]["id"],
                 throughput_ratio=pace,peak_pss_ratio=memory,cpu_ratio=cpu,
@@ -90,7 +95,7 @@ def select(summary,source):
     for row in summary["results"]:
         j=row["job"]
         if j["kind"]!="screen" or j["scope"]=="OFF" or j["feeds"] not in (1,4,8):continue
-        if row["status"]!="PASS" or row["activation"]=="PARTIAL_OR_UNSUPPORTED":continue
+        if row["status"]!="PASS" or not active(row):continue
         k=(j["profile_id"],j["fps"],j["feeds"],j["scope"])
         groups.setdefault(k,[]).append(row)
     jobs=[];decisions=[]
@@ -158,6 +163,12 @@ def select_endurance(summary,repeat_selection,source):
             if focused:
                 j=selected.get((row.get("shard"),row["variant"]))
                 rust.require(j is not None and tuple(group)==(j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],j["kind"]),"wrong repeat qualification identity")
+                actual=[r for r in summary["results"] if r["job"]["id"]==j["id"]]
+                for block in range(1,7):
+                    pair=[r for r in actual if r["case"]["block"]==block and active(r)]
+                    rust.require(len(pair)==2 and {r["case"]["variant"] for r in pair}=={j["control_variant"],j["selected_variant"]}
+                        and pair[0].get("fixtureSha256") and pair[0]["fixtureSha256"]==pair[1].get("fixtureSha256"),
+                        "repeat aggregate disagrees with active matched block evidence")
             k=(group[0],group[2],group[3],group[4])
             valid.setdefault(k,[]).append(row["variant"])
     jobs=[];decisions=[]
@@ -190,9 +201,9 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
         rows=[r for r in summary["results"] if r["job"]["id"]==job["id"]]
         pairs=[]
         for r in rows:
-            if r["case"]["variant"]!=job.get("selected_variant") or r.get("activation")=="PARTIAL_OR_UNSUPPORTED":continue
+            if r["case"]["variant"]!=job.get("selected_variant") or not active(r):continue
             control=next((c for c in rows if c["case"]["block"]==r["case"]["block"] and c["case"]["variant"]==job["control_variant"]),None)
-            if control is not None and control.get("activation")!="PARTIAL_OR_UNSUPPORTED" and r.get("fixtureSha256")==control.get("fixtureSha256"):
+            if control is not None and active(control) and r.get("fixtureSha256")==control.get("fixtureSha256"):
                 pair=relative(r,control)
                 for k in ("sampled_pss_growth_mib","retired_pss_delta_mib","bufferingMs","droppedEvents","gcMs"):
                     if k in r["metrics"] and k in control["metrics"]:
@@ -208,11 +219,11 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
         if statistics.median(x["throughput_ratio"] for x in pairs)<.95:flags.append("PLAYBACK_THROUGHPUT_REGRESSION")
         if statistics.median(x["peak_pss_ratio"] for x in pairs)>1.05:flags.append("PEAK_PSS_REGRESSION")
         gaps=[x["max_gap_ratio"] for x in pairs if x["max_gap_ratio"] is not None]
-        if not gaps:flags.append("VIDEO_GAP_EVIDENCE_UNAVAILABLE")
+        if len(gaps)!=required:flags.append("VIDEO_GAP_EVIDENCE_UNAVAILABLE")
         elif statistics.median(gaps)>1.10:flags.append("VIDEO_GAP_REGRESSION")
         for k,limit in (("sampled_pss_growth_mib_delta",10),("retired_pss_delta_mib_delta",10),("bufferingMs_delta",250)):
             vals=[x[k] for x in pairs if k in x]
-            if not vals:flags.append(k.upper()+"_UNAVAILABLE")
+            if len(vals)!=required or not all(math.isfinite(v) for v in vals):flags.append(k.upper()+"_UNAVAILABLE")
             elif statistics.median(vals)>limit:flags.append(k.upper()+"_REGRESSION")
         if required>1:
             for k in ("throughput_ratio","peak_pss_ratio","smoothness_proxy"):
@@ -249,7 +260,7 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
             rows=[r for r in screen["results"] if r["job"]["profile_id"]==profile and r["case"]["variant"]==variant]
             rust.require(rows,"missing planned renderer evidence")
             coverage.append(dict(profile=profile,variant=variant,screen_cases=len(rows),
-                                 active=sum(r.get("activation")!="PARTIAL_OR_UNSUPPORTED" for r in rows),
+                                 active=sum(active(r) for r in rows),
                                  activation_issues=sorted({v for r in rows for v in r.get("activation_issues",[])})))
     return dict(source=source,bundle=screen["bundle"],apks=screen["apks"],
                 cases=dict(screen=screen["planned_cases"],adaptive=repeats["planned_cases"],endurance=endurance["planned_cases"]),
@@ -260,6 +271,23 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
                 "Exploratory tolerances are 5% throughput/PSS, 10% gaps, 10 MiB growth/retirement, 250 ms buffering and 10 percentage points repeat spread; not device acceptance thresholds.",
                 "No production renderer is selected automatically. Actual hardware DRM/live timing, map and tower smoothness, 60/120 Hz, mixed quality, graphics allocations and thermal behavior remain mandatory."])
 
+
+def verify_decision(evidence,endurance,source):
+    rust.require(evidence["source"]==endurance["source"]==source and
+        evidence["bundle"]==endurance["bundle"] and evidence["apks"]==endurance["apks"],
+        "decision artifact identity mismatch")
+    rust.require(evidence["status"]=="PHYSICAL_ACCEPTANCE_REQUIRED" and
+        not endurance["errors"] and endurance["counts"].get("PASS")==endurance["planned_cases"]==evidence["cases"]["endurance"],
+        "decision artifact incomplete")
+    expected={(p,v) for p in rust.PROOF_PROFILES for v in rust.VARIANTS}
+    coverage=[(r["profile"],r["variant"]) for r in evidence["coverage"]]
+    rust.require(len(coverage)==len(expected) and set(coverage)==expected and
+        all(r["screen_cases"]>0 and 0<=r["active"]<=r["screen_cases"] for r in evidence["coverage"]),
+        "decision artifact renderer coverage incomplete")
+    rust.require(evidence["cases"]["screen"]==sum(len(rust.cases(j)) for j in rust.matrix("focused")["include"]) and
+        len(evidence["selection"])==12 and evidence["cases"]["adaptive"]>0 and evidence["cases"]["endurance"]>0,
+        "decision artifact stage inventory incomplete")
+    return True
 
 def main():
     action,*args=sys.argv[1:]
@@ -279,6 +307,10 @@ def main():
         evidence=decision_evidence(*docs,source)
         Path(out).write_text(json.dumps(evidence,indent=2)+"\n")
         print(json.dumps(dict(cases=evidence["cases"],status=evidence["status"])))
+    elif action=="verify-decision":
+        evidence,endurance,source=args
+        verify_decision(json.loads(Path(evidence).read_text()),json.loads(Path(endurance).read_text()),source)
+        print("Verified complete source-matched consolidated decision artifact")
     elif action=="run":
         selection,jid,out,source,bundle=args
         data=json.loads(Path(selection).read_text())

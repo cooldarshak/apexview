@@ -337,23 +337,58 @@ internal class NativeClearArchiveBridge(
                 request.frameRateNumerator, request.frameRateDenominator, geometry, inits, media)
             val started = System.nanoTime()
             var active = requireNotNull(engine)
-            val out = try {
-                NativeClearArchiveJob.executeWindow(active, encoded, count, foreground, timeoutMs, selected.context.takeIf { retainNativeArchiveMedia }) { checkCurrent(selected.epoch) }
-            } catch (_: NativeClearArchiveJob.OutputCapacityException) {
-                // Only an explicitly undersized output lease can trigger a
-                // retry. Other invalid syntax/metadata stays a hard failure.
-                val priorCapacity = active.budget.outputBytes
-                closeOwned()
-                checkCurrent(selected.epoch)
-                needReference = true
-                val required = referenceSize()
-                require(required > priorCapacity) { "Native output capacity disagrees with reference" }
-                openSized(required)
-                active = requireNotNull(engine)
-                val remaining = timeoutMs - (System.nanoTime() - started) / 1_000_000L
-                reason = "NATIVE_CLEAR_WORKER_REJECTED"
-                check(remaining > 0) { "Native clear resize deadline" }
-                NativeClearArchiveJob.executeWindow(active, encoded, count, foreground, remaining, selected.context.takeIf { retainNativeArchiveMedia }) { checkCurrent(selected.epoch) }
+            // A media pacing target is not a permanent capability failure.
+            // On a typed deadline, retire/join the old engine, establish exact
+            // reference sizing and retry once within the existing 5s hard cap.
+            // Other native failures and every validation failure remain strict.
+            // Preserve the original demand deadline in the measurement. In
+            // finite clear archive delivery, a late fragment is still valid:
+            // do not discard a correctly composed fragment merely because
+            // a loaded 32-bit TV/emulator missed its playback pacing target.
+            val hardTimeout = if (retainNativeArchiveMedia) maxOf(timeoutMs, MAX_ARCHIVE_WORKER_WAIT_MS) else timeoutMs
+            var effectiveTimeout = hardTimeout
+            var deadlineRetried = false
+            var capacityRetried = false
+            val out = run {
+                while (true) {
+                    checkCurrent(selected.epoch)
+                    try {
+                        return@run NativeClearArchiveJob.executeWindow(active, encoded, count, foreground,
+                            effectiveTimeout, selected.context.takeIf { retainNativeArchiveMedia }) { checkCurrent(selected.epoch) }
+                    } catch (deadline: NativeClearArchiveJob.DeadlineException) {
+                        Log.w("ApexviewSingleDecoder", "GB_CLEAR_WORKER_DEADLINE generation=${selected.epoch} " +
+                            "timeoutMs=$effectiveTimeout retried=$deadlineRetried foreground=$foreground")
+                        if (deadlineRetried || !retainNativeArchiveMedia) {
+                            reason = "NATIVE_CLEAR_WORKER_DEADLINE"
+                            throw deadline
+                        }
+                        deadlineRetried = true
+                        closeOwned()
+                        checkCurrent(selected.epoch)
+                        needReference = true
+                        openSized(referenceSize())
+                        active = requireNotNull(engine)
+                        effectiveTimeout = hardTimeout
+                        reason = "NATIVE_CLEAR_WORKER_REJECTED"
+                    } catch (capacity: NativeClearArchiveJob.OutputCapacityException) {
+                        if (capacityRetried) throw capacity
+                        capacityRetried = true
+                        val priorCapacity = active.budget.outputBytes
+                        closeOwned()
+                        checkCurrent(selected.epoch)
+                        needReference = true
+                        val required = referenceSize()
+                        require(required > priorCapacity) { "Native output capacity disagrees with reference" }
+                        openSized(required)
+                        active = requireNotNull(engine)
+                        val remaining = hardTimeout - (System.nanoTime() - started) / 1_000_000L
+                        reason = "NATIVE_CLEAR_WORKER_REJECTED"
+                        if (remaining <= 0 && !retainNativeArchiveMedia) throw NativeClearArchiveJob.DeadlineException()
+                        effectiveTimeout = if (retainNativeArchiveMedia) hardTimeout else remaining
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                error("Native clear retry loop ended")
             }
             nativeOutput = out
             val validationStarted = System.nanoTime()
@@ -402,7 +437,7 @@ internal class NativeClearArchiveBridge(
                 (smallerJobs + 1).coerceAtMost(8) else 0
             val stats = active.copyStats()
             Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +
-                "referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
+                "referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
                 "inputBytes=${encoded.size} outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count javaInputBytes=${stats.javaInputBytes} " +
                 "nativeInputBytes=${stats.nativeInputBytes} nativeOutputBytes=${stats.nativeOutputBytes} " +
                 "storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"} javaOutputBytes=${stats.javaOutputBytes} rejectedSubmits=${stats.rejectedSubmits} compactAtlas=${active.budget.compactAtlas} " +
@@ -456,6 +491,8 @@ internal class NativeClearArchiveBridge(
             return Produced(result)
         } catch (error: RuntimeException) {
             if (computingReference) throw error
+            Log.w("ApexviewSingleDecoder", "GB_CLEAR_FAILURE reason=$reason generation=${selected.epoch} " +
+                "type=${error.javaClass.simpleName} detail=${error.message}", error)
             return fallback(reason)
         } catch (error: LinkageError) {
             if (computingReference) throw error
@@ -542,6 +579,7 @@ internal class NativeClearArchiveBridge(
     }
 
     companion object {
+        private const val MAX_ARCHIVE_WORKER_WAIT_MS = 5_000L
         private const val ADMISSION_RECHECK_MS = 10_000L
         private val retirement by lazy {
             Executors.newSingleThreadExecutor { r -> Thread(r, "PitwallRustRetire").apply { isDaemon = true } }

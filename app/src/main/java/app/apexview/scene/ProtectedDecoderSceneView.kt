@@ -400,7 +400,15 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             // reaches the GL looper. Never initialize an old or invalid output.
             if (!released && surfaceLifetime.matches(lifetime) && surface.isValid) {
                 failed = false // Only a genuinely new valid EGL surface can recover output.
-                guarded(lifetime) { initialize(surface, readinessEpoch, lifetime); scheduleVideoFrame() }
+                guarded(lifetime) {
+                    destroy()
+                    surfaceLifetime.withOutput(lifetime) {
+                        if (surface.isValid && !released) {
+                            initialize(surface, readinessEpoch, lifetime)
+                            scheduleVideoFrame()
+                        }
+                    }
+                }
             }
         }
     }
@@ -411,14 +419,16 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceLifetime.advance()
         outputReadiness.invalidate()
+        // SurfaceHolder's Surface is only valid until this callback returns.
+        // Drain the in-flight native EGL call before Android destroys it;
+        // decoder/arena/GL-context retirement stays queued off the UI thread.
+        surfaceLifetime.drainOutputAccess()
         onOutputLost()
         detachOutput()
     }
     private fun detachOutput() {
-        // All EGL objects are GL-looper-owned. Clear the player's video output
-        // on its application thread, then queue GL destruction. Waiting for a
-        // 2-second CountDownLatch here froze Compose/TV controls on rotation,
-        // stop/start and Cast receiver handoff while eglSwapBuffers was busy.
+        // The caller has invalidated the output and drained native access.
+        // Clear Media3 on its looper; never wait here for full GL teardown.
         SceneGraphicsOwners.process.beginRetirement(graphicsOwnerId)
         detachDecoderInput("output-detached")
         if (!gl.post { destroy() }) {
@@ -433,6 +443,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         onDisplaySelected(null)
         surfaceLifetime.advance()
         outputReadiness.invalidate()
+        surfaceLifetime.drainOutputAccess()
         holder.removeCallback(this)
         detachOutput()
         codecCorrelation = null
@@ -450,7 +461,6 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     }
 
     private fun initialize(output: Surface, readinessEpoch: Long, lifetime: Long) {
-        destroy()
         check(SceneGraphicsOwners.process.snapshot().values.none { it.backend == "LATCH_RETIRING" }) {
             "Previous decoder texture is awaiting GPU retirement; retry playback after it drains"
         }
@@ -571,7 +581,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         } else {
         val ingress = SceneDecoderIngress(gl) { count, firstNs, lastNs ->
             guarded(lifetime) {
-                if (decoderTexture === frames && !released) {
+                surfaceLifetime.withOutput(lifetime) {
+                if (decoderTexture === frames && !released && frameRateOutput?.isValid == true) {
                     val callbackStartedNs = System.nanoTime()
                     ingressNotifications += count
                     ingressCoalesced += count - 1L
@@ -605,6 +616,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     rendered++
                     scheduleVideoFrame(newVideo = true)
                 }
+                }
             }
         }
         decoderIngress = ingress
@@ -623,6 +635,12 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         // change Widevine, the secure EGL context or protected buffer handling.
         // L1 surfaces deserve the same seamless-only 50 fps pacing hint as
         // authorized L3 scenes; unsupported OEM surfaces fail harmlessly.
+        surfaceLifetime.withOutput(graphicsLifetime) {
+            if (!released && output.isValid) updateCurrentFrameRateHint(output)
+        }
+    }
+
+    private fun updateCurrentFrameRateHint(output: Surface) {
         val rate = SceneFrameRatePolicy.composedOutputHint(
             scene?.sourceFrameRate ?: 0.0, playbackSpeed, selectedDisplayHz, thermalForOutput(), pipelineHealthy())
         if (rate == appliedFrameRateHint) return
@@ -653,7 +671,12 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private data class SurfaceFrameTiming(val drawNs: Long, val swapNs: Long, val newAsyncVideo: Boolean?,
         val submittedVideo: Boolean)
 
-    private fun draw(): SurfaceFrameTiming? {
+    private fun draw(): SurfaceFrameTiming? =
+        surfaceLifetime.withOutput(graphicsLifetime) {
+            if (released || frameRateOutput?.isValid != true) null else drawCurrentOutput()
+        }
+
+    private fun drawCurrentOutput(): SurfaceFrameTiming? {
         val surfaceEpoch = renderEpoch
         if (!outputReadiness.matches(surfaceEpoch)) return null
         val model = scene ?: return null
@@ -930,16 +953,18 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             // context to be current on the owning GL thread.
             var canDeleteGlObjects = false
             steps.run("egl-bind-for-retirement") {
-                canDeleteGlObjects = contextGl != EGL14.EGL_NO_CONTEXT &&
-                    window != EGL14.EGL_NO_SURFACE &&
-                    EGL14.eglMakeCurrent(display, window, window, contextGl)
+                surfaceLifetime.withOutput(graphicsLifetime) {
+                    canDeleteGlObjects = frameRateOutput?.isValid == true &&
+                        contextGl != EGL14.EGL_NO_CONTEXT &&
+                        window != EGL14.EGL_NO_SURFACE &&
+                        EGL14.eglMakeCurrent(display, window, window, contextGl)
+                    if (canDeleteGlObjects) {
+                        steps.run("gl-program") { if (program != 0) GLES20.glDeleteProgram(program) }
+                        steps.run("gl-texture") { if (texture != 0 && latchRetired) GLES20.glDeleteTextures(1, intArrayOf(texture), 0) }
+                    }
+                }
             }
-            if (canDeleteGlObjects) {
-                steps.run("gl-program") { if (program != 0) GLES20.glDeleteProgram(program) }
-                steps.run("gl-texture") { if (texture != 0 && latchRetired) GLES20.glDeleteTextures(1, intArrayOf(texture), 0) }
-            } else if (program != 0 || texture != 0) {
-                // EGL context destruction reclaims its owned GPU objects.
-                // Do not issue GLES commands against a stale/foreign context.
+            if (!canDeleteGlObjects && (program != 0 || texture != 0)) {
                 Log.w("ApexviewSingleDecoder",
                     "SCENE_GL_CLEANUP_CONTEXT_UNAVAILABLE release=EGL_CONTEXT_TEARDOWN")
             }
