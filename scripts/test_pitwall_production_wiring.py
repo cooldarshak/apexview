@@ -710,10 +710,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("scripts/run_rendernode_instrumentation.sh", workers)
         self.assertIn("g0.seal(dest", workers)
         self.assertIn("scripts/ci_workers.py flatten", publish)
-        self.assertIn("needs: [build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]", publish)
+        self.assertIn("needs: [validate_repair_dispatch, build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_thermal, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]", publish)
         self.assertIn('test "$M75_RESULT" = success', publish)
         self.assertIn('test "$M66_RESULT" = success', publish)
         self.assertIn("needs.build.result == 'success'", publish)
+        self.assertIn("!inputs.resume_run_id", publish)
+        self.assertIn('test "$THERMAL_RESULT" = success', publish)
         self.assertIn('test "$MATRIX_RESULT" = success', publish)
         gate = "success() && needs.g0_emulator.result == 'success'"
         restore = publish.split("- name: Restore verified APKs only after all gates", 1)[1].split("- name:", 1)[0]

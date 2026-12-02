@@ -33,6 +33,7 @@ SAFE_CHANGES={
     "scripts/test_ci_workers.py","scripts/test_emulator_shards.py",
     "scripts/test_hud_deep_proof.py","scripts/test_rust_feed_benchmark.py",
     "scripts/test_ci_adaptive.py",
+    "scripts/test_architecture_g0_packaging_contract.py","scripts/test_pitwall_production_wiring.py",
 }
 HOST_JOBS={
     "Test and build debug APK":"apexview-custom-unit-test-reports",
