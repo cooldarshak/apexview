@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -542,7 +543,13 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
             chromeVisible = app.chromeVisible,
             lockFocused = lockFocused,
         )
-        PlanJMapHost(app,showControls&&showLockControl){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
+        val planJ=LocalPlanJScene.current
+        val rawReason=if(planJ?.vector?.rawFor("map")==true){
+            if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJMapHostReason(app,showControls&&showLockControl)
+        }else "RAW_NOT_REQUESTED"
+        CompositionLocalProvider(LocalPlanJRawReason provides rawReason){
+            PlanJMapHost(app,showControls&&showLockControl){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
+        }
         if (showControls && showLockControl) {
             MapControls(app, timing) { lockFocused = it }
         }
@@ -875,8 +882,12 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val bakedOwned=LocalBakedViewerRevisions.current!=null
     val planJ=LocalPlanJScene.current
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
-    val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
+    val rawReason=LocalPlanJRawReason.current
+    val requestedRaw=planJ?.vector?.rawFor("map")==true
+    val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&(if(planJ!=null)requestedRaw&&rawReason==null&&planJ.vector?.fullRawMap==true else OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap)
     val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f&&foregroundMode==TrackForegroundMode.FULL
+    val rawMarkers=requestedRaw&&rawReason==null&&!fullRawRequested
+    if(requestedRaw&&(rawReason!=null||(fullRawRequested&&!rawFits)))androidx.compose.runtime.SideEffect{planJ?.unavailable("map",rawReason?:"FULL_RAW_MAP_BUDGET")}
     val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedCompose || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, exteriorLabels, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedMapMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
@@ -976,13 +987,12 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val rasterHeight=height.roundToInt()
     // Full raw preserves static -> ending flag -> events -> markers -> labels,
     // with exact per-primitive modulation including fractional opacity.
-    val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap &&
-        OverlayAtlasExperiment.rawSurface && rendererMode==OverlayRendererMode.GLES)) &&
+    val completeRaw=!bakedOwned && fullRawRequested &&
         markerScene!=null && foregroundMode==TrackForegroundMode.FULL && opacity.isFinite() && opacity in 0f..1f &&
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
-    var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
+    var rawPresented by remember(completeRaw,rawMarkers,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
-    val pendingMotion=if(completeRaw&&!fullVisible)remember{MapDotMotion()}else dotMotion
+    val pendingMotion=if((completeRaw||rawMarkers)&&!rawPresented)remember{MapDotMotion()}else dotMotion
     if(bakedOwned&&(markerScene==null||foregroundMode!=TrackForegroundMode.FULL))BakedUnknownLayer()
     val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending,opacity) {
         HudMapBackground(rasterWidth,rasterHeight,density,direction,{circuit(opacity)},{events(opacity)},flags.track.ending) { alpha ->
@@ -1104,7 +1114,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     rawRequired=completeRaw,onRawPresented={rawPresented=it}) { rawPresented=false;nativeMarkerFailed = true }
             }
         }
-        if ((markerScene==null||(completeRaw&&!fullVisible)) && foregroundMode != TrackForegroundMode.STATIC_ONLY) Canvas(layer) {
+        if ((markerScene==null||((completeRaw||rawMarkers)&&!rawPresented)) && foregroundMode != TrackForegroundMode.STATIC_ONLY) Canvas(layer) {
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val mediaTime = motion?.positionMs?.value ?: now

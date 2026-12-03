@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicLong
  * explicit flags. No production write to OverlayAtlasExperiment. */
 internal val LocalPlanJScene = compositionLocalOf<PlanJScene?> { null }
 internal val LocalPlanJSurfaceStable=compositionLocalOf{false}
+/** Null means raw has passed the actual panel admission. Default denies it. */
+internal val LocalPlanJRawReason=compositionLocalOf<String?>{"RAW_PANEL_NOT_ADMITTED"}
 internal object PlanJRuntimeSnapshot {
     @Volatile var line: String = "PLAN_J_SCENE inactive=true"
         private set
@@ -113,6 +115,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     fun activate(role:String,backend:String,detail:String=""){
         if(role=="map" && selection.vector?.mapHosted==true && backend!="HWUI_MAP")return
+        if(selection.vector?.rawFor(role)==true && backend!="RAW_GLES")return
         offer(role,"$backend:$detail")
     }
     fun unavailable(role:String,reason:String){
@@ -126,7 +129,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     private fun expectedBackend(role:String):String? {
         val v=selection.vector?:return null
-        return if(role=="map")if(v.mapHosted)"HWUI_MAP" else v.map.name else v.tower.name
+        return if(v.rawFor(role))"RAW_GLES" else if(role=="map")if(v.mapHosted)"HWUI_MAP" else v.map.name else v.tower.name
     }
     private fun publish(){
         if(!active)return

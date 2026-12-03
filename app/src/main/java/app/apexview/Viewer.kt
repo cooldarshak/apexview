@@ -573,7 +573,7 @@ internal fun ViewerLayers(
     androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload,requestedRoles)}
     // A platform surface cannot follow an arbitrary Compose transform or
     // remain above fading controls. Only mount once the actual animation ends.
-    val wantsIndependent=profile?.panel?.let{it!=PlanJProfileRegistry.PanelStrategy.INLINE}==true
+    val wantsIndependent=profile?.let{it.raw||it.panel!=PlanJProfileRegistry.PanelStrategy.INLINE}==true
     val surfaceReady=if(wantsIndependent){
         val settled=!app.chromeVisible&&!app.arranging&&!app.voteSheetOpen&&!app.layoutSheetOpen&&!app.inPip&&kotlin.math.abs(lift)<.0001f
         var ready by remember(localScene,settled){mutableStateOf(false)}

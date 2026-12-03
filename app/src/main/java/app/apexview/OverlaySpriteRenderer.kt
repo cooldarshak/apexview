@@ -644,26 +644,53 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
     onRawPresented:(Boolean)->Unit={}, onNativeFailure: () -> Unit) {
     val options=LocalPlanIHudOptions.current
-    val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"}
+    val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"||role=="track-full-raw"||role=="tower-full-raw"}
     val vector=scene?.vector
-    val panel=if(role=="tower")"tower" else "map"
+    val panel=if(role.startsWith("tower"))"tower" else "map"
+    val rawReason=LocalPlanJRawReason.current
+    val rawRequested=vector?.rawFor(panel)==true
+    val rawAllowed=rawRequested&&rawReason==null&&mode==OverlayRendererMode.GLES&&
+        (!(if(panel=="map")vector?.fullRawMap==true else vector?.fullRawTower==true)||rawRequired)
     val plain=mode==OverlayRendererMode.NATIVE && (if(role.startsWith("tower"))options.plainTower else options.plainMap)
     if(vector!=null){
         // Separate composition key ensures a failed candidate cannot retain its
         // GL worker or plain/retained native choice when reverting to legacy.
-        androidx.compose.runtime.key(scene.generation,vector,mode,plain){
+        androidx.compose.runtime.key(scene.generation,vector,mode,plain,rawAllowed){
             val lease=remember{longArrayOf(0L)}
             androidx.compose.runtime.DisposableEffect(scene,panel){
                 lease[0]=scene.attachPanel(panel)
                 onDispose{scene.retirePanel(panel,lease[0]);lease[0]=0L}
             }
-            if(mode==OverlayRendererMode.GLES){
+            if(rawAllowed){
+                val latestPresented=androidx.compose.runtime.rememberUpdatedState(onRawPresented)
+                val observed=remember{intArrayOf(0,0)}
+                fun qualify(){
+                    if(!scene.ownsPanel(panel,lease[0])||observed[0]==0)return
+                    val required=(if(vector.atlas)1 else 0) or (if(vector.instancing)2 else 0) or
+                        (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
+                    if(observed[1] and required==required)scene.activate(panel,"RAW_GLES","surface_package_swap flags="+observed[1]+" full="+rawRequired)
+                    else scene.unavailable(panel,"RAW_GL_FLAGS_NOT_OBSERVED")
+                }
+                AndroidView(factory={ctx->OverlayRawMarkerView(ctx,role,profile=vector,effective={a,i,d,s,h->
+                    observed[1]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
+                    qualify()
+                },failed={if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.fail(panel,"RAW_SURFACE_FAILURE")}})},
+                    modifier=modifier,onRelease={it.release()},update={view->
+                        view.onPresentationChanged={shown->
+                            observed[0]=if(shown)1 else 0
+                            latestPresented.value(shown)
+                            if(shown)qualify()else if(scene.ownsPanel(panel,lease[0]))scene.unavailable(panel,"RAW_SURFACE_RETIRED")
+                        };view.update(source)
+                    })
+            }else if(mode==OverlayRendererMode.GLES){
+                if(rawRequested)androidx.compose.runtime.SideEffect{scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")}
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
                     hintRequested=vector.adpf,firstEffective={a,i,d,s,h->
                         if(!scene.ownsPanel(panel,lease[0]))Unit
+                        else if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                         else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s)||(vector.adpf&&!h))
                             scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
                         else scene.activate(panel,"GLES","swap_observed atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")

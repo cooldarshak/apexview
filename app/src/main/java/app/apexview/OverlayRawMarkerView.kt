@@ -39,6 +39,8 @@ internal object HudRawSurfaceAdmission {
  * Surface(SurfaceControl) constructor, hidden API, or video surface access.
  * A windowless root may consume extra buffers; this is a candidate, not HWC proof. */
 internal class OverlayRawMarkerView(context:Context,private val role:String,
+    private val profile:PlanJProfileRegistry.Vector?=null,
+    private val effective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
     var onPresentationChanged:(Boolean)->Unit={}
     private var owner:HostedHudOwner?=null
@@ -65,7 +67,8 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         if(workerReady && active!=null && frame.width==active.width && frame.height==active.height) {
             active.submit(frame)
         }
-    },"$role-raw-sample",failed)
+    },"$role-raw-sample",failed,profile?.coordinated?:OverlayAtlasExperiment.coordinated,
+        if(profile!=null)DiagnosticLogs.recording else OverlayAtlasExperiment.recording)
     init {
         setZOrderOnTop(true)
         holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -74,6 +77,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         holder.addCallback(this)
     }
     fun update(source:OverlaySpriteSource)=ticker.update(source)
+    fun release(){ticker.release();retire()}
     override fun onAttachedToWindow(){super.onAttachedToWindow();ticker.attach()}
     override fun onDetachedFromWindow(){ticker.detach();retire();super.onDetachedFromWindow()}
     override fun surfaceCreated(holder:SurfaceHolder)=Unit
@@ -90,8 +94,14 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         val generation=++epoch
         try {
             val created=HostedHudOwner(context.applicationContext,display,token,width,height,role,
-                OverlayAtlasExperiment.requested,OverlayAtlasExperiment.instancing,OverlayAtlasExperiment.damage,
-                swappyActivity=if(OverlayAtlasExperiment.swappy)HudSwappy.activity(context)else null,
+                profile?.atlas?:OverlayAtlasExperiment.requested,profile?.instancing?:OverlayAtlasExperiment.instancing,
+                profile?.damage?:OverlayAtlasExperiment.damage,
+                swappyActivity=if(profile?.swappy?:OverlayAtlasExperiment.swappy)HudSwappy.activity(context)else null,
+                recording=if(profile!=null)DiagnosticLogs.recording else OverlayAtlasExperiment.recording,
+                hintRequested=profile?.adpf,
+                effective=effective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean->
+                    if(epoch==generation&&isAttachedToWindow)notify(a,i,d,s,h)
+                }},
                 attach={pkg ->
                     if(epoch!=generation || owner==null || !isAttachedToWindow)pkg.release()
                     else {
@@ -175,6 +185,9 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
     private val token:IBinder,val width:Int,val height:Int,private val role:String,
     private val atlas:Boolean,private val instancing:Boolean,private val damage:Boolean,
     private val swappyActivity:android.app.Activity?,
+    private val recording:Boolean,
+    private val hintRequested:Boolean?,
+    private val effective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?,
     private val attach:(SurfaceControlViewHost.SurfacePackage)->Unit,
     private val forwardTouch:(android.view.MotionEvent)->Unit,
     private val ready:()->Unit,private val first:()->Unit,private val failed:()->Unit) {
@@ -213,7 +226,8 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                             if(w!=width || h!=height || !holder.surface.isValid){main.post{failed()};return}
                             try {
                                 worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
-                                    releaseTarget={},firstPresented=first,swappyActivity=swappyActivity,surfaceOwnerThread=thread,failed=failed)
+                                    releaseTarget={},firstPresented=first,swappyActivity=swappyActivity,surfaceOwnerThread=thread,
+                                    recording=recording,hintRequested=hintRequested,firstEffective=effective,failed=failed)
                                 main.post{if(!closing.get())ready()}
                             }catch(error:RuntimeException){
                                 android.util.Log.w("PitwallOverlayPerf","HUD_RAW_WORKER_ADMISSION_FAILED",error)

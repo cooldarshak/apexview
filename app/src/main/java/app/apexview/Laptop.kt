@@ -178,6 +178,11 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI
     val hostReason=if(wantsHost){if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJTowerHostReason(app)} else null
     val ownsBackdrop=wantsHost && hostReason==null
+    val rawReason=if(scene?.vector?.rawFor("tower")==true){
+        if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
+        else if(app.towerOpacity!=1f)"RAW_TOWER_GROUP_ALPHA_UNVERIFIED"
+        else planJTowerHostReason(app)
+    }else "RAW_NOT_REQUESTED"
     TowerTextScale(app) {
         FloatingPanel(
             app, app.towerSpot, "", "Hide timing tower", app::toggleTower, width, height, feedScale,
@@ -191,7 +196,7 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
             onResizeFinished = app::finishTowerResize,
             contentOwnsBackdrop=ownsBackdrop,
         ) {
-            TimingTower(app, timing,hostReason,ownsBackdrop)
+            CompositionLocalProvider(LocalPlanJRawReason provides rawReason){TimingTower(app, timing,hostReason,ownsBackdrop)}
         }
     }
 }
@@ -377,11 +382,15 @@ internal fun TimingTowerContents(
             val cache=if(alternate)remember(density,direction,fine){TowerSpriteCache(density,direction,fine)}else null
             val panelWidth=with(baseDensity){maxWidth.toPx()}
             val panelHeight=with(baseDensity){maxHeight.toPx()}
-            val rawComplete=alternate && (bakedOwned || (rendererMode==OverlayRendererMode.GLES &&
-                OverlayAtlasExperiment.rawSurface && OverlayAtlasExperiment.completeRawTower)) &&
-                panelWidth>0f && panelHeight>0f && panelWidth*panelHeight<=1024f*1024f
+            val rawReason=LocalPlanJRawReason.current
+            val requestedRaw=planJ?.vector?.rawFor("tower")==true
+            val requestedFull=if(planJ!=null)requestedRaw&&rawReason==null&&planJ.vector?.fullRawTower==true else OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawTower
+            val rawFits=panelWidth>0f && panelHeight>0f && panelWidth*panelHeight<=1024f*1024f
+            val rawComplete=alternate && (bakedOwned || (rendererMode==OverlayRendererMode.GLES && requestedFull)) && rawFits
+            val rawMarkers=requestedRaw&&rawReason==null&&!requestedFull&&rawFits&&!rawInteraction
+            if(requestedRaw&&(rawReason!=null||!rawFits||rawInteraction))androidx.compose.runtime.SideEffect{planJ?.unavailable("tower",rawReason?:if(rawInteraction)"RAW_TOWER_INTERACTION" else "RAW_TOWER_BUDGET")}
             if(bakedOwned&&!rawComplete)BakedUnknownLayer()
-            var rawPresented by remember(rawComplete,LocalHudCombinedRaw.current){mutableStateOf(false)}
+            var rawPresented by remember(rawComplete,rawMarkers,LocalHudCombinedRaw.current){mutableStateOf(false)}
             val fullVisible=rawComplete&&rawPresented
             val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
             androidx.compose.runtime.SideEffect{capture?.suppressVisuals=fullVisible}
@@ -417,7 +426,7 @@ internal fun TimingTowerContents(
                                 OverlaySpriteFrame(width, height, out)
                             }.withMediaTime{sampleMediaTimeMs}
                         }
-                        OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "tower") { nativeFailed = true }
+                        OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "tower",onRawPresented={rawPresented=it}) { rawPresented=false;nativeFailed = true }
                     }
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(rows, key = { it.first }) { (number, state) ->
@@ -428,7 +437,7 @@ internal fun TimingTowerContents(
                         // timing sample. The native row preserves the broadcast columns,
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
-                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||(rawComplete&&!fullVisible), rowOffscreen = rowOffscreen,
+                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||((rawComplete||rawMarkers)&&!rawPresented), rowOffscreen = rowOffscreen,
                             onVisualInteraction=if(rawComplete&&!bakedOwned)({rawInteraction=true})else null, sampleMediaTimeMs=sampleMediaTimeMs) { onDriver(number) }
                     }
                 }

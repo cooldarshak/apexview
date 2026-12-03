@@ -31,6 +31,7 @@ internal object PlanJProfileRegistry {
         val adpf: Boolean = false,
     ) {
         val mapHosted get()=panel==PanelStrategy.MAP_ONLY || panel==PanelStrategy.SEPARATE || panel==PanelStrategy.COMBINED
+        fun rawFor(role:String)=raw && if(role=="map")map==MapBackend.GLES else tower==TowerBackend.GLES
         fun dependencyErrors(): List<String> = buildList {
             if (instancing && !atlas) add("INSTANCING_REQUIRES_ATLAS")
             if (plainMap && map != MapBackend.NATIVE) add("PLAIN_MAP_REQUIRES_NATIVE")
@@ -43,7 +44,9 @@ internal object PlanJProfileRegistry {
         }
         /** Unsupported proof-only paths are rejected, never silently applied. */
         fun productionErrors(): List<String> = dependencyErrors() + buildList {
-            if (raw || fullRawMap || fullRawTower || combinedRaw) add("RAW_SURFACE_PRODUCTION_ADMISSION_PENDING")
+            if (raw && map!=MapBackend.GLES && tower!=TowerBackend.GLES) add("RAW_REQUIRES_GLES")
+            if (raw && panel!=PanelStrategy.INLINE) add("RAW_AND_HWUI_HOSTS_CANNOT_SHARE_PANEL")
+            if (combinedRaw) add("COMBINED_RAW_PRODUCTION_ADMISSION_PENDING")
             if (panel == PanelStrategy.COMBINED) add("COMBINED_HOST_ADMISSION_PENDING")
             if (mapHosted && map !in setOf(MapBackend.COMPOSE,MapBackend.RETAINED_COMPOSE)) add("MAP_HOST_REQUIRES_COMPOSE_PAINTER")
             if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
