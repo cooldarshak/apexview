@@ -93,7 +93,7 @@ internal object PlanJBatteryEvidence {
             val e1 = a.energyNWh
             val e2 = b.energyNWh
             if (e1 != null && e2 != null && e1 > 0 && e2 > 0) {
-                val delta = e1.toDouble() - e2.toDouble()
+                val delta = (e1-e2).toDouble()
                 // Wide physical sanity bound, with allowance for quantized gauges.
                 if (delta < 0.0 || delta > (200_000.0 * hours + 10.0) * 1_000_000.0)
                     counterResetEnergy = true
@@ -102,7 +102,7 @@ internal object PlanJBatteryEvidence {
             val c1 = a.chargeUAh
             val c2 = b.chargeUAh
             if (c1 != null && c2 != null && c1 > 0 && c2 > 0) {
-                val delta = c1.toDouble() - c2.toDouble()
+                val delta = (c1-c2).toDouble()
                 if (delta < 0.0 || delta > 30_000_000.0 * hours + 1_000.0)
                     counterResetCharge = true
                 else { chargeUAh += delta; chargeMs += dt }

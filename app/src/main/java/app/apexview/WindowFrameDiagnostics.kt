@@ -15,6 +15,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
     private val thread = HandlerThread("PitwallFrameMetrics").apply { start() }
     private val power = window.context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private var started = 0L
+    private var windowId:String?=null
     private var frames = 0
     private var slow = 0
     private var frozen = 0
@@ -56,6 +57,8 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
             return@OnFrameMetricsAvailableListener
         }
         val now = SystemClock.elapsedRealtime()
+        val capture=DiagnosticLogs.activePlanJWindowId
+        if(capture!=windowId){reset(now);windowId=capture}
         if (started == 0L) started = now
         val observedHz = window.decorView.display?.refreshRate ?: 0f
         if (observedHz.isFinite() && observedHz > 0f) {
@@ -122,6 +125,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
             val gcCount = runCatching { android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull() }.getOrNull() ?: -1L
             val gcTimeMs = runCatching { android.os.Debug.getRuntimeStat("art.gc.gc-time")?.toLongOrNull() }.getOrNull() ?: -1L
             Log.i("PitwallFrames", "role=$role uptimeMs=$now intervalMs=${now - started} frames=$frames " +
+                (windowId?.let{"planJCaptureId=$it "}?:"") +
                 "slow=$slow frozen700ms=$frozen firstDraws=$firstDraws missedReports=$missedReports " +
                 "refreshRate=$observedHz refreshMinHz=${minRefreshHz.takeIf { it.isFinite() } ?: 0f} refreshMaxHz=$maxRefreshHz maxFrameMs=${maxNs / 1_000_000} " +
                 "frameMeanMs=${total.meanMs.toInt()} frameP95UpperMs=${total.percentileUpperMs(95)} " +

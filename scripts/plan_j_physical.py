@@ -54,7 +54,7 @@ def raw_energy(samples, source):
 
 def audit(lines, minimum_ms=120000):
     samples, summaries, scenes = defaultdict(list), defaultdict(list), defaultdict(list)
-    playback, memory=defaultdict(list),defaultdict(list)
+    playback, memory, overlay, frames=(defaultdict(list) for _ in range(4))
     errors = []
     for line in lines:
         try:
@@ -71,6 +71,9 @@ def audit(lines, minimum_ms=120000):
             if "GC_PROCESS_MEMORY " in line and " planJCaptureId=" in line:
                 fields=dict(re.findall(r"(\w+)=([^\s]+)",line))
                 memory[fields["planJCaptureId"]].append(fields)
+            if " planJCaptureId=" in line and ("OVERLAY_5S " in line or "PitwallFrames:" in line):
+                fields=dict(re.findall(r"(\w+)=([^\s]+)",line))
+                (overlay if "OVERLAY_5S " in line else frames)[fields["planJCaptureId"]].append(fields)
             if "PLAN_J_SCENE " in line:
                 part = line.split("PLAN_J_SCENE ", 1)[1]
                 fields = dict(TOKEN.findall(part))
@@ -82,8 +85,13 @@ def audit(lines, minimum_ms=120000):
             errors.append(str(exc))
     result = []
     for cid in sorted(set(samples) | set(summaries) | set(scenes)):
-        raw = sorted(samples[cid], key=lambda x: x["index"])
-        proof = sorted(scenes[cid], key=lambda x: int(x["uptimeMs"]))
+        # Exact copies can recur in rotating-log context. Conflicting rows
+        # for the same index still fail the sequence check.
+        def unique(rows):
+            return list({json.dumps(row,sort_keys=True):row for row in rows}.values())
+        raw = sorted(unique(samples[cid]), key=lambda x: x["index"])
+        summaries[cid]=unique(summaries[cid])
+        proof = sorted(unique(scenes[cid]), key=lambda x: int(x["uptimeMs"]))
         issues = []
         if len(summaries[cid]) != 1:
             issues.append("MISSING_OR_DUPLICATE_SEAL")
@@ -132,8 +140,8 @@ def audit(lines, minimum_ms=120000):
         if any(p.get("speed") not in ("1", "1.0") or p.get("feeds") not in tuple(map(str, range(1, 9)))
                for p in inside):
             issues.append("INVALID_PLAYBACK_WORKLOAD")
-        video=sorted(playback[cid],key=lambda r:r["elapsedMs"])
-        mem=sorted(memory[cid],key=lambda r:int(r["uptimeMs"]))
+        video=sorted(unique(playback[cid]),key=lambda r:r["elapsedMs"])
+        mem=sorted(unique(memory[cid]),key=lambda r:int(r["uptimeMs"]))
         def in_window(rows,key):
             return [r for r in rows if raw and raw[0]["elapsedMs"]<=int(r[key])<=raw[-1]["elapsedMs"]]
         video=in_window(video,"elapsedMs");mem=in_window(mem,"uptimeMs")
@@ -158,6 +166,26 @@ def audit(lines, minimum_ms=120000):
         if len(mem)<2 or (raw and mem and (int(mem[0]["uptimeMs"])-raw[0]["elapsedMs"]>20000 or raw[-1]["elapsedMs"]-int(mem[-1]["uptimeMs"])>20000)) or any(not r.get("pssKiB","").isdigit() for r in mem):
             issues.append("MEMORY_COVERAGE_MISSING")
         pss=[int(r["pssKiB"]) for r in mem if r.get("pssKiB","").isdigit()]
+        cpu=None
+        if len(mem)>=2:
+            try:
+                dc=int(mem[-1]["processCpuMs"])-int(mem[0]["processCpuMs"]);dt=int(mem[-1]["uptimeMs"])-int(mem[0]["uptimeMs"])
+                if dc>=0 and dt>0:cpu=100*dc/dt
+            except (KeyError,ValueError):pass
+        frame_rows=in_window(unique(frames[cid]),"uptimeMs")
+        overlay_rows=in_window(unique(overlay[cid]),"uptimeMs")
+        stages=defaultdict(list)
+        for x in overlay_rows:
+            if x.get("owner"):stages[x["owner"]].append(x)
+        frame_count=sum(int(x.get("frames","0")) for x in frame_rows)
+        slow=sum(int(x.get("slow","0")) for x in frame_rows)
+        missed=sum(int(x.get("missedReports","0")) for x in frame_rows)
+        stage_summary={owner:{"samples":sum(int(x["samples"]) for x in rows),"maxUs":max(int(x["maxUs"]) for x in rows)} for owner,rows in stages.items()}
+        def delta(key):
+            if not video:return None
+            start=[f.get(key) for f in video[0]["feeds"]];end=[f.get(key) for f in video[-1]["feeds"]]
+            vals=[b-a for a,b in zip(start,end) if isinstance(a,int) and isinstance(b,int) and b>=a]
+            return sum(vals) if vals else None
         if inside and any(p.get("playing")!="true" or p.get("chrome")!="false" for p in inside):
             issues.append("CONTROLS_OR_PAUSE_DURING_WINDOW")
         result.append({"captureId": cid, "status": "GAUGE_AND_SCENE_SCREEN_ONLY" if not issues else "INCONCLUSIVE",
@@ -167,7 +195,10 @@ def audit(lines, minimum_ms=120000):
                        "videoStart":video[0] if video else None,"videoEnd":video[-1] if video else None,
                        "memoryStart":mem[0] if mem else None,"memoryEnd":mem[-1] if mem else None,
                        "elapsedStartMs":raw[0]["elapsedMs"] if raw else None,"elapsedEndMs":raw[-1]["elapsedMs"] if raw else None,
-                       "pssKiB":{"start":pss[0],"end":pss[-1],"peak":max(pss),"median":__import__("statistics").median(pss)} if pss else None})
+                       "pssKiB":{"start":pss[0],"end":pss[-1],"peak":max(pss),"median":__import__("statistics").median(pss),"p95":sorted(pss)[math.ceil(.95*len(pss))-1],"growth":pss[-1]-pss[0]} if pss else None,
+                       "cpuSingleCorePercent":cpu,"windowFrames":frame_count,"windowSlowFrames":slow,"windowMissedReports":missed,
+                       "overlayStages":stage_summary,"decoderRenderedDelta":delta("rendered"),"decoderDroppedDelta":delta("dropped"),
+                       "metricQualification":"WINDOW_AND_DECODER_PROXY_NOT_PHYSICAL_SCANOUT"})
     return {"schema": 1, "parseErrors": errors, "captures": result,
             "qualification": "NO_WINNER; requires matching APK, actual qualities, physical identity, performance and independent blocks"}
 

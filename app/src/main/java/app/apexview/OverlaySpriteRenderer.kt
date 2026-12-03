@@ -677,8 +677,9 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                 },failed={if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.fail(panel,"RAW_SURFACE_FAILURE")}})},
                     modifier=modifier,onRelease={it.release()},update={view->
                         view.onPresentationChanged={shown->
+                            if(!shown)observed[1]=0
                             observed[0]=if(shown)1 else 0
-                            latestPresented.value(shown)
+                            if(scene.ownsPanel(panel,lease[0]))latestPresented.value(shown)
                             if(shown)qualify()else if(scene.ownsPanel(panel,lease[0]))scene.unavailable(panel,"RAW_SURFACE_RETIRED")
                         };view.update(source)
                     })

@@ -17,10 +17,13 @@ internal class OverlayPerformanceProbe(
     private var seeks = 0L
     private var duration = 0L
     private var slowest = 0L
+    private var windowId:String?=null
 
     fun record(durationNs: Long, count: Int, changedCount: Int, seekCount: Long = 0, mediaTimeMs: Long? = null) {
         PlanIHudTrace.record(owner,durationNs,count,changedCount,mediaTimeMs)
         val now = clockMs()
+        val capture=DiagnosticLogs.activePlanJWindowId
+        if(capture!=windowId){reset(now);windowId=capture}
         if (startedMs == Long.MIN_VALUE) startedMs = now
         samples++
         entities += count.coerceAtLeast(0)
@@ -57,7 +60,11 @@ internal class OverlayPerformanceProbe(
         val upper = longArrayOf(250, 500, 1000, 2000, 4000, 8000, 16000, 32000, -1)[bin]
         report("OVERLAY_5S owner=$owner samples=$samples meanObjects=" + (entities / samples) +
             " changed=$changed seeks=$seeks meanUs=" + (duration / samples / 1_000L) +
-            " p95BucketUpperUs=$upper maxUs=" + (slowest / 1_000L))
+            " p95BucketUpperUs=$upper maxUs=" + (slowest / 1_000L)+
+            (windowId?.let{" planJCaptureId=$it uptimeMs=${android.os.SystemClock.elapsedRealtime()} intervalMs=${now-startedMs} binsUs250_500_1000_2000_4000_8000_16000_32000="+buckets.joinToString(",")}?:""))
+        reset(now)
+    }
+    private fun reset(now:Long){
         buckets.fill(0)
         samples = 0; entities = 0; changed = 0; seeks = 0
         duration = 0; slowest = 0; startedMs = now
