@@ -63,4 +63,21 @@ class RecoveryTests(unittest.TestCase):
         runner=(ROOT/"scripts/plan_i_continuous.py").read_text()
         self.assertLess(runner.index('ci_resume.dump(directory/"execution-provenance.json"'),runner.rindex("measured=parse_session(directory,session,lookup)"))
 
+    def test_pinned_original_job_logs_without_endpoint_dependency(self):
+        audit=f.load_audit()
+        self.assertEqual(30,len(audit))
+        self.assertEqual(30,len({x["worker"] for x in audit.values()}))
+        self.assertEqual(30,len({x["artifact"]["id"] for x in audit.values()}))
+        for jid,entry in audit.items():
+            job=dict(id=int(jid),run_attempt=1)
+            w=dict(id=entry["worker"]);session=dict(id=entry["session"])
+            self.assertEqual(entry["excerpt"],f.audited_logs(audit,job,w,session,entry["artifact"]))
+            with self.assertRaises(ValueError):
+                f.audited_logs(audit,job,w,session,dict(entry["artifact"],id=0))
+            with self.assertRaises(ValueError):
+                f.audited_logs(audit,dict(job,run_attempt=2),w,session,entry["artifact"])
+            bad=dict(audit);bad[jid]=dict(entry,excerpt=entry["excerpt"]+"tampered")
+            with self.assertRaises(ValueError):f.audited_logs(bad,job,w,session,entry["artifact"])
+        self.assertNotIn('actions/jobs/',(ROOT/"scripts/plan_i_focus_recover.py").read_text())
+
 if __name__=="__main__":unittest.main()

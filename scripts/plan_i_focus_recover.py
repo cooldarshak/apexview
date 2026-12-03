@@ -5,6 +5,7 @@ artifact digest and CI execution provenance bind the raw logs. A missing
 pre-parser runtime guest seal remains explicitly unverified, never fabricated.
 """
 import collections
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -34,10 +35,12 @@ APK_ARCHIVE=dict(id=15714245641,name="g0-encrypted-stage-47094553635-1",size_in_
     digest="sha256:3d50133508403c3ae2ddf123f8003685771605c3f5f40379e9819dd08e30e4a9")
 IDENTITY=dict(source=SOURCE,bundle=BUNDLE,apks=APKS)
 MEASUREMENT_STEP="Run fresh matched cases without adaptive candidate elimination"
+AUDIT_PATH=Path(__file__).with_name("plan_i_1028_job_log_audit.json")
+AUDIT_SHA256="7f76f7784708515dcbd1acab524850397515d3c36e2f24c4a97fd968f6156897"
 ALLOWED={"scripts/rust_feed_benchmark.py","scripts/plan_i_focus_recover.py",
          "scripts/test_plan_i_focus_recover.py","scripts/plan_i_focus.py",
          "scripts/plan_i_reuse.py","scripts/plan_i_continuous.py",
-         "scripts/test_architecture_g0_packaging_contract.py",ci.WORKFLOW}
+         "scripts/test_architecture_g0_packaging_contract.py","scripts/plan_i_1028_job_log_audit.json",ci.WORKFLOW}
 
 def artifact(a):
     return {k:a[k] for k in ("id","name","digest","size_in_bytes")}
@@ -56,9 +59,23 @@ def step(job,name,allowed=("success",)):
         "unqualified original step "+name)
     return matches[0]
 
-def job_logs(repo,j):
-    b=subprocess.check_output(["gh","api",f"repos/{repo}/actions/jobs/{j['id']}/logs"],timeout=90)
-    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]","",b.decode("utf-8",errors="replace"))
+def load_audit():
+    require(rust.digest(AUDIT_PATH)==AUDIT_SHA256,"original log audit digest changed")
+    audit=ci.read(AUDIT_PATH)
+    require(audit["schema"]==1 and audit["run"]==RUN and audit["source"]==SOURCE and
+        audit["selection"]==SELECTION and len(audit["workers"])==30 and
+        audit["qualification"]=="CONNECTOR_RETRIEVED_ORIGINAL_JOB_LOG_EXCERPTS_NOT_RUNTIME_GUEST_SEAL",
+        "original log audit identity mismatch")
+    return audit["workers"]
+
+def audited_logs(audit,job,w,session,archive):
+    entry=audit[str(job["id"])]
+    require(entry["worker"]==w["id"] and entry["session"]==session["id"] and
+        entry["artifact"]==artifact(archive) and entry["source"]==SOURCE and
+        entry["attempt"]==job["run_attempt"]==1 and
+        hashlib.sha256(entry["excerpt"].encode()).hexdigest()==entry["excerpt_sha256"],
+        "original job log/worker/archive identity mismatch")
+    return entry["excerpt"]
 
 def verify_launch(job,logs,w,session,folder):
     require(job["conclusion"] in ("success","failure"),"original worker not completed")
@@ -82,7 +99,7 @@ def verify_launch(job,logs,w,session,folder):
             "failure not the audited host parser error")
     require(len([p for p in folder.glob("continuous-*") if p.is_dir()])==1,"unexpected raw session inventory")
 
-def recover_worker(repo,job,w,session,selection,archive,root,logs=None):
+def recover_worker(repo,job,w,session,selection,archive,root,logs=None,audit=None):
     require(set(w["jobs"])==set(session["jobs"]),"worker split continuous unit")
     name="plan-i-v2-worker-breadth-"+w["id"]
     require(archive["name"]==name,"wrong worker artifact")
@@ -91,7 +108,7 @@ def recover_worker(repo,job,w,session,selection,archive,root,logs=None):
         ci.download(repo,archive,folder)
     else:
         require(folder.is_dir(),"test/revalidation archive missing")
-    logs=job_logs(repo,job) if logs is None else logs
+    if logs is None:logs=audited_logs(audit,job,w,session,archive)
     verify_launch(job,logs,w,session,folder)
     lookup={j["id"]:j for j in selection["jobs"]}
     directory=folder/session["id"]
@@ -108,6 +125,7 @@ def recover_worker(repo,job,w,session,selection,archive,root,logs=None):
         guest=manifest["guest"]
     origin=dict(run=RUN,attempt=job["run_attempt"],job=job["id"],source=SOURCE,
         artifact=artifact(archive),selection=SELECTION,original_job_conclusion=job["conclusion"],
+        job_log_audit_sha256=AUDIT_SHA256,job_log_excerpt_sha256=hashlib.sha256(logs.encode()).hexdigest(),
         runtime_guest_identity=guest,configured_guest={k:w[k] for k in ("profile_id","api","target","arch","device","ram")},
         qualification="ORIGINAL_RUNTIME_SEAL" if guest is not None else
         "ORIGINAL_CI_MATRIX_AND_RAW_LOGS_VERIFIED_RUNTIME_GUEST_SEAL_NOT_WRITTEN")
@@ -148,12 +166,15 @@ def recover(repo,out):
     workers=p["schedule"]["matrices"]["breadth"]["include"];sessions=p["continuous_sessions"]
     require(len(workers)==len(sessions)==30,"wrong worker count")
     raw=cache/"workers";raw.mkdir()
+    audit=load_audit()
+    require(set(audit)=={str(job_by_name(jobs,"Plan I breadth "+w["id"])["id"]) for w in workers},
+        "audit worker set mismatch")
     def recover_one(w):
         name="plan-i-v2-worker-breadth-"+w["id"]
         try:
             j=job_by_name(jobs,"Plan I breadth "+w["id"])
             s=next(s for s in sessions if set(s["jobs"])==set(w["jobs"]))
-            rows,origin=recover_worker(repo,j,w,s,p,archives[name],raw)
+            rows,origin=recover_worker(repo,j,w,s,p,archives[name],raw,audit=audit)
             return rows,origin,None
         except (ValueError,KeyError,OSError,TypeError,StopIteration,subprocess.SubprocessError) as exc:
             return [],None,dict(worker=w["id"],reason=str(exc)[:600],jobs=w["jobs"])
