@@ -100,7 +100,7 @@ internal fun PlanJCombinedHud(app:AppState,scene:PlanJScene,vector:PlanJProfileR
                     if(shown)scene.activate(role,if(role=="map")"HWUI_MAP" else "HWUI","combined_hardware_frame_commit")
                     else scene.unavailable(role,"COMBINED_HWUI_RETIRED")
                 }
-            },onFailure={failed("COMBINED_HWUI_OWNER_FAILURE")}){
+            },onFailure={failed("COMBINED_HWUI_OWNER_FAILURE")},requiredRoles=roles){
                 CompositionLocalProvider(LocalPlanJCombinedHwui provides true){content()}
             }
         }

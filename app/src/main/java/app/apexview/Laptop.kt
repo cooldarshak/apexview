@@ -180,7 +180,8 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val hostReason=if(wantsHost){if(scene?.vector?.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJTowerHostReason(app)} else null
     val ownsBackdrop=wantsHost && hostReason==null
     val rawReason=if(scene?.vector?.rawFor("tower")==true){
-        if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
+        if(scene.vector?.combinedRaw==true&&LocalHudCombinedRaw.current==null)"COMBINED_RAW_LAYOUT_NOT_ADMITTED"
+        else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
         else if(app.towerOpacity!=1f)"RAW_TOWER_GROUP_ALPHA_UNVERIFIED"
         else planJTowerHostReason(app)
     }else "RAW_NOT_REQUESTED"
@@ -310,7 +311,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming,admissionReason:Str
                 if(it)scene.activate("tower","HWUI","hardware_frame_commit rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}")
                 else scene.unavailable("tower","HWUI_SURFACE_RETIRED")
             }},
-            onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE",lease[0])},content=content)
+            onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE",lease[0])},requiredRoles=setOf("tower"),content=content)
     }else content()
 }
 

@@ -33,6 +33,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 internal class HudPanelSurfaceView(context:Context,
     private val parentComposition:CompositionContext,
     private val content:@Composable ()->Unit,
+    private val requiredRoles:Set<String> = emptySet(),
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
     var onPresentationChanged:(Boolean)->Unit={}
     private var layer:SurfaceControl?=null
@@ -85,12 +86,31 @@ internal class HudPanelSurfaceView(context:Context,
                 val saved=checkNotNull(findViewTreeSavedStateRegistryOwner())
                 val actual=SurfaceControlViewHost(context,checkNotNull(display),checkNotNull(hostToken))
                 host=actual
+                val proof=PlanJHostedDrawProof(requiredRoles)
+                var commitPending=false
                 val view=ComposeView(context).apply {
                     setViewTreeLifecycleOwner(lifecycle)
                     setViewTreeSavedStateRegistryOwner(saved)
                     setParentCompositionContext(parentComposition)
-                    setContent(content)
-                    viewTreeObserver.addOnDrawListener { if(epoch==generation&&host===actual)draws++ }
+                    setContent {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalPlanJHostedDrawProof provides proof){content()}
+                    }
+                    viewTreeObserver.addOnDrawListener {
+                        if(epoch==generation&&host===actual){
+                            draws++
+                            if(!published&&!commitPending&&isHardwareAccelerated){
+                                commitPending=true
+                                viewTreeObserver.registerFrameCommitCallback{
+                                    post{
+                                        commitPending=false
+                                        if(epoch==generation&&host===actual&&proof.ready){
+                                            try{committed=true;publish()}catch(error:RuntimeException){retire();failCurrent()}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 embedded=view
                 draws=0
@@ -117,13 +137,8 @@ internal class HudPanelSurfaceView(context:Context,
                     if(epoch==generation&&host===actual){
                         try{
                             check(view.isHardwareAccelerated)
-                            view.viewTreeObserver.registerFrameCommitCallback{
-                                post{
-                                    if(epoch==generation&&host===actual){
-                                        try{committed=true;publish()}catch(error:RuntimeException){retire();failCurrent()}
-                                    }
-                                }
-                            }
+                            // Actual map/tower draw readiness is checked at commit,
+                            // not at the first possibly empty Compose frame.
                             view.invalidate()
                         }catch(error:RuntimeException){retire();failCurrent()}
                     }
@@ -178,12 +193,12 @@ internal class HudPanelSurfaceView(context:Context,
 @Composable
 internal fun HudPanelSurface(modifier:Modifier=Modifier,enabled:Boolean,
     content:@Composable ()->Unit) {
-    HudPanelSurfaceWithEvidence(modifier,enabled,{}, {},content)
+    HudPanelSurfaceWithEvidence(modifier,enabled,{}, {},content=content)
 }
 
 @Composable
 internal fun HudPanelSurfaceWithEvidence(modifier:Modifier=Modifier,enabled:Boolean,
-    onPresented:(Boolean)->Unit,onFailure:()->Unit,content:@Composable ()->Unit) {
+    onPresented:(Boolean)->Unit,onFailure:()->Unit,requiredRoles:Set<String> = emptySet(),content:@Composable ()->Unit) {
     val latestPresented=rememberUpdatedState(onPresented)
     val latestFailure=rememberUpdatedState(onFailure)
     var fallback by remember(enabled) {mutableStateOf(false)}
@@ -194,7 +209,7 @@ internal fun HudPanelSurfaceWithEvidence(modifier:Modifier=Modifier,enabled:Bool
         val latest=rememberUpdatedState(content)
         Box(modifier){
             if(!presented)Box(Modifier.fillMaxSize()){content()}
-            AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()}) {presented=false;fallback=true;latestFailure.value()}},
+            AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()},requiredRoles) {presented=false;fallback=true;latestFailure.value()}},
                 modifier=Modifier.fillMaxSize(),update={it.onPresentationChanged={presented=it;latestPresented.value(it)}})
         }
     }

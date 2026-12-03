@@ -545,7 +545,8 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
         )
         val planJ=LocalPlanJScene.current
         val rawReason=if(planJ?.vector?.rawFor("map")==true){
-            if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJMapHostReason(app,showControls&&showLockControl)
+            if(planJ.vector?.combinedRaw==true&&LocalHudCombinedRaw.current==null)"COMBINED_RAW_LAYOUT_NOT_ADMITTED"
+            else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJMapHostReason(app,showControls&&showLockControl)
         }else "RAW_NOT_REQUESTED"
         CompositionLocalProvider(LocalPlanJRawReason provides rawReason){
             PlanJMapHost(app,showControls&&showLockControl){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
@@ -883,6 +884,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val planJ=LocalPlanJScene.current
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
     val rawReason=LocalPlanJRawReason.current
+    val hostedProof=LocalPlanJHostedDrawProof.current
     val requestedRaw=planJ?.vector?.rawFor("map")==true
     val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&(if(planJ!=null)requestedRaw&&rawReason==null&&planJ.vector?.fullRawMap==true else OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap)
     val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f&&foregroundMode==TrackForegroundMode.FULL
@@ -1102,6 +1104,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     }
                     dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
                         (composeNodes.recordings - before).toInt(),mediaTimeMs=mediaTime)
+                    if(frame.sprites.isNotEmpty()&&canvas.isHardwareAccelerated)hostedProof?.drawn("map")
                     if(frame.sprites.isNotEmpty() && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE){
                         if(canvas.isHardwareAccelerated)planJ.activate("map","RETAINED_COMPOSE","rendernode_draw")
                         else planJ.unavailable("map","RETAINED_COMPOSE_SOFTWARE_CANVAS")
@@ -1191,6 +1194,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             }
             dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: cars.size,
                 movingCars?.size ?: cars.size,mediaTimeMs=mediaTime)
+            if((movingCars?.size ?: cars.size)>0 && drawContext.canvas.nativeCanvas.isHardwareAccelerated && !retainedCompose)hostedProof?.drawn("map")
             if((movingCars?.size ?: cars.size)>0 && planJ?.vector!=null){
                 if(planJ.vector?.map==PlanJProfileRegistry.MapBackend.COMPOSE)planJ.activate("map","COMPOSE","canvas_draw")
                 else if(nativeMarkerFailed)planJ.fail("map","MARKER_RENDER_FAILURE")

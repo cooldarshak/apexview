@@ -138,6 +138,7 @@ PLAN_J_ISOLATED_ONLY={
     "app/src/main/java/app/apexview/PlanJCombinedGeometry.kt",
     "app/src/main/java/app/apexview/PlanJCombinedHud.kt",
     "app/src/main/java/app/apexview/PlanJCaptureScope.kt",
+    "app/src/main/java/app/apexview/PlanJHostedDrawProof.kt",
     "app/src/main/java/app/apexview/ProcessMemoryDiagnostic.kt",
     "app/src/main/java/app/apexview/Radio.kt",
     "app/src/main/java/app/apexview/Settings.kt",

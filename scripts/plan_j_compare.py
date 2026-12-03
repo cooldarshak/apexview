@@ -49,6 +49,8 @@ def read_capture(root,row):
     scopes={"OFF":"OFF","map":"MAP","tower":"TOWER","map+tower":"BOTH"}
     require(scopes.get(scene["scope"])==row["scope"],"wrong scope")
     require(row["phase"] in ("SCREEN","ENERGY") and row["displayPolicy"] in ("60_FIXED","120_ADAPTIVE"),"invalid phase or refresh policy")
+    require(row["profile"] in NAMED or row["profile"]=="J-MOB-07","unknown profile")
+    require(row["candidate"]!= "J-MOB-00","candidate cannot be original")
     require(start.get("displayHz") and end.get("displayHz"),"actual refresh unavailable")
     require(row["displayPolicy"]!="60_FIXED" or all(58<=x["displayHz"]<=62 for x in (start,end)),"60Hz mismatch")
     require(start.get("brightness",-1)>=0 and start.get("networkType") not in ("UNKNOWN",None),"brightness or network unknown")
@@ -85,6 +87,7 @@ def pair(control,candidate):
     check(abs(x["startTempC"]-y["startTempC"])<=1.0,"START_TEMPERATURE")
     check(abs(x["startPercent"]-y["startPercent"])<=5,"START_BATTERY")
     check(control["observations"]==candidate["observations"]=="PASS","VISUAL_FUNCTIONAL_FAILURE")
+    check(a["elapsedEndMs"]<=b["elapsedStartMs"] or b["elapsedEndMs"]<=a["elapsedStartMs"],"OVERLAPPING_WINDOWS")
     check(y["maxThermalStatus"]<=x["maxThermalStatus"],"THERMAL_REGRESSION")
     ar=a["decoderRenderedDelta"]/(control["actualMs"]/1000)
     br=b["decoderRenderedDelta"]/(candidate["actualMs"]/1000)
@@ -119,13 +122,20 @@ def compare(rows):
             require(len(items)==2 and len(controls)==len(candidates)==1,"each block requires one original and one candidate")
             pairs.append(pair(controls[0],candidates[0]))
         good=[p for p in pairs if p["qualified"]]
+        # A series of individually matched pairs is not one experiment if
+        # APK, source, device or configuration changes between blocks.
+        reference=group[0]
+        consistent=all(all(r[k]==reference[k] for k in ("apk","shell","workload","phase","feeds","scope","displayPolicy")) and r["metrics"]["battery"]["selectedSource"]==reference["metrics"]["battery"]["selectedSource"] for r in group)
+        ordered=sorted(group,key=lambda r:r["metrics"]["elapsedStartMs"])
+        independent=all(a["metrics"]["elapsedEndMs"]<=b["metrics"]["elapsedStartMs"] for a,b in zip(ordered,ordered[1:]))
         status="INCONCLUSIVE"
-        if len(good)==len(pairs)>=3 and {p["order"] for p in good}=={"AB","BA"}:
+        if consistent and independent and len(good)==len(pairs)>=3 and {p["order"] for p in good}=={"AB","BA"}:
             cp=[p["controlMW"] for p in good];dp=[p["candidateMW"] for p in good]
             if key[0]=="ENERGY" and max(dp)<min(cp):status="LOWER_OBSERVED_POWER_NONOVERLAPPING_BLOCKS"
             elif key[0]=="ENERGY" and min(dp)>max(cp):status="HIGHER_OBSERVED_POWER_NONOVERLAPPING_BLOCKS"
             else:status="REPEAT_BLOCKS_QUALIFIED_NO_POWER_WINNER"
         out.append(dict(workload=key,status=status,pairs=pairs,qualifiedBlocks=len(good),
+            consistentAcrossBlocks=consistent,independentWindows=independent,
             medianPowerDeltaPercent=statistics.median([p["energyDeltaPercent"] for p in good]) if good else None))
     return {"schema":1,"comparisons":out,"promotion":"OWNER_APPROVAL_AND_FULL_FUNCTIONAL_MATRIX_REQUIRED"}
 
@@ -138,7 +148,9 @@ def main():
     for row in rows:
         try:valid.append(read_capture(a.root.resolve(),row))
         except (ValueError,KeyError,OSError,TypeError) as e:invalid.append({"captureId":row.get("captureId"),"reason":str(e)})
-    report=compare(valid);report["rejected"]=invalid
-    print(json.dumps(report,indent=2,allow_nan=False));return 2 if invalid or not valid else 0
+    try:report=compare(valid)
+    except (ValueError,KeyError,TypeError) as e:report={"schema":1,"comparisons":[],"comparisonError":str(e)}
+    report["rejected"]=invalid
+    print(json.dumps(report,indent=2,allow_nan=False));return 2 if invalid or not valid or report.get("comparisonError") else 0
 
 if __name__=="__main__":raise SystemExit(main())
