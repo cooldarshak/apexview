@@ -23,7 +23,7 @@ class CompileCacheTest(unittest.TestCase):
         for cmd in ("cargo test --locked","cargo clippy --locked --all-targets -- -D warnings","cargo +nightly-2025-11-15 test --locked --lib"):
             self.assertIn(cmd,native)
         critical=WF.split("  g0_critical:\n",1)[1].split("  g0_emulator:\n",1)[0]
-        self.assertIn("needs: [build, native_kernel_checks]",critical)
+        self.assertIn("needs: [build, native_kernel_checks, campaign_validate]",critical)
         self.assertIn("needs.native_kernel_checks.result == 'success'",critical)
         publish=WF.split("  g0_publish:\n",1)[1]
         self.assertIn('test "$NATIVE_RESULT" = success',publish)
@@ -38,11 +38,11 @@ class CompileCacheTest(unittest.TestCase):
 
     def test_soak_parallel_but_mandatory(self):
         soak=WF.split("  g0_soak:\n",1)[1].split("  g0_emulator:\n",1)[0]
-        self.assertIn("needs: [build, native_kernel_checks]",soak)
+        self.assertIn("needs: [build, native_kernel_checks, campaign_validate]",soak)
         self.assertIn("scripts/ci_workers.py run g0soak",soak)
         for name in ("g0_emulator","rust_feed_matrix"):
             job=__import__("re").split(r"\n  [a-z0-9_]+:\n", WF.split("  "+name+":\n",1)[1],maxsplit=1)[0]
-            self.assertIn("needs: [build, g0_critical]",job)
+            self.assertIn("needs: [build, g0_critical",job)
             self.assertNotIn("g0_soak",job)
         publish=WF.split("  g0_publish:\n",1)[1]
         self.assertIn('test "$SOAK_RESULT" = success',publish)

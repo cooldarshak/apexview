@@ -180,10 +180,10 @@ def chunks(jobs,limit=256):
     require(len(out)<=256 and sum(len(x["jobs"]) for x in out)==len(jobs),"matrix coverage")
     return {"include":out}
 
-def prepare(source,bundle,out,mode="campaign"):
+def prepare(source,bundle,out,mode="campaign",reuse_manifest=None):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     jobs=inventory(mode)
-    selection=dict(schema=4,mode=mode,source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
+    selection=dict(schema=4,mode=mode,tooling=os.environ.get("GITHUB_SHA",source),source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
         jobs=jobs,qualification="EMULATOR_RESEARCH_NOT_PHYSICAL_ACCEPTANCE",
         variants=rust.ALL_VARIANTS,incompatibilities=ASSET.get("incompatible_pairs",[]),
         planned_cases=sum(len(rust.cases(j)) for j in jobs),
@@ -194,6 +194,10 @@ def prepare(source,bundle,out,mode="campaign"):
         unresolved=dict(physical="REQUIRES_TCL_AND_S22",protected="REQUIRES_ENTITLED_DEVICE",
             mixed_renditions="FIXTURE_UNAVAILABLE",actual_scanout="NOT_ESTABLISHED",
             full_hardware_counters="NOT_ESTABLISHED"))
+    if reuse_manifest:
+        reuse=ci_resume.read(reuse_manifest)
+        require(reuse["tooling"]==selection["tooling"],"wrong reuse manifest")
+        selection["reused_job_provenance"]=reuse["selected"]
     ci_resume.dump(out/"selection.json",selection)
     matrices={s:chunks([j for j in jobs if stage(j)==s]) for s in STAGES}
     for name,m in matrices.items():
@@ -258,10 +262,14 @@ def parse_hud_only(directory,job,case):
     return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
         hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace)
 
-def report(raw,selection,source,out,stage_name=None):
+def report(raw,selection,source,out,stage_name=None,worker=None):
     p=read_plan(selection,source)
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     jobs=[j for j in p["jobs"] if not stage_name or stage(j)==stage_name]
+    if worker is not None:
+        require(stage_name is not None,"worker requires stage")
+        assigned=next(w for w in chunks(jobs)["include"] if w["id"]==worker)
+        jobs=[j for j in jobs if j["id"] in assigned["jobs"]]
     expected={j["id"]:j for j in jobs};seen=set();results=[];errors=[]
     all_lookup={j["id"]:j for j in p["jobs"]}
     session_inventory={s["id"]:s for s in p["continuous_sessions"]}
@@ -307,7 +315,7 @@ def report(raw,selection,source,out,stage_name=None):
         results.extend(dict(job=expected[jid],case=c,status="MISSING") for c in rust.cases(expected[jid]))
     counts=dict(collections.Counter(r["status"] for r in results))
     acts=dict(collections.Counter(r["activation"] for r in results if r["status"]=="PASS"))
-    summary=dict(mode=p["mode"],duration_protocol=p["duration_protocol"],
+    summary=dict(mode=p["mode"],tooling=p.get("tooling",source),duration_protocol=p["duration_protocol"],
         endurance_qualification="TWO_MINUTE_1X_STRESS_NOT_LONG_DURATION_THERMAL_OR_LEAK_PROOF",source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
         counts=counts,activation=acts,errors=errors,results=results,physical="NOT_ESTABLISHED",
         qualification="RESEARCH_ONLY",architecture_decision="NOT_READY",apk_publication=False,
@@ -323,6 +331,8 @@ def report(raw,selection,source,out,stage_name=None):
              expected=len(rust.cases(j)),qualified=len(active),
              status="MATCHED_ACTIVE_EVIDENCE" if len(active)==len(rust.cases(j)) else "INCONCLUSIVE"))
     summary["matched_qualification"]=paired
+    summary["reused_job_provenance"]=p.get("reused_job_provenance",{})
+    summary["reused_worker_provenance"]={f.parent.name:ci_resume.read(f) for f in Path(raw).glob("*/reuse-origin.json")}
     summary["unique_continuous_observations"]=len(observation_ids)
     summary["unique_passed_observations"]=len(observation_ids)+sum(r["status"]=="PASS" and "observation_id" not in r for r in results)
     summary["logical_case_references_are_not_independent_observations"]=True

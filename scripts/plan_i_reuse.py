@@ -1,0 +1,291 @@
+"""Fail-closed cross-run evidence reuse for Plan I proof-only campaigns.
+Original source SHA, run, attempt, job and archive digest are preserved.
+Never relabel historical performance results as fresh measurements.
+"""
+import collections
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import ci_resume as c
+import ci_workers as w
+import emulator_shards as g
+import rust_feed_benchmark as rust
+
+require=rust.require
+FIRST_BUILD=1015
+WORKFLOW=c.WORKFLOW
+# These exact host-only files cannot affect APK bytes. Unknown changes
+# (including any production/test Kotlin, fixture, tool, Gradle or lockfile)
+# invalidate full encrypted APK reuse.
+RUNNER_ONLY={
+    "scripts/ci_resume.py","scripts/ci_adaptive.py","scripts/ci_workers.py",
+    "scripts/ci_rust_timing_seed.json","scripts/rust_feed_benchmark.py",
+    "scripts/plan_i.py","scripts/plan_i_campaign.py","scripts/plan_i_continuous.py",
+    "scripts/plan_i_reuse.py","scripts/test_plan_i_reuse.py",
+    "scripts/test_plan_i.py","scripts/test_plan_i_campaign.py",
+    "scripts/test_plan_i_continuous.py","scripts/test_ci_resume.py",
+    "scripts/test_ci_adaptive.py","scripts/test_ci_workers.py",
+    "scripts/test_rust_feed_benchmark.py","scripts/test_architecture_g0_packaging_contract.py",
+    "scripts/test_pitwall_production_wiring.py","scripts/test_ci_compile_cache.py","scripts/test_pitwall_change_contract.py",
+}
+HUD_ONLY={
+    "app/src/main/java/app/apexview/OverlayPerformanceProbe.kt",
+    "app/src/main/java/app/apexview/OverlaySpriteRenderer.kt",
+    "app/src/main/java/app/apexview/PlanIHudResearch.kt",
+    "app/src/main/java/app/apexview/TrackMap.kt",
+    "app/src/main/java/app/apexview/TvTowerRow.kt",
+    "app/src/androidTest/assets/plan_i_variants.json",
+    "app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt",
+}
+HOST_ONLY=RUNNER_ONLY|HUD_ONLY|{
+    "scripts/ci_ffmpeg.sh","scripts/emulator_shards.py","scripts/hud_deep_proof.py",
+    "scripts/run_hud_deep_proof.sh","scripts/test_emulator_shards.py",
+    "scripts/test_hud_deep_proof.py",
+}
+JOB_NAMES={"apk":"Test and build debug APK",
+           "native":"Native kernel, host regression and browser validation",
+           "browser":"Native kernel, host regression and browser validation",
+           "host":"Native kernel, host regression and browser validation",
+           "m66":"M66 exact Media3 allocator proof (no APK)",
+           "m75":"M75 isolated native stitching proof (no APK)"}
+ARTIFACTS={"native":"pitwall-native-kernel-checks","browser":"pitwall-native-kernel-checks",
+           "host":"pitwall-native-kernel-checks","m66":"m66-media3-host-proof","m75":"m75-native-host-proof"}
+STEP_NAMES={"native":"Fresh native kernel tests and sanitizers",
+            "browser":"Verify offline receiver pixels in Chromium","host":"Fresh full host regression suite"}
+JOBS={"apk":"build","native":"native_kernel_checks","browser":"native_kernel_checks",
+      "host":"native_kernel_checks","m66":"m66_allocator_proof","m75":"m75_host_proof"}
+
+def changed_ok(kind,paths):
+    allow=RUNNER_ONLY if kind=="apk" else HOST_ONLY
+    # The M75 probe executes this script, so do not treat its changes as
+    # irrelevant even when the Rust source itself is byte-identical.
+    if kind=="m75":allow=allow-{"scripts/ci_ffmpeg.sh"}
+    return all(p==WORKFLOW or p.startswith("docs/") or p in allow for p in paths)
+
+def job_text(text,name):
+    m=re.search(r"^  "+re.escape(name)+r":\n.*?(?=^  [a-z0-9_]+:\n|\Z)",text,re.M|re.S)
+    require(m is not None,"workflow job missing "+name)
+    return m.group(0)
+
+def step_contract(text,kind):
+    block=job_text(text,JOBS[kind])
+    # Job needs/dispatch gating may change; keep exact build environment,
+    # runner and every actual command/action input for APK and host probes.
+    if kind in STEP_NAMES:
+        parts=re.split(r"(?=^      - )",block,flags=re.M)
+        part=next(p for p in parts if p.startswith("      - name: "+STEP_NAMES[kind]+"\n"))
+        # Only the precisely known reuse predicate is ignored.
+        part=re.sub(r"^        if: \$\{\{ !cancelled\(\) && needs\.campaign_validate\.outputs\."+kind+r"_reused != 'true' \}\}\n",
+                    "        if: ${{ !cancelled() }}\n" if kind in ("browser","host") else "",part,flags=re.M)
+        return (re.search(r"^    runs-on: .+$",block,re.M).group(),part.strip())
+    prefix=block.split("    steps:\n",1)[0]
+    env=re.search(r"^    env:\n(?:^      .*\n)+",prefix,re.M)
+    return (re.search(r"^    runs-on: .+$",block,re.M).group(),env.group() if env else "",block.split("    steps:\n",1)[1].strip())
+
+def compatible(kind,old,head):
+    if kind=="host" and old!=head:return False # full suite also tests workflow/docs
+    if subprocess.run(["git","merge-base","--is-ancestor",old,head],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+        return False
+    paths=c.git("diff","--name-only","--no-renames",old,head).splitlines()
+    if not changed_ok(kind,paths):return False
+    try:
+        return step_contract(c.git("show",old+":"+WORKFLOW),kind)==step_contract(c.git("show",head+":"+WORKFLOW),kind)
+    except (ValueError,StopIteration,AttributeError,subprocess.SubprocessError):
+        return False
+
+def run_inventory(repo,head):
+    # Paginate until the original baseline; do not assume the last run
+    # has all the green results. Ignore current, running or untrusted refs.
+    endpoint=f"repos/{repo}/actions/workflows/android-debug-apk.yml/runs?branch={c.BRANCH}&per_page=100"
+    pages=c.api(endpoint,True)
+    result=[]
+    for page in pages:
+        for r in page["workflow_runs"]:
+            if r["run_number"]<FIRST_BUILD:continue
+            if r["id"]==int(os.environ["GITHUB_RUN_ID"]) or r["status"]!="completed" or r["head_branch"]!=c.BRANCH:continue
+            if not re.fullmatch("[0-9a-f]{40}",r["head_sha"]):continue
+            if (r.get("head_repository") or {}).get("full_name")!=repo:continue
+            result.append(r)
+    require(len({r["id"] for r in result})==len(result),"duplicate runs")
+    return sorted(result,key=lambda r:r["run_number"],reverse=True)
+
+def good_job(jobs,name,step=None):
+    matches=[j for j in jobs if j["name"]==name and j["status"]=="completed" and j["conclusion"]=="success"]
+    if len(matches)!=1:return None
+    j=matches[0]
+    if step and not any(s["name"]==step and s["conclusion"]=="success" for s in j["steps"]):return None
+    return j
+
+def artifact_for(r,kind):
+    return f'g0-encrypted-stage-{r["id"]}-{r["run_attempt"]}' if kind=="apk" else ARTIFACTS[kind]
+
+def proof(r,j,a):
+    return dict(build=r["run_number"],run=r["id"],attempt=r["run_attempt"],
+                source=r["head_sha"],job=j["id"],job_name=j["name"],
+                artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
+
+def prepare(repo,head,out,mode):
+    require(mode in ("campaign","campaign-pilot") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
+    out=Path(out);out.mkdir(parents=True,exist_ok=False)
+    evidence=out/"evidence";evidence.mkdir()
+    result={"schema":1,"tooling":head,"selected":{},"considered":[]}
+    want=set(JOBS if mode=="campaign" else ("apk","native","browser","host"))
+    runs=run_inventory(repo,head)
+    for r in runs:
+        if not want:break
+        eligible=[k for k in sorted(want) if compatible(k,r["head_sha"],head)]
+        result["considered"].append(dict(build=r["run_number"],run=r["id"],source=r["head_sha"],compatible=eligible))
+        if not eligible:continue
+        try:
+            jobs=c.list_all(repo,r["id"],"jobs")
+            artifacts=c.artifact_catalog(c.list_all(repo,r["id"],"artifacts"))
+        except (ValueError,OSError,KeyError,subprocess.SubprocessError) as ex:
+            print("Unavailable prior run",r["run_number"],str(ex)[:250],flush=True);continue
+        for k in eligible:
+            j=good_job(jobs,JOB_NAMES[k],STEP_NAMES.get(k))
+            a=artifacts.get(artifact_for(r,k))
+            if j is None or a is None or a["expired"]:continue
+            # Source compatibility alone is insufficient: verify the actual
+            # immutable archive before skipping the old computation.
+            try:
+                if k=="apk":
+                    dest=out/"apk";c.download(repo,a,dest)
+                    require(set(x.name for x in dest.iterdir())=={"g0-stage.gpg"} and (dest/"g0-stage.gpg").stat().st_size>0,"invalid staged bundle")
+                    # Check encrypted integrity and the internal APK manifest
+                    # before allowing the compile job to be skipped.
+                    with tempfile.TemporaryDirectory(prefix="reuse-apk-proof-") as tmp:
+                        subprocess.run([sys.executable,str(Path(__file__).with_name("architecture_g0_stage.py").resolve()),
+                            "unpack",a["name"],str((dest/"g0-stage.gpg").resolve())],cwd=tmp,check=True,timeout=180)
+                    value=proof(r,j,a);value["bundle_sha256"]=rust.digest(dest/"g0-stage.gpg")
+                else:
+                    dest=evidence/k;c.download(repo,a,dest)
+                    required={"native":("ga-asan-lsan.txt",),"browser":("cast-browser-proof.txt",),"host":("host-regression.txt",),
+                              "m66":("allocator.txt","in-flight-guard.txt","uniform-planner.txt","rectangle-bound.txt","tower-owner.txt"),
+                              "m75":("proof.log","representative.log","jvm-scaled.log","jvm-representative.log")}[k]
+                    require(all((dest/f).is_file() and (dest/f).stat().st_size>0 for f in required),"incomplete host proof")
+                    value=proof(r,j,a)
+            except (ValueError,OSError,KeyError,subprocess.SubprocessError) as ex:
+                print("Reuse rejected",k,r["run_number"],str(ex)[:400],flush=True)
+                shutil.rmtree(dest,ignore_errors=True)
+                continue
+            result["selected"][k]=value;want.remove(k)
+            print("REUSED",k,r["run_number"],j["id"],flush=True)
+    # Enumerate same-APK green worker candidates only after selecting a
+    # reusable original bundle. Later workers verify every raw record.
+    result["workers"]={}
+    if "apk" in result["selected"]:
+        for r in runs:
+            if not compatible("apk",r["head_sha"],head):continue
+            jobs=c.list_all(repo,r["id"],"jobs")
+            artifacts=c.artifact_catalog(c.list_all(repo,r["id"],"artifacts"))
+            for name,a in artifacts.items():
+                if a["expired"]:continue
+                if name.startswith("g0-worker-"):
+                    worker=name.removeprefix("g0-worker-")
+                    candidates=[prefix+worker for prefix in ("Critical correctness ","G.0 worker ","Route ownership soak ")]
+                    if c.git("diff","--name-only",r["head_sha"],head,"--","scripts/run_rendernode_instrumentation.sh","scripts/emulator_shards.py").strip():continue
+                elif name.startswith("plan-i-v2-worker-"):
+                    worker=name.removeprefix("plan-i-v2-worker-")
+                    candidates=["Plan I "+worker.replace("-"," ",1)]
+                    if not campaign_contract(r["head_sha"],head):continue
+                else:continue
+                j=next((x for n in candidates if (x:=good_job(jobs,n)) is not None),None)
+                if j:result["workers"].setdefault(name,[]).append(proof(r,j,a))
+    c.dump(evidence/"reuse.json",result)
+    c.dump(out/"reuse.json",result)
+    outputs={k+"_reused":str(k in result["selected"]).lower() for k in JOBS}
+    apk=result["selected"].get("apk")
+    outputs["stage_name"]=apk["artifact"]["name"] if apk else ""
+    outputs["measured_source"]=apk["source"] if apk else head
+    # Carry original artifact identity, not the new upload's digest.
+    outputs["bundle_sha256"]=apk["bundle_sha256"] if apk else ""
+    with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+        for k,v in outputs.items():f.write(f"{k}={v}\n")
+    print(json.dumps(result,sort_keys=True))
+
+def campaign_contract(old,head):
+    # Exact measurement implementation, not merely equal APK hashes.
+    paths=("scripts/rust_feed_benchmark.py","scripts/plan_i_continuous.py")
+    if c.git("diff","--name-only",old,head,"--",*paths).strip():return False
+    path="scripts/plan_i_campaign.py"
+    try:
+        def funcs(sha):
+            tree=ast.parse(c.git("show",sha+":"+path))
+            names={"inventory","pilot_inventory","stage","chunks","run","trace_metrics","parse_hud_only"}
+            return {n.name:ast.dump(n) for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names}
+        return funcs(old)==funcs(head)
+    except (subprocess.SubprocessError,SyntaxError):return False
+
+def g0_worker_ok(folder,kind,worker,source,bundle,apks):
+    plan=next(x for x in w.plan(kind,"parallel",True)["include"] if x["id"]==worker)
+    logical={w.row_id(kind,r):r for r in w.logical(kind,"parallel",True)}
+    expected={f'g0-instrumentation-api-{logical[k]["api"]}-{k}':logical[k] for k in plan["logical_ids"]}
+    manifests={p.parent.name:p for p in folder.glob("*/pitwall-shard-manifest.json")}
+    require(set(manifests)==set(expected),"worker logical inventory mismatch")
+    for name,p in manifests.items():
+        d=c.read(p);r=expected[name];path=p.parent
+        require(d["source"]==source and d["bundle"]==bundle and d["apks"]==apks and
+                d["profile"]==r["profile_id"] and d["mode"]==r["mode"],"wrong original measured identity")
+        require(d["guest"]==g.validate_guest(path,d["profile"]),"wrong guest")
+        require(d["ledger"]==g.digest(path/"pitwall-gate-ledger.txt") and
+                d["timing_digest"]==g.digest(path/"pitwall-gate-timings.tsv"),"ledger/timing hash mismatch")
+        require(d["reports"]=={f.name:g.digest(f) for f in sorted(path.glob("pitwall-overlay-production-*.txt"))},"raw trial hash mismatch")
+        gates,trials=g.validate(path,d["mode"],True)
+        require(gates==d["gates"] and trials==d["trials"] and d["gate_reports"]==g.gate_reports(path,gates) and
+                d["route_soak"]==g.route_soak_evidence(path,gates) and d["apks"]==g.apk_identities(path,True),"raw gate evidence mismatch")
+        timing=(path/"pitwall-gate-timings.tsv").read_text().splitlines()
+        require(timing[0]=="class\tscope\tproof\tseconds\tstatus","wrong timing header")
+        records=[line.split("\t") for line in timing[1:]]
+        require(all(len(x)==5 and x[3].isdigit() and x[4]=="PASS" for x in records),"bad timing outcome")
+        require(collections.Counter((x[0].split(".")[-1],x[1],x[2]) for x in records)==collections.Counter(tuple(x.split("|")[:3]) for x in gates),"timing gate inventory mismatch")
+    return True
+
+def restore(repo,manifest,artifact_name,kind,worker,source,bundle,out,selection=None):
+    manifest=c.read(manifest)
+    require(manifest["tooling"]==os.environ["GITHUB_SHA"],"wrong reuse plan")
+    bundle=rust.digest(bundle);apks=c.actual_apks()
+    apk=manifest["selected"].get("apk")
+    if apk is None or apk["source"]!=source or apk["bundle_sha256"]!=bundle:
+        print("No compatible prior staged APK",flush=True);return False
+    for record in manifest["workers"].get(artifact_name,[]):
+        with tempfile.TemporaryDirectory(prefix="plan-i-worker-") as tmp:
+            base=Path(tmp);folder=base/"worker"
+            try:
+                a=c.api(f"repos/{repo}/actions/artifacts/{record['artifact']['id']}")
+                require(all(a[k]==v for k,v in record["artifact"].items()),"artifact identity changed")
+                c.download(repo,a,folder)
+                if kind.startswith("g0"):
+                    require(g0_worker_ok(folder,kind,worker,source,bundle,apks),"G0 proof invalid")
+                else:
+                    import plan_i_campaign as campaign
+                    require(selection is not None,"missing campaign selection")
+                    plan=c.read(selection)
+                    require(plan["source"]==source and plan["bundle"]==bundle and plan["apks"]==apks,"campaign selection/APK mismatch")
+                    require(campaign.report(base,selection,source,base/"report",kind,worker),"campaign proof invalid")
+                dest=Path(out)
+                require(not dest.exists(),"refuse overwrite current retry evidence")
+                original=folder/"reuse-origin.json"
+                chain=c.read(original) if original.exists() else []
+                require(isinstance(chain,list),"invalid prior provenance")
+                shutil.copytree(folder,dest)
+                original=dest/"reuse-origin.json"
+                c.dump(original,chain+[record])
+                print("REUSED COMPLETE WORKER",artifact_name,record["build"],flush=True)
+                return True
+            except (ValueError,OSError,KeyError,StopIteration,subprocess.SubprocessError) as ex:
+                print("Worker reuse rejected",record["build"],str(ex)[:350],flush=True)
+    return False
+
+if __name__=="__main__":
+    command,*args=sys.argv[1:]
+    if command=="prepare":prepare(*args)
+    elif command=="restore":
+        reused=restore(*args)
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("reused="+str(reused).lower()+"\n")
+    else:raise ValueError(command)

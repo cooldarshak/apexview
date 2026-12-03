@@ -6442,3 +6442,17 @@ additional CI provisioning, build and reporting. It cannot fit one hour
 on 20 workers. No full multi-hour campaign dispatch until the continuous
 runner has passed actual Android execution and an acceptable runtime
 strategy is established. No production defaults changed.
+
+
+### Plan I dependency-aware CI reuse (Build 1015 onward)
+Proof-only runs inspect individually successful jobs across completed runs,
+including failed/cancelled runs, rather than requiring a green overall run.
+Retain original SHA, run, attempt, job and archive digest. The APK compile
+job can be skipped only when the encrypted bundle is available, its internal
+manifest and hashes verify, and APK inputs and build commands are unchanged.
+Native, browser, M66 and M75 evidence have separate conservative dependency
+rules. Host regression is still run when its source or test inputs changed.
+Revalidate each complete Android/benchmark worker against the measured APK,
+guest, inventory and raw report hashes before skipping execution. Unknown,
+expired, corrupt, changed or incomplete evidence requires fresh proof.
+Reuse is research-only, not release authorization or physical acceptance.

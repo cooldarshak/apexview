@@ -73,7 +73,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         for required in ("testDebugUnitTest", ":app:assembleDebugAndroidTest",
                          ":app:assembleBenchmark", ":macrobenchmark:assembleBenchmark",
-                         "api-level: 31", "api-level: 36", "fromJSON(needs.build.outputs.test_matrix)",
+                         "api-level: 31", "api-level: 36", "fromJSON((needs.build.outputs.test_matrix || needs.campaign_validate.outputs.test_matrix))",
                          "generate_hevc_tile_fixtures.py", "generate_hevc_tile_2x2_fixtures.py",
                          "generate_hevc_fixtures.py", "verify_architecture_g0_apk.sh",
                          "cargo test --locked", "cargo clippy --locked", "feasibility_bench"):

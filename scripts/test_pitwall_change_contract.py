@@ -39,7 +39,7 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertNotRegex(workflow, r'(?m)^\s*(?:api-level|api):\s*29\s*$')
         matrix = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
         from emulator_shards import matrix as emulator_matrix
-        self.assertIn("fromJSON(needs.build.outputs.test_matrix)", matrix)
+        self.assertIn("fromJSON((needs.build.outputs.test_matrix || needs.campaign_validate.outputs.test_matrix))", matrix)
         rows = emulator_matrix("serial", False)["include"]
         self.assertEqual({r["profile_id"] for r in rows}, {"phone31","phone36","tv31-lowram"})
         tv = next(r for r in rows if r["profile_id"] == "tv31-lowram")
@@ -64,7 +64,7 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertIn("Upload encrypted internal test bundle", build)
         emulator = workflow.split("  g0_emulator:\n", 1)[1].split("  g0_publish:\n", 1)[0]
         self.assertIn("needs.build.result == 'success'", emulator)
-        self.assertIn("fromJSON(needs.build.outputs.test_matrix)", emulator)
+        self.assertIn("fromJSON((needs.build.outputs.test_matrix || needs.campaign_validate.outputs.test_matrix))", emulator)
         publish = workflow.split("  g0_publish:\n", 1)[1]
         self.assertIn("Require every emulator shard and both M75/M66 host proofs to succeed", publish)
         self.assertIn("Record test-only completion without APK publication", publish)
