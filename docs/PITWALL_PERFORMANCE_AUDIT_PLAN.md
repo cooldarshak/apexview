@@ -6524,3 +6524,7 @@ The completed Android measurement logs use speed=1.0 for FEED_SAMPLE (the Kotlin
 ### Build 1029 recovery log retrieval repair
 
 Build 1029 downloaded the original measurement archives and recovered the green functional artifacts but all 30 gh api job-log requests returned nonzero. Retrieved the original 30 job-log excerpts through the connected GitHub API; every original worker completed with the exact known wrong focus sample identity error. Pin excerpts, original job/attempt, session, selection and immutable archive identity in scripts/plan_i_1028_job_log_audit.json, verify SHA-256 and every identity against live original job metadata. No job-log endpoint request in the recovery job. No rebuild or emulator rerun. Runtime guest seal limitation remains explicit.
+
+### Build 1030 partial recovery and one-session repair
+
+Build 1030 recovered 29 of 30 workers, 312 logical references and 291 unique 120-second windows. The remaining phone31-decision-03 session completed instrumentation; ten candidate windows validate, but shared Compose control index 5 lacks PLAN_I_END and complete HUD phase data. Do not synthesize the missing trace or compare across unmatched sessions. Retain the 29 recovered sessions and original ten diagnostic windows in the original archive. Run only the one 11-window matched phone session against the original signed Build 1028 APK, exact same selection and profile; revalidate new raw seal and all original artifacts. No APK build. No other emulator worker. New matched comparison must use new in-session control.

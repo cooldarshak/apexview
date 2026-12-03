@@ -3635,9 +3635,71 @@ jobs:
           test "$M66" = success || { test "$M66" = skipped && test "$M66_REUSED" = true; }
           test "$M75" = success || { test "$M75" = skipped && test "$M75_REUSED" = true; }
 
-  focus_recovery:
-    name: Recover original 120-second measurements (no APK or emulator)
+  focus_repair:
+    name: Repair one incomplete 120-second matched phone session
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'campaign-focus-recovery' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Download verified original selection and encrypted APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/plan_i_focus_recover.py prepare-repair "$GITHUB_REPOSITORY" "$RUNNER_TEMP/focus-repair"
+      - name: Restore exact original APKs
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+        run: python3 scripts/architecture_g0_stage.py unpack g0-encrypted-stage-47094553635-1 "$RUNNER_TEMP/focus-repair/apk/g0-stage.gpg"
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+          fi
+      - name: Run the single matched repair session
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 3072M
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: bash scripts/run_plan_i_worker.sh campaign-tranche "$RUNNER_TEMP/focus-repair/selection/selection.json" phone31-decision-03 breadth "$RUNNER_TEMP/focus-repaired" e9067408c9ead367da1d2b1702cac7cfa77fa445 "$RUNNER_TEMP/focus-repair/apk/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-focus-repaired-worker
+          path: ${{ runner.temp }}/focus-repaired
+          if-no-files-found: error
+          retention-days: 90
+
+  focus_recovery:
+    name: Consolidate 29 original workers and repaired matched session
+    needs: [focus_repair]
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'campaign-focus-recovery' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

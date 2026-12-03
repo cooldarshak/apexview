@@ -35,6 +35,10 @@ APK_ARCHIVE=dict(id=15714245641,name="g0-encrypted-stage-47094553635-1",size_in_
     digest="sha256:3d50133508403c3ae2ddf123f8003685771605c3f5f40379e9819dd08e30e4a9")
 IDENTITY=dict(source=SOURCE,bundle=BUNDLE,apks=APKS)
 MEASUREMENT_STEP="Run fresh matched cases without adaptive candidate elimination"
+REPAIR_WORKER="phone31-decision-03"
+REPAIR_SESSION="continuous-835b37f9840573d3cc76"
+REPAIR_ARTIFACT="plan-i-focus-repaired-worker"
+REPAIR_JOB="Repair one incomplete 120-second matched phone session"
 AUDIT_PATH=Path(__file__).with_name("plan_i_1028_job_log_audit.json")
 AUDIT_SHA256="7f76f7784708515dcbd1acab524850397515d3c36e2f24c4a97fd968f6156897"
 ALLOWED={"scripts/rust_feed_benchmark.py","scripts/plan_i_focus_recover.py",
@@ -139,6 +143,78 @@ def recover_worker(repo,job,w,session,selection,archive,root,logs=None,audit=Non
             rows.append(r)
     return rows,origin
 
+def verify_repair_checkout(repo):
+    require(repo=="cooldarshak/apexview" and os.environ["GITHUB_REF"]=="refs/heads/"+ci.BRANCH,
+        "wrong recovery scope")
+    tooling=os.environ["GITHUB_SHA"]
+    require(ci.git("rev-parse","HEAD")==tooling,"wrong recovery checkout")
+    subprocess.run(["git","merge-base","--is-ancestor",SOURCE,tooling],check=True)
+    paths=ci.git("diff","--name-only","--no-renames",SOURCE,tooling).splitlines()
+    require(all(p in ALLOWED or p.startswith("docs/") for p in paths),"recovery includes non-host changes")
+    return tooling
+
+def prepare_repair(repo,out):
+    verify_repair_checkout(repo)
+    root=Path(out);root.mkdir(parents=True,exist_ok=False)
+    archives=ci.artifact_catalog(ci.list_all(repo,RUN,"artifacts"))
+    a=archives[SELECTION["name"]]
+    require(artifact(a)==SELECTION,"original selection archive changed")
+    ci.download(repo,a,root/"selection")
+    p=ci.read(root/"selection"/"selection.json");tranche.verify_selection(p,**IDENTITY)
+    w=next(w for w in p["schedule"]["matrices"]["breadth"]["include"] if w["id"]==REPAIR_WORKER)
+    require(w["profile_id"]=="phone31" and w["api"]==31 and w["arch"]=="x86_64" and
+        w["target"]=="google_apis" and w["device"]=="pixel_2" and w["ram"]=="3072M","repair guest changed")
+    session=next(s for s in p["continuous_sessions"] if s["id"]==REPAIR_SESSION)
+    require(set(w["jobs"])==set(session["jobs"]) and len(session["windows"])==11,"repair session changed")
+    a=archives[APK_ARCHIVE["name"]]
+    require(all(a[k]==v for k,v in APK_ARCHIVE.items()),"original signed bundle artifact changed")
+    ci.download(repo,a,root/"apk")
+    require(rust.digest(root/"apk"/"g0-stage.gpg")==BUNDLE,"original bundle digest mismatch")
+
+def repaired_worker(repo,w,session,p,root,tooling):
+    run=int(os.environ["GITHUB_RUN_ID"]);attempt=int(os.environ["GITHUB_RUN_ATTEMPT"])
+    require(w["id"]==REPAIR_WORKER and session["id"]==REPAIR_SESSION,"unexpected repair target")
+    jobs=ci.list_all(repo,run,"jobs")
+    matches=[j for j in jobs if j["name"]==REPAIR_JOB]
+    require(len(matches)==1,"missing repair job")
+    j=matches[0]
+    require(j["head_sha"]==tooling and j["run_id"]==run and j["run_attempt"]==attempt
+        and j["status"]=="completed" and j["conclusion"]=="success","repair job not green")
+    for name in ("Download verified original selection and encrypted APK",
+        "Restore exact original APKs","Run the single matched repair session","Run actions/upload-artifact@v4"):
+        step(j,name)
+    a=ci.artifact_catalog(ci.list_all(repo,run,"artifacts"))[REPAIR_ARTIFACT]
+    folder=root/REPAIR_ARTIFACT;ci.download(repo,a,folder)
+    directory=folder/session["id"]
+    manifest=ci.read(directory/"session.json");hashes=continuous.file_hashes(directory)
+    require(all(manifest[k]==v for k,v in IDENTITY.items()) and manifest["session"]==session and
+        manifest["raw"]==hashes,"repaired runtime seal mismatch")
+    lookup={j["id"]:j for j in p["jobs"]}
+    measured=continuous.parse_session(directory,session,lookup)
+    require(len(measured)==11 and all(r["status"]=="PASS" for r in measured.values()),"incomplete repaired session")
+    for jid in session["jobs"]:
+        shard=folder/("rust-feed-"+jid)
+        require(rust.validate_guest(shard,w["profile_id"])==manifest["guest"],"repaired guest mismatch")
+        doc=ci.read(shard/"shard.json")
+        require(all(doc[k]==v for k,v in IDENTITY.items()) and doc["guest"]==manifest["guest"]
+            and doc["job"]==lookup[jid] and doc["continuous"]==session["id"] and
+            doc["expected"]==rust.cases(lookup[jid]),"repaired shard identity mismatch")
+        require(doc["records"]==[dict(case=c,**measured[continuous.state(lookup[jid],c)])
+            for c in rust.cases(lookup[jid])],"repaired shard raw revalidation mismatch")
+    origin=dict(run=run,attempt=attempt,job=j["id"],source=SOURCE,tooling=tooling,
+        artifact=artifact(a),selection=SELECTION,runtime_guest_identity=manifest["guest"],
+        configured_guest={k:w[k] for k in ("profile_id","api","target","arch","device","ram")},
+        qualification="FRESH_REPAIRED_MATCHED_SESSION_EXACT_ORIGINAL_APK_RUNTIME_SEAL")
+    rows=[]
+    for jid in session["jobs"]:
+        job=lookup[jid]
+        for c in rust.cases(job):
+            r=dict(measured[continuous.state(job,c)],job=job,case=c,origin=origin,raw_digest=hashes,
+                measurement_identity=IDENTITY,evidence_disposition="FRESH_REPAIRED_120S_WINDOW")
+            r["observation_key"]=evidence.seal(dict(origin=origin,raw=hashes,observation=r["observation_id"]))
+            rows.append(r)
+    return rows,origin
+
 def recover(repo,out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     require(repo=="cooldarshak/apexview" and os.environ["GITHUB_REF"]=="refs/heads/"+ci.BRANCH,
@@ -174,7 +250,10 @@ def recover(repo,out):
         try:
             j=job_by_name(jobs,"Plan I breadth "+w["id"])
             s=next(s for s in sessions if set(s["jobs"])==set(w["jobs"]))
-            rows,origin=recover_worker(repo,j,w,s,p,archives[name],raw,audit=audit)
+            if w["id"]==REPAIR_WORKER:
+                rows,origin=repaired_worker(repo,w,s,p,raw,tooling)
+            else:
+                rows,origin=recover_worker(repo,j,w,s,p,archives[name],raw,audit=audit)
             return rows,origin,None
         except (ValueError,KeyError,OSError,TypeError,StopIteration,subprocess.SubprocessError) as exc:
             return [],None,dict(worker=w["id"],reason=str(exc)[:600],jobs=w["jobs"])
@@ -218,4 +297,7 @@ def recover(repo,out):
     return not errors and len(rows)==324 and summary["unique_observations"]==302 and not decision["outstanding"] and proof["complete"]
 
 if __name__=="__main__":
-    sys.exit(0 if recover(*sys.argv[1:]) else 1)
+    if len(sys.argv)>1 and sys.argv[1]=="prepare-repair":
+        prepare_repair(*sys.argv[2:])
+    else:
+        sys.exit(0 if recover(*sys.argv[1:]) else 1)
