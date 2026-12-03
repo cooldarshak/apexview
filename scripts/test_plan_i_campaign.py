@@ -38,3 +38,42 @@ class CampaignTest(unittest.TestCase):
                "PLAN_I_END phase=15x owners=0 elapsedNs=1 physicalPresent=UNAVAILABLE"]
         self.assertEqual("UNAVAILABLE",campaign.trace_metrics(lines,"OFF")["physical_display"])
         with self.assertRaises(ValueError):campaign.trace_metrics(lines,"MAP")
+
+    def test_warm_sessions_cover_every_video_screen_without_double_count(self):
+        import plan_i_continuous as c
+        jobs=campaign.inventory()
+        logical=actual=sessions=0
+        for phase in campaign.STAGES:
+            rows=[j for j in jobs if campaign.stage(j)==phase]
+            matrix=campaign.chunks(rows)["include"]
+            lookup={j["id"]:j for j in rows}
+            plans=c.sessions(rows)
+            self.assertEqual(collections.Counter(j["id"] for j in rows if c.eligible(j)),
+                collections.Counter(k for p in plans for k in p["jobs"]))
+            for p in plans:
+                self.assertEqual(1,sum(set(p["jobs"])<=set(w["jobs"]) for w in matrix))
+                self.assertEqual(set(map(tuple,p["windows"])),
+                    {c.state(lookup[k],case) for k in p["jobs"] for case in rust.cases(lookup[k])})
+                self.assertLessEqual(len(p["windows"]),c.MAX_WINDOWS)
+                self.assertEqual(len(p["windows"]),len(set(map(tuple,p["windows"]))))
+                self.assertEqual({tuple(p["source"])},{c.source_key(lookup[k]) for k in p["jobs"]})
+                logical+=sum(len(rust.cases(lookup[k])) for k in p["jobs"])
+                actual+=len(p["windows"]);sessions+=1
+        self.assertEqual((4620,4378,242),(logical,actual,sessions))
+
+    def test_pilot_runs_all_three_feed_counts_and_four_scopes_in_one_worker(self):
+        import plan_i_continuous as c
+        jobs=campaign.inventory("campaign-pilot")
+        self.assertEqual(84,sum(len(rust.cases(j)) for j in jobs))
+        lookup={j["id"]:j for j in jobs}
+        workers=campaign.chunks(jobs)["include"]
+        self.assertEqual(4,len(workers))
+        for w in workers:
+            rows=[lookup[k] for k in w["jobs"]]
+            self.assertEqual({1,4,8},{j["feeds"] for j in rows})
+            self.assertEqual(1,len({j["fps"] for j in rows}))
+            sessions=c.sessions(rows)
+            self.assertEqual(3,len(sessions))
+            for p in sessions:
+                self.assertEqual({"OFF","MAP","TOWER","BOTH"},{w[0] for w in p["windows"]})
+                self.assertEqual(7,len(p["windows"]))

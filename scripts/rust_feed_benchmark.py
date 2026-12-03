@@ -280,15 +280,19 @@ def parse_case(directory,job,case,emulator=True):
     result=(directory/f"{stem}.txt").read_text(errors="replace")
     require(result.splitlines().count("OK (1 test)")==1 and not re.search("FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT",result),"instrumentation failure or missing exact footer")
     lines=(directory/f"{stem}.log").read_text(errors="replace").splitlines()
+    return parse_playback_lines(lines,job,case,emulator)
+
+def parse_playback_lines(lines,job,case,emulator=True,session=None):
     v=ALL_VARIANTS[case["variant"]]
-    baseline=one(lines,"FEED_BASELINE ")
-    ready=one(lines,"FEED_SOURCE_READY ")
+    shared=lines if session is None else session
+    baseline=one(shared,"FEED_BASELINE ")
+    ready=one(shared,"FEED_SOURCE_READY ")
     r=one(lines,"FEED_RESULT ")
-    retired=one(lines,"FEED_RETIRED ")
+    retired=one(shared,"FEED_RETIRED ")
     overlay=one([l for l in lines if "PitwallOverlayTrial" in l]," fixture=")
     for k,w in (("feeds",job["feeds"]),("quality",job["quality"]),("fps",job["fps"])):
         require(all(x.get(k)==str(w) for x in (baseline,ready,r,retired)),"wrong source/retirement identity "+k)
-    require(r["case"]==retired["case"]==case["variant"] and r["scope"]==job["scope"] and r["kind"]==case["runKind"],"wrong feed trial identity")
+    require(r["case"]==case["variant"] and (session is not None or retired["case"]==case["variant"]) and r["scope"]==job["scope"] and r["kind"]==case["runKind"],"wrong feed trial identity")
     require(re.fullmatch("[0-9a-f]{64}",r["fixtureSha256"]) and ready["fixtureSha256"]==r["fixtureSha256"]==overlay["fixtureSha256"],"wrong source bytes")
     n=job["feeds"];scope=job["scope"];fps=job["fps"]
     require(integer(ready,"distinct")==n and integer(r,"windows")==integer(r,"distinctSources")==n,"duplicate/missing real camera")
@@ -342,12 +346,16 @@ def parse_case(directory,job,case,emulator=True):
         elif "FEED_SAMPLE " in line:samples.append(fields(line))
     require(set(phases)=={"1x","15x"} and phase is None,"missing speed phase")
     route="PASSTHROUGH" if n==1 else "RUST"
-    require(ready["route"]==route and segments,"no actual archive publication")
-    if n>1:require(all(s["actualStitcher"]=="RUST" for s in segments),"JVM composition fallback")
-    else:require(all(s["actualStitcher"]=="JVM" for s in segments),"unexpected one-source route")
+    route_segments=segments if session is None else [fields(l) for l in session if "ARCHIVE_VOD_SEGMENT " in l]
+    require(ready["route"]==route and route_segments,"no actual archive publication")
+    if n>1:
+        require(all(s["actualStitcher"]=="RUST" for s in route_segments),"JVM composition fallback")
+        if session is not None:require(any(s["archiveStorage"]=="NATIVE_FRAGMENT" for s in route_segments),"native delivery not proven in session")
+    else:require(all(s["actualStitcher"]=="JVM" for s in route_segments),"unexpected one-source route")
     buffered_proof=None
     for phase,rows in phases.items():
         require(integer(overlay,"videoPhase"+phase+"Ms")>=duration and all(integer(overlay,k+phase)>=2 for k in ("videoSubmitted","videoCodecCallbacks","flowFresh","latch")),"no fresh decoded output at "+phase)
+        if not rows and session is not None:continue # warm cache is not live composition evidence
         if not rows:
             require(phase=="1x","no live archive publication during "+phase)
             buffered_proof=buffered_1x_evidence(before_1x,seeks_1x,phase_ends[phase],job,case,duration,emulator)
@@ -392,6 +400,13 @@ def parse_case(directory,job,case,emulator=True):
     if job.get("tier")=="plan_i_v2":
         from plan_i_campaign import trace_metrics
         evidence["hud_trace"]=trace_metrics(lines,scope)
+    if session is not None:
+        evidence["publication_qualification"]="WARM_SESSION_ROUTE_VERIFIED"
+        evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW"
+        evidence["retirement_scope"]="SHARED_SESSION_ONLY"
+        # Cold-start and terminal memory belong to the whole player lifetime.
+        for k in ("archivePrepareMs","startupMs","decoderStartupMs","retired_pss_delta_mib"):
+            metrics.pop(k,None)
     if buffered_proof:
         evidence["publication_qualification"]=BUFFERED_1X
         evidence["buffered_1x_evidence"]=buffered_proof
@@ -613,7 +628,7 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
                 try:
                     cmd=["adb","shell","am","instrument","-w","-e","class",CLASS+"#pairedProductionMapAndTowerTrialsWithClearVideo","-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
                     if job.get("quality")=="hud_only":
-                        cmd=["adb","shell","am","instrument","-w","-e","class","app.apexview.PlanIHudOnlyAndroidTest#planIHudWithoutVideo","-e","overlayScope",job["scope"],"-e","feedCase",case["variant"],"-e","hudFps",str(job["fps"])]
+                        cmd=["adb","shell","am","instrument","-w","-e","class",CLASS+"#pairedProductionMapAndTowerTrialsWithClearVideo","-e","planIHudOnly","true","-e","overlayScope",job["scope"],"-e","feedCase",case["variant"],"-e","hudFps",str(job["fps"])]
                     if job.get("tier") in ("focused","quick","screen"):cmd+=["-e","feedScreenPhaseMs",str(phase_ms(job,case))]
                     if job.get("tier")=="plan_i_v2":cmd+=["-e","planIHudMetrics","true"]
                     if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]

@@ -85,8 +85,9 @@ class OverlayProductionComparisonAndroidTest {
     }
 
     @Test fun pairedProductionMapAndTowerTrialsWithClearVideo() {
+        if(InstrumentationRegistry.getArguments().getString("planIHudOnly")=="true"){planIHudWithoutVideo();return}
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
+        var scope = OverlayScope.valueOf(InstrumentationRegistry.getArguments().getString("overlayScope") ?: "BOTH")
         val args=InstrumentationRegistry.getArguments()
         val expectedHz=args.getString("overlayExpectedHz")?.let { raw ->
             requireNotNull(raw.toFloatOrNull()).also { require(it in setOf(50f,60f,120f)) }
@@ -95,7 +96,19 @@ class OverlayProductionComparisonAndroidTest {
         val feedProof=proof in setOf("feeds25","feeds50")
         val feedCount=args.getString("feedCount")?.toIntOrNull()?:0
         val feedQuality=args.getString("feedQuality")?:"sd576"
-        val feedCase=args.getString("feedCase")?:""
+        var feedCase=args.getString("feedCase")?:""
+        // Explicit warm-session benchmark. Each entry is a complete HUD state;
+        // one decoder/player stays attached for this fixed source geometry.
+        val sequence=args.getString("planISequence")?.split(',')?.map { entry ->
+            val parts=entry.split(':')
+            require(parts.size==2)
+            OverlayScope.valueOf(parts[0]) to parts[1]
+        }.orEmpty()
+        val continuous=sequence.isNotEmpty()
+        if(continuous){
+            require(feedProof&&sequence.size<=24&&sequence.distinct().size==sequence.size)
+            scope=sequence.first().first;feedCase=sequence.first().second
+        }
         val traceHud=args.getString("planIHudMetrics")=="true"
         require(!feedProof || (feedCount in 1..8 && feedCase.isNotBlank()))
         val runKind=args.getString("overlayRunKind")?:"screen"
@@ -106,6 +119,7 @@ class OverlayProductionComparisonAndroidTest {
         require(runKind=="screen" || (feedProof && runKind=="endurance") || (runKind=="repeat" && proof in setOf("full25","full50")) || proof in setOf("atlas50","coord50","surface50","raw50",
             "atlas25","coord25","surface25","raw25"))
         val sustained=runKind=="thermal"||runKind=="endurance"
+        require(!continuous || (runKind=="screen" && traceHud))
         require(runKind!="thermal" || (proof in setOf("atlas50", "atlas25") && scope==OverlayScope.MAP && chosen==5))
         require(runKind!="endurance" || feedProof || scope==OverlayScope.BOTH)
         val screenPhase=args.getString("feedScreenPhaseMs")?.toLongOrNull()
@@ -134,6 +148,8 @@ class OverlayProductionComparisonAndroidTest {
         val oldHints = preferences.getBoolean("overlayPerformanceHints", false)
         val selectedFeedTrial=if(feedProof)readFeedTrial(instrumentation,scope,feedCase)else null
         val trial = mutableStateOf(selectedFeedTrial?:Trial(OverlayRendererMode.COMPOSE, false, 0))
+        val activeScope=mutableStateOf(if(continuous)OverlayScope.OFF else scope)
+        val sharedTiming=if(continuous)offlineHudTiming(historyProof)else null
         val measurement = AtomicReference<Measurements?>(null)
         val metricsThread = HandlerThread("OverlayComparisonMetrics").apply { start() }
         val frameListener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
@@ -294,10 +310,10 @@ class OverlayProductionComparisonAndroidTest {
                     sourceFrameRate = sourceFps.toDouble())
                 video!!.bind(player, requireNotNull(videoScene), correlation = correlation)
                 overlay = ComposeView(activity).apply {
-                    setContent { AppTheme { val selection = trial.value; key(selection) { CompositionLocalProvider(LocalPlanIHudOptions provides selection.research){if(!feedProof||scope!=OverlayScope.OFF)Fixture(selection.mode, selection.map, scope, selection.towerMode,
+                    setContent { AppTheme { val selection = trial.value; val scope=activeScope.value; key(selection,scope) { CompositionLocalProvider(LocalPlanIHudOptions provides selection.research){if(!feedProof||scope!=OverlayScope.OFF)Fixture(selection.mode, selection.map, scope, selection.towerMode,
                         if (longProof) ({ player.currentPosition.coerceAtLeast(0L).let{if(feedProof)it%52_000L else it} }) else null,
                         selection.foreground, selection.rowOffscreen, historyProof, cadenceProof,
-                        selection.intervalNs, selection.frozen,selection.panelStrategy,rawProof||feedProof,selection.combinedRaw) } } } }
+                        selection.intervalNs, selection.frozen,selection.panelStrategy,rawProof||feedProof,selection.combinedRaw,sharedTiming) } } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 prepareStarted.set(SystemClock.elapsedRealtime())
@@ -357,7 +373,7 @@ class OverlayProductionComparisonAndroidTest {
                 Trial(OverlayRendererMode.GLES, true, 4), Trial(OverlayRendererMode.NATIVE, false, 5),
                 Trial(OverlayRendererMode.COMPOSE, false, 6))
             val candidatesForProof = if(feedProof){
-                listOf(checkNotNull(selectedFeedTrial))
+                if(continuous)sequence.mapIndexed{index,(sc,name)->readFeedTrial(instrumentation,sc,name).copy(ordinal=index+1)}else listOf(checkNotNull(selectedFeedTrial))
             } else if(rawProof) {
                 val control=Trial(OverlayRendererMode.GLES,false,1)
                 listOf(control,control.copy(ordinal=2,rawSurface=true,fullRaw=true))+
@@ -424,7 +440,33 @@ class OverlayProductionComparisonAndroidTest {
                     if(block%2==0&&runKind in setOf("repeat","thermal"))pair.reversed()else pair
                 }
             }
-            for (candidate in selectedTrials) {
+            for ((index,candidate) in selectedTrials.withIndex()) {
+                if(continuous){
+                    scope=sequence[index].first
+                    feedCase=sequence[index].second
+                    Log.i("PitwallPlanI","PLAN_I_WINDOW_BEGIN index=$index scope=$scope variant=$feedCase")
+                    // Retire the preceding HUD owners, retaining the video
+                    // scene/decoder and bounded unpinned caches. Do not compare
+                    // a new HUD while the preceding worker is still draining.
+                    instrumentation.runOnMainSync {
+                        activePlayer?.pause()
+                        activeScope.value=OverlayScope.OFF
+                    }
+                    instrumentation.waitForIdleSync()
+                    val hudDeadline=SystemClock.elapsedRealtime()+15_000L
+                    fun hudIdle():Boolean {
+                        val owners=HudWorkerAdmission.fields()+OverlayRasterOwnership.fields()+OverlayGpuAdmission.fields()
+                        val values=owners.trim().split(' ').associate { it.substringBefore('=') to it.substringAfter('=') }
+                        return listOf("hudWorkers","hudQuarantinedWorkers","hudRasterPinnedBytes","hudGpuReservedBytes").all { values[it]?.toLongOrNull()==0L }
+                    }
+                    while(!hudIdle()&&SystemClock.elapsedRealtime()<hudDeadline)SystemClock.sleep(50)
+                    assertTrue("Previous HUD owners did not retire",hudIdle())
+                    assertEquals("Retirement failure between HUD windows",initialRetirementFailures,app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount())
+                    Log.i("PitwallPlanI","PLAN_I_TRANSITION_READY index=$index scope=$scope variant=$feedCase activeDecoders=${activeDecoders.get()}")
+                    assertEquals("Continuous decoder lost",1,activeDecoders.get())
+                    // Seek samples are scoped to this window, not the session.
+                    seekCodecSamples.clear()
+                }
                 instrumentation.runOnMainSync {
                     preferences.edit().putBoolean("overlayPerformanceHints", candidate.hints).apply()
                     activePlayer?.pause()
@@ -437,6 +479,7 @@ class OverlayProductionComparisonAndroidTest {
                     OverlayAtlasExperiment.completeRawTower=candidate.fullRaw
                     OverlayAtlasExperiment.swappy=candidate.swappy
                     OverlayAtlasExperiment.fineTower=candidate.fineTower
+                    activeScope.value=scope
                     trial.value = candidate
                 }
                 SystemClock.sleep(2_000)
@@ -685,6 +728,10 @@ class OverlayProductionComparisonAndroidTest {
                         "minChunkSubmissions=${if(sustained)minChunkSubmissions else -1L} seeks=$seeks displayHz=${activity.display?.refreshRate?:-1f}")
                 }
                 failure.get()?.let { throw AssertionError(it) }
+                if(continuous){
+                    instrumentation.runOnMainSync { activePlayer?.pause() }
+                    Log.i("PitwallPlanI","PLAN_I_WINDOW_END index=$index scope=$scope variant=$feedCase")
+                }
             }
         } finally {
             PlanIHudTrace.cancel()
@@ -927,8 +974,8 @@ class OverlayProductionComparisonAndroidTest {
         foreground: TrackForegroundMode = TrackForegroundMode.FULL, rowOffscreen: Boolean = true,
         historyProof: Boolean = false, cadenceProof: Boolean = false,
         intervalNs: Long = 15_000_000L, frozen: Boolean = false, panelStrategy:Int=0,
-        rawProof:Boolean=false,combinedRaw:Boolean=false) {
-        val timing = remember { offlineHudTiming(historyProof) }
+        rawProof:Boolean=false,combinedRaw:Boolean=false,sharedTiming:SessionTiming?=null) {
+        val timing = remember(sharedTiming) { sharedTiming ?: offlineHudTiming(historyProof) }
         val position = remember { mutableLongStateOf(0L) }
         var tick by remember { mutableIntStateOf(0) }
         val pitTick by remember { derivedStateOf { position.longValue / 33L } }
@@ -1112,7 +1159,3 @@ internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=
             }
 }
 
-@RunWith(AndroidJUnit4::class)
-class PlanIHudOnlyAndroidTest {
-    @Test fun planIHudWithoutVideo() = OverlayProductionComparisonAndroidTest().planIHudWithoutVideo()
-}

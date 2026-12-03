@@ -10,6 +10,7 @@ from pathlib import Path
 import plan_i
 import ci_resume
 import rust_feed_benchmark as rust
+import plan_i_continuous as continuous
 
 require=rust.require
 ASSET=rust.PLAN_I_SPEC
@@ -53,7 +54,24 @@ def trace_metrics(lines,scope):
             require(bool(phase_stages),"HUD active scope without trace")
     return dict(phases=ends,stages=result,physical_display="UNAVAILABLE",raw_samples="SEALED_LOG")
 
-def inventory():
+def pilot_inventory():
+    # Validate all four scope toggles at every approved feed count in both
+    # guest profiles, without launching the full multi-hour campaign.
+    jobs=[]
+    for profile in rust.PROOF_PROFILES:
+        for fps in (25,50):
+            for n in VIDEO_FEEDS:
+                for scope,candidate in (("OFF",None),("MAP","atlas"),("TOWER","native"),("BOTH","hybrid_gles_native")):
+                    control="off" if scope=="OFF" else "compose"
+                    j=plan_i.make_job(profile,"sd576",fps,n,scope,"screen","pilot",
+                        control_variant=control,plan_i_variants=[control]+([candidate] if candidate else []))
+                    j.update(id="pilot-"+j["id"],tier="plan_i_v2",pilot=True)
+                    jobs.append(j)
+    return jobs
+
+def inventory(mode="campaign"):
+    require(mode in ("campaign","campaign-pilot"),"invalid campaign mode")
+    if mode=="campaign-pilot":return pilot_inventory()
     # Keep all compatible named variants, including diagnostic-only paths,
     # and all supported fixture feed counts. Shared controls are repeated
     # on each matched shard; never compare new metrics to the old APK.
@@ -107,39 +125,51 @@ def inventory():
     return jobs
 
 def stage(j):
+    if j.get("pilot"):return "priority_tv" if j["profile_id"]=="tv31-lowram" else "priority_phone"
     if j["kind"] in ("repeat","endurance"):return j["kind"]
     if j["feeds"]==0 or (j["feeds"]==1 and j["quality"]=="sd576"):
         return "priority_tv" if j["profile_id"]=="tv31-lowram" else "priority_phone"
     return "breadth"
 
 def chunks(jobs,limit=256):
-    # Split into at most 256 matrix workers; pack same-profile groups into
-    # bounded batches with balanced estimated execution time.
+    if jobs and all(j.get("pilot") for j in jobs):
+        grouped=collections.defaultdict(list)
+        for j in jobs:grouped[(j["profile_id"],j["fps"])].append(j)
+        out=[]
+        for (profile,fps),js in sorted(grouped.items()):
+            first=js[0]
+            out.append(dict(id=f"{profile}-pilot-{fps}",profile_id=profile,api=first["api"],
+                target=first["target"],arch=first["arch"],device=first["device"],ram=first["ram"],
+                jobs=[j["id"] for j in js],seconds=sum(u["seconds"] for u in continuous.units(js))))
+        require(len(out)<=limit,"pilot worker limit")
+        return {"include":out}
     profiles=collections.defaultdict(list)
     for j in jobs:profiles[j["profile_id"]].append(j)
     out=[]
     for profile,js in profiles.items():
-        count=min(len(js),limit//len(profiles))
+        units=continuous.units(js)
+        count=min(len(units),limit//len(profiles))
         bins=[(0,[]) for _ in range(count)]
-        for j in sorted(js,key=lambda j:-sum(rust.phase_ms(j,c) for c in rust.cases(j))):
+        for unit in sorted(units,key=lambda u:-u["seconds"]):
             i=min(range(count),key=lambda i:bins[i][0])
             elapsed,items=bins[i]
-            bins[i]=(elapsed+sum(2*rust.phase_ms(j,c)//1000+45 for c in rust.cases(j)),items+[j["id"]])
+            bins[i]=(elapsed+unit["seconds"],items+[unit])
         first=js[0]
-        for i,(seconds,ids) in enumerate(bins):
+        for i,(seconds,items) in enumerate(bins):
             out.append(dict(id=f"{profile}-{i:03}",profile_id=profile,api=first["api"],
                             target=first["target"],arch=first["arch"],device=first["device"],ram=first["ram"],
-                            jobs=ids,seconds=seconds))
+                            jobs=[jid for u in items for jid in u["jobs"]],seconds=seconds))
     require(len(out)<=256 and sum(len(x["jobs"]) for x in out)==len(jobs),"matrix coverage")
     return {"include":out}
 
-def prepare(source,bundle,out):
+def prepare(source,bundle,out,mode="campaign"):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    jobs=inventory()
-    selection=dict(schema=2,source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
+    jobs=inventory(mode)
+    selection=dict(schema=3,mode=mode,source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
         jobs=jobs,qualification="EMULATOR_RESEARCH_NOT_PHYSICAL_ACCEPTANCE",
         variants=rust.ALL_VARIANTS,incompatibilities=ASSET.get("incompatible_pairs",[]),
         planned_cases=sum(len(rust.cases(j)) for j in jobs),
+        continuous_sessions=[session for stage_name in STAGES for session in continuous.sessions([j for j in jobs if stage(j)==stage_name])],
         original=dict(run=plan_i.BASE_RUN,source=plan_i.SOURCE,cases=954,
                       disposition="HISTORICAL_DISTINCT_APK_NOT_NEW_METRICS"),
         unresolved=dict(physical="REQUIRES_TCL_AND_S22",protected="REQUIRES_ENTITLED_DEVICE",
@@ -156,9 +186,10 @@ def prepare(source,bundle,out):
 
 def read_plan(path,source,bundle=None):
     p=ci_resume.read(path)
-    require(p["schema"]==2 and p["source"]==source and p["variants"]==rust.ALL_VARIANTS and
-            p["jobs"]==inventory(),"campaign plan changed")
+    require(p["schema"]==3 and p["source"]==source and p["variants"]==rust.ALL_VARIANTS and
+            p["jobs"]==inventory(p["mode"]),"campaign plan changed")
     require(p["planned_cases"]==sum(len(rust.cases(j)) for j in p["jobs"]),"campaign inventory mismatch")
+    require(p["continuous_sessions"]==[session for stage_name in STAGES for session in continuous.sessions([j for j in p["jobs"] if stage(j)==stage_name])],"session inventory drift")
     if bundle is not None:
         require(p["bundle"]==rust.digest(bundle) and p["apks"]==ci_resume.actual_apks(),"campaign APK mismatch")
     return p
@@ -169,10 +200,24 @@ def run(selection,worker,stage_name,out,source,bundle):
     w=next(x for x in matrix["include"] if x["id"]==worker)
     lookup={j["id"]:j for j in plan["jobs"]}
     passed=True
+    continuous.install()
+    worker_jobs=set(w["jobs"])
+    assigned=[s for s in plan["continuous_sessions"] if set(s["jobs"])<=worker_jobs]
+    grouped={jid for s in assigned for jid in s["jobs"]}
+    require(grouped=={jid for jid in worker_jobs if continuous.eligible(lookup[jid])},"session assignment mismatch")
+    for session in assigned:
+        try:
+            continuous.run_session(session,lookup,out,source,bundle,plan["apks"])
+        except Exception as exc:
+            print("CONTINUOUS FAILED",session["id"],str(exc),flush=True)
+            passed=False
+            # Never pretend a broken session completed; preserve original raw
+            # files and allow unrelated healthy sessions to continue.
+            if rust.emulator_gone():break
     for jid in w["jobs"]:
-        # Retain complete groups on retries. Never accept partial prior groups.
+        if jid in grouped:continue
         j=lookup[jid]
-        passed=rust.run_job(j,Path(out)/("rust-feed-"+jid),source,bundle,reset_packages=True) and passed
+        passed=rust.run_job(j,Path(out)/("rust-feed-"+jid),source,bundle,prepared=True,reset_packages=True) and passed
     return passed
 
 def parse_hud_only(directory,job,case):
@@ -197,6 +242,9 @@ def report(raw,selection,source,out,stage_name=None):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     jobs=[j for j in p["jobs"] if not stage_name or stage(j)==stage_name]
     expected={j["id"]:j for j in jobs};seen=set();results=[];errors=[]
+    all_lookup={j["id"]:j for j in p["jobs"]}
+    session_inventory={s["id"]:s for s in p["continuous_sessions"]}
+    parsed_sessions={};observation_ids=set()
     for path in sorted(Path(raw).glob("*/rust-feed-*/shard.json")):
         try:
             d=ci_resume.read(path);j=d["job"];jid=j["id"]
@@ -205,14 +253,32 @@ def report(raw,selection,source,out,stage_name=None):
             require(d["source"]==source and d["bundle"]==p["bundle"] and d["apks"]==p["apks"] and d["emulator"] is True,"wrong measured identity")
             require(d["guest"]==rust.validate_guest(path.parent,j["profile_id"]),"wrong guest")
             cases=rust.cases(j)
+            session_id=d.get("continuous")
+            session=None
+            if session_id:
+                session=session_inventory[session_id]
+                require(jid in session["jobs"] and d["schema"]==2,"wrong continuous group")
+                directory=path.parent.parent/session_id
+                cache_key=str(directory)
+                if cache_key not in parsed_sessions:
+                    seal=ci_resume.read(directory/"session.json")
+                    require(seal["source"]==source and seal["bundle"]==p["bundle"] and seal["apks"]==p["apks"] and
+                            seal["guest"]==d["guest"] and seal["session"]==session and seal["raw"]==continuous.file_hashes(directory),
+                            "continuous raw/session identity mismatch")
+                    parsed_sessions[cache_key]=continuous.parse_session(directory,session,all_lookup)
+            elif continuous.eligible(j):raise ValueError("missing continuous proof")
             require(d["expected"]==cases and len(d["records"])<=len(cases),"wrong group inventory")
             for i,c in enumerate(cases):
                 try:
                     rec=d["records"][i]
                     require(rec["case"]==c and rec["status"]=="PASS","failed or missing case")
-                    require(rec["raw"]=={ext:rust.digest(path.parent/(c["id"]+"."+ext)) for ext in ("txt","log")},"raw digest mismatch")
-                    measured=rust.parse_case(path.parent,j,c)
+                    if session is not None:
+                        measured=parsed_sessions[cache_key][continuous.state(j,c)]
+                    else:
+                        require(rec["raw"]=={ext:rust.digest(path.parent/(c["id"]+"."+ext)) for ext in ("txt","log")},"raw digest mismatch")
+                        measured=rust.parse_case(path.parent,j,c)
                     require(all(rec[k]==v for k,v in measured.items()),"sealed measurement mismatch")
+                    if session is not None:observation_ids.add(measured["observation_id"])
                     results.append(dict(job=j,case=c,**measured))
                 except Exception as ex:results.append(dict(job=j,case=c,status="FAIL",error=str(ex)))
         except Exception as ex:errors.append(str(ex))
@@ -220,7 +286,7 @@ def report(raw,selection,source,out,stage_name=None):
         results.extend(dict(job=expected[jid],case=c,status="MISSING") for c in rust.cases(expected[jid]))
     counts=dict(collections.Counter(r["status"] for r in results))
     acts=dict(collections.Counter(r["activation"] for r in results if r["status"]=="PASS"))
-    summary=dict(source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
+    summary=dict(mode=p["mode"],source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
         counts=counts,activation=acts,errors=errors,results=results,physical="NOT_ESTABLISHED",
         qualification="RESEARCH_ONLY",architecture_decision="NOT_READY",apk_publication=False,
         requirements={r:"REVALIDATION_AND_PHYSICAL_ACCEPTANCE_REQUIRED" for r in plan_i.REQUIREMENTS})
@@ -235,6 +301,9 @@ def report(raw,selection,source,out,stage_name=None):
              expected=len(rust.cases(j)),qualified=len(active),
              status="MATCHED_ACTIVE_EVIDENCE" if len(active)==len(rust.cases(j)) else "INCONCLUSIVE"))
     summary["matched_qualification"]=paired
+    summary["unique_continuous_observations"]=len(observation_ids)
+    summary["unique_passed_observations"]=len(observation_ids)+sum(r["status"]=="PASS" and "observation_id" not in r for r in results)
+    summary["logical_case_references_are_not_independent_observations"]=True
     ci_resume.dump(out/"summary.json",summary)
     print(json.dumps({k:summary[k] for k in ("planned","counts","activation","errors")}))
     return not errors and counts.get("PASS",0)==summary["planned"]==len(results)

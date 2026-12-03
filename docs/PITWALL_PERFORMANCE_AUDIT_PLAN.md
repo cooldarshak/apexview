@@ -6400,3 +6400,24 @@ Supersedes only the 332/494 focused inventory above. User authorized broader evi
 - Wait for verified zero native running/arena ownership and live fragments before recording terminal evidence; retain strict 15-second bound and failure. Record actual native deadline events and crash/exit-info artifacts. Reparse original three failed Rust worker artifacts: 80 previously passing cases still pass and all four failed cases remain failures.
 - Decision audit: correct actual flowMaxGapNs1x/15x key extraction; require both speeds, valid playback metrics, known activation state, complete matched blocks, exact source and bundle identities; recheck six active pairs against raw report rows. Identify cross-shard scaling and HUD deltas as unmatched screening rather than causal comparisons, add shard/case/source CSV identity, verify consolidated decision artifact at final gate. No reduction in approved 562 screen, adaptive or ten-minute endurance evidence; no automatic renderer promotion.
 - New UI synchronization can add lifecycle wait while an in-flight driver call finishes; physical responsiveness and exact Android compilation/runtime still require CI/device acceptance. Host-only verification is not proof of green Android jobs. Build remains proof-only; actual hardware, protected playback and physical presentation still require separate device acceptance.
+
+
+## Plan I: continuous Rust-path benchmark revision (2026-12-03)
+User approved limiting new research to 1, 4 and 8 feeds plus HUD-only. All
+122 renderer configurations and the 28 prior requirement obligations remain.
+Use one actual playback fixture per fixed-source warm screen session and
+switch HUD scope/renderers in process, stabilizing before measuring. When
+changing the feed count or encoded geometry, release the old player and
+native owners before configuring the next single decoder. Reuse the APK
+installation and emulator per worker. The legacy one-source pass-through
+route remains intentional (no artificial Rust stitch for a single feed);
+all 4/8-feed measurements require real Rust native delivery, no JVM fallback.
+Keep historical proof, cold-start, independent repeated and 10-minute
+endurance measurements separate. Warm session observations and shared
+terminal ownership must never be represented as separate cold measurements.
+Deduplicate only identical scope/variant controls within the same verified
+session; retain exact per-window raw evidence and actual activation.
+No production default change or release in this proof-only campaign. Full
+campaign cannot be promised within 60 minutes on 20 workers; a budgeted
+validation tranche does not establish complete coverage. Physical acceptance
+and the 28 per-requirement results remain outstanding.

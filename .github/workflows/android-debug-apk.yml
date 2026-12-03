@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "Plan I exact-APK delta stage; none leaves all existing workflows unchanged"
         type: choice
-        options: [none, campaign, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, campaign, campaign-pilot, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -326,7 +326,7 @@ jobs:
 
   native_kernel_checks:
     name: Native kernel, host regression and browser validation
-    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -365,7 +365,7 @@ jobs:
           retention-days: 14
 
   build:
-    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching'))) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching'))) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -1239,7 +1239,7 @@ jobs:
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success')) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -2572,7 +2572,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2758,18 +2758,18 @@ jobs:
 
   campaign_validate:
     name: Plan I campaign admission (no release)
-    if: ${{ inputs.plan_i_phase == 'campaign' }}
+    if: ${{ (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Enforce proof-only campaign
         env:
-          VALID: ${{ (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
+          VALID: ${{ ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
         run: test "$VALID" = true
 
   campaign_prepare:
     name: Plan I fresh APK and sealed complete campaign
     needs: [campaign_validate, build, g0_critical]
-    if: ${{ inputs.plan_i_phase == 'campaign' && needs.campaign_validate.result == 'success' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
+    if: ${{ (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && needs.campaign_validate.result == 'success' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -2794,7 +2794,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s scripts -p 'test_plan_i_campaign.py' -v
-          python3 scripts/plan_i_campaign.py prepare "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/campaign"
+          python3 scripts/plan_i_campaign.py prepare "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/campaign" "${{ inputs.plan_i_phase }}"
       - uses: actions/upload-artifact@v4
         with:
           name: plan-i-v2-selection
@@ -2887,7 +2887,7 @@ jobs:
 
   campaign_priority_phone:
     name: Plan I priority_phone ${{ matrix.id }}
-    needs: [build, campaign_prepare, campaign_priority_tv]
+    needs: [build, campaign_prepare]
     if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -2969,8 +2969,8 @@ jobs:
 
   campaign_breadth:
     name: Plan I breadth ${{ matrix.id }}
-    needs: [build, campaign_prepare, campaign_priority_phone]
-    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    needs: [build, campaign_prepare, campaign_priority_tv, campaign_priority_phone]
+    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign' && needs.campaign_prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -3052,7 +3052,7 @@ jobs:
   campaign_repeat:
     name: Plan I repeat ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_breadth]
-    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign' && needs.campaign_prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -3133,8 +3133,8 @@ jobs:
 
   campaign_endurance:
     name: Plan I endurance ${{ matrix.id }}
-    needs: [build, campaign_prepare, campaign_repeat]
-    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    needs: [build, campaign_prepare, campaign_breadth]
+    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign' && needs.campaign_prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -3242,6 +3242,7 @@ jobs:
       - name: Require regression and worker jobs
         if: always()
         env:
+          CAMPAIGN_MODE: ${{ inputs.plan_i_phase }}
           RESULT_0: ${{ needs.campaign_prepare.result }}
           RESULT_1: ${{ needs.campaign_priority_tv.result }}
           RESULT_2: ${{ needs.campaign_priority_phone.result }}
@@ -3257,10 +3258,10 @@ jobs:
           test "$RESULT_0" = success
           test "$RESULT_1" = success
           test "$RESULT_2" = success
-          test "$RESULT_3" = success
-          test "$RESULT_4" = success
-          test "$RESULT_5" = success
-          test "$RESULT_6" = success
-          test "$RESULT_7" = success
-          test "$RESULT_8" = success
-          test "$RESULT_9" = success
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_3" = success; fi
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_4" = success; fi
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_5" = success; fi
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_6" = success; fi
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_7" = success; fi
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_8" = success; fi
+          if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_9" = success; fi

@@ -688,7 +688,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertRegex(build,
             r"- name: Assemble debug APK\s+id: assemble_apks\s+if: success\(\)")
         self.assertNotIn("if: always() && !cancelled()", workflow)
-        self.assertIn("cancel-in-progress: true", workflow)
+        # Existing release/legacy runs cancel superseded runs; distinct Plan I
+        # evidence stages must not cancel a still useful earlier run.
+        self.assertIn("cancel-in-progress: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') }}", workflow)
+        self.assertIn("format('plan-i-{0}', inputs.plan_i_phase)",workflow)
         legacy = "github.ref != 'refs/heads/feature/architecture-g-rust-stitching'"
         self.assertIn("if: " + legacy + " && success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'", build)
         self.assertLess(build.index("- name: Execute native RenderNode recording and replay instrumentation"),

@@ -109,7 +109,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         jobs=wf.split("\njobs:\n",1)[1]
         self.assertEqual(re.findall(r"^  ([a-z0-9_]+):$", jobs, re.M),
-                         ["validate_repair_dispatch","m75_host_proof","m66_allocator_proof","android_unit_proof","native_kernel_checks","build","g0_critical","g0_soak","g0_emulator","rust_feed_matrix","rust_feed_report","resume_prepare","resume_screen","resume_report","rust_adaptive_select","rust_adaptive_matrix","rust_adaptive_report","rust_endurance_select","rust_endurance_matrix","rust_endurance_report","hud_thermal","hud_select","hud_deep","g0_publish","resume_final"])
+                         ["validate_repair_dispatch","m75_host_proof","m66_allocator_proof","android_unit_proof","native_kernel_checks","build","g0_critical","g0_soak","g0_emulator","rust_feed_matrix","rust_feed_report","resume_prepare","resume_screen","resume_report","rust_adaptive_select","rust_adaptive_matrix","rust_adaptive_report","rust_endurance_select","rust_endurance_matrix","rust_endurance_report","hud_thermal","hud_select","hud_deep","g0_publish","resume_final","plan_i_prepare","plan_i_execute","plan_i_report","campaign_validate","campaign_prepare","campaign_priority_tv","campaign_priority_phone","campaign_breadth","campaign_repeat","campaign_endurance","campaign_report"])
         self.assertEqual(wf.count("name: Architecture G.0 host kernel and Android ABI feasibility"),1)
         self.assertEqual(wf.count("cargo clippy --locked --all-targets -- -D warnings"),1)
         self.assertEqual(wf.count("target/release/slice_bench "),1)
@@ -136,7 +136,10 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         jobs=dict(re.findall(r"^  ([a-z0-9_]+):\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",wf.split("\njobs:\n",1)[1],re.M|re.S))
         for name in ("m75_host_proof","m66_allocator_proof"):
             block=jobs[name]
-            self.assertIn("if: ${{ !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true) }}",block)
+            self.assertIn("!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true)",block)
+            self.assertIn("inputs.plan_i_phase == 'none'",block)
+            self.assertIn("inputs.plan_i_phase == 'campaign'",block)
+            self.assertIn("inputs.host_proof_only == false",block)
             self.assertNotIn("inputs.host_proof_only == true",block)
             for forbidden in ("./gradlew","secrets.","APK_SIGNING","assembleDebug","android-actions/setup-android"):
                 self.assertNotIn(forbidden,block)
