@@ -301,6 +301,14 @@ def parse_case(directory,job,case,emulator=True):
     lines=(directory/f"{stem}.log").read_text(errors="replace").splitlines()
     return parse_playback_lines(lines,job,case,emulator)
 
+def validate_focus_samples(samples,job,case):
+    require([int(m["chunk"]) for m in samples]==list(range(1,21)),"missing focus memory sampling sequence")
+    require(all(m["speed"]=="1.0" and m["case"]==case["variant"] and
+        m["feeds"]==str(job["feeds"]) and m["quality"]==job["quality"] for m in samples),
+        "wrong focus sample identity")
+    return any(int(m["fresh"])<2 for m in samples)
+
+
 def parse_playback_lines(lines,job,case,emulator=True,session=None):
     v=ALL_VARIANTS[case["variant"]]
     if job.get("trace_schema",1)>=4 and session is None:
@@ -450,12 +458,11 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
                 evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+issues))
     if job.get("protocol")==FOCUS_PROTOCOL:
         require(session is not None,"focus requires continuous single-player session")
-        require([int(m["chunk"]) for m in samples]==list(range(1,21)),"missing focus memory sampling sequence")
-        require(all(m["speed"]=="1x" and m["case"]==case["variant"] for m in samples),"wrong focus sample identity")
+        stalled=validate_focus_samples(samples,job,case)
         require(evidence.get("liveness_v2") is not None,"focus requires sealed per-panel liveness")
         # Record stalls as adverse measurements, not good playback; preserve
         # the full window so a slow renderer cannot disappear from the report.
-        if any(int(m["fresh"])<2 for m in samples):
+        if stalled:
             evidence["activation"]="PARTIAL_OR_UNSUPPORTED"
             evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+["VIDEO_STALL_WITHIN_120S_WINDOW"]))
     if session is not None:

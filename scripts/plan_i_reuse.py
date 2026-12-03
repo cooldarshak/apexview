@@ -68,6 +68,7 @@ RUNNER_ONLY={
     "scripts/plan_i_functional.py","scripts/test_plan_i_functional.py",
     "scripts/plan_i_tranche.py","scripts/test_plan_i_tranche.py","scripts/test_plan_i_reuse.py",
     "scripts/plan_i_focus.py","scripts/test_plan_i_focus.py",
+    "scripts/plan_i_focus_recover.py","scripts/test_plan_i_focus_recover.py",
     "scripts/run_plan_i_worker.sh","scripts/test_plan_i_worker_launch.py",
     "scripts/test_plan_i.py","scripts/test_plan_i_campaign.py",
     "scripts/test_plan_i_continuous.py","scripts/test_ci_resume.py",

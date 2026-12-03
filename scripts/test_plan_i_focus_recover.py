@@ -1,0 +1,66 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import plan_i_focus_recover as f
+import rust_feed_benchmark as r
+import plan_i_continuous as c
+import plan_i_reuse as reuse
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class RecoveryTests(unittest.TestCase):
+    def samples(self):
+        return [dict(chunk=str(i),speed="1.0",case="compose",feeds="4",quality="sd576",fresh="10") for i in range(1,21)]
+
+    def test_actual_android_float_token_and_exact_identity(self):
+        job=dict(feeds=4,quality="sd576");case=dict(variant="compose")
+        self.assertFalse(r.validate_focus_samples(self.samples(),job,case))
+        for k,v in (("speed","1x"),("speed","1.5"),("case","native"),("feeds","8"),("quality","mixed"),("chunk","21")):
+            samples=self.samples();samples[0][k]=v
+            with self.assertRaises(ValueError):r.validate_focus_samples(samples,job,case)
+        samples=self.samples();samples[4]["fresh"]="0"
+        self.assertTrue(r.validate_focus_samples(samples,job,case))
+        with self.assertRaises(ValueError):r.validate_focus_samples(samples[:-1],job,case)
+
+    def test_original_launch_and_only_known_parser_failure(self):
+        w=dict(id="phone31-decision-04",profile_id="phone31",api=31,target="google_apis",arch="x86_64",device="pixel_2",ram="3072M")
+        session=dict(id="continuous-abc",source=["phone31","sd576",50,4],windows=[["MAP","compose"]])
+        names=["Run actions/checkout@v4","Fetch exact campaign test APK bundle","Restore exact APKs (runner verifies sealed hashes)","Run actions/download-artifact@v4","Run actions/upload-artifact@v4"]
+        job=dict(conclusion="failure",steps=[dict(name=n,status="completed",conclusion="success") for n in names]+
+            [dict(name=f.MEASUREMENT_STEP,status="completed",conclusion="failure")])
+        logs="\n".join(["  api-level: 31","  target: google_apis","  arch: x86_64","  profile: pixel_2","  ram-size: 3072M","  cores: 2","Emulator booted.",f.SOURCE,
+            "START continuous-abc ['phone31', 'sd576', 50, 4] 1","CONTINUOUS FAILED continuous-abc wrong focus sample identity"])
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);(p/"continuous-abc").mkdir()
+            (p/"worker-launch.txt").write_text(f"mode=campaign-tranche\nworker=phone31-decision-04\nstage=breadth\nsource={f.SOURCE}\nqualification=LAUNCH_DIAGNOSTIC_ONLY\n")
+            f.verify_launch(job,logs,w,session,p)
+            for bad in (logs.replace("wrong focus sample identity","decoder failed"),logs.replace("3072M","2048M"),logs.replace("Emulator booted.","")):
+                with self.assertRaises(ValueError):f.verify_launch(job,bad,w,session,p)
+            (p/"worker-launch.txt").write_text("wrong")
+            with self.assertRaises(ValueError):f.verify_launch(job,logs,w,session,p)
+
+    def test_exact_original_job_and_archive_identity(self):
+        job=dict(name="worker",head_sha=f.SOURCE,run_id=f.RUN,run_attempt=1,status="completed")
+        self.assertIs(job,f.job_by_name([job],"worker"))
+        for bad in (dict(job,run_attempt=2),dict(job,status="in_progress"),dict(job,head_sha="wrong")):
+            with self.assertRaises(ValueError):f.job_by_name([bad],"worker")
+        with self.assertRaises(ValueError):f.job_by_name([job,job],"worker")
+
+    def test_recovery_phase_cannot_launch_any_original_job(self):
+        import re
+        wf=(ROOT/reuse.WORKFLOW).read_text().split("\njobs:\n",1)[1]
+        blocks=re.split(r"(?m)^  ([a-z0-9_]+):\n",wf)
+        jobs=dict(zip(blocks[1::2],blocks[2::2]))
+        self.assertIn("focus_recovery",jobs)
+        for name,block in jobs.items():
+            if name=="focus_recovery":
+                self.assertIn("inputs.plan_i_phase == 'campaign-focus-recovery'",block)
+                self.assertNotIn("android-emulator-runner",block)
+                self.assertNotIn("setup-java",block)
+                self.assertNotIn("gradlew",block)
+            else:self.assertIn("inputs.plan_i_phase != 'campaign-focus-recovery'",block,name)
+        runner=(ROOT/"scripts/plan_i_continuous.py").read_text()
+        self.assertLess(runner.index('ci_resume.dump(directory/"execution-provenance.json"'),runner.rindex("measured=parse_session(directory,session,lookup)"))
+
+if __name__=="__main__":unittest.main()

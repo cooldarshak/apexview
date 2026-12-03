@@ -211,6 +211,9 @@ def run_session(session,lookup,out,source,bundle,apks):
                 time.sleep(.5);logger.terminate()
                 try:logger.wait(5)
                 except subprocess.TimeoutExpired:logger.kill();logger.wait()
+        # Seal the original raw execution and guest identity before parsing.
+        # A parser failure must not destroy the proof needed for host recovery.
+        ci_resume.dump(directory/"execution-provenance.json",dict(seal,raw=file_hashes(directory)))
         measured=parse_session(directory,session,lookup)
         ci_resume.dump(manifest,dict(seal,raw=file_hashes(directory)))
         if measured and all(r["status"]==CAPABILITY_STATUS for r in measured.values()):
