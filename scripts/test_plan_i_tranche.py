@@ -103,3 +103,12 @@ class TrancheTests(unittest.TestCase):
         p=t.make_schedule(jobs,verified,repair=[u["key"]])
         self.assertIn(u["key"],p["selected"])
         self.assertFalse(set(p["selected"])&set(verified))
+
+    def test_second_prior_harness_epoch_keeps_exact_original_hashes(self):
+        import plan_i_reuse as reuse
+        e=reuse.PRIOR_HARNESS_EPOCHS[reuse.POST_RAW_GATE_RUN]
+        old=dict(run=reuse.POST_RAW_GATE_RUN,source=e["tooling"],measurement_identity=e["identity"],
+            measurement_qualification=e["qualification"])
+        current=dict(source="a"*40,bundle="b"*64,apks={"debug":"c"*64})
+        self.assertEqual(e["identity"],t.prior_measurement_identity(old,**current))
+        with self.assertRaises(ValueError):t.prior_measurement_identity(dict(old,measurement_qualification="fake"),**current)

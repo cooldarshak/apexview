@@ -435,9 +435,13 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
             from plan_i_gpu import parse
             gpu=parse(lines,overlay,v,scope)
             evidence["gpu_owners"]=gpu
-            if gpu["issues"]:
+            from plan_i_gpu import phase_liveness
+            liveness=phase_liveness(lines,overlay,v,scope,evidence["hud_trace"],gpu,speeds(job))
+            if liveness is not None:evidence["liveness_v2"]=liveness
+            issues=gpu["issues"]+(liveness["issues"] if liveness is not None else [])
+            if issues:
                 evidence["activation"]="PARTIAL_OR_UNSUPPORTED"
-                evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+gpu["issues"]))
+                evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+issues))
     if session is not None:
         evidence["publication_qualification"]="WARM_SESSION_ROUTE_VERIFIED"
         evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW"

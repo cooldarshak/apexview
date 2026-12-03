@@ -193,12 +193,12 @@ def complete_unit_rows(unit,rows,lookup):
     return measured
 
 def prior_measurement_identity(record,source,bundle,apks):
-    from plan_i_reuse import (PRE_RAW_GATE_RUN,PRE_RAW_GATE_TOOLING,PRE_RAW_GATE_MEASURED,
-        PRE_RAW_GATE_QUALIFICATION)
+    from plan_i_reuse import PRIOR_HARNESS_EPOCHS
     if "measurement_identity" not in record:return dict(source=source,bundle=bundle,apks=apks)
-    require(record["run"]==PRE_RAW_GATE_RUN and record["source"]==PRE_RAW_GATE_TOOLING and
-        record["measurement_identity"]==PRE_RAW_GATE_MEASURED and
-        record["measurement_qualification"]==PRE_RAW_GATE_QUALIFICATION,"unknown prior harness revision")
+    epoch=PRIOR_HARNESS_EPOCHS.get(record["run"])
+    require(epoch is not None and record["source"]==epoch["tooling"] and
+        record["measurement_identity"]==epoch["identity"] and
+        record["measurement_qualification"]==epoch["qualification"],"unknown prior harness revision")
     return record["measurement_identity"]
 
 def verify_prior_selection(selection,record,source,bundle,apks):
@@ -220,7 +220,7 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
     # Only fresh green execution is accepted here. Copied/reused workers
     # are not independent runs; their original archives are considered first.
     full_keys={u["key"] for u in full_units}
-    for name,record in sorted(records,key=lambda x:("measurement_identity" in x[1],x[1]["build"],x[0])):
+    for name,record in sorted(records,key=lambda x:("measurement_identity" in x[1],-x[1]["build"],x[0])):
         run=record["run"]
         try:
             if run not in selections:
@@ -229,8 +229,8 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
                 dest=out/("selection-"+str(run))
                 ci.download(repo,a,dest)
                 if "measurement_identity" in record:
-                    from plan_i_reuse import PRE_RAW_GATE_SELECTION
-                    require(all(a[k]==v for k,v in PRE_RAW_GATE_SELECTION.items()),"original selection artifact mismatch")
+                    from plan_i_reuse import PRIOR_HARNESS_EPOCHS
+                    require(all(a[k]==v for k,v in PRIOR_HARNESS_EPOCHS[run]["selection"].items()),"original selection artifact mismatch")
                 selection=verify_prior_selection(ci.read(dest/"selection.json"),record,source,bundle,apks)
                 selections[run]=(selection,a)
             selection,sel_artifact=selections[run]

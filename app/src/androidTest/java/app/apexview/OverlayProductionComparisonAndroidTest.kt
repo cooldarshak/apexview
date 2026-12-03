@@ -498,15 +498,15 @@ class OverlayProductionComparisonAndroidTest {
                     trial.value = candidate
                 }
                 SystemClock.sleep(2_000)
-                // Raw marker SurfaceViews can animate independently of the
-                // host HWUI window. Qualify only fully raw GLES ownership.
-                val rawMarkerWindow = continuous && feedProof && traceHud &&
-                    candidate.rawSurface && !candidate.fullRaw && candidate.panelStrategy==0 &&
-                    scope != OverlayScope.OFF && candidate.expected(scope,OverlayRendererMode.GLES)==scope.panels
-                var rawMarkerBaseline=0L
+                // Plan I is research, not a minimum-FPS acceptance test.
+                // Static/sampler-only ablations, independently owned surfaces,
+                // and retained/dirty rendering need their own phase evidence.
+                // The host revalidates sealed per-panel trace and owner records.
+                // This applies to independent repeats/stress as well as warm
+                // windows; legacy correctness trials retain the old gate.
+                val researchLiveness=feedProof && traceHud && shortProtocol
                 instrumentation.runOnMainSync {
                     val root = requireNotNull(overlay)
-                    if(rawMarkerWindow)rawMarkerBaseline=atlasStats(root).frames
                     assertEquals("Native map + tower selection or fallback", candidate.expected(scope, OverlayRendererMode.NATIVE),
                         countViews(root, OverlayNativeMarkerView::class.java))
                     assertEquals("GLES map + tower selection or fallback", if(candidate.combinedRaw)1 else candidate.expected(scope, OverlayRendererMode.GLES),
@@ -659,7 +659,7 @@ class OverlayProductionComparisonAndroidTest {
                     (energyBefore-energyAfter).toString() else "UNAVAILABLE"
                 val (frames, missed) = samples.snapshot()
                 val durations = frames.map { it.total }.filter { it > 0L }.sorted()
-                if (scope != OverlayScope.OFF && candidate.panelStrategy==0 && !candidate.fullRaw && !rawMarkerWindow)
+                if (!researchLiveness && scope != OverlayScope.OFF && candidate.panelStrategy==0 && !candidate.fullRaw)
                     assertTrue("No actual window animation for ${candidate.mode} / $scope", durations.size >= 10)
                 // Separate SurfaceView video can update without host-window FrameMetrics.
                 val deadlineMisses = frames.count { it.deadline > 0L && it.total > it.deadline }
@@ -674,18 +674,14 @@ class OverlayProductionComparisonAndroidTest {
                     // Both playback phases independently proved fresh codec and EGL output above.
                     assertNotNull("Missing decoder counters", counters)
                     val atlasStats = if (recordOverlayProof) atlasStats(root,traceHud) else OverlayAtlasProof()
-                    if(rawMarkerWindow){
-                        val expected=if(candidate.combinedRaw)1 else scope.panels
-                        val rawOwners=rawPresented(root)
-                        val freshSwaps=atlasStats.frames-rawMarkerBaseline
-                        // A fallback must still satisfy the original HWUI gate.
-                        // Swaps are submission evidence, never physical scanout.
-                        if(rawOwners==expected){
-                            assertTrue("No fresh raw marker surface swaps for $scope",freshSwaps>=10L)
-                        } else {
-                            assertTrue("No actual window animation after raw fallback for $scope",durations.size>=10)
-                        }
-                        Log.i("PitwallPlanI","PLAN_I_WINDOW_LIVENESS scope=$scope variant=$feedCase rawOwners=$rawOwners expectedRaw=$expected freshSwaps=$freshSwaps hostFrames=${durations.size} qualification=RAW_SURFACE_SUBMISSION_NOT_SCANOUT")
+                    if(researchLiveness){
+                        // Report actual host samples without confusing a quiet
+                        // HWUI window with a stalled independent HUD surface.
+                        // Full raw ownership, renderer counts, codec activity,
+                        // cache bounds and cleanup assertions below are intact.
+                        Log.i("PitwallPlanI","PLAN_I_LIVENESS_V2 scope=$scope variant=$feedCase foreground=${candidate.foreground} "+
+                            "rawOwners=${rawPresented(root)} hostFrames=${durations.size} swaps=${atlasStats.frames} "+
+                            "qualification=PER_PANEL_PHASE_TRACE_NOT_SCANOUT")
                     }
                     if(rawProof||feedProof&&candidate.fullRaw) {
                         val expected=if(!candidate.fullRaw)0 else if(candidate.combinedRaw)1 else scope.panels
@@ -754,6 +750,7 @@ class OverlayProductionComparisonAndroidTest {
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
                         "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} directNative=$directNative fullTowerRedraw=${candidate.research.fullTowerRedraw} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
                         (if(shortProtocol)"" else "latch15x=${if (longProof) fastLatched else -1} ") + "physicalPresentation=UNAVAILABLE " +
+                        (if(researchLiveness)"livenessSchema=2 " else "") +
                         "correlationOwned=${correlation?.active == true} atlasRequested=${candidate.atlas} " +
                         "atlasFrames=${atlasStats.atlasFrames} atlasFallbackFrames=${atlasStats.fallbackFrames} " +
                         "overlaySwaps=${atlasStats.frames} overlayDrawCalls=${atlasStats.drawCalls} overlayUploads=${atlasStats.uploads} " +

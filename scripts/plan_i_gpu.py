@@ -71,6 +71,81 @@ def parse(lines,aggregate,variant,scope):
         x["hud_present_qualification"]="EGL_CLEAR_HUD_TIMESTAMP_NOT_VIDEO_SCANOUT" if x["host"]=="RAW_SURFACE" and x["presentCompleted"] else "UNAVAILABLE"
     return dict(owners=owners,issues=sorted(set(issues)),qualification="PER_EGL_OWNER_CLEAR_RESEARCH_CUMULATIVE_LIFETIME")
 
+def phase_liveness(lines,aggregate,variant,scope,trace,gpu,speeds):
+    """Validate the new research-only liveness contract, not minimum FPS.
+
+    Missing dynamic work is a measured renderer issue (non-promotable), not
+    fabricated animation. Static/sample ablations have their own strict
+    work-intent contract. Lifetime counters alone cannot prove phase activity.
+    Older raw seals contain no V2 marker and are left byte-compatible.
+    """
+    markers=[rust.fields(l) for l in lines if "PLAN_I_LIVENESS_V2 " in l]
+    if aggregate.get("livenessSchema") is None and not markers:return None
+    require(aggregate.get("livenessSchema")=="2" and len(markers)==1,"missing or duplicate research liveness marker")
+    m=markers[0];foreground=variant.get("foreground","FULL")
+    require(m==dict(scope=scope,variant=variant["id"],foreground=foreground,
+        rawOwners=aggregate["rawViews"],hostFrames=aggregate["frames"],
+        swaps=aggregate["overlaySwaps"],qualification="PER_PANEL_PHASE_TRACE_NOT_SCANOUT"),
+        "research liveness identity mismatch")
+    require(all(int(m[k])>=0 for k in ("rawOwners","hostFrames","swaps")),"invalid liveness counters")
+    owners={x["role"]:x for x in gpu["owners"]}
+    roles={"TRACK":"track","EDGE":"edge","PIT":"pit"}
+    map_role=roles[variant.get("map","TRACK")]
+    # Actual GPU owners are taken from the sealed snapshot, including fallback.
+    expected=[]
+    if variant.get("combinedRaw") and scope=="BOTH":
+        expected.append(("combined","combined-full-raw","GLES"))
+    else:
+        if scope in ("MAP","BOTH"):
+            expected.append(("map",map_role,variant["mapBackend"]))
+        if scope in ("TOWER","BOTH"):
+            expected.append(("tower","tower",variant["towerBackend"]))
+    results=[];issues=[]
+    for phase in speeds:
+        stages={x["owner"]:x["summary"] for x in trace["stages"] if x["phase"]==phase}
+        for panel,role,backend in expected:
+            if panel=="map" and foreground=="STATIC_ONLY":
+                require(scope=="MAP" and backend=="COMPOSE","invalid static research workload")
+                require(not any(k.startswith(role+"-") and (k.endswith("-draw") or k.endswith("-swap") or k.endswith("-sample")) and
+                    "flag-pulse" not in k for k in stages),"static map emitted foreground work")
+                choices=(role+"-static-displaylist",role+"-event-displaylist")
+                kind="INTENTIONAL_STATIC_RETAINED_RECORD"
+                active=sum(int(stages[k]["count"]) for k in choices if k in stages)
+                # A retained idle display list need not re-record during a
+                # phase. Zero is distinct from an active dynamic renderer.
+                if active==0:issues.append("STATIC_RECORD_NOT_OBSERVED:"+phase)
+            elif panel=="map" and foreground=="SAMPLE_ONLY":
+                require(scope=="MAP" and backend=="COMPOSE","invalid sample-only research workload")
+                choices=(role+"-car-flag-draw",)
+                kind="SAMPLING_ONLY_NO_FOREGROUND_DRAW"
+                active=sum(int(stages[k]["count"]) for k in choices if k in stages)
+                for k in choices:
+                    if k in stages:
+                        require(int(stages[k]["changed"])==0,"sample-only foreground changed")
+                        if int(stages[k]["objects"])<=0:issues.append("SAMPLE_OBJECTS_NOT_OBSERVED:"+phase)
+                if active==0:issues.append("SAMPLE_NOT_OBSERVED:"+phase)
+            else:
+                if backend=="GLES":
+                    gpu_role=role+"-full-raw" if variant.get("fullRaw") and panel!="combined" else role
+                    require(gpu_role in owners,"missing actual GLES phase owner "+gpu_role)
+                    choices=(gpu_role+"-gl-swap",)
+                    kind="RAW_SURFACE_SUBMISSION" if owners[gpu_role]["host"]=="RAW_SURFACE" else "TEXTURE_SUBMISSION"
+                elif backend=="NATIVE":
+                    choices=(role+"-native-record-replay",role+"-native-direct-draw")
+                    kind="NATIVE_DRAW"
+                elif panel=="tower":
+                    choices=("tv-tower-row-draw","phone-tower-row-draw","tower-region-replay")
+                    kind="COMPOSE_DRAW"
+                else:
+                    choices=(role+"-car-flag-draw",) if role!="pit" else ("pit-circle-vehicles",)
+                    kind="COMPOSE_DRAW"
+                active=sum(int(stages[k]["count"]) for k in choices if k in stages)
+                if active<2:issues.append("INSUFFICIENT_PHASE_ACTIVITY:"+panel+":"+phase)
+            results.append(dict(phase=phase,panel=panel,backend=backend,kind=kind,
+                count=active,owners=[k for k in choices if k in stages]))
+    return dict(panels=results,issues=sorted(set(issues)),host_frames=int(m["hostFrames"]),
+        qualification="PER_PANEL_PHASE_TRACE_NOT_SCANOUT")
+
 FEATURES=("atlas","instancing","damage","hints","swappy","coordinated","fineTower","raw","fullRaw","combinedRaw")
 def effective(v,scope):
     d={k:bool(v.get(k)) for k in FEATURES}

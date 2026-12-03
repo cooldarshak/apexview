@@ -76,9 +76,11 @@ class PlanIReuseTests(unittest.TestCase):
     def test_raw_gate_repair_hash_is_pinned_and_production_not_allowlisted(self):
         import hashlib
         actual=(ROOT/r.PRE_RAW_GATE_TEST).read_text().strip()
-        self.assertEqual(r.POST_RAW_GATE_TEST_SHA,hashlib.sha256(actual.encode()).hexdigest())
-        self.assertIn("freshSwaps>=10L",actual)
-        self.assertIn("No actual window animation after raw fallback",actual)
+        self.assertEqual(r.CURRENT_TEST_SHA,hashlib.sha256(actual.encode()).hexdigest())
+        self.assertIn("val researchLiveness=feedProof && traceHud && shortProtocol",actual)
+        self.assertIn("if (!researchLiveness && scope",actual)
+        self.assertIn("PLAN_I_LIVENESS_V2 ",actual)
+        self.assertEqual({r.PRE_RAW_GATE_RUN,r.POST_RAW_GATE_RUN},set(r.PRIOR_HARNESS_EPOCHS))
         self.assertFalse(r.changed_ok("apk",[r.PRE_RAW_GATE_TEST]))
 
 if __name__=="__main__":unittest.main()

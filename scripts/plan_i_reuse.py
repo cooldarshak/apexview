@@ -37,6 +37,19 @@ PRE_RAW_GATE_MEASURED=dict(source="11f52a235c5e86eb969739730a3781897b76de0d",
 PRE_RAW_GATE_SELECTION=dict(id=15701300569,name="plan-i-v2-selection",
     digest="sha256:f5c4795c8aba3bbde52e2ad7c5f912255e5a02d1d3e73f6aeb5b0111dfdbd30b",size_in_bytes=182646)
 PRE_RAW_GATE_QUALIFICATION="ORIGINAL_COMPLETE_UNIT_BEFORE_RAW_GATE_REPAIR"
+CURRENT_TEST_SHA="3e50609325dae2c544eda894dc92f6a922c93e5f9fa98e1a44942612450ef3b8"
+POST_RAW_GATE_RUN=47076347810
+POST_RAW_GATE_TOOLING="caee3f629760c4358e92331a997df0a24faace36"
+POST_RAW_GATE_MEASURED={'source': 'caee3f629760c4358e92331a997df0a24faace36', 'bundle': '611329f094b3b31d7699c29aa9b749cd9598447c357a11810ac6d0d45d6ef905', 'apks': {'benchmark': '7dd6d8d4c8b9d78cdfb46a40be917a90a26b463b6ce2326a9e0a1c83b3afe487', 'debug': 'd82ed84aecf3af304e9cd00b20f05259737f518b4f8739d8b48157c6ce137b54', 'tests': 'e3638fe1283f1355cc31841d119137c4714f7cab9ef352fe7365c45737cb3fa9'}}
+POST_RAW_GATE_SELECTION={'id': 15705553454, 'name': 'plan-i-v2-selection', 'digest': 'sha256:968e63d9f97c8c84de4f93bd16b34832ee464c613d927bd96e539fc614271a47', 'size_in_bytes': 185580}
+POST_RAW_GATE_QUALIFICATION="ORIGINAL_COMPLETE_UNIT_BEFORE_WORKLOAD_LIVENESS_REPAIR"
+PRIOR_HARNESS_EPOCHS={
+    PRE_RAW_GATE_RUN:dict(tooling=PRE_RAW_GATE_TOOLING,test_sha=PRE_RAW_GATE_TEST_SHA,
+        identity=PRE_RAW_GATE_MEASURED,selection=PRE_RAW_GATE_SELECTION,qualification=PRE_RAW_GATE_QUALIFICATION),
+    POST_RAW_GATE_RUN:dict(tooling=POST_RAW_GATE_TOOLING,test_sha=POST_RAW_GATE_TEST_SHA,
+        identity=POST_RAW_GATE_MEASURED,selection=POST_RAW_GATE_SELECTION,qualification=POST_RAW_GATE_QUALIFICATION),
+}
+
 
 WORKFLOW=c.WORKFLOW
 # These exact host-only files cannot affect APK bytes. Unknown changes
@@ -136,21 +149,32 @@ def compatible(kind,old,head):
     except (ValueError,StopIteration,AttributeError,subprocess.SubprocessError):
         return False
 
-def prior_raw_gate_compatible(head):
-    # Single explicitly audited test-harness change. An unrelated Kotlin,
-    # encoder, fixture, compiler, production or unknown source edit invalidates.
-    if subprocess.run(["git","merge-base","--is-ancestor",PRE_RAW_GATE_TOOLING,head],
+# Exact parser blob transition, audited to preserve pre-V2 raw records.
+# Compare Git blob IDs rather than permit arbitrary measurement parser edits.
+LIVENESS_PARSER_BLOBS={'rust_feed_benchmark.py': ('268167be24e1353898c7d95dbd7ffe8b3488eb56', 'ae355cfab5ec80492841a1db0af9aa21586709a4'), 'plan_i_gpu.py': ('5a1488cf27c2526e1feed5e78b9469fa9d8c7fe8', '309be4f13bfdb4b890eb9a7f5b69b749194721c9')}
+
+def prior_raw_gate_compatible(head,epoch=None):
+    epoch=epoch or PRIOR_HARNESS_EPOCHS[PRE_RAW_GATE_RUN]
+    old=epoch["tooling"]
+    if subprocess.run(["git","merge-base","--is-ancestor",old,head],
                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
         return False
-    paths=c.git("diff","--name-only","--no-renames",PRE_RAW_GATE_TOOLING,head).splitlines()
+    paths=c.git("diff","--name-only","--no-renames",old,head).splitlines()
     if PRE_RAW_GATE_TEST not in paths or not changed_ok("apk",[p for p in paths if p!=PRE_RAW_GATE_TEST]):
         return False
     try:
-        if step_contract(c.git("show",PRE_RAW_GATE_TOOLING+":"+WORKFLOW),"apk")!=step_contract(c.git("show",head+":"+WORKFLOW),"apk"):
+        if step_contract(c.git("show",old+":"+WORKFLOW),"apk")!=step_contract(c.git("show",head+":"+WORKFLOW),"apk"):
             return False
-        if not campaign_contract(PRE_RAW_GATE_TOOLING,head):return False
-        return (hashlib.sha256(c.git("show",PRE_RAW_GATE_TOOLING+":"+PRE_RAW_GATE_TEST).encode()).hexdigest()==PRE_RAW_GATE_TEST_SHA and
-            hashlib.sha256(c.git("show",head+":"+PRE_RAW_GATE_TEST).encode()).hexdigest()==POST_RAW_GATE_TEST_SHA)
+        # Only the precise tested liveness-only changes are admitted. The
+        # old 1025 GPU comparison helper differed from 1026, so validate
+        # that old revision through the already-reviewed 1026 contract.
+        if old!=POST_RAW_GATE_TOOLING and not campaign_contract(old,POST_RAW_GATE_TOOLING):return False
+        if c.git("diff","--name-only",POST_RAW_GATE_TOOLING,head,"--","scripts/plan_i_campaign.py","scripts/plan_i_continuous.py").strip():return False
+        for filename,(before,after) in LIVENESS_PARSER_BLOBS.items():
+            path="scripts/"+filename
+            if c.git("rev-parse",POST_RAW_GATE_TOOLING+":"+path)!=before or c.git("rev-parse",head+":"+path)!=after:return False
+        return (hashlib.sha256(c.git("show",old+":"+PRE_RAW_GATE_TEST).encode()).hexdigest()==epoch["test_sha"] and
+            hashlib.sha256(c.git("show",head+":"+PRE_RAW_GATE_TEST).encode()).hexdigest()==CURRENT_TEST_SHA)
     except (ValueError,StopIteration,AttributeError,subprocess.SubprocessError):return False
 
 def completed_benchmark_job(jobs,name):
@@ -269,25 +293,25 @@ def prepare(repo,head,out,mode):
                         s["conclusion"] in (("success","failure") if mode=="campaign-tranche" else ("success",)) for s in j["steps"])):
                     value=proof(r,j,a);value["conclusion"]=j["conclusion"]
                     result["workers"].setdefault(name,[]).append(value)
-    if mode=="campaign-tranche" and prior_raw_gate_compatible(head):
-        # Explicit original epoch; never offer this archive as a current APK
-        # and never use its functional gates as current APK correctness.
-        r=next((r for r in runs if r["id"]==PRE_RAW_GATE_RUN and r["head_sha"]==PRE_RAW_GATE_TOOLING),None)
-        if r:
+    if mode=="campaign-tranche":
+        for run_id,epoch in PRIOR_HARNESS_EPOCHS.items():
+            if not prior_raw_gate_compatible(head,epoch):continue
+            r=next((r for r in runs if r["id"]==run_id and r["head_sha"]==epoch["tooling"]),None)
+            if r is None:continue
             jobs=c.list_all(repo,r["id"],"jobs")
             artifacts=c.artifact_catalog(c.list_all(repo,r["id"],"artifacts"))
             a=artifacts.get("plan-i-v2-selection")
-            if a and not a["expired"] and all(a[k]==v for k,v in PRE_RAW_GATE_SELECTION.items()):
+            if a and not a["expired"] and all(a[k]==v for k,v in epoch["selection"].items()):
                 for name,a in artifacts.items():
                     if not name.startswith("plan-i-v2-worker-") or a["expired"]:continue
                     worker=name.removeprefix("plan-i-v2-worker-")
                     j=completed_benchmark_job(jobs,"Plan I "+worker.replace("-"," ",1))
                     if j:
                         value=proof(r,j,a)
-                        value.update(conclusion=j["conclusion"],measurement_identity=PRE_RAW_GATE_MEASURED,
-                            measurement_qualification=PRE_RAW_GATE_QUALIFICATION)
+                        value.update(conclusion=j["conclusion"],measurement_identity=epoch["identity"],
+                            measurement_qualification=epoch["qualification"])
                         result["workers"].setdefault(name,[]).append(value)
-                print("PRIOR_RAW_GATE_UNITS_ELIGIBLE",r["run_number"],flush=True)
+                print("PRIOR_HARNESS_UNITS_ELIGIBLE",r["run_number"],flush=True)
     c.dump(evidence/"reuse.json",result)
     c.dump(out/"reuse.json",result)
     outputs={k+"_reused":str(k in result["selected"]).lower() for k in JOBS}
