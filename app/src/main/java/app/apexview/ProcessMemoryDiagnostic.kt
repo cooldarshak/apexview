@@ -24,7 +24,10 @@ internal object ProcessMemoryDiagnostic {
         }.getOrNull()
         val thermal = context.getSystemService(PowerManager::class.java)?.currentThermalStatus
         val refresh = runCatching { context.getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate }.getOrNull()
+        val runtimeStats=runCatching{Debug.getRuntimeStats()}.getOrDefault(emptyMap())
         return "GC_PROCESS_MEMORY uptimeMs=${SystemClock.elapsedRealtime()} pid=${android.os.Process.myPid()} " +
+            "processCpuMs=${android.os.Process.getElapsedCpuTime()} gcCount=${runtimeStats["art.gc.gc-count"]?:"unavailable"} " +
+            "gcTimeMs=${runtimeStats["art.gc.gc-time"]?:"unavailable"} gcAllocatedBytes=${runtimeStats["art.gc.bytes-allocated"]?:"unavailable"} " +
             "pssKiB=${memory.totalPss} rssKiB=${rss ?: -1} " +
             "jvmUsedBytes=${runtime.totalMemory() - runtime.freeMemory()} jvmCommittedBytes=${runtime.totalMemory()} " +
             "nativeHeapAllocatedBytes=${Debug.getNativeHeapAllocatedSize()} nativeHeapSizeBytes=${Debug.getNativeHeapSize()} " +

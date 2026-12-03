@@ -300,7 +300,7 @@ fun ViewerScreen(app: AppState) {
     LaunchedEffect(app.settings.diagnosticLogging,app.isTv){
         if(!app.isTv && app.settings.diagnosticLogging){
             while(true){
-                if(DiagnosticLogs.recording)runCatching{PlanJPlaybackEvidence.record(app,view)}
+                if(DiagnosticLogs.recording && DiagnosticLogs.activePlanJWindowId!=null)runCatching{PlanJPlaybackEvidence.record(app,view)}
                     .onFailure{android.util.Log.w("PitwallPlanJ","PLAN_J_PLAYBACK_UNAVAILABLE "+it.javaClass.simpleName)}
                 delay(2_000L)
             }
@@ -556,7 +556,7 @@ internal fun ViewerLayers(
         if(!app.inPip && (app.towerOpen||app.laptopActive) && app.timing?.laps?.isNotEmpty()==true)add("tower")
     }
     val profile=localScene?.vector
-    val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
+    val workload=if(localScene==null)"" else "feeds=${app.tiles.size} visibleTiles=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
     androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload)}
     val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current

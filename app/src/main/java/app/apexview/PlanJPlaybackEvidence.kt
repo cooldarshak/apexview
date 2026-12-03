@@ -11,7 +11,9 @@ import org.json.JSONArray
  * Native source dimensions and the decoder atlas are distinct evidence. */
 internal object PlanJPlaybackEvidence {
     fun record(app:AppState,view:View){
-        val row=JSONObject().put("schema",1).put("elapsedMs",SystemClock.elapsedRealtime())
+        val captureId=DiagnosticLogs.activePlanJWindowId?:return
+        val row=JSONObject().put("schema",1).put("captureId",captureId).put("elapsedMs",SystemClock.elapsedRealtime())
+            .put("pid",android.os.Process.myPid()).put("build",BuildConfig.BUILT_AT)
             .put("model",Build.MODEL).put("sdk",Build.VERSION.SDK_INT)
             .put("abi",Build.SUPPORTED_ABIS.firstOrNull()?:JSONObject.NULL)
             .put("hardware",Build.HARDWARE).put("fingerprint",Build.FINGERPRINT)
@@ -45,9 +47,12 @@ internal object PlanJPlaybackEvidence {
                 .put("playing",player.isPlaying).put("state",player.playbackState)
                 .put("rendered",counters?.renderedOutputBufferCount?:JSONObject.NULL)
                 .put("dropped",counters?.droppedBufferCount?:JSONObject.NULL)
-                .put("hidden",tile.protectedCompositionHidden))
+                .put("hidden",tile.protectedCompositionHidden)
+                .put("coolingOff",tile.coolingOff).put("heldForSpeed",tile.heldForSpeed)
+                .put("heldForDecoder",tile.heldForDecoder).put("audible",tile.audible)
+                .put("geometry",JSONArray(listOf(tile.x,tile.y,tile.w,tile.h))))
         }
         row.put("feeds",feeds)
-        Log.i("PitwallPlanJ","PLAN_J_PLAYBACK $row")
+        if(DiagnosticLogs.activePlanJWindowId==captureId)DiagnosticLogs.append(view.context,"PLAN_J_PLAYBACK $row")
     }
 }

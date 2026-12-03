@@ -10,10 +10,15 @@ class PhysicalLogTest(unittest.TestCase):
             if missing and i == 3:
                 continue
             lines.append("PLAN_J_BATTERY_SAMPLE " + json.dumps(dict(
-                schema=1, captureId="run", index=i, elapsedMs=t, plugged=0, batteryStatus=3)))
+                schema=1, captureId="run", index=i, elapsedMs=t, plugged=0, batteryStatus=3,
+                energyNWh=200000000-round(t*100000000/120000))))
         for t in range(0, 120001, 1000):
             status = "FALLBACK_OR_INCONCLUSIVE" if fallback and t == 60000 else "ACTIVATED"
-            lines.append(f"PLAN_J_SCENE generation=1 requested=J-MOB-02 status={status} scope=map feeds=1 speed=1.0 captureId=run uptimeMs={t}")
+            lines.append(f"PLAN_J_SCENE generation=1 requested=J-MOB-02 status={status} scope=map feeds=1 speed=1.0 playing=true chrome=false captureId=run uptimeMs={t}")
+        for t in range(0,120001,2000):
+            lines.append("PLAN_J_PLAYBACK "+json.dumps(dict(captureId="run",elapsedMs=t,model="SM-S908E",sdk=34,abi="arm64-v8a",playing=True,cast=False,speed=1,positionMs=t,decoderCount=1,feeds=[dict(actualWidth=1920,actualHeight=1080)])))
+        for t in range(0,120001,10000):
+            lines.append(f"GC_PROCESS_MEMORY uptimeMs={t} pssKiB=100000 planJCaptureId=run")
         lines.append("PLAN_J_BATTERY_SUMMARY " + json.dumps(dict(
             schema=1, captureId="run", durationMs=120000, sampleCount=61, sealed=True,
             dropped=0, status="QUALIFIED_GAUGE_WINDOW", selectedSource="ENERGY_COUNTER",

@@ -39,7 +39,8 @@ object DiagnosticLogs {
     private var segment = 0
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
-    private var batteryWindowId: String? = null
+    @Volatile private var batteryWindowId: String? = null
+    internal val activePlanJWindowId get()=batteryWindowId
     private var windowDeadline=0L
     private var windowNextSample=0L
     private var windowSequence=0L
@@ -103,6 +104,7 @@ object DiagnosticLogs {
 
     private fun capture(context: Context, token: Int) {
         val timer = Timer("PitwallLogFlush", true)
+        val phone=!isTvDevice(context)
         try {
             val child = ProcessBuilder("logcat", "-b", "main", "-b", "system", "-b", "crash",
                 "-v", "threadtime", "--pid=${Process.myPid()}", "-T", "2000").redirectErrorStream(true).start()
@@ -123,7 +125,7 @@ object DiagnosticLogs {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
                     try {
-                        if(!isTvDevice(context))tickPlanJWindow(context,token)
+                        if(phone)tickPlanJWindow(context,token)
                         flushSummariesLocked(context, token)
                     } catch (e: Exception) {
                         Log.e("PitwallDiagnostics", "Periodic write failed", e)
@@ -135,10 +137,11 @@ object DiagnosticLogs {
             // allocator counters. Sample off the UI thread only while recording.
             timer.schedule(timerTask {
                 if (token != generation) return@timerTask
+                val windowId=activePlanJWindowId
                 val line = runCatching { ProcessMemoryDiagnostic.sample(context) }
                     .getOrElse { "GC_PROCESS_MEMORY unavailable=${it.javaClass.simpleName}" }
                 synchronized(lock) {
-                    if (token == generation) runCatching { writeLocked(context, "$line\n") }
+                    if (token == generation) runCatching { writeLocked(context, "$line"+(windowId?.let{" planJCaptureId=$it"}?:"")+"\n") }
                 }
             }, 0L, 10_000L)
             publishStatus("Recording to Download/Pitwall", token)
