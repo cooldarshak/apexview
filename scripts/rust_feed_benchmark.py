@@ -185,13 +185,19 @@ def cases(job):
             result.append(dict(id=f"b{block}-{name}",variant=name,block=block,runKind="endurance" if kind=="endurance" else "screen"))
     return result
 
+FOCUS_PROTOCOL="focus-120-v1"
+
 def phase_ms(job,case):
+    if job.get("protocol")==FOCUS_PROTOCOL:
+        require(job.get("tier")=="plan_i_v2" and job["kind"]=="screen" and case["runKind"]=="screen"
+            and job["feeds"]==4 and job["fps"]==50 and job["quality"]=="sd576","invalid focus workload")
+        return 120000
     if job.get("tier")=="plan_i_v2" and job.get("protocol")=="short-v1":
         return 120000 if case["runKind"]=="endurance" else 10000
     return 300000 if case["runKind"]=="endurance" else 10000 if job.get("tier") in ("focused","quick","screen") else 30000
 
 def speeds(job):
-    return ("1x",) if job.get("protocol")=="short-v1" and job.get("tier")=="plan_i_v2" else ("1x","15x")
+    return ("1x",) if job.get("protocol") in ("short-v1",FOCUS_PROTOCOL) and job.get("tier")=="plan_i_v2" else ("1x","15x")
 
 def stress_seeks(job,case):
     if case["runKind"]!="endurance":return 0
@@ -350,7 +356,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
     for metric in ("startupMs","decoderStartupMs","gcCount","gcMs","bufferingMs","bufferEpisodes","droppedEvents"):
         require(integer(r,metric)>=0,"invalid playback measurement "+metric)
     duration=phase_ms(job,case)
-    if job.get("tier") in ("focused","quick","screen") or job.get("protocol")=="short-v1":
+    if job.get("tier") in ("focused","quick","screen") or job.get("protocol") in ("short-v1",FOCUS_PROTOCOL):
         require(r.get("requestedPhaseMs")==str(duration),"wrong short-screen protocol")
     elif "requestedPhaseMs" in r:require(r["requestedPhaseMs"]==str(duration),"wrong exhaustive protocol")
     require(integer(overlay,"seeks")==stress_seeks(job,case),"wrong stress seek count")
@@ -388,7 +394,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
             require(phase=="1x","no live archive publication during "+phase)
             buffered_proof=buffered_1x_evidence(before_1x,seeks_1x,phase_ends[phase],job,case,duration,emulator)
         elif n>1:require(any(s["archiveStorage"]=="NATIVE_FRAGMENT" for s in rows),"no native fragment delivery in "+phase)
-    memory_count=stress_seeks(job,case) if case["runKind"]=="endurance" else 6*len(speeds(job))
+    memory_count=20 if job.get("protocol")==FOCUS_PROTOCOL else stress_seeks(job,case) if case["runKind"]=="endurance" else 6*len(speeds(job))
     require(len(samples)==memory_count and all(all(k in m for k in REQUIRED_MEM) for m in samples),"missing process memory sampling")
     require(all(k in retired and k in baseline for k in REQUIRED_MEM),"missing baseline/terminal memory evidence")
     for key in ("media3AllocatorOwners","sceneGraphicsOwners","sceneEglContexts","sceneEglWindows","sceneDecoderTextures","hudWorkers","nativeEngineOwnedRunning","nativeFragmentLiveCapacityBytes"):
@@ -442,9 +448,19 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
             if issues:
                 evidence["activation"]="PARTIAL_OR_UNSUPPORTED"
                 evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+issues))
+    if job.get("protocol")==FOCUS_PROTOCOL:
+        require(session is not None,"focus requires continuous single-player session")
+        require([int(m["chunk"]) for m in samples]==list(range(1,21)),"missing focus memory sampling sequence")
+        require(all(m["speed"]=="1x" and m["case"]==case["variant"] for m in samples),"wrong focus sample identity")
+        require(evidence.get("liveness_v2") is not None,"focus requires sealed per-panel liveness")
+        # Record stalls as adverse measurements, not good playback; preserve
+        # the full window so a slow renderer cannot disappear from the report.
+        if any(int(m["fresh"])<2 for m in samples):
+            evidence["activation"]="PARTIAL_OR_UNSUPPORTED"
+            evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+["VIDEO_STALL_WITHIN_120S_WINDOW"]))
     if session is not None:
         evidence["publication_qualification"]="WARM_SESSION_ROUTE_VERIFIED"
-        evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW"
+        evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW_120S" if job.get("protocol")==FOCUS_PROTOCOL else "CONTINUOUS_HUD_WINDOW"
         evidence["retirement_scope"]="SHARED_SESSION_ONLY"
         # Cold-start and terminal memory belong to the whole player lifetime.
         for k in ("archivePrepareMs","startupMs","decoderStartupMs","retired_pss_delta_mib"):

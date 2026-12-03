@@ -17,6 +17,7 @@ import rust_feed_benchmark as rust
 import ci_resume
 
 MAX_WINDOWS=24
+FOCUS_MAX_WINDOWS=11
 require=rust.require
 
 def eligible(job):
@@ -39,7 +40,8 @@ def sessions(jobs):
         current=[];states=set()
         for j in group:
             needed={state(j,c) for c in rust.cases(j)}
-            if current and len(states|needed)>MAX_WINDOWS:
+            limit=FOCUS_MAX_WINDOWS if j.get("protocol")==rust.FOCUS_PROTOCOL else MAX_WINDOWS
+            if current and (current[0].get("protocol")!=j.get("protocol") or len(states|needed)>limit):
                 out.append(make_session(current));current=[];states=set()
             current.append(j);states|=needed
         if current:out.append(make_session(current))
@@ -48,14 +50,16 @@ def sessions(jobs):
 def make_session(jobs):
     require(jobs and all(eligible(j) and source_key(j)==source_key(jobs[0]) for j in jobs),"incompatible session")
     ordered=list(dict.fromkeys(state(j,c) for j in jobs for c in rust.cases(j)))
-    require(len(ordered)<=MAX_WINDOWS,"session window budget")
+    protocol=jobs[0].get("protocol")
+    require(all(j.get("protocol")==protocol for j in jobs),"mixed duration protocol")
+    require(len(ordered)<=(FOCUS_MAX_WINDOWS if protocol==rust.FOCUS_PROTOCOL else MAX_WINDOWS),"session window budget")
     # Deterministically counterbalance groups as already ordered by cases().
     ident=hashlib.sha256("|".join(j["id"] for j in jobs).encode()).hexdigest()[:20]
     return dict(id="continuous-"+ident,jobs=[j["id"] for j in jobs],
                 source=list(source_key(jobs[0])),protocol=jobs[0].get("protocol"),windows=[list(x) for x in ordered])
 
 def units(jobs):
-    return ([dict(session=s,jobs=s["jobs"],seconds=(10 if s["protocol"]=="short-v1" else 60)*len(s["windows"])+10*len(s["windows"])+60)
+    return ([dict(session=s,jobs=s["jobs"],seconds=(120 if s["protocol"]==rust.FOCUS_PROTOCOL else 10 if s["protocol"]=="short-v1" else 60)*len(s["windows"])+10*len(s["windows"])+60)
              for s in sessions(jobs)] +
             [dict(jobs=[j["id"]],seconds=sum(len(rust.speeds(j))*rust.phase_ms(j,c)//1000+45 for c in rust.cases(j)))
              for j in jobs if not eligible(j)])
@@ -188,7 +192,8 @@ def run_session(session,lookup,out,source,bundle,apks):
             "-e","feedCount",str(feeds),"-e","feedQuality",quality,"-e","feedCase",first_variant,
             "-e","planIHudMetrics","true","-e","pitwallClearEmulatorCodecProof","true",
             "-e","planISequence",",".join(":".join(x) for x in session["windows"]),rust.RUNNER]
-        if session["protocol"]=="short-v1":command[-1:-1]=["-e","planIShortProtocol","true"]
+        if session["protocol"] in ("short-v1",rust.FOCUS_PROTOCOL):command[-1:-1]=["-e","planIShortProtocol","true"]
+        if session["protocol"]==rust.FOCUS_PROTOCOL:command[-1:-1]=["-e","planIFocusPhaseMs","120000"]
         if quality=="mixed" and all(lookup[j].get("trace_schema",1)>=4 for j in session["jobs"]):
             command[-1:-1]=["-e","planISourceAdmission","true"]
         print("START",session["id"],session["source"],len(session["windows"]),flush=True)
@@ -199,7 +204,7 @@ def run_session(session,lookup,out,source,bundle,apks):
             try:
                 with (directory/"session.txt").open("w") as result:
                     try:
-                        proc=subprocess.run(command,stdout=result,stderr=subprocess.STDOUT,timeout=180+(55 if session["protocol"]=="short-v1" else 95)*len(session["windows"]))
+                        proc=subprocess.run(command,stdout=result,stderr=subprocess.STDOUT,timeout=180+(165 if session["protocol"]==rust.FOCUS_PROTOCOL else 55 if session["protocol"]=="short-v1" else 95)*len(session["windows"]))
                         if proc.returncode:result.write(f"\nPROCESS_RETURN_CODE={proc.returncode}\n")
                     except subprocess.TimeoutExpired:result.write("\nWATCHDOG_TIMEOUT\n")
             finally:

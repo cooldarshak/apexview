@@ -161,7 +161,8 @@ internal class RustFeedBenchmarkFixture private constructor(
             return plan!=null
         }
 
-        fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String):RustFeedBenchmarkFixture{
+        fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String,logicalSeconds:Int=LOGICAL_SECONDS):RustFeedBenchmarkFixture{
+            require(logicalSeconds==LOGICAL_SECONDS || (logicalSeconds==150 && feeds==4 && fps==50 && quality=="sd576"))
             require(feeds in 1..8&&fps in setOf(25,50)&&quality in setOf("sd576","hd704","fhd1088","mixed"))
             require(quality!="fhd1088"||feeds<=4)
             require(quality!="mixed"||feeds>=4)
@@ -207,9 +208,9 @@ internal class RustFeedBenchmarkFixture private constructor(
                     require(fragments.size==metadata.getInt("seconds")&&fragments.size>=2)
                     val dir=File(root,"feed-$i").apply{check(mkdirs())}
                     File(dir,"init.mp4").writeBytes(init)
-                    for(n in 0 until LOGICAL_SECONDS){
+                    for(n in 0 until logicalSeconds){
                         val media=retime(fragments[n%fragments.size],n+1,n.toLong()*timescale)
-                        if(n==0||n==LOGICAL_SECONDS-1){
+                        if(n==0||n==logicalSeconds-1){
                             val checked=CmafBoxInspector.inspect(media,report).fragments.single()
                             require(checked.baseDecodeTimeTicks==n.toLong()*timescale&&checked.totalDurationTicks==timescale)
                         }
@@ -218,7 +219,7 @@ internal class RustFeedBenchmarkFixture private constructor(
                     val playlist=buildString{
                         append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n")
                         append("#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n")
-                        repeat(LOGICAL_SECONDS){append("#EXTINF:1.000000,\nsource-$it.m4s\n")}
+                        repeat(logicalSeconds){append("#EXTINF:1.000000,\nsource-$it.m4s\n")}
                         append("#EXT-X-ENDLIST\n")
                     }
                     val parsed=HlsPlaylistParser().parse(Uri.fromFile(File(dir,"fixture.m3u8")),
@@ -226,14 +227,14 @@ internal class RustFeedBenchmarkFixture private constructor(
                     HevcArchiveVodSession.Input("camera-$i",parsed,null,init,report,checkNotNull(parsed.segments.first().initializationSegment))
                 }
                 require(hashes.distinct().size==feeds){"Duplicated camera inputs"}
-                val digest=sha(("retime-v2|$LOGICAL_SECONDS|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
+                val digest=sha(("retime-v2|$logicalSeconds|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
                 val session=HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()),inputs,"camera-0")
                 owner=session
                 session.configureNativeBudget(instrumentation.targetContext)
                 if(feeds>1)session.enableColdProbe(instrumentation.targetContext)
                 val started=SystemClock.elapsedRealtime()
                 session.prepare(0L)
-                check(session.sourceLabels.size==feeds&&session.segmentCount==LOGICAL_SECONDS)
+                check(session.sourceLabels.size==feeds&&session.segmentCount==logicalSeconds)
                 check(kotlin.math.abs(session.frameRate-fps)<.01)
                 if(feeds>1)check(session.nativeStitchingDecision.actual==NativeStitchingSelection.Route.RUST){
                     "Rust cold composition rejected: "+session.nativeStitchingDecision.reason

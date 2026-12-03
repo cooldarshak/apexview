@@ -37,7 +37,7 @@ PRE_RAW_GATE_MEASURED=dict(source="11f52a235c5e86eb969739730a3781897b76de0d",
 PRE_RAW_GATE_SELECTION=dict(id=15701300569,name="plan-i-v2-selection",
     digest="sha256:f5c4795c8aba3bbde52e2ad7c5f912255e5a02d1d3e73f6aeb5b0111dfdbd30b",size_in_bytes=182646)
 PRE_RAW_GATE_QUALIFICATION="ORIGINAL_COMPLETE_UNIT_BEFORE_RAW_GATE_REPAIR"
-CURRENT_TEST_SHA="3e50609325dae2c544eda894dc92f6a922c93e5f9fa98e1a44942612450ef3b8"
+CURRENT_TEST_SHA="92e569a7f8b8f4578e36bc3ba50a2f76d73fae7c9f2020ad9ec5a7b60f3354e5"
 POST_RAW_GATE_RUN=47076347810
 POST_RAW_GATE_TOOLING="caee3f629760c4358e92331a997df0a24faace36"
 POST_RAW_GATE_MEASURED={'source': 'caee3f629760c4358e92331a997df0a24faace36', 'bundle': '611329f094b3b31d7699c29aa9b749cd9598447c357a11810ac6d0d45d6ef905', 'apks': {'benchmark': '7dd6d8d4c8b9d78cdfb46a40be917a90a26b463b6ce2326a9e0a1c83b3afe487', 'debug': 'd82ed84aecf3af304e9cd00b20f05259737f518b4f8739d8b48157c6ce137b54', 'tests': 'e3638fe1283f1355cc31841d119137c4714f7cab9ef352fe7365c45737cb3fa9'}}
@@ -67,6 +67,7 @@ RUNNER_ONLY={
     "scripts/plan_i_physical.py","scripts/test_plan_i_physical.py",
     "scripts/plan_i_functional.py","scripts/test_plan_i_functional.py",
     "scripts/plan_i_tranche.py","scripts/test_plan_i_tranche.py","scripts/test_plan_i_reuse.py",
+    "scripts/plan_i_focus.py","scripts/test_plan_i_focus.py",
     "scripts/run_plan_i_worker.sh","scripts/test_plan_i_worker_launch.py",
     "scripts/test_plan_i.py","scripts/test_plan_i_campaign.py",
     "scripts/test_plan_i_continuous.py","scripts/test_ci_resume.py",
@@ -280,6 +281,7 @@ def prepare(repo,head,out,mode):
                     candidates=[prefix+worker for prefix in ("Critical correctness ","G.0 worker ","Route ownership soak ")]
                     if c.git("diff","--name-only",r["head_sha"],head,"--","scripts/run_rendernode_instrumentation.sh","scripts/emulator_shards.py").strip():continue
                 elif name.startswith("plan-i-v2-worker-"):
+                    if mode=="campaign-tranche":continue # four-feed uses the pinned consolidated report
                     worker=name.removeprefix("plan-i-v2-worker-")
                     candidates=["Plan I "+worker.replace("-"," ",1)]
                     if not campaign_contract(r["head_sha"],head):continue
@@ -293,25 +295,6 @@ def prepare(repo,head,out,mode):
                         s["conclusion"] in (("success","failure") if mode=="campaign-tranche" else ("success",)) for s in j["steps"])):
                     value=proof(r,j,a);value["conclusion"]=j["conclusion"]
                     result["workers"].setdefault(name,[]).append(value)
-    if mode=="campaign-tranche":
-        for run_id,epoch in PRIOR_HARNESS_EPOCHS.items():
-            if not prior_raw_gate_compatible(head,epoch):continue
-            r=next((r for r in runs if r["id"]==run_id and r["head_sha"]==epoch["tooling"]),None)
-            if r is None:continue
-            jobs=c.list_all(repo,r["id"],"jobs")
-            artifacts=c.artifact_catalog(c.list_all(repo,r["id"],"artifacts"))
-            a=artifacts.get("plan-i-v2-selection")
-            if a and not a["expired"] and all(a[k]==v for k,v in epoch["selection"].items()):
-                for name,a in artifacts.items():
-                    if not name.startswith("plan-i-v2-worker-") or a["expired"]:continue
-                    worker=name.removeprefix("plan-i-v2-worker-")
-                    j=completed_benchmark_job(jobs,"Plan I "+worker.replace("-"," ",1))
-                    if j:
-                        value=proof(r,j,a)
-                        value.update(conclusion=j["conclusion"],measurement_identity=epoch["identity"],
-                            measurement_qualification=epoch["qualification"])
-                        result["workers"].setdefault(name,[]).append(value)
-                print("PRIOR_HARNESS_UNITS_ELIGIBLE",r["run_number"],flush=True)
     c.dump(evidence/"reuse.json",result)
     c.dump(out/"reuse.json",result)
     outputs={k+"_reused":str(k in result["selected"]).lower() for k in JOBS}

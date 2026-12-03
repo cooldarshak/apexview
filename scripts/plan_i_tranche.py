@@ -19,6 +19,7 @@ import plan_i_evidence as evidence
 import plan_i_requirements as requirements
 import plan_i_history as history
 import plan_i_functional as functional
+import plan_i_focus as focus
 import rust_feed_benchmark as rust
 import ci_resume as ci
 
@@ -46,7 +47,7 @@ def units(jobs):
 
 def measurement_seconds(unit,lookup):
     if "session" in unit:
-        return len(unit["session"]["windows"])*10
+        return len(unit["session"]["windows"])*(120 if unit["session"]["protocol"]==rust.FOCUS_PROTOCOL else 10)
     return sum(rust.phase_ms(lookup[j],c)//1000*len(rust.speeds(lookup[j])) for j in unit["jobs"] for c in rust.cases(lookup[j]))
 
 def prioritize(unit,lookup):
@@ -128,7 +129,7 @@ def matching_units(full_units,old_units):
     return [(full[u["key"]],u) for u in old_units if u["key"] in full]
 
 def old_worker_jobs(selection,worker,stage):
-    if selection.get("schema")==5:
+    if selection.get("schema") in (5,6):
         matches=[w for w in selection["schedule"]["matrices"][stage]["include"] if w["id"]==worker]
     else:
         matches=[w for w in campaign.chunks([j for j in selection["jobs"] if campaign.stage(j)==stage])["include"] if w["id"]==worker]
@@ -136,6 +137,8 @@ def old_worker_jobs(selection,worker,stage):
     return set(matches[0]["jobs"])
 
 def selection_units(selection):
+    if selection.get("schema")==6:
+        return units(selection["jobs"])
     if selection.get("schema")==5:
         # Use the full canonical session packing, not a recomputed subset.
         full=units(campaign.extended_inventory())
@@ -147,8 +150,12 @@ def selection_units(selection):
 
 def verify_selection(selection,source,bundle,apks):
     require(selection["source"]==source and selection["bundle"]==bundle and selection["apks"]==apks,"prior APK/source identity differs")
-    require(selection["variants"]==rust.ALL_VARIANTS and selection["duration_protocol"]=="short-v1","prior renderer/protocol drift")
-    if selection["schema"]==4:
+    require(selection["variants"]==rust.ALL_VARIANTS and selection["duration_protocol"]==(rust.FOCUS_PROTOCOL if selection.get("schema")==6 else "short-v1"),"prior renderer/protocol drift")
+    if selection["schema"]==6:
+        require(selection["mode"]==MODE and selection["focus"]==focus.FOCUS and
+            selection["jobs"]==focus.inventory(selection["covered"]) and
+            selection["schedule"]==focus.schedule(selection["jobs"]),"focused decision inventory changed")
+    elif selection["schema"]==4:
         require(selection["jobs"]==campaign.inventory(selection["mode"]),"prior full inventory changed")
     else:
         require(selection["schema"]==5 and selection["mode"]==MODE,"unknown prior plan schema")
@@ -286,33 +293,23 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
 
 def prepare(source,bundle,out,reuse_manifest,prior_out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    full=campaign.extended_inventory();apks=ci.actual_apks();bundle=rust.digest(bundle)
+    apks=ci.actual_apks();bundle=rust.digest(bundle)
     reuse=ci.read(reuse_manifest);tooling=os.environ["GITHUB_SHA"]
     require(reuse["tooling"]==tooling,"wrong reuse manifest")
-    prior=recover(os.environ["GITHUB_REPOSITORY"],reuse,source,bundle,apks,units(full),prior_out)
-    budget=MAX_SECONDS;reserve=RESERVE_SECONDS
-    run_created=None
-    if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GH_TOKEN"):
-        run=ci.api(f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}')
-        started=datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
-        elapsed=max(0,int((datetime.now(timezone.utc)-started).total_seconds()))
-        # Cap using actual elapsed run time, including setup already spent.
-        budget=max(1,min(MAX_SECONDS,MAX_SECONDS-elapsed))
-        reserve=min(budget,max(300,budget-MAX_WORKER_SECONDS))
-        run_created=run["created_at"]
-    schedule=make_schedule(full,prior["accepted"],budget=budget,reserve=reserve,repair=prior.get("repair",[]))
-    selected={j for k in schedule["selected"] for j in schedule["units"][k]["jobs"]}
-    jobs=[j for j in full if j["id"] in selected]
-    sessions=[u["session"] for u in units(full) if "session" in u and set(u["jobs"])<=selected]
-    plan=dict(schema=5,mode=MODE,tooling=tooling,source=source,bundle=bundle,apks=apks,jobs=jobs,
-        variants=rust.ALL_VARIANTS,continuous_sessions=sessions,duration_protocol="short-v1",
-        planned_cases=sum(len(rust.cases(j)) for j in jobs),schedule=schedule,prior=prior,
-        reused_job_provenance=reuse["selected"],run_created=run_created,qualification="BOUNDED_TRANCHE_NOT_FULL_CAMPAIGN",
-        deferred_regression_gates=["g0perf","g0soak","m66/m75 if not exactly reused"],
+    prior_root=Path(prior_out);prior_root.mkdir(parents=True,exist_ok=True)
+    baseline,covered=focus.load_base(os.environ["GITHUB_REPOSITORY"],prior_root/"original-report")
+    full=focus.inventory(covered);schedule=focus.schedule(full)
+    prior=dict(accepted={},supplemental=[],rejected=[],repair=[],original_report=focus.BASE_ARTIFACT,
+        original_summary_sha256=rust.digest(prior_root/"original-report"/"summary.json"))
+    plan=dict(schema=6,mode=MODE,focus=focus.FOCUS,covered=covered,tooling=tooling,source=source,
+        bundle=bundle,apks=apks,jobs=full,variants=rust.ALL_VARIANTS,
+        continuous_sessions=[u["session"] for u in units(full)],duration_protocol=rust.FOCUS_PROTOCOL,
+        planned_cases=sum(len(rust.cases(j)) for j in full),schedule=schedule,prior=prior,
+        reused_job_provenance=reuse["selected"],qualification="FOUR_FEED_DECISION_NOT_EXHAUSTIVE",
+        deferred_regression_gates=["physical-device acceptance","finalist stress if needed"],
         physical="NOT_ESTABLISHED",apk_publication=False)
     ci.dump(out/"selection.json",plan);ci.dump(out/"residual-ledger.json",schedule)
-    Path(prior_out).mkdir(parents=True,exist_ok=True)
-    ci.dump(Path(prior_out)/"prior-index.json",prior)
+    ci.dump(prior_root/"prior-index.json",prior)
     with open(os.environ["GITHUB_OUTPUT"],"a") as f:
         for stage,matrix in schedule["matrices"].items():
             f.write(stage+"="+json.dumps(matrix,separators=(",",":"))+"\n")
@@ -322,6 +319,9 @@ def prepare(source,bundle,out,reuse_manifest,prior_out):
 def read_plan(path,source,bundle=None):
     p=ci.read(path)
     verify_selection(p,source,p["bundle"],p["apks"])
+    if p.get("schema")==6:
+        if bundle is not None:require(p["bundle"]==rust.digest(bundle) and p["apks"]==ci.actual_apks(),"focused APK changed")
+        return p
     full=campaign.extended_inventory()
     a=p["schedule"]["assumptions"]
     require(p["schedule"]==make_schedule(full,p["prior"]["accepted"],max_workers=a["max_workers"],
@@ -352,7 +352,8 @@ def run(selection,worker,stage,out,source,bundle):
 
 def report(raw,selection,source,out,prior_root,historical_root=None,functional_root=None):
     p=read_plan(selection,source);out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    full=campaign.extended_inventory();lookup={j["id"]:j for j in full};full_units={u["key"]:u for u in units(full)}
+    full=p["jobs"] if p.get("schema")==6 else campaign.extended_inventory()
+    lookup={j["id"]:j for j in full};full_units={u["key"]:u for u in units(full)}
     prior_root=Path(prior_root)
     require(ci.read(prior_root/"prior-index.json")==p["prior"],"prior index changed")
     current_origins={};provenance_errors=[];bad_workers=set();failed_workers=set()
@@ -541,6 +542,21 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     summary["measurement_identity_qualification"]="ORIGINAL_ATOMIC_COMPARISONS_ONLY_NO_CROSS_APK_PAIRING"
     summary["activation_counts"]=dict(collections.Counter(r.get("activation","NOT_EXECUTED") for r in combined))
     summary["decision_gate"]="PHYSICAL_AND_FUNCTIONAL_ACCEPTANCE_REQUIRED"
+    if p.get("schema")==6:
+        baseline_path=prior_root/"original-report"/"summary.json"
+        require(rust.digest(baseline_path)==p["prior"]["original_summary_sha256"],"original report bytes changed")
+        baseline=ci.read(baseline_path)
+        require(focus.coverage(baseline)==p["covered"],"original coverage changed")
+        summary["historical_evidence"]=baseline["historical_evidence"]
+        summary["original_report_identity"]=focus.BASE_ARTIFACT
+        decision=focus.analyse(baseline,combined,p["covered"])
+        summary["focused_decision"]=decision
+        summary["architecture_decision"]="ENGINEERING_SHORTLIST_READY" if not decision["outstanding"] else "PARTIAL_ENGINEERING_SHORTLIST"
+        summary["retired_exhaustive_inventory"]=12298
+        summary["focus_coverage"]=dict(total=decision["total_configurations"],prior=decision["prior_configurations"],
+            new=decision["new_configurations"],outstanding=len(decision["outstanding"]))
+        ci.dump(out/"four-feed-decision.json",decision)
+        shutil.copyfile(prior_root/"original-report"/"summary.json",out/"original-1026-summary.json")
     ci.dump(out/"summary.json",summary)
     print(json.dumps({k:summary[k] for k in ("planned_full","planned_fresh","fresh_counts","reused_cases","counts","errors")}))
     return not errors and len(fresh)==p["planned_cases"] and all(r["status"] in continuous.COMPLETE_STATUSES for r in fresh)

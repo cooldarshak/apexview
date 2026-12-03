@@ -2915,7 +2915,7 @@ jobs:
   campaign_history:
     name: Plan I original evidence recovery (no APK)
     needs: [campaign_validate]
-    if: ${{ inputs.plan_i_phase == 'campaign-tranche' && needs.campaign_validate.result == 'success' }}
+    if: ${{ false }} # Focus uses the sealed Build 1027 historical report.
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -3201,10 +3201,10 @@ jobs:
     needs: [build, campaign_prepare, campaign_validate]
     if: ${{ always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_breadth == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
+    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 40 || 150 }}
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 36
       matrix: ${{ fromJSON(needs.campaign_prepare.outputs.breadth) }}
     steps:
       - uses: actions/checkout@v4

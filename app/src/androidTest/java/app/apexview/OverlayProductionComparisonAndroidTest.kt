@@ -74,11 +74,11 @@ class OverlayProductionComparisonAndroidTest {
             (if (scope.map && mode == backend) 1 else 0) + (if (scope.tower && towerMode == backend) 1 else 0)
     }
     private data class FrameSample(val total: Long, val deadline: Long, val gpu: Long)
-    private class Measurements {
+    private class Measurements(private val sampleLimit:Int=4096) {
         private val values = ArrayList<FrameSample>(512)
         private var droppedReports = 0
         @Synchronized fun add(sample: FrameSample, dropped: Int) {
-            if (values.size < 4096) values.add(sample)
+            if (values.size < sampleLimit) values.add(sample)
             droppedReports += dropped
         }
         @Synchronized fun snapshot(): Pair<List<FrameSample>, Int> = values.toList() to droppedReports
@@ -135,7 +135,11 @@ class OverlayProductionComparisonAndroidTest {
         require(screenPhase==null||(feedProof&&!sustained&&screenPhase==10_000L))
         val shortProtocol=args.getString("planIShortProtocol")=="true"
         require(!shortProtocol||(feedProof&&traceHud&&runKind in setOf("screen","endurance")))
-        val phaseMs=if(shortProtocol){if(runKind=="endurance")120_000L else 10_000L}else when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->screenPhase?:30_000L}
+        val focusDuration=args.getString("planIFocusPhaseMs")?.toLongOrNull()
+        require(args.getString("planIFocusPhaseMs")==null || (focusDuration==120_000L &&
+            shortProtocol && continuous && feedProof && traceHud && runKind=="screen" &&
+            feedCount==4 && feedQuality=="sd576" && proof=="feeds50"))
+        val phaseMs=if(shortProtocol){if(runKind=="endurance")120_000L else focusDuration?:10_000L}else when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->screenPhase?:30_000L}
         require(proof in setOf("smoke25", "long50", "full50", "full25", "history50", "cadence50", "atlas50", "coord50", "surface50",
             "atlas25", "coord25", "surface25","raw25","raw50","feeds25","feeds50"))
         val sourceFps=if(proof=="smoke25")0 else if(proof.endsWith("25"))25 else 50
@@ -227,7 +231,8 @@ class OverlayProductionComparisonAndroidTest {
                 OverlayAtlasExperiment.swappy=c.swappy
                 OverlayAtlasExperiment.fineTower=c.fineTower
                 val preparing=SystemClock.elapsedRealtime()
-                rustFixture=RustFeedBenchmarkFixture.open(instrumentation,feedCount,sourceFps,feedQuality)
+                rustFixture=RustFeedBenchmarkFixture.open(instrumentation,feedCount,sourceFps,feedQuality,
+                    logicalSeconds=if(focusDuration!=null)150 else 120)
                 archivePrepareMs=SystemClock.elapsedRealtime()-preparing
             }
             val full = if(feedProof) ByteArray(0) else instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
@@ -512,7 +517,7 @@ class OverlayProductionComparisonAndroidTest {
                     assertEquals("GLES map + tower selection or fallback", if(candidate.combinedRaw)1 else candidate.expected(scope, OverlayRendererMode.GLES),
                         countViews(root, OverlayGlMarkerView::class.java)+countViews(root,OverlayRawMarkerView::class.java))
                 }
-                val samples = Measurements()
+                val samples = Measurements(if(focusDuration!=null)16_384 else 4096)
                 val gcBefore=Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
                 val gcTimeBefore=Debug.getRuntimeStat("art.gc.gc-time")?.toLongOrNull()
                 val allocationBefore=Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()
@@ -534,7 +539,7 @@ class OverlayProductionComparisonAndroidTest {
                 fun waitPhase(duration:Long,speed:Float) {
                     if(!sustained&&!feedProof){SystemClock.sleep(duration);return}
                     val start=SystemClock.elapsedRealtime()
-                    val chunks=if(feedProof&&!sustained)6 else if(shortProtocol&&runKind=="endurance")20 else if(runKind=="endurance")50 else 60
+                    val chunks=if(focusDuration!=null)20 else if(feedProof&&!sustained)6 else if(shortProtocol&&runKind=="endurance")20 else if(runKind=="endurance")50 else 60
                     var prior=videoSubmissions.get()
                     for(i in 1..chunks) {
                         val due=start+duration*i/chunks
