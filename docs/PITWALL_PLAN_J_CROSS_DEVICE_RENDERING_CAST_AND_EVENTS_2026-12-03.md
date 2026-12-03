@@ -3,7 +3,7 @@
 **Date:** 3 December 2026 (IST)
 **Repository:** cooldarshak/apexview
 **Branch:** feature/architecture-g-rust-stitching
-**Revision:** Replacement Plan J, Android TV section agreed; mobile candidate discussion pending.
+**Revision:** Replacement Plan J, both device menus agreed; duplicate reference entries consolidated; physical decisions pending.
 **Status:** Planning only. No application code, CI workflow, build dispatch, release or default changes authorized by this document.
 **Supersession:** Earlier Plan J was removed by daabbd9cc5dff56ab672c6aaa06583f92a216945. Do not silently restore its previous mobile recommendations.
 
@@ -11,7 +11,7 @@
 
 TCL 55C655 Android TV has visible Track Map/Timing Tower lag and video problems even with one feed. With overlays disabled, multiple feeds can play. Prioritize single-feed smooth video AND smooth accurate HUD, then preserve 1–8 supported feeds with OFF/MAP/TOWER/BOTH scopes. Pitwall Cast from S22 Ultra has laggy map motion on TV receiver; investigate timing and rendering separately. TV battery is irrelevant, but RAM, CPU/GPU, thermal throttling, frame consistency and long-race stability matter. Do not silently reduce video quality, motion rate or feature fidelity.
 
-The owner agreed eight selectable TV settings profiles and a common modular foundation. All eight must also be accessible on mobile for cross-device physical testing. Mobile-specific presets and battery-focused selection remain under discussion, not approved defaults. Future one-second overtake popups and other race events must fit this architecture; this TV section defines compatibility and integration contracts, not unconditional authorization to implement future events.
+The owner agreed a common modular foundation and both device menus. After merging Current/Original/Standard, seven TV choices and eight mobile choices are planned, including Custom in each. Both menus are available on both devices. Mobile selection considers actual battery drain, memory, CPU/thermal, visual and video performance. No experimental preset is an approved default. Future one-second overtake popups and other race events must fit this architecture; this TV section defines compatibility and integration contracts, not unconditional authorization to implement future events.
 
 ## 2. Preserve existing functionality
 
@@ -50,32 +50,31 @@ Common foundation, NOT an additional settings option. Existing authorized playba
 
 Audit actual production call sites before coding: TrackMap.kt has static graphics layer/retained foreground; OverlaySpriteRenderer.kt native nodes and GL worker; TvTowerRow.kt dirty-region RenderNodes; HudPanelSurface.kt separate SurfaceControlViewHost. Follow OverlayGlSprites, HudCombinedRawSurface, OverlayHudScheduler, HudMediaClock, PlanIHudResearch, Viewer, Laptop, AppState and receiver routes. Some experimental wiring is test-only. Reuse existing implementation, trace activation, avoid copying instrumentation host into production.
 
-## 5. J-TV-B — Eight settings profiles (agreed order)
+## 5. J-TV-B — Seven TV settings choices after reference consolidation
 
 | ID | Display name | Map | Tower | Exact preset or contract |
 |---|---|---|---|---|
-| J-TV-00 | Current / Original | Existing production | Existing production | Exact pre-Plan-J behavior and existing choices |
+| J-TV-00 | Current / Original / Standard | Existing production | Existing production | Shared original selector; exact pre-Plan-J behavior and preferences |
 | J-TV-01 | Preferred Granular Hybrid | Retained static circuit, dedicated GLES moving markers, reusable assets | Independent HWUI with retained/dirty updates | Proposed integrated combination; not exact measured preset |
 | J-TV-02 | GLES + HWUI | Dedicated GLES | Independently hosted Compose/HWUI | plan_pair_gles_hwui; panelStrategy=4 |
 | J-TV-03 | GLES + Atlas + Instancing + Native | GLES + atlas + instancing | Native View/RenderNode | hybrid_gles_native; atlas=true, instancing=true, coordinated=false, fineTower=false |
 | J-TV-04 | Optimized Game Engine + HWUI | GLES + atlas + instancing + coordinated scheduling | Independently hosted Compose/HWUI | plan_pair_engine_hwui; panelStrategy=4, fineTower=true requested as tested |
 | J-TV-05 | Native + HWUI | Native View/RenderNode | Independently hosted Compose/HWUI | plan_pair_native_hwui; panelStrategy=4 |
-| J-TV-06 | Standard Compose | Compose FULL | Standard Compose tower | Explicit compose benchmark reference |
 | J-TV-07 | Custom Configuration | User-selected supported techniques | User-selected supported techniques | Versioned configuration vector |
 
-J-TV-00 stays default until physical signoff and explicit owner approval. Audit and freeze actual production resolution rules and user settings before changes. If identical to Standard Compose for a particular workload, document that equivalence; never manufacture a difference. If exact legacy cannot be preserved, retain old APK as external reference, disclose differences, never falsely label changed behavior original.
+J-TV-00 stays default until physical signoff and owner approval. Remove standalone J-TV-06 Standard Compose menu entry; preserve evidence identity and migration alias. Source check: OverlaySpriteRenderer.kt OverlayRendererMode.fromPreference defaults to COMPOSE when absent/invalid; Settings.kt lines 50–54 persists selected overlayRendererMode; TrackMap.kt lines 786–795 and Laptop.kt line 271 route production through hudPanelMode with interaction/layout/opacity conditions. Default backend is Compose, but exact legacy preferences and harness equivalence are not proved identical for every workload. Audit/freeze actual legacy resolution and saved preferences, including preexisting non-Compose choices. Explicit Compose FULL/default-row benchmark vector remains available through Custom if different from legacy. If exact legacy cannot be preserved, retain old APK as external reference and disclose differences. Never falsely label changed behavior original.
 
 J-TV-01 is a proposed distinct granular integration, initially atlas/instancing off unless exact manifest approved otherwise. Use existing static layer/cache and independently paced moving foreground with shared clock and dirty tower. Do not force Android RenderNode into GL or double-compose static layers. Define exact effective flags and distinguish it from J-TV-02 before implementation. If existing GLES/HWUI already implements all proposed techniques, acknowledge equivalence or identify meaningful distinct optimization; do not claim an unmeasured improvement or invent a duplicate engine. Native tower alternative available in Custom. This design detail remains a checkpoint, not an agreed measured winner.
 
-J-TV-02 primary validation candidate for consistent single-feed results, not default. J-TV-03 serious performance challenger with sustained memory concern, preserve exact measured flags. J-TV-04 selective game-engine techniques, not raw game-engine tower; fineTower may be inactive/not applicable with HWUI, report actual activation. J-TV-05 lower CPU fallback, not guaranteed best. J-TV-06 separate benchmark-style control.
+J-TV-02 primary validation candidate for consistent single-feed results, not default. J-TV-03 serious performance challenger with sustained memory concern, preserve exact measured flags. J-TV-04 selective game-engine techniques, not raw game-engine tower; fineTower may be inactive/not applicable with HWUI, report actual activation. J-TV-05 lower CPU fallback, not guaranteed best. Standard Compose retained in evidence and available through Custom, not separate menu.
 
 panelStrategy=4 tower only; 1 each enabled panel independently; 2 combined; 3 map only. HWUI here is SurfaceControlViewHost-backed Compose, not a Native tower or proof of GPU-only work. Map-only/tower-only/off profiles must resolve active components independently; do not allocate a disabled panel merely to match preset name.
 
 ## 6. J-TV-C — Settings and cross-device policy
 
-Settings > Advanced > Android TV Rendering, eight named choices in order above, exclusive radio/dropdown. Show requested and actual effective configuration/flags, description, unavailable capability, fallback reason. Apply, Cancel, Restore Original and Restore Last Working Configuration. Optional Reset to Recommended explicitly selects J-TV-02; never automatically promote. Store stable IDs, versioned preferences, atomic migration, unknown-ID recovery. Preserve prior user settings, independent of decoder/quality/layout. No reinstall/rebuild to compare.
+Settings > Advanced > Android TV Rendering, seven named choices in order above, exclusive radio/dropdown. Show requested and actual effective configuration/flags, description, unavailable capability, fallback reason. Apply, Cancel, Restore Original and Restore Last Working Configuration. Optional Reset to Recommended explicitly selects J-TV-02; never automatically promote. Store stable IDs, versioned preferences, atomic migration, unknown-ID recovery. Preserve prior user settings, independent of decoder/quality/layout. No reinstall/rebuild to compare.
 
-All eight also selectable on phone; future mobile presets also accessible on TV after separately agreed. Receiver selection independent of sender. Clear device recommendation without forcing device-based exclusions. Actual API/graphics/DRM/layout capability restrictions visible. Touch/DPAD, accessible text, focus, back and remote behavior. Same APK.
+All seven TV choices also selectable on phone; all eight mobile choices in section 14 accessible on TV. Identical vectors share canonical implementation; menu names are aliases, not separate engines. Receiver selection independent of sender. Clear device recommendation without forcing device-based exclusions. Actual API/graphics/DRM/layout capability restrictions visible. Touch/DPAD, accessible text, focus, back and remote behavior. Same APK.
 
 Custom controls: map Compose/retained Compose/Native/GLES/game-engine; tower Compose/independent HWUI/Native/supported GLES; map/tower/both-independent/combined surface strategies; individual retained circuit/marker/tower regions; texture atlas; instancing; coordinated scheduler; dirty rows/offscreen row; supported research extras (raw markers/full raw/combined raw, Swappy, ADPF, EGL damage, fine tower). Validate applicability/dependencies. Experimental extras off unless explicitly selected/exact preset; static-only/dots-only/sample-only diagnostics not production. Shared essential media clock cannot be disabled. Save Custom separately, don't mutate named presets. Support previously measured plain GLES+Native, retained Compose+Native, retained Compose+HWUI, native/native, combined HWUI and mobile alternatives without creating unapproved defaults. No unsupported state masquerading as active.
 
@@ -87,7 +86,7 @@ Retain and audit existing compact HEVC, native arenas, JNI buffers, async storag
 
 ## 8. J-TV-E — Pitwall Cast
 
-Native receiver owns profile and effective settings; same eight choices, optional receiver override independent of TV local and phone sender. Control-only phone should retire unnecessary local playback/rendering without disturbing required transport; preserve screen-off control and no unintended background local play. Version/capability negotiate any receiver control changes; older receiver graceful fallback. Preserve authorized protected and clear routes, existing baked capture safety and Google Cast video-only consent. No unauthorized secure capture or receiver deployment.
+Native receiver owns profile and effective settings; all unique supported choices from both menus, optional receiver override independent of TV local and phone sender. Control-only phone should retire unnecessary local playback/rendering without disturbing required transport; preserve screen-off control and no unintended background local play. Version/capability negotiate any receiver control changes; older receiver graceful fallback. Preserve authorized protected and clear routes, existing baked capture safety and Google Cast video-only consent. No unauthorized secure capture or receiver deployment.
 
 Separate video timing and rendering. Existing publisher position interval 200ms, tower normally 500ms, full refresh 5s; receiver prediction horizon 600/1200ms, freshness checks. Prior clock displacement ~10.56s exceeds horizon. Recheck sender/receiver media-clock mapping, clock probes, epoch/seek/playback identity, packet age/jitter/order, stale intervals, prediction saturation, actual local draw/presentation. Do not simply increase extrapolation or refresh frequency. Bounded prediction and recovery/full refresh, no fabricated future movement. Keep transport and storage leases bounded. Test S22->TCL, one feed BOTH first, all profiles where supported, MAP/TOWER/OFF, seek/pause/reconnect/controller screen off and targeted 4/8 multifeed route regression. Receiver profile can differ from local TV winner. A smoother renderer cannot fix stale coordinates alone.
 
@@ -97,12 +96,12 @@ Reserve independent event overlay layer using normalized existing SignalR timing
 
 ## 10. J-TV-G — Validation coverage and CI
 
-All eight profiles usable with 1–8 feeds where actual route/source admitted, all scopes OFF/MAP/TOWER/BOTH; not claim 8 x 8 x 4 measured winners. Coverage grid explicitly record PASS/FAIL/UNSUPPORTED/INACTIVE/INCONCLUSIVE, reason and provenance. Custom is a vector, test valid representative combos and dependency boundaries rather than infinite Cartesian matrix. OFF shared equivalent paths may reuse evidence only after proving identical activation/owners/route, not blindly duplicate long playback. Single-feed passthrough vs multifeed Rust separate. Preserve multiple-decoder correctness without conflating performance measurements.
+All selectable profiles usable with 1–8 feeds where actual route/source admitted, all scopes OFF/MAP/TOWER/BOTH; not claim the full matrix has measured winners. Resolve and deduplicate equivalent vectors before scheduling. Coverage grid explicitly record PASS/FAIL/UNSUPPORTED/INACTIVE/INCONCLUSIVE, reason and provenance. Custom is a vector, test valid representative combos and dependency boundaries rather than infinite Cartesian matrix. OFF shared equivalent paths may reuse evidence only after proving identical activation/owners/route, not blindly duplicate long playback. Single-feed passthrough vs multifeed Rust separate. Preserve multiple-decoder correctness without conflating performance measurements.
 
 | Phase | Required coverage |
 |---|---|
 | Functional / activation | All named profiles and representative Custom; 1–8 counts and four scopes, short route/lifecycle checks, both phone and TV test guests |
-| Single-feed decision priority | Original and Compose reference, all fixed contenders, BOTH then MAP/TOWER/OFF; SD576/HD704/FHD1088 as supported, 50fps, 1x |
+| Single-feed decision priority | Original and explicit Compose through Custom if distinct, all unique fixed contenders, BOTH then MAP/TOWER/OFF; SD576/HD704/FHD1088 as supported, 50fps, 1x |
 | Multifeed | 4 and 8 feeds BOTH, MAP/TOWER/OFF where supported; cover 2,3,5,6,7 via functional screen and targeted comparable perf windows, identify missing exact evidence rather than infer winner |
 | Switching and retirement | Every preset, switch and back, toggles, layout, seek/pause, failure/rollback, no stale owners |
 | Repeats and stress | Narrow strongest qualified contrasts, independent alternating/reversed blocks, 120s screen; targeted 10min stress and memory stability |
@@ -113,7 +112,7 @@ Use exact source/APK/fixture/guest/harness dependency IDs. Reuse compatible gree
 
 ## 11. J-TV-H — Physical testing and diagnostics
 
-Same installable APK on TCL and S22. On TV first test original/standard and all fixed candidates at one feed BOTH. Matched same source, position, quality/fps, layout, software DRM, display/refresh, network, temperature and duration. Test same profile OFF/MAP/TOWER/BOTH. Then 4/8 and intermediate 2,3,5,6,7 as supported; screen first, narrow contenders to avoid huge manual workload. Compare top contenders and original in independent alternating/reversed blocks (propose three, 120s each), targeted 10min stress. Add specific longer evidence only if necessary. For local and Cast independent choices. On phone cross-device compare TV profiles alongside pending agreed mobile options; battery testing to be specified separately. Live smoke and reproducible archive testing, actual authorized protected playback, no forced unsupported route. DPAD, layouts, seek, pause, playback controls and quality check. Keep current/original for recovery.
+Same installable APK on TCL and S22. On TV first test original/standard and all fixed candidates at one feed BOTH. Matched same source, position, quality/fps, layout, software DRM, display/refresh, network, temperature and duration. Test same profile OFF/MAP/TOWER/BOTH. Then 4/8 and intermediate 2,3,5,6,7 as supported; screen first, narrow contenders to avoid huge manual workload. Compare top contenders and original in independent alternating/reversed blocks (propose three, 120s each), targeted 10min stress. Add specific longer evidence only if necessary. For local and Cast independent choices. On phone cross-device compare TV profiles alongside mobile options in section 14; follow mobile battery protocol below. Live smoke and reproducible archive testing, actual authorized protected playback, no forced unsupported route. DPAD, layouts, seek, pause, playback controls and quality check. Keep current/original for recovery.
 
 Capture via phone-run start/stop or guided sequence, wireless ADB/aShell/Bugjaeger; no PC. Bounded duration, stale capture cleanup, no hanging stop. Export manifest/raw hashes, profile requested/effective, APK/source/device/ABI, codec/DRM, route and feed count/qualities/fps, scope, refresh/temp, timings, PSS/RSS, Java/native/graphics/allocator, owner lifetimes, CPU/GC, thermal, video callbacks/latches/unique submits/drops, frame timeline/presentation where accessible, startup/seek/buffer, map freshness/motion/draw/swap, tower update/draw, Cast age/clock/prediction and popup counters. Physical scanout/codec/GPU metrics UNKNOWN where unavailable, not zero. No protected capture bypass. Owner's observed map/tower and video smoothness required in report. Compare baseline, median/P95/end/peak and growth, separate starting memory and cache conditions. Do not call all stage timings physical FPS.
 
@@ -126,7 +125,7 @@ Mandatory: correct requested/effective activation, full features and accurate la
 | Work | Description | Status |
 |---|---|---|
 | J-TV-A | Source/requirements traceability and modular architecture | Planned |
-| J-TV-B | Exact eight profiles and legacy reference | Planned |
+| J-TV-B | Seven choices, deduplicated presets and legacy reference | Planned |
 | J-TV-C | Settings, custom toggles, cross-device/receiver persistence | Planned |
 | J-TV-D | Production routing, safe switching, memory and HUD ownership | Planned |
 | J-TV-E | Cast receiver profiles and timing investigation | Planned |
@@ -137,8 +136,67 @@ Mandatory: correct requested/effective activation, full features and accurate la
 
 Audit all 28 HUD/B972/R4 obligations with actual sources/tests, preserve all previous functions. Work in substantial consolidated batches after approval, no isolated repeated builds. Coding completion separate from CI and physical signoff. Exact granular profile vector needs design/source audit, not presumed independent measured candidate.
 
-## 14. Mobile section — discussion pending, not approved implementation
+## 14. J-MOB-A — Agreed mobile menu and objectives
 
-Owner asked whether mobile investigation included multifeed and four overlay scopes. It did: accepted logical video references across 1–8 feeds OFF/MAP/TOWER/BOTH; not all exact candidate vectors tested at each count. Candidate discussion includes granular hybrid, retained Compose, GLES/HWUI, game-engine/HWUI, Compose/HWUI, GLES+atlas+plain Native tower (plan_pair_atlas_plain: atlas=true, plainTower=true, no instancing). This last differs from TV hybrid_gles_native. These are provisional discussion options only; do not lock or silently restore prior mobile ranking. Require actual battery measurement (no verified energy winner), sustained memory, CPU/thermal and smoothness non-regression; all TV profiles selectable on mobile as agreed. Complete mobile list and battery protocol after owner confirms. Keep current/original default.
+Settings > Advanced > Mobile Rendering. Eight choices in order, no standalone Standard Compose duplicate. Current/Original/Standard default until physical signoff and owner approval. Both menus accessible on both devices in the same APK.
 
-End of replacement Plan J (TV scope).
+| ID | Display name | Map | Tower | Exact tested vector or proposed contract |
+|---|---|---|---|---|
+| J-MOB-00 | Current / Original / Standard | Existing production | Existing production | Alias J-TV-00; preserve device's own original preferences |
+| J-MOB-01 | Granular Hybrid | Selective retained circuit/marker work | Lightweight independent changed-region tower | Proposed integration; alias J-TV-01 if effective vector identical |
+| J-MOB-02 | Retained Compose | Compose RETAINED foreground | Standard Compose | plan_map_retained; COMPOSE/COMPOSE, foreground=RETAINED |
+| J-MOB-03 | GLES + HWUI | Dedicated GLES | Independently hosted Compose/HWUI | Alias J-TV-02; plan_pair_gles_hwui; panelStrategy=4 |
+| J-MOB-04 | Game Engine + HWUI | GLES + atlas + instancing + coordinated scheduling | Independently hosted Compose/HWUI | Alias J-TV-04; plan_pair_engine_hwui; panelStrategy=4, fineTower=true requested |
+| J-MOB-05 | Compose + HWUI | Compose FULL | Independently hosted Compose/HWUI | plan_pair_compose_hwui; panelStrategy=4 |
+| J-MOB-06 | GLES + Atlas + Plain Native | GLES + texture atlas, no instancing | Plain Native tower | plan_pair_atlas_plain; GLES/NATIVE, atlas=true, plainTower=true; other experimental flags off |
+| J-MOB-07 | Custom Configuration | User-selected supported renderer and flags | User-selected supported renderer and flags | Shared Custom editor and validated vector J-TV-07 |
+
+Phone visually works well even with eight feeds according to owner; this is minimum non-regression, not a reason to avoid efficiency gains. Improve memory, frame consistency, CPU/GC, heat, battery and future event headroom. No unconditional device-only backend or rebuild to switch. TV J-TV-03 atlas+instancing+Native and J-TV-05 Native+HWUI remain available on phone via TV menu. Mobile J-MOB-06 differs from TV J-TV-03: no instancing and plainTower=true. Retained Compose differs from standard; HWUI is not Native tower.
+
+Define exact granular profile before implementation; reuse existing static caches, shared timing, selective dynamic rendering, dirty tower rows and bounded reusable assets. Aim for demonstrably distinct low-overhead integration, not more layers for their own sake. If J-MOB-01 or J-TV-01 resolves to existing profile for all supported workloads, alias/consolidate rather than invent duplicate. Preserve distinct functionality, disclose further deduplication and seek owner approval of actual final vectors. No claim of improvement until exact combination tested.
+
+## 15. J-COM-A — Canonical registry and duplicate elimination
+
+Seven TV and eight mobile menu choices including merged baseline and Custom per menu. One registry, one implementation, both devices. Preserve explicit Compose reference through Custom when distinct from original. J-TV-06 historical ID remains readable and maps to explicit Compose vector, not blindly to user's saved legacy choice. Preserve all research evidence. Alias GLES/HWUI and Engine/HWUI across menus; common baseline and Custom; granular shared only if identical. Persist one active selection per playback role (local, optional receiver override); two menus cannot have conflicting active configurations. Selecting same canonical preset in either updates active display. Independent device preferences. Restore Original affects rendering only, never account/DRM/quality/layout.
+
+Normalize full effective vector: map/tower backend, foreground, rowOffscreen, panelStrategy, plainMap/plainTower/fullTowerRedraw, atlas, instancing, coordinated, fineTower, raw/full/combined, damage, Swappy, ADPF, clock/lifecycle/surface policy; include route, visibility and device capability. Inactive requested flags not distinct active performance cases. Profiles may differ in BOTH and coincide in MAP/TOWER/OFF. Deduplicate only with proved equivalence and exact evidence identity. Report alias table, actual active flags and cases eliminated. No duplicate engines, workers, decoders or tests because names differ. TV source definitions J-TV-02/03/04/05 have distinct flags. Original Compose equivalence is conditional on real preferences and production path. Granular vs GLES/HWUI remains source/design checkpoint; audit actual hosting, static reuse, scheduling and lifetime before coding. Never create artificial differences solely to keep option count; report verified duplicates before final UI signoff.
+
+## 16. J-MOB-B — Mobile evidence and performance validation
+
+Prior investigation covered 1–8 feed counts, OFF/MAP/TOWER/BOTH, focused four-feed and independent repeat/endurance. Not every exact candidate vector measured at every count. Prior audit reported 940 accepted logical mobile video references excluding HUD-only; not independent runs; rederive counts if used as acceptance evidence. Four-feed 120s SD576 50fps BOTH contrasts against own warm matched controls (prior audit; verify raw report):
+
+| Candidate | Peak PSS | End PSS difference MiB | CPU | Video throughput | Max gap reduction |
+|---|---:|---:|---:|---:|---:|
+| Retained Compose | -18.4% | -10.9 | +1.7% | +0.8% | +6.6% |
+| GLES + HWUI | -23.5% | -9.2 | +9.0% | +0.6% | +18.2% |
+| Game Engine + HWUI | -25.5% | -8.4 | +11.2% | +3.0% | +24.5% |
+| Compose + HWUI | +0.7% | -15.0 | -3.0% | -3.3% | +4.8% |
+| GLES + Atlas + Plain Native | +3.8% | -12.3 | -0.8% | -1.4% | +11.1% |
+| Granular Hybrid | Not measured | Not measured | Not measured | Not measured | Not measured |
+
+Five measured candidates passed corrected screening, not physical acceptance. Peak PSS confounded by start. Prior sampled median PSS recheck retained +6.0%, GLES/HWUI +5.2%, Engine/HWUI +1.4%, Compose/HWUI +2.5%; no sustained memory improvement inferred from endpoint alone. Eight-feed repeats atlas map throughput +7.2%, CPU +8.3%, end PSS +1.1%; instanced atlas throughput +4.6%, CPU +11.4%, end -3.8%. Full raw HUD higher RAM and raw tower throughput regression. Raw variants only experimental Custom where supported. Benefits not additive by assumption. Exact winner undecided.
+
+Phone 1–8 feed counts, all four scopes, admitted source only. Primary four/eight-feed BOTH performance screens, one feed and MAP/TOWER/OFF isolation; intermediate counts functional and targeted performance gaps. All unique named TV and mobile presets on both devices. Preserve portrait/landscape, controls/layouts, 60/120Hz adaptive and existing features. Same 1x, 120s screens, independent alternating/reversed matched blocks, targeted 10min stress; reuse compatible green evidence, not another full campaign. Narrow contenders after screen. Measure actual presentation when available, stage times separately, median/P95/peak/end/growth PSS, CPU/GC, thermal and owner observations. Require visual/video non-regression plus repeatable useful efficiency/performance gain. No silent quality reduction; no default promotion from emulator.
+
+## 17. J-MOB-C — Actual battery and thermal testing
+
+Battery drain explicit mobile selection factor; TV battery excluded. CPU/GC/PSS/GPU proxies do not prove battery drain. Prior audit 3493 of 3589 logical PASS references energyDeltaNWh=UNAVAILABLE, 96 absent; no usable direct energy result. Reproduce raw counts as necessary. No verified battery winner or invented saving.
+
+- Bounded opt-in capture on physical S22 via phone-run scripts/app diagnostics. Android BatteryManager remaining energy nWh if supported; otherwise validated charge counter microAh, voltage and signed current integration over monotonic time. Handle unavailable sentinels, missing readings, sign, units, resets, quantization and charging. Report whole-device discharge energy mWh, average power mW, charge mAh and coarse battery percentage separately when supported. No unsupported app-only attribution, no override of battery management, PC or meter requirement.
+- Unplug, wireless ADB/on-device capture, comparable battery state/start temperature, same manual brightness/refresh mode (60/120Hz separately when relevant), source/time, quality/fps, audio, network, feeds/scope/layout. Record thermal status, temperature and CPU/GPU/codec frequencies if exposed. Minimize unrelated background workload without changing app semantics. Never pool charging/mismatched display conditions; unchanged coarse counter not zero drain.
+- Screen unique candidates first for correctness/smoothness/memory/CPU; qualified candidates vs original at representative 4/8 BOTH, one feed/isolation if useful. Three independent alternating/reversed matched blocks initially 10min each for energy, longer targeted only if noise/quantization requires. Match temperature and actual playback quality; no stalling to save power. Measure popup off/on and controller-only Pitwall Cast screen-off separately when applicable.
+- Report individual block and median energy/power, variability, thermal and smoothness. Among candidates passing mandatory functional/video/visual non-regression, prefer least reproducible battery drain with meaningful efficiency or performance improvement. If indistinguishable within repeatability, classify inconclusive and use other frozen criteria. Meaningful tradeoff requires owner approval, no shifting criteria after results. CI checks parsing/capture, physical phone proves energy.
+
+## 18. Consolidated implementation and acceptance ledger
+
+| Work package | Scope | Status |
+|---|---|---|
+| J-COM-A | Shared canonical registry, aliases, no duplicate options/workloads | Planned |
+| J-MOB-A | Eight mobile choices, cross-device settings and exact baseline | Planned |
+| J-MOB-B | Mobile routing, memory, multifeed performance | Planned |
+| J-MOB-C | Battery/thermal capture, physical comparison and decision | Planned |
+| J-TV-A through J-TV-I | TV, Cast, modular architecture, future overlay compatibility and validation | Planned / rules defined |
+
+Both menus available on both devices. One shared implementation and one APK. Physical tests decide separately for mobile, TV local and Cast receiver. Keep original/manual selection. Future event compatibility per section 9; overtake UX and separate feature scope approval remain required. Documentation only; no coding/test execution/new build/default change authorized by this commit. Approval before implementation; no main merge.
+
+End of updated Plan J.
