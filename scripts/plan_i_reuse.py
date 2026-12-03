@@ -35,6 +35,7 @@ RUNNER_ONLY={
     "scripts/plan_i_physical.py","scripts/test_plan_i_physical.py",
     "scripts/plan_i_functional.py","scripts/test_plan_i_functional.py",
     "scripts/plan_i_tranche.py","scripts/test_plan_i_tranche.py","scripts/test_plan_i_reuse.py",
+    "scripts/run_plan_i_worker.sh","scripts/test_plan_i_worker_launch.py",
     "scripts/test_plan_i.py","scripts/test_plan_i_campaign.py",
     "scripts/test_plan_i_continuous.py","scripts/test_ci_resume.py",
     "scripts/test_ci_adaptive.py","scripts/test_ci_workers.py",

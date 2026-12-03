@@ -3086,12 +3086,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: |
-            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
-              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            else
-              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            fi
+          script: bash scripts/run_plan_i_worker.sh "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3190,12 +3185,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: |
-            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
-              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            else
-              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            fi
+          script: bash scripts/run_plan_i_worker.sh "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3294,12 +3284,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: |
-            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
-              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            else
-              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            fi
+          script: bash scripts/run_plan_i_worker.sh "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3398,12 +3383,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: |
-            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
-              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            else
-              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            fi
+          script: bash scripts/run_plan_i_worker.sh "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3502,12 +3482,7 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: |
-            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
-              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            else
-              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
-            fi
+          script: bash scripts/run_plan_i_worker.sh "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
