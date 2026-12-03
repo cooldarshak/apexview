@@ -85,7 +85,8 @@ def matched(job,rows):
         if len(a)!=1 or len(b)!=1 or not(active(a[0]) and active(b[0])):
             issues.append("INCOMPLETE_ACTIVE_MATCHED_EVIDENCE");continue
         a,b=a[0],b[0]
-        if (a.get("fixtureSha256")!=b.get("fixtureSha256") or a.get("route")!=b.get("route") or
+        if (a.get("measurement_identity")!=b.get("measurement_identity") or
+            a.get("fixtureSha256")!=b.get("fixtureSha256") or a.get("route")!=b.get("route") or
             a.get("hardwareProof")!=b.get("hardwareProof") or
             a["metrics"].get("displayHz")!=b["metrics"].get("displayHz") or
             a.get("measurement_protocol")!=b.get("measurement_protocol") or
@@ -99,6 +100,9 @@ def matched(job,rows):
         order=[c["variant"] for c in expected if c["block"]==block]
         pairs.append(dict(block=block,order=order,publication=publication,
             deltas={k:metric_delta(a["metrics"],b["metrics"],k,v[0]) for k,v in METRICS.items()}))
+    if len({seal(r.get("measurement_identity")) for r in rows if active(r)})>1:
+        issues.append("DISTINCT_APK_IDENTITIES_NO_CROSS_EPOCH_POOLING")
+        pairs=[]
     summaries={}
     for key,(mode,limit,direction) in METRICS.items():
         vals=[p["deltas"][key] for p in pairs if p["deltas"][key] is not None]
@@ -126,6 +130,9 @@ def matched(job,rows):
     # cannot establish repeat variance.
     return dict(job=job["id"],candidate=candidate,control=job["control_variant"],
         workload=workload(job),kind=job["kind"],expected=len(expected),qualified=2*len(pairs),
+        measurement_identities=sorted({seal(r.get("measurement_identity")) for r in rows}),
+        original_measurement_identities=[r.get("measurement_identity") for i,r in enumerate(rows)
+            if all(r.get("measurement_identity")!=p.get("measurement_identity") for p in rows[:i])],
         pairs=pairs,metrics=summaries,issues=sorted(set(issues)),
         status="INCONCLUSIVE_OR_ESCALATE" if issues else "MATCHED_ACTIVE_EVIDENCE",
         promotion="PHYSICAL_FUNCTIONAL_AND_CROSS_WORKLOAD_ACCEPTANCE_REQUIRED")
@@ -139,8 +146,8 @@ def screen_comparisons(job,rows):
     ref=references[0];out=[]
     for r in rows:
         if not active(r) or r["case"]["variant"]==job["control_variant"]:continue
-        if (r.get("fixtureSha256"),r.get("route"),r["metrics"].get("displayHz"),rust.publication_label(r)) != (
-            ref.get("fixtureSha256"),ref.get("route"),ref["metrics"].get("displayHz"),rust.publication_label(ref)):continue
+        if (r.get("measurement_identity"),r.get("fixtureSha256"),r.get("route"),r["metrics"].get("displayHz"),rust.publication_label(r)) != (
+            ref.get("measurement_identity"),ref.get("fixtureSha256"),ref.get("route"),ref["metrics"].get("displayHz"),rust.publication_label(ref)):continue
         if continuous.eligible(job) and (r.get("observation_id","").rsplit(":",1)[0]!=ref.get("observation_id","").rsplit(":",1)[0] or not r.get("observation_id")):continue
         deltas={k:metric_delta(r["metrics"],ref["metrics"],k,v[0]) for k,v in METRICS.items()}
         if job["feeds"]==0:
@@ -148,7 +155,8 @@ def screen_comparisons(job,rows):
             deltas["hud_cpu_ms"]=metric_delta(r["metrics"],ref["metrics"],"cpuMs","relative")
         out.append(dict(job=job["id"],candidate=r["case"]["variant"],control=job["control_variant"],
             workload=workload(job),deltas=deltas,qualification="SCREEN_ONLY_NOT_INDEPENDENT_REPEATS",
-            publication=rust.publication_label(r,ref),candidate_hud=hud_metrics(r),control_hud=hud_metrics(ref)))
+            publication=rust.publication_label(r,ref),candidate_hud=hud_metrics(r),control_hud=hud_metrics(ref),
+            measurement_identity=r.get("measurement_identity")))
     return out
 
 def hud_metrics(row):
@@ -205,6 +213,9 @@ def comparison_report(jobs,results,historical):
             if kind not in a:issues.append(kind.upper()+"_MISSING")
             else:issues.extend(a[kind]["issues"])
         screened=screen_results[k]
+        identities={seal(r.get("measurement_identity")) for r in screened if active(r)}
+        for item in a.values():identities.update(item.get("measurement_identities",[]))
+        if len(identities)>1:issues.append("DISTINCT_APK_IDENTITIES_NO_CROSS_EPOCH_PROMOTION")
         if k in planned_screens and not screened:issues.append("SCREEN_NOT_EXECUTED")
         if screened and not any(active(r) for r in screened):issues.append("NO_ACTIVE_SCREEN_OBSERVATION")
         if any(hud_metrics(r)["geometry_violations"] for r in screened):issues.append("MAP_GEOMETRY_VIOLATION")

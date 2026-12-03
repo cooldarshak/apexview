@@ -61,7 +61,7 @@ def prioritize(unit,lookup):
     else:tier=3
     return (tier,0 if j["kind"]=="screen" else 1 if j["kind"]=="repeat" else 2,unit["key"])
 
-def make_schedule(jobs,verified=None,max_workers=MAX_WORKERS,budget=MAX_SECONDS,reserve=RESERVE_SECONDS):
+def make_schedule(jobs,verified=None,max_workers=MAX_WORKERS,budget=MAX_SECONDS,reserve=RESERVE_SECONDS,repair=None):
     verified=verified or {}
     full=units(jobs);lookup={j["id"]:j for j in jobs}
     require(set(verified)<=set(u["key"] for u in full),"unknown reused unit")
@@ -73,7 +73,9 @@ def make_schedule(jobs,verified=None,max_workers=MAX_WORKERS,budget=MAX_SECONDS,
     # Pack stable complete units; one emulator per worker and homogeneous
     # guest per bin. Separate stages only as labels; all selected jobs run
     # concurrently without dependency barriers between independent evidence.
-    pending=sorted((u for u in full if u["key"] not in verified),key=lambda u:prioritize(u,lookup))
+    repair=set(repair or ())
+    require(repair<=set(u["key"] for u in full),"unknown repair unit")
+    pending=sorted((u for u in full if u["key"] not in verified),key=lambda u:(u["key"] not in repair,prioritize(u,lookup)))
     # Reserve one feasible unit per stage/guest before filling bins, so
     # a priority TV backlog cannot starve phone, breadth or stress.
     seeds={}
@@ -81,7 +83,7 @@ def make_schedule(jobs,verified=None,max_workers=MAX_WORKERS,budget=MAX_SECONDS,
         if u["seconds"]+WORKER_SETUP_SECONDS>cap:continue
         k=(u["stage"],u["profile"])
         old=seeds.get(k)
-        if old is None or (u["stage"]=="breadth" and lookup[u["jobs"][0]]["quality"]=="mixed"
+        if old is None or (old["key"] not in repair and u["stage"]=="breadth" and lookup[u["jobs"][0]]["quality"]=="mixed"
             and lookup[old["jobs"][0]]["quality"]!="mixed"):seeds[k]=u
     first=list(seeds.values())
     seedkeys={u["key"] for u in first}
@@ -182,19 +184,43 @@ def source_disposition(row,job,case):
         original_job=row.get("original_job",row["job"]),original_case=row.get("original_case",row["case"]),
         evidence_disposition="REUSED_SOURCE_ADMISSION_NOT_MEASUREMENT")
 
+def complete_unit_rows(unit,rows,lookup):
+    expected={(jid,c["id"]) for jid in unit["jobs"] for c in rust.cases(lookup[jid])}
+    measured=[r for r in rows if r["job"]["id"] in unit["jobs"]]
+    actual={(r["job"]["id"],r["case"]["id"]) for r in measured}
+    if len(measured)!=len(expected) or actual!=expected or not all(r["status"] in continuous.COMPLETE_STATUSES for r in measured):
+        return []
+    return measured
+
+def prior_measurement_identity(record,source,bundle,apks):
+    from plan_i_reuse import (PRE_RAW_GATE_RUN,PRE_RAW_GATE_TOOLING,PRE_RAW_GATE_MEASURED,
+        PRE_RAW_GATE_QUALIFICATION)
+    if "measurement_identity" not in record:return dict(source=source,bundle=bundle,apks=apks)
+    require(record["run"]==PRE_RAW_GATE_RUN and record["source"]==PRE_RAW_GATE_TOOLING and
+        record["measurement_identity"]==PRE_RAW_GATE_MEASURED and
+        record["measurement_qualification"]==PRE_RAW_GATE_QUALIFICATION,"unknown prior harness revision")
+    return record["measurement_identity"]
+
+def verify_prior_selection(selection,record,source,bundle,apks):
+    identity=prior_measurement_identity(record,source,bundle,apks)
+    if "measurement_identity" in record:
+        require(selection["tooling"]==record["source"],"original tooling mismatch")
+    return verify_selection(selection,**identity)
+
 def recover(repo,reuse,source,bundle,apks,full_units,out):
     """Recover raw complete units across worker repacking. Revalidate original
     job/selection/artifact, raw seals and every case. Preserve original ID.
     Pilot comparisons that do not equal a full unit remain supplemental.
     """
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    accepted={};supplemental=[];rejected=[];selections={}
+    accepted={};supplemental=[];rejected=[];selections={};repair=set()
     full_lookup={j["id"]:j for j in campaign.extended_inventory()}
     for u in full_units:require(set(u["jobs"])<=set(full_lookup),"unknown full group")
     records=[(name,r) for name,rs in reuse.get("workers",{}).items() if name.startswith("plan-i-v2-worker-") for r in rs]
     # Only fresh green execution is accepted here. Copied/reused workers
     # are not independent runs; their original archives are considered first.
-    for name,record in sorted(records,key=lambda x:(x[1]["build"],x[0])):
+    full_keys={u["key"] for u in full_units}
+    for name,record in sorted(records,key=lambda x:("measurement_identity" in x[1],x[1]["build"],x[0])):
         run=record["run"]
         try:
             if run not in selections:
@@ -202,9 +228,14 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
                 a=catalog["plan-i-v2-selection"]
                 dest=out/("selection-"+str(run))
                 ci.download(repo,a,dest)
-                selection=verify_selection(ci.read(dest/"selection.json"),source,bundle,apks)
+                if "measurement_identity" in record:
+                    from plan_i_reuse import PRE_RAW_GATE_SELECTION
+                    require(all(a[k]==v for k,v in PRE_RAW_GATE_SELECTION.items()),"original selection artifact mismatch")
+                selection=verify_prior_selection(ci.read(dest/"selection.json"),record,source,bundle,apks)
                 selections[run]=(selection,a)
             selection,sel_artifact=selections[run]
+            identity=prior_measurement_identity(record,source,bundle,apks)
+            require(all(selection[k]==v for k,v in identity.items()),"mixed prior run identities")
             stage,worker=name.removeprefix("plan-i-v2-worker-").split("-",1)
             jobs=old_worker_jobs(selection,worker,stage)
             old_units=[u for u in selection_units(selection) if set(u["jobs"])<=jobs]
@@ -221,11 +252,22 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
             require(not (folder/"reuse-origin.json").exists(),"copied worker must use original evidence")
             old_jobs=[j for j in selection["jobs"] if j["id"] in jobs]
             rows,errors,_=campaign.collect_results(root,selection,old_jobs,{name:record})
-            require(not errors and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"] in continuous.COMPLETE_STATUSES for r in rows),"prior worker raw validation failed")
+            require(not errors and len(rows)==sum(len(rust.cases(j)) for j in old_jobs),"prior worker structural validation failed")
+            old_lookup={j["id"]:j for j in old_jobs}
+            complete_rows=[]
+            for prior in old_units:
+                measured=complete_unit_rows(prior,rows,old_lookup)
+                if measured:complete_rows.extend(measured)
+                elif record.get("conclusion")=="failure" and prior["key"] in full_keys:repair.add(prior["key"])
+            if record.get("conclusion","success")=="success":
+                require(len(complete_rows)==len(rows),"green worker has incomplete raw unit")
             for current,prior in matched:
+                if not complete_unit_rows(prior,complete_rows,old_lookup):continue
                 accepted[current["key"]]=dict(record=record,selection_artifact={k:sel_artifact[k] for k in ("id","name","digest","size_in_bytes")},
                     old_jobs=prior["jobs"],new_jobs=current["jobs"],folder=str(folder.relative_to(out)),selection=str((out/("selection-"+str(run))/"selection.json").relative_to(out)))
-            negative=admission_rows(rows)
+            # Source-only negatives from the old test epoch stay valid for
+            # their ORIGINAL units; do not infer unexecuted new-APK cases.
+            negative=admission_rows(complete_rows) if "measurement_identity" not in record else {}
             for current in full_units:
                 if current["key"] in accepted or "session" not in current:continue
                 k=source_admission_key(full_lookup[current["jobs"][0]])
@@ -239,7 +281,8 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
                     old_jobs=sorted(jobs),qualification="SAME_APK_PILOT_NOT_REPLACEMENT_FOR_LARGER_MATCHED_SESSION"))
         except (ValueError,KeyError,OSError,TypeError,StopIteration,RuntimeError,__import__("subprocess").SubprocessError) as exc:
             rejected.append(dict(record=record,reason=str(exc)[:500]))
-    return dict(accepted=accepted,supplemental=supplemental,rejected=rejected)
+    return dict(accepted=accepted,supplemental=supplemental,rejected=rejected,
+        repair=sorted(repair-set(accepted)))
 
 def prepare(source,bundle,out,reuse_manifest,prior_out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
@@ -257,7 +300,7 @@ def prepare(source,bundle,out,reuse_manifest,prior_out):
         budget=max(1,min(MAX_SECONDS,MAX_SECONDS-elapsed))
         reserve=min(budget,max(300,budget-MAX_WORKER_SECONDS))
         run_created=run["created_at"]
-    schedule=make_schedule(full,prior["accepted"],budget=budget,reserve=reserve)
+    schedule=make_schedule(full,prior["accepted"],budget=budget,reserve=reserve,repair=prior.get("repair",[]))
     selected={j for k in schedule["selected"] for j in schedule["units"][k]["jobs"]}
     jobs=[j for j in full if j["id"] in selected]
     sessions=[u["session"] for u in units(full) if "session" in u and set(u["jobs"])<=selected]
@@ -282,7 +325,7 @@ def read_plan(path,source,bundle=None):
     full=campaign.extended_inventory()
     a=p["schedule"]["assumptions"]
     require(p["schedule"]==make_schedule(full,p["prior"]["accepted"],max_workers=a["max_workers"],
-        budget=a["limit_seconds"],reserve=a["reserve_seconds"]),"tranche scheduling identity changed")
+        budget=a["limit_seconds"],reserve=a["reserve_seconds"],repair=p["prior"].get("repair",[])),"tranche scheduling identity changed")
     selected={j for k in p["schedule"]["selected"] for j in p["schedule"]["units"][k]["jobs"]}
     require(p["jobs"]==[j for j in full if j["id"] in selected],"tranche selected inventory changed")
     if bundle is not None:require(p["bundle"]==rust.digest(bundle) and p["apks"]==ci.actual_apks(),"tranche APK changed")
@@ -312,7 +355,7 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     full=campaign.extended_inventory();lookup={j["id"]:j for j in full};full_units={u["key"]:u for u in units(full)}
     prior_root=Path(prior_root)
     require(ci.read(prior_root/"prior-index.json")==p["prior"],"prior index changed")
-    current_origins={};provenance_errors=[];bad_workers=set()
+    current_origins={};provenance_errors=[];bad_workers=set();failed_workers=set()
     assigned={jid:"plan-i-v2-worker-"+stage+"-"+worker["id"]
               for stage,matrix in p["schedule"]["matrices"].items()
               for worker in matrix["include"] for jid in worker["jobs"]}
@@ -331,31 +374,49 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
             for worker in matrix["include"]:
                 name="plan-i-v2-worker-"+stage+"-"+worker["id"]
                 matches=[j for j in jobs if j["name"]=="Plan I "+stage+" "+worker["id"]]
-                if len(matches)!=1 or name not in artifacts or matches[0]["status"]!="completed" or matches[0]["conclusion"]!="success":
+                if len(matches)!=1 or name not in artifacts or matches[0]["status"]!="completed" or matches[0]["conclusion"] not in ("success","failure"):
                     bad_workers.add(name)
-                    provenance_errors.append("missing or unsuccessful worker: "+name)
+                    provenance_errors.append("missing or unqualified worker: "+name)
                 else:
-                    a=artifacts[name]
+                    a=artifacts[name];j=matches[0]
+                    if j["conclusion"]=="failure":
+                        failed_workers.add(name)
+                        provenance_errors.append("failed worker (complete raw units retained): "+name)
                     current_origins[name]=dict(run=run,attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
-                        job=matches[0]["id"],source=source,tooling=p["tooling"],
+                        job=j["id"],source=source,tooling=p["tooling"],conclusion=j["conclusion"],
                         artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
     fresh,errors,_=campaign.collect_results(raw,p,p["jobs"],current_origins)
+    # A complete unit is independently sealed, even within a failed job.
+    # If any structural parse error exists, conservatively retain no partial
+    # worker as qualified; never qualify an incomplete matched session.
+    partial_good=set()
+    if not errors:
+        for u in selection_units(p):
+            worker=assigned[u["jobs"][0]]
+            if worker in failed_workers and worker not in bad_workers and complete_unit_rows(u,fresh,lookup):
+                partial_good.update(u["jobs"])
     errors.extend(provenance_errors)
     for r in fresh:
-        if assigned.get(r["job"]["id"]) in bad_workers:
+        worker=assigned.get(r["job"]["id"])
+        if worker in bad_workers or (worker in failed_workers and r["job"]["id"] not in partial_good):
             r["raw_status"]=r["status"];r["status"]="UNQUALIFIED_WORKER"
             r["activation"]="NOT_QUALIFIED"
     if not p["jobs"] and p["schedule"]["outstanding"]:
         errors.append("No complete fresh unit fits remaining run budget")
     if not p["jobs"] and list(Path(raw).glob("*/rust-feed-*/shard.json")):
         errors.append("unexpected raw results for empty tranche")
-    for r in fresh:r["evidence_disposition"]="FRESH_TRANCHE"
-    reused=[];supplemental=[];cache={}
+    for r in fresh:
+        r["evidence_disposition"]="FRESH_COMPLETE_UNIT_FROM_FAILED_WORKER" if r["job"]["id"] in partial_good else "FRESH_TRANCHE"
+        r["measurement_identity"]=dict(source=source,bundle=p["bundle"],apks=p["apks"])
+    reused=[];supplemental=[];cache={};old_plans={}
     for k,item in p["prior"]["accepted"].items():
         try:
-            old=verify_selection(ci.read(prior_root/item["selection"]),source,p["bundle"],p["apks"])
-            folder=prior_root/item["folder"]
             record=item["record"]
+            selection_key=(item["selection"],evidence.seal(prior_measurement_identity(record,source,p["bundle"],p["apks"])))
+            if selection_key not in old_plans:
+                old_plans[selection_key]=verify_prior_selection(ci.read(prior_root/item["selection"]),record,source,p["bundle"],p["apks"])
+            old=old_plans[selection_key]
+            folder=prior_root/item["folder"]
             # Reparse full original worker; reuse only the canonical complete
             # subset. Never mutate or rewrite original seals/raw observation IDs.
             cachekey=str(folder)
@@ -364,8 +425,13 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
                 old_ids=old_worker_jobs(old,worker,stage)
                 old_jobs=[j for j in old["jobs"] if j["id"] in old_ids]
                 rows,err,_=campaign.collect_results(folder.parent,old,old_jobs,{folder.name:record})
-                require(not err and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"] in continuous.COMPLETE_STATUSES for r in rows),"reused worker revalidation failed")
-                cache[cachekey]=rows
+                require(not err and len(rows)==sum(len(rust.cases(j)) for j in old_jobs),"reused worker structure invalid")
+                old_lookup={j["id"]:j for j in old_jobs}
+                complete=[r for u in selection_units(old) if set(u["jobs"])<=old_ids
+                    for r in complete_unit_rows(u,rows,old_lookup)]
+                if record.get("conclusion","success")=="success":
+                    require(len(complete)==len(rows),"green reused worker incomplete")
+                cache[cachekey]=complete
             old_lookup={j["id"]:j for j in old["jobs"]}
             if item.get("source_admission"):
                 require(k in full_units and full_units[k]["jobs"]==item["new_jobs"] and "session" in full_units[k],
@@ -383,7 +449,11 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
                 rows=[r for r in cache[cachekey] if r["job"]["id"]==oid]
                 require(len(rows)==len(rust.cases(lookup[nid])),"reused group incomplete")
                 for r in rows:
-                    reused.append(dict(r,job=lookup[nid],original_job=r["job"],origin=record,evidence_disposition="REUSED_COMPLETE_UNIT"))
+                    disposition=("REUSED_ORIGINAL_HARNESS_UNIT" if "measurement_identity" in record else "REUSED_COMPLETE_UNIT")
+                    identity=prior_measurement_identity(record,source,p["bundle"],p["apks"])
+                    reused.append(dict(r,job=lookup[nid],original_job=r["job"],origin=record,
+                        original_observation_origin=r["origin"],measurement_identity=identity,
+                        evidence_disposition=disposition))
         except (ValueError,KeyError,OSError,TypeError,StopIteration) as exc:errors.append("reuse "+k+": "+str(exc))
     for item in p["prior"]["supplemental"]:
         try:
@@ -397,7 +467,8 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     # If a real admission probe rejects the exact source before playback,
     # every other renderer is blocked by that same source gate. Resolve those
     # logical cases immediately rather than launch redundant emulators.
-    negatives=admission_rows(combined)
+    current_identity=dict(source=source,bundle=p["bundle"],apks=p["apks"])
+    negatives=admission_rows([r for r in combined if r.get("measurement_identity",current_identity)==current_identity])
     actual={(r["job"]["id"],r["case"]["id"]) for r in combined}
     capability_dispositions=[]
     for j in full:
@@ -463,6 +534,11 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     summary["derived_source_admission_dispositions"]=len(capability_dispositions)
     summary["unique_admission_proofs"]=len({r["observation_key"] for r in combined if r["status"]==continuous.CAPABILITY_STATUS})
     summary["all_cases_measured"]=bool(ledger) and not errors and all(r["status"]=="PASS" for r in ledger)
+    summary["prior_harness_reused_cases"]=sum(r["evidence_disposition"]=="REUSED_ORIGINAL_HARNESS_UNIT" for r in reused)
+    summary["same_apk_reused_cases"]=len(reused)-summary["prior_harness_reused_cases"]
+    summary["fresh_complete_cases_from_failed_workers"]=sum(r["evidence_disposition"]=="FRESH_COMPLETE_UNIT_FROM_FAILED_WORKER" for r in fresh)
+    summary["all_cases_current_apk"]=summary["full_evidence_complete"] and not summary["prior_harness_reused_cases"]
+    summary["measurement_identity_qualification"]="ORIGINAL_ATOMIC_COMPARISONS_ONLY_NO_CROSS_APK_PAIRING"
     summary["activation_counts"]=dict(collections.Counter(r.get("activation","NOT_EXECUTED") for r in combined))
     summary["decision_gate"]="PHYSICAL_AND_FUNCTIONAL_ACCEPTANCE_REQUIRED"
     ci.dump(out/"summary.json",summary)

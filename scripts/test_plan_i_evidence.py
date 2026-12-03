@@ -69,3 +69,12 @@ class EvidenceTests(unittest.TestCase):
             summary=dict(elapsedNs=1000000000,count=60,freshMedia=25,changed=100))]}))
         self.assertEqual(60,m["stages"][0]["draw_or_submit_per_s"])
         self.assertEqual("UNAVAILABLE",m["actual_visible_fps"])
+
+    def test_cross_epoch_matched_pairs_not_pooled(self):
+        rows=self.rows()
+        for i,row in enumerate(rows):row["measurement_identity"]={"source":"old" if i<6 else "new"}
+        result=e.matched(self.job,rows)
+        self.assertEqual(0,result["qualified"])
+        self.assertIn("DISTINCT_APK_IDENTITIES_NO_CROSS_EPOCH_POOLING",result["issues"])
+        for row in rows:row["measurement_identity"]={"source":"old"}
+        self.assertEqual(12,e.matched(self.job,rows)["qualified"])

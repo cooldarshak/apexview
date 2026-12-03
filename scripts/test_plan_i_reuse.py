@@ -65,4 +65,20 @@ class PlanIReuseTests(unittest.TestCase):
         self.assertIn("needs.native_kernel_checks.result == 'success'",r.job_text(WF,"g0_critical"))
         self.assertIn("inputs.plan_i_phase == 'none'",r.job_text(WF,"g0_publish"))
 
+    def test_partial_worker_candidate_requires_completed_measurement_step(self):
+        step=dict(name="Run fresh matched cases without adaptive candidate elimination",status="completed",conclusion="failure")
+        job=dict(name="worker",status="completed",conclusion="failure",steps=[step])
+        self.assertIs(job,r.completed_benchmark_job([job],"worker"))
+        self.assertIsNone(r.completed_benchmark_job([dict(job,conclusion="cancelled")],"worker"))
+        self.assertIsNone(r.completed_benchmark_job([dict(job,steps=[dict(step,conclusion="skipped")])],"worker"))
+        self.assertIsNone(r.completed_benchmark_job([job,job],"worker"))
+
+    def test_raw_gate_repair_hash_is_pinned_and_production_not_allowlisted(self):
+        import hashlib
+        actual=(ROOT/r.PRE_RAW_GATE_TEST).read_text().strip()
+        self.assertEqual(r.POST_RAW_GATE_TEST_SHA,hashlib.sha256(actual.encode()).hexdigest())
+        self.assertIn("freshSwaps>=10L",actual)
+        self.assertIn("No actual window animation after raw fallback",actual)
+        self.assertFalse(r.changed_ok("apk",[r.PRE_RAW_GATE_TEST]))
+
 if __name__=="__main__":unittest.main()

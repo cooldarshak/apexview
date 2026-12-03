@@ -145,7 +145,7 @@ def comparison_ledger(jobs,results):
             key=r["observation_id"].rsplit(":",1)[0]
             # Same run/artifact/raw identity, not just a reused session name.
             origin=r.get("origin",{})
-            key=(key,evidence.seal(origin),evidence.seal(r.get("raw_digest",{})))
+            key=(key,evidence.seal(origin),evidence.seal(r.get("raw_digest",{})),evidence.seal(r.get("measurement_identity")))
             by_session[key][r["case"]["variant"]]=r
         for feature,off,on in contrasts(scope):
             pairs=[]

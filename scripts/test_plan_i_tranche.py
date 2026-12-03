@@ -74,3 +74,32 @@ class TrancheTests(unittest.TestCase):
         d=t.source_disposition(row,j,case)
         self.assertEqual("original",d["observation_key"])
         self.assertEqual(cont.CAPABILITY_STATUS,d["status"])
+
+    def test_partial_worker_preserves_only_atomic_complete_units(self):
+        lookup={j["id"]:j for j in self.jobs}
+        u=next(u for u in self.units if "session" in u and len(u["jobs"])>1)
+        rows=[dict(job=lookup[j],case=case,status="PASS") for j in u["jobs"] for case in r.cases(lookup[j])]
+        self.assertEqual(rows,t.complete_unit_rows(u,rows,lookup))
+        self.assertFalse(t.complete_unit_rows(u,rows[:-1],lookup))
+        self.assertFalse(t.complete_unit_rows(u,rows+[rows[0]],lookup))
+        self.assertFalse(t.complete_unit_rows(u,[dict(rows[0],status="FAIL")]+rows[1:],lookup))
+
+    def test_prior_harness_identity_explicit_and_never_relabelled(self):
+        import plan_i_reuse as reuse
+        current=dict(source="a"*40,bundle="b"*64,apks={"debug":"c"*64})
+        self.assertEqual(current,t.prior_measurement_identity({},**current))
+        old=dict(run=reuse.PRE_RAW_GATE_RUN,source=reuse.PRE_RAW_GATE_TOOLING,
+            measurement_identity=reuse.PRE_RAW_GATE_MEASURED,
+            measurement_qualification=reuse.PRE_RAW_GATE_QUALIFICATION)
+        self.assertEqual(reuse.PRE_RAW_GATE_MEASURED,t.prior_measurement_identity(old,**current))
+        with self.assertRaises(ValueError):t.prior_measurement_identity(dict(old,run=123),**current)
+        with self.assertRaises(ValueError):t.prior_measurement_identity(dict(old,measurement_identity=current),**current)
+
+    def test_prior_failed_units_prioritized_without_repeating_accepted(self):
+        jobs=c.extended_inventory();units=t.units(jobs)
+        lookup={j["id"]:j for j in jobs}
+        u=next(u for u in units if u["stage"]=="priority_tv" and "session" in u)
+        verified={x["key"]:{"proof":"test"} for x in units if x["key"]!=u["key"] and x["stage"]=="priority_tv"}
+        p=t.make_schedule(jobs,verified,repair=[u["key"]])
+        self.assertIn(u["key"],p["selected"])
+        self.assertFalse(set(p["selected"])&set(verified))
