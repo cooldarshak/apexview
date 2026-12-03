@@ -34,43 +34,64 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     val vector get()=if(rollback==null)selection.vector else null
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
-    fun close(){active=false;main.removeCallbacksAndMessages(null);PlanJRuntimeSnapshot.retire(generation)}
+    fun close(){active=false;main.removeCallbacksAndMessages(null);pending.clear();pendingFailure=null;scheduled=false;PlanJRuntimeSnapshot.retire(generation)}
     fun configure(roles:Set<String>, workload:String){
         if(!active)return
         val key=roles.sorted().joinToString(",")+" "+workload
         if(key==stateKey)return
         if(roles!=expected){
             // Disabled panel activation cannot qualify later re-enable.
-            evidence.clear();expected=roles
+            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);expected=roles
         }
         stateKey=key
         publish()
     }
-    fun activate(role:String,backend:String,detail:String=""){
-        // Draw callbacks must not mutate Compose state during the draw pass.
+    // UI-thread callbacks are coalesced per role before posting. Never
+    // enqueue one runnable per frame on an already-qualified canvas.
+    private val pending=LinkedHashMap<String,String>()
+    private var scheduled=false
+    private var pendingFailure:String?=null
+    private fun scheduleProof(){
+        if(scheduled)return
+        scheduled=true
         main.post{
-            if(!active || rollback!=null || role !in expected)return@post
-            val value="$backend:$detail"
-            if(evidence[role]==value)return@post
-            evidence[role]=value
+            scheduled=false
+            if(!active || rollback!=null){pending.clear();pendingFailure=null;return@post}
+            val failure=pendingFailure
+            pendingFailure=null
+            if(failure!=null){
+                rollback=failure
+                evidence.clear();pending.clear();incomplete=true
+                publish()
+                return@post
+            }
+            for((role,value) in pending){
+                if(role !in expected)continue
+                if(value.startsWith("FALLBACK:"))incomplete=true
+                evidence[role]=value
+            }
+            pending.clear()
             publish()
         }
+    }
+    private fun offer(role:String,value:String){
+        if(!active || rollback!=null || role !in expected)return
+        if((pending[role] ?: evidence[role])==value)return
+        pending[role]=value
+        scheduleProof()
+    }
+    fun activate(role:String,backend:String,detail:String=""){
+        offer(role,"$backend:$detail")
     }
     fun unavailable(role:String,reason:String){
-        main.post{
-            if(!active || rollback!=null || role !in expected)return@post
-            val value="FALLBACK:$reason"
-            if(evidence[role]==value)return@post
-            incomplete=true;evidence[role]=value;publish()
-        }
+        if(!active || rollback!=null || role !in expected)return
+        incomplete=true
+        offer(role,"FALLBACK:$reason")
     }
     fun fail(role:String,reason:String){
-        main.post{
-            if(!active || rollback!=null)return@post
-            rollback="$role:$reason"
-            evidence.clear();incomplete=true
-            publish()
-        }
+        if(!active || rollback!=null || pendingFailure!=null)return
+        pendingFailure="$role:$reason"
+        scheduleProof()
     }
     private fun expectedBackend(role:String):String? {
         val v=selection.vector?:return null

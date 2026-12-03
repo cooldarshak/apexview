@@ -535,17 +535,19 @@ internal fun ViewerLayers(
     val density = LocalDensity.current
     // Settings is a browse screen; freeze the request for this viewer
     // composition. Reopening the viewer does not restart the owned player.
-    val localScene=if(!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive){
-        val scene=remember(app){PlanJScene(app.settings.planJSelection,app.settings)}
+    val frozenPlanJSelection=remember(app){app.settings.planJSelection}
+    val localScene=if(!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive &&
+        (frozenPlanJSelection.vector!=null || DiagnosticLogs.recording)){
+        val scene=remember(app,frozenPlanJSelection){PlanJScene(frozenPlanJSelection,app.settings)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
         scene
     }else null
-    val activeRoles=buildSet<String>{
+    val activeRoles=if(localScene==null)emptySet<String>() else buildSet<String>{
         if(!app.inPip && (if(app.laptopActive)app.timing?.outline?.size?.let{it>=8}==true else app.mapMode!=MapMode.OFF))add("map")
         if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
     }
     val profile=localScene?.vector
-    val workload="feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.settings.decoderMode} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"
+    val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.settings.decoderMode} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"
     androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload)}
     val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current

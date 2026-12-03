@@ -121,7 +121,7 @@ object DiagnosticLogs {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
                     try {
-                        if(batteryCapture!=null)writeLocked(context,PlanJRuntimeSnapshot.line+" uptimeMs="+SystemClock.elapsedRealtime()+"\n")
+                        if(batteryCapture!=null)writeLocked(context,PlanJRuntimeSnapshot.line+" captureId="+captureId+" uptimeMs="+SystemClock.elapsedRealtime()+"\n")
                         flushSummariesLocked(context, token)
                     } catch (e: Exception) {
                         Log.e("PitwallDiagnostics", "Periodic write failed", e)
