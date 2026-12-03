@@ -216,6 +216,7 @@ internal class OverlayFrameTicker(private val view: View,
         if(coordinated) scheduler=OverlayHudScheduler.forView(view)
         invalidateScene()
     }
+    fun release(){detach();source=null;frameAssets.clear()}
     fun detach() {
         attached = false
         submissions.invalidate()
@@ -345,6 +346,7 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
     private val probe = OverlayPerformanceProbe(if(retainSprites)"$role-native-record-replay" else "$role-native-direct-draw")
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false }
     fun update(source: OverlaySpriteSource) = ticker.update(source)
+    fun release(){ticker.release();retained?.clear();frame=null}
     override fun onAttachedToWindow() { super.onAttachedToWindow(); drew=false; ticker.attach() }
     override fun onDetachedFromWindow() {
         ticker.detach(); retained?.clear(); frame = null; super.onDetachedFromWindow()
@@ -377,7 +379,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     coordinated:Boolean=OverlayAtlasExperiment.coordinated,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val hintRequested:Boolean?=null,
-    private val firstEffective:(Boolean,Boolean,Boolean,Boolean)->Unit={_,_,_,_->},
+    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
@@ -393,6 +395,9 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         surfaceTextureListener = this
     }
     fun update(source: OverlaySpriteSource) = ticker.update(source)
+    // The framework destruction callback, not onRelease, transfers SurfaceTexture
+    // ownership to EGL retirement. Release only the source closure here.
+    fun release(){ticker.release()}
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -407,7 +412,9 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
             worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
                 recording=recording,hintRequested=hintRequested,
-                firstEffective={a,i,d,s->if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)firstEffective(a,i,d,s)},
+                firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean->
+                    if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h)
+                }},
                 failed={ if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
             activeSurface = surface
             ticker.invalidateScene()
@@ -457,7 +464,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val surfaceOwnerThread:HandlerThread?=null,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     hintRequested:Boolean?=null,
-    private val firstEffective:(Boolean,Boolean,Boolean,Boolean)->Unit={_,_,_,_->},
+    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context,hintRequested)
     private val thread:HandlerThread = run {
@@ -475,6 +482,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private var initializationRetirementFailed=false
     @Volatile private var retiredSuccessfully=false
     private var presented=false
+    private var observedOptions=-1
     private val pollPresentation=object:Runnable {
         override fun run(){
             if(closed.get()||failureReported.get())return
@@ -526,11 +534,29 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     try { renderer.swap(frame.stamp) } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
-                    if(!presented && renderer.lastDrawCalls>0) {
-                        presented=true
-                        val a=renderer.lastUsedAtlas;val i=renderer.lastUsedInstancing
-                        val d=renderer.lastUsedDamage;val s=renderer.lastUsedSwappy
-                        main.post { if(!closed.get() && !failureReported.get()){firstPresented();firstEffective(a,i,d,s)} }
+                    if(renderer.lastDrawCalls>0) {
+                        if(!presented){
+                            presented=true
+                            main.post{if(!closed.get()&&!failureReported.get())firstPresented()}
+                        }
+                        // EGL damage usually cannot be used on the first full
+                        // redraw. Count observed activation during this owner
+                        // generation, not only the first swap. At most six
+                        // option publications; no per-frame allocation.
+                        val notify=firstEffective
+                        if(notify!=null){
+                            val flags=(if(renderer.lastUsedAtlas)1 else 0) or
+                                (if(renderer.lastUsedInstancing)2 else 0) or
+                                (if(renderer.lastUsedDamage)4 else 0) or
+                                (if(renderer.lastUsedSwappy)8 else 0) or
+                                (if(hint.active)16 else 0)
+                            val next=flags or observedOptions.coerceAtLeast(0)
+                            if(next!=observedOptions){
+                                observedOptions=next
+                                main.post{if(!closed.get()&&!failureReported.get())
+                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0)}
+                            }
+                        }
                     }
                     // Record only non-empty successfully swapped overlay frames; no per-frame
                     // diagnostic allocation for the production default.
@@ -636,13 +662,13 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
-                    hintRequested=vector.adpf,firstEffective={a,i,d,s->
+                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h->
                         if(!scene.ownsPanel(panel,lease[0]))Unit
-                        else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s))
-                            scene.unavailable(panel,"GL_FLAG_INACTIVE atlas=$a instancing=$i damage=$d swappy=$s")
-                        else scene.activate(panel,"GLES","swap atlas=$a instancing=$i damage=$d swappy=$s")
+                        else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s)||(vector.adpf&&!h))
+                            scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
+                        else scene.activate(panel,"GLES","swap_observed atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
                     },failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE")})},
-                    modifier=modifier,update={it.update(source)})
+                    modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }else{
                 AndroidView(factory={ctx->OverlayNativeMarkerView(ctx,role,!plain,
                     failed={if(scene.ownsPanel(panel,lease[0])){scene.fail(panel,"NATIVE_DRAW_FAILURE");onNativeFailure()}}, 
@@ -650,7 +676,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     firstDraw={hw->if(!scene.ownsPanel(panel,lease[0]))Unit
                         else if(!plain&&!hw)scene.unavailable(panel,"NATIVE_RENDER_NODE_UNAVAILABLE")
                         else scene.activate(panel,"NATIVE","draw plain=$plain hardware=$hw")})},
-                    modifier=modifier,update={it.update(source)})
+                    modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }
         }
         return

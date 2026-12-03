@@ -17,6 +17,7 @@ internal class PlanJBatteryCapture(context: Context, private val captureId: Stri
     private val power = app.getSystemService(PowerManager::class.java)
     private val samples = ArrayList<PlanJBatterySample>(256)
     private var dropped = 0
+    val firstElapsedMs:Long? get()=samples.firstOrNull()?.elapsedMs
     fun missed(){dropped++}
 
     private fun read(): PlanJBatterySample {

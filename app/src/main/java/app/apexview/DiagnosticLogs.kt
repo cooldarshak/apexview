@@ -324,8 +324,12 @@ object DiagnosticLogs {
         }
         val id=batteryWindowId?:return
         writeLocked(context,PlanJRuntimeSnapshot.line+" captureId="+id+" uptimeMs="+now+"\n")
-        if(now>=windowDeadline){
+        val first=batteryCapture?.firstElapsedMs
+        if(first!=null && now>=first+windowDuration*1_000L){
             sealBatteryLocked(context,true);windowStatus("Sealed. Export all diagnostic log segments.",token);return
+        }
+        if(first==null && now>=windowDeadline){
+            sealBatteryLocked(context,false);windowStatus("Capture failed: no battery samples",token);return
         }
         if(now>=windowNextSample){
             windowNextSample=now+PlanJBatteryEvidence.CADENCE_MS

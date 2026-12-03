@@ -301,7 +301,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming,admissionReason:Str
         }
         HudPanelSurfaceWithEvidence(Modifier.fillMaxSize(),true,
             onPresented={if(scene.ownsPanel("tower",lease[0])){
-                if(it)scene.activate("tower","HWUI","hardware_frame_commit")
+                if(it)scene.activate("tower","HWUI","hardware_frame_commit rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}")
                 else scene.unavailable("tower","HWUI_SURFACE_RETIRED")
             }},
             onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE")},content=content)

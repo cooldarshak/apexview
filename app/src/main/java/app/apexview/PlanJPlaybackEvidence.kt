@@ -14,10 +14,16 @@ internal object PlanJPlaybackEvidence {
         val captureId=DiagnosticLogs.activePlanJWindowId?:return
         val row=JSONObject().put("schema",1).put("captureId",captureId).put("elapsedMs",SystemClock.elapsedRealtime())
             .put("pid",android.os.Process.myPid()).put("build",BuildConfig.BUILT_AT)
+            .put("versionCode",BuildConfig.VERSION_CODE).put("versionName",BuildConfig.VERSION_NAME)
+            .put("package",view.context.packageName)
             .put("model",Build.MODEL).put("sdk",Build.VERSION.SDK_INT)
             .put("abi",Build.SUPPORTED_ABIS.firstOrNull()?:JSONObject.NULL)
             .put("hardware",Build.HARDWARE).put("fingerprint",Build.FINGERPRINT)
-            .put("displayHz",view.display?.refreshRate?:JSONObject.NULL)
+            .put("displayHz",view.display?.refreshRate?.toDouble()?:JSONObject.NULL)
+            .put("displayModeId",view.display?.mode?.modeId?:JSONObject.NULL)
+            .put("configuredPeakHz",android.provider.Settings.System.getString(view.context.contentResolver,"peak_refresh_rate")?:JSONObject.NULL)
+            .put("configuredMinHz",android.provider.Settings.System.getString(view.context.contentResolver,"min_refresh_rate")?:JSONObject.NULL)
+            .put("windowBrightness",(view.context as? android.app.Activity)?.window?.attributes?.screenBrightness?.toDouble()?:JSONObject.NULL)
             .put("brightness",android.provider.Settings.System.getInt(view.context.contentResolver,
                 android.provider.Settings.System.SCREEN_BRIGHTNESS,-1))
             .put("decoderMode",app.decoderMode.name).put("decoderCount",app.observedActiveVideoDecoders)
