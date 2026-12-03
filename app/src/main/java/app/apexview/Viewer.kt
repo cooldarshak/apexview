@@ -537,7 +537,7 @@ internal fun ViewerLayers(
     // composition. Reopening the viewer does not restart the owned player.
     val frozenPlanJSelection=remember(app){app.settings.planJSelection}
     val localScene=if(!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive &&
-        (frozenPlanJSelection.vector!=null || DiagnosticLogs.recording)){
+        (frozenPlanJSelection.vector!=null || app.settings.diagnosticLogging)){
         val scene=remember(app,frozenPlanJSelection){PlanJScene(frozenPlanJSelection,app.settings)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
         scene
@@ -547,7 +547,7 @@ internal fun ViewerLayers(
         if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
     }
     val profile=localScene?.vector
-    val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.settings.decoderMode} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"
+    val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"
     androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload)}
     val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current
