@@ -16,6 +16,8 @@ ASSET=rust.PLAN_I_SPEC
 # Exact 1018 canonical decision candidates, extracted from the verified archive.
 HISTORICAL=[['phone31', 'sd576', 25, 8, 'BOTH', 'hwui_combined'], ['phone31', 'sd576', 25, 8, 'BOTH', 'native'], ['phone31', 'sd576', 25, 8, 'BOTH', 'engine_raw_combined'], ['phone31', 'sd576', 50, 1, 'BOTH', 'native'], ['phone31', 'sd576', 50, 1, 'BOTH', 'engine'], ['phone31', 'sd576', 50, 4, 'BOTH', 'hybrid_compose_native'], ['phone31', 'sd576', 50, 4, 'BOTH', 'hybrid_native_compose'], ['phone31', 'sd576', 50, 8, 'MAP', 'atlas_instanced'], ['phone31', 'sd576', 50, 8, 'MAP', 'atlas'], ['phone31', 'sd576', 50, 8, 'TOWER', 'hwui_independent'], ['phone31', 'sd576', 50, 8, 'TOWER', 'engine_raw_markers'], ['phone31', 'sd576', 50, 8, 'BOTH', 'hwui_combined'], ['phone31', 'sd576', 50, 8, 'BOTH', 'hybrid_gles_native'], ['phone31', 'sd576', 50, 8, 'BOTH', 'engine_raw_combined'], ['tv31-lowram', 'sd576', 25, 8, 'BOTH', 'native'], ['tv31-lowram', 'sd576', 25, 8, 'BOTH', 'hwui_combined'], ['tv31-lowram', 'sd576', 50, 1, 'BOTH', 'native'], ['tv31-lowram', 'sd576', 50, 4, 'BOTH', 'native'], ['tv31-lowram', 'sd576', 50, 4, 'BOTH', 'engine'], ['tv31-lowram', 'sd576', 50, 8, 'MAP', 'atlas'], ['tv31-lowram', 'sd576', 50, 8, 'MAP', 'engine_raw_full'], ['tv31-lowram', 'sd576', 50, 8, 'TOWER', 'native'], ['tv31-lowram', 'sd576', 50, 8, 'TOWER', 'engine_raw_markers'], ['tv31-lowram', 'sd576', 50, 8, 'BOTH', 'hwui_combined'], ['tv31-lowram', 'sd576', 50, 8, 'BOTH', 'engine'], ['tv31-lowram', 'sd576', 50, 8, 'BOTH', 'native']]
 STAGES=("priority_tv","priority_phone","breadth","repeat","endurance")
+# User-approved scope: preserve HUD-only and use only 1/4/8 video feeds.
+VIDEO_FEEDS=(1,4,8)
 
 def trace_metrics(lines,scope):
     stages={}; ends={}; samples=collections.defaultdict(list)
@@ -58,7 +60,8 @@ def inventory():
     jobs=[]
     for profile in rust.PROOF_PROFILES:
         for q,f,max_n in plan_i.QUALITIES:
-            for n in range(1,max_n+1):
+            for n in VIDEO_FEEDS:
+                if n>max_n:continue
                 for scope in rust.SCOPES:
                     for style,control in plan_i.CONTROL.items():
                         if scope=="OFF":
@@ -99,6 +102,7 @@ def inventory():
             job=plan_i.make_job(profile,q,f,n,scope,kind,v,
                     control_variant=plan_i.CONTROL[rust.ALL_VARIANTS[v].get("map","TRACK")],selected_variant=v)
             job["id"]="v2-"+job["id"];job["tier"]="plan_i_v2";jobs.append(job)
+    require(all(j["feeds"] in (0,*VIDEO_FEEDS) for j in jobs),"out-of-scope feed count")
     require(len(jobs)==len({j["id"] for j in jobs}),"duplicate jobs")
     return jobs
 

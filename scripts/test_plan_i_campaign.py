@@ -7,6 +7,9 @@ class CampaignTest(unittest.TestCase):
     def test_complete_inventory(self):
         jobs=campaign.inventory()
         self.assertEqual(len(jobs),len({j["id"] for j in jobs}))
+        self.assertEqual({0,1,4,8},{j["feeds"] for j in jobs})
+        self.assertEqual(7794,sum(len(rust.cases(j)) for j in jobs))
+        self.assertTrue(all(x[3] in campaign.VIDEO_FEEDS for x in campaign.HISTORICAL))
         self.assertEqual(44,len(rust.VARIANTS))
         self.assertEqual(122,len(rust.ALL_VARIANTS))
         for stage in campaign.STAGES:
