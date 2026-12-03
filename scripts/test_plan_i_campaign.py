@@ -27,7 +27,7 @@ class CampaignTest(unittest.TestCase):
                                      [c["variant"] for c in cs if c["block"]==n])
             elif j["kind"]=="endurance":
                 self.assertEqual(2,len(cs))
-                self.assertTrue(all(rust.phase_ms(j,c)==300000 for c in cs))
+                self.assertTrue(all(rust.phase_ms(j,c)==120000 and rust.stress_seeks(j,c)==20 for c in cs))
         for profile in rust.PROOF_PROFILES:
             self.assertEqual(set(rust.ALL_VARIANTS),{c["variant"] for j in jobs
                 if j["profile_id"]==profile and j["kind"]=="screen" for c in rust.cases(j)})
@@ -64,16 +64,39 @@ class CampaignTest(unittest.TestCase):
     def test_pilot_runs_all_three_feed_counts_and_four_scopes_in_one_worker(self):
         import plan_i_continuous as c
         jobs=campaign.inventory("campaign-pilot")
-        self.assertEqual(84,sum(len(rust.cases(j)) for j in jobs))
+        self.assertEqual(108,sum(len(rust.cases(j)) for j in jobs))
         lookup={j["id"]:j for j in jobs}
         workers=campaign.chunks(jobs)["include"]
-        self.assertEqual(4,len(workers))
+        self.assertEqual(6,len(workers))
         for w in workers:
             rows=[lookup[k] for k in w["jobs"]]
-            self.assertEqual({1,4,8},{j["feeds"] for j in rows})
+            self.assertEqual({1,4,8},{j["feeds"] for j in rows if j["feeds"]})
             self.assertEqual(1,len({j["fps"] for j in rows}))
+            if all(j["kind"]=="endurance" for j in rows):
+                self.assertEqual(3,len(rows))
+                self.assertTrue(all(rust.phase_ms(j,case)==120000 for j in rows for case in rust.cases(j)))
+                continue
             sessions=c.sessions(rows)
             self.assertEqual(3,len(sessions))
             for p in sessions:
                 self.assertEqual({"OFF","MAP","TOWER","BOTH"},{w[0] for w in p["windows"]})
                 self.assertEqual(7,len(p["windows"]))
+
+
+    def test_short_protocol_does_not_change_legacy_duration(self):
+        for j in campaign.inventory():
+            self.assertEqual("short-v1",j["protocol"])
+            self.assertEqual(("1x",),rust.speeds(j))
+            for case in rust.cases(j):
+                duration=120000 if j["kind"]=="endurance" else 10000
+                self.assertEqual(duration,rust.phase_ms(j,case))
+                old=dict(j);old.pop("protocol")
+                self.assertEqual(300000 if j["kind"]=="endurance" else 30000,rust.phase_ms(old,case))
+                self.assertEqual(("1x","15x"),rust.speeds(old))
+
+
+    def test_one_speed_hud_rejects_legacy_or_extra_phase(self):
+        a="PLAN_I_END phase=1x owners=0 elapsedNs=1 physicalPresent=UNAVAILABLE"
+        b="PLAN_I_END phase=15x owners=0 elapsedNs=1 physicalPresent=UNAVAILABLE"
+        self.assertEqual({"1x"},set(campaign.trace_metrics([a],"OFF",("1x",))["phases"]))
+        with self.assertRaises(ValueError):campaign.trace_metrics([a,b],"OFF",("1x",))

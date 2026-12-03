@@ -51,3 +51,15 @@ DRM, captions, casting and release policies are unchanged.
   require devices, and full campaign cannot meet one hour without more
   compute or selective evidence reuse/qualification. No claim of
   final renderer superiority, release readiness or full Plan I completion.
+
+
+## Superseding duration revision
+Use 1x only for all new Plan I campaign cases, including HUD-only.
+Screen/repeat: 10 seconds. Stress: 120 seconds, 20 seeks. Old 10-minute
+and dual-speed results remain intact. 108-case proof pilot, six workers.
+Keep the full 7,794 logical cases and 122 configurations; pack to 178
+planned campaign worker launches, with estimated runner hours 87.1.
+Build 1021 failed Android test Kotlin compilation (missing opening
+quote in overlay result logging); correct it before new dispatch.
+No physical acceptance, long-duration qualification or full Plan I
+completion claimed.

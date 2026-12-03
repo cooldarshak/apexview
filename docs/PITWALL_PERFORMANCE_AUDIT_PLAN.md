@@ -6421,3 +6421,24 @@ No production default change or release in this proof-only campaign. Full
 campaign cannot be promised within 60 minutes on 20 workers; a budgeted
 validation tranche does not establish complete coverage. Physical acceptance
 and the 28 per-requirement results remain outstanding.
+
+
+### Plan I duration and playback speed revision
+Owner approved two-minute stress and 1x-only research. New Plan I
+campaign protocol uses one 10-second 1x measured window for each screen
+and independent repeat case; stress uses one 120-second 1x phase with
+20 seeks and 20 memory samples. Retain all 7,794 logical case references,
+7,552 distinct observations, 122 configurations, six independent repeat
+blocks and all 26 previous inconclusive candidates. Do not claim
+long-duration thermal or slow memory-growth qualification from this
+short protocol. The previous ten-minute/dual-speed raw evidence and
+legacy regression protocol remain unchanged. Physical acceptance and
+requirement-level validation remain separate gates.
+Pack same-profile groups into approximately 30-minute worker batches,
+keeping matched groups intact. The proof pilot includes 108 cases with
+6 workers, including 2-minute stress and HUD-only checks. The estimated
+full-campaign workload is approximately 87.1 runner hours excluding
+additional CI provisioning, build and reporting. It cannot fit one hour
+on 20 workers. No full multi-hour campaign dispatch until the continuous
+runner has passed actual Android execution and an acceptable runtime
+strategy is established. No production defaults changed.

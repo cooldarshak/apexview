@@ -124,7 +124,9 @@ class OverlayProductionComparisonAndroidTest {
         require(runKind!="endurance" || feedProof || scope==OverlayScope.BOTH)
         val screenPhase=args.getString("feedScreenPhaseMs")?.toLongOrNull()
         require(screenPhase==null||(feedProof&&!sustained&&screenPhase==10_000L))
-        val phaseMs=when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->screenPhase?:30_000L}
+        val shortProtocol=args.getString("planIShortProtocol")=="true"
+        require(!shortProtocol||(feedProof&&traceHud&&runKind in setOf("screen","endurance")))
+        val phaseMs=if(shortProtocol){if(runKind=="endurance")120_000L else 10_000L}else when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->screenPhase?:30_000L}
         require(proof in setOf("smoke25", "long50", "full50", "full25", "history50", "cadence50", "atlas50", "coord50", "surface50",
             "atlas25", "coord25", "surface25","raw25","raw50","feeds25","feeds50"))
         val sourceFps=if(proof=="smoke25")0 else if(proof.endsWith("25"))25 else 50
@@ -512,7 +514,7 @@ class OverlayProductionComparisonAndroidTest {
                 fun waitPhase(duration:Long,speed:Float) {
                     if(!sustained&&!feedProof){SystemClock.sleep(duration);return}
                     val start=SystemClock.elapsedRealtime()
-                    val chunks=if(feedProof&&!sustained)6 else if(runKind=="endurance")50 else 60
+                    val chunks=if(feedProof&&!sustained)6 else if(shortProtocol&&runKind=="endurance")20 else if(runKind=="endurance")50 else 60
                     var prior=videoSubmissions.get()
                     for(i in 1..chunks) {
                         val due=start+duration*i/chunks
@@ -578,6 +580,11 @@ class OverlayProductionComparisonAndroidTest {
                     val p=checkNotNull(activePlayer)
                     Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=1x positionMs=${p.currentPosition} bufferedMs=${p.totalBufferedDuration}")
                 }
+                var fast = 0L to 0L
+                var fastElapsed = 0L
+                var fastLatched = 0L
+                var fastFlow = normalFlow
+                if(!shortProtocol) {
                 instrumentation.runOnMainSync { activePlayer?.pause() }
                 SystemClock.sleep(500)
                 val fastLatchBefore = latched.get()
@@ -586,27 +593,32 @@ class OverlayProductionComparisonAndroidTest {
                 if(traceHud)PlanIHudTrace.begin("15x")
                 val fastBefore = startPhase(if(feedProof)58_100L else 100L, 1.5f)
                 waitPhase(if(longProof)phaseMs else 4_000L,1.5f)
-                val fast = if (longProof) {
+                    val fastResult = if (longProof) {
                     (codecCallbacks.get() - fastBefore.first to videoSubmissions.get() - fastBefore.second).also {
                         assertTrue("50fps 1.5x liveness", it.first >= 2 && it.second >= 2)
                     }
                 } else requireFreshOutput(candidate, "seek_1.5x", fastBefore)
-                val fastElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
-                val fastLatched = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
-                val fastFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
+                val elapsedFast = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
+                val latchedFast = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
+                val flowFast=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
                 if(traceHud)PlanIHudTrace.finish()
                 if(feedProof)instrumentation.runOnMainSync{
                     val p=checkNotNull(activePlayer)
                     Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=15x positionMs=${p.currentPosition} bufferedMs=${p.totalBufferedDuration}")
                 }
+                    fast=fastResult
+                    fastElapsed=elapsedFast
+                    fastLatched=latchedFast
+                    fastFlow=flowFast
+                }
                 expectedHz?.let { hz ->
-                    for (phase in listOf(normalFlow,fastFlow)) {
+                    for (phase in if(shortProtocol)listOf(normalFlow)else listOf(normalFlow,fastFlow)) {
                         assertTrue("Requested display mode $hz Hz not held: "+phase.refreshMin+".."+phase.refreshMax,
                             kotlin.math.abs(phase.refreshMin-hz)<=0.5f && kotlin.math.abs(phase.refreshMax-hz)<=0.5f)
                     }
                 }
                 if (longProof) {
-                    assertTrue("No distinct positive latch timestamps", normalLatched >= 2 && fastLatched >= 2)
+                    assertTrue("No distinct positive latch timestamps", normalLatched >= 2 && (shortProtocol || fastLatched >= 2))
                     instrumentation.runOnMainSync {
                         assertTrue("Non-looping proof unexpectedly ended", activePlayer?.playbackState != Player.STATE_ENDED)
                         assertTrue("No active correlation owner", correlation?.active == true)
@@ -620,7 +632,7 @@ class OverlayProductionComparisonAndroidTest {
                 for((name,sample) in listOf("before" to memoryBefore,"after" to memoryAfter,"sampledPeak" to peakMemory)) {
                     Log.i("PitwallOverlayTrial","memorySchema=1 memoryTrial=${candidate.ordinal} memorySample=$name proof=$proof scope=$scope runKind=$runKind block=$block fixtureSha256=$fixtureSha "+sample.fields)
                 }
-                if(runKind=="endurance") assertEquals(100,seeks)
+                if(runKind=="endurance"){if(shortProtocol)assertEquals(20,seeks) else assertEquals(100,seeks)}
                 val energyAfter=if(sustained||feedProof)battery?.getLongProperty(android.os.BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER)
                     ?:Long.MIN_VALUE else Long.MIN_VALUE
                 val energyDelta=if(energyBefore!=Long.MIN_VALUE && energyAfter!=Long.MIN_VALUE)
@@ -703,12 +715,12 @@ class OverlayProductionComparisonAndroidTest {
                         "videoRenderedCumulative=${counters?.renderedOutputBufferCount ?: -1} " +
                         "videoDroppedCumulative=${counters?.droppedBufferCount ?: -1} " +
                         "videoCodecCallbacks1x=${normal.first} videoSubmitted1x=${normal.second} " +
-                        "videoCodecCallbacks15x=${fast.first} videoSubmitted15x=${fast.second} " +
-                        "videoPhase1xMs=$normalElapsed videoPhase15xMs=$fastElapsed " +
-                        "flowSchema=1 fixtureSha256=$fixtureSha ${normalFlow.fields("1x")} ${fastFlow.fields("15x")} " +
+                        (if(shortProtocol)"" else "videoCodecCallbacks15x=${fast.first} videoSubmitted15x=${fast.second} ") +
+                        "videoPhase1xMs=$normalElapsed " + (if(shortProtocol)"" else "videoPhase15xMs=$fastElapsed ") +
+                        "flowSchema=1 fixtureSha256=$fixtureSha ${normalFlow.fields("1x")} ${if(shortProtocol)"" else fastFlow.fields("15x")} " +
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
-                        foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} directNative=$directNative fullTowerRedraw=${candidate.research.fullTowerRedraw} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
-                        "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +
+                        "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} directNative=$directNative fullTowerRedraw=${candidate.research.fullTowerRedraw} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
+                        (if(shortProtocol)"" else "latch15x=${if (longProof) fastLatched else -1} ") + "physicalPresentation=UNAVAILABLE " +
                         "correlationOwned=${correlation?.active == true} atlasRequested=${candidate.atlas} " +
                         "atlasFrames=${atlasStats.atlasFrames} atlasFallbackFrames=${atlasStats.fallbackFrames} " +
                         "overlaySwaps=${atlasStats.frames} overlayDrawCalls=${atlasStats.drawCalls} overlayUploads=${atlasStats.uploads} " +
@@ -817,6 +829,7 @@ class OverlayProductionComparisonAndroidTest {
         val name=checkNotNull(args.getString("feedCase"))
         val candidate=readFeedTrial(instrumentation,scope,name)
         val cadence=checkNotNull(args.getString("hudFps")).toInt()
+        val hudPhaseMs=if(args.getString("planIShortProtocol")=="true")10_000L else 30_000L
         require(cadence in setOf(25,50))
         val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
@@ -855,12 +868,12 @@ class OverlayProductionComparisonAndroidTest {
             val before=memory(activity)
             val cpu=Process.getElapsedCpuTime()
             var peak=before.first
-            for((phase,speed) in listOf("1x" to 1000L,"15x" to 1500L)){
+            for((phase,speed) in if(args.getString("planIShortProtocol")=="true")listOf("1x" to 1000L)else listOf("1x" to 1000L,"15x" to 1500L)){
                 anchor.set(SystemClock.elapsedRealtime());rate.set(speed)
                 PlanIHudTrace.begin(phase)
                 val started=SystemClock.elapsedRealtime()
                 repeat(6){i->
-                    SystemClock.sleep((started+5000L*(i+1)-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                    SystemClock.sleep((started+hudPhaseMs*(i+1)/6-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                     val sample=memory(activity)
                     peak=maxOf(peak,sample.first)
                     Log.i("PitwallPlanI","PLAN_I_HUD_MEMORY phase=$phase chunk=${i+1} "+sample.fields)
@@ -879,7 +892,7 @@ class OverlayProductionComparisonAndroidTest {
                 assertEquals((if(scope.map&&candidate.research.plainMap)1 else 0)+(if(scope.tower&&candidate.research.plainTower)1 else 0),direct)
                 if(candidate.expected(scope,OverlayRendererMode.GLES)>0)assertTrue(stats.frames>0)
                 if(candidate.panelStrategy!=0){assertEquals(if(candidate.panelStrategy in 2..4)1 else scope.panels,panels.first);assertTrue(panels.second>0)}
-                Log.i("PitwallPlanI","PLAN_I_HUD_RESULT variant=$name scope=$scope fps=$cadence players=0 decoders=0 video=NOT_APPLICABLE "+
+                Log.i("PitwallPlanI","PLAN_I_HUD_RESULT variant=$name scope=$scope fps=$cadence requestedPhaseMs=$hudPhaseMs players=0 decoders=0 video=NOT_APPLICABLE "+
                     "mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} directNative=$direct panelActive=${panels.first} panelDraws=${panels.second} "+
                     "peakPssKiB=$peak baselinePssKiB=${before.first} cpuMs=${Process.getElapsedCpuTime()-cpu} displayHz=${activity.display?.refreshRate?:-1f} "+
                     "overlaySwaps=${stats.frames} atlasFrames=${stats.atlasFrames} atlasFallbackFrames=${stats.fallbackFrames} instancedFrames=${stats.instancedFrames} "+

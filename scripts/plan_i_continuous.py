@@ -52,12 +52,12 @@ def make_session(jobs):
     # Deterministically counterbalance groups as already ordered by cases().
     ident=hashlib.sha256("|".join(j["id"] for j in jobs).encode()).hexdigest()[:20]
     return dict(id="continuous-"+ident,jobs=[j["id"] for j in jobs],
-                source=list(source_key(jobs[0])),windows=[list(x) for x in ordered])
+                source=list(source_key(jobs[0])),protocol=jobs[0].get("protocol"),windows=[list(x) for x in ordered])
 
 def units(jobs):
-    return ([dict(session=s,jobs=s["jobs"],seconds=60*len(s["windows"])+10*len(s["windows"])+60)
+    return ([dict(session=s,jobs=s["jobs"],seconds=(10 if s["protocol"]=="short-v1" else 60)*len(s["windows"])+10*len(s["windows"])+60)
              for s in sessions(jobs)] +
-            [dict(jobs=[j["id"]],seconds=sum(2*rust.phase_ms(j,c)//1000+45 for c in rust.cases(j)))
+            [dict(jobs=[j["id"]],seconds=sum(len(rust.speeds(j))*rust.phase_ms(j,c)//1000+45 for c in rust.cases(j)))
              for j in jobs if not eligible(j)])
 
 def parse_session(directory,session,lookup):
@@ -143,6 +143,7 @@ def run_session(session,lookup,out,source,bundle,apks):
             "-e","feedCount",str(feeds),"-e","feedQuality",quality,"-e","feedCase",first_variant,
             "-e","planIHudMetrics","true","-e","pitwallClearEmulatorCodecProof","true",
             "-e","planISequence",",".join(":".join(x) for x in session["windows"]),rust.RUNNER]
+        if session["protocol"]=="short-v1":command[-1:-1]=["-e","planIShortProtocol","true"]
         print("START",session["id"],session["source"],len(session["windows"]),flush=True)
         with (directory/"session.log").open("w") as log:
             logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I",
@@ -151,7 +152,7 @@ def run_session(session,lookup,out,source,bundle,apks):
             try:
                 with (directory/"session.txt").open("w") as result:
                     try:
-                        proc=subprocess.run(command,stdout=result,stderr=subprocess.STDOUT,timeout=180+95*len(session["windows"]))
+                        proc=subprocess.run(command,stdout=result,stderr=subprocess.STDOUT,timeout=180+(55 if session["protocol"]=="short-v1" else 95)*len(session["windows"]))
                         if proc.returncode:result.write(f"\nPROCESS_RETURN_CODE={proc.returncode}\n")
                     except subprocess.TimeoutExpired:result.write("\nWATCHDOG_TIMEOUT\n")
             finally:

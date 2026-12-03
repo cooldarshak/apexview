@@ -186,7 +186,16 @@ def cases(job):
     return result
 
 def phase_ms(job,case):
+    if job.get("tier")=="plan_i_v2" and job.get("protocol")=="short-v1":
+        return 120000 if case["runKind"]=="endurance" else 10000
     return 300000 if case["runKind"]=="endurance" else 10000 if job.get("tier") in ("focused","quick","screen") else 30000
+
+def speeds(job):
+    return ("1x",) if job.get("protocol")=="short-v1" and job.get("tier")=="plan_i_v2" else ("1x","15x")
+
+def stress_seeks(job,case):
+    if case["runKind"]!="endurance":return 0
+    return 20 if job.get("protocol")=="short-v1" and job.get("tier")=="plan_i_v2" else 100
 
 def fields(line):
     return dict(re.findall(r"(\w+)=([^\s]+)",line))
@@ -269,7 +278,11 @@ def buffered_1x_evidence(before,seeks,end,job,case,duration,emulator):
 
 
 def publication_label(*rows):
-    return BUFFERED_1X if any(r.get("publication_qualification")==BUFFERED_1X for r in rows) else LIVE_BOTH
+    labels={r.get("publication_qualification",LIVE_BOTH) for r in rows}
+    if BUFFERED_1X in labels:return BUFFERED_1X
+    if "WARM_SESSION_ROUTE_VERIFIED" in labels:return "WARM_SESSION_ROUTE_VERIFIED"
+    if "LIVE_1X_ONLY" in labels:return "LIVE_1X_ONLY"
+    return LIVE_BOTH
 
 
 def parse_case(directory,job,case,emulator=True):
@@ -317,21 +330,21 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
                 int(scope in ("TOWER","BOTH") and v.get("plainTower",False)),"wrong direct Native activation")
     require(overlay["correlationOwned"]=="true","missing real decoder correlation")
     require(overlay.get("flowSchema")=="1","missing video flow schema")
-    for speed in ("1x","15x"):
+    for speed in speeds(job):
         for metric in ("flowMaxGapNs","flowLongGaps","flowFresh","flowTailNs"):
             require(integer(overlay,metric+speed)>=0,"invalid flow measurement "+metric+speed)
     for metric in ("startupMs","decoderStartupMs","gcCount","gcMs","bufferingMs","bufferEpisodes","droppedEvents"):
         require(integer(r,metric)>=0,"invalid playback measurement "+metric)
     duration=phase_ms(job,case)
-    if job.get("tier") in ("focused","quick","screen"):
+    if job.get("tier") in ("focused","quick","screen") or job.get("protocol")=="short-v1":
         require(r.get("requestedPhaseMs")==str(duration),"wrong short-screen protocol")
     elif "requestedPhaseMs" in r:require(r["requestedPhaseMs"]==str(duration),"wrong exhaustive protocol")
-    require(integer(overlay,"seeks")== (100 if case["runKind"]=="endurance" else 0),"wrong stress seek count")
-    if case["runKind"]=="endurance":require(integer(overlay,"minChunkSubmissions")>=2,"stalled 10-minute soak")
+    require(integer(overlay,"seeks")==stress_seeks(job,case),"wrong stress seek count")
+    if case["runKind"]=="endurance":require(integer(overlay,"minChunkSubmissions")>=2,"stalled stress phase")
     phases={}; phase=None; segments=[]; samples=[]; before_1x=[]; seeks_1x=[]; phase_ends={}
     for line in lines:
         if "FEED_PHASE_BEGIN " in line:
-            phase=fields(line)["speed"];require(phase in ("1x","15x") and phase not in phases,"duplicate phase")
+            phase=fields(line)["speed"];require(phase in speeds(job) and phase not in phases,"duplicate phase")
             phases[phase]=[]
         elif "FEED_PHASE_END " in line:
             data=fields(line);require(phase==data["speed"],"unmatched phase")
@@ -344,7 +357,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
             if "1x" not in phases:before_1x.append(data)
             if phase:phases[phase].append(data)
         elif "FEED_SAMPLE " in line:samples.append(fields(line))
-    require(set(phases)=={"1x","15x"} and phase is None,"missing speed phase")
+    require(set(phases)==set(speeds(job)) and phase is None,"missing speed phase")
     route="PASSTHROUGH" if n==1 else "RUST"
     route_segments=segments if session is None else [fields(l) for l in session if "ARCHIVE_VOD_SEGMENT " in l]
     require(ready["route"]==route and route_segments,"no actual archive publication")
@@ -360,7 +373,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
             require(phase=="1x","no live archive publication during "+phase)
             buffered_proof=buffered_1x_evidence(before_1x,seeks_1x,phase_ends[phase],job,case,duration,emulator)
         elif n>1:require(any(s["archiveStorage"]=="NATIVE_FRAGMENT" for s in rows),"no native fragment delivery in "+phase)
-    memory_count=100 if case["runKind"]=="endurance" else 12
+    memory_count=stress_seeks(job,case) if case["runKind"]=="endurance" else 6*len(speeds(job))
     require(len(samples)==memory_count and all(all(k in m for k in REQUIRED_MEM) for m in samples),"missing process memory sampling")
     require(all(k in retired and k in baseline for k in REQUIRED_MEM),"missing baseline/terminal memory evidence")
     for key in ("media3AllocatorOwners","sceneGraphicsOwners","sceneEglContexts","sceneEglWindows","sceneDecoderTextures","hudWorkers","nativeEngineOwnedRunning","nativeFragmentLiveCapacityBytes"):
@@ -375,7 +388,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
     state,issues=activation(overlay,v,scope)
     metrics={k:overlay[k] for k in overlay if k not in ("fixture","fixtureSha256")}
     metrics.update({k:r[k] for k in r if k not in ("fixtureSha256","case","kind")})
-    for speed in ("1x","15x"):
+    for speed in speeds(job):
         elapsed=integer(overlay,"videoPhase"+speed+"Ms")
         metrics["submitted_"+speed+"_per_s"]=round(integer(overlay,"videoSubmitted"+speed)*1000/elapsed,3)
         metrics["codec_"+speed+"_per_s"]=round(integer(overlay,"videoCodecCallbacks"+speed)*1000/elapsed,3)
@@ -399,7 +412,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
     # deliberately explicit and cannot be confused with measured 1x production.
     if job.get("tier")=="plan_i_v2":
         from plan_i_campaign import trace_metrics
-        evidence["hud_trace"]=trace_metrics(lines,scope)
+        evidence["hud_trace"]=trace_metrics(lines,scope,speeds(job))
     if session is not None:
         evidence["publication_qualification"]="WARM_SESSION_ROUTE_VERIFIED"
         evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW"
@@ -407,6 +420,8 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
         # Cold-start and terminal memory belong to the whole player lifetime.
         for k in ("archivePrepareMs","startupMs","decoderStartupMs","retired_pss_delta_mib"):
             metrics.pop(k,None)
+    if len(speeds(job))==1 and session is None and not buffered_proof:
+        evidence["publication_qualification"]="LIVE_1X_ONLY"
     if buffered_proof:
         evidence["publication_qualification"]=BUFFERED_1X
         evidence["buffered_1x_evidence"]=buffered_proof
@@ -630,12 +645,14 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
                     if job.get("quality")=="hud_only":
                         cmd=["adb","shell","am","instrument","-w","-e","class",CLASS+"#pairedProductionMapAndTowerTrialsWithClearVideo","-e","planIHudOnly","true","-e","overlayScope",job["scope"],"-e","feedCase",case["variant"],"-e","hudFps",str(job["fps"])]
                     if job.get("tier") in ("focused","quick","screen"):cmd+=["-e","feedScreenPhaseMs",str(phase_ms(job,case))]
-                    if job.get("tier")=="plan_i_v2":cmd+=["-e","planIHudMetrics","true"]
+                    if job.get("tier")=="plan_i_v2":
+                        cmd+=["-e","planIHudMetrics","true"]
+                        if job.get("protocol")=="short-v1":cmd+=["-e","planIShortProtocol","true"]
                     if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]
                     if expected_hz:cmd+=["-e","overlayExpectedHz",str(expected_hz)]
                     with txt.open("w") as output:
                         try:
-                            completed=subprocess.run(cmd+[RUNNER],stdout=output,stderr=subprocess.STDOUT,timeout=1200 if case["runKind"]=="endurance" else 240)
+                            completed=subprocess.run(cmd+[RUNNER],stdout=output,stderr=subprocess.STDOUT,timeout=(360 if job.get("protocol")=="short-v1" else 1200) if case["runKind"]=="endurance" else 240)
                             if completed.returncode:output.write(f"\nPROCESS_RETURN_CODE={completed.returncode}\n")
                         except subprocess.TimeoutExpired:output.write("\nWATCHDOG_TIMEOUT\n")
                 finally:

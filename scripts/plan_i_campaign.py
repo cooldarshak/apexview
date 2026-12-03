@@ -20,7 +20,7 @@ STAGES=("priority_tv","priority_phone","breadth","repeat","endurance")
 # User-approved scope: preserve HUD-only and use only 1/4/8 video feeds.
 VIDEO_FEEDS=(1,4,8)
 
-def trace_metrics(lines,scope):
+def trace_metrics(lines,scope,speeds=("1x","15x")):
     stages={}; ends={}; samples=collections.defaultdict(list)
     for line in lines:
         if "PLAN_I_STAGE " in line:
@@ -36,7 +36,7 @@ def trace_metrics(lines,scope):
         elif "PLAN_I_END " in line:
             x=rust.fields(line);require(x["phase"] not in ends,"duplicate HUD phase")
             ends[x["phase"]]=x
-    require(set(ends)=={"1x","15x"},"missing HUD phases")
+    require(set(ends)==set(speeds) and all(k[0] in speeds for k in stages),"missing or extra HUD phases")
     require(set(samples)==set(stages),"raw/stage identity mismatch")
     result=[]
     for phase,end in ends.items():
@@ -67,6 +67,18 @@ def pilot_inventory():
                         control_variant=control,plan_i_variants=[control]+([candidate] if candidate else []))
                     j.update(id="pilot-"+j["id"],tier="plan_i_v2",pilot=True)
                     jobs.append(j)
+    for profile in rust.PROOF_PROFILES:
+        for scope,candidate in (("MAP","atlas"),("TOWER","native"),("BOTH","hybrid_gles_native")):
+            j=plan_i.make_job(profile,"hud_only",25,0,scope,"screen","pilot-hud",
+                control_variant="compose",plan_i_variants=["compose",candidate])
+            j.update(id="pilot-"+j["id"],tier="plan_i_v2",pilot=True)
+            jobs.append(j)
+        for n in VIDEO_FEEDS:
+            j=plan_i.make_job(profile,"sd576",50,n,"BOTH","endurance","pilot-stress",
+                control_variant="compose",selected_variant="hybrid_gles_native")
+            j.update(id="pilot-"+j["id"],tier="plan_i_v2",pilot=True)
+            jobs.append(j)
+    for j in jobs:j["protocol"]="short-v1"
     return jobs
 
 def inventory(mode="campaign"):
@@ -120,6 +132,7 @@ def inventory(mode="campaign"):
             job=plan_i.make_job(profile,q,f,n,scope,kind,v,
                     control_variant=plan_i.CONTROL[rust.ALL_VARIANTS[v].get("map","TRACK")],selected_variant=v)
             job["id"]="v2-"+job["id"];job["tier"]="plan_i_v2";jobs.append(job)
+    for j in jobs:j["protocol"]="short-v1"
     require(all(j["feeds"] in (0,*VIDEO_FEEDS) for j in jobs),"out-of-scope feed count")
     require(len(jobs)==len({j["id"] for j in jobs}),"duplicate jobs")
     return jobs
@@ -132,9 +145,10 @@ def stage(j):
     return "breadth"
 
 def chunks(jobs,limit=256):
+    worker_budget_seconds=1800
     if jobs and all(j.get("pilot") for j in jobs):
         grouped=collections.defaultdict(list)
-        for j in jobs:grouped[(j["profile_id"],j["fps"])].append(j)
+        for j in jobs:grouped[(j["profile_id"],"stress" if j["kind"]=="endurance" else str(j["fps"]))].append(j)
         out=[]
         for (profile,fps),js in sorted(grouped.items()):
             first=js[0]
@@ -148,7 +162,11 @@ def chunks(jobs,limit=256):
     out=[]
     for profile,js in profiles.items():
         units=continuous.units(js)
-        count=min(len(units),limit//len(profiles))
+        # Use enough runners to respect the estimated per-worker budget,
+        # instead of launching one emulator for every short group.
+        import math
+        count=min(len(units),limit//len(profiles),
+            max(1,math.ceil(sum(u["seconds"] for u in units)/worker_budget_seconds)))
         bins=[(0,[]) for _ in range(count)]
         for unit in sorted(units,key=lambda u:-u["seconds"]):
             i=min(range(count),key=lambda i:bins[i][0])
@@ -165,11 +183,12 @@ def chunks(jobs,limit=256):
 def prepare(source,bundle,out,mode="campaign"):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     jobs=inventory(mode)
-    selection=dict(schema=3,mode=mode,source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
+    selection=dict(schema=4,mode=mode,source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
         jobs=jobs,qualification="EMULATOR_RESEARCH_NOT_PHYSICAL_ACCEPTANCE",
         variants=rust.ALL_VARIANTS,incompatibilities=ASSET.get("incompatible_pairs",[]),
         planned_cases=sum(len(rust.cases(j)) for j in jobs),
         continuous_sessions=[session for stage_name in STAGES for session in continuous.sessions([j for j in jobs if stage(j)==stage_name])],
+        duration_protocol="short-v1",
         original=dict(run=plan_i.BASE_RUN,source=plan_i.SOURCE,cases=954,
                       disposition="HISTORICAL_DISTINCT_APK_NOT_NEW_METRICS"),
         unresolved=dict(physical="REQUIRES_TCL_AND_S22",protected="REQUIRES_ENTITLED_DEVICE",
@@ -186,9 +205,9 @@ def prepare(source,bundle,out,mode="campaign"):
 
 def read_plan(path,source,bundle=None):
     p=ci_resume.read(path)
-    require(p["schema"]==3 and p["source"]==source and p["variants"]==rust.ALL_VARIANTS and
+    require(p["schema"]==4 and p["source"]==source and p["variants"]==rust.ALL_VARIANTS and
             p["jobs"]==inventory(p["mode"]),"campaign plan changed")
-    require(p["planned_cases"]==sum(len(rust.cases(j)) for j in p["jobs"]),"campaign inventory mismatch")
+    require(p["duration_protocol"]=="short-v1" and p["planned_cases"]==sum(len(rust.cases(j)) for j in p["jobs"]),"campaign inventory mismatch")
     require(p["continuous_sessions"]==[session for stage_name in STAGES for session in continuous.sessions([j for j in p["jobs"] if stage(j)==stage_name])],"session inventory drift")
     if bundle is not None:
         require(p["bundle"]==rust.digest(bundle) and p["apks"]==ci_resume.actual_apks(),"campaign APK mismatch")
@@ -226,13 +245,15 @@ def parse_hud_only(directory,job,case):
     lines=(directory/(stem+".log")).read_text(errors="replace").splitlines()
     row=rust.one(lines,"PLAN_I_HUD_RESULT ")
     require(row["variant"]==case["variant"] and row["scope"]==job["scope"] and int(row["fps"])==job["fps"] and row["players"]==row["decoders"]=="0","HUD-only identity")
+    require(int(row["requestedPhaseMs"])==rust.phase_ms(job,case),"HUD phase duration mismatch")
     spec=rust.ALL_VARIANTS[case["variant"]]
     require(row["mapBackend"]==spec["mapBackend"] and row["towerBackend"]==spec["towerBackend"],"HUD-only backend mismatch")
     activation,issues=rust.activation(row,spec,job["scope"])
     retired=rust.one(lines,"PLAN_I_HUD_RETIRED ")
     mem=[rust.fields(l) for l in lines if "PLAN_I_HUD_MEMORY " in l]
-    require(len(mem)==12 and all(k in retired for k in rust.REQUIRED_MEM),"HUD-only memory evidence missing")
-    trace=trace_metrics(lines,job["scope"])
+    require(len(mem)==6*len(rust.speeds(job)) and all(k in retired for k in rust.REQUIRED_MEM),"HUD-only memory evidence missing")
+    trace=trace_metrics(lines,job["scope"],rust.speeds(job))
+    require(all(int(x["elapsedNs"])>=rust.phase_ms(job,case)*1000000 for x in trace["phases"].values()),"HUD phase too short")
     require(int(row["peakPssKiB"])>=max(int(m["pssKiB"]) for m in mem),"HUD-only peak")
     return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
         hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace)
@@ -286,7 +307,8 @@ def report(raw,selection,source,out,stage_name=None):
         results.extend(dict(job=expected[jid],case=c,status="MISSING") for c in rust.cases(expected[jid]))
     counts=dict(collections.Counter(r["status"] for r in results))
     acts=dict(collections.Counter(r["activation"] for r in results if r["status"]=="PASS"))
-    summary=dict(mode=p["mode"],source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
+    summary=dict(mode=p["mode"],duration_protocol=p["duration_protocol"],
+        endurance_qualification="TWO_MINUTE_1X_STRESS_NOT_LONG_DURATION_THERMAL_OR_LEAK_PROOF",source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
         counts=counts,activation=acts,errors=errors,results=results,physical="NOT_ESTABLISHED",
         qualification="RESEARCH_ONLY",architecture_decision="NOT_READY",apk_publication=False,
         requirements={r:"REVALIDATION_AND_PHYSICAL_ACCEPTANCE_REQUIRED" for r in plan_i.REQUIREMENTS})
