@@ -553,7 +553,13 @@ internal fun PlanJRenderingSettings(app:AppState){
         SwitchRow("EGL damage",c.damage){change(c.copy(damage=it))}
         SwitchRow("Swappy",c.swappy){change(c.copy(swappy=it))}
         SwitchRow("ADPF",c.adpf){change(c.copy(adpf=it))}
-        SettingsHint("Raw and combined surface proof variants are not admitted for normal playback in this phase.")
+        SwitchRow("Raw marker surfaces (requires admission)",c.raw){change(c.copy(raw=it,fullRawMap=c.fullRawMap&&it,fullRawTower=c.fullRawTower&&it,combinedRaw=c.combinedRaw&&it))}
+        if(c.raw){
+            SwitchRow("Complete raw map",c.fullRawMap){change(c.copy(fullRawMap=it,combinedRaw=c.combinedRaw&&it))}
+            SwitchRow("Complete raw tower",c.fullRawTower){change(c.copy(fullRawTower=it,combinedRaw=c.combinedRaw&&it))}
+            SwitchRow("Combined raw surface",c.combinedRaw){change(c.copy(combinedRaw=it,fullRawMap=c.fullRawMap||it,fullRawTower=c.fullRawTower||it))}
+        }
+        SettingsHint("Independent map/both hosts require compatible disjoint panels. Combined and raw surfaces are not admitted for normal playback; an unavailable choice cannot be applied.")
     }
     val errors=draft.errors()
     if(errors.isNotEmpty())SettingsHint("Cannot apply: "+errors.joinToString())

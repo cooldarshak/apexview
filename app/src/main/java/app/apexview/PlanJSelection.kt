@@ -7,6 +7,12 @@ internal data class PlanJSelection(val id: String = "J-MOB-00",
     val custom: PlanJProfileRegistry.Vector = PlanJProfileRegistry.Vector()) {
     val entry get() = PlanJProfileRegistry.find(id) ?: PlanJProfileRegistry.mobile.first()
     val vector get() = if (entry.kind == PlanJProfileRegistry.Kind.CUSTOM) custom else entry.vector
+    /** Alias IDs persist as one representative so selecting another menu name
+     * for the same vector does not create another engine or scene. */
+    fun canonicalized():PlanJSelection {
+        val representative=(PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv).firstOrNull{it.canonical==entry.canonical}
+        return if(representative==null)this else copy(id=representative.id)
+    }
     fun errors(): List<String> = when {
         PlanJProfileRegistry.find(id) == null -> listOf("UNKNOWN_PROFILE")
         entry.kind == PlanJProfileRegistry.Kind.DESIGN_PENDING -> listOf("DESIGN_PENDING")
@@ -45,7 +51,7 @@ internal object PlanJSelectionCodec {
                 damage=c.getBoolean("damage"),swappy=c.getBoolean("swappy"),adpf=c.getBoolean("adpf"))
             val s=PlanJSelection(o.getString("id"),v)
             require(s.errors().isEmpty())
-            s
+            s.canonicalized()
         }.getOrElse { PlanJSelection() }
     }
 }

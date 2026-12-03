@@ -549,6 +549,9 @@ internal fun ViewerLayers(
     val localScene=if(localEligible && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
         val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
+        LaunchedEffect(scene,scene.rollback){
+            if(scene.rollback!=null)scene.restoreAfterRetirement(awaitPlanJHudRetirement())
+        }
         scene
     }else null
     val activeRoles=if(localScene==null)emptySet<String>() else buildSet<String>{

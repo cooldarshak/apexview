@@ -52,7 +52,14 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     var rollback by mutableStateOf<String?>(null)
         private set
-    val vector get()=if(rollback==null)selection.vector else null
+    private var legacyRestored by mutableStateOf(false)
+    val vector get()=if(rollback==null)selection.vector else if(legacyRestored)null else PlanJProfileRegistry.Vector()
+    fun restoreAfterRetirement(retired:Boolean){
+        if(!active || rollback==null)return
+        legacyRestored=retired
+        publish()
+        if(!retired)settings.recordPlanJSwitchFailure(selection,"FAILED_RENDERER_OWNER_NOT_RETIRED")
+    }
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
     fun close(){active=false;main.removeCallbacksAndMessages(null);pending.clear();pendingFailure=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
@@ -102,6 +109,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         scheduleProof()
     }
     fun activate(role:String,backend:String,detail:String=""){
+        if(role=="map" && selection.vector?.mapHosted==true && backend!="HWUI_MAP")return
         offer(role,"$backend:$detail")
     }
     fun unavailable(role:String,reason:String){
@@ -115,7 +123,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     private fun expectedBackend(role:String):String? {
         val v=selection.vector?:return null
-        return if(role=="map")v.map.name else v.tower.name
+        return if(role=="map")if(v.mapHosted)"HWUI_MAP" else v.map.name else v.tower.name
     }
     private fun publish(){
         if(!active)return
@@ -124,7 +132,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
             expected.all { role -> evidence[role]?.substringBefore(':')==expectedBackend(role) }
         val status=when {
             transition -> "SWITCHING_INLINE"
-            rollback!=null -> "ROLLBACK_ORIGINAL"
+            rollback!=null -> if(legacyRestored)"ROLLBACK_ORIGINAL" else "ROLLBACK_SAFE_INLINE"
             selection.vector==null -> "ORIGINAL"
             expected.isEmpty() -> "NO_ACTIVE_HUD"
             qualified -> "ACTIVATED"

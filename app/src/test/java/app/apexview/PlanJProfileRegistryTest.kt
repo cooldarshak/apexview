@@ -24,6 +24,15 @@ class PlanJProfileRegistryTest {
         assertNotEquals(mobile,tv)
         assertTrue((r.mobile+r.tv).mapNotNull { it.vector }.all { it.dependencyErrors().isEmpty() })
     }
+    @Test fun supportedCustomSurfaceStrategiesAreDistinct(){
+        val r=PlanJProfileRegistry
+        val map=PlanJProfileRegistry.Vector(panel=PlanJProfileRegistry.PanelStrategy.MAP_ONLY)
+        val separate=map.copy(panel=PlanJProfileRegistry.PanelStrategy.SEPARATE,tower=PlanJProfileRegistry.TowerBackend.HWUI)
+        assertTrue(map.productionErrors().isEmpty())
+        assertTrue(separate.productionErrors().isEmpty())
+        assertTrue(map.copy(map=PlanJProfileRegistry.MapBackend.GLES).productionErrors().isNotEmpty())
+        assertTrue(map.copy(panel=PlanJProfileRegistry.PanelStrategy.COMBINED).productionErrors().isNotEmpty())
+    }
     @Test fun granularIsDistinctAndInvalidVectorsAreRejected() {
         val r = PlanJProfileRegistry
         val granular=r.find("J-MOB-01")!!.vector!!

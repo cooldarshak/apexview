@@ -30,6 +30,7 @@ internal object PlanJProfileRegistry {
         val swappy: Boolean = false,
         val adpf: Boolean = false,
     ) {
+        val mapHosted get()=panel==PanelStrategy.MAP_ONLY || panel==PanelStrategy.SEPARATE || panel==PanelStrategy.COMBINED
         fun dependencyErrors(): List<String> = buildList {
             if (instancing && !atlas) add("INSTANCING_REQUIRES_ATLAS")
             if (plainMap && map != MapBackend.NATIVE) add("PLAIN_MAP_REQUIRES_NATIVE")
@@ -43,8 +44,9 @@ internal object PlanJProfileRegistry {
         /** Unsupported proof-only paths are rejected, never silently applied. */
         fun productionErrors(): List<String> = dependencyErrors() + buildList {
             if (raw || fullRawMap || fullRawTower || combinedRaw) add("RAW_SURFACE_PRODUCTION_ADMISSION_PENDING")
-            if (panel != PanelStrategy.INLINE && panel != PanelStrategy.TOWER_ONLY) add("MULTI_PANEL_HOST_ADMISSION_PENDING")
-            if (panel == PanelStrategy.TOWER_ONLY && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
+            if (panel == PanelStrategy.COMBINED) add("COMBINED_HOST_ADMISSION_PENDING")
+            if (mapHosted && map !in setOf(MapBackend.COMPOSE,MapBackend.RETAINED_COMPOSE)) add("MAP_HOST_REQUIRES_COMPOSE_PAINTER")
+            if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
             val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
             if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
         }

@@ -58,12 +58,17 @@ class Settings(context: Context) {
         private set
     internal var planJLastWorking by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJLastWorkingV1",null)))
         private set
+    internal var planJRequestEpoch by mutableStateOf(0L)
+        private set
     internal var planJRuntimeStatus by mutableStateOf("No local viewer activation recorded")
         private set
     internal fun applyPlanJSelection(selection:PlanJSelection):Boolean {
         if(selection.errors().isNotEmpty())return false
-        prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(selection)).apply()
-        planJSelection=selection
+        val canonical=selection.canonicalized()
+        if(planJSelection==canonical && (planJRuntimeStatus.startsWith("ACTIVATED") || planJRuntimeStatus.startsWith("ORIGINAL") || planJRuntimeStatus.startsWith("NO_ACTIVE_HUD")))return true
+        prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(canonical)).apply()
+        planJSelection=canonical
+        planJRequestEpoch++
         planJRuntimeStatus="Requested; waiting for local renderer transition"
         return true
     }

@@ -529,7 +529,6 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
                 }
             }
     ) {
-        TrackDrawing(app, timing, panel.w, panel.h, panel.rotation)
         val showControls = shouldShowMapControls(
             keepControlsForLayout,
             app.arranging,
@@ -543,6 +542,7 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
             chromeVisible = app.chromeVisible,
             lockFocused = lockFocused,
         )
+        PlanJMapHost(app,showControls&&showLockControl){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
         if (showControls && showLockControl) {
             MapControls(app, timing) { lockFocused = it }
         }
@@ -1562,6 +1562,7 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
     }
     val planJ=LocalPlanJScene.current
     val vector=planJ?.vector
+    if(vector?.mapHosted==true)androidx.compose.runtime.SideEffect{planJ.unavailable("map","EDGE_HOST_NOT_ADMITTED")}
     val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=app.isTv&&app.settings.mapDriverSelection)
     EdgeDrawingContent(timing, width, height, inset, screenCornerRadius, app.mapOpacity, now,

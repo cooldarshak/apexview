@@ -10,7 +10,18 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import android.os.SystemClock
 
-internal data class PlanJMount(val selection:PlanJSelection,val transitional:Boolean=false)
+internal data class PlanJMount(val selection:PlanJSelection,val transitional:Boolean=false,val attempt:Long=0L)
+
+internal suspend fun awaitPlanJHudRetirement():Boolean {
+    withFrameNanos{}
+    withFrameNanos{}
+    val until=SystemClock.elapsedRealtime()+3_000L
+    while(HudWorkerAdmission.count()!=0 || HudRawSurfaceAdmission.count()!=0){
+        if(SystemClock.elapsedRealtime()>=until)return false
+        delay(25L)
+    }
+    return true
+}
 
 /** Retire HUD owners without touching the playback owner, Media3 surfaces or
  * media position. The transitional inline painter owns no native HUD worker.
@@ -19,22 +30,17 @@ internal data class PlanJMount(val selection:PlanJSelection,val transitional:Boo
 @Composable
 internal fun rememberPlanJMount(settings:Settings,eligible:Boolean):PlanJMount {
     val request=settings.planJSelection
-    var mount by remember(settings){mutableStateOf(PlanJMount(request))}
-    LaunchedEffect(settings,request,eligible){
+    val epoch=settings.planJRequestEpoch
+    var mount by remember(settings){mutableStateOf(PlanJMount(request,attempt=epoch))}
+    LaunchedEffect(settings,request,epoch,eligible){
         if(!eligible)return@LaunchedEffect
-        if(mount.selection==request && !mount.transitional)return@LaunchedEffect
-        mount=PlanJMount(PlanJSelection("J-MOB-07",PlanJProfileRegistry.Vector()),true)
-        withFrameNanos{}
-        withFrameNanos{}
-        val until=SystemClock.elapsedRealtime()+3_000L
-        while(HudWorkerAdmission.count()!=0 || HudRawSurfaceAdmission.count()!=0){
-            if(SystemClock.elapsedRealtime()>=until){
-                settings.recordPlanJSwitchFailure(request,"HUD_OWNER_RETIREMENT_TIMEOUT")
-                return@LaunchedEffect
-            }
-            delay(25L)
+        if(mount.selection==request && mount.attempt==epoch && !mount.transitional)return@LaunchedEffect
+        mount=PlanJMount(PlanJSelection("J-MOB-07",PlanJProfileRegistry.Vector()),true,epoch)
+        if(!awaitPlanJHudRetirement()){
+            settings.recordPlanJSwitchFailure(request,"HUD_OWNER_RETIREMENT_TIMEOUT")
+            return@LaunchedEffect
         }
-        mount=PlanJMount(request)
+        mount=PlanJMount(request,attempt=epoch)
     }
     return mount
 }
