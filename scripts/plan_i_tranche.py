@@ -1,0 +1,361 @@
+"""Plan I bounded resumable proof tranche.
+
+All complete matched groups/sessions remain atomic. A green tranche means only
+its planned jobs passed. The residual ledger is never dropped or called green.
+The budget is an estimate with an explicit reserve, not a GitHub queue SLA.
+"""
+import collections
+from datetime import datetime,timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import plan_i_campaign as campaign
+import plan_i_continuous as continuous
+import plan_i_evidence as evidence
+import plan_i_requirements as requirements
+import plan_i_history as history
+import plan_i_functional as functional
+import rust_feed_benchmark as rust
+import ci_resume as ci
+
+require=rust.require
+MODE="campaign-tranche"
+MAX_SECONDS=3600
+# Build 1022: APK job 1007s, critical jobs <=270s, measured worker
+# non-benchmark setup ~24–55s. Admission, restore, queue and report are
+# variable. Preserve substantial reserve rather than promising a hard SLA.
+RESERVE_SECONDS=2100
+WORKER_SETUP_SECONDS=180
+MAX_WORKER_SECONDS=MAX_SECONDS-RESERVE_SECONDS
+MAX_WORKERS=16
+
+def units(jobs):
+    lookup={j["id"]:j for j in jobs}
+    out=[]
+    for stage in campaign.STAGES:
+        for u in continuous.units([j for j in jobs if campaign.stage(j)==stage]):
+            out.append(dict(u,stage=stage,key=evidence.unit_key(u,lookup),
+                profile=lookup[u["jobs"][0]]["profile_id"]))
+    require(len({u["key"] for u in out})==len(out),"duplicate complete unit identity")
+    require(collections.Counter(j["id"] for j in jobs)==collections.Counter(j for u in out for j in u["jobs"]),"unit inventory mismatch")
+    return out
+
+def measurement_seconds(unit,lookup):
+    if "session" in unit:
+        return len(unit["session"]["windows"])*10
+    return sum(rust.phase_ms(lookup[j],c)//1000*len(rust.speeds(lookup[j])) for j in unit["jobs"] for c in rust.cases(lookup[j]))
+
+def prioritize(unit,lookup):
+    j=lookup[unit["jobs"][0]]
+    # Single-feed TV and phone before breadth; protect all 26 inconclusive
+    # cases and the seven missing historical stress comparisons.
+    historical={(p,q,f,n,s,v) for p,q,f,n,s,v in campaign.HISTORICAL}
+    is_historical=(j["profile_id"],j["quality"],j["fps"],j["feeds"],j["scope"],j.get("selected_variant")) in historical
+    if j["feeds"]==1 and j["profile_id"]=="tv31-lowram":tier=0
+    elif is_historical:tier=1
+    elif j["feeds"]==1 or j["feeds"]==0:tier=2
+    else:tier=3
+    return (tier,0 if j["kind"]=="screen" else 1 if j["kind"]=="repeat" else 2,unit["key"])
+
+def make_schedule(jobs,verified=None,max_workers=MAX_WORKERS,budget=MAX_SECONDS,reserve=RESERVE_SECONDS):
+    verified=verified or {}
+    full=units(jobs);lookup={j["id"]:j for j in jobs}
+    require(set(verified)<=set(u["key"] for u in full),"unknown reused unit")
+    require(0<max_workers<=MAX_WORKERS and 0<reserve<=budget<=MAX_SECONDS,"unsafe budget")
+    cap=budget-reserve
+    workers=[]
+    selected=[]
+    blocked=[]
+    # Pack stable complete units; one emulator per worker and homogeneous
+    # guest per bin. Separate stages only as labels; all selected jobs run
+    # concurrently without dependency barriers between independent evidence.
+    for u in sorted(full,key=lambda u:prioritize(u,lookup)):
+        if u["key"] in verified:continue
+        if u["seconds"]+WORKER_SETUP_SECONDS>cap:
+            blocked.append(u["key"]);continue
+        compatible=[w for w in workers if w["profile_id"]==u["profile"] and w["stage"]==u["stage"] and
+                    w["seconds"]+u["seconds"]<=cap]
+        if compatible:w=min(compatible,key=lambda w:w["seconds"])
+        elif len(workers)<max_workers:
+            first=lookup[u["jobs"][0]]
+            w={k:first[k] for k in ("profile_id","api","target","arch","device","ram")}
+            w.update(id=f'{u["profile"]}-tranche-{len(workers):02}',stage=u["stage"],
+                seconds=WORKER_SETUP_SECONDS,jobs=[],unit_keys=[])
+            workers.append(w)
+        else:continue
+        w["seconds"]+=u["seconds"];w["jobs"].extend(u["jobs"]);w["unit_keys"].append(u["key"])
+        selected.append(u["key"])
+    state={}
+    for u in full:
+        status=("REUSED_COMPLETE_UNIT" if u["key"] in verified else "SELECTED_FRESH" if u["key"] in selected else
+                "BLOCKED_UNIT_EXCEEDS_BUDGET" if u["key"] in blocked else "DEFERRED_BUDGET")
+        state[u["key"]]=dict(status=status,jobs=u["jobs"],stage=u["stage"],profile=u["profile"],
+            cases=sum(len(rust.cases(lookup[j])) for j in u["jobs"]),
+            observations=len(u["session"]["windows"]) if "session" in u else sum(len(rust.cases(lookup[j])) for j in u["jobs"]),
+            measurement_seconds=measurement_seconds(u,lookup),estimated_seconds=u["seconds"])
+    counts=collections.defaultdict(lambda:dict(units=0,cases=0,observations=0,measurement_seconds=0,estimated_seconds=0))
+    for x in state.values():
+        n=counts[x["status"]];n["units"]+=1
+        for k in ("cases","observations","measurement_seconds","estimated_seconds"):n[k]+=x[k]
+    matrices={s:{"include":[w for w in workers if w["stage"]==s]} for s in campaign.STAGES}
+    return dict(schema=1,units=state,counts=dict(counts),matrices=matrices,
+        assumptions=dict(max_workers=max_workers,setup_seconds=WORKER_SETUP_SECONDS,
+            reserve_seconds=reserve,limit_seconds=budget,estimated_critical_seconds=reserve+max([w["seconds"] for w in workers],default=0),
+            qualification="ESTIMATE_NOT_QUEUE_OR_RUNNER_SLA"),
+        selected=selected,reused=sorted(verified),outstanding=sorted(set(state)-set(selected)-set(verified)),
+        complete_evidence=False)
+
+def matching_units(full_units,old_units):
+    full={u["key"]:u for u in full_units}
+    return [(full[u["key"]],u) for u in old_units if u["key"] in full]
+
+def old_worker_jobs(selection,worker,stage):
+    if selection.get("schema")==5:
+        matches=[w for w in selection["schedule"]["matrices"][stage]["include"] if w["id"]==worker]
+    else:
+        matches=[w for w in campaign.chunks([j for j in selection["jobs"] if campaign.stage(j)==stage])["include"] if w["id"]==worker]
+    require(len(matches)==1,"unknown old worker")
+    return set(matches[0]["jobs"])
+
+def selection_units(selection):
+    if selection.get("schema")==5:
+        # Use the full canonical session packing, not a recomputed subset.
+        full=units(campaign.extended_inventory())
+        ids={j["id"] for j in selection["jobs"]}
+        chosen=[u for u in full if set(u["jobs"])<=ids]
+        require({j for u in chosen for j in u["jobs"]}==ids,"old selection split complete unit")
+        return chosen
+    return units(selection["jobs"])
+
+def verify_selection(selection,source,bundle,apks):
+    require(selection["source"]==source and selection["bundle"]==bundle and selection["apks"]==apks,"prior APK/source identity differs")
+    require(selection["variants"]==rust.ALL_VARIANTS and selection["duration_protocol"]=="short-v1","prior renderer/protocol drift")
+    if selection["schema"]==4:
+        require(selection["jobs"]==campaign.inventory(selection["mode"]),"prior full inventory changed")
+    else:
+        require(selection["schema"]==5 and selection["mode"]==MODE,"unknown prior plan schema")
+        full={j["id"]:j for j in campaign.extended_inventory()}
+        require(len(selection["jobs"])==len({j["id"] for j in selection["jobs"]}) and
+            all(full.get(j["id"])==j for j in selection["jobs"]),"prior tranche inventory changed")
+    expected=[u["session"] for u in selection_units(selection) if "session" in u]
+    require(selection["continuous_sessions"]==expected,"prior session inventory drift")
+    require(selection["planned_cases"]==sum(len(rust.cases(j)) for j in selection["jobs"]),"prior case count drift")
+    return selection
+
+def recover(repo,reuse,source,bundle,apks,full_units,out):
+    """Recover raw complete units across worker repacking. Revalidate original
+    job/selection/artifact, raw seals and every case. Preserve original ID.
+    Pilot comparisons that do not equal a full unit remain supplemental.
+    """
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    accepted={};supplemental=[];rejected=[];selections={}
+    records=[(name,r) for name,rs in reuse.get("workers",{}).items() if name.startswith("plan-i-v2-worker-") for r in rs]
+    # Only fresh green execution is accepted here. Copied/reused workers
+    # are not independent runs; their original archives are considered first.
+    for name,record in sorted(records,key=lambda x:(x[1]["build"],x[0])):
+        run=record["run"]
+        try:
+            if run not in selections:
+                catalog=ci.artifact_catalog(ci.list_all(repo,run,"artifacts"))
+                a=catalog["plan-i-v2-selection"]
+                dest=out/("selection-"+str(run))
+                ci.download(repo,a,dest)
+                selection=verify_selection(ci.read(dest/"selection.json"),source,bundle,apks)
+                selections[run]=(selection,a)
+            selection,sel_artifact=selections[run]
+            stage,worker=name.removeprefix("plan-i-v2-worker-").split("-",1)
+            jobs=old_worker_jobs(selection,worker,stage)
+            old_units=[u for u in selection_units(selection) if set(u["jobs"])<=jobs]
+            require({j for u in old_units for j in u["jobs"]}==jobs,"prior worker split session")
+            matched=[(a,b) for a,b in matching_units(full_units,old_units) if a["key"] not in accepted]
+            if not matched and selection["mode"]!="campaign-pilot":continue
+            actual=ci.api(f"repos/{repo}/actions/artifacts/{record['artifact']['id']}")
+            require(all(actual[k]==v for k,v in record["artifact"].items()),"prior worker archive changed")
+            root=out/("worker-"+str(actual["id"]));folder=root/name
+            ci.download(repo,actual,folder)
+            require(not (folder/"reuse-origin.json").exists(),"copied worker must use original evidence")
+            old_jobs=[j for j in selection["jobs"] if j["id"] in jobs]
+            rows,errors,_=campaign.collect_results(root,selection,old_jobs,{name:record})
+            require(not errors and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"]=="PASS" for r in rows),"prior worker raw validation failed")
+            for current,prior in matched:
+                accepted[current["key"]]=dict(record=record,selection_artifact={k:sel_artifact[k] for k in ("id","name","digest","size_in_bytes")},
+                    old_jobs=prior["jobs"],new_jobs=current["jobs"],folder=str(folder.relative_to(out)),selection=str((out/("selection-"+str(run))/"selection.json").relative_to(out)))
+            if selection["mode"]=="campaign-pilot":
+                supplemental.append(dict(record=record,folder=str(folder.relative_to(out)),selection=str((out/("selection-"+str(run))/"selection.json").relative_to(out)),
+                    old_jobs=sorted(jobs),qualification="SAME_APK_PILOT_NOT_REPLACEMENT_FOR_LARGER_MATCHED_SESSION"))
+        except (ValueError,KeyError,OSError,TypeError,StopIteration,RuntimeError,__import__("subprocess").SubprocessError) as exc:
+            rejected.append(dict(record=record,reason=str(exc)[:500]))
+    return dict(accepted=accepted,supplemental=supplemental,rejected=rejected)
+
+def prepare(source,bundle,out,reuse_manifest,prior_out):
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    full=campaign.extended_inventory();apks=ci.actual_apks();bundle=rust.digest(bundle)
+    reuse=ci.read(reuse_manifest);tooling=os.environ["GITHUB_SHA"]
+    require(reuse["tooling"]==tooling,"wrong reuse manifest")
+    prior=recover(os.environ["GITHUB_REPOSITORY"],reuse,source,bundle,apks,units(full),prior_out)
+    budget=MAX_SECONDS;reserve=RESERVE_SECONDS
+    run_created=None
+    if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GH_TOKEN"):
+        run=ci.api(f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}')
+        started=datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
+        elapsed=max(0,int((datetime.now(timezone.utc)-started).total_seconds()))
+        # Cap using actual elapsed run time, including setup already spent.
+        budget=max(1,min(MAX_SECONDS,MAX_SECONDS-elapsed))
+        reserve=min(budget,max(300,budget-MAX_WORKER_SECONDS))
+        run_created=run["created_at"]
+    schedule=make_schedule(full,prior["accepted"],budget=budget,reserve=reserve)
+    selected={j for k in schedule["selected"] for j in schedule["units"][k]["jobs"]}
+    jobs=[j for j in full if j["id"] in selected]
+    sessions=[u["session"] for u in units(full) if "session" in u and set(u["jobs"])<=selected]
+    plan=dict(schema=5,mode=MODE,tooling=tooling,source=source,bundle=bundle,apks=apks,jobs=jobs,
+        variants=rust.ALL_VARIANTS,continuous_sessions=sessions,duration_protocol="short-v1",
+        planned_cases=sum(len(rust.cases(j)) for j in jobs),schedule=schedule,prior=prior,
+        reused_job_provenance=reuse["selected"],run_created=run_created,qualification="BOUNDED_TRANCHE_NOT_FULL_CAMPAIGN",
+        deferred_regression_gates=["g0perf","g0soak","m66/m75 if not exactly reused"],
+        physical="NOT_ESTABLISHED",apk_publication=False)
+    ci.dump(out/"selection.json",plan);ci.dump(out/"residual-ledger.json",schedule)
+    Path(prior_out).mkdir(parents=True,exist_ok=True)
+    ci.dump(Path(prior_out)/"prior-index.json",prior)
+    with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+        for stage,matrix in schedule["matrices"].items():
+            f.write(stage+"="+json.dumps(matrix,separators=(",",":"))+"\n")
+            f.write("has_"+stage+"="+str(bool(matrix["include"])).lower()+"\n")
+    print(json.dumps(schedule["counts"],sort_keys=True))
+
+def read_plan(path,source,bundle=None):
+    p=ci.read(path)
+    verify_selection(p,source,p["bundle"],p["apks"])
+    full=campaign.extended_inventory()
+    a=p["schedule"]["assumptions"]
+    require(p["schedule"]==make_schedule(full,p["prior"]["accepted"],max_workers=a["max_workers"],
+        budget=a["limit_seconds"],reserve=a["reserve_seconds"]),"tranche scheduling identity changed")
+    selected={j for k in p["schedule"]["selected"] for j in p["schedule"]["units"][k]["jobs"]}
+    require(p["jobs"]==[j for j in full if j["id"] in selected],"tranche selected inventory changed")
+    if bundle is not None:require(p["bundle"]==rust.digest(bundle) and p["apks"]==ci.actual_apks(),"tranche APK changed")
+    return p
+
+def run(selection,worker,stage,out,source,bundle):
+    p=read_plan(selection,source,bundle)
+    w=next(w for w in p["schedule"]["matrices"][stage]["include"] if w["id"]==worker)
+    lookup={j["id"]:j for j in p["jobs"]};assigned=set(w["jobs"])
+    sessions=[s for s in p["continuous_sessions"] if set(s["jobs"])<=assigned]
+    grouped={j for s in sessions for j in s["jobs"]}
+    require(grouped=={j for j in assigned if continuous.eligible(lookup[j])},"tranche worker split session")
+    continuous.install()
+    passed=True
+    for session in sessions:
+        try:continuous.run_session(session,lookup,out,source,bundle,p["apks"])
+        except Exception as exc:
+            print("CONTINUOUS FAILED",session["id"],str(exc),flush=True);passed=False
+            if rust.emulator_gone():return False
+    for jid in w["jobs"]:
+        if jid not in grouped:
+            passed=rust.run_job(lookup[jid],Path(out)/("rust-feed-"+jid),source,bundle,prepared=True,reset_packages=True) and passed
+    return passed
+
+def report(raw,selection,source,out,prior_root,historical_root=None,functional_root=None):
+    p=read_plan(selection,source);out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    full=campaign.extended_inventory();lookup={j["id"]:j for j in full};full_units={u["key"]:u for u in units(full)}
+    prior_root=Path(prior_root)
+    require(ci.read(prior_root/"prior-index.json")==p["prior"],"prior index changed")
+    current_origins={}
+    if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GH_TOKEN"):
+        run=int(os.environ["GITHUB_RUN_ID"]);repo=os.environ["GITHUB_REPOSITORY"]
+        artifacts=ci.artifact_catalog(ci.list_all(repo,run,"artifacts"))
+        jobs=ci.list_all(repo,run,"jobs")
+        for stage,matrix in p["schedule"]["matrices"].items():
+            for worker in matrix["include"]:
+                name="plan-i-v2-worker-"+stage+"-"+worker["id"]
+                matches=[j for j in jobs if j["name"]=="Plan I "+stage+" "+worker["id"]]
+                require(len(matches)==1 and name in artifacts,"missing current worker job/artifact provenance: "+name)
+                if len(matches)==1 and name in artifacts:
+                    a=artifacts[name]
+                    current_origins[name]=dict(run=run,attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                        job=matches[0]["id"],source=source,tooling=p["tooling"],
+                        artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
+    fresh,errors,_=campaign.collect_results(raw,p,p["jobs"],current_origins)
+    if not p["jobs"] and list(Path(raw).glob("*/rust-feed-*/shard.json")):
+        errors.append("unexpected raw results for empty tranche")
+    for r in fresh:r["evidence_disposition"]="FRESH_TRANCHE"
+    reused=[];supplemental=[];cache={}
+    for k,item in p["prior"]["accepted"].items():
+        try:
+            old=verify_selection(ci.read(prior_root/item["selection"]),source,p["bundle"],p["apks"])
+            folder=prior_root/item["folder"]
+            record=item["record"]
+            # Reparse full original worker; reuse only the canonical complete
+            # subset. Never mutate or rewrite original seals/raw observation IDs.
+            cachekey=str(folder)
+            if cachekey not in cache:
+                stage,worker=record["artifact"]["name"].removeprefix("plan-i-v2-worker-").split("-",1)
+                old_ids=old_worker_jobs(old,worker,stage)
+                old_jobs=[j for j in old["jobs"] if j["id"] in old_ids]
+                rows,err,_=campaign.collect_results(folder.parent,old,old_jobs,{folder.name:record})
+                require(not err and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"]=="PASS" for r in rows),"reused worker revalidation failed")
+                cache[cachekey]=rows
+            old_lookup={j["id"]:j for j in old["jobs"]}
+            require(any(u["key"]==k and u["jobs"]==item["old_jobs"] for u in selection_units(old)),"reused unit identity changed")
+            require(k in full_units and full_units[k]["jobs"]==item["new_jobs"],"target unit identity changed")
+            for oid,nid in zip(item["old_jobs"],item["new_jobs"]):
+                require(evidence.group_key(old_lookup[oid])==evidence.group_key(lookup[nid]),"group mismatch")
+                rows=[r for r in cache[cachekey] if r["job"]["id"]==oid]
+                require(len(rows)==len(rust.cases(lookup[nid])),"reused group incomplete")
+                for r in rows:
+                    reused.append(dict(r,job=lookup[nid],original_job=r["job"],origin=record,evidence_disposition="REUSED_COMPLETE_UNIT"))
+        except (ValueError,KeyError,OSError,TypeError,StopIteration) as exc:errors.append("reuse "+k+": "+str(exc))
+    for item in p["prior"]["supplemental"]:
+        try:
+            old=verify_selection(ci.read(prior_root/item["selection"]),source,p["bundle"],p["apks"])
+            folder=prior_root/item["folder"]
+            rows,err,_=campaign.collect_results(folder.parent,old,[j for j in old["jobs"] if j["id"] in item["old_jobs"]],{folder.name:item["record"]})
+            require(not err and all(r["status"]=="PASS" for r in rows),"supplemental pilot invalid")
+            supplemental.extend(dict(r,origin=item["record"],evidence_disposition="PILOT_SUPPLEMENTAL") for r in rows)
+        except (ValueError,KeyError,OSError,TypeError) as exc:errors.append("pilot: "+str(exc))
+    combined=fresh+reused
+    key=lambda r:(r["job"]["id"],r["case"]["id"])
+    require(len({key(r) for r in combined})==len(combined),"duplicate combined logical references")
+    known={key(r):r for r in combined}
+    ledger=[dict(job=j["id"],case=c["id"],key=evidence.case_key(j,c),
+        status=known.get((j["id"],c["id"]),{}).get("status","DEFERRED_OR_MISSING"),
+        disposition=known.get((j["id"],c["id"]),{}).get("evidence_disposition","OUTSTANDING"),
+        observation=known.get((j["id"],c["id"]),{}).get("observation_key")) for j in full for c in rust.cases(j)]
+    summary=dict(mode=MODE,source=source,tooling=p["tooling"],apks=p["apks"],bundle=p["bundle"],
+        schedule=p["schedule"],counts=dict(collections.Counter(r["status"] for r in ledger)),
+        fresh_counts=dict(collections.Counter(r["status"] for r in fresh)),reused_cases=len(reused),
+        unique_observations=len({r["observation_key"] for r in combined if r["status"]=="PASS"}),
+        supplemental_pilot_cases=len(supplemental),supplemental_pilot_unique_observations=len({r["observation_key"] for r in supplemental}),
+        planned_full=len(ledger),planned_fresh=p["planned_cases"],coverage_ledger=ledger,
+        results=combined,supplemental_pilot=supplemental,errors=errors,requirements=requirements.ledger(combined),
+        deferred_regression_gates=p["deferred_regression_gates"],physical="NOT_ESTABLISHED",architecture_decision="NOT_READY",
+        apk_publication=False,full_evidence_complete=False)
+    summary.update(evidence.comparison_report(full,combined,campaign.HISTORICAL))
+    if functional_root is not None:
+        proof=functional.verify(functional_root,source,p["bundle"],p["apks"],("g0critical",))
+        summary["functional_evidence"]=proof
+        summary["requirements"]=requirements.ledger(combined,functional=proof["classes"])
+        if not proof["complete"]:errors.extend("functional "+str(e) for e in proof["errors"])
+    else:summary["functional_evidence"]=dict(complete=False,status="NOT_RECOVERED")
+    if historical_root is not None and (Path(historical_root)/"historical-index.json").is_file():
+        h=ci.read(Path(historical_root)/"historical-index.json")
+        require(h["schema"]==1 and h["historical_metrics_only"] is True,"invalid historical ledger")
+        summary["historical_evidence"]=h
+    else:
+        summary["historical_evidence"]=dict(status="NOT_RECOVERED",historical_metrics_only=True)
+
+    ci.dump(out/"summary.json",summary)
+    print(json.dumps({k:summary[k] for k in ("planned_full","planned_fresh","fresh_counts","reused_cases","counts","errors")}))
+    return not errors and len(fresh)==p["planned_cases"] and all(r["status"]=="PASS" for r in fresh)
+
+def main():
+    cmd,*args=sys.argv[1:]
+    if cmd=="prepare":prepare(*args)
+    elif cmd=="run":sys.exit(0 if run(*args) else 1)
+    elif cmd=="report":sys.exit(0 if report(*args) else 1)
+    elif cmd=="estimate":
+        result=make_schedule(campaign.extended_inventory())
+        print(json.dumps({k:result[k] for k in ("counts","assumptions")},indent=2))
+    else:raise ValueError(cmd)
+if __name__=="__main__":main()

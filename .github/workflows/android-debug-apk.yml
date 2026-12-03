@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "Plan I exact-APK delta stage; none leaves all existing workflows unchanged"
         type: choice
-        options: [none, campaign, campaign-pilot, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, campaign, campaign-pilot, campaign-tranche, campaign-regression, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -101,7 +101,7 @@ jobs:
   m75_host_proof:
     needs: [campaign_validate]
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m75_reused != 'true')) }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m75_reused != 'true')) }}
     runs-on: ubuntu-24.04
     # A cold upstream encoder build consumed 15+ minutes in Build 1000.
     # Keep a bounded infrastructure watchdog, separate from device endurance.
@@ -192,7 +192,7 @@ jobs:
   m66_allocator_proof:
     needs: [campaign_validate]
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m66_reused != 'true')) }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m66_reused != 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -329,7 +329,7 @@ jobs:
   native_kernel_checks:
     needs: [campaign_validate]
     name: Native kernel, host regression and browser validation
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') || needs.campaign_validate.result == 'success') }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || needs.campaign_validate.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -395,7 +395,7 @@ jobs:
 
   build:
     needs: [campaign_validate]
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused != 'true')) }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused != 'true')) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -946,6 +946,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/apexview-hevc-tile-fixtures/rust-feed
           key: pitwall-camera-v3-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ steps.camera_tools.outputs.fingerprint }}-c997f08c805bd7ec82233654e417e06fe7c83cba-${{ hashFiles('tools/generate_rust_feed_benchmark.py') }}
+          restore-keys: |
+            pitwall-camera-v3-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ steps.camera_tools.outputs.fingerprint }}-c997f08c805bd7ec82233654e417e06fe7c83cba-
       - name: Generate verified independent camera inputs for Rust feed matrix
         if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
         timeout-minutes: 25
@@ -955,8 +957,7 @@ jobs:
           if [[ "${{ steps.camera_cache.outputs.cache-hit }}" == true ]] && python3 tools/generate_rust_feed_benchmark.py "$root" --verify-only; then
             echo "Revalidated exact cached camera fixtures."
           else
-            rm -rf "$root/rust-feed"
-            python3 tools/generate_rust_feed_benchmark.py "$root" --jobs 4
+            python3 tools/generate_rust_feed_benchmark.py "$root" --jobs 4 --extend
           fi
 
       - name: Stage identical Swappy JNI inputs for both proof APKs
@@ -1269,7 +1270,7 @@ jobs:
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success'))) }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1374,7 +1375,7 @@ jobs:
   g0_soak:
     name: Route ownership soak ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && (needs.build.outputs.has_soak || needs.campaign_validate.outputs.has_soak) == 'true'))) }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && (needs.build.outputs.has_soak || needs.campaign_validate.outputs.has_soak) == 'true'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1479,7 +1480,7 @@ jobs:
   g0_emulator:
     name: G.0 worker ${{ matrix.id }}
     needs: [build, g0_critical, campaign_validate]
-    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair'))) }}
+    if: ${{ always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
@@ -2647,7 +2648,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && inputs.plan_i_phase != 'campaign-regression' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2833,7 +2834,7 @@ jobs:
 
   campaign_validate:
     name: Plan I campaign admission (no release)
-    if: ${{ (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') }}
+    if: ${{ (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2853,8 +2854,13 @@ jobs:
     steps:
       - name: Enforce proof-only campaign
         env:
-          VALID: ${{ ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
-        run: test "$VALID" = true
+          VALID: ${{ ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
+        run: |
+          test "$VALID" = true
+          if [ "${{ inputs.plan_i_phase }}" = campaign ]; then
+            echo 'Unbounded campaign exceeds approved 60-minute budget; use campaign-tranche.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -2866,6 +2872,11 @@ jobs:
           MODE: ${{ inputs.plan_i_phase }}
           STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
         run: python3 scripts/plan_i_reuse.py prepare "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$RUNNER_TEMP/plan-i-reuse" "$MODE"
+      - name: Require immutable APK reuse for regression continuation
+        if: ${{ inputs.plan_i_phase == 'campaign-regression' }}
+        env:
+          REUSED: ${{ steps.reuse.outputs.apk_reused }}
+        run: test "$REUSED" = true
       - name: Plan required current Android gates
         id: matrix
         run: |
@@ -2901,18 +2912,44 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+  campaign_history:
+    name: Plan I original evidence recovery (no APK)
+    needs: [campaign_validate]
+    if: ${{ inputs.plan_i_phase == 'campaign-tranche' && needs.campaign_validate.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact canonical and individual green Stage A groups
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/plan_i_history.py "$GITHUB_REPOSITORY" "$RUNNER_TEMP/plan-i-history"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-history
+          path: ${{ runner.temp }}/plan-i-history
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+
   campaign_prepare:
     name: Plan I fresh APK and sealed complete campaign
     needs: [campaign_validate, build, g0_critical]
-    if: ${{ always() && !cancelled() && ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot') && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success') }}
+    if: ${{ always() && !cancelled() && inputs.plan_i_phase != 'campaign-regression' && ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       priority_tv: ${{ steps.prepare.outputs.priority_tv }}
+      has_priority_tv: ${{ steps.prepare.outputs.has_priority_tv }}
       priority_phone: ${{ steps.prepare.outputs.priority_phone }}
+      has_priority_phone: ${{ steps.prepare.outputs.has_priority_phone }}
       breadth: ${{ steps.prepare.outputs.breadth }}
+      has_breadth: ${{ steps.prepare.outputs.has_breadth }}
       repeat: ${{ steps.prepare.outputs.repeat }}
+      has_repeat: ${{ steps.prepare.outputs.has_repeat }}
       endurance: ${{ steps.prepare.outputs.endurance }}
+      has_endurance: ${{ steps.prepare.outputs.has_endurance }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -2934,10 +2971,16 @@ jobs:
           path: ${{ runner.temp }}/plan-i-reuse
       - name: Validate campaign contract and prepare inventory
         id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s scripts -p 'test_plan_i_campaign.py' -v
-          python3 scripts/plan_i_campaign.py prepare "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/campaign" "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-reuse/reuse.json"
+          if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+            python3 scripts/plan_i_tranche.py prepare "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/campaign" "$RUNNER_TEMP/plan-i-reuse/reuse.json" "$RUNNER_TEMP/plan-i-prior-raw"
+          else
+            python3 scripts/plan_i_campaign.py prepare "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/campaign" "${{ inputs.plan_i_phase }}" "$RUNNER_TEMP/plan-i-reuse/reuse.json"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: plan-i-v2-selection
@@ -2946,12 +2989,21 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.plan_i_phase == 'campaign-tranche' }}
+        with:
+          name: plan-i-prior-raw
+          path: ${{ runner.temp }}/plan-i-prior-raw
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+
   campaign_priority_tv:
     name: Plan I priority_tv ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_tv == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -2987,14 +3039,14 @@ jobs:
           name: plan-i-v2-selection
           path: ${{ runner.temp }}/plan-i-selection
       - name: Fetch reuse inventory
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         uses: actions/download-artifact@v4
         with:
           name: plan-i-reuse-manifest
           path: ${{ runner.temp }}/plan-i-reuse
       - name: Verify and restore complete prior green worker
         id: reused_worker
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/plan_i_reuse.py restore "$GITHUB_REPOSITORY" "$RUNNER_TEMP/plan-i-reuse/reuse.json" "plan-i-v2-worker-priority_tv-${{ matrix.id }}" priority_tv "${{ matrix.id }}" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/plan-i-raw" "$RUNNER_TEMP/plan-i-selection/selection.json"
@@ -3034,7 +3086,12 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: |
+            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            else
+              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3048,9 +3105,9 @@ jobs:
   campaign_priority_phone:
     name: Plan I priority_phone ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_phone == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -3086,14 +3143,14 @@ jobs:
           name: plan-i-v2-selection
           path: ${{ runner.temp }}/plan-i-selection
       - name: Fetch reuse inventory
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         uses: actions/download-artifact@v4
         with:
           name: plan-i-reuse-manifest
           path: ${{ runner.temp }}/plan-i-reuse
       - name: Verify and restore complete prior green worker
         id: reused_worker
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/plan_i_reuse.py restore "$GITHUB_REPOSITORY" "$RUNNER_TEMP/plan-i-reuse/reuse.json" "plan-i-v2-worker-priority_phone-${{ matrix.id }}" priority_phone "${{ matrix.id }}" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/plan-i-raw" "$RUNNER_TEMP/plan-i-selection/selection.json"
@@ -3133,7 +3190,12 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: |
+            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            else
+              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3146,10 +3208,10 @@ jobs:
 
   campaign_breadth:
     name: Plan I breadth ${{ matrix.id }}
-    needs: [build, campaign_prepare, campaign_priority_tv, campaign_priority_phone, campaign_validate]
-    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign' && needs.campaign_prepare.result == 'success' }}
+    needs: [build, campaign_prepare, campaign_validate]
+    if: ${{ always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_breadth == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -3185,14 +3247,14 @@ jobs:
           name: plan-i-v2-selection
           path: ${{ runner.temp }}/plan-i-selection
       - name: Fetch reuse inventory
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         uses: actions/download-artifact@v4
         with:
           name: plan-i-reuse-manifest
           path: ${{ runner.temp }}/plan-i-reuse
       - name: Verify and restore complete prior green worker
         id: reused_worker
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/plan_i_reuse.py restore "$GITHUB_REPOSITORY" "$RUNNER_TEMP/plan-i-reuse/reuse.json" "plan-i-v2-worker-breadth-${{ matrix.id }}" breadth "${{ matrix.id }}" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/plan-i-raw" "$RUNNER_TEMP/plan-i-selection/selection.json"
@@ -3232,7 +3294,12 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: |
+            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            else
+              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3245,10 +3312,10 @@ jobs:
 
   campaign_repeat:
     name: Plan I repeat ${{ matrix.id }}
-    needs: [build, campaign_prepare, campaign_breadth, campaign_validate]
-    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign' && needs.campaign_prepare.result == 'success' }}
+    needs: [build, campaign_prepare, campaign_validate]
+    if: ${{ always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_repeat == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -3284,14 +3351,14 @@ jobs:
           name: plan-i-v2-selection
           path: ${{ runner.temp }}/plan-i-selection
       - name: Fetch reuse inventory
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         uses: actions/download-artifact@v4
         with:
           name: plan-i-reuse-manifest
           path: ${{ runner.temp }}/plan-i-reuse
       - name: Verify and restore complete prior green worker
         id: reused_worker
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/plan_i_reuse.py restore "$GITHUB_REPOSITORY" "$RUNNER_TEMP/plan-i-reuse/reuse.json" "plan-i-v2-worker-repeat-${{ matrix.id }}" repeat "${{ matrix.id }}" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/plan-i-raw" "$RUNNER_TEMP/plan-i-selection/selection.json"
@@ -3331,7 +3398,12 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: |
+            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            else
+              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3344,10 +3416,10 @@ jobs:
 
   campaign_endurance:
     name: Plan I endurance ${{ matrix.id }}
-    needs: [build, campaign_prepare, campaign_breadth, campaign_validate]
-    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign' && needs.campaign_prepare.result == 'success' }}
+    needs: [build, campaign_prepare, campaign_validate]
+    if: ${{ always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_endurance == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -3383,14 +3455,14 @@ jobs:
           name: plan-i-v2-selection
           path: ${{ runner.temp }}/plan-i-selection
       - name: Fetch reuse inventory
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         uses: actions/download-artifact@v4
         with:
           name: plan-i-reuse-manifest
           path: ${{ runner.temp }}/plan-i-reuse
       - name: Verify and restore complete prior green worker
         id: reused_worker
-        if: ${{ needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' && needs.campaign_validate.outputs.apk_reused == 'true' && github.run_attempt == 1 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/plan_i_reuse.py restore "$GITHUB_REPOSITORY" "$RUNNER_TEMP/plan-i-reuse/reuse.json" "plan-i-v2-worker-endurance-${{ matrix.id }}" endurance "${{ matrix.id }}" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/plan-i-raw" "$RUNNER_TEMP/plan-i-selection/selection.json"
@@ -3430,7 +3502,12 @@ jobs:
           avd-name: test
           emulator-port: 5554
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+          script: |
+            if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+              python3 scripts/plan_i_tranche.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            else
+              python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3443,10 +3520,10 @@ jobs:
 
   campaign_report:
     name: Plan I evidence and regression gate (no promotion)
-    needs: [campaign_prepare, campaign_priority_tv, campaign_priority_phone, campaign_breadth, campaign_repeat, campaign_endurance, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof, campaign_validate]
+    needs: [campaign_history, g0_critical, campaign_prepare, campaign_priority_tv, campaign_priority_phone, campaign_breadth, campaign_repeat, campaign_endurance, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof, campaign_validate]
     if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -3454,11 +3531,35 @@ jobs:
           name: plan-i-v2-selection
           path: ${{ runner.temp }}/plan-i-selection
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_tv == 'true' || needs.campaign_prepare.outputs.has_priority_phone == 'true' || needs.campaign_prepare.outputs.has_breadth == 'true' || needs.campaign_prepare.outputs.has_repeat == 'true' || needs.campaign_prepare.outputs.has_endurance == 'true' }}
         with:
           pattern: plan-i-v2-worker-*
           path: ${{ runner.temp }}/plan-i-results
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.plan_i_phase == 'campaign-tranche' }}
+        with:
+          name: plan-i-prior-raw
+          path: ${{ runner.temp }}/plan-i-prior-raw
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.plan_i_phase == 'campaign-tranche' && needs.campaign_history.result == 'success' }}
+        with:
+          name: plan-i-history
+          path: ${{ runner.temp }}/plan-i-history
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.plan_i_phase == 'campaign-tranche' }}
+        with:
+          pattern: g0-worker-*
+          path: ${{ runner.temp }}/plan-i-functional
       - name: Verify new evidence, no physical acceptance
-        run: python3 scripts/plan_i_campaign.py report "$RUNNER_TEMP/plan-i-results" "$RUNNER_TEMP/plan-i-selection/selection.json" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/plan-i-report"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ inputs.plan_i_phase }}" = campaign-tranche ]; then
+            mkdir -p "$RUNNER_TEMP/plan-i-results"
+            python3 scripts/plan_i_tranche.py report "$RUNNER_TEMP/plan-i-results" "$RUNNER_TEMP/plan-i-selection/selection.json" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/plan-i-report" "$RUNNER_TEMP/plan-i-prior-raw" "$RUNNER_TEMP/plan-i-history" "$RUNNER_TEMP/plan-i-functional"
+          else
+            python3 scripts/plan_i_campaign.py report "$RUNNER_TEMP/plan-i-results" "$RUNNER_TEMP/plan-i-selection/selection.json" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/plan-i-report"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -3486,8 +3587,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$RESULT_0" = success
-          test "$RESULT_1" = success
-          test "$RESULT_2" = success
+          if [ "$CAMPAIGN_MODE" = campaign-tranche ]; then
+            # A stage with no selected fresh work is legitimately skipped.
+            # The raw coverage report enforces every selected case.
+            for result in "$RESULT_1" "$RESULT_2" "$RESULT_3" "$RESULT_4" "$RESULT_5"; do
+              test "$result" = success || test "$result" = skipped
+            done
+          else
+            test "$RESULT_1" = success
+            test "$RESULT_2" = success
+          fi
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_3" = success; fi
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_4" = success; fi
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_5" = success; fi
@@ -3495,3 +3604,58 @@ jobs:
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_7" = success; fi
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_8" = success || { test "$RESULT_8" = skipped && test "$M66_REUSED" = true; }; fi
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_9" = success || { test "$RESULT_9" = skipped && test "$M75_REUSED" = true; }; fi
+
+  campaign_regression_report:
+    name: Plan I exact residual regression evidence (no promotion)
+    needs: [campaign_validate, native_kernel_checks, build, g0_critical, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof]
+    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'campaign-regression' && needs.campaign_validate.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.campaign_validate.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APK identities
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.campaign_validate.outputs.stage_name }}
+          BUNDLE: ${{ needs.campaign_validate.outputs.bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          echo "$BUNDLE  $RUNNER_TEMP/g0-stage/g0-stage.gpg" | sha256sum -c -
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: g0-worker-*
+          path: ${{ runner.temp }}/plan-i-functional
+      - name: Revalidate all exact raw G0 correctness, performance and soak gates
+        env:
+          SOURCE: ${{ needs.campaign_validate.outputs.measured_source }}
+          BUNDLE: ${{ needs.campaign_validate.outputs.bundle_sha256 }}
+        run: python3 scripts/plan_i_functional.py "$RUNNER_TEMP/plan-i-functional" "$SOURCE" "$BUNDLE" "$RUNNER_TEMP/plan-i-regression.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-residual-regression
+          path: ${{ runner.temp }}/plan-i-regression.json
+          retention-days: 90
+          overwrite: true
+          if-no-files-found: error
+      - name: Require all mandatory job results or exact reusable host proof
+        if: always()
+        env:
+          NATIVE: ${{ needs.native_kernel_checks.result }}
+          CRITICAL: ${{ needs.g0_critical.result }}
+          PERF: ${{ needs.g0_emulator.result }}
+          SOAK: ${{ needs.g0_soak.result }}
+          M66: ${{ needs.m66_allocator_proof.result }}
+          M75: ${{ needs.m75_host_proof.result }}
+          M66_REUSED: ${{ needs.campaign_validate.outputs.m66_reused }}
+          M75_REUSED: ${{ needs.campaign_validate.outputs.m75_reused }}
+        run: |
+          set -euo pipefail
+          for result in "$NATIVE" "$CRITICAL" "$PERF" "$SOAK"; do test "$result" = success; done
+          test "$M66" = success || { test "$M66" = skipped && test "$M66_REUSED" = true; }
+          test "$M75" = success || { test "$M75" = skipped && test "$M75_REUSED" = true; }

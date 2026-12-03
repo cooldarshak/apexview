@@ -1,0 +1,57 @@
+import unittest
+import collections
+from pathlib import Path
+import plan_i_tranche as t
+import plan_i_campaign as c
+import plan_i_evidence as e
+import rust_feed_benchmark as r
+
+class TrancheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs=c.inventory();cls.units=t.units(cls.jobs)
+    def test_full_inventory_and_budget(self):
+        p=t.make_schedule(self.jobs)
+        self.assertEqual(7794,sum(x["cases"] for x in p["counts"].values()))
+        self.assertEqual(7552,sum(x["observations"] for x in p["counts"].values()))
+        self.assertEqual(112260,sum(x["measurement_seconds"] for x in p["counts"].values()))
+        self.assertLessEqual(p["assumptions"]["estimated_critical_seconds"],3600)
+        self.assertEqual(len(self.units),len(p["selected"])+len(p["outstanding"]))
+        workers=[w for m in p["matrices"].values() for w in m["include"]]
+        self.assertLessEqual(len(workers),t.MAX_WORKERS)
+        for u in self.units:
+            n=sum(set(u["jobs"])<=set(w["jobs"]) for w in workers)
+            self.assertEqual(int(u["key"] in p["selected"]),n)
+        self.assertFalse(p["complete_evidence"])
+    def test_resumable_exclusion_is_exact_and_atomic(self):
+        first=t.make_schedule(self.jobs)
+        reused={k:{"proof":"fixture"} for k in first["selected"]}
+        p=t.make_schedule(self.jobs,reused)
+        self.assertFalse(set(p["selected"])&set(reused))
+        self.assertEqual(set(reused),set(p["reused"]))
+        self.assertEqual(7794,sum(x["cases"] for x in p["counts"].values()))
+        with self.assertRaises(ValueError):t.make_schedule(self.jobs,{"fake":{}})
+    def test_complete_unit_matches_across_worker_names(self):
+        u=next(u for u in self.units if "session" not in u)
+        lookup={j["id"]:j for j in self.jobs};old=lookup[u["jobs"][0]]
+        j=dict(old,id="different-worker-group")
+        old_unit=t.units([j])[0]
+        self.assertEqual(u["key"],old_unit["key"])
+        self.assertEqual([(u,old_unit)],t.matching_units([u],[old_unit]))
+    def test_pilot_not_falsely_counted_as_full_larger_groups(self):
+        pilot=t.units(c.inventory("campaign-pilot"))
+        matches=t.matching_units(self.units,pilot)
+        self.assertLess(len(matches),len(pilot))
+        for a,b in matches:self.assertEqual(a["key"],b["key"])
+        self.assertFalse(any("session" in a for a,b in matches))
+    def test_bad_budget_rejected_and_oversize_explicit(self):
+        with self.assertRaises(ValueError):t.make_schedule(self.jobs,budget=3601)
+        p=t.make_schedule(self.jobs,max_workers=1,budget=300,reserve=200)
+        self.assertFalse(p["selected"])
+        self.assertTrue(p["outstanding"])
+    def test_workflow_bounded_mode_and_report(self):
+        wf=(Path(__file__).resolve().parents[1]/".github/workflows/android-debug-apk.yml").read_text()
+        self.assertIn("campaign-tranche",wf)
+        self.assertIn("scripts/plan_i_tranche.py prepare",wf)
+        self.assertIn("scripts/plan_i_tranche.py report",wf)
+        self.assertIn("plan-i-prior-raw",wf)

@@ -27,7 +27,13 @@ RUNNER_ONLY={
     "scripts/ci_resume.py","scripts/ci_adaptive.py","scripts/ci_workers.py",
     "scripts/ci_rust_timing_seed.json","scripts/rust_feed_benchmark.py",
     "scripts/plan_i.py","scripts/plan_i_campaign.py","scripts/plan_i_continuous.py",
-    "scripts/plan_i_reuse.py","scripts/test_plan_i_reuse.py",
+    "scripts/plan_i_reuse.py",
+    "scripts/plan_i_evidence.py","scripts/test_plan_i_evidence.py",
+    "scripts/plan_i_requirements.py","scripts/test_plan_i_requirements.py",
+    "scripts/plan_i_history.py","scripts/test_plan_i_history.py",
+    "scripts/plan_i_physical.py","scripts/test_plan_i_physical.py",
+    "scripts/plan_i_functional.py","scripts/test_plan_i_functional.py",
+    "scripts/plan_i_tranche.py","scripts/test_plan_i_tranche.py","scripts/test_plan_i_reuse.py",
     "scripts/test_plan_i.py","scripts/test_plan_i_campaign.py",
     "scripts/test_plan_i_continuous.py","scripts/test_ci_resume.py",
     "scripts/test_ci_adaptive.py","scripts/test_ci_workers.py",
@@ -44,6 +50,9 @@ HUD_ONLY={
     "app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt",
 }
 HOST_ONLY=RUNNER_ONLY|HUD_ONLY|{
+    "app/src/androidTest/java/app/apexview/HudPanelParityAndroidTest.kt",
+    "app/src/androidTest/java/app/apexview/RustFeedBenchmarkFixture.kt",
+    "tools/generate_rust_feed_benchmark.py",
     "scripts/ci_ffmpeg.sh","scripts/emulator_shards.py","scripts/hud_deep_proof.py",
     "scripts/run_hud_deep_proof.sh","scripts/test_emulator_shards.py",
     "scripts/test_hud_deep_proof.py",
@@ -131,11 +140,11 @@ def proof(r,j,a):
                 artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
 
 def prepare(repo,head,out,mode):
-    require(mode in ("campaign","campaign-pilot") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
+    require(mode in ("campaign","campaign-pilot","campaign-tranche","campaign-regression") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     evidence=out/"evidence";evidence.mkdir()
     result={"schema":1,"tooling":head,"selected":{},"considered":[]}
-    want=set(JOBS if mode=="campaign" else ("apk","native","browser","host"))
+    want=set(JOBS if mode in ("campaign","campaign-tranche","campaign-regression") else ("apk","native","browser","host"))
     runs=run_inventory(repo,head)
     for r in runs:
         if not want:break
@@ -196,7 +205,9 @@ def prepare(repo,head,out,mode):
                     if not campaign_contract(r["head_sha"],head):continue
                 else:continue
                 j=next((x for n in candidates if (x:=good_job(jobs,n)) is not None),None)
-                if j:result["workers"].setdefault(name,[]).append(proof(r,j,a))
+                if j and (not name.startswith("plan-i-v2-worker-") or any(
+                        s["name"]=="Run fresh matched cases without adaptive candidate elimination" and s["conclusion"]=="success" for s in j["steps"])):
+                    result["workers"].setdefault(name,[]).append(proof(r,j,a))
     c.dump(evidence/"reuse.json",result)
     c.dump(out/"reuse.json",result)
     outputs={k+"_reused":str(k in result["selected"]).lower() for k in JOBS}

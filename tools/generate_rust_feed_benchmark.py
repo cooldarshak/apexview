@@ -15,7 +15,7 @@ from fractions import Fraction
 from pathlib import Path
 
 SECONDS=4
-TIERS={"sd576":(1024,576,8,(25,50)), "hd704":(1280,704,8,(50,)), "fhd1088":(1920,1088,4,(50,))}
+TIERS={"sd576":(1024,576,8,(25,50)), "hd704":(1280,704,8,(25,50)), "fhd1088":(1920,1088,4,(25,50))}
 
 def run(args):
     subprocess.run(args,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
@@ -76,12 +76,42 @@ def verify_manifest(root):
         raise ValueError("missing or duplicate cached camera")
     print(json.dumps(dict(sources=len(seen),bytes=sum(r["bytes"] for r in manifest["sources"]),verified=True,cache_revalidated=True)))
 
+def reusable_sources(root):
+    try:
+        manifest=json.loads((root/"rust-feed/manifest.json").read_text())
+        if (manifest.get("schema"),manifest.get("logicalSeconds"),manifest.get("encoder"),manifest.get("motionConstraint"))!=(1,120,"Kvazaar","frametilemargin"):
+            return {}
+    except (ValueError,OSError,TypeError):
+        return {}
+    expected={(q,f,i):(w,h) for q,(w,h,n,rates) in TIERS.items() for f in rates for i in range(n)}
+    rows={};duplicates=set()
+    for r in manifest.get("sources",[]):
+        try:
+            k=(r["quality"],r["fps"],r["camera"])
+            if k in rows:
+                duplicates.add(k);continue
+            if k not in expected:continue
+            q,f,i=k;w,h=expected[k]
+            rel=f"rust-feed/{q}/{f}/feed-{i}.mp4";path=root/rel
+            if (r["asset"]!=rel or (r["width"],r["height"],r["seconds"])!=(w,h,SECONDS)
+                or path.stat().st_size!=r["bytes"] or verify(path,w,h,f)!=r["sha256"]):continue
+            rows[k]=r
+        except (ValueError,KeyError,OSError,TypeError,subprocess.SubprocessError):continue
+    for k in duplicates:rows.pop(k,None)
+    return rows
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);p.add_argument("--verify-only",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);p.add_argument("--verify-only",action="store_true");p.add_argument("--extend",action="store_true");a=p.parse_args()
     if a.verify_only:return verify_manifest(a.output)
     tasks=[(a.output,q,w,h,fps,i) for q,(w,h,n,rates) in TIERS.items() for fps in rates for i in range(n)]
+    cached=reusable_sources(a.output) if a.extend else {}
+    missing=[t for t in tasks if (t[1],t[4],t[5]) not in cached]
     with ThreadPoolExecutor(max_workers=max(1,min(4,a.jobs))) as pool:
-        rows=list(pool.map(lambda t:generate(*t),tasks))
+        fresh=list(pool.map(lambda t:generate(*t),missing))
+    combined=dict(cached)
+    for r in fresh:combined[(r["quality"],r["fps"],r["camera"])]=r
+    rows=[combined[(t[1],t[4],t[5])] for t in tasks]
+    print(json.dumps(dict(reused=len(cached),generated=len(fresh)),flush=True))
     for q,(_,_,n,rates) in TIERS.items():
         for fps in rates:
             digests=[r["sha256"] for r in rows if r["quality"]==q and r["fps"]==fps]

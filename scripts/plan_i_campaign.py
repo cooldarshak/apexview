@@ -11,6 +11,8 @@ import plan_i
 import ci_resume
 import rust_feed_benchmark as rust
 import plan_i_continuous as continuous
+import plan_i_evidence as evidence
+import plan_i_requirements as requirements
 
 require=rust.require
 ASSET=rust.PLAN_I_SPEC
@@ -42,11 +44,13 @@ def trace_metrics(lines,scope,speeds=("1x","15x")):
     for phase,end in ends.items():
         phase_stages=[(k,v) for k,v in stages.items() if k[0]==phase]
         require(int(end["owners"])==len(phase_stages) and int(end["elapsedNs"])>0,"HUD phase count")
+        require(int(end.get("rejected","0"))==0,"HUD trace owner overflow")
         require(end["physicalPresent"]=="UNAVAILABLE","unqualified present claim")
         for key,x in phase_stages:
             raw=samples[key]
             require(len(raw)==int(x["stored"])<=2048 and int(x["count"])>=len(raw)>0,"HUD sample count")
             require(all(a[0]<=b[0] for a,b in zip(raw,raw[1:])),"unordered HUD samples")
+            require(all(0<=r[0]<=int(end["elapsedNs"]) and r[2]>=0 for r in raw),"invalid HUD timestamp or dirty count")
             require(int(x["freshMedia"])<=int(x["count"]),"invalid fresh count")
             result.append(dict(phase=phase,owner=key[1],summary=x,
                 qualification="DRAW_OR_SUBMIT_PROXY_NOT_SCANOUT"))
@@ -135,6 +139,35 @@ def inventory(mode="campaign"):
     for j in jobs:j["protocol"]="short-v1"
     require(all(j["feeds"] in (0,*VIDEO_FEEDS) for j in jobs),"out-of-scope feed count")
     require(len(jobs)==len({j["id"] for j in jobs}),"duplicate jobs")
+    return jobs
+
+def extended_inventory():
+    jobs=inventory()
+    for profile in rust.PROOF_PROFILES:
+        for fps in (25,50):
+            j=plan_i.make_job(profile,"hud_only",fps,0,"OFF","screen","idle",
+                control_variant="off",plan_i_variants=["off"])
+            j.update(id="v2-"+j["id"],tier="plan_i_v2",protocol="short-v1")
+            jobs.append(j)
+        # FHD and HD 25fps are exact encoded inputs; mixed 1x main/SD
+        # onboard probes exercise actual native mixed geometry. FHD eight
+        # remains an explicit unsupported fixture (four camera assets).
+        for q,f,counts in (("hd704",25,VIDEO_FEEDS),("fhd1088",25,(1,4)),
+                          ("mixed",25,(4,8)),("mixed",50,(4,8))):
+            for n in counts:
+                for scope in rust.SCOPES:
+                    for style,control in plan_i.CONTROL.items():
+                        if scope=="OFF":
+                            if style!="TRACK":continue
+                            control="off"
+                        names=[v for v,s in rust.ALL_VARIANTS.items() if scope in s["scopes"] and s.get("map","TRACK")==style and v!=control]
+                        if not names and scope!="OFF":continue
+                        for i in range(0,max(1,len(names)),8):
+                            j=plan_i.make_job(profile,q,f,n,scope,"screen",f"{style.lower()}-{i//8+1:02}",
+                                control_variant=control,plan_i_variants=[control,*names[i:i+8]])
+                            j.update(id="v2-"+j["id"],tier="plan_i_v2",protocol="short-v1")
+                            jobs.append(j)
+    require(len({j["id"] for j in jobs})==len(jobs),"extended inventory duplicate")
     return jobs
 
 def stage(j):
@@ -262,14 +295,9 @@ def parse_hud_only(directory,job,case):
     return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
         hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace)
 
-def report(raw,selection,source,out,stage_name=None,worker=None):
-    p=read_plan(selection,source)
-    out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    jobs=[j for j in p["jobs"] if not stage_name or stage(j)==stage_name]
-    if worker is not None:
-        require(stage_name is not None,"worker requires stage")
-        assigned=next(w for w in chunks(jobs)["include"] if w["id"]==worker)
-        jobs=[j for j in jobs if j["id"] in assigned["jobs"]]
+def collect_results(raw,p,jobs,origin_by_worker=None):
+    source=p["source"]
+    origin_by_worker=origin_by_worker or {}
     expected={j["id"]:j for j in jobs};seen=set();results=[];errors=[]
     all_lookup={j["id"]:j for j in p["jobs"]}
     session_inventory={s["id"]:s for s in p["continuous_sessions"]}
@@ -296,7 +324,7 @@ def report(raw,selection,source,out,stage_name=None,worker=None):
                             "continuous raw/session identity mismatch")
                     parsed_sessions[cache_key]=continuous.parse_session(directory,session,all_lookup)
             elif continuous.eligible(j):raise ValueError("missing continuous proof")
-            require(d["expected"]==cases and len(d["records"])<=len(cases),"wrong group inventory")
+            require(d["expected"]==cases and len(d["records"])==len(cases),"wrong group inventory")
             for i,c in enumerate(cases):
                 try:
                     rec=d["records"][i]
@@ -308,29 +336,41 @@ def report(raw,selection,source,out,stage_name=None,worker=None):
                         measured=rust.parse_case(path.parent,j,c)
                     require(all(rec[k]==v for k,v in measured.items()),"sealed measurement mismatch")
                     if session is not None:observation_ids.add(measured["observation_id"])
-                    results.append(dict(job=j,case=c,**measured))
+                    raw_digest=continuous.file_hashes(directory) if session is not None else rec["raw"]
+                    origin=dict(provenance=origin_by_worker.get(path.parent.parent.name,{}),worker=path.parent.parent.name,group=jid)
+                    if session is not None:origin["group"]=session["id"]
+                    results.append(dict(job=j,case=c,**measured,
+                        evidence_key=evidence.case_key(j,c),
+                        observation_key=evidence.observed_key(dict(case=c,**measured),source,p["apks"],p["bundle"],
+                            d["guest"],raw_digest,origin),
+                        raw_digest=raw_digest,guest=d["guest"],origin=origin,hud_metrics=evidence.hud_metrics(measured)))
                 except Exception as ex:results.append(dict(job=j,case=c,status="FAIL",error=str(ex)))
         except Exception as ex:errors.append(str(ex))
     for jid in sorted(set(expected)-seen):
         results.extend(dict(job=expected[jid],case=c,status="MISSING") for c in rust.cases(expected[jid]))
+    return results,errors,observation_ids
+
+def report(raw,selection,source,out,stage_name=None,worker=None):
+    p=read_plan(selection,source)
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    jobs=[j for j in p["jobs"] if not stage_name or stage(j)==stage_name]
+    if worker is not None:
+        require(stage_name is not None,"worker requires stage")
+        assigned=next(w for w in chunks(jobs)["include"] if w["id"]==worker)
+        jobs=[j for j in jobs if j["id"] in assigned["jobs"]]
+    results,errors,observation_ids=collect_results(raw,p,jobs)
     counts=dict(collections.Counter(r["status"] for r in results))
     acts=dict(collections.Counter(r["activation"] for r in results if r["status"]=="PASS"))
     summary=dict(mode=p["mode"],tooling=p.get("tooling",source),duration_protocol=p["duration_protocol"],
         endurance_qualification="TWO_MINUTE_1X_STRESS_NOT_LONG_DURATION_THERMAL_OR_LEAK_PROOF",source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
         counts=counts,activation=acts,errors=errors,results=results,physical="NOT_ESTABLISHED",
         qualification="RESEARCH_ONLY",architecture_decision="NOT_READY",apk_publication=False,
-        requirements={r:"REVALIDATION_AND_PHYSICAL_ACCEPTANCE_REQUIRED" for r in plan_i.REQUIREMENTS})
-    paired=[]
-    byjob=collections.defaultdict(list)
-    for row in results:byjob[row["job"]["id"]].append(row)
-    for j in jobs:
-        if j["kind"] not in ("repeat","endurance"):continue
-        rows=byjob[j["id"]]
-        active=[r for r in rows if r["status"]=="PASS" and r.get("activation") in ("ACTIVE_REFERENCE","ACTIVE_COMBINATION")]
-        paired.append(dict(job=j["id"],candidate=j["selected_variant"],control=j["control_variant"],
-             expected=len(rust.cases(j)),qualified=len(active),
-             status="MATCHED_ACTIVE_EVIDENCE" if len(active)==len(rust.cases(j)) else "INCONCLUSIVE"))
-    summary["matched_qualification"]=paired
+        requirements=requirements.ledger(results))
+    summary.update(evidence.comparison_report(jobs,results,HISTORICAL))
+    summary["coverage_ledger"]=[dict(job=r["job"]["id"],case=r["case"]["id"],
+        key=evidence.case_key(r["job"],r["case"]),status=r["status"],
+        activation=r.get("activation","NOT_EXECUTED"),observation=r.get("observation_key"),
+        physical="NOT_ESTABLISHED") for r in results]
     summary["reused_job_provenance"]=p.get("reused_job_provenance",{})
     summary["reused_worker_provenance"]={f.parent.name:ci_resume.read(f) for f in Path(raw).glob("*/reuse-origin.json")}
     summary["unique_continuous_observations"]=len(observation_ids)

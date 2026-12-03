@@ -152,6 +152,29 @@ class OverlayProductionComparisonAndroidTest {
         val trial = mutableStateOf(selectedFeedTrial?:Trial(OverlayRendererMode.COMPOSE, false, 0))
         val activeScope=mutableStateOf(if(continuous)OverlayScope.OFF else scope)
         val sharedTiming=if(continuous)offlineHudTiming(historyProof)else null
+        if(feedProof && args.getString("planIHudMetrics")=="true" && (scope.map || sequence.any{it.first.map})){
+            val oracleTiming=sharedTiming?:offlineHudTiming(true)
+            val actual=OverlayPositionSampler(oracleTiming,nativeRequested=true)
+            val reference=OverlayPositionSampler(oracleTiming,nativeRequested=false)
+            var maxError=0f
+            var points=0
+            val timestamps=(0L..1000L step 40L).toList()+listOf(1000L,250L,250L,8000L,500L)
+            for(at in timestamps){
+                val a=actual.sampleForDraw(at)
+                val b=reference.sampleForDraw(at)
+                assertEquals("Map oracle driver inventory",b.map{it.number},a.map{it.number})
+                for(i in a.indices){
+                    assertEquals("Map oracle state",b[i].state,a[i].state)
+                    val error=kotlin.math.max(kotlin.math.abs(a[i].x-b[i].x),kotlin.math.abs(a[i].y-b[i].y))
+                    check(error.isFinite())
+                    maxError=kotlin.math.max(maxError,error)
+                    points++
+                }
+            }
+            assertTrue("Map oracle sampled no driver coordinates",points>0)
+            assertTrue("Map coordinate oracle mismatch $maxError",maxError<=0.05f)
+            Log.i("PitwallPlanI","PLAN_I_MAP_ORACLE points=$points samples=${timestamps.size} maxCoordinateError=$maxError qualification=SOURCE_COORDINATES_NOT_SCREEN_PIXELS")
+        }
         val measurement = AtomicReference<Measurements?>(null)
         val metricsThread = HandlerThread("OverlayComparisonMetrics").apply { start() }
         val frameListener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
@@ -825,7 +848,6 @@ class OverlayProductionComparisonAndroidTest {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         val scope=OverlayScope.valueOf(checkNotNull(args.getString("overlayScope")))
-        require(scope!=OverlayScope.OFF)
         val name=checkNotNull(args.getString("feedCase"))
         val candidate=readFeedTrial(instrumentation,scope,name)
         val cadence=checkNotNull(args.getString("hudFps")).toInt()
@@ -856,7 +878,7 @@ class OverlayProductionComparisonAndroidTest {
                 OverlayAtlasExperiment.fineTower=candidate.fineTower
                 overlay=ComposeView(activity).apply {
                     setContent { AppTheme { CompositionLocalProvider(LocalPlanIHudOptions provides candidate.research) {
-                        Fixture(candidate.mode,candidate.map,scope,candidate.towerMode,
+                        if(scope!=OverlayScope.OFF) Fixture(candidate.mode,candidate.map,scope,candidate.towerMode,
                             mediaPosition={((SystemClock.elapsedRealtime()-anchor.get()).coerceAtLeast(0L)*rate.get()/1000L / (1000/cadence))*(1000/cadence)%52_000L},
                             foreground=candidate.foreground,rowOffscreen=candidate.rowOffscreen,historyProof=true,
                             panelStrategy=candidate.panelStrategy,rawProof=true,combinedRaw=candidate.combinedRaw)

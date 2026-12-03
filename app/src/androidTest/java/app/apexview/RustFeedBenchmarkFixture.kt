@@ -120,7 +120,7 @@ internal class RustFeedBenchmarkFixture private constructor(
         fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String):RustFeedBenchmarkFixture{
             require(feeds in 1..8&&fps in setOf(25,50)&&quality in setOf("sd576","hd704","fhd1088","mixed"))
             require(quality!="fhd1088"||feeds<=4)
-            require(quality=="sd576"||fps==50)
+            require(quality!="mixed"||feeds>=4)
             val assets=instrumentation.context.assets
             val manifest=JSONObject(assets.open("rust-feed/manifest.json").bufferedReader().use{it.readText()})
             check(manifest.getInt("logicalSeconds")==LOGICAL_SECONDS)
@@ -134,6 +134,16 @@ internal class RustFeedBenchmarkFixture private constructor(
                     val name="rust-feed/$sourceQuality/$fps/feed-$i.mp4"
                     val metadata=(0 until records.length()).map{records.getJSONObject(it)}.single{it.getString("asset")==name}
                     val bytes=assets.open(name).use{it.readBytes()}
+                    val expectedDimensions=when(sourceQuality){
+                        "sd576"->1024 to 576
+                        "hd704"->1280 to 704
+                        "fhd1088"->1920 to 1088
+                        else->error("Unknown source quality")
+                    }
+                    require(metadata.getString("quality")==sourceQuality &&
+                        metadata.getInt("camera")==i && metadata.getInt("fps")==fps &&
+                        metadata.getInt("width")==expectedDimensions.first &&
+                        metadata.getInt("height")==expectedDimensions.second)
                     val digest=sha(bytes);require(digest==metadata.getString("sha256"));hashes.add(digest)
                     val all=boxes(bytes);val first=all.indexOfFirst{it.name=="moof"};require(first==2)
                     val init=bytes.copyOfRange(0,all[first].start)
@@ -183,6 +193,14 @@ internal class RustFeedBenchmarkFixture private constructor(
                 check(kotlin.math.abs(session.frameRate-fps)<.01)
                 if(feeds>1)check(session.nativeStitchingDecision.actual==NativeStitchingSelection.Route.RUST){
                     "Rust cold composition rejected: "+session.nativeStitchingDecision.reason
+                }
+                if(quality=="mixed"){
+                    val rects=session.mixedSourceRects
+                    check(rects.size==feeds)
+                    check(rects.map{it.width to it.height}==List(feeds){i->if(i==0)1920 to 1088 else 1024 to 576})
+                    android.util.Log.i("PitwallFeedBench","PLAN_I_MIXED_GEOMETRY feeds=$feeds fps=$fps fixtureSha256=$digest rects="+
+                        rects.joinToString(","){"${it.x}:${it.y}:${it.width}:${it.height}"}+
+                        " atlas=${session.width}x${session.height}")
                 }
                 android.util.Log.i("PitwallFeedBench","FEED_SOURCE_READY feeds=$feeds quality=$quality fps=$fps fixtureSha256=$digest distinct=${hashes.distinct().size} route=${if(feeds==1)"PASSTHROUGH" else "RUST"} prepareMs=${SystemClock.elapsedRealtime()-started}")
                 return RustFeedBenchmarkFixture(root,session,digest,feeds,fps)

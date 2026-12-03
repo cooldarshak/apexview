@@ -48,6 +48,9 @@ class HudPanelParityAndroidTest {
         val baseline=HudRawSurfaceAdmission.count()
         val current=mutableStateOf(Fixture(0,Host.CONTROL,MapMode.TRACK,1f))
         val pulse=mutableFloatStateOf(.35f)
+        // Independent clock revision: advance/seek the existing painters
+        // without changing the keyed host, surface, or Activity.
+        private val liveTime=mutableLongStateOf(8_000L)
         val selected=java.util.concurrent.atomic.AtomicReference<String?>()
         val held=java.util.concurrent.atomic.AtomicReference<String?>()
         val target=java.util.concurrent.atomic.AtomicReference<Pair<String,Offset>?>()
@@ -70,6 +73,7 @@ class HudPanelParityAndroidTest {
                         SideEffect{inputManager.set(manager)}
                         val f=current.value
                         key(f.epoch) {
+                            val renderTime=liveTime.longValue
                             CompositionLocalProvider(LocalHudProofFlagAlpha provides pulse){
                                 Box(Modifier.fillMaxSize().background(Color.Black).drawWithContent{drawContent(); drawnEpoch.set(f.epoch)}){
                                     val content:@Composable ()->Unit={
@@ -79,8 +83,8 @@ class HudPanelParityAndroidTest {
                                                     val d=LocalDensity.current
                                                     val w=with(d){maxWidth.toPx()};val h=with(d){maxHeight.toPx()}
                                                     val backend=if(f.host==Host.RAW||f.host==Host.COMBINED_RAW)OverlayRendererMode.GLES else OverlayRendererMode.COMPOSE
-                                                    val cars=remember(f.time){timing.tracks.entries.mapNotNull{(n,tr)->
-                                                        tr.at(f.time)?.let{(x,y)->Car(n,x,y,LapState.PUSH)}
+                                                    val cars=remember(renderTime){timing.tracks.entries.mapNotNull{(n,tr)->
+                                                        tr.at(renderTime)?.let{(x,y)->Car(n,x,y,LapState.PUSH)}
                                                     }}
                                                     val flags=FlagPicture(if(f.ending)TrackCondition.SAFETY_CAR_ENDING else TrackCondition.CLEAR,mapOf(2 to 2))
                                                     val targets:(@Composable (List<Pair<String,Offset>>)->Unit)?=if(f.interactive)
@@ -94,9 +98,9 @@ class HudPanelParityAndroidTest {
                                                     // drawn controls/focus. HWUI retains real interaction in its host.
                                                     val mode=hudPanelMode(backend,f.alpha,f.interactive)
                                                     when(f.map){
-                                                        MapMode.TRACK->TrackDrawingContent(timing,w,h,0f,f.alpha,5f,8f,f.time,cars,
+                                                        MapMode.TRACK->TrackDrawingContent(timing,w,h,0f,f.alpha,5f,8f,renderTime,cars,
                                                             null,flags,leader="1",rendererMode=mode,targets=targets)
-                                                        MapMode.EDGE->EdgeDrawingContent(timing,w,h,if(f.interactive) 60f else 26f,8f,f.alpha,f.time,cars,
+                                                        MapMode.EDGE->EdgeDrawingContent(timing,w,h,if(f.interactive) 60f else 26f,8f,f.alpha,renderTime,cars,
                                                             null,flags,leader="1",dotSizeDp=5f,labelSizeSp=8f,rendererMode=mode,targets=targets)
                                                         MapMode.PIT->{
                                                             val data=PitCircleData(85_000L,cars.filter{it.number!="3"}.mapIndexed{i,c->
@@ -105,7 +109,7 @@ class HudPanelParityAndroidTest {
                                                                 "1",.35f,"4" to 500L,1f,.1f,.2f,listOf(1 to .2f,2 to .6f),
                                                                 15,3,22_000L,2,true,false,flags.track)
                                                             PitCircleDrawing(timing,data,w,h,Offset(w/2,h/2),
-                                                                (minOf(w,h)/2-40f).coerceAtLeast(5f),f.alpha,mode,f.time){
+                                                                (minOf(w,h)/2-40f).coerceAtLeast(5f),f.alpha,mode,renderTime){
                                                                 points->targets?.invoke(points)
                                                             }
                                                         }
@@ -116,11 +120,11 @@ class HudPanelParityAndroidTest {
                                         }
                                         val tower:@Composable (Modifier)->Unit={modifier->
                                             Box(modifier){
-                                                val sample=remember(f.time){OverlayTowerSampler(timing).sample(f.time)}
+                                                val sample=remember(renderTime){OverlayTowerSampler(timing).sample(renderTime)}
                                                 val backend=if(f.host==Host.RAW||f.host==Host.COMBINED_RAW)OverlayRendererMode.GLES else OverlayRendererMode.COMPOSE
                                                 TimingTowerContents(timing,sample.rows,sample.header,sample.tyres,sample.speeds,
                                                     "1","km/h",false,normalizedSectors=sample.normalizedSectors,
-                                                    rendererMode=backend,sampleMediaTimeMs=f.time,proofScrollIdle={towerIdle.set(it)}){selected.set(it)}
+                                                    rendererMode=backend,sampleMediaTimeMs=renderTime,proofScrollIdle={towerIdle.set(it)}){selected.set(it)}
                                             }
                                         }
                                         if(f.both&&f.overlap){
@@ -183,6 +187,7 @@ class HudPanelParityAndroidTest {
                 OverlayAtlasExperiment.damage=false
                 view.layoutParams=FrameLayout.LayoutParams(f.width,f.height)
                 target.set(null)
+                liveTime.longValue=f.time
                 current.value=f.copy(epoch=++epoch)
             }
             await("panel activation ${f.host}/${f.map}/${f.alpha}"){rawCount()==raw&&hwuiCount()==hwui&&
@@ -196,6 +201,17 @@ class HudPanelParityAndroidTest {
                 check(bounds[0]>=0&&bounds[1]>=0&&bounds[0]+bounds[2]<=bitmap.width&&bounds[1]+bounds[3]<=bitmap.height)
                 return IntArray(bounds[2]*bounds[3]).also{bitmap.getPixels(it,0,bounds[2],bounds[0],bounds[1],bounds[2],bounds[3])}
             }finally{bitmap.recycle()}
+        }
+        fun advanceAndObserve(time:Long,prior:IntArray):Pair<IntArray,Long>{
+            val start=SystemClock.elapsedRealtime()
+            main{liveTime.longValue=time}
+            val deadline=start+12_000L
+            while(SystemClock.elapsedRealtime()<deadline){
+                val currentPicture=picture()
+                if(!prior.contentEquals(currentPicture))return currentPicture to (SystemClock.elapsedRealtime()-start)
+                SystemClock.sleep(35)
+            }
+            error("No changed pixels after clock revision")
         }
         fun alpha(value:Float){main{pulse.floatValue=value};SystemClock.sleep(400)}
         fun touch(x:Float,y:Float,long:Boolean=false,endY:Float=y){
@@ -331,6 +347,30 @@ class HudPanelParityAndroidTest {
             h.await("first raw tower tap preserved"){h.selected.get()!=null}
             h.set(f.copy(host=Host.CONTROL,time=25_000),0,0)
             assertTrue(h.picture().any{it and 0xffffff!=0})
+            val clockFixture=Fixture(0,Host.CONTROL,MapMode.TRACK,1f,both=true,width=440,height=300,time=8_000L)
+            // First obtain deterministic paused reference pictures at the
+            // target times; then drive each same live host without re-keying.
+            h.set(clockFixture.copy(time=25_000L),0,0)
+            val expectedForward=h.picture()
+            h.set(clockFixture,0,0)
+            val expectedBack=h.picture()
+            for(host in listOf(Host.CONTROL,Host.RAW,Host.COMBINED_RAW,Host.HWUI,Host.COMBINED_HWUI)){
+                val raw=when(host){Host.RAW->2;Host.COMBINED_RAW->1;else->0}
+                val hwui=when(host){Host.HWUI->2;Host.COMBINED_HWUI->1;else->0}
+                h.set(clockFixture.copy(host=host),raw,hwui)
+                val initial=h.picture()
+                val (_,upperMs)=h.advanceAndObserve(25_000L,initial)
+                // First changed image is not necessarily complete (map and
+                // tower have independent stages). Wait for stable draw and
+                // assert both panels against a fully settled control.
+                SystemClock.sleep(400)
+                val forward=h.picture()
+                parity("$host forward revision",expectedForward,forward)
+                val (_,backUpperMs)=h.advanceAndObserve(8_000L,forward)
+                SystemClock.sleep(400)
+                parity("$host backward revision",expectedBack,h.picture())
+                android.util.Log.i("PitwallPlanI","PLAN_I_CLEAR_ORACLE host=$host forwardFirstChangeUpperMs=$upperMs backwardFirstChangeUpperMs=$backUpperMs settledParity=PASS qualification=CLEAR_SCREENSHOT_PROXY_NOT_SCANOUT")
+            }
         }
     }
 }

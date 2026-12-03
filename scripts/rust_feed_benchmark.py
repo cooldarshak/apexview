@@ -291,7 +291,7 @@ def parse_case(directory,job,case,emulator=True):
         return parse_hud_only(directory,job,case)
     stem=case["id"]
     result=(directory/f"{stem}.txt").read_text(errors="replace")
-    require(result.splitlines().count("OK (1 test)")==1 and not re.search("FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT",result),"instrumentation failure or missing exact footer")
+    require(result.splitlines().count("OK (1 test)")==1 and not re.search("FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT|PROCESS_RETURN_CODE",result),"instrumentation failure or missing exact footer")
     lines=(directory/f"{stem}.log").read_text(errors="replace").splitlines()
     return parse_playback_lines(lines,job,case,emulator)
 
@@ -316,6 +316,17 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
         dims={"sd576":(1024,576),"hd704":(1280,704),"fhd1088":(1920,1088)}[job["quality"]]
         require((integer(r,"sourceWidth"),integer(r,"sourceHeight"))==dims,"wrong source rendition")
         require(integer(r,"atlasWidth")*integer(r,"atlasHeight")>=n*dims[0]*dims[1],"atlas omitted source pixels")
+    else:
+        mixed=one(shared,"PLAN_I_MIXED_GEOMETRY ")
+        require(mixed["feeds"]==str(n) and mixed["fps"]==str(fps) and mixed["fixtureSha256"]==r["fixtureSha256"],"mixed fixture identity")
+        rects=[tuple(map(int,x.split(":"))) for x in mixed["rects"].split(",")]
+        w,h=integer(r,"atlasWidth"),integer(r,"atlasHeight")
+        require(mixed["atlas"]==f"{w}x{h}" and len(rects)==n and n in (4,8),"mixed atlas identity")
+        require(all(len(rect)==4 for rect in rects),"invalid mixed rectangle")
+        for i,(x,y,rw,rh) in enumerate(rects):
+            require((rw,rh)==((1920,1088) if i==0 else (1024,576)) and x>=0 and y>=0 and x+rw<=w and y+rh<=h,"mixed source lost or resized")
+        for i,(x,y,rw,rh) in enumerate(rects):
+            require(all(x+rw<=a or a+aw<=x or y+rh<=b or b+bh<=y for a,b,aw,bh in rects[:i]),"overlapping mixed sources")
     require(overlay["proof"]==f"feeds{fps}" and overlay["scope"]==scope and overlay["sourceFps"]==str(fps) and overlay["map"]==v.get("map","TRACK"),"wrong rendering workload")
     require(overlay["mapBackend"]==v["mapBackend"] and overlay["towerBackend"]==v["towerBackend"],"renderer fallback")
     flags={"atlasRequested":"atlas","instancingRequested":"instancing","damageRequested":"damage","coordinatedRequested":"coordinated","hints":"hints","rawRequested":"raw","swappyRequested":"swappy","fullRawRequested":"fullRaw","combinedRaw":"combinedRaw"}
@@ -344,6 +355,7 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
     phases={}; phase=None; segments=[]; samples=[]; before_1x=[]; seeks_1x=[]; phase_ends={}
     for line in lines:
         if "FEED_PHASE_BEGIN " in line:
+            require(phase is None,"overlapping speed phases")
             phase=fields(line)["speed"];require(phase in speeds(job) and phase not in phases,"duplicate phase")
             phases[phase]=[]
         elif "FEED_PHASE_END " in line:
