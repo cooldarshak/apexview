@@ -20,7 +20,7 @@ internal object PlanJRuntimeSnapshot {
     @Synchronized fun publish(id:Long,value:String){if(id>=owner){owner=id;line=value}}
     @Synchronized fun retire(id:Long){if(owner==id)line="PLAN_J_SCENE generation=$id inactive=true"}
 }
-internal class PlanJScene(val selection:PlanJSelection,private val settings:Settings) {
+internal class PlanJScene(val selection:PlanJSelection,private val settings:Settings,private val transition:Boolean=false) {
     val generation=nextGeneration.incrementAndGet()
     private val main=Handler(Looper.getMainLooper())
     private var active=false
@@ -31,12 +31,12 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private val leases=HashMap<String,Long>()
     private var leaseSequence=0L
     private val timeout=Runnable {
-        if(active && rollback==null && selection.vector!=null && expected.any{it !in evidence})
+        if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence})
             fail("scene","FIRST_DRAW_TIMEOUT")
     }
     private fun armTimeout(){
         main.removeCallbacks(timeout)
-        if(active && rollback==null && selection.vector!=null && expected.any{it !in evidence})
+        if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence})
             main.postDelayed(timeout,15_000L)
     }
     fun attachPanel(role:String):Long {
@@ -120,9 +120,10 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private fun publish(){
         if(!active)return
         val incomplete=evidence.values.any{it.startsWith("FALLBACK:")}
-        val qualified=selection.vector!=null && expected.isNotEmpty() && !incomplete && rollback==null &&
+        val qualified=!transition && selection.vector!=null && expected.isNotEmpty() && !incomplete && rollback==null &&
             expected.all { role -> evidence[role]?.substringBefore(':')==expectedBackend(role) }
         val status=when {
+            transition -> "SWITCHING_INLINE"
             rollback!=null -> "ROLLBACK_ORIGINAL"
             selection.vector==null -> "ORIGINAL"
             expected.isEmpty() -> "NO_ACTIVE_HUD"
@@ -138,7 +139,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         if(value!=published){
             published=value
             if(DiagnosticLogs.recording)Log.i("PitwallPlanJ",value)
-            settings.recordPlanJRuntime(selection,"$status · ${evidence.entries.joinToString { it.key+" "+it.value }}"+
+            if(!transition)settings.recordPlanJRuntime(selection,"$status · ${evidence.entries.joinToString { it.key+" "+it.value }}"+
                 (rollback?.let{" · $it"}?:""),qualified)
         }
     }
@@ -162,8 +163,11 @@ internal fun PlanJProfileRegistry.TowerBackend.rendererMode()=when(this){
 internal fun planJTowerHostReason(app:AppState):String? {
     if(app.isTv)return "TV_PHASE_DEFERRED"
     if(app.castingActive||app.castPlaybackHandedOff||app.externalDisplayActive||app.bakedCastSession!=null)return "CAST_OR_EXTERNAL"
-    if(!app.combinedOverlaysDocked||!app.towerLocked||app.laptopActive)return "REQUIRES_LOCKED_DOCKED_TOWER"
-    if(app.towerOpacity!=1f)return "REQUIRES_OPAQUE_TOWER"
+    if(!app.towerLocked||app.laptopActive||app.trackLogoAnchored)return "REQUIRES_LOCKED_UNANCHORED_TOWER"
+    if(!app.towerOpacity.isFinite()||app.towerOpacity !in 0f..1f)return "INVALID_ALPHA"
+    // Pre-34 cannot hide the child package until its first frame. Keep the
+    // previously admitted opaque, docked path on those versions.
+    if(android.os.Build.VERSION.SDK_INT<34 && (app.towerOpacity!=1f || !app.combinedOverlaysDocked))return "LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER"
     if(app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
         app.message!=null||app.radioOpen||app.countdownOverScreen||app.replayClipRunning||
         app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||

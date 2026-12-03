@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -173,6 +174,10 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val minTowerWidth = with(density) { widthRange.start.toDp().coerceAtMost(maxTowerWidth) }
     val heightRange = app.towerHeightRange(height)
     val maxTowerHeight = with(density) { heightRange.endInclusive.toDp() }
+    val scene=LocalPlanJScene.current
+    val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI
+    val hostReason=if(wantsHost)planJTowerHostReason(app) else null
+    val ownsBackdrop=wantsHost && hostReason==null
     TowerTextScale(app) {
         FloatingPanel(
             app, app.towerSpot, "", "Hide timing tower", app::toggleTower, width, height, feedScale,
@@ -184,8 +189,9 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
             opacity = app.towerOpacity,
             locked = app.towerLocked,
             onResizeFinished = app::finishTowerResize,
+            contentOwnsBackdrop=ownsBackdrop,
         ) {
-            TimingTower(app, timing)
+            TimingTower(app, timing,hostReason,ownsBackdrop)
         }
     }
 }
@@ -219,7 +225,7 @@ internal data class TowerSample(
 
 /** Live running order. The screen follows the same delayed picture clock as the map. */
 @Composable
-private fun TimingTower(app: AppState, timing: SessionTiming) {
+private fun TimingTower(app: AppState, timing: SessionTiming,admissionReason:String?="LAPTOP_HOST_NOT_ADMITTED",ownsBackdrop:Boolean=false) {
     LaunchedEffect(timing) { app.loadSpeeds(timing) }
     // Session-scoped worker owns the immutable display snapshots. Keep heavy
     // sampling off main, and do not publish unchanged frames to Compose.
@@ -270,16 +276,24 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     val vector=scene?.vector
     val backend=vector?.tower
     val wantsHost=backend==PlanJProfileRegistry.TowerBackend.HWUI
-    val hostReason=if(wantsHost)planJTowerHostReason(app)else null
+    val hostReason=if(wantsHost)admissionReason else null
     if(wantsHost && hostReason!=null)androidx.compose.runtime.SideEffect{scene?.unavailable("tower",hostReason)}
-    val content:@Composable ()->Unit={
+    val rowsContent:@Composable ()->Unit={
         TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
             onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
             normalizedSectors = visible.normalizedSectors,
             rendererMode = backend?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv||app.towerOpacity!=1f),
             rowOffscreen=vector?.rowOffscreen?:true,sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
     }
-    if(wantsHost && hostReason==null && scene!=null){
+    // Both the embedded painter and the inline startup/failure painter use
+    // the same complete group. Applying alpha to only the child SurfaceView
+    // would otherwise produce a different blend from the original tower.
+    val content:@Composable ()->Unit={
+        if(ownsBackdrop)Box(Modifier.fillMaxSize().graphicsLayer{alpha=app.towerOpacity.coerceIn(0f,1f)}
+            .clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha=.72f))){rowsContent()}
+        else rowsContent()
+    }
+    if(wantsHost && hostReason==null && ownsBackdrop && scene!=null){
         val lease=remember(scene){longArrayOf(0L)}
         androidx.compose.runtime.DisposableEffect(scene){
             lease[0]=scene.attachPanel("tower")

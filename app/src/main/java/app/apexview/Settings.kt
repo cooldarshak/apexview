@@ -64,8 +64,11 @@ class Settings(context: Context) {
         if(selection.errors().isNotEmpty())return false
         prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(selection)).apply()
         planJSelection=selection
-        planJRuntimeStatus="Requested; applies when the local viewer is reopened"
+        planJRuntimeStatus="Requested; waiting for local renderer transition"
         return true
+    }
+    internal fun recordPlanJSwitchFailure(selection:PlanJSelection,reason:String) {
+        if(planJSelection==selection)planJRuntimeStatus="Switch blocked: $reason. Safe inline HUD retained. Choose Restore Original to retry."
     }
     internal fun recordPlanJRuntime(selection:PlanJSelection,status:String,working:Boolean) {
         if(planJSelection!=selection)return

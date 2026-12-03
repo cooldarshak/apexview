@@ -524,7 +524,7 @@ private fun streamPlatformLabel(platform: String): String {
 }
 
 @Composable
-private fun PlanJRenderingSettings(app:AppState){
+internal fun PlanJRenderingSettings(app:AppState){
     val s=app.settings
     val registry=PlanJProfileRegistry
     var draft by remember(s.planJSelection){mutableStateOf(s.planJSelection)}
@@ -560,7 +560,7 @@ private fun PlanJRenderingSettings(app:AppState){
     if(app.isTv)SettingsHint("TV-specific production activation is deferred; these settings do not replace the TV original renderer yet.")
     SettingRow("Saved request",s.planJSelection.entry.label)
     SettingRow("Last recorded activation",s.planJRuntimeStatus)
-    SettingsHint("Apply takes effect when returning to the local viewer. It does not change the decoder, account, DRM, quality or playback position. HWUI requires a compatible locked docked opaque tower; incompatible layouts fall back and do not qualify.")
+    SettingsHint("Apply switches the local HUD without restarting playback. Close player controls to let independent surfaces activate. HWUI requires a locked non-overlapping tower and compatible UI; incompatible layouts retain inline rendering. Android 12/13 require opaque docked tower.")
     if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={s.applyPlanJSelection(draft)})
     SettingRow("Cancel changes",onClick={draft=s.planJSelection})
     SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})

@@ -542,12 +542,12 @@ internal fun ViewerLayers(
     captureOwnership:BakedViewerRevisions?=null,
 ) {
     val density = LocalDensity.current
-    // Settings is a browse screen; freeze the request for this viewer
-    // composition. Reopening the viewer does not restart the owned player.
-    val frozenPlanJSelection=remember(app){app.settings.planJSelection}
-    val localScene=if(!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive &&
-        (frozenPlanJSelection.vector!=null || app.settings.diagnosticLogging)){
-        val scene=remember(app,frozenPlanJSelection){PlanJScene(frozenPlanJSelection,app.settings)}
+    // Only HUD ownership changes. The video composition and its player
+    // remain outside the renderer generation and keep their stable keys.
+    val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive
+    val mount=rememberPlanJMount(app.settings,localEligible)
+    val localScene=if(localEligible && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
+        val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
         scene
     }else null
@@ -563,7 +563,7 @@ internal fun ViewerLayers(
     if(captureOwnership!=null){
         val roles=buildSet {
             if(!app.inPip && app.timing!=null && (if(app.laptopActive)app.timing!!.outline.size>=8 else app.mapMode!=MapMode.OFF))add("map")
-            if(!app.inPip && (app.towerOpen||app.laptopActive) && app.timing?.laps?.isNotEmpty()==true)add("tower")
+            if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
         }
         val panel=app.activeMapPanel
         val spot=app.towerSpot
@@ -2496,9 +2496,11 @@ private fun LayoutSheet(app: AppState) {
             Text("Layout", style = Type.title2)
             Text("Choose an arrangement or customize your race view.", style = Type.footnote)
             val tabs = listOf("Presets", "F1 style", "Saved", "Arrange", "Backups") +
-                if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList()
+                (if(!app.isTv && !app.castingActive)listOf("Rendering") else emptyList()) +
+                (if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList())
             val tab = layoutTab.takeIf { it in tabs } ?: "Presets"
             PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
+            if(tab=="Rendering")PlanJRenderingSettings(app)
             if (tab == "Diagnostics") {
             // Diagnostics are opt-in. Layout presets and editing stay available
             // independently of the logger, and playback errors remain visible.

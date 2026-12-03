@@ -286,6 +286,8 @@ internal fun FloatingPanel(
     locked: Boolean = false,
     /** Called after a user finishes resizing, so any reserved feed space can be recalculated. */
     onResizeFinished: () -> Unit = {},
+    /** Independent tower host paints the exact backdrop and group alpha itself. */
+    contentOwnsBackdrop:Boolean=false,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -363,7 +365,7 @@ internal fun FloatingPanel(
         Modifier
             .offset { IntOffset(spot.x.roundToInt(), spot.y.roundToInt()) }
             .then(modifier)
-            .then(if (opacity < 1f) Modifier.graphicsLayer { alpha = opacity.coerceIn(0f, 1f) } else Modifier)
+            .then(if (!contentOwnsBackdrop && opacity < 1f) Modifier.graphicsLayer { alpha = opacity.coerceIn(0f, 1f) } else Modifier)
             .onSizeChanged { boxW = it.width.toFloat(); boxH = it.height.toFloat() }
             .then(ownedTower)
     ) {
@@ -371,8 +373,8 @@ internal fun FloatingPanel(
             Modifier
                 .width(shownWidth)
                 .height(shownHeight)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.72f))
+                .then(if(contentOwnsBackdrop)Modifier else Modifier.clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.72f)))
         ) {
             if (!tower) Row(
                 Modifier

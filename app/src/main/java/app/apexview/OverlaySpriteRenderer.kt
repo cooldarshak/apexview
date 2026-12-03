@@ -445,6 +445,7 @@ internal object HudWorkerAdmission {
     @Synchronized fun acquire(){check(active<MAX){"HUD worker budget exhausted"};active++}
     @Synchronized fun release(){check(active>0);active--}
     @Synchronized fun quarantine(owner:Any){check(quarantined.size<MAX);quarantined.add(owner)}
+    @Synchronized fun count()=active
     @Synchronized fun fields()=" hudWorkers=$active hudQuarantinedWorkers=${quarantined.size}"
 }
 
