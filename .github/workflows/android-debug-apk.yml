@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "Plan I exact-APK delta stage; none leaves all existing workflows unchanged"
         type: choice
-        options: [none, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, campaign, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -100,7 +100,7 @@ jobs:
 
   m75_host_proof:
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true)) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true)) }}
     runs-on: ubuntu-24.04
     # A cold upstream encoder build consumed 15+ minutes in Build 1000.
     # Keep a bounded infrastructure watchdog, separate from device endurance.
@@ -190,7 +190,7 @@ jobs:
 
   m66_allocator_proof:
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true)) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -326,7 +326,7 @@ jobs:
 
   native_kernel_checks:
     name: Native kernel, host regression and browser validation
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -365,7 +365,7 @@ jobs:
           retention-days: 14
 
   build:
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching'))) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching'))) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -1239,7 +1239,7 @@ jobs:
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success')) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1329,7 +1329,7 @@ jobs:
   g0_soak:
     name: Route ownership soak ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' && needs.build.outputs.has_soak == 'true')) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success' && needs.build.outputs.has_soak == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1419,7 +1419,7 @@ jobs:
   g0_emulator:
     name: G.0 worker ${{ matrix.id }}
     needs: [build, g0_critical]
-    if: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair')) }}
+    if: ${{ ((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
@@ -2572,7 +2572,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2755,3 +2755,512 @@ jobs:
       - name: Report boundary
         if: always()
         run: echo 'Plan I historical-schema stage only. New per-panel metrics, full requirement revalidation and physical acceptance remain outstanding. No APK publication or renderer promotion.' >> "$GITHUB_STEP_SUMMARY"
+
+  campaign_validate:
+    name: Plan I campaign admission (no release)
+    if: ${{ inputs.plan_i_phase == 'campaign' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Enforce proof-only campaign
+        env:
+          VALID: ${{ (inputs.plan_i_phase == 'campaign' && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
+        run: test "$VALID" = true
+
+  campaign_prepare:
+    name: Plan I fresh APK and sealed complete campaign
+    needs: [campaign_validate, build, g0_critical]
+    if: ${{ inputs.plan_i_phase == 'campaign' && needs.campaign_validate.result == 'success' && needs.build.result == 'success' && needs.g0_critical.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      priority_tv: ${{ steps.prepare.outputs.priority_tv }}
+      priority_phone: ${{ steps.prepare.outputs.priority_phone }}
+      breadth: ${{ steps.prepare.outputs.breadth }}
+      repeat: ${{ steps.prepare.outputs.repeat }}
+      endurance: ${{ steps.prepare.outputs.endurance }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact new research APKs
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - name: Validate campaign contract and prepare inventory
+        id: prepare
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_plan_i_campaign.py' -v
+          python3 scripts/plan_i_campaign.py prepare "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$RUNNER_TEMP/campaign"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/campaign
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+
+  campaign_priority_tv:
+    name: Plan I priority_tv ${{ matrix.id }}
+    needs: [build, campaign_prepare]
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.campaign_prepare.outputs.priority_tv) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Fetch exact campaign test APK bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs (runner verifies sealed hashes)
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/plan-i-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+          fi
+      - name: Restore completed exact-stage checkpoint on retry
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-worker-priority_tv-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+      - name: Run fresh matched cases without adaptive candidate elimination
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+          PLAN_JOB: ${{ matrix.id }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_tv "$RUNNER_TEMP/plan-i-raw" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-v2-worker-priority_tv-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+
+  campaign_priority_phone:
+    name: Plan I priority_phone ${{ matrix.id }}
+    needs: [build, campaign_prepare, campaign_priority_tv]
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.campaign_prepare.outputs.priority_phone) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Fetch exact campaign test APK bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs (runner verifies sealed hashes)
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/plan-i-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+          fi
+      - name: Restore completed exact-stage checkpoint on retry
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-worker-priority_phone-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+      - name: Run fresh matched cases without adaptive candidate elimination
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+          PLAN_JOB: ${{ matrix.id }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" priority_phone "$RUNNER_TEMP/plan-i-raw" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-v2-worker-priority_phone-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+
+  campaign_breadth:
+    name: Plan I breadth ${{ matrix.id }}
+    needs: [build, campaign_prepare, campaign_priority_phone]
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.campaign_prepare.outputs.breadth) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Fetch exact campaign test APK bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs (runner verifies sealed hashes)
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/plan-i-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+          fi
+      - name: Restore completed exact-stage checkpoint on retry
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-worker-breadth-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+      - name: Run fresh matched cases without adaptive candidate elimination
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+          PLAN_JOB: ${{ matrix.id }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" breadth "$RUNNER_TEMP/plan-i-raw" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-v2-worker-breadth-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+
+  campaign_repeat:
+    name: Plan I repeat ${{ matrix.id }}
+    needs: [build, campaign_prepare, campaign_breadth]
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.campaign_prepare.outputs.repeat) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Fetch exact campaign test APK bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs (runner verifies sealed hashes)
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/plan-i-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+          fi
+      - name: Restore completed exact-stage checkpoint on retry
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-worker-repeat-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+      - name: Run fresh matched cases without adaptive candidate elimination
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+          PLAN_JOB: ${{ matrix.id }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" repeat "$RUNNER_TEMP/plan-i-raw" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-v2-worker-repeat-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+
+  campaign_endurance:
+    name: Plan I endurance ${{ matrix.id }}
+    needs: [build, campaign_prepare, campaign_repeat]
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.campaign_prepare.outputs.endurance) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Fetch exact campaign test APK bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.stage_name }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APKs (runner verifies sealed hashes)
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.build.outputs.stage_name }}
+        run: python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/plan-i-selection
+      - name: Select Android emulator acceleration
+        run: |
+          set -eu
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'RENDERNODE_EMULATOR_ACCEL=KVM' >> "$GITHUB_ENV"
+          else
+            echo 'ANDROID_I_WANT_MY_TCG=yes' >> "$GITHUB_ENV"
+          fi
+      - name: Restore completed exact-stage checkpoint on retry
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-worker-endurance-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+      - name: Run fresh matched cases without adaptive candidate elimination
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PITWALL_CI_EMULATOR_RECOVERY: '1'
+          PLAN_JOB: ${{ matrix.id }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.device }}
+          cores: 2
+          ram-size: ${{ matrix.ram }}
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          avd-name: test
+          emulator-port: 5554
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: python3 scripts/plan_i_campaign.py run "$RUNNER_TEMP/plan-i-selection/selection.json" "$PLAN_JOB" endurance "$RUNNER_TEMP/plan-i-raw" "$GITHUB_SHA" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-v2-worker-endurance-${{ matrix.id }}
+          path: ${{ runner.temp }}/plan-i-raw
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+
+  campaign_report:
+    name: Plan I evidence and regression gate (no promotion)
+    needs: [campaign_prepare, campaign_priority_tv, campaign_priority_phone, campaign_breadth, campaign_repeat, campaign_endurance, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof]
+    if: ${{ always() && !cancelled() && needs.campaign_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-i-v2-selection
+          path: ${{ runner.temp }}/plan-i-selection
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plan-i-v2-worker-*
+          path: ${{ runner.temp }}/plan-i-results
+      - name: Verify new evidence, no physical acceptance
+        run: python3 scripts/plan_i_campaign.py report "$RUNNER_TEMP/plan-i-results" "$RUNNER_TEMP/plan-i-selection/selection.json" "$GITHUB_SHA" "$RUNNER_TEMP/plan-i-report"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-i-v2-report
+          path: ${{ runner.temp }}/plan-i-report
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+      - name: Require regression and worker jobs
+        if: always()
+        env:
+          RESULT_0: ${{ needs.campaign_prepare.result }}
+          RESULT_1: ${{ needs.campaign_priority_tv.result }}
+          RESULT_2: ${{ needs.campaign_priority_phone.result }}
+          RESULT_3: ${{ needs.campaign_breadth.result }}
+          RESULT_4: ${{ needs.campaign_repeat.result }}
+          RESULT_5: ${{ needs.campaign_endurance.result }}
+          RESULT_6: ${{ needs.g0_emulator.result }}
+          RESULT_7: ${{ needs.g0_soak.result }}
+          RESULT_8: ${{ needs.m66_allocator_proof.result }}
+          RESULT_9: ${{ needs.m75_host_proof.result }}
+        run: |
+          set -euo pipefail
+          test "$RESULT_0" = success
+          test "$RESULT_1" = success
+          test "$RESULT_2" = success
+          test "$RESULT_3" = success
+          test "$RESULT_4" = success
+          test "$RESULT_5" = success
+          test "$RESULT_6" = success
+          test "$RESULT_7" = success
+          test "$RESULT_8" = success
+          test "$RESULT_9" = success

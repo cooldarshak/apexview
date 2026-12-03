@@ -109,6 +109,7 @@ internal fun TvTowerRow(
     // 86.8% tower-only app deadline misses (43.5% in the Build 582 baseline) and
     // substantially longer RenderThread command flushing. Recheck on device.
     // Retain the independent snapshot-deduplication fix from Build 583.
+    val fullRedraw=LocalPlanIHudOptions.current.fullTowerRedraw
     Canvas(Modifier.fillMaxSize()
         .then(if (rowOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)) {
         val startedNs = System.nanoTime()
@@ -117,7 +118,7 @@ internal fun TvTowerRow(
         val pixelHeight = size.height.toInt().coerceAtLeast(1)
         val unit = minOf(density, size.width / 361f)
         if (unit <= 0f || size.height <= 0f) return@Canvas
-        val hardware = destination.isHardwareAccelerated
+        val hardware = destination.isHardwareAccelerated && !fullRedraw
         val tracing = Trace.isEnabled()
         var changedRegions = 0
 
@@ -378,6 +379,9 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         val unit = minOf(density.density, width / 361f)
         val towerFontScale = density.fontScale
         if (unit <= 0f) return
+        val tracing=PlanIHudTrace.enabled()
+        val startedNs=if(tracing)System.nanoTime() else 0L
+        var newAssets=0
         val content = textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
         fun appendRegion(region:Int,part:Int,visual:Any,left:Int,right:Int,paintPart:Int=part) {
@@ -401,6 +405,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                 }.also {
                     if(fine&&part>=0)it.markFineTowerRegion()
                     assets[key] = it
+                    newAssets++
                     bytes += it.bytes
                     while (assets.size > 128 || bytes > OVERLAY_SPRITE_BYTE_BUDGET) {
                         val iterator = assets.entries.iterator()
@@ -441,5 +446,6 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         }
         appendRegion(1,-1,keys.sectors,floor(200f*unit).toInt(),ceil(332f*unit).toInt())
         appendRegion(2,-1,keys.tyre,floor(330f*unit).toInt(),ceil(361f*unit).toInt())
+        if(tracing)PlanIHudTrace.record("tower-sprite-visible-row",System.nanoTime()-startedNs,1,newAssets,null)
     }
 }

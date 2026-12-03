@@ -1059,7 +1059,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             if (composeNodes != null) {
                 Canvas(Modifier.fillMaxSize()) {
                     val start = System.nanoTime()
-                    val frame = source.build(source.clock(), size.width.toInt(), size.height.toInt())
+                    val mediaTime = source.clock()
+                    val frame = source.build(mediaTime, size.width.toInt(), size.height.toInt())
                     val canvas = drawContext.canvas.nativeCanvas
                     val before = composeNodes.recordings
                     for (sprite in frame.sprites) {
@@ -1071,7 +1072,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                         } finally { canvas.restoreToCount(saved) }
                     }
                     dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
-                        (composeNodes.recordings - before).toInt())
+                        (composeNodes.recordings - before).toInt(),mediaTimeMs=mediaTime)
                 }
             } else if(bakedOwned){
                 BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source,allowEmpty=true){nativeMarkerFailed=true}
@@ -1150,7 +1151,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 drawText(label, topLeft = Offset(labelPaint.x[i], labelPaint.y[i]), alpha = labelPaint.alpha[i])
             }
             dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: cars.size,
-                movingCars?.size ?: cars.size)
+                movingCars?.size ?: cars.size,mediaTimeMs=mediaTime)
         }
     }
     if (targets != null) targets(remember(cars) { cars.map { (car, p) -> car.number to p } })

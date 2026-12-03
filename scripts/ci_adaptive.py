@@ -262,7 +262,7 @@ def decision_evidence(screen,repeats,repeat_plan,endurance,endurance_plan,source
                                qualification="INCONCLUSIVE_OR_ESCALATE" if flags else "ELIGIBLE_FOR_PHYSICAL_COMPARISON_NOT_PROMOTED"))
     coverage=[]
     for profile in rust.PROOF_PROFILES:
-        for variant in rust.VARIANTS:
+        for variant in (v["id"] for v in rust.SPEC["variants"]):
             rows=[r for r in screen["results"] if r["job"]["profile_id"]==profile and r["case"]["variant"]==variant]
             rust.require(rows,"missing planned renderer evidence")
             coverage.append(dict(profile=profile,variant=variant,screen_cases=len(rows),
@@ -290,7 +290,7 @@ def verify_decision(evidence,endurance,source):
     rust.require(evidence["status"]=="PHYSICAL_ACCEPTANCE_REQUIRED" and
         not endurance["errors"] and endurance["counts"].get("PASS")==endurance["planned_cases"]==evidence["cases"]["endurance"],
         "decision artifact incomplete")
-    expected={(p,v) for p in rust.PROOF_PROFILES for v in rust.VARIANTS}
+    expected={(p,v) for p in rust.PROOF_PROFILES for v in (x["id"] for x in rust.SPEC["variants"])}
     coverage=[(r["profile"],r["variant"]) for r in evidence["coverage"]]
     rust.require(len(coverage)==len(expected) and set(coverage)==expected and
         all(r["screen_cases"]>0 and 0<=r["active"]<=r["screen_cases"] for r in evidence["coverage"]),

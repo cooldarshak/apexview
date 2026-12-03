@@ -18,7 +18,8 @@ internal class OverlayPerformanceProbe(
     private var duration = 0L
     private var slowest = 0L
 
-    fun record(durationNs: Long, count: Int, changedCount: Int, seekCount: Long = 0) {
+    fun record(durationNs: Long, count: Int, changedCount: Int, seekCount: Long = 0, mediaTimeMs: Long? = null) {
+        PlanIHudTrace.record(owner,durationNs,count,changedCount,mediaTimeMs)
         val now = clockMs()
         if (startedMs == Long.MIN_VALUE) startedMs = now
         samples++

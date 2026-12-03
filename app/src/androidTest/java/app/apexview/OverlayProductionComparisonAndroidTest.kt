@@ -69,7 +69,7 @@ class OverlayProductionComparisonAndroidTest {
     private data class Trial(val mode: OverlayRendererMode, val hints: Boolean, val ordinal: Int,
         val map: MapTrial = MapTrial.TRACK, val towerMode: OverlayRendererMode = mode,
         val foreground: TrackForegroundMode = TrackForegroundMode.FULL, val rowOffscreen: Boolean = true,
-        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false, val atlas: Boolean = false, val instancing: Boolean = false, val damage: Boolean = false, val coordinated:Boolean=false, val rawSurface:Boolean=false, val swappy:Boolean=false, val panelStrategy:Int=0, val fineTower:Boolean=false, val fullRaw:Boolean=false, val combinedRaw:Boolean=false) {
+        val intervalNs: Long = 15_000_000L, val frozen: Boolean = false, val atlas: Boolean = false, val instancing: Boolean = false, val damage: Boolean = false, val coordinated:Boolean=false, val rawSurface:Boolean=false, val swappy:Boolean=false, val panelStrategy:Int=0, val fineTower:Boolean=false, val fullRaw:Boolean=false, val combinedRaw:Boolean=false, val research:PlanIHudOptions=PlanIHudOptions()) {
         fun expected(scope: OverlayScope, backend: OverlayRendererMode): Int =
             (if (scope.map && mode == backend) 1 else 0) + (if (scope.tower && towerMode == backend) 1 else 0)
     }
@@ -96,6 +96,7 @@ class OverlayProductionComparisonAndroidTest {
         val feedCount=args.getString("feedCount")?.toIntOrNull()?:0
         val feedQuality=args.getString("feedQuality")?:"sd576"
         val feedCase=args.getString("feedCase")?:""
+        val traceHud=args.getString("planIHudMetrics")=="true"
         require(!feedProof || (feedCount in 1..8 && feedCase.isNotBlank()))
         val runKind=args.getString("overlayRunKind")?:"screen"
         require(runKind in setOf("screen","repeat","thermal","endurance"))
@@ -131,19 +132,7 @@ class OverlayProductionComparisonAndroidTest {
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val preferences = activity.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
         val oldHints = preferences.getBoolean("overlayPerformanceHints", false)
-        val selectedFeedTrial=if(feedProof){
-                val variants=JSONObject(instrumentation.context.assets.open("rust_feed_matrix_variants.json").bufferedReader().use{it.readText()}).getJSONArray("variants")
-                val selected=(0 until variants.length()).map{variants.getJSONObject(it)}.single{it.getString("id")==feedCase}
-                require((0 until selected.getJSONArray("scopes").length()).any{selected.getJSONArray("scopes").getString(it)==scope.name})
-                fun flag(name:String)=selected.optBoolean(name,false)
-                Trial(OverlayRendererMode.valueOf(selected.getString("mapBackend")),flag("hints"),1,
-                    map=MapTrial.valueOf(selected.optString("map","TRACK")),
-                    towerMode=OverlayRendererMode.valueOf(selected.getString("towerBackend")),
-                    atlas=flag("atlas"),instancing=flag("instancing"),damage=flag("damage"),
-                    coordinated=flag("coordinated"),rawSurface=flag("raw"),swappy=flag("swappy"),
-                    panelStrategy=selected.optInt("panelStrategy",0),fineTower=flag("fineTower")&&scope.tower,
-                    fullRaw=flag("fullRaw"),combinedRaw=flag("combinedRaw"))
-        }else null
+        val selectedFeedTrial=if(feedProof)readFeedTrial(instrumentation,scope,feedCase)else null
         val trial = mutableStateOf(selectedFeedTrial?:Trial(OverlayRendererMode.COMPOSE, false, 0))
         val measurement = AtomicReference<Measurements?>(null)
         val metricsThread = HandlerThread("OverlayComparisonMetrics").apply { start() }
@@ -305,10 +294,10 @@ class OverlayProductionComparisonAndroidTest {
                     sourceFrameRate = sourceFps.toDouble())
                 video!!.bind(player, requireNotNull(videoScene), correlation = correlation)
                 overlay = ComposeView(activity).apply {
-                    setContent { AppTheme { val selection = trial.value; key(selection) { if(!feedProof||scope!=OverlayScope.OFF)Fixture(selection.mode, selection.map, scope, selection.towerMode,
+                    setContent { AppTheme { val selection = trial.value; key(selection) { CompositionLocalProvider(LocalPlanIHudOptions provides selection.research){if(!feedProof||scope!=OverlayScope.OFF)Fixture(selection.mode, selection.map, scope, selection.towerMode,
                         if (longProof) ({ player.currentPosition.coerceAtLeast(0L).let{if(feedProof)it%52_000L else it} }) else null,
                         selection.foreground, selection.rowOffscreen, historyProof, cadenceProof,
-                        selection.intervalNs, selection.frozen,selection.panelStrategy,rawProof||feedProof,selection.combinedRaw) } } }
+                        selection.intervalNs, selection.frozen,selection.panelStrategy,rawProof||feedProof,selection.combinedRaw) } } } }
                 }
                 activity.root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 prepareStarted.set(SystemClock.elapsedRealtime())
@@ -530,6 +519,7 @@ class OverlayProductionComparisonAndroidTest {
                 val normalLatchBefore = latched.get()
                 val normalStarted = SystemClock.elapsedRealtime()
                 if(feedProof)Log.i("PitwallFeedBench","FEED_PHASE_BEGIN case=$feedCase speed=1x")
+                if(traceHud)PlanIHudTrace.begin("1x")
                 val normalBefore = startPhase(0L, 1f)
                 waitPhase(if(longProof)phaseMs else 1_500L,1f)
                 val normal = if (longProof) {
@@ -540,6 +530,7 @@ class OverlayProductionComparisonAndroidTest {
                 val normalElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else normalStarted)
                 val normalLatched = latched.get() - (if (longProof) proofLatchBaseline else normalLatchBefore)
                 val normalFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
+                if(traceHud)PlanIHudTrace.finish()
                 if(feedProof)instrumentation.runOnMainSync{
                     val p=checkNotNull(activePlayer)
                     Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=1x positionMs=${p.currentPosition} bufferedMs=${p.totalBufferedDuration}")
@@ -549,6 +540,7 @@ class OverlayProductionComparisonAndroidTest {
                 val fastLatchBefore = latched.get()
                 val fastStarted = SystemClock.elapsedRealtime()
                 if(feedProof)Log.i("PitwallFeedBench","FEED_PHASE_BEGIN case=$feedCase speed=15x")
+                if(traceHud)PlanIHudTrace.begin("15x")
                 val fastBefore = startPhase(if(feedProof)58_100L else 100L, 1.5f)
                 waitPhase(if(longProof)phaseMs else 4_000L,1.5f)
                 val fast = if (longProof) {
@@ -559,6 +551,7 @@ class OverlayProductionComparisonAndroidTest {
                 val fastElapsed = SystemClock.elapsedRealtime() - (if (longProof) proofStartedMs else fastStarted)
                 val fastLatched = latched.get() - (if (longProof) proofLatchBaseline else fastLatchBefore)
                 val fastFlow=checkNotNull(activeFlow.getAndSet(null)).finish(System.nanoTime())
+                if(traceHud)PlanIHudTrace.finish()
                 if(feedProof)instrumentation.runOnMainSync{
                     val p=checkNotNull(activePlayer)
                     Log.i("PitwallFeedBench","FEED_PHASE_END case=$feedCase speed=15x positionMs=${p.currentPosition} bufferedMs=${p.totalBufferedDuration}")
@@ -612,8 +605,10 @@ class OverlayProductionComparisonAndroidTest {
                         assertTrue("No fresh overlay swaps",atlasStats.frames >= if(candidate.fullRaw) 10L else 1L)
                     }
                     val panels=panelStats(root)
+                    val directNative=countDirectNative(root)
+                    assertEquals("Wrong direct Native activation", (if(scope.map&&candidate.research.plainMap)1 else 0)+(if(scope.tower&&candidate.research.plainTower)1 else 0),directNative)
                     if(candidate.panelStrategy!=0) {
-                        val expected=if(candidate.panelStrategy==2)1 else scope.panels
+                        val expected=if(candidate.panelStrategy in 2..4)1 else scope.panels
                         assertEquals("Complete panel surface fallback",expected,panels.first)
                         assertTrue("No embedded panel draw",panels.second>0L)
                     }
@@ -669,7 +664,7 @@ class OverlayProductionComparisonAndroidTest {
                         "videoPhase1xMs=$normalElapsed videoPhase15xMs=$fastElapsed " +
                         "flowSchema=1 fixtureSha256=$fixtureSha ${normalFlow.fields("1x")} ${fastFlow.fields("15x")} " +
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
-                        "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
+                        foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} directNative=$directNative fullTowerRedraw=${candidate.research.fullTowerRedraw} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
                         "latch15x=${if (longProof) fastLatched else -1} physicalPresentation=UNAVAILABLE " +
                         "correlationOwned=${correlation?.active == true} atlasRequested=${candidate.atlas} " +
                         "atlasFrames=${atlasStats.atlasFrames} atlasFallbackFrames=${atlasStats.fallbackFrames} " +
@@ -692,6 +687,7 @@ class OverlayProductionComparisonAndroidTest {
                 failure.get()?.let { throw AssertionError(it) }
             }
         } finally {
+            PlanIHudTrace.cancel()
             measurement.set(null)
             instrumentation.runOnMainSync {
                 activity.window.removeOnFrameMetricsAvailableListener(frameListener)
@@ -748,6 +744,128 @@ class OverlayProductionComparisonAndroidTest {
         }
     }
 
+    private fun readFeedTrial(instrumentation:android.app.Instrumentation,scope:OverlayScope,feedCase:String):Trial {
+                val variants=JSONObject(instrumentation.context.assets.open("rust_feed_matrix_variants.json").bufferedReader().use{it.readText()}).getJSONArray("variants")
+                val extra=JSONObject(instrumentation.context.assets.open("plan_i_variants.json").bufferedReader().use{it.readText()}).getJSONArray("variants")
+                for(i in 0 until extra.length())variants.put(extra.getJSONObject(i))
+                val selected=(0 until variants.length()).map{variants.getJSONObject(it)}.single{it.getString("id")==feedCase}
+                require((0 until selected.getJSONArray("scopes").length()).any{selected.getJSONArray("scopes").getString(it)==scope.name})
+                fun flag(name:String)=selected.optBoolean(name,false)
+                return Trial(OverlayRendererMode.valueOf(selected.getString("mapBackend")),flag("hints"),1,
+                    map=MapTrial.valueOf(selected.optString("map","TRACK")),
+                    towerMode=OverlayRendererMode.valueOf(selected.getString("towerBackend")),
+                    atlas=flag("atlas"),instancing=flag("instancing"),damage=flag("damage"),
+                    coordinated=flag("coordinated"),rawSurface=flag("raw"),swappy=flag("swappy"),
+                    panelStrategy=selected.optInt("panelStrategy",0),fineTower=flag("fineTower")&&scope.tower,
+                    fullRaw=flag("fullRaw"),combinedRaw=flag("combinedRaw"),
+                    foreground=TrackForegroundMode.valueOf(selected.optString("foreground","FULL")),
+                    rowOffscreen=selected.optBoolean("rowOffscreen",true),research=PlanIHudOptions(flag("plainMap"),flag("plainTower"),flag("fullTowerRedraw")))
+    }
+
+    internal fun planIHudWithoutVideo() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val args=InstrumentationRegistry.getArguments()
+        val scope=OverlayScope.valueOf(checkNotNull(args.getString("overlayScope")))
+        require(scope!=OverlayScope.OFF)
+        val name=checkNotNull(args.getString("feedCase"))
+        val candidate=readFeedTrial(instrumentation,scope,name)
+        val cadence=checkNotNull(args.getString("hudFps")).toInt()
+        require(cadence in setOf(25,50))
+        val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,
+            SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
+        val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
+        val oldHints=prefs.getBoolean("overlayPerformanceHints",false)
+        val graphics=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys
+        val allocators=Media3MemoryOwners.snapshot().first
+        val failures=app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount()
+        val anchor=AtomicLong(SystemClock.elapsedRealtime())
+        val rate=AtomicLong(0L)
+        var overlay:ComposeView?=null
+        try {
+            OverlayAtlasExperiment.recording=true
+            instrumentation.runOnMainSync {
+                prefs.edit().putBoolean("overlayPerformanceHints",candidate.hints).apply()
+                OverlayAtlasExperiment.requested=candidate.atlas
+                OverlayAtlasExperiment.instancing=candidate.instancing
+                OverlayAtlasExperiment.damage=candidate.damage
+                OverlayAtlasExperiment.coordinated=candidate.coordinated
+                OverlayAtlasExperiment.rawSurface=candidate.rawSurface
+                OverlayAtlasExperiment.completeRawMap=candidate.fullRaw
+                OverlayAtlasExperiment.completeRawTower=candidate.fullRaw
+                OverlayAtlasExperiment.swappy=candidate.swappy
+                OverlayAtlasExperiment.fineTower=candidate.fineTower
+                overlay=ComposeView(activity).apply {
+                    setContent { AppTheme { CompositionLocalProvider(LocalPlanIHudOptions provides candidate.research) {
+                        Fixture(candidate.mode,candidate.map,scope,candidate.towerMode,
+                            mediaPosition={((SystemClock.elapsedRealtime()-anchor.get()).coerceAtLeast(0L)*rate.get()/1000L / (1000/cadence))*(1000/cadence)%52_000L},
+                            foreground=candidate.foreground,rowOffscreen=candidate.rowOffscreen,historyProof=true,
+                            panelStrategy=candidate.panelStrategy,rawProof=true,combinedRaw=candidate.combinedRaw)
+                    } } }
+                }
+                activity.root.addView(overlay,FrameLayout.LayoutParams(-1,-1))
+            }
+            SystemClock.sleep(2000)
+            val before=memory(activity)
+            val cpu=Process.getElapsedCpuTime()
+            var peak=before.first
+            for((phase,speed) in listOf("1x" to 1000L,"15x" to 1500L)){
+                anchor.set(SystemClock.elapsedRealtime());rate.set(speed)
+                PlanIHudTrace.begin(phase)
+                val started=SystemClock.elapsedRealtime()
+                repeat(6){i->
+                    SystemClock.sleep((started+5000L*(i+1)-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                    val sample=memory(activity)
+                    peak=maxOf(peak,sample.first)
+                    Log.i("PitwallPlanI","PLAN_I_HUD_MEMORY phase=$phase chunk=${i+1} "+sample.fields)
+                }
+                PlanIHudTrace.finish()
+                rate.set(0)
+            }
+            instrumentation.runOnMainSync {
+                val view=checkNotNull(overlay)
+                val stats=atlasStats(view)
+                val panels=panelStats(view)
+                assertEquals(candidate.expected(scope,OverlayRendererMode.NATIVE),countViews(view,OverlayNativeMarkerView::class.java))
+                assertEquals(if(candidate.combinedRaw)1 else candidate.expected(scope,OverlayRendererMode.GLES),
+                    countViews(view,OverlayGlMarkerView::class.java)+countViews(view,OverlayRawMarkerView::class.java))
+                val direct=countDirectNative(view)
+                assertEquals((if(scope.map&&candidate.research.plainMap)1 else 0)+(if(scope.tower&&candidate.research.plainTower)1 else 0),direct)
+                if(candidate.expected(scope,OverlayRendererMode.GLES)>0)assertTrue(stats.frames>0)
+                if(candidate.panelStrategy!=0){assertEquals(if(candidate.panelStrategy in 2..4)1 else scope.panels,panels.first);assertTrue(panels.second>0)}
+                Log.i("PitwallPlanI","PLAN_I_HUD_RESULT variant=$name scope=$scope fps=$cadence players=0 decoders=0 video=NOT_APPLICABLE "+
+                    "mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} directNative=$direct panelActive=${panels.first} panelDraws=${panels.second} "+
+                    "peakPssKiB=$peak baselinePssKiB=${before.first} cpuMs=${Process.getElapsedCpuTime()-cpu} displayHz=${activity.display?.refreshRate?:-1f} "+
+                    "overlaySwaps=${stats.frames} atlasFrames=${stats.atlasFrames} atlasFallbackFrames=${stats.fallbackFrames} instancedFrames=${stats.instancedFrames} "+
+                    "damagedFrames=${stats.damagedFrames} swappyFrames=${stats.swappyFrames} hintedFrames=${stats.hintedFrames} "+
+                    "fineFrames=${stats.fineFrames} coordinatedTicks=${stats.coordinatedTicks} sharedTicks=${stats.sharedTicks} rawViews=${rawPresented(view)} fullRawViews=${fullRawPresented(view)}")
+            }
+        } finally {
+            PlanIHudTrace.cancel()
+            instrumentation.runOnMainSync {
+                overlay?.let { it.disposeComposition();activity.root.removeView(it) }
+                prefs.edit().putBoolean("overlayPerformanceHints",oldHints).apply()
+                activity.finish()
+            }
+            OverlayAtlasExperiment.requested=false
+            OverlayAtlasExperiment.instancing=false
+            OverlayAtlasExperiment.damage=false
+            OverlayAtlasExperiment.coordinated=false
+            OverlayAtlasExperiment.rawSurface=false
+            OverlayAtlasExperiment.completeRawMap=false
+            OverlayAtlasExperiment.completeRawTower=false
+            OverlayAtlasExperiment.swappy=false
+            OverlayAtlasExperiment.fineTower=false
+            OverlayAtlasExperiment.recording=false
+            instrumentation.waitForIdleSync()
+            val deadline=SystemClock.elapsedRealtime()+15000
+            while(SystemClock.elapsedRealtime()<deadline&&app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.any{it !in graphics})Thread.sleep(50)
+            assertTrue(app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.all{it in graphics})
+            assertEquals(failures,app.apexview.scene.SceneGraphicsOwners.process.retirementFailureCount())
+            assertTrue(Media3MemoryOwners.snapshot().first<=allocators)
+            Log.i("PitwallPlanI","PLAN_I_HUD_RETIRED "+memory(instrumentation.targetContext).fields)
+        }
+    }
+
     private data class ProofMemory(val first:Int,val second:String,val fields:String)
     private fun memory(context:android.content.Context):ProofMemory {
         // Reuse the production diagnostic owner inventory. These counters
@@ -783,6 +901,9 @@ class OverlayProductionComparisonAndroidTest {
         if(view is ViewGroup)for(i in 0 until view.childCount){val p=panelStats(view.getChildAt(i));n+=p.first;draws+=p.second;area+=p.third}
         return Triple(n,draws,area)
     }
+    private fun countDirectNative(view:View):Int=(if(view is OverlayNativeMarkerView&&!view.retainSprites)1 else 0)+
+        (if(view is ViewGroup)(0 until view.childCount).sumOf{countDirectNative(view.getChildAt(it))}else 0)
+
     private fun countViews(view: View, type: Class<*>): Int =
         (if (type.isInstance(view)) 1 else 0) + (if (view is ViewGroup)
             (0 until view.childCount).sumOf { countViews(view.getChildAt(it), type) } else 0)
@@ -920,9 +1041,9 @@ class OverlayProductionComparisonAndroidTest {
                 val towerModifier=if(rawProof) {
                     if(scope.tower)Modifier.weight(1f).fillMaxHeight() else Modifier.width(0.dp).fillMaxHeight()
                 }else Modifier.width(220.dp).fillMaxHeight()
-                if(panelStrategy==1 && scope.map) HudPanelSurface(mapModifier,true) { mapContent(Modifier.fillMaxSize()) }
+                if(panelStrategy in setOf(1,3) && scope.map) HudPanelSurface(mapModifier,true) { mapContent(Modifier.fillMaxSize()) }
                 else mapContent(mapModifier)
-                if(panelStrategy==1 && scope.tower) HudPanelSurface(towerModifier,true) { towerContent(Modifier.fillMaxSize()) }
+                if(panelStrategy in setOf(1,4) && scope.tower) HudPanelSurface(towerModifier,true) { towerContent(Modifier.fillMaxSize()) }
                 else towerContent(towerModifier)
             }
         }
@@ -989,4 +1110,9 @@ internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=
                         historyTimes.size, ShortArray(historyTimes.size) { i -> (6 + i % 2).toShort() })
                 }
             }
+}
+
+@RunWith(AndroidJUnit4::class)
+class PlanIHudOnlyAndroidTest {
+    @Test fun planIHudWithoutVideo() = OverlayProductionComparisonAndroidTest().planIHudWithoutVideo()
 }

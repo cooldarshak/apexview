@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Fresh-source Plan I campaign. Exhaustive *supported fixture* coverage.
+Physical/protected acceptance is never implied by a software-guest result.
+"""
+import collections
+import json
+import os
+import sys
+from pathlib import Path
+import plan_i
+import ci_resume
+import rust_feed_benchmark as rust
+
+require=rust.require
+ASSET=rust.PLAN_I_SPEC
+# Exact 1018 canonical decision candidates, extracted from the verified archive.
+HISTORICAL=[['phone31', 'sd576', 25, 8, 'BOTH', 'hwui_combined'], ['phone31', 'sd576', 25, 8, 'BOTH', 'native'], ['phone31', 'sd576', 25, 8, 'BOTH', 'engine_raw_combined'], ['phone31', 'sd576', 50, 1, 'BOTH', 'native'], ['phone31', 'sd576', 50, 1, 'BOTH', 'engine'], ['phone31', 'sd576', 50, 4, 'BOTH', 'hybrid_compose_native'], ['phone31', 'sd576', 50, 4, 'BOTH', 'hybrid_native_compose'], ['phone31', 'sd576', 50, 8, 'MAP', 'atlas_instanced'], ['phone31', 'sd576', 50, 8, 'MAP', 'atlas'], ['phone31', 'sd576', 50, 8, 'TOWER', 'hwui_independent'], ['phone31', 'sd576', 50, 8, 'TOWER', 'engine_raw_markers'], ['phone31', 'sd576', 50, 8, 'BOTH', 'hwui_combined'], ['phone31', 'sd576', 50, 8, 'BOTH', 'hybrid_gles_native'], ['phone31', 'sd576', 50, 8, 'BOTH', 'engine_raw_combined'], ['tv31-lowram', 'sd576', 25, 8, 'BOTH', 'native'], ['tv31-lowram', 'sd576', 25, 8, 'BOTH', 'hwui_combined'], ['tv31-lowram', 'sd576', 50, 1, 'BOTH', 'native'], ['tv31-lowram', 'sd576', 50, 4, 'BOTH', 'native'], ['tv31-lowram', 'sd576', 50, 4, 'BOTH', 'engine'], ['tv31-lowram', 'sd576', 50, 8, 'MAP', 'atlas'], ['tv31-lowram', 'sd576', 50, 8, 'MAP', 'engine_raw_full'], ['tv31-lowram', 'sd576', 50, 8, 'TOWER', 'native'], ['tv31-lowram', 'sd576', 50, 8, 'TOWER', 'engine_raw_markers'], ['tv31-lowram', 'sd576', 50, 8, 'BOTH', 'hwui_combined'], ['tv31-lowram', 'sd576', 50, 8, 'BOTH', 'engine'], ['tv31-lowram', 'sd576', 50, 8, 'BOTH', 'native']]
+STAGES=("priority_tv","priority_phone","breadth","repeat","endurance")
+
+def trace_metrics(lines,scope):
+    stages={}; ends={}; samples=collections.defaultdict(list)
+    for line in lines:
+        if "PLAN_I_STAGE " in line:
+            x=rust.fields(line); key=(x["phase"],x["owner"])
+            require(key not in stages,"duplicate HUD stage")
+            stages[key]=x
+        elif "PLAN_I_RAW " in line:
+            x=rust.fields(line);key=(x["phase"],x["owner"])
+            require(int(x["start"])==len(samples[key]),"HUD raw sequence discontinuity")
+            rows=[list(map(int,s.split(":"))) for s in x["values"].split(",")]
+            require(all(len(row)==4 and row[0]>=0 and row[1]>=0 for row in rows),"invalid HUD sample")
+            samples[key].extend(rows)
+        elif "PLAN_I_END " in line:
+            x=rust.fields(line);require(x["phase"] not in ends,"duplicate HUD phase")
+            ends[x["phase"]]=x
+    require(set(ends)=={"1x","15x"},"missing HUD phases")
+    require(set(samples)==set(stages),"raw/stage identity mismatch")
+    result=[]
+    for phase,end in ends.items():
+        phase_stages=[(k,v) for k,v in stages.items() if k[0]==phase]
+        require(int(end["owners"])==len(phase_stages) and int(end["elapsedNs"])>0,"HUD phase count")
+        require(end["physicalPresent"]=="UNAVAILABLE","unqualified present claim")
+        for key,x in phase_stages:
+            raw=samples[key]
+            require(len(raw)==int(x["stored"])<=2048 and int(x["count"])>=len(raw)>0,"HUD sample count")
+            require(all(a[0]<=b[0] for a,b in zip(raw,raw[1:])),"unordered HUD samples")
+            require(int(x["freshMedia"])<=int(x["count"]),"invalid fresh count")
+            result.append(dict(phase=phase,owner=key[1],summary=x,
+                qualification="DRAW_OR_SUBMIT_PROXY_NOT_SCANOUT"))
+        if scope!="OFF":
+            require(bool(phase_stages),"HUD active scope without trace")
+    return dict(phases=ends,stages=result,physical_display="UNAVAILABLE",raw_samples="SEALED_LOG")
+
+def inventory():
+    # Keep all compatible named variants, including diagnostic-only paths,
+    # and all supported fixture feed counts. Shared controls are repeated
+    # on each matched shard; never compare new metrics to the old APK.
+    jobs=[]
+    for profile in rust.PROOF_PROFILES:
+        for q,f,max_n in plan_i.QUALITIES:
+            for n in range(1,max_n+1):
+                for scope in rust.SCOPES:
+                    for style,control in plan_i.CONTROL.items():
+                        if scope=="OFF":
+                            if style!="TRACK":continue
+                            control="off"
+                        names=[v for v,s in rust.ALL_VARIANTS.items() if scope in s["scopes"] and s.get("map","TRACK")==style and v!=control]
+                        if not names and (scope!="OFF" or style!="TRACK"):continue
+                        for i in range(0,max(1,len(names)),8):
+                            job=plan_i.make_job(profile,q,f,n,scope,"screen",f"{style.lower()}-{i//8+1:02}",
+                                   control_variant=control,plan_i_variants=[control,*names[i:i+8]])
+                            job["id"]="v2-"+job["id"];job["tier"]="plan_i_v2"
+                            jobs.append(job)
+        # HUD-only isolates the panels from codec, scene and stitcher load.
+        for fps in (25,50):
+            for scope in ("MAP","TOWER","BOTH"):
+                for style,control in plan_i.CONTROL.items():
+                    names=[v for v,s in rust.ALL_VARIANTS.items() if scope in s["scopes"] and s.get("map","TRACK")==style and v!=control]
+                    if not names:continue
+                    for i in range(0,len(names),8):
+                        j=plan_i.make_job(profile,"hud_only",fps,0,scope,"screen",f"{style.lower()}-{i//8+1:02}",
+                            control_variant=control,plan_i_variants=[control,*names[i:i+8]])
+                        j["id"]="v2-"+j["id"];j["tier"]="plan_i_v2";jobs.append(j)
+    # Predeclare mandatory family comparisons and every historical inconclusive
+    # workload. Diagnostic-only incomplete map routes never qualify for promotion.
+    qualification=set(tuple(x) for x in HISTORICAL)
+    for profile in rust.PROOF_PROFILES:
+        for fps in (25,50):
+            for scope in ("MAP","TOWER","BOTH"):
+                for v in ("native","gles","atlas","atlas_instanced","engine",
+                          "plan_native_plain","hwui_independent","plan_map_retained",
+                          "plan_tower_direct","plan_compose_optimized","hybrid_gles_native",
+                          "hybrid_native_gles","engine_raw_markers","engine_raw_full",
+                          "engine_raw_combined","hwui_combined"):
+                    if scope in rust.ALL_VARIANTS[v]["scopes"]:
+                        qualification.add((profile,"sd576",fps,1,scope,v))
+    for profile,q,f,n,scope,v in sorted(qualification):
+        for kind in ("repeat","endurance"):
+            job=plan_i.make_job(profile,q,f,n,scope,kind,v,
+                    control_variant=plan_i.CONTROL[rust.ALL_VARIANTS[v].get("map","TRACK")],selected_variant=v)
+            job["id"]="v2-"+job["id"];job["tier"]="plan_i_v2";jobs.append(job)
+    require(len(jobs)==len({j["id"] for j in jobs}),"duplicate jobs")
+    return jobs
+
+def stage(j):
+    if j["kind"] in ("repeat","endurance"):return j["kind"]
+    if j["feeds"]==0 or (j["feeds"]==1 and j["quality"]=="sd576"):
+        return "priority_tv" if j["profile_id"]=="tv31-lowram" else "priority_phone"
+    return "breadth"
+
+def chunks(jobs,limit=256):
+    # Split into at most 256 matrix workers; pack same-profile groups into
+    # bounded batches with balanced estimated execution time.
+    profiles=collections.defaultdict(list)
+    for j in jobs:profiles[j["profile_id"]].append(j)
+    out=[]
+    for profile,js in profiles.items():
+        count=min(len(js),limit//len(profiles))
+        bins=[(0,[]) for _ in range(count)]
+        for j in sorted(js,key=lambda j:-sum(rust.phase_ms(j,c) for c in rust.cases(j))):
+            i=min(range(count),key=lambda i:bins[i][0])
+            elapsed,items=bins[i]
+            bins[i]=(elapsed+sum(2*rust.phase_ms(j,c)//1000+45 for c in rust.cases(j)),items+[j["id"]])
+        first=js[0]
+        for i,(seconds,ids) in enumerate(bins):
+            out.append(dict(id=f"{profile}-{i:03}",profile_id=profile,api=first["api"],
+                            target=first["target"],arch=first["arch"],device=first["device"],ram=first["ram"],
+                            jobs=ids,seconds=seconds))
+    require(len(out)<=256 and sum(len(x["jobs"]) for x in out)==len(jobs),"matrix coverage")
+    return {"include":out}
+
+def prepare(source,bundle,out):
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    jobs=inventory()
+    selection=dict(schema=2,source=source,bundle=rust.digest(bundle),apks=ci_resume.actual_apks(),
+        jobs=jobs,qualification="EMULATOR_RESEARCH_NOT_PHYSICAL_ACCEPTANCE",
+        variants=rust.ALL_VARIANTS,incompatibilities=ASSET.get("incompatible_pairs",[]),
+        planned_cases=sum(len(rust.cases(j)) for j in jobs),
+        original=dict(run=plan_i.BASE_RUN,source=plan_i.SOURCE,cases=954,
+                      disposition="HISTORICAL_DISTINCT_APK_NOT_NEW_METRICS"),
+        unresolved=dict(physical="REQUIRES_TCL_AND_S22",protected="REQUIRES_ENTITLED_DEVICE",
+            mixed_renditions="FIXTURE_UNAVAILABLE",actual_scanout="NOT_ESTABLISHED",
+            full_hardware_counters="NOT_ESTABLISHED"))
+    ci_resume.dump(out/"selection.json",selection)
+    matrices={s:chunks([j for j in jobs if stage(j)==s]) for s in STAGES}
+    for name,m in matrices.items():
+        ci_resume.dump(out/(name+".json"),m)
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write(name+"="+json.dumps(m,separators=(",",":"))+"\n")
+    print(json.dumps(dict(jobs=len(jobs),cases=selection["planned_cases"],
+          stages={s:dict(groups=sum(len(x["jobs"]) for x in m["include"]),workers=len(m["include"]),
+              estimated_seconds=sum(x["seconds"] for x in m["include"])) for s,m in matrices.items()})))
+
+def read_plan(path,source,bundle=None):
+    p=ci_resume.read(path)
+    require(p["schema"]==2 and p["source"]==source and p["variants"]==rust.ALL_VARIANTS and
+            p["jobs"]==inventory(),"campaign plan changed")
+    require(p["planned_cases"]==sum(len(rust.cases(j)) for j in p["jobs"]),"campaign inventory mismatch")
+    if bundle is not None:
+        require(p["bundle"]==rust.digest(bundle) and p["apks"]==ci_resume.actual_apks(),"campaign APK mismatch")
+    return p
+
+def run(selection,worker,stage_name,out,source,bundle):
+    plan=read_plan(selection,source,bundle)
+    matrix=chunks([j for j in plan["jobs"] if stage(j)==stage_name])
+    w=next(x for x in matrix["include"] if x["id"]==worker)
+    lookup={j["id"]:j for j in plan["jobs"]}
+    passed=True
+    for jid in w["jobs"]:
+        # Retain complete groups on retries. Never accept partial prior groups.
+        j=lookup[jid]
+        passed=rust.run_job(j,Path(out)/("rust-feed-"+jid),source,bundle,reset_packages=True) and passed
+    return passed
+
+def parse_hud_only(directory,job,case):
+    stem=case["id"]; result=(directory/(stem+".txt")).read_text(errors="replace")
+    require(result.splitlines().count("OK (1 test)")==1 and not any(s in result for s in ("FAILURES!!!","WATCHDOG_TIMEOUT","PROCESS_RETURN_CODE=")),"HUD-only instrumentation failed")
+    lines=(directory/(stem+".log")).read_text(errors="replace").splitlines()
+    row=rust.one(lines,"PLAN_I_HUD_RESULT ")
+    require(row["variant"]==case["variant"] and row["scope"]==job["scope"] and int(row["fps"])==job["fps"] and row["players"]==row["decoders"]=="0","HUD-only identity")
+    spec=rust.ALL_VARIANTS[case["variant"]]
+    require(row["mapBackend"]==spec["mapBackend"] and row["towerBackend"]==spec["towerBackend"],"HUD-only backend mismatch")
+    activation,issues=rust.activation(row,spec,job["scope"])
+    retired=rust.one(lines,"PLAN_I_HUD_RETIRED ")
+    mem=[rust.fields(l) for l in lines if "PLAN_I_HUD_MEMORY " in l]
+    require(len(mem)==12 and all(k in retired for k in rust.REQUIRED_MEM),"HUD-only memory evidence missing")
+    trace=trace_metrics(lines,job["scope"])
+    require(int(row["peakPssKiB"])>=max(int(m["pssKiB"]) for m in mem),"HUD-only peak")
+    return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
+        hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace)
+
+def report(raw,selection,source,out,stage_name=None):
+    p=read_plan(selection,source)
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    jobs=[j for j in p["jobs"] if not stage_name or stage(j)==stage_name]
+    expected={j["id"]:j for j in jobs};seen=set();results=[];errors=[]
+    for path in sorted(Path(raw).glob("*/rust-feed-*/shard.json")):
+        try:
+            d=ci_resume.read(path);j=d["job"];jid=j["id"]
+            require(jid in expected and jid not in seen and j==expected[jid],"unexpected or duplicate group")
+            seen.add(jid)
+            require(d["source"]==source and d["bundle"]==p["bundle"] and d["apks"]==p["apks"] and d["emulator"] is True,"wrong measured identity")
+            require(d["guest"]==rust.validate_guest(path.parent,j["profile_id"]),"wrong guest")
+            cases=rust.cases(j)
+            require(d["expected"]==cases and len(d["records"])<=len(cases),"wrong group inventory")
+            for i,c in enumerate(cases):
+                try:
+                    rec=d["records"][i]
+                    require(rec["case"]==c and rec["status"]=="PASS","failed or missing case")
+                    require(rec["raw"]=={ext:rust.digest(path.parent/(c["id"]+"."+ext)) for ext in ("txt","log")},"raw digest mismatch")
+                    measured=rust.parse_case(path.parent,j,c)
+                    require(all(rec[k]==v for k,v in measured.items()),"sealed measurement mismatch")
+                    results.append(dict(job=j,case=c,**measured))
+                except Exception as ex:results.append(dict(job=j,case=c,status="FAIL",error=str(ex)))
+        except Exception as ex:errors.append(str(ex))
+    for jid in sorted(set(expected)-seen):
+        results.extend(dict(job=expected[jid],case=c,status="MISSING") for c in rust.cases(expected[jid]))
+    counts=dict(collections.Counter(r["status"] for r in results))
+    acts=dict(collections.Counter(r["activation"] for r in results if r["status"]=="PASS"))
+    summary=dict(source=source,bundle=p["bundle"],apks=p["apks"],planned=sum(len(rust.cases(j)) for j in jobs),
+        counts=counts,activation=acts,errors=errors,results=results,physical="NOT_ESTABLISHED",
+        qualification="RESEARCH_ONLY",architecture_decision="NOT_READY",apk_publication=False,
+        requirements={r:"REVALIDATION_AND_PHYSICAL_ACCEPTANCE_REQUIRED" for r in plan_i.REQUIREMENTS})
+    paired=[]
+    byjob=collections.defaultdict(list)
+    for row in results:byjob[row["job"]["id"]].append(row)
+    for j in jobs:
+        if j["kind"] not in ("repeat","endurance"):continue
+        rows=byjob[j["id"]]
+        active=[r for r in rows if r["status"]=="PASS" and r.get("activation") in ("ACTIVE_REFERENCE","ACTIVE_COMBINATION")]
+        paired.append(dict(job=j["id"],candidate=j["selected_variant"],control=j["control_variant"],
+             expected=len(rust.cases(j)),qualified=len(active),
+             status="MATCHED_ACTIVE_EVIDENCE" if len(active)==len(rust.cases(j)) else "INCONCLUSIVE"))
+    summary["matched_qualification"]=paired
+    ci_resume.dump(out/"summary.json",summary)
+    print(json.dumps({k:summary[k] for k in ("planned","counts","activation","errors")}))
+    return not errors and counts.get("PASS",0)==summary["planned"]==len(results)
+
+def main():
+    cmd,*args=sys.argv[1:]
+    if cmd=="prepare":prepare(*args)
+    elif cmd=="run":sys.exit(0 if run(*args) else 1)
+    elif cmd=="report":sys.exit(0 if report(*args) else 1)
+    elif cmd=="inventory":
+        jobs=inventory()
+        print(json.dumps(dict(groups=len(jobs),cases=sum(len(rust.cases(j)) for j in jobs),
+            stages={s:sum(len(rust.cases(j)) for j in jobs if stage(j)==s) for s in STAGES})))
+    else:raise ValueError(cmd)
+if __name__=="__main__":main()

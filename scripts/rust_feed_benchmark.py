@@ -24,6 +24,14 @@ from emulator_shards import PROFILES, digest, validate_guest
 ROOT=Path(__file__).resolve().parents[1]
 SPEC=json.loads((ROOT/"app/src/androidTest/assets/rust_feed_matrix_variants.json").read_text())
 VARIANTS={v["id"]:v for v in SPEC["variants"]}
+ALL_VARIANTS=dict(VARIANTS)
+PLAN_I_ASSET=ROOT/"app/src/androidTest/assets/plan_i_variants.json"
+if PLAN_I_ASSET.is_file():
+    PLAN_I_SPEC=json.loads(PLAN_I_ASSET.read_text())
+    for v in PLAN_I_SPEC["variants"]:
+        if v["id"] in ALL_VARIANTS:raise ValueError("Duplicate Plan I variant")
+        ALL_VARIANTS[v["id"]]=v
+else:PLAN_I_SPEC={"variants":[]}
 SCOPES=("OFF","MAP","TOWER","BOTH")
 PROOF_PROFILES=("phone31","tv31-lowram")
 APK=Path("app/build/outputs/apk/debug/app-debug.apk")
@@ -157,16 +165,16 @@ def cases(job):
     # Plan I delta jobs are explicit, full-duration matched groups. The
     # legacy focused/exhaustive inventories and case identities stay unchanged.
     if job.get("plan_i_variants") is not None:
-        require(job.get("tier")=="plan_i" and kind=="screen","invalid Plan I override")
+        require(job.get("tier") in ("plan_i","plan_i_v2") and kind=="screen","invalid Plan I override")
         names=job["plan_i_variants"]
         require(isinstance(names,list) and bool(names) and len(names)==len(set(names)) and
-                all(n in VARIANTS and scope in VARIANTS[n]["scopes"] for n in names),
+                all(n in ALL_VARIANTS and scope in ALL_VARIANTS[n]["scopes"] for n in names),
                 "invalid Plan I variant scope")
         require(names[0]==job["control_variant"] and
-                len({VARIANTS[n].get("map","TRACK") for n in names})==1,
+                len({ALL_VARIANTS[n].get("map","TRACK") for n in names})==1,
                 "Plan I comparison needs matching map style control")
         require(names[0]==("off" if scope=="OFF" else
-                {"TRACK":"compose","EDGE":"compose_edge","PIT":"compose_pit"}[VARIANTS[names[0]].get("map","TRACK")]),
+                {"TRACK":"compose","EDGE":"compose_edge","PIT":"compose_pit"}[ALL_VARIANTS[names[0]].get("map","TRACK")]),
                 "wrong Plan I Compose reference")
     result=[]
     blocks=range(1,7) if kind=="repeat" else (0,)
@@ -197,9 +205,12 @@ def activation(row,variant,scope):
     count=(int(scope in ("MAP","BOTH") and variant["mapBackend"]=="GLES")+int(scope in ("TOWER","BOTH") and variant["towerBackend"]=="GLES"))
     if not count:
         if variant.get("panelStrategy"):
-            expected=1 if variant["panelStrategy"]==2 else (2 if scope=="BOTH" else 1)
+            expected=1 if variant["panelStrategy"] in (2,3,4) else (2 if scope=="BOTH" else 1)
             require(integer(row,"panelActive")==expected and integer(row,"panelDraws")>0,"HWUI panel did not activate")
         return "ACTIVE_REFERENCE",[]
+    if variant.get("panelStrategy"):
+        expected=1 if variant["panelStrategy"] in (2,3,4) else (2 if scope=="BOTH" else 1)
+        require(integer(row,"panelActive")==expected and integer(row,"panelDraws")>0,"mixed HWUI panel did not activate")
     swaps=integer(row,"overlaySwaps");require(swaps>0,"no actual GLES swaps")
     missing=[]
     if variant.get("atlas") and (integer(row,"atlasFrames")!=swaps or integer(row,"atlasFallbackFrames")!=0):missing.append("ATLAS_PARTIAL")
@@ -262,11 +273,14 @@ def publication_label(*rows):
 
 
 def parse_case(directory,job,case,emulator=True):
+    if job.get("quality")=="hud_only":
+        from plan_i_campaign import parse_hud_only
+        return parse_hud_only(directory,job,case)
     stem=case["id"]
     result=(directory/f"{stem}.txt").read_text(errors="replace")
     require(result.splitlines().count("OK (1 test)")==1 and not re.search("FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT",result),"instrumentation failure or missing exact footer")
     lines=(directory/f"{stem}.log").read_text(errors="replace").splitlines()
-    v=VARIANTS[case["variant"]]
+    v=ALL_VARIANTS[case["variant"]]
     baseline=one(lines,"FEED_BASELINE ")
     ready=one(lines,"FEED_SOURCE_READY ")
     r=one(lines,"FEED_RESULT ")
@@ -291,6 +305,12 @@ def parse_case(directory,job,case,emulator=True):
     for key,flag in flags.items(): require(overlay[key]==truth(v.get(flag)),"wrong requested strategy "+key)
     require(overlay["fineTower"]==truth(v.get("fineTower") and scope in ("TOWER","BOTH")),"wrong fine-tower request")
     require(integer(overlay,"panelStrategy")==v.get("panelStrategy",0),"wrong panel strategy")
+    if job.get("tier")=="plan_i_v2":
+        require(overlay["foreground"]==v.get("foreground","FULL") and
+                overlay["rowOffscreen"]==truth(v.get("rowOffscreen",True)) and
+                overlay["fullTowerRedraw"]==truth(v.get("fullTowerRedraw")),"wrong attribution settings")
+        require(integer(overlay,"directNative")==int(scope in ("MAP","BOTH") and v.get("plainMap",False))+
+                int(scope in ("TOWER","BOTH") and v.get("plainTower",False)),"wrong direct Native activation")
     require(overlay["correlationOwned"]=="true","missing real decoder correlation")
     require(overlay.get("flowSchema")=="1","missing video flow schema")
     for speed in ("1x","15x"):
@@ -369,6 +389,9 @@ def parse_case(directory,job,case,emulator=True):
     evidence=dict(status="PASS",activation=state,activation_issues=issues,fixtureSha256=r["fixtureSha256"],route=route,hardwareProof="HARDWARE_CODEC" if r["hardware"]=="true" else "NOT_TESTED_SOFTWARE_GUEST",metrics=metrics,memory_samples=samples,baseline=baseline,terminal=retired,segments=len(segments),phase_segments={k:len(v) for k,v in phases.items()})
     # Keep legacy live-publish manifests byte-compatible; buffered proof is
     # deliberately explicit and cannot be confused with measured 1x production.
+    if job.get("tier")=="plan_i_v2":
+        from plan_i_campaign import trace_metrics
+        evidence["hud_trace"]=trace_metrics(lines,scope)
     if buffered_proof:
         evidence["publication_qualification"]=BUFFERED_1X
         evidence["buffered_1x_evidence"]=buffered_proof
@@ -586,10 +609,13 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
             adb("shell","am","force-stop","app.apexview_custom.test",check=False)
             adb("logcat","-c")
             with log.open("w") as stream:
-                logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","ApexviewSingleDecoder:I","PitwallOverlayPerf:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
+                logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","ApexviewSingleDecoder:I","PitwallOverlayPerf:I","PitwallPlanI:I","PitwallHudPresent:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
                 try:
-                    cmd=["adb","shell","am","instrument","-w","-e","class",CLASS,"-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
+                    cmd=["adb","shell","am","instrument","-w","-e","class",CLASS+"#pairedProductionMapAndTowerTrialsWithClearVideo","-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
+                    if job.get("quality")=="hud_only":
+                        cmd=["adb","shell","am","instrument","-w","-e","class","app.apexview.PlanIHudOnlyAndroidTest#planIHudWithoutVideo","-e","overlayScope",job["scope"],"-e","feedCase",case["variant"],"-e","hudFps",str(job["fps"])]
                     if job.get("tier") in ("focused","quick","screen"):cmd+=["-e","feedScreenPhaseMs",str(phase_ms(job,case))]
+                    if job.get("tier")=="plan_i_v2":cmd+=["-e","planIHudMetrics","true"]
                     if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]
                     if expected_hz:cmd+=["-e","overlayExpectedHz",str(expected_hz)]
                     with txt.open("w") as output:

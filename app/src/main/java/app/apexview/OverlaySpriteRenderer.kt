@@ -271,7 +271,7 @@ internal class OverlayFrameTicker(private val view: View,
                         present(stamped)
                         submissions.markSubmitted(frame)
                     }
-                    probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0)
+                    probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=if(changed)current.mediaTime(now)else null)
                     lastTime = now;lastRevision=revision; lastFrameNs = frameTimeNanos; dirty = false
                 }
             } else {
@@ -333,16 +333,17 @@ internal class OverlayNativeSpriteCache {
     }
 }
 
-internal class OverlayNativeMarkerView(context: Context, private val role: String = "map", private val failed: () -> Unit) : View(context) {
-    private val retained = OverlayNativeSpriteCache()
+internal class OverlayNativeMarkerView(context: Context, private val role: String = "map", internal val retainSprites:Boolean, private val failed: () -> Unit) : View(context) {
+    constructor(context:Context,role:String="map",failed:()->Unit):this(context,role,true,failed)
+    private val retained = if(retainSprites) OverlayNativeSpriteCache() else null
     private var frame: OverlaySpriteFrame? = null
     private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "$role-native-sample", failed)
-    private val probe = OverlayPerformanceProbe("$role-native-record-replay")
+    private val probe = OverlayPerformanceProbe(if(retainSprites)"$role-native-record-replay" else "$role-native-direct-draw")
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false }
     fun update(source: OverlaySpriteSource) = ticker.update(source)
     override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
     override fun onDetachedFromWindow() {
-        ticker.detach(); retained.clear(); frame = null; super.onDetachedFromWindow()
+        ticker.detach(); retained?.clear(); frame = null; super.onDetachedFromWindow()
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh); frame = null; invalidate(); ticker.invalidateScene()
@@ -350,10 +351,10 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
     override fun onDraw(canvas: AndroidCanvas) {
         val current = frame ?: return
         val start = System.nanoTime()
-        val before = retained.recordings
+        val before = retained?.recordings ?: 0L
         try {
             for (sprite in current.sprites) sprite.draw(canvas, retained)
-            probe.record(System.nanoTime() - start, current.sprites.size, (retained.recordings - before).toInt())
+            probe.record(System.nanoTime() - start, current.sprites.size, ((retained?.recordings ?: 0L) - before).toInt(), mediaTimeMs=current.stamp?.mediaTimeMs)
         } catch (error: Exception) {
             Log.w("PitwallOverlayPerf", "OVERLAY_NATIVE_FAILED " + error.javaClass.simpleName)
             ticker.detach()
@@ -527,7 +528,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                         handler.postDelayed(pollPresentation,48L)
                     }
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
-                        overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                        overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), mediaTimeMs=frame.stamp?.mediaTimeMs)
                     probe.record(System.nanoTime() - start, frame.sprites.size, uploads)
                 }
             } catch (error: Exception) {
@@ -594,6 +595,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
     onRawPresented:(Boolean)->Unit={}, onNativeFailure: () -> Unit) {
+    val options=LocalPlanIHudOptions.current
+    val plain=mode==OverlayRendererMode.NATIVE && (if(role.startsWith("tower"))options.plainTower else options.plainMap)
     val combined=LocalHudCombinedRaw.current
     if(rawRequired && combined!=null){
         HudCombinedRawMember(combined,role,modifier,source,onRawPresented)
@@ -610,7 +613,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
         AndroidView(factory = { OverlayGlMarkerView(it, role) { glFailed = true } },
             modifier = modifier, update = { it.update(source) })
     } else {
-        AndroidView(factory = { OverlayNativeMarkerView(it, role, onNativeFailure) },
+        AndroidView(factory = { OverlayNativeMarkerView(it, role, !plain, onNativeFailure) },
             modifier = modifier, update = { it.update(source) })
     }
 }

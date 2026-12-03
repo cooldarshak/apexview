@@ -91,7 +91,7 @@ def make_job(profile,quality,fps,feeds,scope,kind,suffix,**extra):
                 api=api,target=target,arch=arch,device=device,ram=ram,tier="plan_i",**extra)
 
 def screen_jobs(profile,quality,fps,feeds,scope,variants=None):
-    names=[n for n,v in rust.VARIANTS.items() if scope in v["scopes"]]
+    names=[n for n,v in ((x["id"],x) for x in rust.SPEC["variants"]) if scope in v["scopes"]]
     if variants is not None:
         require(set(variants)<=set(names),"invalid requested gap")
         names=[n for n in names if n in variants]
@@ -128,7 +128,7 @@ def full_inventory(screen):
         for q,f,max_feeds in QUALITIES:
             for n in range(1,max_feeds+1):
                 for scope in rust.SCOPES:
-                    for v,spec in rust.VARIANTS.items():
+                    for v,spec in ((x["id"],x) for x in rust.SPEC["variants"]):
                         if scope not in spec["scopes"]:continue
                         matches=historical.get((p,q,f,n,scope,v),[])
                         rows.append(dict(profile=p,quality=q,fps=f,feeds=n,scope=scope,variant=v,
@@ -167,7 +167,7 @@ def select(phase,screen,decision):
                 # Only genuinely unscreened existing-schema cases; activation gaps have their own stage.
                 # Fresh controls accompany missing candidates; old controls
                 # never get spliced into a new paired comparison.
-                names=[v for v,spec in rust.VARIANTS.items() if s in spec["scopes"] and
+                names=[v for v,spec in ((x["id"],x) for x in rust.SPEC["variants"]) if s in spec["scopes"] and
                        not hist.get((p,q,f,n,s,v),[])]
                 jobs.extend(screen_jobs(p,q,f,n,s,names))
     require(0<len(jobs)<=256 and len({j["id"] for j in jobs})==len(jobs),"invalid Actions stage inventory")
