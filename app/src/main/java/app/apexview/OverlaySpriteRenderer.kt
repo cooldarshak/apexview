@@ -169,7 +169,9 @@ internal class OverlayLatestFrame<T : Any>(private val discarded:(T)->Unit={}) {
 }
 
 internal class OverlayFrameTicker(private val view: View,
-    private val present: (OverlaySpriteFrame) -> Unit, owner: String, private val failure: () -> Unit
+    private val present: (OverlaySpriteFrame) -> Unit, owner: String, private val failure: () -> Unit,
+    private val coordinated:Boolean=OverlayAtlasExperiment.coordinated,
+    private val recording:Boolean=OverlayAtlasExperiment.recording
 ) : Choreographer.FrameCallback {
     private var source: OverlaySpriteSource? = null
     private var attached = false
@@ -180,7 +182,6 @@ internal class OverlayFrameTicker(private val view: View,
     private var unchangedFrames = 0
     private val readiness=HudFrameReadiness()
     private var frameSequence=0L
-    private val coordinated=OverlayAtlasExperiment.coordinated
     private var scheduler:OverlayHudScheduler?=null
     var coordinatedTicks=0L
         private set
@@ -266,7 +267,7 @@ internal class OverlayFrameTicker(private val view: View,
                     }
                     val changed = submissions.needsSubmission(frame)
                     if (changed) {
-                        val stamped=if(OverlayAtlasExperiment.recording)
+                        val stamped=if(recording)
                             frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
                         present(stamped)
                         submissions.markSubmitted(frame)
@@ -333,15 +334,18 @@ internal class OverlayNativeSpriteCache {
     }
 }
 
-internal class OverlayNativeMarkerView(context: Context, private val role: String = "map", internal val retainSprites:Boolean, private val failed: () -> Unit) : View(context) {
+internal class OverlayNativeMarkerView(context: Context, private val role: String = "map", internal val retainSprites:Boolean, private val failed: () -> Unit,
+    coordinated:Boolean=OverlayAtlasExperiment.coordinated,recording:Boolean=OverlayAtlasExperiment.recording,
+    private val firstDraw:(Boolean)->Unit={}) : View(context) {
     constructor(context:Context,role:String="map",failed:()->Unit):this(context,role,true,failed)
+    private var drew=false
     private val retained = if(retainSprites) OverlayNativeSpriteCache() else null
     private var frame: OverlaySpriteFrame? = null
-    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "$role-native-sample", failed)
+    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "$role-native-sample", failed,coordinated,recording)
     private val probe = OverlayPerformanceProbe(if(retainSprites)"$role-native-record-replay" else "$role-native-direct-draw")
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false }
     fun update(source: OverlaySpriteSource) = ticker.update(source)
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); drew=false; ticker.attach() }
     override fun onDetachedFromWindow() {
         ticker.detach(); retained?.clear(); frame = null; super.onDetachedFromWindow()
     }
@@ -354,6 +358,7 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
         val before = retained?.recordings ?: 0L
         try {
             for (sprite in current.sprites) sprite.draw(canvas, retained)
+            if(!drew && current.sprites.isNotEmpty()){drew=true;firstDraw(canvas.isHardwareAccelerated)}
             probe.record(System.nanoTime() - start, current.sprites.size, ((retained?.recordings ?: 0L) - before).toInt(), mediaTimeMs=current.stamp?.mediaTimeMs)
         } catch (error: Exception) {
             Log.w("PitwallOverlayPerf", "OVERLAY_NATIVE_FAILED " + error.javaClass.simpleName)
@@ -368,14 +373,19 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val atlasRequested: Boolean = OverlayAtlasExperiment.requested,
     private val instancingRequested: Boolean = OverlayAtlasExperiment.instancing,
     private val damageRequested: Boolean = OverlayAtlasExperiment.damage,
-    private val swappyRequested:Boolean=OverlayAtlasExperiment.swappy, private val failed: () -> Unit) :
+    private val swappyRequested:Boolean=OverlayAtlasExperiment.swappy,
+    coordinated:Boolean=OverlayAtlasExperiment.coordinated,
+    private val recording:Boolean=OverlayAtlasExperiment.recording,
+    private val hintRequested:Boolean?=null,
+    private val firstEffective:(Boolean,Boolean,Boolean,Boolean)->Unit={_,_,_,_->},
+    private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
     private var activeSurface: SurfaceTexture? = null
     private var surfaceEpoch = 0L
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)
-    }, "$role-gl-sample-submit", failed)
+    }, "$role-gl-sample-submit", failed,coordinated,recording)
     init {
         isOpaque = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -396,6 +406,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         try {
             worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
+                recording=recording,hintRequested=hintRequested,
+                firstEffective={a,i,d,s->if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)firstEffective(a,i,d,s)},
                 failed={ if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
             activeSurface = surface
             ticker.invalidateScene()
@@ -442,8 +454,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val releaseTarget: () -> Unit,
     private val firstPresented: () -> Unit = {}, private val swappyActivity:android.app.Activity?=null,
     private val surfaceOwnerThread:HandlerThread?=null,
+    private val recording:Boolean=OverlayAtlasExperiment.recording,
+    hintRequested:Boolean?=null,
+    private val firstEffective:(Boolean,Boolean,Boolean,Boolean)->Unit={_,_,_,_->},
     private val failed: () -> Unit) {
-    private val hint = OverlayWorkHint(context)
+    private val hint = OverlayWorkHint(context,hintRequested)
     private val thread:HandlerThread = run {
         HudWorkerAdmission.acquire()
         try { surfaceOwnerThread ?: HandlerThread("PitwallOverlayGL").apply { start() } }
@@ -492,7 +507,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     val frame=retained.frame
                     val start = System.nanoTime()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
-                        presentationEligible=surfaceOwnerThread!=null).also { gl = it }
+                        presentationEligible=surfaceOwnerThread!=null,recording=recording).also { gl = it }
                     val before = renderer.uploads
                     val incrementalBefore=renderer.incrementalUploads
                     val renderStarted = System.nanoTime()
@@ -510,10 +525,15 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     try { renderer.swap(frame.stamp) } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
-                    if(!presented && renderer.lastDrawCalls>0) { presented=true;main.post { if(!closed.get() && !failureReported.get()) firstPresented() } }
+                    if(!presented && renderer.lastDrawCalls>0) {
+                        presented=true
+                        val a=renderer.lastUsedAtlas;val i=renderer.lastUsedInstancing
+                        val d=renderer.lastUsedDamage;val s=renderer.lastUsedSwappy
+                        main.post { if(!closed.get() && !failureReported.get()){firstPresented();firstEffective(a,i,d,s)} }
+                    }
                     // Record only non-empty successfully swapped overlay frames; no per-frame
                     // diagnostic allocation for the production default.
-                    if (OverlayAtlasExperiment.recording && renderer.lastDrawCalls > 0) {
+                    if (recording && renderer.lastDrawCalls > 0) {
                         val atlas = renderer.lastUsedAtlas
                         proof.set(proof.get() + OverlayAtlasProof(1L, if (atlas) 1L else 0L,
                             if (atlasRequested && !atlas) 1L else 0L, renderer.lastDrawCalls.toLong(), uploads.toLong(),
@@ -563,7 +583,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
             var safe=!initializationRetirementFailed
             handler.removeCallbacks(pollPresentation)
             try {
-                if(OverlayAtlasExperiment.recording) gl?.let{proof.set(proof.get()+it.finishPresentationProof())}
+                if(recording) gl?.let{proof.set(proof.get()+it.finishPresentationProof())}
                 gl?.close()
             } catch (error: Exception) {
                 safe=false
@@ -597,7 +617,36 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
     onRawPresented:(Boolean)->Unit={}, onNativeFailure: () -> Unit) {
     val options=LocalPlanIHudOptions.current
+    val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"}
+    val vector=scene?.vector
+    val panel=if(role=="tower")"tower" else "map"
     val plain=mode==OverlayRendererMode.NATIVE && (if(role.startsWith("tower"))options.plainTower else options.plainMap)
+    if(vector!=null){
+        // Separate composition key ensures a failed candidate cannot retain its
+        // GL worker or plain/retained native choice when reverting to legacy.
+        androidx.compose.runtime.key(scene.generation,vector,mode,plain){
+            if(mode==OverlayRendererMode.GLES){
+                AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
+                    atlasRequested=vector.atlas,instancingRequested=vector.instancing,
+                    damageRequested=vector.damage,swappyRequested=vector.swappy,
+                    coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
+                    hintRequested=vector.adpf,firstEffective={a,i,d,s->
+                        if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s))
+                            scene.unavailable(panel,"GL_FLAG_INACTIVE atlas=$a instancing=$i damage=$d swappy=$s")
+                        else scene.activate(panel,"GLES","swap atlas=$a instancing=$i damage=$d swappy=$s")
+                    },failed={scene.fail(panel,"GL_WORKER_FAILURE")})},
+                    modifier=modifier,update={it.update(source)})
+            }else{
+                AndroidView(factory={ctx->OverlayNativeMarkerView(ctx,role,!plain,
+                    failed={scene.fail(panel,"NATIVE_DRAW_FAILURE");onNativeFailure()},
+                    coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
+                    firstDraw={hw->if(!plain&&!hw)scene.unavailable(panel,"NATIVE_RENDER_NODE_UNAVAILABLE")
+                        else scene.activate(panel,"NATIVE","draw plain=$plain hardware=$hw")})},
+                    modifier=modifier,update={it.update(source)})
+            }
+        }
+        return
+    }
     val combined=LocalHudCombinedRaw.current
     if(rawRequired && combined!=null){
         HudCombinedRawMember(combined,role,modifier,source,onRawPresented)

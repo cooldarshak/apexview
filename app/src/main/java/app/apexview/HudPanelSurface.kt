@@ -178,6 +178,14 @@ internal class HudPanelSurfaceView(context:Context,
 @Composable
 internal fun HudPanelSurface(modifier:Modifier=Modifier,enabled:Boolean,
     content:@Composable ()->Unit) {
+    HudPanelSurfaceWithEvidence(modifier,enabled,{}, {},content)
+}
+
+@Composable
+internal fun HudPanelSurfaceWithEvidence(modifier:Modifier=Modifier,enabled:Boolean,
+    onPresented:(Boolean)->Unit,onFailure:()->Unit,content:@Composable ()->Unit) {
+    val latestPresented=rememberUpdatedState(onPresented)
+    val latestFailure=rememberUpdatedState(onFailure)
     var fallback by remember(enabled) {mutableStateOf(false)}
     var presented by remember(enabled) {mutableStateOf(false)}
     if(!enabled || fallback) Box(modifier) {content()}
@@ -186,8 +194,8 @@ internal fun HudPanelSurface(modifier:Modifier=Modifier,enabled:Boolean,
         val latest=rememberUpdatedState(content)
         Box(modifier){
             if(!presented)Box(Modifier.fillMaxSize()){content()}
-            AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()}) {presented=false;fallback=true}},
-                modifier=Modifier.fillMaxSize(),update={it.onPresentationChanged={presented=it}})
+            AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()}) {presented=false;fallback=true;latestFailure.value()}},
+                modifier=Modifier.fillMaxSize(),update={it.onPresentationChanged={presented=it;latestPresented.value(it)}})
         }
     }
 }

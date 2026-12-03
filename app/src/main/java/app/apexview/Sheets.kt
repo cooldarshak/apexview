@@ -524,6 +524,50 @@ private fun streamPlatformLabel(platform: String): String {
 }
 
 @Composable
+private fun PlanJRenderingSettings(app:AppState){
+    val s=app.settings
+    val registry=PlanJProfileRegistry
+    var draft by remember(s.planJSelection){mutableStateOf(s.planJSelection)}
+    val entry=draft.entry
+    fun select(e:PlanJProfileRegistry.Entry){draft=draft.copy(id=e.id)}
+    fun menuValue(entries:List<PlanJProfileRegistry.Entry>)=entries.firstOrNull{it.canonical==entry.canonical}?:entry
+    SettingsDropdown("Mobile Rendering",registry.mobile,menuValue(registry.mobile),{it.label},::select)
+    SettingsDropdown("Android TV Rendering",registry.tv,menuValue(registry.tv),{it.label},::select)
+    SettingsHint(planJProfileDescription(entry))
+    if(entry.kind==PlanJProfileRegistry.Kind.CUSTOM){
+        val c=draft.custom
+        fun change(v:PlanJProfileRegistry.Vector){draft=draft.copy(custom=v)}
+        SettingsDropdown("Map backend",PlanJProfileRegistry.MapBackend.entries.toList(),c.map,{it.name}){change(c.copy(map=it))}
+        SettingsDropdown("Tower backend",PlanJProfileRegistry.TowerBackend.entries.toList(),c.tower,{it.name}){
+            change(c.copy(tower=it,panel=if(it==PlanJProfileRegistry.TowerBackend.HWUI)PlanJProfileRegistry.PanelStrategy.TOWER_ONLY else PlanJProfileRegistry.PanelStrategy.INLINE))
+        }
+        SettingsDropdown("Panel isolation",PlanJProfileRegistry.PanelStrategy.entries.toList(),c.panel,{it.name}){change(c.copy(panel=it))}
+        SwitchRow("Texture atlas",c.atlas){change(c.copy(atlas=it,instancing=c.instancing&&it))}
+        SwitchRow("GLES instancing",c.instancing){change(c.copy(instancing=it,atlas=c.atlas||it))}
+        SwitchRow("Coordinated HUD clock and scheduling",c.coordinated){change(c.copy(coordinated=it))}
+        SwitchRow("Fine tower sprite regions",c.fineTower){change(c.copy(fineTower=it))}
+        SwitchRow("Plain native map",c.plainMap){change(c.copy(plainMap=it))}
+        SwitchRow("Plain native tower",c.plainTower){change(c.copy(plainTower=it))}
+        SwitchRow("Full tower redraw",c.fullTowerRedraw){change(c.copy(fullTowerRedraw=it))}
+        SwitchRow("Tower row offscreen layer",c.rowOffscreen){change(c.copy(rowOffscreen=it))}
+        SwitchRow("EGL damage",c.damage){change(c.copy(damage=it))}
+        SwitchRow("Swappy",c.swappy){change(c.copy(swappy=it))}
+        SwitchRow("ADPF",c.adpf){change(c.copy(adpf=it))}
+        SettingsHint("Raw and combined surface proof variants are not admitted for normal playback in this phase.")
+    }
+    val errors=draft.errors()
+    if(errors.isNotEmpty())SettingsHint("Cannot apply: "+errors.joinToString())
+    if(app.isTv)SettingsHint("TV-specific production activation is deferred; these settings do not replace the TV original renderer yet.")
+    SettingRow("Saved request",s.planJSelection.entry.label)
+    SettingRow("Last recorded activation",s.planJRuntimeStatus)
+    SettingsHint("Apply takes effect when returning to the local viewer. It does not change the decoder, account, DRM, quality or playback position. HWUI requires a compatible locked docked opaque tower; incompatible layouts fall back and do not qualify.")
+    if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={s.applyPlanJSelection(draft)})
+    SettingRow("Cancel changes",onClick={draft=s.planJSelection})
+    SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})
+    SettingRow("Restore Last Working Configuration",onClick={s.applyPlanJSelection(s.planJLastWorking)})
+}
+
+@Composable
 fun SettingsScreen(app: AppState) {
     val s = app.settings
     val list = rememberLazyListState()
@@ -633,6 +677,7 @@ fun SettingsScreen(app: AppState) {
                     SettingsDropdown("Streaming type", F1TvApi.PLATFORMS.toList(), s.platform, ::streamPlatformLabel, app::choosePlatform)
                     SettingsHint("Selects the F1 TV player profile requested for streams. The actual manifest and available qualities depend on the session and account. Web DASH is the default.")
                     SettingsSubheading("Rendering")
+                    PlanJRenderingSettings(app)
                     SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
                     SettingsHint("Experimental independent video surface for compatible clear replays. Turning it off uses the existing TextureView path. Some devices capture independent surfaces differently. Protected video and Cast capture rules are unchanged. Applies to the next playback.")
                     SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
@@ -644,7 +689,7 @@ fun SettingsScreen(app: AppState) {
             item(key = "diagnostics") {
                 SettingsSection("Diagnostics", "Recording and troubleshooting information", Icons.Rounded.Code,
                     openSection == "diagnostics", { toggle("diagnostics") }) {
-                    SettingsDropdown("Overlay renderer (comparison)", OverlayRendererMode.entries.toList(),
+                    SettingsDropdown("Original overlay renderer (comparison)", OverlayRendererMode.entries.toList(),
                         s.overlayRendererMode, { it.label }, s::updateOverlayRendererMode)
                     SettingsHint("Experimental track, edge and pit map foregrounds and visible timing tower rows. Compose is the control; native and OpenGL reuse overlay graphics. No video or DRM change. Compare the same race and layout with diagnostics enabled.")
                     SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)

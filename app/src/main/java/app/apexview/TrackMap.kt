@@ -783,7 +783,9 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
                 else timing.geometry.progress(car.x, car.y)
         })
     }
-    val rawMode=hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
+    val planJ=LocalPlanJScene.current
+    val vector=planJ?.vector
+    val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=(app.isTv&&app.settings.mapDriverSelection)||app.arranging||
             shouldShowMapControls(app.isTv||app.layoutMode==LayoutMode.TV,app.arranging,
                 app.combinedOverlaysFloating,app.combinedOverlaysDocked&&!app.trackLogoAnchored))
@@ -791,7 +793,7 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
         now, cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
         } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
-        rendererMode = rawMode)
+        rendererMode = rawMode, foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE) TrackForegroundMode.RETAINED else TrackForegroundMode.FULL)
 }
 
 /** Diagnostic ablations are internal only; FULL remains the shipping control. */
@@ -871,6 +873,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val direction = LocalLayoutDirection.current
     var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
     val bakedOwned=LocalBakedViewerRevisions.current!=null
+    val planJ=LocalPlanJScene.current
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
     val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
     val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f&&foregroundMode==TrackForegroundMode.FULL
@@ -1089,6 +1092,10 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     }
                     dynamicProbe.record(System.nanoTime() - start, frame.sprites.size,
                         (composeNodes.recordings - before).toInt(),mediaTimeMs=mediaTime)
+                    if(frame.sprites.isNotEmpty() && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE){
+                        if(canvas.isHardwareAccelerated)planJ.activate("map","RETAINED_COMPOSE","rendernode_draw")
+                        else planJ.unavailable("map","RETAINED_COMPOSE_SOFTWARE_CANVAS")
+                    }
                 }
             } else if(bakedOwned){
                 BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source,allowEmpty=true){nativeMarkerFailed=true}
@@ -1174,6 +1181,11 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             }
             dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: cars.size,
                 movingCars?.size ?: cars.size,mediaTimeMs=mediaTime)
+            if((movingCars?.size ?: cars.size)>0 && planJ?.vector!=null){
+                if(planJ.vector?.map==PlanJProfileRegistry.MapBackend.COMPOSE)planJ.activate("map","COMPOSE","canvas_draw")
+                else if(nativeMarkerFailed)planJ.fail("map","MARKER_RENDER_FAILURE")
+                else if(retainedCompose)planJ.unavailable("map","RETAINED_MARKER_SCENE_UNAVAILABLE")
+            }
         }
     }
     if (targets != null) targets(remember(cars) { cars.map { (car, p) -> car.number to p } })
@@ -1548,7 +1560,11 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
                 else timing.geometry.progress(car.x, car.y)
         })
     }
-    val rawMode=hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
+    val planJ=LocalPlanJScene.current
+    val vector=planJ?.vector
+    if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE)
+        androidx.compose.runtime.SideEffect{planJ.unavailable("map","EDGE_RETAINED_NOT_IMPLEMENTED")}
+    val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=app.isTv&&app.settings.mapDriverSelection)
     EdgeDrawingContent(timing, width, height, inset, screenCornerRadius, app.mapOpacity, now,
         cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), dotSizeDp = app.mapDotSizeDp, labelSizeSp = app.mapLabelSizeSp,
@@ -1570,6 +1586,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
 ) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
+    val planJ=LocalPlanJScene.current
     val fallback = with(density) { 24.dp.toPx() }
     // The screen's own corner radius. Up to 0.15 it was concentric (half the inset smaller),
     // which read as a tighter curve than the glass.
@@ -1852,6 +1869,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     alpha = if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) },
                 { point -> drawSafetyCar(point, 7.5.dp.toPx(), scLabel) })
             dynamicProbe.record(System.nanoTime() - start, count, count)
+            if(count>0 && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.COMPOSE)planJ.activate("map","COMPOSE","edge_canvas_draw")
         }
     }
     if (targets != null) targets(remember(cars, ribbon) { cars.map { (car, f) -> car.number to ribbon.point(f) } })

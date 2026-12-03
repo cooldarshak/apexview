@@ -110,6 +110,7 @@ internal fun TvTowerRow(
     // substantially longer RenderThread command flushing. Recheck on device.
     // Retain the independent snapshot-deduplication fix from Build 583.
     val fullRedraw=LocalPlanIHudOptions.current.fullTowerRedraw
+    val planJ=LocalPlanJScene.current
     Canvas(Modifier.fillMaxSize()
         .then(if (rowOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)) {
         val startedNs = System.nanoTime()
@@ -160,6 +161,8 @@ internal fun TvTowerRow(
         // replayed with NO Kotlin text measuring or per-sector draw commands.
         val elapsed=System.nanoTime()-startedNs
         drawProbe?.record(elapsed, 3, changedRegions,mediaTimeMs=sampleMediaTimeMs)
+        if(planJ?.vector?.tower==PlanJProfileRegistry.TowerBackend.COMPOSE)
+            planJ.activate("tower","COMPOSE",if(hardware)"retained_regions" else "direct_draw")
         if(PlanIHudTrace.enabled()){
             PlanIHudTrace.quality("tower-row-dirty-regions",changedRegions.toDouble())
             PlanIHudTrace.quality("tower-row-idle-replay",if(changedRegions==0)1.0 else 0.0)

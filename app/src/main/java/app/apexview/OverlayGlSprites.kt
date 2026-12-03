@@ -22,7 +22,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val instancingRequested: Boolean = false,
     private val damageRequested: Boolean = false,
     swappyActivity:android.app.Activity?=null,
-    presentationEligible:Boolean=false) : AutoCloseable {
+    presentationEligible:Boolean=false, private val recording:Boolean=OverlayAtlasExperiment.recording) : AutoCloseable {
     private val gpuAdmission = OverlayGpuAdmission.acquire()
     private val lease = try { SceneEglDisplays.acquire() }
         catch(error:Throwable){OverlayGpuAdmission.release(gpuAdmission);throw error}
@@ -123,7 +123,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             val es3=instancingRequested && atlasRequested && open(3)
             if(!es3) { EGL14.eglGetError(); check(open(2)) }
             if(es3) {
-                if(OverlayAtlasExperiment.recording)fenceProbe=HudGpuFenceProbe()
+                if(recording)fenceProbe=HudGpuFenceProbe()
                 instanced=OverlayInstancedSprites.create()
                 val ids=IntArray(1)
                 android.opengl.GLES30.glGenBuffers(1,ids,0); legacyVbo=ids[0]
@@ -188,7 +188,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GL.glClearColor(0f, 0f, 0f, 0f)
             // Only actual independent clear SurfaceView producers are eligible.
             // A TextureView/pbuffer/ImageReader is not physical display evidence.
-            if(presentationEligible && surface!=null && OverlayAtlasExperiment.recording){
+            if(presentationEligible && surface!=null && recording){
                 val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
                 if("EGL_ANDROID_get_frame_timestamps" in extensions &&
                     EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
@@ -250,7 +250,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay texture upload failed" }
             textures[asset.damageId] = Texture(id, asset.bytes)
             bytes += asset.bytes
-            if (OverlayAtlasExperiment.recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
+            if (recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
             uploads++
             committed = true
             return id
@@ -281,7 +281,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         check(scratchBytes <= OVERLAY_SPRITE_BYTE_BUDGET)
         val padded = Bitmap.createBitmap(w+2,h+2,Bitmap.Config.ARGB_8888)
         try {
-            if (OverlayAtlasExperiment.recording) peakUploadScratchBytes = maxOf(peakUploadScratchBytes, padded.allocationByteCount.toLong())
+            if (recording) peakUploadScratchBytes = maxOf(peakUploadScratchBytes, padded.allocationByteCount.toLong())
             val canvas = Canvas(padded)
             val sx = intArrayOf(0,0,w-1); val ex = intArrayOf(1,w,w)
             val sy = intArrayOf(0,0,h-1); val ey = intArrayOf(1,h,h)
@@ -348,7 +348,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GL.glTexImage2D(GL.GL_TEXTURE_2D,0,GL.GL_RGBA,layout.side,layout.side,0,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,null)
             check(GL.glGetError() == GL.GL_NO_ERROR)
             atlasSide = layout.side
-            if (OverlayAtlasExperiment.recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
+            if (recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
             assets.forEachIndexed { index, asset ->
                 val region = layout.regions[index]
                 uploadAtlasAsset(asset,region,retained)

@@ -269,6 +269,8 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
     }
     val data = pitCircleData(app, timing, now, basis, positionedCars, projection, corners)
     val (centre, radius) = pitCircleFrame(app, with(LocalDensity.current) { LABEL_ROOM.toPx() })
+    val planJ=LocalPlanJScene.current
+    if(planJ?.vector!=null)androidx.compose.runtime.SideEffect{planJ.unavailable("map","PIT_CIRCLE_ORIGINAL_PRESERVED")}
     PitCircleDrawing(timing, data, width, height, centre, radius, app.mapOpacity, rendererMode = hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,interactive=true), mediaTimeMs = now) { targets ->
         CarTargets(app, targets, onTap = { number -> app.pitDriver = if (app.pitDriver == number) null else number })
     }

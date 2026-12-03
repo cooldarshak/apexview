@@ -1,0 +1,51 @@
+package app.apexview
+
+import org.json.JSONObject
+
+/** One local role selection for both menus. No migration of unrelated preferences. */
+internal data class PlanJSelection(val id: String = "J-MOB-00",
+    val custom: PlanJProfileRegistry.Vector = PlanJProfileRegistry.Vector()) {
+    val entry get() = PlanJProfileRegistry.find(id) ?: PlanJProfileRegistry.mobile.first()
+    val vector get() = if (entry.kind == PlanJProfileRegistry.Kind.CUSTOM) custom else entry.vector
+    fun errors(): List<String> = when {
+        PlanJProfileRegistry.find(id) == null -> listOf("UNKNOWN_PROFILE")
+        entry.kind == PlanJProfileRegistry.Kind.DESIGN_PENDING -> listOf("DESIGN_PENDING")
+        else -> vector?.productionErrors().orEmpty()
+    }
+}
+
+internal object PlanJSelectionCodec {
+    fun encode(s: PlanJSelection): String {
+        val v=s.custom
+        return JSONObject().put("version",PlanJProfileRegistry.VERSION).put("id",s.id)
+            .put("custom",JSONObject().put("map",v.map.name).put("tower",v.tower.name).put("panel",v.panel.name)
+                .put("atlas",v.atlas).put("instancing",v.instancing).put("coordinated",v.coordinated)
+                .put("fineTower",v.fineTower).put("plainMap",v.plainMap).put("plainTower",v.plainTower)
+                .put("fullTowerRedraw",v.fullTowerRedraw).put("rowOffscreen",v.rowOffscreen)
+                .put("raw",v.raw).put("fullRawMap",v.fullRawMap).put("fullRawTower",v.fullRawTower)
+                .put("combinedRaw",v.combinedRaw).put("damage",v.damage).put("swappy",v.swappy).put("adpf",v.adpf))
+            .toString()
+    }
+    fun decode(value: String?): PlanJSelection {
+        if(value==null)return PlanJSelection()
+        return runCatching {
+            val o=JSONObject(value)
+            require(o.getInt("version")==PlanJProfileRegistry.VERSION)
+            val c=o.getJSONObject("custom")
+            val v=PlanJProfileRegistry.Vector(
+                map=PlanJProfileRegistry.MapBackend.valueOf(c.getString("map")),
+                tower=PlanJProfileRegistry.TowerBackend.valueOf(c.getString("tower")),
+                panel=PlanJProfileRegistry.PanelStrategy.valueOf(c.getString("panel")),
+                atlas=c.getBoolean("atlas"),instancing=c.getBoolean("instancing"),
+                coordinated=c.getBoolean("coordinated"),fineTower=c.getBoolean("fineTower"),
+                plainMap=c.getBoolean("plainMap"),plainTower=c.getBoolean("plainTower"),
+                fullTowerRedraw=c.getBoolean("fullTowerRedraw"),rowOffscreen=c.getBoolean("rowOffscreen"),
+                raw=c.getBoolean("raw"),fullRawMap=c.getBoolean("fullRawMap"),
+                fullRawTower=c.getBoolean("fullRawTower"),combinedRaw=c.getBoolean("combinedRaw"),
+                damage=c.getBoolean("damage"),swappy=c.getBoolean("swappy"),adpf=c.getBoolean("adpf"))
+            val s=PlanJSelection(o.getString("id"),v)
+            require(s.errors().isEmpty())
+            s
+        }.getOrElse { PlanJSelection() }
+    }
+}

@@ -16,8 +16,8 @@ internal class HudMediaClock(val motion:MutableLongState,val metadata:MutableLon
 internal val LocalHudMediaClock=compositionLocalOf<HudMediaClock?>{null}
 
 @Composable
-internal fun rememberHudMediaClock(app:AppState):HudMediaClock? {
-    if(!OverlayAtlasExperiment.coordinated)return null
+internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtlasExperiment.coordinated):HudMediaClock? {
+    if(!coordinated)return null
     val timing=app.timing?:return null
     val owner=timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs)
     val clock=remember(owner){

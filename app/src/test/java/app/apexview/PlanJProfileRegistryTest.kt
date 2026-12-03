@@ -24,10 +24,13 @@ class PlanJProfileRegistryTest {
         assertNotEquals(mobile,tv)
         assertTrue((r.mobile+r.tv).mapNotNull { it.vector }.all { it.dependencyErrors().isEmpty() })
     }
-    @Test fun pendingGranularIsNeverInventedAndInvalidVectorsAreRejected() {
+    @Test fun granularIsDistinctAndInvalidVectorsAreRejected() {
         val r = PlanJProfileRegistry
-        assertEquals(PlanJProfileRegistry.Kind.DESIGN_PENDING,r.find("J-MOB-01")!!.kind)
-        assertNull(r.find("J-MOB-01")!!.vector)
+        val granular=r.find("J-MOB-01")!!.vector!!
+        assertEquals(granular,r.find("J-TV-01")!!.vector)
+        assertNotEquals(granular,r.find("J-MOB-03")!!.vector)
+        assertTrue(granular.coordinated && !granular.rowOffscreen && !granular.atlas)
+        assertTrue(PlanJProfileRegistry.Vector(raw=true).productionErrors().isNotEmpty())
         assertTrue(PlanJProfileRegistry.Vector(instancing=true).dependencyErrors().isNotEmpty())
         assertTrue(PlanJProfileRegistry.Vector(combinedRaw=true).dependencyErrors().isNotEmpty())
         assertTrue(PlanJProfileRegistry.Vector(plainTower=true).dependencyErrors().isNotEmpty())

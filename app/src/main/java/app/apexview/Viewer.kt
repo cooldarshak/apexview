@@ -533,7 +533,22 @@ internal fun ViewerLayers(
     captureOwnership:BakedViewerRevisions?=null,
 ) {
     val density = LocalDensity.current
-    val sharedHudClock=rememberHudMediaClock(app)
+    // Settings is a browse screen; freeze the request for this viewer
+    // composition. Reopening the viewer does not restart the owned player.
+    val localScene=if(!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive){
+        val scene=remember(app){PlanJScene(app.settings.planJSelection,app.settings)}
+        androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
+        scene
+    }else null
+    val activeRoles=buildSet<String>{
+        if(!app.inPip && (if(app.laptopActive)app.timing?.outline?.size?.let{it>=8}==true else app.mapMode!=MapMode.OFF))add("map")
+        if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
+    }
+    val profile=localScene?.vector
+    val workload="feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.settings.decoderMode} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"
+    androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload)}
+    val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
+    val legacyOptions=LocalPlanIHudOptions.current
     if(captureOwnership!=null){
         val roles=buildSet {
             if(!app.inPip && app.timing!=null && (if(app.laptopActive)app.timing!!.outline.size>=8 else app.mapMode!=MapMode.OFF))add("map")
@@ -554,6 +569,7 @@ internal fun ViewerLayers(
         androidx.compose.runtime.SideEffect{captureOwnership.configure(rootKey,roles)}
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock,
+        LocalPlanJScene provides localScene, LocalPlanIHudOptions provides (localScene?.options ?: legacyOptions),
         LocalBakedViewerRevisions provides captureOwnership) {
         if(!controllerOnly)BakedUnknownLayer() // normal sender can contain separate platform video/UI windows
         Box(Modifier.fillMaxSize().recordBakedCastOverlay(captureOverlay, showOnSender = !controllerOnly)) {

@@ -7,8 +7,8 @@ import android.util.Log
 
 /** Optional ADPF session owned exclusively by the overlay GL worker. Work
  * duration excludes swap wait, and cannot affect decoder or UI scheduling. */
-internal class OverlayWorkHint(context: Context) : AutoCloseable {
-    private val enabled = context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
+internal class OverlayWorkHint(context: Context, requested:Boolean?=null) : AutoCloseable {
+    private val enabled = requested ?: context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
         .getBoolean("overlayPerformanceHints", false)
     private val controller = HudHintSession(enabled, { Process.myTid().toLong() }, {
         val manager = context.getSystemService(PerformanceHintManager::class.java)

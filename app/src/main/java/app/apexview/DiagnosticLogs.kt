@@ -107,20 +107,21 @@ object DiagnosticLogs {
                 if (!isTvDevice(context)) {
                     batteryCapture = PlanJBatteryCapture(context, captureId)
                     runCatching { batteryCapture?.sample { writeLocked(context, "$it\n") } }
-                        .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=start type=${it.javaClass.simpleName}\n") }
+                        .onFailure { batteryCapture?.missed(); writeLocked(context, "PLAN_J_BATTERY_ERROR stage=start type=${it.javaClass.simpleName}\n") }
                 }
             }
             timer.schedule(timerTask {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
                     runCatching { batteryCapture?.sample { writeLocked(context, "$it\n") } }
-                        .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=sample type=${it.javaClass.simpleName}\n") }
+                        .onFailure { batteryCapture?.missed(); writeLocked(context, "PLAN_J_BATTERY_ERROR stage=sample type=${it.javaClass.simpleName}\n") }
                 }
             }, PlanJBatteryEvidence.CADENCE_MS, PlanJBatteryEvidence.CADENCE_MS)
             timer.scheduleAtFixedRate(timerTask {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
                     try {
+                        if(batteryCapture!=null)writeLocked(context,PlanJRuntimeSnapshot.line+" uptimeMs="+SystemClock.elapsedRealtime()+"\n")
                         flushSummariesLocked(context, token)
                     } catch (e: Exception) {
                         Log.e("PitwallDiagnostics", "Periodic write failed", e)

@@ -1,0 +1,142 @@
+package app.apexview
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.util.concurrent.atomic.AtomicLong
+
+/** Immutable local scene selection. UI, views and worker constructors receive
+ * explicit flags. No production write to OverlayAtlasExperiment. */
+internal val LocalPlanJScene = compositionLocalOf<PlanJScene?> { null }
+internal object PlanJRuntimeSnapshot {
+    @Volatile var line: String = "PLAN_J_SCENE inactive=true"
+        private set
+    private var owner = 0L
+    @Synchronized fun publish(id:Long,value:String){if(id>=owner){owner=id;line=value}}
+    @Synchronized fun retire(id:Long){if(owner==id)line="PLAN_J_SCENE generation=$id inactive=true"}
+}
+internal class PlanJScene(val selection:PlanJSelection,private val settings:Settings) {
+    val generation=nextGeneration.incrementAndGet()
+    private val main=Handler(Looper.getMainLooper())
+    private var active=false
+    private var expected=emptySet<String>()
+    private val evidence=LinkedHashMap<String,String>()
+    private var stateKey=""
+    private var incomplete=false
+    private var published=""
+    var rollback by mutableStateOf<String?>(null)
+        private set
+    val vector get()=if(rollback==null)selection.vector else null
+    val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
+    fun attach(){active=true;publish()}
+    fun close(){active=false;main.removeCallbacksAndMessages(null);PlanJRuntimeSnapshot.retire(generation)}
+    fun configure(roles:Set<String>, workload:String){
+        if(!active)return
+        val key=roles.sorted().joinToString(",")+" "+workload
+        if(key==stateKey)return
+        if(roles!=expected){
+            // Disabled panel activation cannot qualify later re-enable.
+            evidence.clear();expected=roles
+        }
+        stateKey=key
+        publish()
+    }
+    fun activate(role:String,backend:String,detail:String=""){
+        // Draw callbacks must not mutate Compose state during the draw pass.
+        main.post{
+            if(!active || rollback!=null || role !in expected)return@post
+            val value="$backend:$detail"
+            if(evidence[role]==value)return@post
+            evidence[role]=value
+            publish()
+        }
+    }
+    fun unavailable(role:String,reason:String){
+        main.post{
+            if(!active || rollback!=null || role !in expected)return@post
+            val value="FALLBACK:$reason"
+            if(evidence[role]==value)return@post
+            incomplete=true;evidence[role]=value;publish()
+        }
+    }
+    fun fail(role:String,reason:String){
+        main.post{
+            if(!active || rollback!=null)return@post
+            rollback="$role:$reason"
+            evidence.clear();incomplete=true
+            publish()
+        }
+    }
+    private fun expectedBackend(role:String):String? {
+        val v=selection.vector?:return null
+        return if(role=="map")v.map.name else v.tower.name
+    }
+    private fun publish(){
+        if(!active)return
+        val qualified=selection.vector!=null && expected.isNotEmpty() && !incomplete && rollback==null &&
+            expected.all { role -> evidence[role]?.substringBefore(':')==expectedBackend(role) }
+        val status=when {
+            rollback!=null -> "ROLLBACK_ORIGINAL"
+            selection.vector==null -> "ORIGINAL"
+            expected.isEmpty() -> "NO_ACTIVE_HUD"
+            qualified -> "ACTIVATED"
+            incomplete -> "FALLBACK_OR_INCONCLUSIVE"
+            else -> "AWAITING_FIRST_DRAW"
+        }
+        val value="PLAN_J_SCENE generation=$generation requested=${selection.id} canonical=${selection.entry.canonical} "+
+            "status=$status scope=${expected.sorted().joinToString("+").ifEmpty{"OFF"}} "+
+            "requestedVector=${selection.vector} actual=${evidence.entries.joinToString(","){it.key+"="+it.value}} "+
+            "reason=${rollback ?: "none"} workload=$stateKey"
+        PlanJRuntimeSnapshot.publish(generation,value)
+        if(value!=published){
+            published=value
+            if(DiagnosticLogs.recording)Log.i("PitwallPlanJ",value)
+            settings.recordPlanJRuntime(selection,"$status · ${evidence.entries.joinToString { it.key+" "+it.value }}"+
+                (rollback?.let{" · $it"}?:""),qualified)
+        }
+    }
+    companion object { private val nextGeneration=AtomicLong() }
+}
+
+internal fun PlanJProfileRegistry.MapBackend.rendererMode()=when(this){
+    PlanJProfileRegistry.MapBackend.COMPOSE,PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE -> OverlayRendererMode.COMPOSE
+    PlanJProfileRegistry.MapBackend.NATIVE -> OverlayRendererMode.NATIVE
+    PlanJProfileRegistry.MapBackend.GLES -> OverlayRendererMode.GLES
+}
+internal fun PlanJProfileRegistry.TowerBackend.rendererMode()=when(this){
+    PlanJProfileRegistry.TowerBackend.COMPOSE,PlanJProfileRegistry.TowerBackend.HWUI -> OverlayRendererMode.COMPOSE
+    PlanJProfileRegistry.TowerBackend.NATIVE -> OverlayRendererMode.NATIVE
+    PlanJProfileRegistry.TowerBackend.GLES -> OverlayRendererMode.GLES
+}
+
+/** Conservative admission for a topmost, independently hosted HWUI surface.
+ * No video capture/readback, no permission bypass. Ineligible layouts retain
+ * the original inline painter and are NOT candidate passes. */
+internal fun planJTowerHostReason(app:AppState):String? {
+    if(app.isTv)return "TV_PHASE_DEFERRED"
+    if(app.castingActive||app.castPlaybackHandedOff||app.externalDisplayActive||app.bakedCastSession!=null)return "CAST_OR_EXTERNAL"
+    if(!app.combinedOverlaysDocked||!app.towerLocked||app.laptopActive)return "REQUIRES_LOCKED_DOCKED_TOWER"
+    if(app.towerOpacity!=1f)return "REQUIRES_OPAQUE_TOWER"
+    if(app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
+        app.message!=null||app.radioOpen||app.countdownOverScreen||app.replayClipRunning||
+        app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||
+        app.captionsSheetOpen||app.tvCastingMenuOpen||app.castPickerOpen||app.picker!=null)
+        return "INTERACTIVE_OR_OVERLAPPING_UI"
+    if(app.settings.subtitles)return "CAPTION_Z_ORDER_UNVERIFIED"
+    val tower=app.towerSpot
+    if(tower.w<=0f||tower.h<=0f||!tower.w.isFinite()||!tower.h.isFinite())return "INVALID_GEOMETRY"
+    fun intersects(x:Float,y:Float,w:Float,h:Float)=
+        x<tower.x+tower.w && x+w>tower.x && y<tower.y+tower.h && y+h>tower.y
+    if(app.tiles.any{!it.protectedCompositionHidden && intersects(it.x,it.y,it.w,it.h)})return "VIDEO_OVERLAP"
+    if(app.mapMode==MapMode.EDGE||app.mapMode==MapMode.PIT)return "MAP_LAYER_OVERLAP_UNVERIFIED"
+    if(app.mapMode==MapMode.TRACK){
+        val map=app.activeMapPanel
+        if(intersects(map.x,map.y,map.w,map.h))return "MAP_OVERLAP"
+    }
+    return null
+}

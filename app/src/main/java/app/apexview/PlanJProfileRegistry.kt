@@ -40,12 +40,24 @@ internal object PlanJProfileRegistry {
             if (tower == TowerBackend.HWUI && panel == PanelStrategy.INLINE) add("HWUI_REQUIRES_HOST")
             if (tower == TowerBackend.HWUI && panel == PanelStrategy.MAP_ONLY) add("HWUI_REQUIRES_TOWER_HOST")
         }
+        /** Unsupported proof-only paths are rejected, never silently applied. */
+        fun productionErrors(): List<String> = dependencyErrors() + buildList {
+            if (raw || fullRawMap || fullRawTower || combinedRaw) add("RAW_SURFACE_PRODUCTION_ADMISSION_PENDING")
+            if (panel != PanelStrategy.INLINE && panel != PanelStrategy.TOWER_ONLY) add("MULTI_PANEL_HOST_ADMISSION_PENDING")
+            if (panel == PanelStrategy.TOWER_ONLY && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
+            val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
+            if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
+        }
     }
     enum class Kind { LEGACY, FIXED, DESIGN_PENDING, CUSTOM }
     data class Entry(val id: String, val label: String, val canonical: String, val kind: Kind,
         val vector: Vector? = null, val researchId: String? = null)
     private val glesHwui = Vector(map=MapBackend.GLES,tower=TowerBackend.HWUI,panel=PanelStrategy.TOWER_ONLY)
     private val engineHwui = glesHwui.copy(atlas=true,instancing=true,coordinated=true,fineTower=true)
+    // Proposed, unmeasured: shared media clock, GLES moving markers over the
+    // existing retained circuit, independently hosted dirty rows without the
+    // per-row offscreen layer. Not an alias of the plain GLES/HWUI profile.
+    private val granular = glesHwui.copy(coordinated=true,rowOffscreen=false)
     private val composeHwui = glesHwui.copy(map=MapBackend.COMPOSE)
     private val atlasPlain = Vector(map=MapBackend.GLES,tower=TowerBackend.NATIVE,atlas=true,plainTower=true)
     private val atlasNative = atlasPlain.copy(instancing=true,plainTower=false)
@@ -53,7 +65,7 @@ internal object PlanJProfileRegistry {
 
     val mobile = listOf(
         Entry("J-MOB-00","Current / Original / Standard","legacy",Kind.LEGACY),
-        Entry("J-MOB-01","Granular Hybrid","granular-mobile",Kind.DESIGN_PENDING),
+        Entry("J-MOB-01","Granular Hybrid","granular",Kind.FIXED,granular),
         Entry("J-MOB-02","Retained Compose","retained-compose",Kind.FIXED,
             Vector(map=MapBackend.RETAINED_COMPOSE),"plan_map_retained"),
         Entry("J-MOB-03","GLES + HWUI","gles-hwui",Kind.FIXED,glesHwui,"plan_pair_gles_hwui"),
@@ -64,7 +76,7 @@ internal object PlanJProfileRegistry {
     )
     val tv = listOf(
         Entry("J-TV-00","Current / Original / Standard","legacy",Kind.LEGACY),
-        Entry("J-TV-01","Preferred Granular Hybrid","granular-tv",Kind.DESIGN_PENDING),
+        Entry("J-TV-01","Preferred Granular Hybrid","granular",Kind.FIXED,granular),
         Entry("J-TV-02","GLES + HWUI","gles-hwui",Kind.FIXED,glesHwui,"plan_pair_gles_hwui"),
         Entry("J-TV-03","GLES + Atlas + Instancing + Native","atlas-instanced-native",Kind.FIXED,atlasNative,"hybrid_gles_native"),
         Entry("J-TV-04","Optimized Game Engine + HWUI","engine-hwui",Kind.FIXED,engineHwui,"plan_pair_engine_hwui"),

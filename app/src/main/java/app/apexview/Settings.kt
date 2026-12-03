@@ -54,6 +54,28 @@ class Settings(context: Context) {
         prefs.edit().putString("overlayRendererMode", value.name).apply()
     }
 
+    internal var planJSelection by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJSelectionV1",null)))
+        private set
+    internal var planJLastWorking by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJLastWorkingV1",null)))
+        private set
+    internal var planJRuntimeStatus by mutableStateOf("No local viewer activation recorded")
+        private set
+    internal fun applyPlanJSelection(selection:PlanJSelection):Boolean {
+        if(selection.errors().isNotEmpty())return false
+        prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(selection)).apply()
+        planJSelection=selection
+        planJRuntimeStatus="Requested; applies when the local viewer is reopened"
+        return true
+    }
+    internal fun recordPlanJRuntime(selection:PlanJSelection,status:String,working:Boolean) {
+        if(planJSelection!=selection)return
+        planJRuntimeStatus=status
+        if(working && planJLastWorking!=selection){
+            planJLastWorking=selection
+            prefs.edit().putString("planJLastWorkingV1",PlanJSelectionCodec.encode(selection)).apply()
+        }
+    }
+
     internal var overlayPerformanceHints by mutableStateOf(prefs.getBoolean("overlayPerformanceHints", false))
         private set
     internal fun updateOverlayPerformanceHints(value: Boolean) {

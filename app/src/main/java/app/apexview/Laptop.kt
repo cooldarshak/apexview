@@ -266,9 +266,24 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
     }
     val visible = sample ?: return
     val onTop = app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString()
-    TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
-        onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
-        normalizedSectors = visible.normalizedSectors, rendererMode = hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv||app.towerOpacity!=1f), sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
+    val scene=LocalPlanJScene.current
+    val vector=scene?.vector
+    val backend=vector?.tower
+    val wantsHost=backend==PlanJProfileRegistry.TowerBackend.HWUI
+    val hostReason=if(wantsHost)planJTowerHostReason(app)else null
+    if(wantsHost && hostReason!=null)androidx.compose.runtime.SideEffect{scene?.unavailable("tower",hostReason)}
+    val content:@Composable ()->Unit={
+        TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
+            onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
+            normalizedSectors = visible.normalizedSectors,
+            rendererMode = backend?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv||app.towerOpacity!=1f),
+            rowOffscreen=vector?.rowOffscreen?:true,sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
+    }
+    if(wantsHost && hostReason==null){
+        HudPanelSurfaceWithEvidence(Modifier.fillMaxSize(),true,
+            onPresented={if(it)scene?.activate("tower","HWUI","hardware_frame_commit")},
+            onFailure={scene?.fail("tower","HWUI_HOST_FAILURE")},content=content)
+    }else content()
 }
 
 /** The phone and TV receiver use this same table; receiver data is already sampled on the phone. */
@@ -335,7 +350,9 @@ internal fun TimingTowerContents(
             val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed && !rawInteraction && !LocalHudRawSuppressed.current
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
-            val cache=if(alternate)remember(density,direction){TowerSpriteCache(density,direction)}else null
+            val planJ=LocalPlanJScene.current
+            val fine=planJ?.vector?.fineTower?:OverlayAtlasExperiment.fineTower
+            val cache=if(alternate)remember(density,direction,fine){TowerSpriteCache(density,direction,fine)}else null
             val panelWidth=with(baseDensity){maxWidth.toPx()}
             val panelHeight=with(baseDensity){maxHeight.toPx()}
             val rawComplete=alternate && (bakedOwned || (rendererMode==OverlayRendererMode.GLES &&
