@@ -27,21 +27,43 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private var expected=emptySet<String>()
     private val evidence=LinkedHashMap<String,String>()
     private var stateKey=""
-    private var incomplete=false
     private var published=""
+    private val leases=HashMap<String,Long>()
+    private var leaseSequence=0L
+    private val timeout=Runnable {
+        if(active && rollback==null && selection.vector!=null && expected.any{it !in evidence})
+            fail("scene","FIRST_DRAW_TIMEOUT")
+    }
+    private fun armTimeout(){
+        main.removeCallbacks(timeout)
+        if(active && rollback==null && selection.vector!=null && expected.any{it !in evidence})
+            main.postDelayed(timeout,15_000L)
+    }
+    fun attachPanel(role:String):Long {
+        val id=++leaseSequence;leases[role]=id
+        evidence.remove(role);pending.remove(role);publish();armTimeout()
+        return id
+    }
+    fun ownsPanel(role:String,id:Long)=active && leases[role]==id
+    fun retirePanel(role:String,id:Long){
+        if(leases[role]!=id)return
+        leases.remove(role);evidence.remove(role);pending.remove(role)
+        publish();armTimeout()
+    }
     var rollback by mutableStateOf<String?>(null)
         private set
     val vector get()=if(rollback==null)selection.vector else null
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
-    fun close(){active=false;main.removeCallbacksAndMessages(null);pending.clear();pendingFailure=null;scheduled=false;PlanJRuntimeSnapshot.retire(generation)}
+    fun close(){active=false;main.removeCallbacksAndMessages(null);pending.clear();pendingFailure=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
     fun configure(roles:Set<String>, workload:String){
         if(!active)return
         val key=roles.sorted().joinToString(",")+" "+workload
         if(key==stateKey)return
         if(roles!=expected){
             // Disabled panel activation cannot qualify later re-enable.
-            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);expected=roles
+            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);leases.keys.retainAll(roles);expected=roles
+            armTimeout()
         }
         stateKey=key
         publish()
@@ -61,17 +83,16 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
             pendingFailure=null
             if(failure!=null){
                 rollback=failure
-                evidence.clear();pending.clear();incomplete=true
+                evidence.clear();pending.clear();main.removeCallbacks(timeout)
                 publish()
                 return@post
             }
             for((role,value) in pending){
                 if(role !in expected)continue
-                if(value.startsWith("FALLBACK:"))incomplete=true
                 evidence[role]=value
             }
             pending.clear()
-            publish()
+            publish();armTimeout()
         }
     }
     private fun offer(role:String,value:String){
@@ -85,7 +106,6 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     fun unavailable(role:String,reason:String){
         if(!active || rollback!=null || role !in expected)return
-        incomplete=true
         offer(role,"FALLBACK:$reason")
     }
     fun fail(role:String,reason:String){
@@ -99,6 +119,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     private fun publish(){
         if(!active)return
+        val incomplete=evidence.values.any{it.startsWith("FALLBACK:")}
         val qualified=selection.vector!=null && expected.isNotEmpty() && !incomplete && rollback==null &&
             expected.all { role -> evidence[role]?.substringBefore(':')==expectedBackend(role) }
         val status=when {
@@ -112,7 +133,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         val value="PLAN_J_SCENE generation=$generation requested=${selection.id} canonical=${selection.entry.canonical} "+
             "status=$status scope=${expected.sorted().joinToString("+").ifEmpty{"OFF"}} "+
             "requestedVector=${selection.vector} actual=${evidence.entries.joinToString(","){it.key+"="+it.value}} "+
-            "reason=${rollback ?: "none"} workload=$stateKey"
+            "reason=${rollback ?: "none"} legacyRenderer=${settings.overlayRendererMode.name} workload=$stateKey"
         PlanJRuntimeSnapshot.publish(generation,value)
         if(value!=published){
             published=value

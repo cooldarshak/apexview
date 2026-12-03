@@ -1562,8 +1562,6 @@ fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, i
     }
     val planJ=LocalPlanJScene.current
     val vector=planJ?.vector
-    if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE)
-        androidx.compose.runtime.SideEffect{planJ.unavailable("map","EDGE_RETAINED_NOT_IMPLEMENTED")}
     val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=app.isTv&&app.settings.mapDriverSelection)
     EdgeDrawingContent(timing, width, height, inset, screenCornerRadius, app.mapOpacity, now,
@@ -1747,12 +1745,15 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     val bakedOwned=LocalBakedViewerRevisions.current!=null
     val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
     val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f
-    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
+    val retainedEdge=rendererMode==OverlayRendererMode.COMPOSE && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE
+    val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedEdge || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, dotSizeDp, density, direction, scLabel, opacity) {
             RetainedEdgeMarkerScene(timing.drivers.mapValues { it.value.color }, timing.showsPushLaps,
                 names, dotSizeDp, density, direction, scLabel, opacity)
         }
     } else null
+    val edgeNodes=if(retainedEdge)remember(markerScene){OverlayNativeSpriteCache()}else null
+    DisposableEffect(edgeNodes){onDispose{edgeNodes?.clear()}}
     val events: DrawScope.(Float) -> Unit = remember(eventKey) {
         { modulation ->
         if (!flags.track.ending) drawFlags(flags, line, sectors, 2.5.dp.toPx(), 1f,modulation)
@@ -1850,7 +1851,20 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
                     ?: (sharedClock?.epoch?.value?:0L)
             }.withMediaTime{it}
-            if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source,allowEmpty=true){nativeMarkerFailed=true}
+            if(edgeNodes!=null){
+                Canvas(Modifier.fillMaxSize()){
+                    val start=System.nanoTime();val media=source.clock()
+                    val frame=source.build(media,size.width.toInt(),size.height.toInt())
+                    val canvas=drawContext.canvas.nativeCanvas
+                    val before=edgeNodes.recordings
+                    for(sprite in frame.sprites)sprite.draw(canvas,edgeNodes.takeIf{canvas.isHardwareAccelerated})
+                    dynamicProbe.record(System.nanoTime()-start,frame.sprites.size,(edgeNodes.recordings-before).toInt(),mediaTimeMs=media)
+                    if(frame.sprites.isNotEmpty()){
+                        if(canvas.isHardwareAccelerated)planJ?.activate("map","RETAINED_COMPOSE","edge_rendernode_draw")
+                        else planJ?.unavailable("map","EDGE_SOFTWARE_CANVAS")
+                    }
+                }
+            }else if(bakedOwned)BakedOwnedSpriteCanvas("map",Modifier.fillMaxSize(),source,allowEmpty=true){nativeMarkerFailed=true}
             else key(completeRaw){
                 OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source,
                     role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw,onRawPresented={rawPresented=it}){rawPresented=false;nativeMarkerFailed=true}

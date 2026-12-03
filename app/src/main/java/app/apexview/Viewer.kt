@@ -543,8 +543,8 @@ internal fun ViewerLayers(
         scene
     }else null
     val activeRoles=if(localScene==null)emptySet<String>() else buildSet<String>{
-        if(!app.inPip && (if(app.laptopActive)app.timing?.outline?.size?.let{it>=8}==true else app.mapMode!=MapMode.OFF))add("map")
-        if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
+        if(!app.inPip && app.timing!=null && (if(app.laptopActive)app.timing?.outline?.size?.let{it>=8}==true else app.mapMode!=MapMode.OFF))add("map")
+        if(!app.inPip && (app.towerOpen||app.laptopActive) && app.timing?.laps?.isNotEmpty()==true)add("tower")
     }
     val profile=localScene?.vector
     val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"

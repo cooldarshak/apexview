@@ -279,10 +279,18 @@ private fun TimingTower(app: AppState, timing: SessionTiming) {
             rendererMode = backend?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv||app.towerOpacity!=1f),
             rowOffscreen=vector?.rowOffscreen?:true,sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
     }
-    if(wantsHost && hostReason==null){
+    if(wantsHost && hostReason==null && scene!=null){
+        val lease=remember(scene){longArrayOf(0L)}
+        androidx.compose.runtime.DisposableEffect(scene){
+            lease[0]=scene.attachPanel("tower")
+            onDispose{scene.retirePanel("tower",lease[0]);lease[0]=0L}
+        }
         HudPanelSurfaceWithEvidence(Modifier.fillMaxSize(),true,
-            onPresented={if(it)scene?.activate("tower","HWUI","hardware_frame_commit")},
-            onFailure={scene?.fail("tower","HWUI_HOST_FAILURE")},content=content)
+            onPresented={if(scene.ownsPanel("tower",lease[0])){
+                if(it)scene.activate("tower","HWUI","hardware_frame_commit")
+                else scene.unavailable("tower","HWUI_SURFACE_RETIRED")
+            }},
+            onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE")},content=content)
     }else content()
 }
 

@@ -625,22 +625,29 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
         // Separate composition key ensures a failed candidate cannot retain its
         // GL worker or plain/retained native choice when reverting to legacy.
         androidx.compose.runtime.key(scene.generation,vector,mode,plain){
+            val lease=remember{longArrayOf(0L)}
+            androidx.compose.runtime.DisposableEffect(scene,panel){
+                lease[0]=scene.attachPanel(panel)
+                onDispose{scene.retirePanel(panel,lease[0]);lease[0]=0L}
+            }
             if(mode==OverlayRendererMode.GLES){
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
                     hintRequested=vector.adpf,firstEffective={a,i,d,s->
-                        if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s))
+                        if(!scene.ownsPanel(panel,lease[0]))Unit
+                        else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s))
                             scene.unavailable(panel,"GL_FLAG_INACTIVE atlas=$a instancing=$i damage=$d swappy=$s")
                         else scene.activate(panel,"GLES","swap atlas=$a instancing=$i damage=$d swappy=$s")
-                    },failed={scene.fail(panel,"GL_WORKER_FAILURE")})},
+                    },failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE")})},
                     modifier=modifier,update={it.update(source)})
             }else{
                 AndroidView(factory={ctx->OverlayNativeMarkerView(ctx,role,!plain,
-                    failed={scene.fail(panel,"NATIVE_DRAW_FAILURE");onNativeFailure()},
+                    failed={if(scene.ownsPanel(panel,lease[0])){scene.fail(panel,"NATIVE_DRAW_FAILURE");onNativeFailure()}}, 
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
-                    firstDraw={hw->if(!plain&&!hw)scene.unavailable(panel,"NATIVE_RENDER_NODE_UNAVAILABLE")
+                    firstDraw={hw->if(!scene.ownsPanel(panel,lease[0]))Unit
+                        else if(!plain&&!hw)scene.unavailable(panel,"NATIVE_RENDER_NODE_UNAVAILABLE")
                         else scene.activate(panel,"NATIVE","draw plain=$plain hardware=$hw")})},
                     modifier=modifier,update={it.update(source)})
             }
