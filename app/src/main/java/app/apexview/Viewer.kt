@@ -554,6 +554,12 @@ internal fun ViewerLayers(
         }
         scene
     }else null
+    // Legacy rendering has no Plan J scene when diagnostics are off. Acknowledge
+    // the mounted selection without allocating a diagnostic or rendering owner.
+    androidx.compose.runtime.SideEffect {
+        if(mount!=null && !mount.transitional && mount.selection.vector==null && localScene==null)
+            app.settings.recordPlanJRuntime(mount.selection,"ORIGINAL: legacy viewer mounted",true)
+    }
     val requestedRoles=if(localScene==null)emptySet<String>()else buildSet<String>{
         if(!app.inPip && (app.laptopActive||app.mapMode!=MapMode.OFF))add("map")
         if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")

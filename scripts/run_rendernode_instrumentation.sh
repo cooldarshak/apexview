@@ -266,8 +266,15 @@ run_overlay_comparison_gate() {
   cat "$overlay_comparison_report" >> "$report"
 }
 
+run_plan_j_production_gate() {
+  local output="${RUNNER_TEMP:?}/pitwall-plan-j-production-${PITWALL_TEST_PROFILE:-default}.txt"
+  run_required_instrumentation app.apexview.PlanJProductionAndroidTest 'OK (2 tests)' "$output" || failed_gates+=("PlanJProductionAndroidTest")
+  cat "$output" >> "$report"
+}
+
 if [[ "$mode" == "tls-only" ]]; then
   run_overlay_comparison_gate
+  run_plan_j_production_gate
   run_tls_gate
   finish_gates
   exit 0
@@ -279,6 +286,7 @@ run_required_instrumentation \
   'OK (2 tests)' "$report" || failed_gates+=("OverlayRetainedRenderNodeAndroidTest")
 
 run_overlay_comparison_gate
+run_plan_j_production_gate
 fi
 
 # Actual production map/tower Compose tree, native/GL foregrounds and clear
