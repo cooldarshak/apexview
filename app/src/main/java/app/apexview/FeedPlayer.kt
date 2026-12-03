@@ -550,6 +550,7 @@ class FeedPlayer(
 
     // Written on the playback thread when the DRM session opens.
     @Volatile private var drmLevel = ""
+    internal val planJDrmLevel get()=drmLevel.takeIf{it.isNotBlank()}
 
     init {
         check(!offlineHudProof || (BuildConfig.DEBUG && stream.url == "https://offline.invalid/hud.mpd" &&

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 /** Immutable local scene selection. UI, views and worker constructors receive
  * explicit flags. No production write to OverlayAtlasExperiment. */
 internal val LocalPlanJScene = compositionLocalOf<PlanJScene?> { null }
+internal val LocalPlanJSurfaceStable=compositionLocalOf{false}
 internal object PlanJRuntimeSnapshot {
     @Volatile var line: String = "PLAN_J_SCENE inactive=true"
         private set
@@ -25,6 +26,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private val main=Handler(Looper.getMainLooper())
     private var active=false
     private var expected=emptySet<String>()
+    private var requestedRoles=emptySet<String>()
     private val evidence=LinkedHashMap<String,String>()
     private var stateKey=""
     private var published=""
@@ -63,15 +65,16 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
     fun close(){active=false;main.removeCallbacksAndMessages(null);pending.clear();pendingFailure=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
-    fun configure(roles:Set<String>, workload:String){
+    fun configure(roles:Set<String>, workload:String,requested:Set<String> = roles){
         if(!active)return
-        val key=roles.sorted().joinToString(",")+" "+workload
+        val key=roles.sorted().joinToString(",")+" requestedScope="+requested.sorted().joinToString("+").ifEmpty{"OFF"}+" "+workload
         if(key==stateKey)return
         if(roles!=expected){
             // Disabled panel activation cannot qualify later re-enable.
             evidence.keys.retainAll(roles);pending.keys.retainAll(roles);leases.keys.retainAll(roles);expected=roles
             armTimeout()
         }
+        requestedRoles=requested
         stateKey=key
         publish()
     }
@@ -128,11 +131,12 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private fun publish(){
         if(!active)return
         val incomplete=evidence.values.any{it.startsWith("FALLBACK:")}
-        val qualified=!transition && selection.vector!=null && expected.isNotEmpty() && !incomplete && rollback==null &&
+        val qualified=!transition && selection.vector!=null && expected.isNotEmpty() && expected==requestedRoles && !incomplete && rollback==null &&
             expected.all { role -> evidence[role]?.substringBefore(':')==expectedBackend(role) }
         val status=when {
             transition -> "SWITCHING_INLINE"
             rollback!=null -> if(legacyRestored)"ROLLBACK_ORIGINAL" else "ROLLBACK_SAFE_INLINE"
+            expected!=requestedRoles -> "WAITING_TIMING"
             selection.vector==null -> "ORIGINAL"
             expected.isEmpty() -> "NO_ACTIVE_HUD"
             qualified -> "ACTIVATED"
@@ -177,7 +181,7 @@ internal fun planJTowerHostReason(app:AppState):String? {
     // previously admitted opaque, docked path on those versions.
     if(android.os.Build.VERSION.SDK_INT<34 && (app.towerOpacity!=1f || !app.combinedOverlaysDocked))return "LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER"
     if(app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
-        app.message!=null||app.radioOpen||app.countdownOverScreen||app.replayClipRunning||
+        app.message!=null||app.radioOpen||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
         app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||
         app.captionsSheetOpen||app.tvCastingMenuOpen||app.castPickerOpen||app.picker!=null)
         return "INTERACTIVE_OR_OVERLAPPING_UI"

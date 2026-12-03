@@ -14,7 +14,7 @@ class PhysicalLogTest(unittest.TestCase):
                 energyNWh=200000000-round(t*100000000/120000))))
         for t in range(0, 120001, 1000):
             status = "FALLBACK_OR_INCONCLUSIVE" if fallback and t == 60000 else "ACTIVATED"
-            lines.append(f"PLAN_J_SCENE generation=1 requested=J-MOB-02 status={status} scope=map feeds=1 speed=1.0 playing=true chrome=false captureId=run uptimeMs={t}")
+            lines.append(f"PLAN_J_SCENE generation=1 requested=J-MOB-02 status={status} scope=map requestedScope=map feeds=1 speed=1.0 playing=true chrome=false captureId=run uptimeMs={t}")
         for t in range(0,120001,2000):
             lines.append("PLAN_J_PLAYBACK "+json.dumps(dict(captureId="run",elapsedMs=t,model="SM-S908E",sdk=34,abi="arm64-v8a",playing=True,cast=False,speed=1,positionMs=t,decoderCount=1,feeds=[dict(actualWidth=1920,actualHeight=1080)])))
         for t in range(0,120001,10000):

@@ -545,8 +545,8 @@ internal fun ViewerLayers(
     // Only HUD ownership changes. The video composition and its player
     // remain outside the renderer generation and keep their stable keys.
     val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive
-    val mount=rememberPlanJMount(app.settings,localEligible)
-    val localScene=if(localEligible && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
+    val mount=if(localEligible)rememberPlanJMount(app.settings,true)else null
+    val localScene=if(mount!=null && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
         val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
         LaunchedEffect(scene,scene.rollback){
@@ -554,13 +554,26 @@ internal fun ViewerLayers(
         }
         scene
     }else null
+    val requestedRoles=if(localScene==null)emptySet<String>()else buildSet<String>{
+        if(!app.inPip && (app.laptopActive||app.mapMode!=MapMode.OFF))add("map")
+        if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
+    }
     val activeRoles=if(localScene==null)emptySet<String>() else buildSet<String>{
-        if(!app.inPip && app.timing!=null && (if(app.laptopActive)app.timing?.outline?.size?.let{it>=8}==true else app.mapMode!=MapMode.OFF))add("map")
-        if(!app.inPip && (app.towerOpen||app.laptopActive) && app.timing?.laps?.isNotEmpty()==true)add("tower")
+        if("map" in requestedRoles && app.timing?.let{if(app.mapMode==MapMode.TRACK||app.laptopActive)it.outline.size>=8 else true}==true)add("map")
+        if("tower" in requestedRoles && app.timing?.laps?.isNotEmpty()==true)add("tower")
     }
     val profile=localScene?.vector
     val workload=if(localScene==null)"" else "feeds=${app.tiles.size} visibleTiles=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
-    androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload)}
+    androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload,requestedRoles)}
+    // A platform surface cannot follow an arbitrary Compose transform or
+    // remain above fading controls. Only mount once the actual animation ends.
+    val wantsIndependent=profile?.panel?.let{it!=PlanJProfileRegistry.PanelStrategy.INLINE}==true
+    val surfaceReady=if(wantsIndependent){
+        val settled=!app.chromeVisible&&!app.arranging&&!app.voteSheetOpen&&!app.layoutSheetOpen&&!app.inPip&&kotlin.math.abs(lift)<.0001f
+        var ready by remember(localScene,settled){mutableStateOf(false)}
+        LaunchedEffect(localScene,settled){if(settled){delay(maxOf(screenMotionMs,chromeMotionMs).toLong()+48L);ready=true}}
+        ready&&settled
+    }else false
     val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current
     if(captureOwnership!=null){
@@ -583,7 +596,8 @@ internal fun ViewerLayers(
         androidx.compose.runtime.SideEffect{captureOwnership.configure(rootKey,roles)}
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock,
-        LocalPlanJScene provides localScene, LocalPlanIHudOptions provides (localScene?.options ?: legacyOptions),
+        LocalPlanJScene provides localScene, LocalPlanJSurfaceStable provides surfaceReady,
+        LocalPlanIHudOptions provides (localScene?.options ?: legacyOptions),
         LocalBakedViewerRevisions provides captureOwnership) {
         if(!controllerOnly)BakedUnknownLayer() // normal sender can contain separate platform video/UI windows
         Box(Modifier.fillMaxSize().recordBakedCastOverlay(captureOverlay, showOnSender = !controllerOnly)) {

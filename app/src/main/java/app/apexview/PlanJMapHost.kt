@@ -16,7 +16,7 @@ internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
         app.castPlaybackHandedOff||app.bakedCastSession!=null)return "MAP_HOST_ROUTE_UNAVAILABLE"
     if(!app.mapLocked||controlsVisible||app.settings.mapDriverSelection||app.pitDriver!=null||
         app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
-        app.message!=null||app.radioOpen||app.countdownOverScreen||app.replayClipRunning||
+        app.message!=null||app.radioOpen||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
         app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||
         app.captionsSheetOpen||app.tvCastingMenuOpen||app.castPickerOpen||app.picker!=null||
         app.settings.subtitles)return "MAP_HOST_INTERACTION_OR_UI"
@@ -34,7 +34,7 @@ internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,content:@Composab
     val scene=LocalPlanJScene.current
     val vector=scene?.vector
     if(scene==null || vector?.mapHosted!=true){content();return}
-    val reason=planJMapHostReason(app,controlsVisible)
+    val reason=if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"else planJMapHostReason(app,controlsVisible)
     if(reason!=null){
         SideEffect{scene.unavailable("map",reason)}
         content();return

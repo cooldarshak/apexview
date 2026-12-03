@@ -12,7 +12,7 @@ import math
 import re
 from pathlib import Path
 
-TOKEN = re.compile(r"\b(captureId|uptimeMs|generation|requested|canonical|status|scope|inactive|feeds|requestedFeeds|decoder|requestedDecoder|requestedQuality|softwareDrm|layout|map|speed|playing|chrome|towerRequested)=([^\s]+)")
+TOKEN = re.compile(r"\b(captureId|uptimeMs|generation|requested|canonical|status|scope|inactive|feeds|requestedFeeds|decoder|requestedDecoder|requestedQuality|softwareDrm|layout|map|speed|playing|chrome|towerRequested|requestedScope|mapOpacity|towerOpacity|mapGeometry|towerGeometry|audio|captions|rustRequested)=([^\s]+)")
 SOURCES = {"ENERGY_COUNTER": "energyCounter",
            "CHARGE_VOLTAGE_ESTIMATE": "chargeVoltageEstimate",
            "CURRENT_INTEGRATION_ESTIMATE": "currentIntegrationEstimate"}
@@ -125,6 +125,8 @@ def audit(lines, minimum_ms=120000):
         if any(p.get("status") not in ("ORIGINAL", "ACTIVATED", "NO_ACTIVE_HUD")
                or p.get("inactive") == "true" for p in inside):
             issues.append("RENDERER_NOT_ACTIVATED")
+        if inside and any(p.get("requestedScope")!=p.get("scope") for p in inside):
+            issues.append("REQUESTED_HUD_SCOPE_NOT_ACTIVE")
         if inside and len({p["raw"] for p in inside}) != 1:
             issues.append("SCENE_OR_WORKLOAD_CHANGED")
         if any(p.get("speed") not in ("1", "1.0") or p.get("feeds") not in tuple(map(str, range(1, 9)))
@@ -138,8 +140,8 @@ def audit(lines, minimum_ms=120000):
         if not video or video[0]["elapsedMs"]-raw[0]["elapsedMs"]>6000 or raw[-1]["elapsedMs"]-video[-1]["elapsedMs"]>6000 or any(not 0<b["elapsedMs"]-a["elapsedMs"]<=6000 for a,b in zip(video,video[1:])):
             issues.append("VIDEO_COVERAGE_GAP")
         def workload(v):
-            return [v.get(k) for k in ("build","model","sdk","abi","hardware","fingerprint","brightness","decoderMode","decoderCount","singleScene","epoch","speed")]+[
-                [f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedFps","softwareDrm","audible","geometry")] for f in v["feeds"]]
+            return [v.get(k) for k in ("build","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","epoch","speed")]+[
+                [f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","audible","geometry")] for f in v["feeds"]]
         if video:
             if not str(video[0].get("model","")).upper().startswith("SM-S908") or video[0].get("sdk",0)<31 or not str(video[0].get("abi","")).startswith(("arm64","armeabi")):
                 issues.append("TARGET_DEVICE_UNCONFIRMED")
@@ -153,7 +155,7 @@ def audit(lines, minimum_ms=120000):
                 issues.append("FEED_COUNT_MISMATCH")
             if len(video)>1 and video[-1]["positionMs"]-video[0]["positionMs"]<.95*(video[-1]["elapsedMs"]-video[0]["elapsedMs"]):
                 issues.append("VIDEO_PROGRESS_REGRESSION")
-        if len(mem)<2 or any(not r.get("pssKiB","").isdigit() for r in mem):
+        if len(mem)<2 or (raw and mem and (int(mem[0]["uptimeMs"])-raw[0]["elapsedMs"]>20000 or raw[-1]["elapsedMs"]-int(mem[-1]["uptimeMs"])>20000)) or any(not r.get("pssKiB","").isdigit() for r in mem):
             issues.append("MEMORY_COVERAGE_MISSING")
         pss=[int(r["pssKiB"]) for r in mem if r.get("pssKiB","").isdigit()]
         if inside and any(p.get("playing")!="true" or p.get("chrome")!="false" for p in inside):
@@ -162,6 +164,9 @@ def audit(lines, minimum_ms=120000):
                        "issues": issues, "scene": inside[0] if inside else None,
                        "battery": seal, "rawSampleCount": len(raw), "videoSamples":len(video), "memorySamples":len(mem),
                        "actualWorkload":workload(video[0]) if video else None,
+                       "videoStart":video[0] if video else None,"videoEnd":video[-1] if video else None,
+                       "memoryStart":mem[0] if mem else None,"memoryEnd":mem[-1] if mem else None,
+                       "elapsedStartMs":raw[0]["elapsedMs"] if raw else None,"elapsedEndMs":raw[-1]["elapsedMs"] if raw else None,
                        "pssKiB":{"start":pss[0],"end":pss[-1],"peak":max(pss),"median":__import__("statistics").median(pss)} if pss else None})
     return {"schema": 1, "parseErrors": errors, "captures": result,
             "qualification": "NO_WINNER; requires matching APK, actual qualities, physical identity, performance and independent blocks"}

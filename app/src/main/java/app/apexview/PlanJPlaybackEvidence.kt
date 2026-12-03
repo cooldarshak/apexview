@@ -29,7 +29,14 @@ internal object PlanJPlaybackEvidence {
             .put("decoderMode",app.decoderMode.name).put("decoderCount",app.observedActiveVideoDecoders)
             .put("positionMs",app.castFramePositionMs).put("epoch",app.hudClockEpoch)
             .put("speed",app.playbackSpeed.toDouble()).put("playing",app.playing)
-            .put("cast",app.castingActive).put("singleScene",app.singleDecoderSceneActive)
+            .put("cast",app.castingActive).put("singleScene",app.singleDecoderSceneActive||app.protectedRollingSceneActive)
+            .put("route",when{app.protectedRollingSceneActive->"PROTECTED_ROLLING_ATLAS";app.singleDecoderSceneActive->"ARCHIVE_ATLAS";app.tiles.size==1->"SINGLE_FEED_PASSTHROUGH";else->"INDEPENDENT_PLAYERS"})
+            .put("atlasRustRequested",app.settings.nativeRustStitching)
+            .put("networkType",runCatching{
+                val cm=view.context.getSystemService(android.net.ConnectivityManager::class.java)
+                val nc=cm?.getNetworkCapabilities(cm.activeNetwork)
+                when{nc?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true->"WIFI";nc?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)==true->"CELLULAR";nc?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)==true->"ETHERNET";else->"UNKNOWN"}
+            }.getOrDefault("UNKNOWN"))
             .put("physicalPresentation","UNKNOWN")
         val feeds=JSONArray()
         for((index,tile) in app.tiles.withIndex()){
@@ -50,6 +57,10 @@ internal object PlanJPlaybackEvidence {
                 .put("codedBitrate",format?.bitrate?.takeIf{it>0}?:JSONObject.NULL)
                 .put("decoder",feed.activeVideoDecoderName?:JSONObject.NULL)
                 .put("softwareDrm",feed.usesSoftwareDrm)
+                .put("drmSecurityLevel",feed.planJDrmLevel?:JSONObject.NULL)
+                .put("drmKeysLoaded",feed.hasLoadedDrmKeys)
+                .put("decoderHardware",feed.activeVideoDecoderHardware)
+                .put("showingVideo",feed.showingVideo)
                 .put("playing",player.isPlaying).put("state",player.playbackState)
                 .put("rendered",counters?.renderedOutputBufferCount?:JSONObject.NULL)
                 .put("dropped",counters?.droppedBufferCount?:JSONObject.NULL)

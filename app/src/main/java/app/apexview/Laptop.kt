@@ -176,7 +176,7 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val maxTowerHeight = with(density) { heightRange.endInclusive.toDp() }
     val scene=LocalPlanJScene.current
     val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI
-    val hostReason=if(wantsHost)planJTowerHostReason(app) else null
+    val hostReason=if(wantsHost){if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJTowerHostReason(app)} else null
     val ownsBackdrop=wantsHost && hostReason==null
     TowerTextScale(app) {
         FloatingPanel(

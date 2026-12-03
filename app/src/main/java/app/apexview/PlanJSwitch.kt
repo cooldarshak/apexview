@@ -31,7 +31,10 @@ internal suspend fun awaitPlanJHudRetirement():Boolean {
 internal fun rememberPlanJMount(settings:Settings,eligible:Boolean):PlanJMount {
     val request=settings.planJSelection
     val epoch=settings.planJRequestEpoch
-    var mount by remember(settings){mutableStateOf(PlanJMount(request,attempt=epoch))}
+    var mount by remember(settings){mutableStateOf(
+        if(eligible && request.vector!=null && (HudWorkerAdmission.count()!=0 || HudRawSurfaceAdmission.count()!=0))
+            PlanJMount(PlanJSelection("J-MOB-07",PlanJProfileRegistry.Vector()),true,epoch)
+        else PlanJMount(request,attempt=epoch))}
     LaunchedEffect(settings,request,epoch,eligible){
         if(!eligible)return@LaunchedEffect
         if(mount.selection==request && mount.attempt==epoch && !mount.transitional)return@LaunchedEffect
