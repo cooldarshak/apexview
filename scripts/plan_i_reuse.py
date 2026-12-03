@@ -50,6 +50,7 @@ HUD_ONLY={
     "app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt",
 }
 HOST_ONLY=RUNNER_ONLY|HUD_ONLY|{
+    "app/src/test/java/app/apexview/OriginRecoveryDataSourceTest.kt",
     "app/src/androidTest/java/app/apexview/HudPanelParityAndroidTest.kt",
     "app/src/androidTest/java/app/apexview/RustFeedBenchmarkFixture.kt",
     "tools/generate_rust_feed_benchmark.py",

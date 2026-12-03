@@ -178,4 +178,103 @@ class OriginRecoveryDataSourceTest {
         }
     }
 
+    @Test fun eightRealMedia3RequestsRecoverAfterSharedOriginTimeoutWithoutProbeHerd() {
+        val loopback=java.net.InetAddress.getByName("127.0.0.1")
+        val gate=OriginRecoveryGate(waitMs=10_000,cooldownMs=0)
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(8)
+        val serverPool=java.util.concurrent.Executors.newFixedThreadPool(9)
+        val firstAccepted=java.util.concurrent.CountDownLatch(1)
+        val releaseFirst=java.util.concurrent.CountDownLatch(1)
+        val accepted=java.util.concurrent.atomic.AtomicInteger()
+        java.net.ServerSocket(0,16,loopback).use { server->
+            server.soTimeout=12_000
+            val address="http://127.0.0.1:${server.localPort}"
+            val request=DataSpec.Builder().setUri(Uri.parse("$address/media")).build()
+            fun source(timeout:Int=5_000)=OriginRecoveryDataSource(
+                androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(timeout).setReadTimeoutMs(timeout).createDataSource(),gate,::observe)
+            fun readHeaders(socket:java.net.Socket){
+                socket.soTimeout=5_000
+                val reader=socket.getInputStream().bufferedReader()
+                while(true){val line=reader.readLine()?:break;if(line.isEmpty())break}
+            }
+            fun response(socket:java.net.Socket,body:String,code:String="200 OK"){
+                socket.getOutputStream().apply {
+                    write(("HTTP/1.1 $code\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n"+body).toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+            }
+            try {
+                // Establish the outage through an actual read timeout, not
+                // by manually putting a fabricated failure into the gate.
+                val timeout=serverPool.submit {
+                    server.accept().use { socket->readHeaders(socket);Thread.sleep(700) }
+                }
+                val failed=source(200)
+                try {
+                    val error=assertThrows(java.io.IOException::class.java){failed.open(request)}
+                    assertTrue("real transport timeout classified transient",NetworkRetryBudget.isTransient(error))
+                } finally { failed.close() }
+                timeout.get(3,java.util.concurrent.TimeUnit.SECONDS)
+                // While the first real recovery socket has no response,
+                // all other foreground requests must remain at admission.
+                val acceptor=serverPool.submit {
+                    val handlers=(1..8).map {
+                        val socket=server.accept()
+                        val index=accepted.incrementAndGet()
+                        serverPool.submit {
+                            socket.use {
+                                readHeaders(it)
+                                if(index==1){
+                                    firstAccepted.countDown()
+                                    check(releaseFirst.await(4,java.util.concurrent.TimeUnit.SECONDS))
+                                }
+                                response(it,"AB")
+                            }
+                        }
+                    }
+                    handlers.forEach{it.get(6,java.util.concurrent.TimeUnit.SECONDS)}
+                }
+                val futures=(1..8).map {
+                    pool.submit {
+                        val ds=source()
+                        try {
+                            assertEquals(2L,ds.open(request))
+                            val bytes=ByteArray(2);var offset=0
+                            while(offset<bytes.size){
+                                val n=ds.read(bytes,offset,bytes.size-offset)
+                                assertTrue(n>0);offset+=n
+                            }
+                            assertArrayEquals(byteArrayOf(65,66),bytes)
+                        } finally { ds.close() }
+                    }
+                }
+                assertTrue(firstAccepted.await(3,java.util.concurrent.TimeUnit.SECONDS))
+                val end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+                while(gate.waitingCount(address)<7&&System.nanoTime()<end)Thread.sleep(5)
+                assertEquals(7,gate.waitingCount(address))
+                assertEquals("one real socket during recovery",1,accepted.get())
+                releaseFirst.countDown()
+                futures.forEach{it.get(10,java.util.concurrent.TimeUnit.SECONDS)}
+                acceptor.get(10,java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(8,accepted.get())
+                assertEquals(0,gate.waitingCount(address))
+                // An explicit authorization response must retain the real
+                // HTTP error and cannot create a transport-outage probe.
+                val auth=serverPool.submit{server.accept().use{readHeaders(it);response(it,"","401 Unauthorized")}}
+                val denied=source()
+                try{
+                    val error=assertThrows(androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException::class.java){denied.open(request)}
+                    assertEquals(401,error.responseCode)
+                    assertFalse(NetworkRetryBudget.isTransient(error))
+                }finally{denied.close()}
+                auth.get(5,java.util.concurrent.TimeUnit.SECONDS)
+                assertFalse(gate.acquire(address,::observe).probe)
+            } finally {
+                releaseFirst.countDown()
+                pool.shutdownNow();serverPool.shutdownNow()
+            }
+        }
+    }
+
 }
