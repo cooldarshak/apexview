@@ -297,6 +297,9 @@ def parse_case(directory,job,case,emulator=True):
 
 def parse_playback_lines(lines,job,case,emulator=True,session=None):
     v=ALL_VARIANTS[case["variant"]]
+    if job.get("trace_schema",1)>=4 and session is None:
+        context=one(lines,"PLAN_I_CASE_CONTEXT ")
+        require(context==dict(block=str(case["block"]),case=case["id"],scope=job["scope"]),"independent block identity mismatch")
     shared=lines if session is None else session
     baseline=one(shared,"FEED_BASELINE ")
     ready=one(shared,"FEED_SOURCE_READY ")
@@ -428,6 +431,13 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
         if job.get("trace_schema",1)>=2:
             from plan_i_campaign import additional_hud_evidence
             evidence["hud_oracles"]=additional_hud_evidence(shared,scope)
+        if job.get("trace_schema",1)>=4:
+            from plan_i_gpu import parse
+            gpu=parse(lines,overlay,v,scope)
+            evidence["gpu_owners"]=gpu
+            if gpu["issues"]:
+                evidence["activation"]="PARTIAL_OR_UNSUPPORTED"
+                evidence["activation_issues"]=sorted(set(evidence["activation_issues"]+gpu["issues"]))
     if session is not None:
         evidence["publication_qualification"]="WARM_SESSION_ROUTE_VERIFIED"
         evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW"
@@ -663,6 +673,8 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
                     if job.get("tier")=="plan_i_v2":
                         cmd+=["-e","planIHudMetrics","true"]
                         if job.get("protocol")=="short-v1":cmd+=["-e","planIShortProtocol","true"]
+                    if job.get("trace_schema",1)>=4 and job["quality"]!="hud_only":
+                        cmd+=["-e","planIIndependentBlock",str(case["block"])]
                     if qemu:cmd+=["-e","pitwallClearEmulatorCodecProof","true"]
                     if expected_hz:cmd+=["-e","overlayExpectedHz",str(expected_hz)]
                     with txt.open("w") as output:

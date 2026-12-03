@@ -38,3 +38,21 @@ class ContinuousEvidenceTest(unittest.TestCase):
         self.assertTrue(all(j["kind"]=="screen" and j["feeds"] in (1,4,8)
                             for j in jobs if c.eligible(j)))
         self.assertFalse(any(c.eligible(j) for j in jobs if j["kind"] in ("repeat","endurance")))
+
+    def test_rejected_exact_mixed_geometry_is_not_measured_playback(self):
+        jobs=[j for j in campaign.extended_inventory() if j["quality"]=="mixed"]
+        session=c.sessions(jobs)[0];lookup={j["id"]:j for j in jobs}
+        _,quality,fps,feeds=session["source"]
+        line=f"PLAN_I_SOURCE_ADMISSION quality={quality} fps={fps} feeds={feeds} distinct={feeds} fixtureSha256={'a'*64} state=GEOMETRY_OR_BOUNDED_SEARCH_REJECTED geometryCandidates=0 qualification=PRODUCTION_CLEAR_HEVC_ADMISSION_NO_DECODER"
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d);(path/"session.txt").write_text("OK (1 test)\n")
+            log=path/"session.log";log.write_text(line+"\n")
+            rows=c.parse_session(path,session,lookup)
+            self.assertEqual(len(rows),len(session["windows"]))
+            self.assertEqual({c.CAPABILITY_STATUS},{r["status"] for r in rows.values()})
+            self.assertEqual(1,len({r["observation_id"] for r in rows.values()}))
+            self.assertTrue(all(not r["metrics"] for r in rows.values()))
+            for corrupt in ("",line.replace("distinct="+str(feeds),"distinct=0"),line+"\nFEED_RESULT invalid=1",
+                line.replace("geometryCandidates=0","geometryCandidates=1")):
+                log.write_text(corrupt+"\n")
+                with self.assertRaises(ValueError):c.parse_session(path,session,lookup)

@@ -197,8 +197,10 @@ def extended_inventory():
                                 control_variant=control,plan_i_variants=[control,*names[i:i+8]])
                             j.update(id="v2-"+j["id"],tier="plan_i_v2",protocol="short-v1")
                             jobs.append(j)
+    from plan_i_gpu import additional_groups
+    jobs.extend(additional_groups(jobs))
     require(len({j["id"] for j in jobs})==len(jobs),"extended inventory duplicate")
-    return [dict(j,trace_schema=3) for j in jobs]
+    return [dict(j,trace_schema=4) for j in jobs]
 
 def stage(j):
     if j.get("pilot"):return "priority_tv" if j["profile_id"]=="tv31-lowram" else "priority_phone"
@@ -322,9 +324,17 @@ def parse_hud_only(directory,job,case):
     trace=trace_metrics(lines,job["scope"],rust.speeds(job),job.get("trace_schema",1))
     require(all(int(x["elapsedNs"])>=rust.phase_ms(job,case)*1000000 for x in trace["phases"].values()),"HUD phase too short")
     require(int(row["peakPssKiB"])>=max(int(m["pssKiB"]) for m in mem),"HUD-only peak")
-    return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
+    result=dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
         hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace,
         **({"hud_oracles":additional_hud_evidence(lines,job["scope"])} if job.get("trace_schema",1)>=2 else {}))
+    if job.get("trace_schema",1)>=4:
+        from plan_i_gpu import parse
+        gpu=parse(lines,row,spec,job["scope"])
+        result["gpu_owners"]=gpu
+        if gpu["issues"]:
+            result["activation"]="PARTIAL_OR_UNSUPPORTED"
+            result["activation_issues"]=sorted(set(issues+gpu["issues"]))
+    return result
 
 def collect_results(raw,p,jobs,origin_by_worker=None):
     source=p["source"]
@@ -360,7 +370,7 @@ def collect_results(raw,p,jobs,origin_by_worker=None):
             for i,c in enumerate(cases):
                 try:
                     rec=d["records"][i]
-                    require(rec["case"]==c and rec["status"]=="PASS","failed or missing case")
+                    require(rec["case"]==c and rec["status"] in continuous.COMPLETE_STATUSES,"failed or missing case")
                     if session is not None:
                         measured=parsed_sessions[cache_key][continuous.state(j,c)]
                     else:
@@ -371,6 +381,9 @@ def collect_results(raw,p,jobs,origin_by_worker=None):
                     raw_digest=session_hashes[cache_key] if session is not None else rec["raw"]
                     origin=dict(provenance=origin_by_worker.get(path.parent.parent.name,{}),worker=path.parent.parent.name,group=jid)
                     if session is not None:origin["group"]=session["id"]
+                    if measured["status"]==continuous.CAPABILITY_STATUS:
+                        require(session is not None and measured["measurement_protocol"]=="SOURCE_ADMISSION_ONLY","invalid negative capability")
+                        origin["group"]=measured["observation_id"]
                     results.append(dict(job=j,case=c,**measured,
                         evidence_key=evidence.case_key(j,c),
                         observation_key=evidence.observed_key(dict(case=c,**measured),source,p["apks"],p["bundle"],

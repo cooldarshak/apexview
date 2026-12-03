@@ -67,13 +67,17 @@ def ledger(results,root=None,functional=None):
         active=[r for r in related if r.get("status")=="PASS" and r.get("activation") in ("ACTIVE_REFERENCE","ACTIVE_COMBINATION")]
         test_paths=resolve(root,tests)
         relevant_gates=[functional[Path(path).stem] for path in test_paths if Path(path).stem in functional]
+        test_status={Path(path).stem:dict(collections.Counter(x.get("status","PASS") for x in functional.get(Path(path).stem,[]))) for path in test_paths}
+        passed_classes=[name for name,status in test_status.items() if status.get("PASS",0)>0]
+        missing_classes=[name for name in test_status if name not in passed_classes]
         rows[ident]=dict(sources=resolve(root,sources),tests=test_paths,
-            functional_evidence=relevant_gates,
+            functional_evidence=relevant_gates,functional_class_counts=test_status,
+            functional_passed_classes=passed_classes,functional_outstanding_classes=missing_classes,
             source_status="SOURCE_PATHS_RESOLVED_NOT_IMPLEMENTATION_SIGNOFF",
             benchmark_counts=dict(counts),active_observations=sorted({r["observation_key"] for r in active if r.get("observation_key")}),
             activation_issues=sorted({x for r in related for x in r.get("activation_issues",[])}),
             benchmark_status="ACTIVE_RESEARCH_EVIDENCE" if active else "NO_ACTIVE_RESEARCH_EVIDENCE",
-            functional_status="PARTIAL_EXACT_CLASS_EVIDENCE" if relevant_gates else "SEPARATE_REQUIREMENT_GATE_NOT_ESTABLISHED_BY_THIS_REPORT",
+            functional_status="PARTIAL_EXACT_CLASS_EVIDENCE" if passed_classes else "SEPARATE_REQUIREMENT_GATE_NOT_ESTABLISHED_BY_THIS_REPORT",
             physical_status="PHYSICAL_REQUIRED",remaining=gap,
             rollback="RETAIN_EXISTING_PRODUCTION_DEFAULT_AND_FEATURE_SWITCH",
             acceptance="NOT_ESTABLISHED")

@@ -29,6 +29,7 @@ RUNNER_ONLY={
     "scripts/plan_i.py","scripts/plan_i_campaign.py","scripts/plan_i_continuous.py",
     "scripts/plan_i_reuse.py",
     "scripts/plan_i_evidence.py","scripts/test_plan_i_evidence.py",
+    "scripts/plan_i_gpu.py","scripts/test_plan_i_gpu.py",
     "scripts/plan_i_requirements.py","scripts/test_plan_i_requirements.py",
     "scripts/plan_i_history.py","scripts/test_plan_i_history.py",
     "scripts/plan_i_physical.py","scripts/test_plan_i_physical.py",
@@ -39,6 +40,7 @@ RUNNER_ONLY={
     "scripts/test_ci_adaptive.py","scripts/test_ci_workers.py",
     "scripts/test_rust_feed_benchmark.py","scripts/test_architecture_g0_packaging_contract.py",
     "scripts/test_pitwall_production_wiring.py","scripts/test_ci_compile_cache.py","scripts/test_pitwall_change_contract.py",
+    "scripts/test_instrumentation_gate_collection.py",
 }
 HUD_ONLY={
     "app/src/main/java/app/apexview/OverlayPerformanceProbe.kt",
@@ -53,6 +55,7 @@ HUD_ONLY={
     "app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt",
 }
 HOST_ONLY=RUNNER_ONLY|HUD_ONLY|{
+    "scripts/run_rendernode_instrumentation.sh",
     "app/src/test/java/app/apexview/OriginRecoveryDataSourceTest.kt",
     "app/src/androidTest/java/app/apexview/HudPanelParityAndroidTest.kt",
     "app/src/androidTest/java/app/apexview/RustFeedBenchmarkFixture.kt",
@@ -226,13 +229,13 @@ def prepare(repo,head,out,mode):
 
 def campaign_contract(old,head):
     # Exact measurement implementation, not merely equal APK hashes.
-    paths=("scripts/rust_feed_benchmark.py","scripts/plan_i_continuous.py")
+    paths=("scripts/rust_feed_benchmark.py","scripts/plan_i_continuous.py","scripts/plan_i_gpu.py")
     if c.git("diff","--name-only",old,head,"--",*paths).strip():return False
     path="scripts/plan_i_campaign.py"
     try:
         def funcs(sha):
             tree=ast.parse(c.git("show",sha+":"+path))
-            names={"inventory","pilot_inventory","stage","chunks","run","trace_metrics","parse_hud_only"}
+            names={"inventory","extended_inventory","pilot_inventory","stage","chunks","run","trace_metrics","parse_hud_only","additional_hud_evidence"}
             return {n.name:ast.dump(n) for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names}
         return funcs(old)==funcs(head)
     except (subprocess.SubprocessError,SyntaxError):return False

@@ -96,11 +96,51 @@ def verify(root,manifest,processor=None):
             physical_acceptance="OWNER_AND_MATCHED_ACTUAL_METRICS_REQUIRED"))
     return dict(scenarios=len(rows),captures=out,outstanding=sorted(set(rows)-seen),physical_acceptance="NOT_ESTABLISHED",
                 long_duration_thermal="DISTINCT_INHERITED_GATE_NOT_REPLACED",protected_readback=False)
+def verify_clear(root,expected_apks):
+    import rust_feed_benchmark as rust
+    root=Path(root)
+    workload=dict(line.split("=",1) for line in (root/"workload.txt").read_text().splitlines())
+    if set(workload)!={"quality","fps","feeds","scope","variant","hz","speed"}:raise ValueError("wrong clear workload")
+    q=workload["quality"];fps=int(workload["fps"]);n=int(workload["feeds"]);scope=workload["scope"];v=workload["variant"];hz=int(workload["hz"])
+    if q not in ("sd576","hd704","fhd1088") or (q,n)==("fhd1088",8) or n not in FEEDS or fps not in (25,50) or hz not in (50,60,120) or workload["speed"]!="1":
+        raise ValueError("unsupported clear workload")
+    if scope not in SCOPES or scope not in rust.ALL_VARIANTS[v]["scopes"]:raise ValueError("wrong renderer scope")
+    files={}
+    for line in (root/"files.sha256").read_text().splitlines():
+        digest,name=line.split(None,1);name=name.strip()
+        if not name.startswith("./") or "/" in name[2:] or name in files or not re.fullmatch("[0-9a-f]{64}",digest):raise ValueError("bad raw seal")
+        path=safe_path(root,name)
+        if rust.digest(path)!=digest:raise ValueError("changed capture bytes")
+        files[name]=digest
+    if set(files)!={"./"+p.name for p in root.iterdir() if p.is_file() and p.name!="files.sha256"}:raise ValueError("incomplete capture seal")
+    for pkg,key in (("app.apexview_custom","debug"),("app.apexview_custom.test","tests")):
+        before=(root/(pkg+"-before.sha256")).read_text().strip()
+        after=(root/(pkg+"-after.sha256")).read_text().strip()
+        if before!=after or before!=expected_apks[key]:raise ValueError("APK identity mismatch")
+    props={}
+    for prop in ("ro.build.version.sdk","ro.product.cpu.abi","ro.product.model","ro.build.fingerprint","ro.kernel.qemu"):
+        a=(root/(prop+"-before.txt")).read_text().strip();b=(root/(prop+"-after.txt")).read_text().strip()
+        if a!=b:raise ValueError("device identity changed")
+        props[prop]=a
+    if props["ro.kernel.qemu"] not in ("","0") or not props["ro.product.cpu.abi"].startswith(("arm64","armeabi")) or int(props["ro.build.version.sdk"])<31:
+        raise ValueError("not a supported physical device")
+    if not any(props["ro.product.model"].upper().startswith(d[0]) for d in DEVICES.values()):raise ValueError("not an acceptance device")
+    if (root/"instrumentation-exit.txt").read_text().strip()!="0":raise ValueError("instrumentation failed")
+    job=dict(profile_id="physical",quality=q,fps=fps,feeds=n,scope=scope,kind="screen",tier="plan_i_v2",protocol="short-v1",trace_schema=4)
+    case=dict(id="b0-"+v,variant=v,block=0,runKind="screen")
+    result=rust.parse_case(root,job,case,emulator=False)
+    if abs(float(result["metrics"]["displayHz"])-hz)>.5:raise ValueError("display refresh mismatch")
+    return dict(workload=workload,device=props,apks=expected_apks,raw=files,result=result,
+        qualification="PHYSICAL_CLEAR_FIXTURE_ONLY",physical_acceptance="NOT_ESTABLISHED")
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("command",choices=("inventory","verify"))
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("command",choices=("inventory","verify","verify-clear"))
     p.add_argument("--root",type=Path);p.add_argument("--manifest",type=Path);p.add_argument("--trace-processor",type=Path)
     a=p.parse_args()
     if a.command=="inventory":result=dict(scenarios=scenarios()+additional_scenarios(),physical_acceptance="NOT_ESTABLISHED")
+    elif a.command=="verify-clear":
+        if a.root is None or a.manifest is None:p.error("verify-clear requires root and exact APK identity JSON")
+        result=verify_clear(a.root,json.loads(a.manifest.read_text()))
     else:
         if a.root is None or a.manifest is None:p.error("verify requires root and manifest")
         result=verify(a.root,a.manifest,a.trace_processor)

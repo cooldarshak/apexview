@@ -117,6 +117,50 @@ internal class RustFeedBenchmarkFixture private constructor(
             return bytes
         }
 
+        /** Research-only preflight for the exact mixed fixture. No decoder, player,
+         * cache expansion or fallback is created for a rejected source geometry. */
+        fun mixedAdmission(instrumentation:Instrumentation,feeds:Int,fps:Int):Boolean {
+            require(feeds in setOf(4,8)&&fps in setOf(25,50))
+            val assets=instrumentation.context.assets
+            val manifest=JSONObject(assets.open("rust-feed/manifest.json").bufferedReader().use{it.readText()})
+            check(manifest.getInt("logicalSeconds")==LOGICAL_SECONDS)
+            val records=manifest.getJSONArray("sources")
+            val hashes=ArrayList<String>()
+            val sources=(0 until feeds).map{i->
+                val q=if(i==0)"fhd1088" else "sd576"
+                val name="rust-feed/$q/$fps/feed-$i.mp4"
+                val metadata=(0 until records.length()).map{records.getJSONObject(it)}.single{it.getString("asset")==name}
+                val bytes=assets.open(name).use{it.readBytes()}
+                val digest=sha(bytes)
+                require(metadata.getString("sha256")==digest&&metadata.getString("quality")==q&&
+                    metadata.getInt("camera")==i&&metadata.getInt("fps")==fps)
+                hashes.add(digest)
+                val all=boxes(bytes);val first=all.indexOfFirst{it.name=="moof"};require(first==2)
+                val report=CmafBoxInspector.inspect(bytes.copyOfRange(0,all[first].start))
+                val track=report.tracks.single()
+                require(track.handler=="vide"&&!track.encrypted&&report.errors.isEmpty())
+                val cfg=checkNotNull(track.hevcConfiguration)
+                val sps=cfg.sps.single()
+                require((sps.displayWidth to sps.displayHeight)==(if(i==0)1920 to 1088 else 1024 to 576))
+                require(sps.width==sps.displayWidth&&sps.height==sps.displayHeight)
+                // Verify actual first fragment sample cadence, not a manifest label.
+                val fragment=CmafBoxInspector.inspect(bytes.copyOfRange(all[first].start,all[first+1].end),report).fragments.single()
+                require(fragment.sampleTimings.size==fps&&fragment.totalDurationTicks==track.timescale)
+                app.apexview.tiled.HevcMixedArchiveAtlasPlan.Source(cfg.vps.single(),sps,cfg.pps.single())
+            }
+            require(hashes.distinct().size==feeds)
+            val fixtureSha=sha(("retime-v2|$LOGICAL_SECONDS|mixed|$fps|"+hashes.joinToString("|")).toByteArray())
+            var geometryCandidates=0
+            val plan=app.apexview.tiled.HevcMixedArchiveAtlasPlan.choose(sources,4096,
+                app.apexview.tiled.HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) { width,height ->
+                geometryCandidates++
+                app.apexview.tiled.HevcArchiveDecoderCapability.supportsClearAtlas(width,height,fps.toDouble())
+            }
+            val state=if(plan!=null)"ADMITTED" else if(geometryCandidates>0)"DECODER_CAPABILITY_REJECTED" else "GEOMETRY_OR_BOUNDED_SEARCH_REJECTED"
+            android.util.Log.i("PitwallFeedBench","PLAN_I_SOURCE_ADMISSION quality=mixed feeds=$feeds fps=$fps fixtureSha256=$fixtureSha distinct=${hashes.distinct().size} state=$state geometryCandidates=$geometryCandidates qualification=PRODUCTION_CLEAR_HEVC_ADMISSION_NO_DECODER")
+            return plan!=null
+        }
+
         fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String):RustFeedBenchmarkFixture{
             require(feeds in 1..8&&fps in setOf(25,50)&&quality in setOf("sd576","hd704","fhd1088","mixed"))
             require(quality!="fhd1088"||feeds<=4)

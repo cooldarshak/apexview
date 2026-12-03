@@ -22,7 +22,8 @@ class HistoricalTests(unittest.TestCase):
         base=c.inventory()
         extended=c.extended_inventory()
         self.assertEqual(base,[{k:v for k,v in j.items() if k!="trace_schema"} for j in extended[:len(base)]])
-        self.assertEqual(11578,sum(len(r.cases(j)) for j in extended))
+        self.assertEqual(12298,sum(len(r.cases(j)) for j in extended))
+        self.assertEqual(11578,sum(len(r.cases(j)) for j in extended if "feature_contrast" not in j))
         for profile in r.PROOF_PROFILES:
             self.assertEqual({25,50},{j["fps"] for j in extended if j["profile_id"]==profile and j["quality"]=="hud_only" and j["scope"]=="OFF"})
             for q,f in (("hd704",25),("fhd1088",25),("mixed",25),("mixed",50)):

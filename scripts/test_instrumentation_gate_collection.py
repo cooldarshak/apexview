@@ -102,6 +102,11 @@ case "$*" in
         echo "MEDIA3_COMPOSED_CMAF_PASS decoder=fixture.hardware.hevc hardwareAccelerated=true hardwareProof=PASS"
       fi
     fi ;;
+  'logcat -d -s PitwallPlanI:I '*)
+    for host in CONTROL RAW COMBINED_RAW HWUI COMBINED_HWUI; do
+      [[ "$MISSING_LONG" == ORACLE && "$host" == HWUI ]] && continue
+      echo "PLAN_I_CLEAR_ORACLE host=$host forwardCorrectUpperMs=10 backwardCorrectUpperMs=20 settledParity=PASS qualification=CLEAR_SCREENSHOT_PROXY_NOT_SCANOUT"
+    done ;;
   'logcat -d -s PitwallMinifiedProof:I '*) echo MINIFIED_NATIVE_RUNTIME_OK ;;
   'logcat -d -s PitwallLatchProof:I '*) echo LATCH_PROOF_ACTIVE ;;
   'logcat -d -s PitwallArchiveProof:I '*) echo ARCHIVE_MATCHED_SUMMARY; echo ARCHIVE_VISIBLE_HANDOFF; echo ARCHIVE_VISIBLE_ROLLBACK ;;
@@ -255,6 +260,11 @@ exit 0
                 self.assertNotIn("\tPASS", "\n".join(line for line in timings.splitlines() if hang_gate in line))
                 self.assertTrue(list(root.glob("pitwall-gate-timeout-*.txt")))
             return result, calls.read_text().splitlines()
+
+    def test_missing_clear_oracle_is_mandatory(self):
+        result,_=self.run_runner([],mode="integration",missing_long="ORACLE")
+        self.assertNotEqual(0,result.returncode)
+        self.assertIn("HudPanelParityAndroidTest",result.stderr)
 
     def test_clear_emulator_codec_evidence_is_required(self):
         result, _ = self.run_runner([], mode="integration", emulator_codec=True)

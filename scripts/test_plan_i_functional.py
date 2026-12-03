@@ -25,3 +25,13 @@ class FunctionalTests(unittest.TestCase):
             self.assertEqual(123,rows[0]["origin"]["run"])
             (root/"TEST-Duplicate.xml").write_text(xml)
             with self.assertRaises(ValueError):f.unit_classes(root,{})
+
+    def test_clear_oracle_rejects_missing_and_invalid_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"gate.txt"
+            lines=[f"PLAN_I_CLEAR_ORACLE host={h} forwardCorrectUpperMs=10 backwardCorrectUpperMs=20 settledParity=PASS qualification=CLEAR_SCREENSHOT_PROXY_NOT_SCANOUT" for h in ("CONTROL","RAW","COMBINED_RAW","HWUI","COMBINED_HWUI")]
+            path.write_text("\n".join(lines))
+            self.assertEqual(5,len(f.clear_oracles(path,True)))
+            for broken in (lines[:-1],lines+[lines[0]],lines[:-1]+[lines[-1].replace("=20","=NaN")]):
+                path.write_text("\n".join(broken))
+                with self.assertRaises(ValueError):f.clear_oracles(path,True)

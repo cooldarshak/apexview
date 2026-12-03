@@ -73,7 +73,19 @@ def make_schedule(jobs,verified=None,max_workers=MAX_WORKERS,budget=MAX_SECONDS,
     # Pack stable complete units; one emulator per worker and homogeneous
     # guest per bin. Separate stages only as labels; all selected jobs run
     # concurrently without dependency barriers between independent evidence.
-    for u in sorted(full,key=lambda u:prioritize(u,lookup)):
+    pending=sorted((u for u in full if u["key"] not in verified),key=lambda u:prioritize(u,lookup))
+    # Reserve one feasible unit per stage/guest before filling bins, so
+    # a priority TV backlog cannot starve phone, breadth or stress.
+    seeds={}
+    for u in pending:
+        if u["seconds"]+WORKER_SETUP_SECONDS>cap:continue
+        k=(u["stage"],u["profile"])
+        old=seeds.get(k)
+        if old is None or (u["stage"]=="breadth" and lookup[u["jobs"][0]]["quality"]=="mixed"
+            and lookup[old["jobs"][0]]["quality"]!="mixed"):seeds[k]=u
+    first=list(seeds.values())
+    seedkeys={u["key"] for u in first}
+    for u in first+[u for u in pending if u["key"] not in seedkeys]:
         if u["key"] in verified:continue
         if u["seconds"]+WORKER_SETUP_SECONDS>cap:
             blocked.append(u["key"]);continue
@@ -146,6 +158,30 @@ def verify_selection(selection,source,bundle,apks):
     require(selection["planned_cases"]==sum(len(rust.cases(j)) for j in selection["jobs"]),"prior case count drift")
     return selection
 
+def source_admission_key(job):
+    return (job["profile_id"],job["quality"],job["fps"],job["feeds"],job.get("trace_schema",1))
+
+def admission_rows(rows):
+    result={}
+    for r in rows:
+        if r.get("status")==continuous.CAPABILITY_STATUS:
+            require(r.get("measurement_protocol")=="SOURCE_ADMISSION_ONLY" and r["job"]["quality"]=="mixed",
+                "invalid source admission row")
+            k=source_admission_key(r["job"])
+            if k in result:
+                require(result[k]["capability"]==r["capability"],"inconsistent source admission evidence")
+            else:result[k]=r
+    require(not any(r.get("status")=="PASS" and source_admission_key(r["job"]) in result for r in rows),
+            "source admission contradicts successful playback")
+    return result
+
+def source_disposition(row,job,case):
+    require(source_admission_key(row["job"])==source_admission_key(job) and
+        row["status"]==continuous.CAPABILITY_STATUS,"nonmatching source capability")
+    return dict(row,job=job,case=case,evidence_key=evidence.case_key(job,case),
+        original_job=row.get("original_job",row["job"]),original_case=row.get("original_case",row["case"]),
+        evidence_disposition="REUSED_SOURCE_ADMISSION_NOT_MEASUREMENT")
+
 def recover(repo,reuse,source,bundle,apks,full_units,out):
     """Recover raw complete units across worker repacking. Revalidate original
     job/selection/artifact, raw seals and every case. Preserve original ID.
@@ -153,6 +189,8 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
     """
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     accepted={};supplemental=[];rejected=[];selections={}
+    full_lookup={j["id"]:j for j in campaign.extended_inventory()}
+    for u in full_units:require(set(u["jobs"])<=set(full_lookup),"unknown full group")
     records=[(name,r) for name,rs in reuse.get("workers",{}).items() if name.startswith("plan-i-v2-worker-") for r in rs]
     # Only fresh green execution is accepted here. Copied/reused workers
     # are not independent runs; their original archives are considered first.
@@ -172,7 +210,10 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
             old_units=[u for u in selection_units(selection) if set(u["jobs"])<=jobs]
             require({j for u in old_units for j in u["jobs"]}==jobs,"prior worker split session")
             matched=[(a,b) for a,b in matching_units(full_units,old_units) if a["key"] not in accepted]
-            if not matched and selection["mode"]!="campaign-pilot":continue
+            if not matched and selection["mode"]!="campaign-pilot":
+                old_lookup={j["id"]:j for j in selection["jobs"]}
+                potential={source_admission_key(old_lookup[j]) for j in jobs if old_lookup[j]["quality"]=="mixed"}
+                if not any(u["key"] not in accepted and source_admission_key(full_lookup[u["jobs"][0]]) in potential for u in full_units):continue
             actual=ci.api(f"repos/{repo}/actions/artifacts/{record['artifact']['id']}")
             require(all(actual[k]==v for k,v in record["artifact"].items()),"prior worker archive changed")
             root=out/("worker-"+str(actual["id"]));folder=root/name
@@ -180,10 +221,19 @@ def recover(repo,reuse,source,bundle,apks,full_units,out):
             require(not (folder/"reuse-origin.json").exists(),"copied worker must use original evidence")
             old_jobs=[j for j in selection["jobs"] if j["id"] in jobs]
             rows,errors,_=campaign.collect_results(root,selection,old_jobs,{name:record})
-            require(not errors and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"]=="PASS" for r in rows),"prior worker raw validation failed")
+            require(not errors and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"] in continuous.COMPLETE_STATUSES for r in rows),"prior worker raw validation failed")
             for current,prior in matched:
                 accepted[current["key"]]=dict(record=record,selection_artifact={k:sel_artifact[k] for k in ("id","name","digest","size_in_bytes")},
                     old_jobs=prior["jobs"],new_jobs=current["jobs"],folder=str(folder.relative_to(out)),selection=str((out/("selection-"+str(run))/"selection.json").relative_to(out)))
+            negative=admission_rows(rows)
+            for current in full_units:
+                if current["key"] in accepted or "session" not in current:continue
+                k=source_admission_key(full_lookup[current["jobs"][0]])
+                if k not in negative:continue
+                r=negative[k]
+                accepted[current["key"]]=dict(record=record,selection_artifact={k:sel_artifact[k] for k in ("id","name","digest","size_in_bytes")},
+                    source_admission=True,old_jobs=[r["job"]["id"]],new_jobs=current["jobs"],
+                    folder=str(folder.relative_to(out)),selection=str((out/("selection-"+str(run))/"selection.json").relative_to(out)))
             if selection["mode"]=="campaign-pilot":
                 supplemental.append(dict(record=record,folder=str(folder.relative_to(out)),selection=str((out/("selection-"+str(run))/"selection.json").relative_to(out)),
                     old_jobs=sorted(jobs),qualification="SAME_APK_PILOT_NOT_REPLACEMENT_FOR_LARGER_MATCHED_SESSION"))
@@ -262,14 +312,17 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     full=campaign.extended_inventory();lookup={j["id"]:j for j in full};full_units={u["key"]:u for u in units(full)}
     prior_root=Path(prior_root)
     require(ci.read(prior_root/"prior-index.json")==p["prior"],"prior index changed")
-    current_origins={}
+    current_origins={};provenance_errors=[];bad_workers=set()
     assigned={jid:"plan-i-v2-worker-"+stage+"-"+worker["id"]
               for stage,matrix in p["schedule"]["matrices"].items()
               for worker in matrix["include"] for jid in worker["jobs"]}
     require(set(assigned)=={j["id"] for j in p["jobs"]},"worker assignment mismatch")
     for path in Path(raw).glob("*/rust-feed-*/shard.json"):
-        jid=ci.read(path)["job"]["id"]
-        require(assigned.get(jid)==path.parent.parent.name,"wrong worker artifact for "+jid)
+        try:
+            jid=ci.read(path)["job"]["id"]
+            require(assigned.get(jid)==path.parent.parent.name,"wrong worker artifact for "+jid)
+        except (ValueError,KeyError,OSError,TypeError) as exc:
+            bad_workers.add(path.parent.parent.name);provenance_errors.append(str(exc))
     if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GH_TOKEN"):
         run=int(os.environ["GITHUB_RUN_ID"]);repo=os.environ["GITHUB_REPOSITORY"]
         artifacts=ci.artifact_catalog(ci.list_all(repo,run,"artifacts"))
@@ -278,15 +331,22 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
             for worker in matrix["include"]:
                 name="plan-i-v2-worker-"+stage+"-"+worker["id"]
                 matches=[j for j in jobs if j["name"]=="Plan I "+stage+" "+worker["id"]]
-                require(len(matches)==1 and name in artifacts,"missing current worker job/artifact provenance: "+name)
-                require(matches[0]["status"]=="completed" and matches[0]["conclusion"]=="success",
-                        "worker did not complete successfully: "+name)
-                if len(matches)==1 and name in artifacts:
+                if len(matches)!=1 or name not in artifacts or matches[0]["status"]!="completed" or matches[0]["conclusion"]!="success":
+                    bad_workers.add(name)
+                    provenance_errors.append("missing or unsuccessful worker: "+name)
+                else:
                     a=artifacts[name]
                     current_origins[name]=dict(run=run,attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
                         job=matches[0]["id"],source=source,tooling=p["tooling"],
                         artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
     fresh,errors,_=campaign.collect_results(raw,p,p["jobs"],current_origins)
+    errors.extend(provenance_errors)
+    for r in fresh:
+        if assigned.get(r["job"]["id"]) in bad_workers:
+            r["raw_status"]=r["status"];r["status"]="UNQUALIFIED_WORKER"
+            r["activation"]="NOT_QUALIFIED"
+    if not p["jobs"] and p["schedule"]["outstanding"]:
+        errors.append("No complete fresh unit fits remaining run budget")
     if not p["jobs"] and list(Path(raw).glob("*/rust-feed-*/shard.json")):
         errors.append("unexpected raw results for empty tranche")
     for r in fresh:r["evidence_disposition"]="FRESH_TRANCHE"
@@ -304,9 +364,18 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
                 old_ids=old_worker_jobs(old,worker,stage)
                 old_jobs=[j for j in old["jobs"] if j["id"] in old_ids]
                 rows,err,_=campaign.collect_results(folder.parent,old,old_jobs,{folder.name:record})
-                require(not err and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"]=="PASS" for r in rows),"reused worker revalidation failed")
+                require(not err and len(rows)==sum(len(rust.cases(j)) for j in old_jobs) and all(r["status"] in continuous.COMPLETE_STATUSES for r in rows),"reused worker revalidation failed")
                 cache[cachekey]=rows
             old_lookup={j["id"]:j for j in old["jobs"]}
+            if item.get("source_admission"):
+                require(k in full_units and full_units[k]["jobs"]==item["new_jobs"] and "session" in full_units[k],
+                        "invalid source admission target")
+                origins=admission_rows([r for r in cache[cachekey] if r["job"]["id"] in item["old_jobs"]])
+                for nid in item["new_jobs"]:
+                    target=lookup[nid]
+                    r=origins[source_admission_key(target)]
+                    reused.extend(source_disposition(r,target,c) for c in rust.cases(target))
+                continue
             require(any(u["key"]==k and u["jobs"]==item["old_jobs"] for u in selection_units(old)),"reused unit identity changed")
             require(k in full_units and full_units[k]["jobs"]==item["new_jobs"],"target unit identity changed")
             for oid,nid in zip(item["old_jobs"],item["new_jobs"]):
@@ -321,10 +390,23 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
             old=verify_selection(ci.read(prior_root/item["selection"]),source,p["bundle"],p["apks"])
             folder=prior_root/item["folder"]
             rows,err,_=campaign.collect_results(folder.parent,old,[j for j in old["jobs"] if j["id"] in item["old_jobs"]],{folder.name:item["record"]})
-            require(not err and all(r["status"]=="PASS" for r in rows),"supplemental pilot invalid")
+            require(not err and all(r["status"] in continuous.COMPLETE_STATUSES for r in rows),"supplemental pilot invalid")
             supplemental.extend(dict(r,origin=item["record"],evidence_disposition="PILOT_SUPPLEMENTAL") for r in rows)
         except (ValueError,KeyError,OSError,TypeError) as exc:errors.append("pilot: "+str(exc))
     combined=fresh+reused
+    # If a real admission probe rejects the exact source before playback,
+    # every other renderer is blocked by that same source gate. Resolve those
+    # logical cases immediately rather than launch redundant emulators.
+    negatives=admission_rows(combined)
+    actual={(r["job"]["id"],r["case"]["id"]) for r in combined}
+    capability_dispositions=[]
+    for j in full:
+        k=source_admission_key(j)
+        if j["kind"]!="screen" or k not in negatives:continue
+        for c in rust.cases(j):
+            if (j["id"],c["id"]) not in actual:
+                capability_dispositions.append(source_disposition(negatives[k],j,c))
+    combined.extend(capability_dispositions)
     key=lambda r:(r["job"]["id"],r["case"]["id"])
     require(len({key(r) for r in combined})==len(combined),"duplicate combined logical references")
     known={key(r):r for r in combined}
@@ -374,14 +456,18 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
         writer.writeheader()
         for name,row in summary["requirements"].items():
             writer.writerow(dict(requirement=name,**{k:row[k] for k in cols[1:]}))
-    summary["fixture_limits"]=[dict(quality="fhd1088",feeds=8,status="UNSUPPORTED_FIXTURE",reason="Only four validated FHD camera assets; never substitute repeated or SD inputs")]
-    summary["full_evidence_complete"]=bool(ledger) and not errors and all(r["status"]=="PASS" for r in ledger)
-    summary["remaining_cases"]=sum(r["status"]!="PASS" for r in ledger)
+    summary["fixture_limits"]=[dict(quality="fhd1088",feeds=8,status="UNSUPPORTED_FIXTURE",reason="Only four validated FHD assets; eight 1920x1088 coded sources also exceed the current 4096x2176 atlas area. No duplicate or SD substitutes.")]
+    summary["full_evidence_complete"]=bool(ledger) and not errors and all(r["status"] in continuous.COMPLETE_STATUSES for r in ledger)
+    summary["remaining_cases"]=sum(r["status"] not in continuous.COMPLETE_STATUSES for r in ledger)
+    summary["unsupported_capability_cases"]=sum(r["status"]==continuous.CAPABILITY_STATUS for r in ledger)
+    summary["derived_source_admission_dispositions"]=len(capability_dispositions)
+    summary["unique_admission_proofs"]=len({r["observation_key"] for r in combined if r["status"]==continuous.CAPABILITY_STATUS})
+    summary["all_cases_measured"]=bool(ledger) and not errors and all(r["status"]=="PASS" for r in ledger)
     summary["activation_counts"]=dict(collections.Counter(r.get("activation","NOT_EXECUTED") for r in combined))
     summary["decision_gate"]="PHYSICAL_AND_FUNCTIONAL_ACCEPTANCE_REQUIRED"
     ci.dump(out/"summary.json",summary)
     print(json.dumps({k:summary[k] for k in ("planned_full","planned_fresh","fresh_counts","reused_cases","counts","errors")}))
-    return not errors and len(fresh)==p["planned_cases"] and all(r["status"]=="PASS" for r in fresh)
+    return not errors and len(fresh)==p["planned_cases"] and all(r["status"] in continuous.COMPLETE_STATUSES for r in fresh)
 
 def main():
     cmd,*args=sys.argv[1:]

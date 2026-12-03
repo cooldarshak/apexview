@@ -109,7 +109,16 @@ class OverlayProductionComparisonAndroidTest {
             require(feedProof&&sequence.size<=24&&sequence.distinct().size==sequence.size)
             scope=sequence.first().first;feedCase=sequence.first().second
         }
+        if(args.getString("planISourceAdmission")=="true"){
+            require(feedProof&&continuous&&feedQuality=="mixed")
+            if(!RustFeedBenchmarkFixture.mixedAdmission(instrumentation,feedCount,if(proof.endsWith("25"))25 else 50))return
+        }
         val traceHud=args.getString("planIHudMetrics")=="true"
+        args.getString("planIIndependentBlock")?.let { raw ->
+            val b=raw.toInt()
+            require(traceHud && !continuous && feedProof && b in 0..6)
+            Log.i("PitwallPlanI","PLAN_I_CASE_CONTEXT block=$b case=b$b-$feedCase scope=${scope.name}")
+        }
         require(!feedProof || (feedCount in 1..8 && feedCase.isNotBlank()))
         val runKind=args.getString("overlayRunKind")?:"screen"
         require(runKind in setOf("screen","repeat","thermal","endurance"))
@@ -657,7 +666,7 @@ class OverlayProductionComparisonAndroidTest {
                     // These generation-scoped counters remain diagnostic only.
                     // Both playback phases independently proved fresh codec and EGL output above.
                     assertNotNull("Missing decoder counters", counters)
-                    val atlasStats = if (recordOverlayProof) atlasStats(root) else OverlayAtlasProof()
+                    val atlasStats = if (recordOverlayProof) atlasStats(root,traceHud) else OverlayAtlasProof()
                     if(rawProof||feedProof&&candidate.fullRaw) {
                         val expected=if(!candidate.fullRaw)0 else if(candidate.combinedRaw)1 else scope.panels
                         assertEquals("Complete raw panel not actually presented",expected,fullRawPresented(root))
@@ -931,7 +940,7 @@ class OverlayProductionComparisonAndroidTest {
             }
             instrumentation.runOnMainSync {
                 val view=checkNotNull(overlay)
-                val stats=atlasStats(view)
+                val stats=atlasStats(view,true)
                 val panels=panelStats(view)
                 assertEquals(candidate.expected(scope,OverlayRendererMode.NATIVE),countViews(view,OverlayNativeMarkerView::class.java))
                 assertEquals(if(candidate.combinedRaw)1 else candidate.expected(scope,OverlayRendererMode.GLES),
@@ -945,7 +954,10 @@ class OverlayProductionComparisonAndroidTest {
                     "peakPssKiB=$peak baselinePssKiB=${before.first} cpuMs=${Process.getElapsedCpuTime()-cpu} displayHz=${activity.display?.refreshRate?:-1f} "+
                     "overlaySwaps=${stats.frames} atlasFrames=${stats.atlasFrames} atlasFallbackFrames=${stats.fallbackFrames} instancedFrames=${stats.instancedFrames} "+
                     "damagedFrames=${stats.damagedFrames} swappyFrames=${stats.swappyFrames} hintedFrames=${stats.hintedFrames} "+
-                    "fineFrames=${stats.fineFrames} coordinatedTicks=${stats.coordinatedTicks} sharedTicks=${stats.sharedTicks} rawViews=${rawPresented(view)} fullRawViews=${fullRawPresented(view)}")
+                    "fineFrames=${stats.fineFrames} coordinatedTicks=${stats.coordinatedTicks} sharedTicks=${stats.sharedTicks} rawViews=${rawPresented(view)} fullRawViews=${fullRawPresented(view)} "+
+                    "atlasRequested=${candidate.atlas} instancingRequested=${candidate.instancing} damageRequested=${candidate.damage} coordinatedRequested=${candidate.coordinated} hints=${candidate.hints} rawRequested=${candidate.rawSurface} swappyRequested=${candidate.swappy} fullRawRequested=${candidate.fullRaw} combinedRaw=${candidate.combinedRaw} fineTower=${candidate.fineTower} "+
+                    "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} fullTowerRedraw=${candidate.research.fullTowerRedraw} panelStrategy=${candidate.panelStrategy} "+
+                    "overlayDrawCalls=${stats.drawCalls} overlayUploads=${stats.uploads} incrementalUploads=${stats.incrementalUploads} maxWorkerTextureBytes=${stats.maxWorkerTextureBytes} maxWorkerUploadScratchBytes=${stats.maxWorkerUploadScratchBytes}")
             }
         } finally {
             PlanIHudTrace.cancel()
@@ -992,9 +1004,20 @@ class OverlayProductionComparisonAndroidTest {
     private fun percentile(sorted: List<Long>, percent: Int): Long =
         if (sorted.isEmpty()) -1L else sorted[((sorted.size * percent + 99) / 100 - 1).coerceIn(0, sorted.lastIndex)]
 
-    private fun atlasStats(view: View): OverlayAtlasProof {
+    private fun atlasStats(view: View,logOwners:Boolean=false): OverlayAtlasProof {
+        val role=when(view){is OverlayGlMarkerView->view.proofRole;is OverlayRawMarkerView->view.rawRole;else->null}
         var stats = when(view) {is OverlayGlMarkerView->view.atlasProof();is OverlayRawMarkerView->view.atlasProof();else->OverlayAtlasProof()}
-        if (view is ViewGroup) for (i in 0 until view.childCount) stats += atlasStats(view.getChildAt(i))
+        if(logOwners&&role!=null){
+            val host=if(view is OverlayRawMarkerView)"RAW_SURFACE" else "TEXTURE"
+            val s=stats
+            Log.i("PitwallPlanI","PLAN_I_GPU_OWNER role=$role host=$host swaps=${s.frames} atlas=${s.atlasFrames} atlasFallback=${s.fallbackFrames} "+
+                "instances=${s.instancedFrames} damage=${s.damagedFrames} hints=${s.hintedFrames} swappy=${s.swappyFrames} fine=${s.fineFrames} "+
+                "drawCalls=${s.drawCalls} uploads=${s.uploads} incrementalUploads=${s.incrementalUploads} "+
+                "coordinated=${s.coordinatedTicks} shared=${s.sharedTicks} textureBytes=${s.maxWorkerTextureBytes} scratchBytes=${s.maxWorkerUploadScratchBytes} "+
+                "fenceSupported=${s.gpuFenceSupported} fenceCompleted=${s.gpuFenceCompleted} fenceSkipped=${s.gpuFenceSkipped} fenceFailed=${s.gpuFenceFailed} fenceMaxNs=${s.maxGpuFenceObservationNs} "+
+                "presentSupported=${s.presentSupported} presentRequested=${s.presentRequested} presentCompleted=${s.presentCompleted} presentInvalid=${s.presentInvalid} presentQueryFailed=${s.presentQueryFailed} presentExpired=${s.presentExpired} presentIdFailed=${s.presentIdFailed} presentMaxNs=${s.maxPresentDelayNs}")
+        }
+        if (view is ViewGroup) for (i in 0 until view.childCount) stats += atlasStats(view.getChildAt(i),logOwners)
         return stats
     }
 

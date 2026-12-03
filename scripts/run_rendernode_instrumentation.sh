@@ -93,6 +93,9 @@ run_required_instrumentation() {
   for attempt in 1 2; do
     wait_for_android_services || return 1
     echo "START instrumentation $class_name scope=${4:-} proof=${5:-} timeout=${limit}s attempt=$attempt"
+    if [[ "$class_name" == *HudPanelParityAndroidTest ]]; then
+      adb logcat -c || return 1
+    fi
     rc=0
     timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w \
         -e class "$class_name" "${extra[@]}" \
@@ -101,6 +104,10 @@ run_required_instrumentation() {
     if [[ "$rc" == 0 ]]; then
       if [[ "$(grep -Fxc "$expected_footer" < <(tr -d '\r' < "$output") || true)" == 1 ]] &&
          ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed' "$output"; then
+        if [[ "$class_name" == *HudPanelParityAndroidTest ]]; then
+          timeout 15s adb logcat -d -s PitwallPlanI:I '*:S' >> "$output" || return 1
+          python3 "$(dirname "${BASH_SOURCE[0]}")/plan_i_functional.py" oracle "$output" || return 1
+        fi
         cat "$output"
         if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
           cp "$output" "$RUNNER_TEMP/pitwall-gate-reports/${class_name##*.}-${4:-none}-${5:-none}.txt" || return 1

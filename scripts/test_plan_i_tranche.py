@@ -55,3 +55,22 @@ class TrancheTests(unittest.TestCase):
         self.assertIn("scripts/plan_i_tranche.py prepare",wf)
         self.assertIn("scripts/plan_i_tranche.py report",wf)
         self.assertIn("plan-i-prior-raw",wf)
+
+    def test_first_tranche_covers_both_guests_and_all_stages(self):
+        jobs=c.extended_inventory();p=t.make_schedule(jobs)
+        workers=[w for m in p["matrices"].values() for w in m["include"]]
+        self.assertEqual(set(c.STAGES),{w["stage"] for w in workers})
+        self.assertEqual(set(r.PROOF_PROFILES),{w["profile_id"] for w in workers})
+        lookup={j["id"]:j for j in jobs}
+        for profile in r.PROOF_PROFILES:
+            self.assertTrue(any(lookup[j]["quality"]=="mixed" for w in workers if w["profile_id"]==profile for j in w["jobs"]))
+    def test_negative_admission_does_not_override_measured_success(self):
+        import plan_i_continuous as cont
+        jobs=[j for j in c.extended_inventory() if j["quality"]=="mixed"]
+        j=jobs[0];case=r.cases(j)[0]
+        row=dict(job=j,case=case,status=cont.CAPABILITY_STATUS,measurement_protocol="SOURCE_ADMISSION_ONLY",capability={"state":"DECODER_CAPABILITY_REJECTED"},observation_key="original")
+        self.assertEqual(row,t.admission_rows([row])[t.source_admission_key(j)])
+        with self.assertRaises(ValueError):t.admission_rows([row,dict(row,status="PASS")])
+        d=t.source_disposition(row,j,case)
+        self.assertEqual("original",d["observation_key"])
+        self.assertEqual(cont.CAPABILITY_STATUS,d["status"])

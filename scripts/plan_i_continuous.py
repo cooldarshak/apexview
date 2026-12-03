@@ -60,6 +60,24 @@ def units(jobs):
             [dict(jobs=[j["id"]],seconds=sum(len(rust.speeds(j))*rust.phase_ms(j,c)//1000+45 for c in rust.cases(j)))
              for j in jobs if not eligible(j)])
 
+CAPABILITY_STATUS="UNSUPPORTED_CAPABILITY"
+COMPLETE_STATUSES={"PASS",CAPABILITY_STATUS}
+
+def admission(lines,session):
+    records=[rust.fields(l) for l in lines if "PLAN_I_SOURCE_ADMISSION " in l]
+    if not records:return None
+    require(len(records)==1,"multiple source admission results")
+    row=records[0]
+    _,q,fps,feeds=session["source"]
+    require(q=="mixed" and row["quality"]==q and int(row["feeds"])==feeds and
+        int(row["fps"])==fps and int(row["distinct"])==feeds and
+        re.fullmatch("[0-9a-f]{64}",row["fixtureSha256"]) and
+        row["qualification"]=="PRODUCTION_CLEAR_HEVC_ADMISSION_NO_DECODER","wrong admission source")
+    state=row["state"];n=int(row["geometryCandidates"])
+    require(n>=0 and state in ("ADMITTED","DECODER_CAPABILITY_REJECTED","GEOMETRY_OR_BOUNDED_SEARCH_REJECTED"),"invalid admission state")
+    require((n==0)==(state=="GEOMETRY_OR_BOUNDED_SEARCH_REJECTED"),"inconsistent capability evidence")
+    return row
+
 def parse_session(directory,session,lookup):
     directory=Path(directory)
     result=(directory/"session.txt").read_text(errors="replace")
@@ -67,6 +85,22 @@ def parse_session(directory,session,lookup):
         "FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|WATCHDOG_TIMEOUT|PROCESS_RETURN_CODE",result),
         "continuous instrumentation failure or missing exact footer")
     lines=(directory/"session.log").read_text(errors="replace").splitlines()
+    schemas={lookup[jid].get("trace_schema",1) for jid in session["jobs"]}
+    require(len(schemas)==1,"mixed trace schemas")
+    schema=next(iter(schemas))
+    proof=admission(lines,session)
+    if schema>=4 and session["source"][1]=="mixed":require(proof is not None,"missing mixed-source admission proof")
+    elif proof is not None:raise ValueError("unexpected admission proof")
+    if proof is not None and proof["state"]!="ADMITTED":
+        require(not any(any(k in l for k in ("PLAN_I_WINDOW_BEGIN ","FEED_SOURCE_READY ","FEED_RESULT ","ARCHIVE_VOD_SEGMENT ","PLAN_I_STAGE ")) for l in lines),
+                "rejected source also claims playback")
+        token="source-admission:"+rust.digest(directory/"session.log")
+        return {tuple(k):dict(status=CAPABILITY_STATUS,activation="NOT_EXECUTED",activation_issues=[proof["state"]],
+            fixtureSha256=proof["fixtureSha256"],route="NOT_STARTED",hardwareProof="NOT_TESTED",
+            metrics={},capability=proof,observation_id=token,measurement_protocol="SOURCE_ADMISSION_ONLY")
+            for k in session["windows"]}
+    if proof is not None:
+        require(rust.one(lines,"FEED_SOURCE_READY ")["fixtureSha256"]==proof["fixtureSha256"],"admitted fixture changed")
     windows=[];active=None
     for line in lines:
         if "PLAN_I_WINDOW_BEGIN " in line:
@@ -131,6 +165,17 @@ def run_session(session,lookup,out,source,bundle,apks):
             history.mkdir(parents=True)
             for f in directory.iterdir():
                 if f.is_file():f.rename(history/f.name)
+    admission_cache=out/("source-admission-"+hashlib.sha256(json.dumps(session["source"]).encode()).hexdigest()[:20])
+    if measured is None and admission_cache.is_dir():
+        import shutil
+        previous=ci_resume.read(admission_cache/"proof.json")
+        require(previous["source"]==source and previous["bundle"]==seal["bundle"] and previous["apks"]==apks and
+            previous["guest"]==guest and previous["workload"]==session["source"] and previous["raw"]==file_hashes(admission_cache),
+            "wrong shared source admission identity")
+        for ext in ("txt","log"):shutil.copyfile(admission_cache/("session."+ext),directory/("session."+ext))
+        measured=parse_session(directory,session,lookup)
+        require(all(r["status"]==CAPABILITY_STATUS for r in measured.values()),"admission cache contains playback")
+        ci_resume.dump(manifest,dict(seal,raw=file_hashes(directory)))
     if measured is None:
         for pkg in ("app.apexview_custom","app.apexview_custom.test"):
             rust.adb("shell","am","force-stop",pkg,check=False)
@@ -144,6 +189,8 @@ def run_session(session,lookup,out,source,bundle,apks):
             "-e","planIHudMetrics","true","-e","pitwallClearEmulatorCodecProof","true",
             "-e","planISequence",",".join(":".join(x) for x in session["windows"]),rust.RUNNER]
         if session["protocol"]=="short-v1":command[-1:-1]=["-e","planIShortProtocol","true"]
+        if quality=="mixed" and all(lookup[j].get("trace_schema",1)>=4 for j in session["jobs"]):
+            command[-1:-1]=["-e","planISourceAdmission","true"]
         print("START",session["id"],session["source"],len(session["windows"]),flush=True)
         with (directory/"session.log").open("w") as log:
             logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I",
@@ -161,6 +208,12 @@ def run_session(session,lookup,out,source,bundle,apks):
                 except subprocess.TimeoutExpired:logger.kill();logger.wait()
         measured=parse_session(directory,session,lookup)
         ci_resume.dump(manifest,dict(seal,raw=file_hashes(directory)))
+        if measured and all(r["status"]==CAPABILITY_STATUS for r in measured.values()):
+            import shutil
+            admission_cache.mkdir(exist_ok=False)
+            for ext in ("txt","log"):shutil.copyfile(directory/("session."+ext),admission_cache/("session."+ext))
+            ci_resume.dump(admission_cache/"proof.json",dict(source=source,bundle=seal["bundle"],apks=apks,
+                guest=guest,workload=session["source"],raw=file_hashes(admission_cache)))
     # Only a fully sealed session may produce logical shard records. A shared
     # control is a reference to the same observation, not a new measurement.
     for jid in session["jobs"]:

@@ -215,5 +215,7 @@ def comparison_report(jobs,results,historical):
             screen_activation_issues=sorted({x for r in screened for x in r.get("activation_issues",[])}),
             repeat=a.get("repeat"),endurance=a.get("endurance"),issues=sorted(set(issues)),
             status="INCONCLUSIVE_OR_ESCALATE" if issues else "MATCHED_EMULATOR_EVIDENCE_ONLY"))
+    from plan_i_gpu import comparison_ledger
     return dict(matched_qualification=paired,screen_comparisons=screens,candidate_reviews=candidates,
+        feature_contrasts=comparison_ledger(jobs,results),
         thresholds="HISTORICAL_EXPLORATORY_GUARDRAILS_NOT_DEVICE_SLA",physical_promotion=False)

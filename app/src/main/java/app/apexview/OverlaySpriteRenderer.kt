@@ -407,6 +407,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         if (activeSurface === surface) ticker.invalidateScene()
     }
+    internal val proofRole:String get()=role
     fun atlasProof(): OverlayAtlasProof = (worker?.atlasProof() ?: OverlayAtlasProof()).copy(
         coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit

@@ -7,6 +7,20 @@ import emulator_shards
 import plan_i_reuse
 import rust_feed_benchmark as rust
 
+def clear_oracles(path,required=False):
+    import math
+    rows={}
+    for line in Path(path).read_text(errors="replace").splitlines():
+        if "PLAN_I_CLEAR_ORACLE " not in line:continue
+        x=rust.fields(line);host=x["host"]
+        rust.require(host not in rows and host in ("CONTROL","RAW","COMBINED_RAW","HWUI","COMBINED_HWUI"),"invalid clear oracle host")
+        rust.require(x["settledParity"]=="PASS" and x["qualification"]=="CLEAR_SCREENSHOT_PROXY_NOT_SCANOUT","wrong clear oracle qualification")
+        values={k:float(x[k]) for k in ("forwardCorrectUpperMs","backwardCorrectUpperMs")}
+        rust.require(all(math.isfinite(v) and v>=0 for v in values.values()),"invalid oracle latency")
+        rows[host]=dict(values,qualification=x["qualification"],settledParity=x["settledParity"])
+    if required or rows:rust.require(set(rows)=={"CONTROL","RAW","COMBINED_RAW","HWUI","COMBINED_HWUI"},"incomplete clear oracle coverage")
+    return rows
+
 def verify(root,source,bundle,apks,kinds):
     root=Path(root);errors=[];records=collections.defaultdict(list)
     expected={}
@@ -24,7 +38,8 @@ def verify(root,source,bundle,apks,kinds):
                     filename=f"{name}-{scope or 'none'}-{proof or 'none'}.txt"
                     records[name].append(dict(test_class=name,profile=data["profile"],mode=data["mode"],
                         scope=scope,proof=proof,footer=footer,raw_sha256=data["gate_reports"][filename],
-                        source=source,bundle=bundle,worker=worker,qualification="EXACT_RAW_TEST_CLASS_PASS_NOT_REQUIREMENT_SIGNOFF"))
+                        source=source,bundle=bundle,worker=worker,status="PASS",qualification="EXACT_RAW_TEST_CLASS_PASS_NOT_REQUIREMENT_SIGNOFF",
+                        clear_oracles=clear_oracles(p.parent/"pitwall-gate-reports"/filename) if name=="HudPanelParityAndroidTest" else {}))
         except (ValueError,KeyError,OSError,TypeError,StopIteration) as exc:
             errors.append(dict(worker=worker,reason=str(exc)))
     return dict(classes=dict(records),errors=errors,expected_workers=len(expected),
@@ -66,6 +81,9 @@ def recover_units(repo,run,source):
 
 def main():
     import sys
+    if len(sys.argv)==3 and sys.argv[1]=="oracle":
+        clear_oracles(sys.argv[2],required=True)
+        return 0
     root,source,bundle,out=sys.argv[1:]
     result=verify(root,source,bundle,ci_resume.actual_apks(),("g0critical","g0perf","g0soak"))
     ci_resume.dump(Path(out),result)
