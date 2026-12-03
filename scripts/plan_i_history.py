@@ -150,6 +150,8 @@ def recover(repo,out):
         historical_metrics_only=True,rows=rows,stage_disposition=stage_disposition,pilot=pilot,
         rejected=rejected,decision=historical_decision,
         complete=canonical==954 and len(stage_disposition)==53 and all(r["status"]=="GREEN_RAW_REVALIDATED" for r in stage_disposition),
+        green_raw_revalidated_groups=sum(r["status"]=="GREEN_RAW_REVALIDATED" for r in stage_disposition),
+        outstanding_stage_cases=sum(r["expected"]-r.get("observed",0) for r in stage_disposition),
         architecture_decision="NOT_READY")
     ci.dump(out/"historical-index.json",result)
     return result

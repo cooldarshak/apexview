@@ -22,8 +22,9 @@ STAGES=("priority_tv","priority_phone","breadth","repeat","endurance")
 # User-approved scope: preserve HUD-only and use only 1/4/8 video feeds.
 VIDEO_FEEDS=(1,4,8)
 
-def trace_metrics(lines,scope,speeds=("1x","15x")):
-    stages={}; ends={}; samples=collections.defaultdict(list)
+def trace_metrics(lines,scope,speeds=("1x","15x"),schema=1):
+    import math
+    stages={}; ends={}; samples=collections.defaultdict(list); quality={}
     for line in lines:
         if "PLAN_I_STAGE " in line:
             x=rust.fields(line); key=(x["phase"],x["owner"])
@@ -35,16 +36,27 @@ def trace_metrics(lines,scope,speeds=("1x","15x")):
             rows=[list(map(int,s.split(":"))) for s in x["values"].split(",")]
             require(all(len(row)==4 and row[0]>=0 and row[1]>=0 for row in rows),"invalid HUD sample")
             samples[key].extend(rows)
+        elif "PLAN_I_QUALITY " in line:
+            x=rust.fields(line); key=(x["phase"],x["owner"])
+            require(key not in quality,"duplicate HUD quality")
+            n,bad=int(x["count"]),int(x["failures"])
+            total,maximum=float(x["total"]),float(x["max"])
+            require(n>0 and 0<=bad<=n and math.isfinite(total) and math.isfinite(maximum) and
+                0<=maximum<=total+1e-8 and total<=n*maximum+1e-8*max(1,total),"invalid HUD quality aggregate")
+            quality[key]=dict(phase=key[0],owner=key[1],count=n,failures=bad,total=total,max=maximum,mean=total/n)
         elif "PLAN_I_END " in line:
             x=rust.fields(line);require(x["phase"] not in ends,"duplicate HUD phase")
             ends[x["phase"]]=x
     require(set(ends)==set(speeds) and all(k[0] in speeds for k in stages),"missing or extra HUD phases")
     require(set(samples)==set(stages),"raw/stage identity mismatch")
+    require(all(k[0] in speeds for k in quality),"unexpected HUD quality phase")
     result=[]
     for phase,end in ends.items():
         phase_stages=[(k,v) for k,v in stages.items() if k[0]==phase]
         require(int(end["owners"])==len(phase_stages) and int(end["elapsedNs"])>0,"HUD phase count")
         require(int(end.get("rejected","0"))==0,"HUD trace owner overflow")
+        if schema>=3:
+            require(int(end["qualityOwners"])==sum(k[0]==phase for k in quality)<=32,"HUD quality owner count")
         require(end["physicalPresent"]=="UNAVAILABLE","unqualified present claim")
         for key,x in phase_stages:
             raw=samples[key]
@@ -56,7 +68,9 @@ def trace_metrics(lines,scope,speeds=("1x","15x")):
                 qualification="DRAW_OR_SUBMIT_PROXY_NOT_SCANOUT"))
         if scope!="OFF":
             require(bool(phase_stages),"HUD active scope without trace")
-    return dict(phases=ends,stages=result,physical_display="UNAVAILABLE",raw_samples="SEALED_LOG")
+    result=dict(phases=ends,stages=result,physical_display="UNAVAILABLE",raw_samples="SEALED_LOG")
+    if schema>=3:result["quality"]=list(quality.values())
+    return result
 
 def additional_hud_evidence(lines,scope):
     import math
@@ -184,7 +198,7 @@ def extended_inventory():
                             j.update(id="v2-"+j["id"],tier="plan_i_v2",protocol="short-v1")
                             jobs.append(j)
     require(len({j["id"] for j in jobs})==len(jobs),"extended inventory duplicate")
-    return [dict(j,trace_schema=2) for j in jobs]
+    return [dict(j,trace_schema=3) for j in jobs]
 
 def stage(j):
     if j.get("pilot"):return "priority_tv" if j["profile_id"]=="tv31-lowram" else "priority_phone"
@@ -305,12 +319,12 @@ def parse_hud_only(directory,job,case):
     retired=rust.one(lines,"PLAN_I_HUD_RETIRED ")
     mem=[rust.fields(l) for l in lines if "PLAN_I_HUD_MEMORY " in l]
     require(len(mem)==6*len(rust.speeds(job)) and all(k in retired for k in rust.REQUIRED_MEM),"HUD-only memory evidence missing")
-    trace=trace_metrics(lines,job["scope"],rust.speeds(job))
+    trace=trace_metrics(lines,job["scope"],rust.speeds(job),job.get("trace_schema",1))
     require(all(int(x["elapsedNs"])>=rust.phase_ms(job,case)*1000000 for x in trace["phases"].values()),"HUD phase too short")
     require(int(row["peakPssKiB"])>=max(int(m["pssKiB"]) for m in mem),"HUD-only peak")
     return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
         hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace,
-        **({"hud_oracles":additional_hud_evidence(lines,job["scope"])} if job.get("trace_schema")==2 else {}))
+        **({"hud_oracles":additional_hud_evidence(lines,job["scope"])} if job.get("trace_schema",1)>=2 else {}))
 
 def collect_results(raw,p,jobs,origin_by_worker=None):
     source=p["source"]
@@ -318,7 +332,7 @@ def collect_results(raw,p,jobs,origin_by_worker=None):
     expected={j["id"]:j for j in jobs};seen=set();results=[];errors=[]
     all_lookup={j["id"]:j for j in p["jobs"]}
     session_inventory={s["id"]:s for s in p["continuous_sessions"]}
-    parsed_sessions={};observation_ids=set()
+    parsed_sessions={};session_hashes={};observation_ids=set()
     for path in sorted(Path(raw).glob("*/rust-feed-*/shard.json")):
         try:
             d=ci_resume.read(path);j=d["job"];jid=j["id"]
@@ -340,6 +354,7 @@ def collect_results(raw,p,jobs,origin_by_worker=None):
                             seal["guest"]==d["guest"] and seal["session"]==session and seal["raw"]==continuous.file_hashes(directory),
                             "continuous raw/session identity mismatch")
                     parsed_sessions[cache_key]=continuous.parse_session(directory,session,all_lookup)
+                    session_hashes[cache_key]=seal["raw"]
             elif continuous.eligible(j):raise ValueError("missing continuous proof")
             require(d["expected"]==cases and len(d["records"])==len(cases),"wrong group inventory")
             for i,c in enumerate(cases):
@@ -353,7 +368,7 @@ def collect_results(raw,p,jobs,origin_by_worker=None):
                         measured=rust.parse_case(path.parent,j,c)
                     require(all(rec[k]==v for k,v in measured.items()),"sealed measurement mismatch")
                     if session is not None:observation_ids.add(measured["observation_id"])
-                    raw_digest=continuous.file_hashes(directory) if session is not None else rec["raw"]
+                    raw_digest=session_hashes[cache_key] if session is not None else rec["raw"]
                     origin=dict(provenance=origin_by_worker.get(path.parent.parent.name,{}),worker=path.parent.parent.name,group=jid)
                     if session is not None:origin["group"]=session["id"]
                     results.append(dict(job=j,case=c,**measured,
@@ -363,8 +378,12 @@ def collect_results(raw,p,jobs,origin_by_worker=None):
                         raw_digest=raw_digest,guest=d["guest"],origin=origin,hud_metrics=evidence.hud_metrics(measured)))
                 except Exception as ex:results.append(dict(job=j,case=c,status="FAIL",error=str(ex)))
         except Exception as ex:errors.append(str(ex))
-    for jid in sorted(set(expected)-seen):
-        results.extend(dict(job=expected[jid],case=c,status="MISSING") for c in rust.cases(expected[jid]))
+    emitted={(r["job"]["id"],r["case"]["id"]) for r in results}
+    for jid,j in sorted(expected.items()):
+        for c in rust.cases(j):
+            if (jid,c["id"]) not in emitted:
+                results.append(dict(job=j,case=c,status="FAIL" if jid in seen else "MISSING",
+                    error="GROUP_VALIDATION_FAILED" if jid in seen else "NO_RAW_GROUP"))
     return results,errors,observation_ids
 
 def report(raw,selection,source,out,stage_name=None,worker=None):

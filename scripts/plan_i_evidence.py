@@ -92,6 +92,8 @@ def matched(job,rows):
             a.get("observation_id") is not None or b.get("observation_id") is not None or
             rust.publication_label(a)!=rust.publication_label(b)):
             issues.append("UNMATCHED_MEASUREMENT_CONDITIONS");continue
+        for measured in (a,b):
+            if hud_metrics(measured)["geometry_violations"]:issues.append("MAP_GEOMETRY_VIOLATION")
         publication=rust.publication_label(a,b)
         if publication==rust.BUFFERED_1X:issues.append("BUFFERED_1X_NOT_LIVE_STITCHING")
         order=[c["variant"] for c in expected if c["block"]==block]
@@ -146,7 +148,7 @@ def screen_comparisons(job,rows):
             deltas["hud_cpu_ms"]=metric_delta(r["metrics"],ref["metrics"],"cpuMs","relative")
         out.append(dict(job=job["id"],candidate=r["case"]["variant"],control=job["control_variant"],
             workload=workload(job),deltas=deltas,qualification="SCREEN_ONLY_NOT_INDEPENDENT_REPEATS",
-            publication=rust.publication_label(r,ref)))
+            publication=rust.publication_label(r,ref),candidate_hud=hud_metrics(r),control_hud=hud_metrics(ref)))
     return out
 
 def hud_metrics(row):
@@ -163,7 +165,18 @@ def hud_metrics(row):
             p50_upper_ns=number(x.get("p50UpperNs")),p95_upper_ns=number(x.get("p95UpperNs")),
             p99_upper_ns=number(x.get("p99UpperNs")),samples=number(x.get("stored")),
             truncated=number(x.get("truncated")),qualification=stage["qualification"]))
-    return dict(stages=out,actual_visible_fps="UNAVAILABLE",motion_error="UNAVAILABLE",
+    for stage in out:
+        for k in ("p50_upper_ns","p95_upper_ns","p99_upper_ns"):
+            if stage[k] is not None and stage[k]<0:stage[k]=None
+    oracles=row.get("hud_oracles",{})
+    calibration=[(int(b["enabledNs"])-int(b["disabledNs"]))/int(b["calls"]) for b in oracles.get("calibration",[])]
+    quality=trace.get("quality",[])
+    return dict(stages=out,quality=quality,geometry_violations=sum(q["failures"] for q in quality
+                if q["owner"].startswith("map-label-") or q["owner"]=="map-dot-lag-px"),
+                calibration_ns_per_call=statistics.median(calibration) if calibration else None,
+                calibration_qualification="MICROBENCHMARK_NOT_FRAME_OVERHEAD",
+                source_coordinate_oracle=oracles.get("map_oracle"),
+                actual_visible_fps="UNAVAILABLE",motion_error="UNAVAILABLE",
                 event_to_visible_latency="UNAVAILABLE",physical_present="UNAVAILABLE")
 
 def comparison_report(jobs,results,historical):
@@ -194,6 +207,7 @@ def comparison_report(jobs,results,historical):
         screened=screen_results[k]
         if k in planned_screens and not screened:issues.append("SCREEN_NOT_EXECUTED")
         if screened and not any(active(r) for r in screened):issues.append("NO_ACTIVE_SCREEN_OBSERVATION")
+        if any(hud_metrics(r)["geometry_violations"] for r in screened):issues.append("MAP_GEOMETRY_VIOLATION")
         if k not in qualified:issues.append("SCREEN_ONLY_NO_PREDECLARED_REPEAT_STRESS_NONPROMOTION")
         candidates.append(dict(workload=list(k[:-1]),candidate=k[-1],historical_inconclusive=k in historical_set,
             screened_cases=len(screened),active_screen_cases=sum(active(r) for r in screened),

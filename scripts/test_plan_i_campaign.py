@@ -109,3 +109,13 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual("682",campaign.additional_hud_evidence(lines+[oracle],"BOTH")["map_oracle"]["points"])
         with self.assertRaises(ValueError):campaign.additional_hud_evidence(lines+[oracle.replace("0.01","nan")],"MAP")
         with self.assertRaises(ValueError):campaign.additional_hud_evidence(lines[:2]+[lines[0]],"OFF")
+
+    def test_quality_schema_preserves_counts_and_rejects_corruption(self):
+        q="PLAN_I_QUALITY phase=1x owner=map-label-clipped count=4 failures=1 total=1.0 max=1.0"
+        end="PLAN_I_END phase=1x owners=0 qualityOwners=1 elapsedNs=10 physicalPresent=UNAVAILABLE"
+        row=campaign.trace_metrics([q,end],"OFF",("1x",),3)["quality"][0]
+        self.assertEqual((4,1,.25),(row["count"],row["failures"],row["mean"]))
+        for broken in ([q,q,end],[q.replace("failures=1","failures=5"),end],
+                       [q.replace("total=1.0","total=NaN"),end],[end],
+                       [q,end.replace("qualityOwners=1","qualityOwners=0")]):
+            with self.assertRaises(ValueError):campaign.trace_metrics(broken,"OFF",("1x",),3)

@@ -1069,14 +1069,14 @@ class OverlayProductionComparisonAndroidTest {
             }
         }
         val initial = remember(motion) { motion.carsAt(0L).map { Car(it.number, it.x, it.y, it.state) } }
-        var historyTower by remember(timing) { mutableStateOf<TowerSample?>(null) }
+        var historyTower by remember(timing) { mutableStateOf<Pair<Long,TowerSample>?>(null) }
         if (historyProof && scope.tower) LaunchedEffect(timing) {
             val sampler = OverlayTowerSampler(timing, OverlayPerformanceProbe("history50-tower"), nativeRequested = true)
             val speeds = timing.speeds
             while (true) {
                 val at = position.longValue
                 val next = withContext(Dispatchers.Default) { sampler.sample(at, speeds) }
-                if (historyTower !== next) historyTower = next
+                if (historyTower?.second !== next) historyTower = at to next
                 delay(250L)
             }
         }
@@ -1118,10 +1118,10 @@ class OverlayProductionComparisonAndroidTest {
         val towerContent: @Composable (Modifier)->Unit = { modifier ->
             Column(modifier) {
                 if (scope.tower && historyProof) {
-                    historyTower?.let { sample ->
+                    historyTower?.let { (sampleTime,sample) ->
                         TimingTowerContents(timing, sample.rows, sample.header, sample.tyres, sample.speeds,
                             "1", "km/h", true, normalizedSectors = sample.normalizedSectors,
-                            rendererMode = towerMode, rowOffscreen = rowOffscreen) {}
+                            rendererMode = towerMode, rowOffscreen = rowOffscreen, sampleMediaTimeMs=sampleTime) {}
                     }
                 } else if (scope.tower) {
                 val rows = timing.drivers.values.mapIndexed { index, driver ->

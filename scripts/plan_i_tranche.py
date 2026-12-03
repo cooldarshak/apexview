@@ -263,6 +263,13 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     prior_root=Path(prior_root)
     require(ci.read(prior_root/"prior-index.json")==p["prior"],"prior index changed")
     current_origins={}
+    assigned={jid:"plan-i-v2-worker-"+stage+"-"+worker["id"]
+              for stage,matrix in p["schedule"]["matrices"].items()
+              for worker in matrix["include"] for jid in worker["jobs"]}
+    require(set(assigned)=={j["id"] for j in p["jobs"]},"worker assignment mismatch")
+    for path in Path(raw).glob("*/rust-feed-*/shard.json"):
+        jid=ci.read(path)["job"]["id"]
+        require(assigned.get(jid)==path.parent.parent.name,"wrong worker artifact for "+jid)
     if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GH_TOKEN"):
         run=int(os.environ["GITHUB_RUN_ID"]);repo=os.environ["GITHUB_REPOSITORY"]
         artifacts=ci.artifact_catalog(ci.list_all(repo,run,"artifacts"))
@@ -272,6 +279,8 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
                 name="plan-i-v2-worker-"+stage+"-"+worker["id"]
                 matches=[j for j in jobs if j["name"]=="Plan I "+stage+" "+worker["id"]]
                 require(len(matches)==1 and name in artifacts,"missing current worker job/artifact provenance: "+name)
+                require(matches[0]["status"]=="completed" and matches[0]["conclusion"]=="success",
+                        "worker did not complete successfully: "+name)
                 if len(matches)==1 and name in artifacts:
                     a=artifacts[name]
                     current_origins[name]=dict(run=run,attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
@@ -366,6 +375,10 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
         for name,row in summary["requirements"].items():
             writer.writerow(dict(requirement=name,**{k:row[k] for k in cols[1:]}))
     summary["fixture_limits"]=[dict(quality="fhd1088",feeds=8,status="UNSUPPORTED_FIXTURE",reason="Only four validated FHD camera assets; never substitute repeated or SD inputs")]
+    summary["full_evidence_complete"]=bool(ledger) and not errors and all(r["status"]=="PASS" for r in ledger)
+    summary["remaining_cases"]=sum(r["status"]!="PASS" for r in ledger)
+    summary["activation_counts"]=dict(collections.Counter(r.get("activation","NOT_EXECUTED") for r in combined))
+    summary["decision_gate"]="PHYSICAL_AND_FUNCTIONAL_ACCEPTANCE_REQUIRED"
     ci.dump(out/"summary.json",summary)
     print(json.dumps({k:summary[k] for k in ("planned_full","planned_fresh","fresh_counts","reused_cases","counts","errors")}))
     return not errors and len(fresh)==p["planned_cases"] and all(r["status"]=="PASS" for r in fresh)

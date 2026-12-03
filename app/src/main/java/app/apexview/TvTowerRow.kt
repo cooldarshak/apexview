@@ -44,7 +44,7 @@ internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, onClick: () -> Unit,
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
     val watch=if(onVisualInteraction==null)Modifier else Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value?.invoke()}.pointerInput(Unit){
@@ -158,7 +158,13 @@ internal fun TvTowerRow(
         }
         // On hardware, changedRegions=0 means all three RenderNodes were
         // replayed with NO Kotlin text measuring or per-sector draw commands.
-        drawProbe?.record(System.nanoTime() - startedNs, 3, changedRegions)
+        val elapsed=System.nanoTime()-startedNs
+        drawProbe?.record(elapsed, 3, changedRegions,mediaTimeMs=sampleMediaTimeMs)
+        if(PlanIHudTrace.enabled()){
+            PlanIHudTrace.quality("tower-row-dirty-regions",changedRegions.toDouble())
+            PlanIHudTrace.quality("tower-row-idle-replay",if(changedRegions==0)1.0 else 0.0)
+            if(changedRegions>0)PlanIHudTrace.record("tower-dirty-row",elapsed,3,changedRegions,sampleMediaTimeMs)
+        }
     }
         }
     }
@@ -381,7 +387,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         if (unit <= 0f) return
         val tracing=PlanIHudTrace.enabled()
         val startedNs=if(tracing)System.nanoTime() else 0L
-        var newAssets=0
+        var newAssets=0; var assetsUsed=0
         val content = textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
         fun appendRegion(region:Int,part:Int,visual:Any,left:Int,right:Int,paintPart:Int=part) {
@@ -413,6 +419,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                         iterator.remove()
                     }
                 }
+                if(tracing)assetsUsed++
                 out += OverlaySpritePlacement(a, offset.toFloat(), top.toFloat(),
                     clip=if(guard>0)OverlaySpriteClip(x.toFloat(),top.toFloat(),end.toFloat(),(top+height).toFloat()) else null)
                 x = end
@@ -446,6 +453,13 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         }
         appendRegion(1,-1,keys.sectors,floor(200f*unit).toInt(),ceil(332f*unit).toInt())
         appendRegion(2,-1,keys.tyre,floor(330f*unit).toInt(),ceil(361f*unit).toInt())
-        if(tracing)PlanIHudTrace.record("tower-sprite-visible-row",System.nanoTime()-startedNs,1,newAssets,null)
+        if(tracing){
+            val elapsed=System.nanoTime()-startedNs
+            PlanIHudTrace.record("tower-sprite-visible-row",elapsed,assetsUsed,newAssets,null)
+            PlanIHudTrace.quality("tower-sprite-cell-cache-misses",newAssets.toDouble())
+            PlanIHudTrace.quality("tower-sprite-cell-reuses",(assetsUsed-newAssets).toDouble())
+            PlanIHudTrace.quality("tower-sprite-idle-row",if(newAssets==0)1.0 else 0.0)
+            if(newAssets>0)PlanIHudTrace.record("tower-dirty-sprite-row",elapsed,assetsUsed,newAssets,null)
+        }
     }
 }

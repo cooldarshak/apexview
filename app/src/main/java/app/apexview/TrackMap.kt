@@ -848,6 +848,16 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             underlineInset = underlineInset)
         names to cells
     }
+    // Project only during opted-in measurement, never on the normal path.
+    val auditOutline = remember(fit,timing.outline) { lazy {
+        val raw=timing.outline
+        FloatArray(raw.size).also { result ->
+            for(i in raw.indices step 2){
+                val p=fit.map(raw[i],raw[i+1])
+                result[i]=p.x;result[i+1]=p.y
+            }
+        }
+    } }
     val labelPaint = remember { DriverLabelPaintBuffer() }
     val sharedClock=LocalHudMediaClock.current
     val dotMotion = remember(fit, timing.radioBase, timing.startUtcMs) { MapDotMotion() }
@@ -1033,6 +1043,12 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val labels = ArrayList<OverlaySpritePlacement>(32)
                 fun add(number: String, state: LapState, raw: Offset) {
                     val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
+                    if(PlanIHudTrace.enabled() && mediaTime%320L<40L){
+                        val label=names[number]
+                        if(label!=null)exteriorLabels.audit(number,p.x,p.y,label.size.width,label.size.height,
+                            with(density){0.5.dp.toPx()},auditOutline.value)
+                        else PlanIHudTrace.quality("map-label-present",0.0,true)
+                    }
                     markerScene.add(number, state, Offset(p.x, p.y), number == stop?.number, markers, labels)
                 }
                 if (moving != null) {
@@ -1103,7 +1119,13 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             labelPaint.clear()
             fun driverLabel(number: String, p: Offset, alpha: Float) {
                 if (foregroundMode == TrackForegroundMode.DOTS_ONLY) return
-                val label = names[number] ?: return
+                val label = names[number]
+                if(PlanIHudTrace.enabled() && mediaTime%320L<40L){
+                    if(label!=null)exteriorLabels.audit(number,p.x,p.y,label.size.width,label.size.height,
+                        0.5.dp.toPx(),auditOutline.value)
+                    else PlanIHudTrace.quality("map-label-present",0.0,true)
+                }
+                if(label==null)return
                 val cell = exteriorLabels.place(number, p.x, p.y) ?: return
                 // Reference geometry: fixed horizontal team-colour underline,
                 // left-aligned white text and a white diagonal to the dot.

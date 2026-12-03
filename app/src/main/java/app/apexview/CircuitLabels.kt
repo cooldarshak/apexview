@@ -29,6 +29,21 @@ internal class CircuitLabels(
         return LabelCell(x - diagonalX - labelWidth,
             y - diagonalY - labelHeight + underlineInset, labelWidth, labelHeight)
     }
+    /** Diagnostic only: compare the actual text rectangle in screen coordinates.
+     * Uses the same placement as the renderer and never changes its geometry. */
+    fun audit(number:String,x:Float,y:Float,textWidth:Int,textHeight:Int,padding:Float,projected:FloatArray){
+        if(!PlanIHudTrace.enabled())return
+        val c=place(number,x,y)
+        PlanIHudTrace.quality("map-label-present",if(c==null)0.0 else 1.0,c==null)
+        if(c==null)return
+        val text=LabelCell(c.x,c.y+c.h-underlineInset-textHeight-padding,textWidth.toFloat(),textHeight.toFloat())
+        val overlap=!clearsTrack(projected,text,0f)
+        val clipped=text.x<0f||text.y<0f||text.x+text.w>width||text.y+text.h>height
+        PlanIHudTrace.quality("map-label-track-overlap",if(overlap)1.0 else 0.0,overlap)
+        PlanIHudTrace.quality("map-label-clipped",if(clipped)1.0 else 0.0,clipped)
+        val error=kotlin.math.hypot((x-c.x-c.w-diagonalX).toDouble(),(y-(c.y+c.h-underlineInset)-diagonalY).toDouble())
+        PlanIHudTrace.quality("map-label-diagonal-error-px",error,error>0.01)
+    }
     companion object {
         /** Segment/expanded-rectangle intersection. Boundary contact is unsafe. */
         private fun touches(ax: Float, ay: Float, bx: Float, by: Float,

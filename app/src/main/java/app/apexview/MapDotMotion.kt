@@ -28,6 +28,8 @@ internal class MapDotMotion {
             return next
         }
         val dt = time - old.time
+        val previousX=old.x; val previousY=old.y
+        val rawDx=x-old.rawX; val rawDy=y-old.rawY
         if (dt > 0L && dt <= 350L && maxLagPx > 0f) {
             // Normally every driver shares this frame's exact dt. Compute the
             // expensive exponential once without quantizing media time.
@@ -46,6 +48,17 @@ internal class MapDotMotion {
             // A new immutable timing publication can correct coordinates at
             // the same paused playback time. Do not freeze the old point.
             old.x = x; old.y = y
+        }
+        if(PlanIHudTrace.enabled()){
+            val lag=kotlin.math.hypot((old.x-x).toDouble(),(old.y-y).toDouble())
+            PlanIHudTrace.quality("map-dot-lag-px",lag,lag>maxLagPx.coerceAtLeast(0f)+0.001)
+            if(dt>0L && dt<=350L){
+                val step=kotlin.math.hypot((old.x-previousX).toDouble(),(old.y-previousY).toDouble())
+                val expected=kotlin.math.hypot(rawDx.toDouble(),rawDy.toDouble())
+                val residual=kotlin.math.hypot((old.x-previousX-rawDx).toDouble(),(old.y-previousY-rawDy).toDouble())
+                PlanIHudTrace.quality("map-dot-step-residual-px",residual)
+                if(expected>0.001)PlanIHudTrace.quality("map-dot-advancing-step-px",step,step<=0.001)
+            }
         }
         old.rawX = x; old.rawY = y
         old.time = time; old.frame = frame

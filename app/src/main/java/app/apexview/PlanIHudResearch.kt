@@ -65,7 +65,12 @@ internal object PlanIHudTrace {
             return -1L
         }
     }
+    private class Quality {
+        var count=0L; var failures=0L; var total=0.0; var max=0.0
+        fun add(value:Double,bad:Boolean){count++; if(bad)failures++; total+=value; max=maxOf(max,value)}
+    }
     private class Session(val phase:String,val started:Long){
+        val quality=LinkedHashMap<String,Quality>()
         val series=LinkedHashMap<String,Series>()
         var rejected=0L
     }
@@ -86,6 +91,15 @@ internal object PlanIHudTrace {
             series.add(System.nanoTime(),durationNs,count,changed,mediaMs)
         }
     }
+    @Synchronized fun quality(owner:String,value:Double,bad:Boolean=false){
+        val s=current?:return
+        if(!value.isFinite() || value<0.0){s.rejected++;return}
+        val q=s.quality[owner]?:run{
+            if(s.quality.size>=32){s.rejected++;return}
+            Quality().also{s.quality[owner]=it}
+        }
+        q.add(value,bad)
+    }
     @Synchronized fun cancel(){current=null}
     fun finish(){
         val s=synchronized(this){val value=checkNotNull(current);current=null;value}
@@ -98,6 +112,9 @@ internal object PlanIHudTrace {
                 Log.i("PitwallPlanI","PLAN_I_RAW phase=${s.phase} owner=$owner start=$start values=$data")
             }
         }
-        Log.i("PitwallPlanI","PLAN_I_END phase=${s.phase} owners=${s.series.size} rejected=${s.rejected} elapsedNs=$elapsed physicalPresent=UNAVAILABLE")
+        for((owner,q) in s.quality){
+            Log.i("PitwallPlanI","PLAN_I_QUALITY phase=${s.phase} owner=$owner count=${q.count} failures=${q.failures} total=${q.total} max=${q.max}")
+        }
+        Log.i("PitwallPlanI","PLAN_I_END qualityOwners=${s.quality.size} phase=${s.phase} owners=${s.series.size} rejected=${s.rejected} elapsedNs=$elapsed physicalPresent=UNAVAILABLE")
     }
 }
