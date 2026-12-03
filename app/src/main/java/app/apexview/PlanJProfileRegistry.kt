@@ -46,10 +46,9 @@ internal object PlanJProfileRegistry {
         fun productionErrors(): List<String> = dependencyErrors() + buildList {
             if (raw && map!=MapBackend.GLES && tower!=TowerBackend.GLES) add("RAW_REQUIRES_GLES")
             if (raw && panel!=PanelStrategy.INLINE) add("RAW_AND_HWUI_HOSTS_CANNOT_SHARE_PANEL")
-            if (combinedRaw) add("COMBINED_RAW_PRODUCTION_ADMISSION_PENDING")
-            if (panel == PanelStrategy.COMBINED) add("COMBINED_HOST_ADMISSION_PENDING")
+            if (combinedRaw && panel!=PanelStrategy.INLINE) add("COMBINED_RAW_REQUIRES_RAW_PANEL_STRATEGY")
             if (mapHosted && map !in setOf(MapBackend.COMPOSE,MapBackend.RETAINED_COMPOSE)) add("MAP_HOST_REQUIRES_COMPOSE_PAINTER")
-            if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
+            if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE,PanelStrategy.COMBINED) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
             val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
             if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
         }

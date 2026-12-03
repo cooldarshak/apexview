@@ -649,7 +649,10 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     val panel=if(role.startsWith("tower"))"tower" else "map"
     val rawReason=LocalPlanJRawReason.current
     val rawRequested=vector?.rawFor(panel)==true
-    val rawAllowed=rawRequested&&rawReason==null&&mode==OverlayRendererMode.GLES&&
+    val combined=LocalHudCombinedRaw.current
+    if(rawRequired&&combined!=null){HudCombinedRawMember(combined,role,modifier,source,onRawPresented);return}
+    val rawAllowed=rawRequested&&rawReason==null&&mode==OverlayRendererMode.GLES&& !LocalHudRawSuppressed.current &&
+        (vector?.combinedRaw!=true||combined!=null)&&
         (!(if(panel=="map")vector?.fullRawMap==true else vector?.fullRawTower==true)||rawRequired)
     val plain=mode==OverlayRendererMode.NATIVE && (if(role.startsWith("tower"))options.plainTower else options.plainMap)
     if(vector!=null){
@@ -674,7 +677,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                 AndroidView(factory={ctx->OverlayRawMarkerView(ctx,role,profile=vector,effective={a,i,d,s,h->
                     observed[1]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
                     qualify()
-                },failed={if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.fail(panel,"RAW_SURFACE_FAILURE")}})},
+                },failed={if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.fail(panel,"RAW_SURFACE_FAILURE",lease[0])}})},
                     modifier=modifier,onRelease={it.release()},update={view->
                         view.onPresentationChanged={shown->
                             if(!shown)observed[1]=0
@@ -695,11 +698,11 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s)||(vector.adpf&&!h))
                             scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
                         else scene.activate(panel,"GLES","swap_observed atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
-                    },failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE")})},
+                    },failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE",lease[0])})},
                     modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }else{
                 AndroidView(factory={ctx->OverlayNativeMarkerView(ctx,role,!plain,
-                    failed={if(scene.ownsPanel(panel,lease[0])){scene.fail(panel,"NATIVE_DRAW_FAILURE");onNativeFailure()}}, 
+                    failed={if(scene.ownsPanel(panel,lease[0])){scene.fail(panel,"NATIVE_DRAW_FAILURE",lease[0]);onNativeFailure()}}, 
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
                     firstDraw={hw->if(!scene.ownsPanel(panel,lease[0]))Unit
                         else if(!plain&&!hw)scene.unavailable(panel,"NATIVE_RENDER_NODE_UNAVAILABLE")
@@ -707,11 +710,6 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }
         }
-        return
-    }
-    val combined=LocalHudCombinedRaw.current
-    if(rawRequired && combined!=null){
-        HudCombinedRawMember(combined,role,modifier,source,onRawPresented)
         return
     }
     var glFailed by remember(mode) { mutableStateOf(false) }

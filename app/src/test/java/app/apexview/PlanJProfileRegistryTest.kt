@@ -31,7 +31,9 @@ class PlanJProfileRegistryTest {
         assertTrue(map.productionErrors().isEmpty())
         assertTrue(separate.productionErrors().isEmpty())
         assertTrue(map.copy(map=PlanJProfileRegistry.MapBackend.GLES).productionErrors().isNotEmpty())
+        assertTrue(separate.copy(panel=PlanJProfileRegistry.PanelStrategy.COMBINED).productionErrors().isEmpty())
         assertTrue(map.copy(panel=PlanJProfileRegistry.PanelStrategy.COMBINED).productionErrors().isNotEmpty())
+        assertTrue(PlanJProfileRegistry.Vector(map=PlanJProfileRegistry.MapBackend.GLES,tower=PlanJProfileRegistry.TowerBackend.GLES,raw=true,fullRawMap=true,fullRawTower=true,combinedRaw=true).productionErrors().isEmpty())
     }
     @Test fun granularIsDistinctAndInvalidVectorsAreRejected() {
         val r = PlanJProfileRegistry

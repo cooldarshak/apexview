@@ -175,8 +175,9 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val heightRange = app.towerHeightRange(height)
     val maxTowerHeight = with(density) { heightRange.endInclusive.toDp() }
     val scene=LocalPlanJScene.current
-    val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI
-    val hostReason=if(wantsHost){if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJTowerHostReason(app)} else null
+    val combined=LocalPlanJCombinedHwui.current
+    val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI && !combined
+    val hostReason=if(wantsHost){if(scene?.vector?.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJTowerHostReason(app)} else null
     val ownsBackdrop=wantsHost && hostReason==null
     val rawReason=if(scene?.vector?.rawFor("tower")==true){
         if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
@@ -280,7 +281,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming,admissionReason:Str
     val scene=LocalPlanJScene.current
     val vector=scene?.vector
     val backend=vector?.tower
-    val wantsHost=backend==PlanJProfileRegistry.TowerBackend.HWUI
+    val wantsHost=backend==PlanJProfileRegistry.TowerBackend.HWUI&&!LocalPlanJCombinedHwui.current
     val hostReason=if(wantsHost)admissionReason else null
     if(wantsHost && hostReason!=null)androidx.compose.runtime.SideEffect{scene?.unavailable("tower",hostReason)}
     val rowsContent:@Composable ()->Unit={
@@ -309,7 +310,7 @@ private fun TimingTower(app: AppState, timing: SessionTiming,admissionReason:Str
                 if(it)scene.activate("tower","HWUI","hardware_frame_commit rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}")
                 else scene.unavailable("tower","HWUI_SURFACE_RETIRED")
             }},
-            onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE")},content=content)
+            onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE",lease[0])},content=content)
     }else content()
 }
 

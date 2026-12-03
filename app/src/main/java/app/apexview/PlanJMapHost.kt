@@ -33,7 +33,10 @@ internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
 internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,content:@Composable ()->Unit){
     val scene=LocalPlanJScene.current
     val vector=scene?.vector
-    if(scene==null || vector?.mapHosted!=true){content();return}
+    if(scene==null || vector?.mapHosted!=true || LocalPlanJCombinedHwui.current){content();return}
+    if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED){
+        SideEffect{scene.unavailable("map","COMBINED_HWUI_LAYOUT_NOT_ADMITTED")};content();return
+    }
     val reason=if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"else planJMapHostReason(app,controlsVisible)
     if(reason!=null){
         SideEffect{scene.unavailable("map",reason)}
@@ -48,5 +51,5 @@ internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,content:@Composab
         onPresented={shown->if(scene.ownsPanel("map",lease[0])){
             if(shown)scene.activate("map","HWUI_MAP","hardware_frame_commit painter=${vector.map.name}")
             else scene.unavailable("map","MAP_SURFACE_RETIRED")
-        }},onFailure={if(scene.ownsPanel("map",lease[0]))scene.fail("map","MAP_HOST_FAILURE")},content=content)
+        }},onFailure={if(scene.ownsPanel("map",lease[0]))scene.fail("map","MAP_HOST_FAILURE",lease[0])},content=content)
 }

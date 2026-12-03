@@ -559,7 +559,7 @@ internal fun PlanJRenderingSettings(app:AppState){
             SwitchRow("Complete raw tower",c.fullRawTower){change(c.copy(fullRawTower=it,combinedRaw=c.combinedRaw&&it))}
             SwitchRow("Combined raw surface",c.combinedRaw){change(c.copy(combinedRaw=it,fullRawMap=c.fullRawMap||it,fullRawTower=c.fullRawTower||it))}
         }
-        SettingsHint("Independent HWUI and raw GLES surfaces use the same production map/tower. Unsupported geometry or device capability is reported as fallback. Combined surface choices are not yet admitted.")
+        SettingsHint("Independent HWUI and raw GLES surfaces use the same production map/tower. Unsupported geometry or device capability is reported as fallback. Combined uses a single bounded surface where the complete panel region fits.")
     }
     val errors=draft.errors()
     if(errors.isNotEmpty())SettingsHint("Cannot apply: "+errors.joinToString())

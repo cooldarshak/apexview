@@ -21,7 +21,7 @@ import kotlin.math.abs
 /** Main-thread owner of exactly two bounded panel sources. The registered
  * renderer receives one immutable frame, with both panel clocks captured
  * once. No new video producer, no drawing into the video decoder surface. */
-internal class HudCombinedRawCoordinator {
+internal class HudCombinedRawCoordinator(private val requiredRoles:Set<String> = setOf("map","tower")) {
     private class Entry(val token:Any,var source:OverlaySpriteSource,var onPresented:(Boolean)->Unit,
         var position:Offset?=null,var width:Int=0,var height:Int=0,var time:Long=0L,var contentRevision:Long=Long.MIN_VALUE)
     private val entries=LinkedHashMap<String,Entry>(2)
@@ -35,7 +35,7 @@ internal class HudCombinedRawCoordinator {
     private fun invalidateLayout(){
         if(presented){presentation(false);onLayoutInvalidated()}
     }
-    private val roles=listOf("map","tower-full-raw")
+    private val roles=listOf("map","tower-full-raw").filter{if(it=="map")"map" in requiredRoles else "tower" in requiredRoles}
     private fun slot(role:String):String=when(role){
         "track-full-raw","edge-full-raw","pit-full-raw"->"map"
         "tower-full-raw"->role
@@ -91,13 +91,15 @@ internal class HudCombinedRawCoordinator {
         val o=origin
         val panels=roles.mapNotNull{entries[it]}
         val out=ArrayList<OverlaySpritePlacement>()
-        if(o!=null && panels.size==2 && panels.all{it.position!=null&&it.width>0&&it.height>0}){
+        if(o!=null && panels.size==roles.size && panels.isNotEmpty() && panels.all{it.position!=null&&it.width>0&&it.height>0}){
             val rectangles=panels.map{
                 val p=checkNotNull(it.position)-o
                 OverlaySpriteClip(p.x,p.y,p.x+it.width,p.y+it.height)
             }
-            val a=rectangles[0];val b=rectangles[1]
-            check(a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top){"overlapping raw HUD panels"}
+            if(rectangles.size==2){
+                val a=rectangles[0];val b=rectangles[1]
+                check(a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top){"overlapping raw HUD panels"}
+            }
             for((index,entry) in panels.withIndex()){
                 val rect=rectangles[index]
                 check(rect.left>=0&&rect.top>=0&&rect.right<=width&&rect.bottom<=height)

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
  * explicit flags. No production write to OverlayAtlasExperiment. */
 internal val LocalPlanJScene = compositionLocalOf<PlanJScene?> { null }
 internal val LocalPlanJSurfaceStable=compositionLocalOf{false}
+internal val LocalPlanJCombinedHwui=compositionLocalOf{false}
 /** Null means raw has passed the actual panel admission. Default denies it. */
 internal val LocalPlanJRawReason=compositionLocalOf<String?>{"RAW_PANEL_NOT_ADMITTED"}
 internal object PlanJRuntimeSnapshot {
@@ -85,14 +86,15 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private val pending=LinkedHashMap<String,String>()
     private var scheduled=false
     private var pendingFailure:String?=null
+    private var failureLease:Pair<String,Long>?=null
     private fun scheduleProof(){
         if(scheduled)return
         scheduled=true
         main.post{
             scheduled=false
             if(!active || rollback!=null){pending.clear();pendingFailure=null;return@post}
-            val failure=pendingFailure
-            pendingFailure=null
+            val failure=pendingFailure?.takeIf{failureLease?.let{(role,id)->ownsPanel(role,id)}!=false}
+            pendingFailure=null;failureLease=null
             if(failure!=null){
                 rollback=failure
                 evidence.clear();pending.clear();main.removeCallbacks(timeout)
@@ -122,8 +124,9 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         if(!active || rollback!=null || role !in expected)return
         offer(role,"FALLBACK:$reason")
     }
-    fun fail(role:String,reason:String){
-        if(!active || rollback!=null || pendingFailure!=null)return
+    fun fail(role:String,reason:String,lease:Long?=null){
+        if(!active || rollback!=null || pendingFailure!=null || (lease!=null&&!ownsPanel(role,lease)))return
+        failureLease=lease?.let{role to it}
         pendingFailure="$role:$reason"
         scheduleProof()
     }

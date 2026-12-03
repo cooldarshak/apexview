@@ -580,6 +580,9 @@ internal fun ViewerLayers(
         LaunchedEffect(localScene,settled){if(settled){delay(maxOf(screenMotionMs,chromeMotionMs).toLong()+48L);ready=true}}
         ready&&settled
     }else false
+    val combinedRequested=profile?.let{it.combinedRaw||it.panel==PlanJProfileRegistry.PanelStrategy.COMBINED}==true
+    val combinedGeometry=if(combinedRequested&&surfaceReady&&profile!=null&&requestedRoles==activeRoles)
+        planJCombinedAdmission(app,profile,activeRoles,width,height)else null
     val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current
     if(captureOwnership!=null){
@@ -718,9 +721,9 @@ internal fun ViewerLayers(
             }
             // Above every tile (their z grows by one per touch), below the controls.
             app.timing?.let { timing ->
-                AnimatedVisibility(!laptop, Modifier.fillMaxSize().zIndex(1e9f), enter = fadeIn(swap), exit = fadeOut(swap)) {
+                AnimatedVisibility(!laptop && combinedGeometry==null, Modifier.fillMaxSize().zIndex(1e9f), enter = fadeIn(swap), exit = fadeOut(swap)) {
                     if(transition.isRunning)BakedUnknownLayer()
-                    when (app.mapMode) {
+                    if(combinedGeometry==null)when (app.mapMode) {
                         MapMode.TRACK -> Box(Modifier.fillMaxSize()) { MapPanelView(app, timing) }
                         MapMode.PIT -> Box(Modifier.fillMaxSize()) { PitCircleView(app, timing) }
                         MapMode.EDGE -> Box(Modifier.fillMaxSize()) {
@@ -758,7 +761,7 @@ internal fun ViewerLayers(
             }
         }
         // Laptop mode has the tower below the hinge already.
-        if (app.towerOpen && !app.laptopActive && !app.trackLogoAnchored) app.timing?.takeIf { it.laps.isNotEmpty() }?.let { timing ->
+        if (combinedGeometry==null && app.towerOpen && !app.laptopActive && !app.trackLogoAnchored) app.timing?.takeIf { it.laps.isNotEmpty() }?.let { timing ->
             if (app.combinedOverlayPlan != null) {
                 // The tower is outside mapGestures so dragging it cannot accidentally grab the
                 // circuit underneath. Apply the same transforms as the feed/map canvas instead.
@@ -777,6 +780,8 @@ internal fun ViewerLayers(
 
         // No feed on screen with F1's graphics: the time left goes up top, clear of the edge map
         // and below the controls when they're up. Laptop mode has it in its lower panel.
+        if(combinedGeometry!=null&&profile!=null&&localScene!=null)
+            PlanJCombinedHud(app,localScene,profile,activeRoles,combinedGeometry,width,height,Modifier.zIndex(CHROME_Z-1))
         if (app.countdownOverScreen) app.timing?.let { timing ->
             val below by animateDpAsState(if (app.chromeVisible) 72.dp else 38.dp, tween(screenMotionMs, easing = EaseOut), label = "countdown")
             SessionCountdown(
