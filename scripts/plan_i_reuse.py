@@ -60,6 +60,7 @@ HOST_ONLY=RUNNER_ONLY|HUD_ONLY|{
     "app/src/androidTest/java/app/apexview/HudPanelParityAndroidTest.kt",
     "app/src/androidTest/java/app/apexview/RustFeedBenchmarkFixture.kt",
     "tools/generate_rust_feed_benchmark.py",
+    "scripts/test_rust_camera_fixture_cache.py",
     "scripts/ci_ffmpeg.sh","scripts/emulator_shards.py","scripts/hud_deep_proof.py",
     "scripts/run_hud_deep_proof.sh","scripts/test_emulator_shards.py",
     "scripts/test_hud_deep_proof.py",

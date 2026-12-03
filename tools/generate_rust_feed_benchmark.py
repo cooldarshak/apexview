@@ -79,17 +79,18 @@ def verify_manifest(root):
 def reusable_sources(root):
     try:
         manifest=json.loads((root/"rust-feed/manifest.json").read_text())
-        if (manifest.get("schema"),manifest.get("logicalSeconds"),manifest.get("encoder"),manifest.get("motionConstraint"))!=(1,120,"Kvazaar","frametilemargin"):
+        if not isinstance(manifest,dict) or not isinstance(manifest.get("sources"),list) or (manifest.get("schema"),manifest.get("logicalSeconds"),manifest.get("encoder"),manifest.get("motionConstraint"))!=(1,120,"Kvazaar","frametilemargin"):
             return {}
     except (ValueError,OSError,TypeError):
         return {}
     expected={(q,f,i):(w,h) for q,(w,h,n,rates) in TIERS.items() for f in rates for i in range(n)}
-    rows={};duplicates=set()
+    rows={};duplicates=set();seen=set()
     for r in manifest.get("sources",[]):
         try:
             k=(r["quality"],r["fps"],r["camera"])
-            if k in rows:
+            if k in seen:
                 duplicates.add(k);continue
+            seen.add(k)
             if k not in expected:continue
             q,f,i=k;w,h=expected[k]
             rel=f"rust-feed/{q}/{f}/feed-{i}.mp4";path=root/rel
@@ -98,10 +99,16 @@ def reusable_sources(root):
             rows[k]=r
         except (ValueError,KeyError,OSError,TypeError,subprocess.SubprocessError):continue
     for k in duplicates:rows.pop(k,None)
+    by_digest={}
+    for k,r in rows.items():
+        by_digest.setdefault((k[0],k[1],r["sha256"]),[]).append(k)
+    for keys in by_digest.values():
+        if len(keys)>1:
+            for k in keys:rows.pop(k,None)
     return rows
 
-def main():
-    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);p.add_argument("--verify-only",action="store_true");p.add_argument("--extend",action="store_true");a=p.parse_args()
+def main(argv=None):
+    p=argparse.ArgumentParser();p.add_argument("output",type=Path);p.add_argument("--jobs",type=int,default=2);p.add_argument("--verify-only",action="store_true");p.add_argument("--extend",action="store_true");a=p.parse_args(argv)
     if a.verify_only:return verify_manifest(a.output)
     tasks=[(a.output,q,w,h,fps,i) for q,(w,h,n,rates) in TIERS.items() for fps in rates for i in range(n)]
     cached=reusable_sources(a.output) if a.extend else {}
@@ -111,12 +118,20 @@ def main():
     combined=dict(cached)
     for r in fresh:combined[(r["quality"],r["fps"],r["camera"])]=r
     rows=[combined[(t[1],t[4],t[5])] for t in tasks]
-    print(json.dumps(dict(reused=len(cached),generated=len(fresh)),flush=True))
+    print(json.dumps(dict(reused=len(cached),generated=len(fresh))),flush=True)
     for q,(_,_,n,rates) in TIERS.items():
         for fps in rates:
             digests=[r["sha256"] for r in rows if r["quality"]==q and r["fps"]==fps]
             if len(digests)!=n or len(set(digests))!=n: raise ValueError("duplicate or missing camera assets")
     manifest=dict(schema=1,encoder="Kvazaar",logicalSeconds=120,motionConstraint="frametilemargin",sources=rows)
-    (a.output/"rust-feed/manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+    manifest_path=a.output/"rust-feed/manifest.json"
+    # Publish only after all required files and identities were verified.
+    with tempfile.NamedTemporaryFile(mode="w",dir=manifest_path.parent,prefix=".manifest-",delete=False) as out:
+        pending=Path(out.name)
+        out.write(json.dumps(manifest,indent=2)+"\n")
+    try:
+        pending.replace(manifest_path)
+    finally:
+        pending.unlink(missing_ok=True)
     print(json.dumps(dict(sources=len(rows),bytes=sum(r["bytes"] for r in rows),verified=True)))
 if __name__=="__main__":main()
