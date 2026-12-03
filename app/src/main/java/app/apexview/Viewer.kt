@@ -544,7 +544,7 @@ internal fun ViewerLayers(
     val density = LocalDensity.current
     // Only HUD ownership changes. The video composition and its player
     // remain outside the renderer generation and keep their stable keys.
-    val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive
+    val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff
     val mount=if(localEligible)rememberPlanJMount(app.settings,true)else null
     val localScene=if(mount!=null && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
         val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional)}

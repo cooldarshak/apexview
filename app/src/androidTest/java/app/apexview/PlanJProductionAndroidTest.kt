@@ -43,7 +43,7 @@ class PlanJProductionAndroidTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
-        val keys=listOf("planJSelectionV1","planJLastWorkingV1")
+        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1")
         val saved=keys.associateWith{prefs.getString(it,null)}
         var state:AppState?=null
         var view:ComposeView?=null

@@ -74,7 +74,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         if(key==stateKey)return
         if(roles!=expected){
             // Disabled panel activation cannot qualify later re-enable.
-            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);leases.keys.retainAll(roles);expected=roles
+            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);expected=roles
             armTimeout()
         }
         requestedRoles=requested
@@ -187,7 +187,7 @@ internal fun planJTowerHostReason(app:AppState):String? {
     // previously admitted opaque, docked path on those versions.
     if(android.os.Build.VERSION.SDK_INT<34 && (app.towerOpacity!=1f || !app.combinedOverlaysDocked))return "LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER"
     if(app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
-        app.message!=null||app.radioOpen||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
+        app.message!=null||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
         app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||
         app.captionsSheetOpen||app.tvCastingMenuOpen||app.castPickerOpen||app.picker!=null)
         return "INTERACTIVE_OR_OVERLAPPING_UI"
@@ -197,6 +197,7 @@ internal fun planJTowerHostReason(app:AppState):String? {
     fun intersects(x:Float,y:Float,w:Float,h:Float)=
         x<tower.x+tower.w && x+w>tower.x && y<tower.y+tower.h && y+h>tower.y
     if(app.tiles.any{!it.protectedCompositionHidden && intersects(it.x,it.y,it.w,it.h)})return "VIDEO_OVERLAP"
+    if(planJRadioObstacle(app)?.let{!it.valid||intersects(it.x,it.y,it.w,it.h)}==true)return "RADIO_OVERLAP_OR_UNKNOWN_GEOMETRY"
     if(app.mapMode==MapMode.EDGE||app.mapMode==MapMode.PIT)return "MAP_LAYER_OVERLAP_UNVERIFIED"
     if(app.mapMode==MapMode.TRACK){
         val map=app.activeMapPanel

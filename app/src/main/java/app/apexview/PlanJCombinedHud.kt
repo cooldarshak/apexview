@@ -29,7 +29,7 @@ internal fun planJCombinedAdmission(app:AppState,vector:PlanJProfileRegistry.Vec
         if(planJTowerHostReason(app)!=null || (vector.combinedRaw&&app.towerOpacity!=1f))return null
         val t=app.towerSpot;panels+=PlanJRect(t.x,t.y,t.w,t.h)
     }
-    val obstacles=app.tiles.filterNot{it.protectedCompositionHidden}.map{PlanJRect(it.x,it.y,it.w,it.h)}
+    val obstacles=app.tiles.filterNot{it.protectedCompositionHidden}.map{PlanJRect(it.x,it.y,it.w,it.h)}+listOfNotNull(planJRadioObstacle(app))
     return planJCombinedGeometry(panels,obstacles,width,height,if(vector.combinedRaw)1024L*1024L else 1920L*1080L)
 }
 
@@ -105,4 +105,13 @@ internal fun PlanJCombinedHud(app:AppState,scene:PlanJScene,vector:PlanJProfileR
             }
         }
     }
+}
+
+/** Preserve radio without excluding a candidate merely because radio is enabled. */
+internal fun planJRadioObstacle(app:AppState):PlanJRect? {
+    if(!app.radioOpen||app.timing==null)return null
+    val dock=app.radioDockArea
+    if(dock!=null)return PlanJRect(dock.x,dock.y,dock.w,dock.h)
+    val r=app.radioSpot
+    return PlanJRect(r.x,r.y,r.w,r.h)
 }

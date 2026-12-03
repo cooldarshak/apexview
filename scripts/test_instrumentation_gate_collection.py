@@ -81,7 +81,7 @@ case "$*" in
       OverlaySpriteRendererAndroidTest) echo 'OK (11 tests)' ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
-      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HudPanelParityAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
+      PlanJProductionAndroidTest|ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HudPanelParityAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
       ArchiveStartupPlaybackAndroidTest) echo 'OK (3 tests)' ;;
       BakedCastCaptureAndroidTest) echo 'OK (4 tests)' ;;
       *) echo 'OK (1 test)' ;;
@@ -327,8 +327,14 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
                                  "ArchitectureGBAndroidTest", "OverlaySpriteRendererAndroidTest",
-                                 "PitwallTlsAndroidTest"])
+                                 "PlanJProductionAndroidTest", "PitwallTlsAndroidTest"])
         self.assertIn("Mandatory instrumentation failed: ArchitectureGAAndroidTest", result.stderr)
+
+    def test_plan_j_production_gate_is_mandatory(self):
+        result,calls=self.run_runner(["PlanJProductionAndroidTest"],tls_only=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("PlanJProductionAndroidTest",calls)
+        self.assertIn("Mandatory instrumentation failed: PlanJProductionAndroidTest",result.stderr)
 
     def test_missing_map_evidence_is_fatal(self):
         result, calls = self.run_runner([], missing_map="MAP:PIT")

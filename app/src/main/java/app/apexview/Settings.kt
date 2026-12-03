@@ -56,6 +56,8 @@ class Settings(context: Context) {
 
     internal var planJSelection by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJSelectionV1",null)))
         private set
+    internal var planJCustom by mutableStateOf(prefs.getString("planJCustomV1",null)?.let{PlanJSelectionCodec.decode(it).custom} ?: planJSelection.custom)
+        private set
     internal var planJLastWorking by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJLastWorkingV1",null)))
         private set
     internal var planJRequestEpoch by mutableStateOf(0L)
@@ -64,9 +66,15 @@ class Settings(context: Context) {
         private set
     internal fun applyPlanJSelection(selection:PlanJSelection):Boolean {
         if(selection.errors().isNotEmpty())return false
-        val canonical=selection.canonicalized()
+        val candidate=selection.canonicalized()
+        val canonical=if(candidate.entry.kind==PlanJProfileRegistry.Kind.CUSTOM)candidate else candidate.copy(custom=planJCustom)
         if(planJSelection==canonical && (planJRuntimeStatus.startsWith("ACTIVATED") || planJRuntimeStatus.startsWith("ORIGINAL") || planJRuntimeStatus.startsWith("NO_ACTIVE_HUD")))return true
-        prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(canonical)).apply()
+        val editor=prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(canonical))
+        if(canonical.entry.kind==PlanJProfileRegistry.Kind.CUSTOM){
+            planJCustom=canonical.custom
+            editor.putString("planJCustomV1",PlanJSelectionCodec.encode(canonical))
+        }
+        editor.apply()
         planJSelection=canonical
         planJRequestEpoch++
         planJRuntimeStatus="Requested; waiting for local renderer transition"

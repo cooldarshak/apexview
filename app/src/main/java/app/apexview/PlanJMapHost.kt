@@ -16,7 +16,7 @@ internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
         app.castPlaybackHandedOff||app.bakedCastSession!=null)return "MAP_HOST_ROUTE_UNAVAILABLE"
     if(!app.mapLocked||controlsVisible||app.settings.mapDriverSelection||app.pitDriver!=null||
         app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
-        app.message!=null||app.radioOpen||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
+        app.message!=null||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
         app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||
         app.captionsSheetOpen||app.tvCastingMenuOpen||app.castPickerOpen||app.picker!=null||
         app.settings.subtitles)return "MAP_HOST_INTERACTION_OR_UI"
@@ -25,6 +25,7 @@ internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
         map.w<=0f||map.h<=0f||map.w*map.h>1920f*1080f)return "MAP_HOST_GEOMETRY"
     fun overlaps(x:Float,y:Float,w:Float,h:Float)=x<map.x+map.w && x+w>map.x && y<map.y+map.h && y+h>map.y
     if(app.tiles.any{!it.protectedCompositionHidden && overlaps(it.x,it.y,it.w,it.h)})return "MAP_HOST_VIDEO_OVERLAP"
+    if(planJRadioObstacle(app)?.let{!it.valid||overlaps(it.x,it.y,it.w,it.h)}==true)return "MAP_HOST_RADIO_OVERLAP_OR_UNKNOWN_GEOMETRY"
     val tower=app.towerSpot
     if(app.towerOpen&&overlaps(tower.x,tower.y,tower.w,tower.h))return "MAP_HOST_TOWER_OVERLAP"
     return null

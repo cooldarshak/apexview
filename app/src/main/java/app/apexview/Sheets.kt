@@ -527,7 +527,7 @@ private fun streamPlatformLabel(platform: String): String {
 internal fun PlanJRenderingSettings(app:AppState){
     val s=app.settings
     val registry=PlanJProfileRegistry
-    var draft by remember(s.planJSelection){mutableStateOf(s.planJSelection)}
+    var draft by remember(s.planJSelection,s.planJCustom){mutableStateOf(s.planJSelection.copy(custom=s.planJCustom))}
     val entry=draft.entry
     fun select(e:PlanJProfileRegistry.Entry){draft=draft.copy(id=e.id)}
     fun menuValue(entries:List<PlanJProfileRegistry.Entry>)=entries.firstOrNull{it.canonical==entry.canonical}?:entry
@@ -568,7 +568,7 @@ internal fun PlanJRenderingSettings(app:AppState){
     SettingRow("Last recorded activation",s.planJRuntimeStatus)
     SettingsHint("Apply switches the local HUD without restarting playback. Close player controls to let independent surfaces activate. HWUI requires a locked non-overlapping tower and compatible UI; incompatible layouts retain inline rendering. Android 12/13 require opaque docked tower.")
     if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={s.applyPlanJSelection(draft)})
-    SettingRow("Cancel changes",onClick={draft=s.planJSelection})
+    SettingRow("Cancel changes",onClick={draft=s.planJSelection.copy(custom=s.planJCustom)})
     SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})
     SettingRow("Restore Last Working Configuration",onClick={s.applyPlanJSelection(s.planJLastWorking)})
 }

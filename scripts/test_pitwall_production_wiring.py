@@ -605,7 +605,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('SettingsDropdown("Streaming type"', advanced)
         diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
         self.assertEqual(diagnostic.count("SwitchRow("), 2)
-        self.assertIn('SettingsDropdown("Overlay renderer (comparison)"', diagnostic)
+        self.assertIn('SettingsDropdown("Original overlay renderer (comparison)"', diagnostic)
+        self.assertIn('PlanJRenderingSettings(app)',advanced)
+        self.assertIn('PlanJRenderingSettings(app)',contents(base+'Viewer.kt'))
         self.assertIn('SwitchRow("Experimental OpenGL performance hints"', diagnostic)
         self.assertIn("s::updateOverlayPerformanceHints", diagnostic)
         self.assertIn("s::updateDiagnosticLogging", diagnostic)

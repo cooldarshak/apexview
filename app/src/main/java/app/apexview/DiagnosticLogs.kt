@@ -39,8 +39,10 @@ object DiagnosticLogs {
     private var segment = 0
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
-    @Volatile private var batteryWindowId: String? = null
-    internal val activePlanJWindowId get()=batteryWindowId
+    private var batteryWindowId: String?
+        get()=PlanJCaptureScope.id
+        set(value){PlanJCaptureScope.id=value}
+    internal val activePlanJWindowId get()=PlanJCaptureScope.id
     private var windowDeadline=0L
     private var windowNextSample=0L
     private var windowSequence=0L
