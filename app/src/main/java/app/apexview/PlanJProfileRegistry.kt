@@ -1,0 +1,77 @@
+package app.apexview
+
+/**
+ * Canonical requested vectors, not activation proof. Keep the legacy resolver
+ * separate, since existing overlayRendererMode preferences and layout admission
+ * must survive. No process-wide experiment flags are changed by this registry.
+ */
+internal object PlanJProfileRegistry {
+    const val VERSION = 1
+    enum class MapBackend { COMPOSE, RETAINED_COMPOSE, NATIVE, GLES }
+    enum class TowerBackend { COMPOSE, HWUI, NATIVE, GLES }
+    enum class PanelStrategy(val researchId: Int) { INLINE(0), SEPARATE(1), COMBINED(2), MAP_ONLY(3), TOWER_ONLY(4) }
+    data class Vector(
+        val map: MapBackend = MapBackend.COMPOSE,
+        val tower: TowerBackend = TowerBackend.COMPOSE,
+        val panel: PanelStrategy = PanelStrategy.INLINE,
+        val atlas: Boolean = false,
+        val instancing: Boolean = false,
+        val coordinated: Boolean = false,
+        val fineTower: Boolean = false,
+        val plainMap: Boolean = false,
+        val plainTower: Boolean = false,
+        val fullTowerRedraw: Boolean = false,
+        val rowOffscreen: Boolean = true,
+        val raw: Boolean = false,
+        val fullRawMap: Boolean = false,
+        val fullRawTower: Boolean = false,
+        val combinedRaw: Boolean = false,
+        val damage: Boolean = false,
+        val swappy: Boolean = false,
+        val adpf: Boolean = false,
+    ) {
+        fun dependencyErrors(): List<String> = buildList {
+            if (instancing && !atlas) add("INSTANCING_REQUIRES_ATLAS")
+            if (plainMap && map != MapBackend.NATIVE) add("PLAIN_MAP_REQUIRES_NATIVE")
+            if (plainTower && tower != TowerBackend.NATIVE) add("PLAIN_TOWER_REQUIRES_NATIVE")
+            if (fullRawMap && (!raw || map != MapBackend.GLES)) add("FULL_RAW_MAP_REQUIRES_RAW_GLES")
+            if (fullRawTower && (!raw || tower != TowerBackend.GLES)) add("FULL_RAW_TOWER_REQUIRES_RAW_GLES")
+            if (combinedRaw && (!fullRawMap || !fullRawTower)) add("COMBINED_RAW_REQUIRES_BOTH_FULL_RAW")
+            if (tower == TowerBackend.HWUI && panel == PanelStrategy.INLINE) add("HWUI_REQUIRES_HOST")
+            if (tower == TowerBackend.HWUI && panel == PanelStrategy.MAP_ONLY) add("HWUI_REQUIRES_TOWER_HOST")
+        }
+    }
+    enum class Kind { LEGACY, FIXED, DESIGN_PENDING, CUSTOM }
+    data class Entry(val id: String, val label: String, val canonical: String, val kind: Kind,
+        val vector: Vector? = null, val researchId: String? = null)
+    private val glesHwui = Vector(map=MapBackend.GLES,tower=TowerBackend.HWUI,panel=PanelStrategy.TOWER_ONLY)
+    private val engineHwui = glesHwui.copy(atlas=true,instancing=true,coordinated=true,fineTower=true)
+    private val composeHwui = glesHwui.copy(map=MapBackend.COMPOSE)
+    private val atlasPlain = Vector(map=MapBackend.GLES,tower=TowerBackend.NATIVE,atlas=true,plainTower=true)
+    private val atlasNative = atlasPlain.copy(instancing=true,plainTower=false)
+    private val nativeHwui = glesHwui.copy(map=MapBackend.NATIVE)
+
+    val mobile = listOf(
+        Entry("J-MOB-00","Current / Original / Standard","legacy",Kind.LEGACY),
+        Entry("J-MOB-01","Granular Hybrid","granular-mobile",Kind.DESIGN_PENDING),
+        Entry("J-MOB-02","Retained Compose","retained-compose",Kind.FIXED,
+            Vector(map=MapBackend.RETAINED_COMPOSE),"plan_map_retained"),
+        Entry("J-MOB-03","GLES + HWUI","gles-hwui",Kind.FIXED,glesHwui,"plan_pair_gles_hwui"),
+        Entry("J-MOB-04","Game Engine + HWUI","engine-hwui",Kind.FIXED,engineHwui,"plan_pair_engine_hwui"),
+        Entry("J-MOB-05","Compose + HWUI","compose-hwui",Kind.FIXED,composeHwui,"plan_pair_compose_hwui"),
+        Entry("J-MOB-06","GLES + Atlas + Plain Native","atlas-plain-native",Kind.FIXED,atlasPlain,"plan_pair_atlas_plain"),
+        Entry("J-MOB-07","Custom Configuration","custom",Kind.CUSTOM),
+    )
+    val tv = listOf(
+        Entry("J-TV-00","Current / Original / Standard","legacy",Kind.LEGACY),
+        Entry("J-TV-01","Preferred Granular Hybrid","granular-tv",Kind.DESIGN_PENDING),
+        Entry("J-TV-02","GLES + HWUI","gles-hwui",Kind.FIXED,glesHwui,"plan_pair_gles_hwui"),
+        Entry("J-TV-03","GLES + Atlas + Instancing + Native","atlas-instanced-native",Kind.FIXED,atlasNative,"hybrid_gles_native"),
+        Entry("J-TV-04","Optimized Game Engine + HWUI","engine-hwui",Kind.FIXED,engineHwui,"plan_pair_engine_hwui"),
+        Entry("J-TV-05","Native + HWUI","native-hwui",Kind.FIXED,nativeHwui,"plan_pair_native_hwui"),
+        Entry("J-TV-07","Custom Configuration","custom",Kind.CUSTOM),
+    )
+    // Historical explicit Compose is deliberately not the saved legacy choice.
+    private val oldCompose = Entry("J-TV-06","Explicit Compose reference","explicit-compose",Kind.FIXED,Vector())
+    fun find(id: String?): Entry? = (mobile + tv + oldCompose).firstOrNull { it.id == id }
+}

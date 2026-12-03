@@ -38,6 +38,7 @@ object DiagnosticLogs {
     @Volatile private var generation = 0
     private var segment = 0
     private var captureId = ""
+    private var batteryCapture: PlanJBatteryCapture? = null
     private var dirty = false
     private val history = DiagnosticHistory()
     private val appendQueue = DiagnosticAppendQueue()
@@ -102,7 +103,20 @@ object DiagnosticLogs {
                 flushLocked()
                 appendQueue.start(token)
                 recording = true
+                // One battery sampler for the same opt-in capture, not a second log owner.
+                if (!isTvDevice(context)) {
+                    batteryCapture = PlanJBatteryCapture(context, captureId)
+                    runCatching { batteryCapture?.sample { writeLocked(context, "$it\n") } }
+                        .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=start type=${it.javaClass.simpleName}\n") }
+                }
             }
+            timer.schedule(timerTask {
+                synchronized(lock) {
+                    if (token != generation) return@synchronized
+                    runCatching { batteryCapture?.sample { writeLocked(context, "$it\n") } }
+                        .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=sample type=${it.javaClass.simpleName}\n") }
+                }
+            }, PlanJBatteryEvidence.CADENCE_MS, PlanJBatteryEvidence.CADENCE_MS)
             timer.scheduleAtFixedRate(timerTask {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
@@ -169,6 +183,7 @@ object DiagnosticLogs {
             }
             synchronized(lock) {
                 if (token == generation) {
+                    sealBatteryLocked(context, false)
                     writeLocked(context, "CAPTURE_ENDED utc=${Instant.now()}\n")
                     flushSummariesLocked(context, token, closeQueue = true)
                     publishStatus("Log capture stopped. Turn off and on to retry.", token)
@@ -182,6 +197,8 @@ object DiagnosticLogs {
             synchronized(lock) {
                 if (token == generation) {
                     recording = false
+                    runCatching { if (writer != null) sealBatteryLocked(context, false) }
+                    batteryCapture = null
                     runCatching { if (writer != null) flushSummariesLocked(context, token, closeQueue = true) }
                     appendQueue.drain(token, close = true)
                     runCatching { writer?.close() }; writer = null
@@ -274,6 +291,12 @@ object DiagnosticLogs {
         }
     }
 
+    private fun sealBatteryLocked(context: Context, sealed: Boolean) {
+        val capture = batteryCapture.also { batteryCapture = null } ?: return
+        runCatching { capture.finish(sealed) { writeLocked(context, "$it\n") } }
+            .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=seal type=${it.javaClass.simpleName}\n") }
+    }
+
     private fun stop(context: Context) {
         val stoppedToken: Int
         synchronized(lock) {
@@ -282,6 +305,7 @@ object DiagnosticLogs {
             recording = false
             runCatching {
                 if (writer != null) {
+                    sealBatteryLocked(context, true)
                     flushSummariesLocked(context, oldToken, closeQueue = true)
                     writeLocked(context, "=== Logging stopped ${Instant.now()} ===\n")
                     flushLocked()
