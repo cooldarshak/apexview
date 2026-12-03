@@ -113,8 +113,53 @@ STEP_NAMES={"native":"Fresh native kernel tests and sanitizers",
 JOBS={"apk":"build","native":"native_kernel_checks","browser":"native_kernel_checks",
       "host":"native_kernel_checks","m66":"m66_allocator_proof","m75":"m75_host_proof"}
 
+# Exact Plan J app/UI and host-harness files are outside isolated native,
+# receiver-browser, M66 and M75 fixture probes. Never permit APK or full host
+# suite reuse on that basis. Unknown files still fail closed.
+PLAN_J_ISOLATED_ONLY={
+    "app/src/main/java/app/apexview/DiagnosticLogs.kt",
+    "app/src/main/java/app/apexview/FeedPlayer.kt",
+    "app/src/main/java/app/apexview/HudMediaClock.kt",
+    "app/src/main/java/app/apexview/HudPanelSurface.kt",
+    "app/src/main/java/app/apexview/HudCombinedRawSurface.kt",
+    "app/src/main/java/app/apexview/OverlayGlSprites.kt",
+    "app/src/main/java/app/apexview/OverlayRawMarkerView.kt",
+    "app/src/main/java/app/apexview/OverlayWorkHint.kt",
+    "app/src/main/java/app/apexview/PitCircle.kt",
+    "app/src/main/java/app/apexview/PlanJBatteryCapture.kt",
+    "app/src/main/java/app/apexview/PlanJBatteryEvidence.kt",
+    "app/src/main/java/app/apexview/PlanJMapHost.kt",
+    "app/src/main/java/app/apexview/PlanJPlaybackEvidence.kt",
+    "app/src/main/java/app/apexview/PlanJProfileRegistry.kt",
+    "app/src/main/java/app/apexview/PlanJRenderScope.kt",
+    "app/src/main/java/app/apexview/PlanJSelection.kt",
+    "app/src/main/java/app/apexview/PlanJSettingsUi.kt",
+    "app/src/main/java/app/apexview/PlanJSwitch.kt",
+    "app/src/main/java/app/apexview/PlanJCombinedGeometry.kt",
+    "app/src/main/java/app/apexview/PlanJCombinedHud.kt",
+    "app/src/main/java/app/apexview/PlanJCaptureScope.kt",
+    "app/src/main/java/app/apexview/ProcessMemoryDiagnostic.kt",
+    "app/src/main/java/app/apexview/Radio.kt",
+    "app/src/main/java/app/apexview/Settings.kt",
+    "app/src/main/java/app/apexview/Sheets.kt",
+    "app/src/main/java/app/apexview/Viewer.kt",
+    "app/src/main/java/app/apexview/WindowFrameDiagnostics.kt",
+    "scripts/plan_j_physical.py",
+    "scripts/test_plan_j_physical.py",
+    "scripts/plan_j_compare.py",
+    "scripts/test_plan_j_compare.py",
+    "scripts/android12_audit.py",
+    "scripts/test_android12_audit.py",
+    "scripts/test_instrumentation_gate_collection.py",
+    "scripts/test_pitwall_production_wiring.py",
+    "app/src/test/java/app/apexview/PlanJBatteryEvidenceTest.kt",
+    "app/src/test/java/app/apexview/PlanJProfileRegistryTest.kt",
+    "app/src/test/java/app/apexview/PlanJCombinedGeometryTest.kt",
+    "app/src/androidTest/java/app/apexview/PlanJProductionAndroidTest.kt",
+}
 def changed_ok(kind,paths):
     allow=RUNNER_ONLY if kind=="apk" else HOST_ONLY
+    if kind in ("native","browser","m66","m75"):allow=allow|PLAN_J_ISOLATED_ONLY
     # The M75 probe executes this script, so do not treat its changes as
     # irrelevant even when the Rust source itself is byte-identical.
     if kind=="m75":allow=allow-{"scripts/ci_ffmpeg.sh"}
@@ -222,11 +267,11 @@ def proof(r,j,a):
                 artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
 
 def prepare(repo,head,out,mode):
-    require(mode in ("campaign","campaign-pilot","campaign-tranche","campaign-regression") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
+    require(mode in ("campaign","campaign-pilot","campaign-tranche","campaign-regression","plan-j-mobile") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     evidence=out/"evidence";evidence.mkdir()
     result={"schema":1,"tooling":head,"selected":{},"considered":[]}
-    want=set(JOBS if mode in ("campaign","campaign-tranche","campaign-regression") else ("apk","native","browser","host"))
+    want=set(JOBS if mode in ("campaign","campaign-tranche","campaign-regression","plan-j-mobile") else ("apk","native","browser","host"))
     runs=run_inventory(repo,head)
     for r in runs:
         if not want:break

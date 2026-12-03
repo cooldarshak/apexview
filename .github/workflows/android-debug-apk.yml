@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "Plan I exact-APK delta stage; none leaves all existing workflows unchanged"
         type: choice
-        options: [none, campaign, campaign-pilot, campaign-tranche, campaign-regression, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -101,7 +101,7 @@ jobs:
   m75_host_proof:
     needs: [campaign_validate]
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m75_reused != 'true')) ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m75_reused != 'true')) ) }}
     runs-on: ubuntu-24.04
     # A cold upstream encoder build consumed 15+ minutes in Build 1000.
     # Keep a bounded infrastructure watchdog, separate from device endurance.
@@ -192,7 +192,7 @@ jobs:
   m66_allocator_proof:
     needs: [campaign_validate]
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m66_reused != 'true')) ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m66_reused != 'true')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -329,7 +329,7 @@ jobs:
   native_kernel_checks:
     needs: [campaign_validate]
     name: Native kernel, host regression and browser validation
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || needs.campaign_validate.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) || needs.campaign_validate.result == 'success') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -395,7 +395,7 @@ jobs:
 
   build:
     needs: [campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused != 'true')) ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused != 'true')) ) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -404,6 +404,7 @@ jobs:
     timeout-minutes: ${{ inputs.rust_feed_matrix_proof && 90 || 60 }}
     outputs:
       stage_name: ${{ steps.stage_g0.outputs.name }}
+      bundle_sha256: ${{ steps.stage_g0.outputs.sha256 }}
       test_matrix: ${{ steps.test_matrix.outputs.matrix }}
       critical_matrix: ${{ steps.test_matrix.outputs.critical_matrix }}
       soak_matrix: ${{ steps.test_matrix.outputs.soak_matrix }}
@@ -1081,6 +1082,7 @@ jobs:
           name="g0-encrypted-stage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           python3 scripts/architecture_g0_stage.py pack "$name" "$RUNNER_TEMP/g0-stage.gpg" --baseline "$PITWALL_G0_BASELINE_APK"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/g0-stage.gpg" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Upload encrypted internal test bundle
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
@@ -1270,7 +1272,7 @@ jobs:
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1375,7 +1377,7 @@ jobs:
   g0_soak:
     name: Route ownership soak ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && (needs.build.outputs.has_soak || needs.campaign_validate.outputs.has_soak) == 'true'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && (needs.build.outputs.has_soak || needs.campaign_validate.outputs.has_soak) == 'true'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1480,7 +1482,7 @@ jobs:
   g0_emulator:
     name: G.0 worker ${{ matrix.id }}
     needs: [build, g0_critical, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
@@ -2648,7 +2650,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && inputs.plan_i_phase != 'campaign-regression' ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && inputs.plan_i_phase != 'plan-j-mobile') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2834,7 +2836,7 @@ jobs:
 
   campaign_validate:
     name: Plan I campaign admission (no release)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2854,7 +2856,7 @@ jobs:
     steps:
       - name: Enforce proof-only campaign
         env:
-          VALID: ${{ ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
+          VALID: ${{ ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching') }}
         run: |
           test "$VALID" = true
           if [ "${{ inputs.plan_i_phase }}" = campaign ]; then
@@ -2936,7 +2938,7 @@ jobs:
   campaign_prepare:
     name: Plan I fresh APK and sealed complete campaign
     needs: [campaign_validate, build, g0_critical]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && inputs.plan_i_phase != 'campaign-regression' && ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || inputs.plan_i_phase == 'campaign-regression') && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase != 'campaign-regression' && inputs.plan_i_phase != 'plan-j-mobile') && ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile')) && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -3583,20 +3585,20 @@ jobs:
   campaign_regression_report:
     name: Plan I exact residual regression evidence (no promotion)
     needs: [campaign_validate, native_kernel_checks, build, g0_critical, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && inputs.plan_i_phase == 'campaign-regression' && needs.campaign_validate.result == 'success' ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile') && needs.campaign_validate.result == 'success' ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.campaign_validate.outputs.stage_name }}
+          name: ${{ (needs.build.outputs.stage_name || needs.campaign_validate.outputs.stage_name) }}
           path: ${{ runner.temp }}/g0-stage
       - name: Restore exact APK identities
         env:
           STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
-          STAGE_NAME: ${{ needs.campaign_validate.outputs.stage_name }}
-          BUNDLE: ${{ needs.campaign_validate.outputs.bundle_sha256 }}
+          STAGE_NAME: ${{ (needs.build.outputs.stage_name || needs.campaign_validate.outputs.stage_name) }}
+          BUNDLE: ${{ (needs.build.outputs.bundle_sha256 || needs.campaign_validate.outputs.bundle_sha256) }}
         run: |
           set -euo pipefail
           echo "$BUNDLE  $RUNNER_TEMP/g0-stage/g0-stage.gpg" | sha256sum -c -
@@ -3608,7 +3610,7 @@ jobs:
       - name: Revalidate all exact raw G0 correctness, performance and soak gates
         env:
           SOURCE: ${{ needs.campaign_validate.outputs.measured_source }}
-          BUNDLE: ${{ needs.campaign_validate.outputs.bundle_sha256 }}
+          BUNDLE: ${{ (needs.build.outputs.bundle_sha256 || needs.campaign_validate.outputs.bundle_sha256) }}
         run: python3 scripts/plan_i_functional.py "$RUNNER_TEMP/plan-i-functional" "$SOURCE" "$BUNDLE" "$RUNNER_TEMP/plan-i-regression.json"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -3621,6 +3623,8 @@ jobs:
       - name: Require all mandatory job results or exact reusable host proof
         if: always()
         env:
+          BUILD: ${{ needs.build.result }}
+          APK_REUSED: ${{ needs.campaign_validate.outputs.apk_reused }}
           NATIVE: ${{ needs.native_kernel_checks.result }}
           CRITICAL: ${{ needs.g0_critical.result }}
           PERF: ${{ needs.g0_emulator.result }}
@@ -3631,6 +3635,7 @@ jobs:
           M75_REUSED: ${{ needs.campaign_validate.outputs.m75_reused }}
         run: |
           set -euo pipefail
+          test "$BUILD" = success || { test "$BUILD" = skipped && test "$APK_REUSED" = true; }
           for result in "$NATIVE" "$CRITICAL" "$PERF" "$SOAK"; do test "$result" = success; done
           test "$M66" = success || { test "$M66" = skipped && test "$M66_REUSED" = true; }
           test "$M75" = success || { test "$M75" = skipped && test "$M75_REUSED" = true; }

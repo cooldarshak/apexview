@@ -17,6 +17,9 @@ class PlanIReuseTests(unittest.TestCase):
             self.assertFalse(r.changed_ok("apk",[file]),file)
         self.assertTrue(r.changed_ok("native",list(r.HUD_ONLY)))
         self.assertTrue(r.changed_ok("m66",list(r.HUD_ONLY)))
+        self.assertTrue(all(r.changed_ok(kind,list(r.PLAN_J_ISOLATED_ONLY)) for kind in ("native","browser","m66","m75")))
+        self.assertFalse(r.changed_ok("apk",list(r.PLAN_J_ISOLATED_ONLY)))
+        self.assertFalse(r.changed_ok("host",list(r.PLAN_J_ISOLATED_ONLY)))
         self.assertFalse(r.changed_ok("m75",["scripts/ci_ffmpeg.sh"]))
         for kind in ("native","browser","m66","m75"):
             self.assertFalse(r.changed_ok(kind,["native/architecture-g/src/lib.rs"]))
