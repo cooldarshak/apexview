@@ -23,6 +23,15 @@ cat /proc/uptime > "$out/uptime-start.txt"
 awk 'NR==1 {printf "start_uptime_ms=%.0f\n",$1*1000}' "$out/uptime-start.txt" >> "$out/manifest.txt"
 getprop ro.product.model > "$out/device-model.txt"
 getprop ro.build.fingerprint > "$out/firmware.txt"
+# Device identity and display/thermal snapshots are raw diagnostics, not
+# attestation of protected playback or of the actual panel refresh cadence.
+for prop in ro.build.version.sdk ro.kernel.qemu ro.product.cpu.abi; do
+  getprop "$prop" > "$out/$prop-start.txt"
+done
+getprop ro.product.model > "$out/model-start.txt"
+getprop ro.build.fingerprint > "$out/fingerprint-start.txt"
+dumpsys display > "$out/display-start.txt" 2>&1 || :
+dumpsys thermalservice > "$out/thermal-start.txt" 2>&1 || :
 sha256sum "$apk" > "$out/apk-start.sha256" 2>"$out/apk-start.error" || :
 dumpsys meminfo "$pkg" > "$out/meminfo-start.txt" 2>&1 || :
 cat /proc/meminfo > "$out/system-memory-start.txt" 2>&1 || :

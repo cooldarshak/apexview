@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import plan_i_campaign as campaign
@@ -334,6 +335,15 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     summary.update(evidence.comparison_report(full,combined,campaign.HISTORICAL))
     if functional_root is not None:
         proof=functional.verify(functional_root,source,p["bundle"],p["apks"],("g0critical",))
+        if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GH_TOKEN"):
+            try:
+                original=p["reused_job_provenance"].get("apk")
+                unit_run=original["run"] if original else int(os.environ["GITHUB_RUN_ID"])
+                classes=functional.recover_units(os.environ["GITHUB_REPOSITORY"],unit_run,source)
+                proof["unit_evidence_status"]="EXACT_XML_RECOVERED"
+                for name,records in classes.items():proof["classes"].setdefault(name,[]).extend(records)
+            except (ValueError,KeyError,OSError,TypeError,SyntaxError,subprocess.SubprocessError) as exc:
+                proof["unit_evidence_status"]="NOT_RECOVERED: "+str(exc)[:300]
         summary["functional_evidence"]=proof
         summary["requirements"]=requirements.ledger(combined,functional=proof["classes"])
         if not proof["complete"]:errors.extend("functional "+str(e) for e in proof["errors"])
@@ -345,6 +355,17 @@ def report(raw,selection,source,out,prior_root,historical_root=None,functional_r
     else:
         summary["historical_evidence"]=dict(status="NOT_RECOVERED",historical_metrics_only=True)
 
+    import csv
+    with (out/"coverage.csv").open("w",newline="") as f:
+        writer=csv.DictWriter(f,fieldnames=("job","case","key","status","disposition","observation"))
+        writer.writeheader();writer.writerows(ledger)
+    with (out/"requirements.csv").open("w",newline="") as f:
+        cols=("requirement","source_status","benchmark_status","functional_status","physical_status","remaining","rollback","acceptance")
+        writer=csv.DictWriter(f,fieldnames=cols)
+        writer.writeheader()
+        for name,row in summary["requirements"].items():
+            writer.writerow(dict(requirement=name,**{k:row[k] for k in cols[1:]}))
+    summary["fixture_limits"]=[dict(quality="fhd1088",feeds=8,status="UNSUPPORTED_FIXTURE",reason="Only four validated FHD camera assets; never substitute repeated or SD inputs")]
     ci.dump(out/"summary.json",summary)
     print(json.dumps({k:summary[k] for k in ("planned_full","planned_fresh","fresh_counts","reused_cases","counts","errors")}))
     return not errors and len(fresh)==p["planned_cases"] and all(r["status"]=="PASS" for r in fresh)

@@ -425,6 +425,9 @@ def parse_playback_lines(lines,job,case,emulator=True,session=None):
     if job.get("tier")=="plan_i_v2":
         from plan_i_campaign import trace_metrics
         evidence["hud_trace"]=trace_metrics(lines,scope,speeds(job))
+        if job.get("trace_schema")==2:
+            from plan_i_campaign import additional_hud_evidence
+            evidence["hud_oracles"]=additional_hud_evidence(shared,scope)
     if session is not None:
         evidence["publication_qualification"]="WARM_SESSION_ROUTE_VERIFIED"
         evidence["measurement_protocol"]="CONTINUOUS_HUD_WINDOW"

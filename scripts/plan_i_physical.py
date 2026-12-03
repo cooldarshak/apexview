@@ -25,13 +25,51 @@ def scenarios():
                         speed=1,minimum_seconds=120,software_drm=device=="TCL_55C655",delivery="LOCAL",
                         protection="OWNER_AUTHORIZED_WIDEVINE",renderer="OWNER_SELECTED_MATCHED_REFERENCE_OR_CANDIDATE"))
     return result
+def additional_scenarios():
+    result=[]
+    for device,(_,modes) in DEVICES.items():
+        for mode in modes:
+            for scope in SCOPES:
+                result.append(dict(id=f"{device}-{mode}-0-{scope}-CLEAR",device=device,display_policy=mode,feeds=0,scope=scope,
+                    speed=1,minimum_seconds=120,software_drm=False,delivery="LOCAL",protection="CLEAR_TEST_ONLY",
+                    renderer="OWNER_SELECTED_MATCHED_REFERENCE_OR_CANDIDATE"))
+    for cast in ("GOOGLE_CAST","PITWALL_CAST"):
+        for n in FEEDS:
+            for scope in SCOPES:
+                result.append(dict(id=f"S22_ULTRA-60_FIXED-{n}-{scope}-{cast}",device="S22_ULTRA",display_policy="60_FIXED",feeds=n,scope=scope,
+                    speed=1,minimum_seconds=120,software_drm=False,delivery=cast,protection="OWNER_AUTHORIZED_WIDEVINE",
+                    renderer="OWNER_SELECTED_MATCHED_REFERENCE_OR_CANDIDATE",
+                    checks=["controller_only","screen_off","network_reconnect","receiver_draw_and_audio"]))
+    return result
+
 def safe_path(root,value):
     p=(root/value).resolve()
     if not p.is_relative_to(root.resolve()):raise ValueError("capture outside evidence directory")
     return p
+def device_identity(bundle):
+    values={}
+    for prop in ("ro.build.version.sdk","ro.kernel.qemu","ro.product.cpu.abi","model","fingerprint"):
+        a=(bundle/(prop+"-start.txt")).read_text().strip()
+        b=(bundle/(prop+"-end.txt")).read_text().strip()
+        if a!=b:raise ValueError("device identity changed: "+prop)
+        values[prop]=a
+    # Android often leaves ro.kernel.qemu empty on real phones; reject
+    # emulated/non-ARM devices, and preserve the raw empty property.
+    if values["ro.kernel.qemu"] not in ("","0") or not values["ro.product.cpu.abi"].startswith(("arm64","armeabi")):
+        raise ValueError("emulator or unsupported physical ABI")
+    if int(values["ro.build.version.sdk"])<31 or not values["model"] or not values["fingerprint"]:
+        raise ValueError("incomplete physical device identity")
+    snapshots={}
+    for kind in ("display","thermal"):
+        for phase in ("start","end"):
+            path=bundle/(kind+"-"+phase+".txt")
+            if path.is_file() and path.stat().st_size:
+                snapshots[path.name]=hashlib.sha256(path.read_bytes()).hexdigest()
+    return dict(properties=values,snapshots=snapshots,qualification="SHELL_OBSERVED_NOT_HARDWARE_ATTESTED")
+
 def verify(root,manifest,processor=None):
     data=json.loads(Path(manifest).read_text())
-    rows={r["id"]:r for r in scenarios()}
+    rows={r["id"]:r for r in scenarios()+additional_scenarios()}
     seen=set();out=[]
     for item in data["captures"]:
         ident=item["scenario"]
@@ -41,19 +79,19 @@ def verify(root,manifest,processor=None):
         bundle=safe_path(root,item["bundle"]);meta=diag.manifest(bundle/"manifest.txt")
         if meta.get("package")!=diag.PACKAGE:raise ValueError("wrong package")
         if int(meta["end_epoch"])-int(meta["start_epoch"])<expected["minimum_seconds"]:raise ValueError("short physical capture")
-        for key in ("device_model","sdk","qemu","display_policy"):
-            if not item.get(key):raise ValueError("missing "+key)
-        if item["qemu"]!="0" or int(item["sdk"])<31:raise ValueError("not qualified physical Android")
-        # Existing capture tooling may not supply immutable device metadata.
-        # Until it does, this remains operator-reported, not device proof.
-        if expected["device"]=="S22_ULTRA" and not item["device_model"].upper().startswith("SM-S908"):
-            raise ValueError("wrong phone model")
+        identity=device_identity(bundle)
+        observed=identity["properties"]
+        if item.get("device_model")!=observed["model"] or str(item.get("sdk"))!=observed["ro.build.version.sdk"]:
+            raise ValueError("operator/device identity mismatch")
+        if not observed["model"].upper().startswith(DEVICES[expected["device"]][0]):
+            raise ValueError("wrong target model")
         if item["display_policy"]!=expected["display_policy"]:raise ValueError("display policy mismatch")
         if item.get("speed")!=1 or item.get("feeds")!=expected["feeds"] or item.get("scope")!=expected["scope"]:
             raise ValueError("workload mismatch")
+        if item.get("delivery","LOCAL")!=expected["delivery"]:raise ValueError("delivery mismatch")
         if expected["software_drm"] and item.get("software_drm") is not True:raise ValueError("TV software DRM setting not reported")
         qualification=diag.verify(bundle,processor)
-        out.append(dict(scenario=ident,metadata_status="OPERATOR_REPORTED_NOT_ATTESTED",
+        out.append(dict(scenario=ident,metadata_status="SHELL_OBSERVED_IDENTITY_OPERATOR_REPORTED_WORKLOAD",device_identity=identity,
             capture_status=qualification,apk_sha256=diag.hash_record(bundle/"apk-start.sha256"),
             physical_acceptance="OWNER_AND_MATCHED_ACTUAL_METRICS_REQUIRED"))
     return dict(scenarios=len(rows),captures=out,outstanding=sorted(set(rows)-seen),physical_acceptance="NOT_ESTABLISHED",
@@ -62,7 +100,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("command",choices=("inventory","verify"))
     p.add_argument("--root",type=Path);p.add_argument("--manifest",type=Path);p.add_argument("--trace-processor",type=Path)
     a=p.parse_args()
-    if a.command=="inventory":result=dict(scenarios=scenarios(),physical_acceptance="NOT_ESTABLISHED")
+    if a.command=="inventory":result=dict(scenarios=scenarios()+additional_scenarios(),physical_acceptance="NOT_ESTABLISHED")
     else:
         if a.root is None or a.manifest is None:p.error("verify requires root and manifest")
         result=verify(a.root,a.manifest,a.trace_processor)

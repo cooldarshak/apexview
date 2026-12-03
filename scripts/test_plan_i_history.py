@@ -21,7 +21,7 @@ class HistoricalTests(unittest.TestCase):
     def test_extended_inventory_preserves_original_and_adds_exact_inputs(self):
         base=c.inventory()
         extended=c.extended_inventory()
-        self.assertEqual(base,extended[:len(base)])
+        self.assertEqual(base,[{k:v for k,v in j.items() if k!="trace_schema"} for j in extended[:len(base)]])
         self.assertEqual(11578,sum(len(r.cases(j)) for j in extended))
         for profile in r.PROOF_PROFILES:
             self.assertEqual({25,50},{j["fps"] for j in extended if j["profile_id"]==profile and j["quality"]=="hud_only" and j["scope"]=="OFF"})

@@ -100,3 +100,12 @@ class CampaignTest(unittest.TestCase):
         b="PLAN_I_END phase=15x owners=0 elapsedNs=1 physicalPresent=UNAVAILABLE"
         self.assertEqual({"1x"},set(campaign.trace_metrics([a],"OFF",("1x",))["phases"]))
         with self.assertRaises(ValueError):campaign.trace_metrics([a,b],"OFF",("1x",))
+
+    def test_additional_oracle_fail_closed(self):
+        lines=[f"PLAN_I_CALIBRATION block={i} calls=2048 disabledNs=10 enabledNs=20 qualification=TRACE_CALL_MICROBENCHMARK_NOT_FRAME_OVERHEAD" for i in range(3)]
+        self.assertEqual(3,len(campaign.additional_hud_evidence(lines,"OFF")["calibration"]))
+        with self.assertRaises(ValueError):campaign.additional_hud_evidence(lines,"MAP")
+        oracle="PLAN_I_MAP_ORACLE points=682 samples=31 maxCoordinateError=0.01 qualification=SOURCE_COORDINATES_NOT_SCREEN_PIXELS"
+        self.assertEqual("682",campaign.additional_hud_evidence(lines+[oracle],"BOTH")["map_oracle"]["points"])
+        with self.assertRaises(ValueError):campaign.additional_hud_evidence(lines+[oracle.replace("0.01","nan")],"MAP")
+        with self.assertRaises(ValueError):campaign.additional_hud_evidence(lines[:2]+[lines[0]],"OFF")

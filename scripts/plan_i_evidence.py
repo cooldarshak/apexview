@@ -37,7 +37,7 @@ def workload(job):
 
 def case_key(job,case):
     return seal(dict(workload=workload(job),kind=job["kind"],protocol=job.get("protocol"),
-        duration_ms=rust.phase_ms(job,case),speeds=list(rust.speeds(job)),
+        trace_schema=job.get("trace_schema",1),duration_ms=rust.phase_ms(job,case),speeds=list(rust.speeds(job)),
         seeks=rust.stress_seeks(job,case),variant=case["variant"],spec=rust.ALL_VARIANTS[case["variant"]],
         block=case["block"],control=job.get("control_variant"),continuous=continuous.eligible(job)))
 

@@ -58,6 +58,22 @@ def trace_metrics(lines,scope,speeds=("1x","15x")):
             require(bool(phase_stages),"HUD active scope without trace")
     return dict(phases=ends,stages=result,physical_display="UNAVAILABLE",raw_samples="SEALED_LOG")
 
+def additional_hud_evidence(lines,scope):
+    import math
+    calibration=[rust.fields(l) for l in lines if "PLAN_I_CALIBRATION " in l]
+    require(len(calibration)==3 and {x["block"] for x in calibration}=={"0","1","2"},"missing calibration blocks")
+    for x in calibration:
+        require(int(x["calls"])==2048 and int(x["disabledNs"])>0 and int(x["enabledNs"])>0,"invalid calibration")
+        require(x["qualification"]=="TRACE_CALL_MICROBENCHMARK_NOT_FRAME_OVERHEAD","invalid calibration qualification")
+    result=dict(calibration=calibration)
+    if scope in ("MAP","BOTH"):
+        m=rust.one(lines,"PLAN_I_MAP_ORACLE ")
+        err=float(m["maxCoordinateError"])
+        require(int(m["points"])>0 and int(m["samples"])==31 and math.isfinite(err) and 0<=err<=.05,"map coordinate oracle failed")
+        require(m["qualification"]=="SOURCE_COORDINATES_NOT_SCREEN_PIXELS","map oracle qualification")
+        result["map_oracle"]=m
+    return result
+
 def pilot_inventory():
     # Validate all four scope toggles at every approved feed count in both
     # guest profiles, without launching the full multi-hour campaign.
@@ -168,7 +184,7 @@ def extended_inventory():
                             j.update(id="v2-"+j["id"],tier="plan_i_v2",protocol="short-v1")
                             jobs.append(j)
     require(len({j["id"] for j in jobs})==len(jobs),"extended inventory duplicate")
-    return jobs
+    return [dict(j,trace_schema=2) for j in jobs]
 
 def stage(j):
     if j.get("pilot"):return "priority_tv" if j["profile_id"]=="tv31-lowram" else "priority_phone"
@@ -293,7 +309,8 @@ def parse_hud_only(directory,job,case):
     require(all(int(x["elapsedNs"])>=rust.phase_ms(job,case)*1000000 for x in trace["phases"].values()),"HUD phase too short")
     require(int(row["peakPssKiB"])>=max(int(m["pssKiB"]) for m in mem),"HUD-only peak")
     return dict(status="PASS",activation=activation,activation_issues=issues,route="HUD_ONLY",
-        hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace)
+        hardwareProof="NO_CODEC",metrics=row,memory_samples=mem,terminal=retired,hud_trace=trace,
+        **({"hud_oracles":additional_hud_evidence(lines,job["scope"])} if job.get("trace_schema")==2 else {}))
 
 def collect_results(raw,p,jobs,origin_by_worker=None):
     source=p["source"]

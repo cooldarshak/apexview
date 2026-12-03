@@ -152,28 +152,9 @@ class OverlayProductionComparisonAndroidTest {
         val trial = mutableStateOf(selectedFeedTrial?:Trial(OverlayRendererMode.COMPOSE, false, 0))
         val activeScope=mutableStateOf(if(continuous)OverlayScope.OFF else scope)
         val sharedTiming=if(continuous)offlineHudTiming(historyProof)else null
-        if(feedProof && args.getString("planIHudMetrics")=="true" && (scope.map || sequence.any{it.first.map})){
-            val oracleTiming=sharedTiming?:offlineHudTiming(true)
-            val actual=OverlayPositionSampler(oracleTiming,nativeRequested=true)
-            val reference=OverlayPositionSampler(oracleTiming,nativeRequested=false)
-            var maxError=0f
-            var points=0
-            val timestamps=(0L..1000L step 40L).toList()+listOf(1000L,250L,250L,8000L,500L)
-            for(at in timestamps){
-                val a=actual.sampleForDraw(at)
-                val b=reference.sampleForDraw(at)
-                assertEquals("Map oracle driver inventory",b.map{it.number},a.map{it.number})
-                for(i in a.indices){
-                    assertEquals("Map oracle state",b[i].state,a[i].state)
-                    val error=kotlin.math.max(kotlin.math.abs(a[i].x-b[i].x),kotlin.math.abs(a[i].y-b[i].y))
-                    check(error.isFinite())
-                    maxError=kotlin.math.max(maxError,error)
-                    points++
-                }
-            }
-            assertTrue("Map oracle sampled no driver coordinates",points>0)
-            assertTrue("Map coordinate oracle mismatch $maxError",maxError<=0.05f)
-            Log.i("PitwallPlanI","PLAN_I_MAP_ORACLE points=$points samples=${timestamps.size} maxCoordinateError=$maxError qualification=SOURCE_COORDINATES_NOT_SCREEN_PIXELS")
+        if(feedProof && args.getString("planIHudMetrics")=="true"){
+            planITraceCalibration()
+            if(scope.map || sequence.any{it.first.map})planIMapOracle(sharedTiming?:offlineHudTiming(true))
         }
         val measurement = AtomicReference<Measurements?>(null)
         val metricsThread = HandlerThread("OverlayComparisonMetrics").apply { start() }
@@ -844,6 +825,49 @@ class OverlayProductionComparisonAndroidTest {
                     rowOffscreen=selected.optBoolean("rowOffscreen",true),research=PlanIHudOptions(flag("plainMap"),flag("plainTower"),flag("fullTowerRedraw")))
     }
 
+    private fun planIMapOracle(oracleTiming:SessionTiming){
+            val actual=OverlayPositionSampler(oracleTiming,nativeRequested=true)
+            val reference=OverlayPositionSampler(oracleTiming,nativeRequested=false)
+            var maxError=0f
+            var points=0
+            val timestamps=(0L..1000L step 40L).toList()+listOf(1000L,250L,250L,8000L,500L)
+            for(at in timestamps){
+                val a=actual.sampleForDraw(at)
+                val b=reference.sampleForDraw(at)
+                assertEquals("Map oracle driver inventory",b.map{it.number},a.map{it.number})
+                for(i in a.indices){
+                    assertEquals("Map oracle state",b[i].state,a[i].state)
+                    val error=kotlin.math.max(kotlin.math.abs(a[i].x-b[i].x),kotlin.math.abs(a[i].y-b[i].y))
+                    check(error.isFinite())
+                    maxError=kotlin.math.max(maxError,error)
+                    points++
+                }
+            }
+            assertTrue("Map oracle sampled no driver coordinates",points>0)
+            assertTrue("Map coordinate oracle mismatch $maxError",maxError<=0.05f)
+            Log.i("PitwallPlanI","PLAN_I_MAP_ORACLE points=$points samples=${timestamps.size} maxCoordinateError=$maxError qualification=SOURCE_COORDINATES_NOT_SCREEN_PIXELS")
+    }
+
+    private fun planITraceCalibration(){
+        PlanIHudTrace.cancel()
+        val calls=2048
+        fun sample(enabled:Boolean):Long{
+            if(enabled)PlanIHudTrace.begin("calibration")
+            val start=System.nanoTime()
+            repeat(calls){PlanIHudTrace.record("calibration",1L,1,1,it.toLong())}
+            val elapsed=System.nanoTime()-start
+            PlanIHudTrace.cancel()
+            return elapsed
+        }
+        sample(false);sample(true)
+        repeat(3){block->
+            val disabled:Long;val enabled:Long
+            if(block%2==0){disabled=sample(false);enabled=sample(true)}
+            else{enabled=sample(true);disabled=sample(false)}
+            Log.i("PitwallPlanI","PLAN_I_CALIBRATION block=$block calls=$calls disabledNs=$disabled enabledNs=$enabled qualification=TRACE_CALL_MICROBENCHMARK_NOT_FRAME_OVERHEAD")
+        }
+    }
+
     internal fun planIHudWithoutVideo() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
@@ -853,6 +877,8 @@ class OverlayProductionComparisonAndroidTest {
         val cadence=checkNotNull(args.getString("hudFps")).toInt()
         val hudPhaseMs=if(args.getString("planIShortProtocol")=="true")10_000L else 30_000L
         require(cadence in setOf(25,50))
+        planITraceCalibration()
+        if(scope.map)planIMapOracle(offlineHudTiming(true))
         val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,
             SingleDecoderSceneTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)

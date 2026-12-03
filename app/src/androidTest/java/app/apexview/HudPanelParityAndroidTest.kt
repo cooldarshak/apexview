@@ -202,16 +202,16 @@ class HudPanelParityAndroidTest {
                 return IntArray(bounds[2]*bounds[3]).also{bitmap.getPixels(it,0,bounds[2],bounds[0],bounds[1],bounds[2],bounds[3])}
             }finally{bitmap.recycle()}
         }
-        fun advanceAndObserve(time:Long,prior:IntArray):Pair<IntArray,Long>{
+        fun advanceAndObserve(time:Long,prior:IntArray,correct:(IntArray)->Boolean):Pair<IntArray,Long>{
             val start=SystemClock.elapsedRealtime()
             main{liveTime.longValue=time}
             val deadline=start+12_000L
             while(SystemClock.elapsedRealtime()<deadline){
                 val currentPicture=picture()
-                if(!prior.contentEquals(currentPicture))return currentPicture to (SystemClock.elapsedRealtime()-start)
+                if(!prior.contentEquals(currentPicture)&&correct(currentPicture))return currentPicture to (SystemClock.elapsedRealtime()-start)
                 SystemClock.sleep(35)
             }
-            error("No changed pixels after clock revision")
+            error("No correct changed pixels after clock revision")
         }
         fun alpha(value:Float){main{pulse.floatValue=value};SystemClock.sleep(400)}
         fun touch(x:Float,y:Float,long:Boolean=false,endY:Float=y){
@@ -263,6 +263,17 @@ class HudPanelParityAndroidTest {
     // Compare actual composited RGB over the same black clear host. Raster
     // antialiasing differences are tolerated at a small bounded fraction;
     // no average-only test can hide a blank candidate or missing panel.
+    private fun matchesOracle(a:IntArray,b:IntArray):Boolean{
+        if(a.size!=b.size || a.isEmpty() || b.count{(it and 0xffffff)!=0}<=100)return false
+        var different=0;var total=0L
+        for(i in a.indices){
+            val d=maxOf(abs((a[i] shr 16 and 255)-(b[i] shr 16 and 255)),
+                abs((a[i] shr 8 and 255)-(b[i] shr 8 and 255)),abs((a[i] and 255)-(b[i] and 255)))
+            total+=d;if(d>36)different++
+        }
+        return different<=a.size*.045 && total.toDouble()/a.size<=4.5
+    }
+
     private fun parity(label:String,a:IntArray,b:IntArray,allowInvisible:Boolean=false){
         assertEquals(a.size,b.size)
         val visible=a.count{(it and 0xffffff)!=0}
@@ -359,17 +370,17 @@ class HudPanelParityAndroidTest {
                 val hwui=when(host){Host.HWUI->2;Host.COMBINED_HWUI->1;else->0}
                 h.set(clockFixture.copy(host=host),raw,hwui)
                 val initial=h.picture()
-                val (_,upperMs)=h.advanceAndObserve(25_000L,initial)
+                val (_,upperMs)=h.advanceAndObserve(25_000L,initial){matchesOracle(expectedForward,it)}
                 // First changed image is not necessarily complete (map and
                 // tower have independent stages). Wait for stable draw and
                 // assert both panels against a fully settled control.
                 SystemClock.sleep(400)
                 val forward=h.picture()
                 parity("$host forward revision",expectedForward,forward)
-                val (_,backUpperMs)=h.advanceAndObserve(8_000L,forward)
+                val (_,backUpperMs)=h.advanceAndObserve(8_000L,forward){matchesOracle(expectedBack,it)}
                 SystemClock.sleep(400)
                 parity("$host backward revision",expectedBack,h.picture())
-                android.util.Log.i("PitwallPlanI","PLAN_I_CLEAR_ORACLE host=$host forwardFirstChangeUpperMs=$upperMs backwardFirstChangeUpperMs=$backUpperMs settledParity=PASS qualification=CLEAR_SCREENSHOT_PROXY_NOT_SCANOUT")
+                android.util.Log.i("PitwallPlanI","PLAN_I_CLEAR_ORACLE host=$host forwardCorrectUpperMs=$upperMs backwardCorrectUpperMs=$backUpperMs settledParity=PASS qualification=CLEAR_SCREENSHOT_PROXY_NOT_SCANOUT")
             }
         }
     }
