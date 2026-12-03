@@ -154,6 +154,20 @@ def cases(job):
                 "invalid focused variant scope")
         require(names[0]==job["control_variant"] and len({VARIANTS[v].get("map","TRACK") for v in names})==1,
                 "focused comparison needs matching layout control")
+    # Plan I delta jobs are explicit, full-duration matched groups. The
+    # legacy focused/exhaustive inventories and case identities stay unchanged.
+    if job.get("plan_i_variants") is not None:
+        require(job.get("tier")=="plan_i" and kind=="screen","invalid Plan I override")
+        names=job["plan_i_variants"]
+        require(isinstance(names,list) and bool(names) and len(names)==len(set(names)) and
+                all(n in VARIANTS and scope in VARIANTS[n]["scopes"] for n in names),
+                "invalid Plan I variant scope")
+        require(names[0]==job["control_variant"] and
+                len({VARIANTS[n].get("map","TRACK") for n in names})==1,
+                "Plan I comparison needs matching map style control")
+        require(names[0]==("off" if scope=="OFF" else
+                {"TRACK":"compose","EDGE":"compose_edge","PIT":"compose_pit"}[VARIANTS[names[0]].get("map","TRACK")]),
+                "wrong Plan I Compose reference")
     result=[]
     blocks=range(1,7) if kind=="repeat" else (0,)
     for block in blocks:
