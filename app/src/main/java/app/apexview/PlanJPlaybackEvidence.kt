@@ -1,0 +1,53 @@
+package app.apexview
+
+import android.os.SystemClock
+import android.os.Build
+import android.util.Log
+import android.view.View
+import org.json.JSONObject
+import org.json.JSONArray
+
+/** Read Media3 on its application/UI looper, never from the log writer.
+ * Native source dimensions and the decoder atlas are distinct evidence. */
+internal object PlanJPlaybackEvidence {
+    fun record(app:AppState,view:View){
+        val row=JSONObject().put("schema",1).put("elapsedMs",SystemClock.elapsedRealtime())
+            .put("model",Build.MODEL).put("sdk",Build.VERSION.SDK_INT)
+            .put("abi",Build.SUPPORTED_ABIS.firstOrNull()?:JSONObject.NULL)
+            .put("hardware",Build.HARDWARE).put("fingerprint",Build.FINGERPRINT)
+            .put("displayHz",view.display?.refreshRate?:JSONObject.NULL)
+            .put("brightness",android.provider.Settings.System.getInt(view.context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,-1))
+            .put("decoderMode",app.decoderMode.name).put("decoderCount",app.observedActiveVideoDecoders)
+            .put("positionMs",app.castFramePositionMs).put("epoch",app.hudClockEpoch)
+            .put("speed",app.playbackSpeed.toDouble()).put("playing",app.playing)
+            .put("cast",app.castingActive).put("singleScene",app.singleDecoderSceneActive)
+            .put("physicalPresentation","UNKNOWN")
+        val feeds=JSONArray()
+        for((index,tile) in app.tiles.withIndex()){
+            val feed=tile.feed;val player=feed.player
+            val label=feed.sourceStream.profileLabel
+            val actual=app.actualSourceRendition(label)
+            val format=player.videoFormat
+            val counters=player.videoDecoderCounters
+            counters?.ensureUpdated()
+            feeds.put(JSONObject().put("index",index).put("contentId",tile.contentId)
+                .put("channelId",tile.channel.channelId)
+                .put("requested",app.settings.videoQualityForFeed(label).name)
+                .put("actualWidth",actual?.first?:JSONObject.NULL)
+                .put("actualHeight",actual?.second?:JSONObject.NULL)
+                .put("codedWidth",format?.width?:JSONObject.NULL)
+                .put("codedHeight",format?.height?:JSONObject.NULL)
+                .put("codedFps",format?.frameRate?.takeIf{it>0f}?.toDouble()?:JSONObject.NULL)
+                .put("codedBitrate",format?.bitrate?.takeIf{it>0}?:JSONObject.NULL)
+                .put("decoder",feed.activeVideoDecoderName?:JSONObject.NULL)
+                .put("softwareDrm",feed.usesSoftwareDrm)
+                .put("playing",player.isPlaying).put("state",player.playbackState)
+                .put("rendered",counters?.renderedOutputBufferCount?:JSONObject.NULL)
+                .put("dropped",counters?.droppedBufferCount?:JSONObject.NULL)
+                .put("hidden",tile.protectedCompositionHidden))
+        }
+        row.put("feeds",feeds)
+        Log.i("PitwallPlanJ","PLAN_J_PLAYBACK $row")
+    }
+}

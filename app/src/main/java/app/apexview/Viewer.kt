@@ -297,6 +297,15 @@ fun ViewerScreen(app: AppState) {
     }
     // Device-only P0 observability: a standalone TV feed with both overlays
     // must never be diagnosed as successful from phone-side Cast metrics.
+    LaunchedEffect(app.settings.diagnosticLogging,app.isTv){
+        if(!app.isTv && app.settings.diagnosticLogging){
+            while(true){
+                if(DiagnosticLogs.recording)runCatching{PlanJPlaybackEvidence.record(app,view)}
+                    .onFailure{android.util.Log.w("PitwallPlanJ","PLAN_J_PLAYBACK_UNAVAILABLE "+it.javaClass.simpleName)}
+                delay(2_000L)
+            }
+        }
+    }
     // Sample the actual Media3 player and surface choice every five seconds.
     LaunchedEffect(app.isTv, app.tiles.size, app.towerOpen, app.mapMode) {
         if (app.isTv) {
@@ -547,7 +556,7 @@ internal fun ViewerLayers(
         if(!app.inPip && (app.towerOpen||app.laptopActive) && app.timing?.laps?.isNotEmpty()==true)add("tower")
     }
     val profile=localScene?.vector
-    val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed}"
+    val workload=if(localScene==null)"" else "feeds=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
     androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload)}
     val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current
@@ -2503,6 +2512,18 @@ private fun LayoutSheet(app: AppState) {
                     Text(diagnostic, style = Type.footnote)
                 }
                 Text("Active video decoders (app callbacks): ${app.observedActiveVideoDecoders}", style = Type.footnote)
+                if(!app.isTv){
+                    Text("Mobile rendering: ${app.settings.planJRuntimeStatus}",style=Type.footnote)
+                    Text("Physical test: ${DiagnosticLogs.planJWindowStatus}",style=Type.footnote)
+                    PlayerSecondaryButton("Start 2-minute performance screen") {
+                        DiagnosticLogs.requestPlanJWindow(120);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
+                    PlayerSecondaryButton("Start 10-minute battery / endurance test") {
+                        DiagnosticLogs.requestPlanJWindow(600);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
+                    PlayerSecondaryButton("Cancel physical test"){DiagnosticLogs.requestPlanJWindow(0)}
+                    Text("Unplug the phone, match brightness and refresh, use the same replay position and quality. Leave playback and layout unchanged until the timed window finishes.",style=Type.footnote)
+                }
             }
             }
             if (tab == "Presets") {

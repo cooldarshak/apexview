@@ -39,6 +39,19 @@ object DiagnosticLogs {
     private var segment = 0
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
+    private var batteryWindowId: String? = null
+    private var windowDeadline=0L
+    private var windowNextSample=0L
+    private var windowSequence=0L
+    private val windowRequest=java.util.concurrent.atomic.AtomicReference<Int?>(null)
+    private var windowArmAt=0L
+    private var windowDuration=0
+    var planJWindowStatus by mutableStateOf("Idle")
+        private set
+    fun requestPlanJWindow(seconds:Int) {
+        if(recording && seconds in setOf(0,120,600))windowRequest.set(seconds)
+    }
+    private fun windowStatus(text:String,token:Int){main.post{if(token==generation)planJWindowStatus=text}}
     private var dirty = false
     private val history = DiagnosticHistory()
     private val appendQueue = DiagnosticAppendQueue()
@@ -103,25 +116,14 @@ object DiagnosticLogs {
                 flushLocked()
                 appendQueue.start(token)
                 recording = true
-                // One battery sampler for the same opt-in capture, not a second log owner.
-                if (!isTvDevice(context)) {
-                    batteryCapture = PlanJBatteryCapture(context, captureId)
-                    runCatching { batteryCapture?.sample { writeLocked(context, "$it\n") } }
-                        .onFailure { batteryCapture?.missed(); writeLocked(context, "PLAN_J_BATTERY_ERROR stage=start type=${it.javaClass.simpleName}\n") }
-                }
+                windowRequest.set(null);windowArmAt=0L;windowDuration=0;windowSequence=0L
+                windowStatus("Idle",token)
             }
-            timer.schedule(timerTask {
-                synchronized(lock) {
-                    if (token != generation) return@synchronized
-                    runCatching { batteryCapture?.sample { writeLocked(context, "$it\n") } }
-                        .onFailure { batteryCapture?.missed(); writeLocked(context, "PLAN_J_BATTERY_ERROR stage=sample type=${it.javaClass.simpleName}\n") }
-                }
-            }, PlanJBatteryEvidence.CADENCE_MS, PlanJBatteryEvidence.CADENCE_MS)
             timer.scheduleAtFixedRate(timerTask {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
                     try {
-                        if(batteryCapture!=null)writeLocked(context,PlanJRuntimeSnapshot.line+" captureId="+captureId+" uptimeMs="+SystemClock.elapsedRealtime()+"\n")
+                        if(!isTvDevice(context))tickPlanJWindow(context,token)
                         flushSummariesLocked(context, token)
                     } catch (e: Exception) {
                         Log.e("PitwallDiagnostics", "Periodic write failed", e)
@@ -292,8 +294,47 @@ object DiagnosticLogs {
         }
     }
 
+    private fun tickPlanJWindow(context:Context,token:Int){
+        val now=SystemClock.elapsedRealtime()
+        windowRequest.getAndSet(null)?.let{seconds->
+            if(seconds==0){
+                sealBatteryLocked(context,false);windowArmAt=0L;windowDuration=0
+                windowStatus("Cancelled; incomplete evidence",token)
+            }else if(batteryCapture==null && windowArmAt==0L){
+                windowDuration=seconds;windowArmAt=now+20_000L
+                windowStatus("Armed: close controls and allow 20 seconds to settle",token)
+            }
+        }
+        if(windowArmAt!=0L && now>=windowArmAt){
+            val snapshot=PlanJRuntimeSnapshot.line
+            val ready=listOf("status=ACTIVATED ","status=ORIGINAL ","status=NO_ACTIVE_HUD ").any{snapshot.contains(it)}
+            if(!ready || snapshot.contains(" playing=false") || snapshot.contains(" chrome=true")){
+                if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;windowStatus("Not started: renderer/workload not ready",token)}
+            }else{
+                windowArmAt=0L
+                val id="$captureId-J${++windowSequence}"
+                batteryWindowId=id;batteryCapture=PlanJBatteryCapture(context,id)
+                windowDeadline=now+windowDuration*1_000L;windowNextSample=now
+                writeLocked(context,"PLAN_J_WINDOW_BEGIN captureId=$id uptimeMs=$now durationSeconds=$windowDuration\n")
+                windowStatus("Recording $windowDuration seconds",token)
+            }
+        }
+        val id=batteryWindowId?:return
+        writeLocked(context,PlanJRuntimeSnapshot.line+" captureId="+id+" uptimeMs="+now+"\n")
+        if(now>=windowDeadline){
+            sealBatteryLocked(context,true);windowStatus("Sealed. Export all diagnostic log segments.",token);return
+        }
+        if(now>=windowNextSample){
+            windowNextSample=now+PlanJBatteryEvidence.CADENCE_MS
+            runCatching{batteryCapture?.sample{writeLocked(context,"$it\n")}}.onFailure{
+                batteryCapture?.missed();writeLocked(context,"PLAN_J_BATTERY_ERROR stage=sample type=${it.javaClass.simpleName}\n")
+            }
+        }
+    }
+
     private fun sealBatteryLocked(context: Context, sealed: Boolean) {
         val capture = batteryCapture.also { batteryCapture = null } ?: return
+        batteryWindowId=null;windowArmAt=0L;windowDuration=0
         runCatching { capture.finish(sealed) { writeLocked(context, "$it\n") } }
             .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=seal type=${it.javaClass.simpleName}\n") }
     }
@@ -304,9 +345,10 @@ object DiagnosticLogs {
             val oldToken = generation
             stoppedToken = ++generation
             recording = false
+            windowRequest.set(null);windowArmAt=0L;windowDuration=0
             runCatching {
                 if (writer != null) {
-                    sealBatteryLocked(context, true)
+                    sealBatteryLocked(context, false)
                     flushSummariesLocked(context, oldToken, closeQueue = true)
                     writeLocked(context, "=== Logging stopped ${Instant.now()} ===\n")
                     flushLocked()
@@ -318,6 +360,7 @@ object DiagnosticLogs {
             process?.destroy(); process = null
             worker = null
         }
+        windowStatus("Idle",stoppedToken)
         publishStatus("Logging is off", stoppedToken)
     }
 
