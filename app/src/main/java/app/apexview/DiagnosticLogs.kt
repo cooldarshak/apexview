@@ -64,7 +64,7 @@ object DiagnosticLogs {
     internal var planJWindowOutcome by mutableStateOf<WindowOutcome?>(null)
         private set
     fun requestPlanJWindow(seconds:Int):Boolean {
-        if(!recording||seconds !in setOf(0,30,120,600))return false
+        if(!recording||seconds !in setOf(0,30,120,300,600))return false
         if(seconds>0&&(ShizukuDiagnostics.operationActive||planJWindowBusy))return false
         if(seconds>0)planJWindowOutcome=null
         windowRequest.set(WindowRequest(seconds))

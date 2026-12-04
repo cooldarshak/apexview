@@ -2571,7 +2571,7 @@ private fun LayoutSheet(app: AppState) {
                         Text("Keep the replay and layout unchanged. All seven fixed profiles use the same 1:00:00 replay position.",style=Type.footnote)
                     }else{
                     PlayerSecondaryButton("Run all 7 mobile renderers automatically"){PlanJAutoBenchmark.start(app,diagnosticContext)}
-                    Text("Replay only. 49 diagnostic stages; allow over two hours. Grant Shizuku once; no aShell commands.",style=Type.footnote)
+                    Text("Replay only. 49 diagnostic stages; allow about two hours including setup. Grant Shizuku once; no aShell commands.",style=Type.footnote)
                     PlayerSecondaryButton("Enable enhanced Shizuku diagnostics"){ShizukuDiagnostics.enable(diagnosticContext)}
                     PlayerSecondaryButton("Disable enhanced diagnostics"){ShizukuDiagnostics.disable()}
                     PlayerSecondaryButton("Record separate 60-second system trace"){
@@ -2590,8 +2590,8 @@ private fun LayoutSheet(app: AppState) {
                     PlayerSecondaryButton("Start 2-minute performance screen") {
                         DiagnosticLogs.requestPlanJWindow(120);app.layoutSheetOpen=false;app.chromeVisible=false
                     }
-                    PlayerSecondaryButton("Start 10-minute battery / endurance test") {
-                        DiagnosticLogs.requestPlanJWindow(600);app.layoutSheetOpen=false;app.chromeVisible=false
+                    PlayerSecondaryButton("Start 5-minute battery / endurance test") {
+                        DiagnosticLogs.requestPlanJWindow(300);app.layoutSheetOpen=false;app.chromeVisible=false
                     }
                     PlayerSecondaryButton("Start 2-minute startup / seek check"){
                         DiagnosticLogs.requestPlanJLifecycleWindow(app.settings.planJSelection);app.layoutSheetOpen=false;app.chromeVisible=false

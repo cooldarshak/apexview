@@ -26,7 +26,7 @@ def functional_inventory():
 def inventory():
     return [{"profile":p,"feeds":n,"scope":s,"speed":1,
              "purpose":"SCREEN" if n in (1,4,8) else "FUNCTIONAL_TARGETED",
-             "screenSeconds":120,"repeatBlocks":3,"energySeconds":600}
+             "screenSeconds":120,"repeatBlocks":3,"energySeconds":300}
             for p in NAMED for n in range(1,9) for s in SCOPES]
 
 def require(ok,message):
@@ -50,7 +50,7 @@ def read_capture(root,row):
         diag.verify(bundle);apk=diag.hash_record(bundle/"apk-start.sha256")
     else:
         meta,shell,apk=shizuku.identity_from_logs(lines(),row["captureId"])
-    result=physical.audit(lines(),minimum_ms={"ENERGY":600000,"SCREEN":120000,"FUNCTIONAL":30000}[row["phase"]])
+    result=physical.audit(lines(),minimum_ms={"ENERGY":300000,"SCREEN":120000,"FUNCTIONAL":30000}[row["phase"]])
     require(not result["parseErrors"],"malformed app logs")
     captures=[c for c in result["captures"] if c["captureId"]==row["captureId"]]
     require(len(captures)==1,"missing capture ID")

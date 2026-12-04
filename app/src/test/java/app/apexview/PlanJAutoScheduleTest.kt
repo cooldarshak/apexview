@@ -4,12 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanJAutoScheduleTest {
+    @Test fun rejectsOldPositionUntilDeferredSeekCommits(){
+        val anchor=3_600_000L
+        assertFalse(PlanJAutoSchedule.seekCommitted(1,1,true,anchor+13_298,anchor,true))
+        assertFalse(PlanJAutoSchedule.seekCommitted(1,1,false,anchor+13_298,anchor,true))
+        assertFalse(PlanJAutoSchedule.seekCommitted(1,2,false,anchor,anchor,false))
+        assertTrue(PlanJAutoSchedule.seekCommitted(1,2,false,anchor+500,anchor,true))
+        assertFalse(PlanJAutoSchedule.progressed(anchor+500,anchor+3500,100,100))
+        assertTrue(PlanJAutoSchedule.progressed(anchor+500,anchor+3500,100,250))
+    }
     @Test fun sevenNamedProfilesAndSevenStagesInExactOrder(){
         assertEquals((0..6).map{"J-MOB-0$it"},PlanJAutoSchedule.profiles.map{it.id})
         assertEquals(listOf("NATIVE","JAVA","SYSTEM","FUNCTIONAL","PERFORMANCE","ENDURANCE","SEEK"),PlanJAutoSchedule.steps.map{it.name})
-        assertEquals(listOf(90,25,60,30,120,600,120),PlanJAutoSchedule.steps.map{it.seconds})
+        assertEquals(listOf(90,25,60,30,120,300,120),PlanJAutoSchedule.steps.map{it.seconds})
         assertEquals(49,PlanJAutoSchedule.profiles.size*PlanJAutoSchedule.steps.size)
         assertEquals(3_600_000L,PlanJAutoSchedule.ANCHOR_MS)
-        assertEquals(4_290_000L,PlanJAutoSchedule.minimumReplayMs)
+        assertEquals(3_990_000L,PlanJAutoSchedule.minimumReplayMs)
     }
 }

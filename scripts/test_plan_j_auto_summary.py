@@ -34,3 +34,14 @@ class AutoSummaryTest(unittest.TestCase):
         self.assertIn("ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive",s)
         self.assertIn("app.settings.applyPlanJSelection(original)",s)
         self.assertIn("SAVED_NOT_RANKED",s)
+
+    def test_no_preseek_baseline_and_five_minute_capture(self):
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/apexview"
+        s=(root/"PlanJAutoBenchmark.kt").read_text()
+        self.assertIn("PlanJAutoSchedule.seekCommitted(before,app.benchmarkSeekDispatch,app.benchmarkSeekPending",s)
+        self.assertIn("committedSeek(target)\n            val owner",s)
+        self.assertIn("PlanJAutoSchedule.progressed(initial,app.castFramePositionMs,initialFrames,frames(owner))",s)
+        self.assertIn('ENDURANCE("Battery / endurance",300)',(root/"PlanJAutoSchedule.kt").read_text())
+        self.assertIn("setOf(0,30,120,300,600)",(root/"DiagnosticLogs.kt").read_text())
+        self.assertIn("requestPlanJWindow(300)",(root/"Viewer.kt").read_text())
+        self.assertIn('"ENERGY":300000',(root.parents[5]/"scripts/plan_j_compare.py").read_text())

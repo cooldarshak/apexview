@@ -81,6 +81,33 @@ class PlanJPlaybackMatrixAndroidTest {
                 fail("$label status=${a.settings.planJRuntimeStatus} snapshot=${PlanJRuntimeSnapshot.line} $detail")
             }
             await("real first decoder frame",45_000L){f.hasRenderedFirstFrame&&a.observedActiveVideoDecoders==1&&player.isPlaying&&player.currentPosition>250L}
+            // Reproduce the physical benchmark bug: the old playing position
+            // is still within the permitted target range when a rewind is queued.
+            // The actual production seek must dispatch before taking the baseline.
+            inst.runOnMainSync{f.seekFromControls(21_000L)}
+            await("benchmark rewind setup"){player.isPlaying&&player.currentPosition>=21_000L}
+            var seekBefore=0L
+            inst.runOnMainSync{
+                seekBefore=a.benchmarkSeekDispatch
+                a.seekTo(8_000L)
+                if(a.benchmarkSeekPending)assertFalse(PlanJAutoSchedule.seekCommitted(
+                    seekBefore,a.benchmarkSeekDispatch,true,player.currentPosition,8_000L,player.isPlaying))
+            }
+            await("benchmark committed rewind"){
+                PlanJAutoSchedule.seekCommitted(seekBefore,a.benchmarkSeekDispatch,a.benchmarkSeekPending,
+                    a.castFramePositionMs,8_000L,player.isPlaying&&a.observedActiveVideoDecoders==1)
+            }
+            var settledPosition=0L;var settledFrames=0
+            inst.runOnMainSync{
+                assertSame(f,a.benchmarkPlaybackOwner)
+                settledPosition=a.castFramePositionMs
+                settledFrames=checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount
+                a.chromeVisible=false
+            }
+            await("benchmark actual post-rewind progression"){
+                PlanJAutoSchedule.progressed(settledPosition,a.castFramePositionMs,settledFrames,
+                    checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount)&&player.isPlaying
+            }
             val owner=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet()
             var initCount=0
             inst.runOnMainSync{initCount=checkNotNull(player.videoDecoderCounters).decoderInitCount}

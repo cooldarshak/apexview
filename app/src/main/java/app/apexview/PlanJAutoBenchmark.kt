@@ -39,7 +39,7 @@ internal object PlanJAutoBenchmark {
             app.isTv||app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Use a recorded race replay, not live playback"
             app.tiles.isEmpty()||!app.playing->"Start the selected feeds first"
             app.tiles.map{it.contentId}.distinct().size!=1->"Select feeds from one replay"
-            app.durationMs<PlanJAutoSchedule.minimumReplayMs->"Replay must extend beyond 1:11:30"
+            app.durationMs<PlanJAutoSchedule.minimumReplayMs->"Replay must extend beyond 1:06:30"
             app.decoderMode.name!="SINGLE"||!app.settings.nativeRustStitching||app.playbackSpeed!=1f->"Select single decoder, Rust, and 1x playback"
             !app.towerOpen||app.mapMode!=MapMode.TRACK||app.timing==null->"Enable the track map and timing tower first"
             app.castingActive||app.inPip||app.externalDisplayActive->"Use local full-screen playback"
@@ -116,18 +116,31 @@ internal object PlanJAutoBenchmark {
                 line.contains(" scope=map+tower ")&&app.observedActiveVideoDecoders==1&&app.playing&&
                 app.tiles.any{it.feed.activeVideoDecoderCount==1&&it.feed.player.isPlaying}
         }
-        suspend fun settle(target:Long){
+        fun frames(owner:FeedPlayer)=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:0
+        suspend fun committedSeek(target:Long){
+            val before=app.benchmarkSeekDispatch
+            event("SEEK_REQUEST","targetMs" to target,"fromMs" to app.castFramePositionMs,"dispatchBefore" to before)
             app.seekTo(target)
-            await(45_000L,"Replay seek or renderer activation timed out"){
+            await(45_000L,"Committed replay seek or renderer activation timed out"){
                 app.chromeVisible=false
-                val p=app.castFramePositionMs
-                active()&&p>=target-1000L&&p<=target+35_000L
+                PlanJAutoSchedule.seekCommitted(before,app.benchmarkSeekDispatch,app.benchmarkSeekPending,app.castFramePositionMs,target,active())
             }
+            event("SEEK_COMMITTED","targetMs" to target,"positionMs" to app.castFramePositionMs,"dispatch" to app.benchmarkSeekDispatch)
+        }
+        suspend fun settle(target:Long){
+            committedSeek(target)
+            val owner=checkNotNull(app.benchmarkPlaybackOwner)
             val initial=app.castFramePositionMs
-            await(15_000L,"Playback position did not advance"){active()&&app.castFramePositionMs>=initial+3000}
+            val initialFrames=frames(owner)
+            val dispatch=app.benchmarkSeekDispatch
+            await(20_000L,"Post-seek playback did not advance"){
+                active()&&!app.benchmarkSeekPending&&app.benchmarkSeekDispatch==dispatch&&
+                    app.benchmarkPlaybackOwner===owner&&PlanJAutoSchedule.progressed(initial,app.castFramePositionMs,initialFrames,frames(owner))
+            }
             // Exclude decoder seek/renderer switch warmup from steady windows.
             val until=SystemClock.elapsedRealtime()+10_000L
-            await(25_000L,"Renderer did not settle"){active()&&SystemClock.elapsedRealtime()>=until}
+            await(25_000L,"Renderer did not settle"){active()&&!app.benchmarkSeekPending&&app.benchmarkSeekDispatch==dispatch&&app.benchmarkPlaybackOwner===owner&&SystemClock.elapsedRealtime()>=until}
+            event("READY","positionMs" to app.castFramePositionMs,"renderedFrames" to frames(owner),"dispatch" to dispatch)
         }
         suspend fun capture(step:PlanJAutoSchedule.Step):Pair<Boolean,String>{
             val mode=when(step){
@@ -154,8 +167,7 @@ internal object PlanJAutoBenchmark {
                 // window starts. This is not a cold process startup measurement.
                 val target=PlanJAutoSchedule.ANCHOR_MS+60_000L
                 event("SEEK","targetMs" to target,"fromMs" to app.castFramePositionMs)
-                app.seekTo(target)
-                await(40_000L,"Seek did not recover"){app.chromeVisible=false;active()&&app.castFramePositionMs>=target-1000L&&app.castFramePositionMs<=target+35_000L}
+                committedSeek(target)
                 event("SEEK_RECOVERED","positionMs" to app.castFramePositionMs)
             }
             var interrupted=false
@@ -195,7 +207,8 @@ internal object PlanJAutoBenchmark {
                     var result:Pair<Boolean,String>
                     try{
                         if(StatFs(context.filesDir.absolutePath).availableBytes<STAGE_FREE)throw Stop("Storage running low")
-                        settle(PlanJAutoSchedule.ANCHOR_MS)
+                        // Activation already settled the first stage.
+                        if(stepIndex!=0)settle(PlanJAutoSchedule.ANCHOR_MS)
                         if(step==PlanJAutoSchedule.Step.ENDURANCE){
                             // Prior profiling is deliberately separated by an
                             // additional quiet, trace-free minute.
@@ -212,9 +225,9 @@ internal object PlanJAutoBenchmark {
                         await(120_000L,"Previous diagnostics did not retire"){!ShizukuDiagnostics.operationActive&&!DiagnosticLogs.planJWindowBusy}
                     }
                     if(result.first)saved++ else failures++
-                    event("STEP_END","saved" to result.first,"detail" to result.second,"captureId" to currentCapture,"positionMs" to app.castFramePositionMs,
+                    event("STEP_END","durationSeconds" to step.seconds,"saved" to result.first,"detail" to result.second,"captureId" to currentCapture,"positionMs" to app.castFramePositionMs,
                         "thermal" to power?.currentThermalStatus,"batteryPercent" to battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
-                        "qualification" to "SAVED_NOT_RANKED")
+                        "qualification" to if(result.first)"SAVED_NOT_RANKED" else "FAILED_NOT_RANKED")
                     withContext(Dispatchers.IO){check(DiagnosticLogs.flushBenchmark(context)){"Benchmark log flush failed"}}
                 }
                 event("PROFILE_END")

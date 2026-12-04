@@ -9,9 +9,15 @@ internal object PlanJAutoSchedule {
         SYSTEM("System trace",60),
         FUNCTIONAL("Functional check",30),
         PERFORMANCE("Performance screen",120),
-        ENDURANCE("Battery / endurance",600),
+        ENDURANCE("Battery / endurance",300),
         SEEK("Seek recovery",120)
     }
+    // Require the actual deferred seek dispatch; a previously playing frame
+    // within the broad anchor range is not a post-seek readiness signal.
+    fun seekCommitted(before:Long,after:Long,pending:Boolean,position:Long,target:Long,active:Boolean)=
+        after>before&&!pending&&active&&position>=target-1000L&&position<=target+35_000L
+    fun progressed(initialPosition:Long,position:Long,initialFrames:Int,frames:Int)=
+        position>=initialPosition+3000L&&frames>=initialFrames+2
     val steps=Step.entries.toList()
     val profiles get()=PlanJProfileRegistry.mobile.filter{it.kind==PlanJProfileRegistry.Kind.LEGACY||it.kind==PlanJProfileRegistry.Kind.FIXED}
     val minimumReplayMs get()=ANCHOR_MS+(steps.maxOf{it.seconds}+90)*1000L

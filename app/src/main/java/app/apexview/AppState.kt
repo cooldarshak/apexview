@@ -8711,6 +8711,12 @@ class AppState(
         showChrome()
     }
 
+    // Main-thread evidence: advances only after the local player seek is
+    // dispatched, not when the 80ms archive coalescer merely accepts it.
+    internal var benchmarkSeekDispatch=0L
+        private set
+    internal val benchmarkSeekPending get()=playbackWork.pendingSeek.targetMs!=null
+    internal val benchmarkPlaybackOwner get()=leaderTile()?.feed
     private fun seekToNow(targetMs: Long) {
         castTimingClockProbe.invalidate()
         googleTimingClockProbe.invalidate()
@@ -8765,6 +8771,7 @@ class AppState(
         // Every tile moves by the same amount, so their offsets from each other survive the seek.
         tiles.filter { nativeArchiveTiles.isEmpty() || it === protectedCompositionHost }.forEach { it.feed.seekFromControls((it.feed.player.currentPosition + shift).coerceAtLeast(0L)) }
         positionMs = target
+        benchmarkSeekDispatch++
         if (restartPreflightComposition) android.util.Log.i("ApexviewSingleDecoder",
             "F1_PREFLIGHT_SEEK_RESTART phase=BEFORE_HANDOFF targetMs=" +
                 target + " content=" + leader.contentId)
