@@ -129,6 +129,66 @@ class PlanJProductionAndroidTest {
                     }
                 }
             }
+            // Exercise actual Android input against the normal viewer, not
+            // only the isolated proof composable. A locked Track map must
+            // still process the original long press to toggle a pit marker.
+            // Test real HWUI and mixed raw profiles where platform-admitted;
+            // if a capability fallback is reported, the same input must work.
+            for(case in listOf("map-host","raw-markers","raw-map-hwui-tower","hwui-map-raw-tower","combined-hwui","combined-raw")){
+                val vector=registry.representativeCustom.single{it.first==case}.second
+                var point=androidx.compose.ui.geometry.Offset.Zero
+                var car=""
+                inst.runOnMainSync{
+                    a.installOfflineHudProof(fixture,8_000L,640f,400f,opacity=1f,towerAlpha=1f,withTower=false)
+                    a.pitDriver=null
+                    a.settings.updateMapDriverSelection(true)
+                    assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-07",vector)))
+                    val panel=a.activeMapPanel
+                    val d=activity.resources.displayMetrics.density
+                    val density=androidx.compose.ui.unit.Density(d,activity.resources.configuration.fontScale)
+                    val fit=checkNotNull(MapFit.of(fixture.outline,panel.w,panel.h,
+                        exteriorMapMargin(density,panel.w,panel.h,a.mapLabelSizeSp),panel.rotation))
+                    val cars=OverlayPositionSampler(fixture).sample(8_000L)
+                    val targets=cars.map{it.number to fit.map(it.x,it.y)}
+                    val target=targets.first{(_,pos)->pos.x>24f*d&&pos.x<panel.w-24f*d&&pos.y>24f*d&&pos.y<panel.h-24f*d}
+                    point=target.second+androidx.compose.ui.geometry.Offset(panel.x,panel.y)
+                    car=checkNotNull(carTargetAt(targets,target.second,22f*d))
+                }
+                await("$case input route"){
+                    val current=PlanJRuntimeSnapshot.line
+                    current.contains("requestedVector=$vector ")&&current.contains(" scope=map ")&&
+                        (it.startsWith("ACTIVATED")||it.startsWith("FALLBACK_OR_INCONCLUSIVE")&&stableFallbacks.any{reason->it.contains(reason)})
+                }
+                // Allow the temporary locked-map control and its bounded
+                // transition to settle; input is sent to the actual window.
+                SystemClock.sleep(MAP_LOCK_CONTROL_AUTO_HIDE_MS+200L)
+                fun hold(){
+                    val origin=IntArray(2)
+                    inst.runOnMainSync{checkNotNull(view).getLocationOnScreen(origin)}
+                    val down=SystemClock.uptimeMillis()
+                    fun send(action:Int){
+                        val event=android.view.MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,
+                            origin[0]+point.x,origin[1]+point.y,0)
+                        event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        try{assertTrue(inst.uiAutomation.injectInputEvent(event,true))}finally{event.recycle()}
+                    }
+                    send(android.view.MotionEvent.ACTION_DOWN)
+                    SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout()+150L)
+                    send(android.view.MotionEvent.ACTION_UP)
+                    inst.waitForIdleSync()
+                }
+                hold()
+                val deadline=SystemClock.elapsedRealtime()+2500L
+                var held:String?=null
+                while(SystemClock.elapsedRealtime()<deadline){
+                    inst.runOnMainSync{held=a.pitDriver}
+                    if(held==car)break
+                    SystemClock.sleep(50L)
+                }
+                assertEquals("$case lost original driver long press",car,held)
+                // The renderer must not disable the user's feature to pass.
+                inst.runOnMainSync{assertTrue(a.settings.mapDriverSelection);a.pitDriver=null}
+            }
             inst.runOnMainSync{assertFalse(a.settings.diagnosticLogging)}
             inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))}
             await("before reopen"){it.startsWith("ACTIVATED") || it.contains("RETAINED_COMPOSE_SOFTWARE_CANVAS")}

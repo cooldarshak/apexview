@@ -26,7 +26,7 @@ internal fun planJCombinedGeometry(panels:List<PlanJRect>,obstacles:List<PlanJRe
     if(panels.size==2&&panels[0].intersects(panels[1]))return null
     val x=floor(panels.minOf{it.x}).toInt();val y=floor(panels.minOf{it.y}).toInt()
     val w=ceil(panels.maxOf{it.x+it.w}).toInt()-x;val h=ceil(panels.maxOf{it.y+it.h}).toInt()-y
-    if(w<=0||h<=0||w.toLong()*h>maxPixels)return null
+    if(w<=0||h<=0||!planJPanelFits(PlanJRect(x.toFloat(),y.toFloat(),w.toFloat(),h.toFloat()),width,height,maxPixels))return null
     val crop=PlanJRect(x.toFloat(),y.toFloat(),w.toFloat(),h.toFloat())
     return PlanJCombinedGeometry(x,y,w,h).takeUnless{obstacles.any{it.intersects(crop)}}
 }

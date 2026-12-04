@@ -34,7 +34,7 @@ internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
     return null
 }
 @Composable
-internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,content:@Composable ()->Unit){
+internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,onInteractionFinished:()->Unit={},content:@Composable ()->Unit){
     val scene=LocalPlanJScene.current
     val vector=scene?.vector
     if(scene==null || vector?.mapHosted!=true || LocalPlanJCombinedHwui.current){content();return}
@@ -55,5 +55,5 @@ internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,content:@Composab
         onPresented={shown->if(scene.ownsPanel("map",lease[0])){
             if(shown)scene.activate("map","HWUI_MAP","hardware_frame_commit painter=${vector.map.name}")
             else scene.unavailable("map","MAP_SURFACE_RETIRED")
-        }},onFailure={if(scene.ownsPanel("map",lease[0]))scene.fail("map","MAP_HOST_FAILURE",lease[0])},requiredRoles=setOf("map"),content=content)
+        }},onFailure={if(scene.ownsPanel("map",lease[0]))scene.fail("map","MAP_HOST_FAILURE",lease[0])},requiredRoles=setOf("map"),onInteractionFinished=onInteractionFinished,content=content)
 }

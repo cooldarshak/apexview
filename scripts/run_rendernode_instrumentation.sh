@@ -85,7 +85,7 @@ run_required_instrumentation() {
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
     *OverlayProductionComparisonAndroidTest) limit=1200; if [[ "${5:-}" == full25 || "${5:-}" == full50 ]]; then limit=1800; fi ;;
-    *PlanJProductionAndroidTest) limit=600 ;;
+    *PlanJProductionAndroidTest) limit=900 ;;
     *ArchiveStartupPlaybackAndroidTest) limit=900 ;;
     *SurfaceDecoderSceneInstrumentationTest) limit=600 ;;
     *MinifiedNativeRuntimeAndroidTest) limit=180 ;;

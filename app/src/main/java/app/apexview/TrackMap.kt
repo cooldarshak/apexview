@@ -504,6 +504,7 @@ private fun MapPanelContents(app:AppState,timing:SessionTiming){
     var mapInteractionGeneration by remember(app) { mutableLongStateOf(0L) }
     var lockControlTemporarilyVisible by remember(app) { mutableStateOf(true) }
     var lockFocused by remember(app) { mutableStateOf(false) }
+    val deferLockReveal=LocalPlanJScene.current?.vector?.let{it.mapHosted||it.rawFor("map")}==true
 
     // Lock the map, then leave the unobtrusive lock affordance visible briefly. Any subsequent
     // touch anywhere in the map panel restarts the five-second window. TV reveals it with playback chrome and retains existing D-pad focus.
@@ -521,13 +522,17 @@ private fun MapPanelContents(app:AppState,timing:SessionTiming){
             // requiredSize, not size: size() is capped at the screen width, while the track is
             // fitted to the full panel, so a panel wider than the screen lost its right side.
             .requiredSize(with(density) { panel.w.toDp() }, with(density) { panel.h.toDp() })
-            .pointerInput(app.mapLocked, app.isTv) {
+            .pointerInput(app.mapLocked, app.isTv,deferLockReveal) {
                 if (app.mapLocked && !app.isTv) {
                     awaitPointerEventScope {
+                        var gesture=false
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val event = awaitPointerEvent(if(deferLockReveal)PointerEventPass.Final else PointerEventPass.Initial)
                             if (event.changes.any { it.pressed && !it.previousPressed }) {
-                                mapInteractionGeneration++
+                                if(deferLockReveal)gesture=true else mapInteractionGeneration++
+                            }
+                            if(deferLockReveal&&gesture&&event.changes.none{it.pressed}){
+                                gesture=false;mapInteractionGeneration++
                             }
                         }
                     }
@@ -553,7 +558,7 @@ private fun MapPanelContents(app:AppState,timing:SessionTiming){
             else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJMapHostReason(app,showControls&&showLockControl)
         }else "RAW_NOT_REQUESTED"
         CompositionLocalProvider(LocalPlanJRawReason provides rawReason){
-            PlanJMapHost(app,showControls&&showLockControl){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
+            PlanJMapHost(app,showControls&&showLockControl,onInteractionFinished={mapInteractionGeneration++}){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
         }
         if (showControls && showLockControl) {
             MapControls(app, timing) { lockFocused = it }

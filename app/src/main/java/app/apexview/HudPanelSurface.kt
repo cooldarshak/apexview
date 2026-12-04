@@ -36,6 +36,8 @@ internal class HudPanelSurfaceView(context:Context,
     private val requiredRoles:Set<String> = emptySet(),
     private val failed:()->Unit):SurfaceView(context),SurfaceHolder.Callback {
     var onPresentationChanged:(Boolean)->Unit={}
+    var onInteractionFinished:()->Unit={}
+    private var released=false
     private var layer:SurfaceControl?=null
     // On API31-33 SurfacePackage has no public child SurfaceControl accessor.
     // Attach the API31-33 package before requesting a frame; it cannot be hidden via public child control.
@@ -68,7 +70,7 @@ internal class HudPanelSurfaceView(context:Context,
     }
     override fun surfaceCreated(holder:SurfaceHolder)=Unit
     override fun surfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int) {
-        if(!isAttachedToWindow || width<=0 || height<=0)return
+        if(released||!isAttachedToWindow || width<=0 || height<=0)return
         // Full panel may not allocate an atlas-sized padded target. Bound
         // area to 1080p, and count actual dimensions in evidence.
         if(width.toLong()*height>1920L*1080L || quarantined) { retire();failCurrent();return }
@@ -116,7 +118,19 @@ internal class HudPanelSurfaceView(context:Context,
                 draws=0
                 // Public API30 overload; the WindowManager.LayoutParams
                 // overload is hidden, and the new host-specific one is API37.
-                actual.setView(view,width,height)
+                // The embedded hierarchy owns its own touch stream. Notify
+                // the outer viewer only AFTER dispatching UP/CANCEL, so the
+                // lock affordance cannot retire a host mid tap/long press.
+                val touchRoot=object:android.widget.FrameLayout(context){
+                    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
+                        val handled=super.dispatchTouchEvent(event)
+                        if(event.actionMasked==android.view.MotionEvent.ACTION_UP||event.actionMasked==android.view.MotionEvent.ACTION_CANCEL){
+                            post{if(epoch==generation&&host===actual&&published)onInteractionFinished()}
+                        }
+                        return handled
+                    }
+                }.apply{addView(view,android.widget.FrameLayout.LayoutParams(-1,-1))}
+                actual.setView(touchRoot,width,height)
                 val pkg=checkNotNull(actual.surfacePackage)
                 if(Build.VERSION.SDK_INT>=34){ // acquire public child control
                     var transferred=false
@@ -155,7 +169,7 @@ internal class HudPanelSurfaceView(context:Context,
             retire();failCurrent()
         }
     }
-    fun releaseHost(){holder.removeCallback(this);retire()}
+    fun releaseHost(){if(released)return;released=true;holder.removeCallback(this);retire()}
     override fun surfaceDestroyed(holder:SurfaceHolder)=retire()
     override fun onDetachedFromWindow() {retire();super.onDetachedFromWindow()}
     private fun failCurrent(){
@@ -199,9 +213,10 @@ internal fun HudPanelSurface(modifier:Modifier=Modifier,enabled:Boolean,
 
 @Composable
 internal fun HudPanelSurfaceWithEvidence(modifier:Modifier=Modifier,enabled:Boolean,
-    onPresented:(Boolean)->Unit,onFailure:()->Unit,requiredRoles:Set<String> = emptySet(),content:@Composable ()->Unit) {
+    onPresented:(Boolean)->Unit,onFailure:()->Unit,requiredRoles:Set<String> = emptySet(),onInteractionFinished:()->Unit={},content:@Composable ()->Unit) {
     val latestPresented=rememberUpdatedState(onPresented)
     val latestFailure=rememberUpdatedState(onFailure)
+    val latestInteraction=rememberUpdatedState(onInteractionFinished)
     var fallback by remember(enabled) {mutableStateOf(false)}
     var presented by remember(enabled) {mutableStateOf(false)}
     if(!enabled || fallback) Box(modifier) {content()}
@@ -211,7 +226,10 @@ internal fun HudPanelSurfaceWithEvidence(modifier:Modifier=Modifier,enabled:Bool
         Box(modifier){
             if(!presented)Box(Modifier.fillMaxSize()){content()}
             AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()},requiredRoles) {presented=false;fallback=true;latestFailure.value()}},
-                modifier=Modifier.fillMaxSize(),onRelease={it.releaseHost()},update={it.onPresentationChanged={presented=it;latestPresented.value(it)}})
+                modifier=Modifier.fillMaxSize(),onRelease={it.releaseHost()},update={
+                    it.onPresentationChanged={presented=it;latestPresented.value(it)}
+                    it.onInteractionFinished={latestInteraction.value()}
+                })
         }
     }
 }
