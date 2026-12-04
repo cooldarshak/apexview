@@ -77,12 +77,13 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         holder.addCallback(this)
     }
     fun update(source:OverlaySpriteSource)=ticker.update(source)
-    fun release(){ticker.release();retire()}
-    override fun onAttachedToWindow(){super.onAttachedToWindow();ticker.attach()}
+    private var released=false
+    fun release(){if(released)return;released=true;holder.removeCallback(this);ticker.release();retire()}
+    override fun onAttachedToWindow(){super.onAttachedToWindow();if(!released)ticker.attach()}
     override fun onDetachedFromWindow(){ticker.detach();retire();super.onDetachedFromWindow()}
     override fun surfaceCreated(holder:SurfaceHolder)=Unit
     override fun surfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int) {
-        if(!isAttachedToWindow || width<=0 || height<=0)return
+        if(released||!isAttachedToWindow || width<=0 || height<=0)return
         if(owner?.let{it.width==width && it.height==height}==true)return
         retire()
         val display=display
@@ -249,7 +250,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                     view.post{view.rootSurfaceControl?.setTouchableRegion(android.graphics.Region())}
                 }
                 val pkg=checkNotNull(actual.surfacePackage)
-                main.post{if(closing.get())pkg.release()else attach(pkg)}
+                if(!main.post{if(closing.get())pkg.release()else attach(pkg)})pkg.release()
             }catch(error:RuntimeException){
                 android.util.Log.w("PitwallOverlayPerf","HUD_RAW_HOST_FALLBACK",error)
                 main.post{failed()}

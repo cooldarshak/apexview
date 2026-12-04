@@ -664,7 +664,13 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
             val lease=remember{longArrayOf(0L)}
             androidx.compose.runtime.DisposableEffect(scene,panel){
                 lease[0]=scene.attachPanel(panel)
-                onDispose{scene.retirePanel(panel,lease[0]);lease[0]=0L}
+                onDispose{
+                    // Re-enable the inline fallback before retiring the raw
+                    // lease, including geometry/admission changes where a late
+                    // surface callback can no longer own this role.
+                    if(rawAllowed)onRawPresented(false)
+                    scene.retirePanel(panel,lease[0]);lease[0]=0L
+                }
             }
             if(rawAllowed){
                 val latestPresented=androidx.compose.runtime.rememberUpdatedState(onRawPresented)

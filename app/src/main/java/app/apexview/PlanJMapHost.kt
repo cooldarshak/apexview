@@ -14,15 +14,18 @@ internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
     if(Build.VERSION.SDK_INT<34)return "MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE"
     if(app.isTv||app.laptopActive||app.mapMode!=MapMode.TRACK||app.castingActive||app.externalDisplayActive||
         app.castPlaybackHandedOff||app.bakedCastSession!=null)return "MAP_HOST_ROUTE_UNAVAILABLE"
-    if(!app.mapLocked||controlsVisible||app.settings.mapDriverSelection||app.pitDriver!=null||
+    // Locked maps still support onboard selection and pit-marker toggles.
+    // HWUI hosts own the actual Compose hit targets; API34 raw hosts have
+    // a public empty touch region and preserve the parent hit targets.
+    if(!app.mapLocked||controlsVisible||
         app.arranging||app.chromeVisible||app.inPip||app.helpOpen||app.votePromptOpen||app.voteSheetOpen||
         app.message!=null||(app.countdownOverScreen&&app.timing?.isRace!=true)||app.replayClipRunning||
         app.mapSheetOpen||app.layoutSheetOpen||app.speedSheetOpen||app.qualitySheetOpen||
         app.captionsSheetOpen||app.tvCastingMenuOpen||app.castPickerOpen||app.picker!=null||
         app.settings.subtitles)return "MAP_HOST_INTERACTION_OR_UI"
     val map=app.activeMapPanel
-    if(!map.x.isFinite()||!map.y.isFinite()||!map.w.isFinite()||!map.h.isFinite()||
-        map.w<=0f||map.h<=0f||map.w*map.h>1920f*1080f)return "MAP_HOST_GEOMETRY"
+    val (canvasWidth,canvasHeight)=app.canvasSize
+    if(!planJPanelFits(PlanJRect(map.x,map.y,map.w,map.h),canvasWidth,canvasHeight,1920L*1080L))return "MAP_HOST_GEOMETRY"
     fun overlaps(x:Float,y:Float,w:Float,h:Float)=x<map.x+map.w && x+w>map.x && y<map.y+map.h && y+h>map.y
     if(app.tiles.any{!it.protectedCompositionHidden && overlaps(it.x,it.y,it.w,it.h)})return "MAP_HOST_VIDEO_OVERLAP"
     if(planJRadioObstacle(app)?.let{!it.valid||overlaps(it.x,it.y,it.w,it.h)}==true)return "MAP_HOST_RADIO_OVERLAP_OR_UNKNOWN_GEOMETRY"

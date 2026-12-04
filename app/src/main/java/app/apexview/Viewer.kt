@@ -544,7 +544,7 @@ internal fun ViewerLayers(
     val density = LocalDensity.current
     // Only HUD ownership changes. The video composition and its player
     // remain outside the renderer generation and keep their stable keys.
-    val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff
+    val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff && app.bakedCastSession==null
     val mount=if(localEligible)rememberPlanJMount(app.settings,true)else null
     val localScene=if(mount!=null && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
         val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional,mount.attempt)}
@@ -576,7 +576,7 @@ internal fun ViewerLayers(
     // remain above fading controls. Only mount once the actual animation ends.
     val wantsIndependent=profile?.let{it.raw||it.panel!=PlanJProfileRegistry.PanelStrategy.INLINE}==true
     val surfaceReady=if(wantsIndependent){
-        val settled=!app.chromeVisible&&!app.arranging&&!app.voteSheetOpen&&!app.layoutSheetOpen&&!app.inPip&&kotlin.math.abs(lift)<.0001f
+        val settled=!app.chromeVisible&&!app.arranging&&!app.voteSheetOpen&&!app.layoutSheetOpen&&!app.inPip&&kotlin.math.abs(lift)<.0001f&&!app.replayClipRequested&&!app.bakedQualityTransitionActive
         var ready by remember(localScene,settled){mutableStateOf(false)}
         LaunchedEffect(localScene,settled){if(settled){delay(maxOf(screenMotionMs,chromeMotionMs).toLong()+48L);ready=true}}
         ready&&settled

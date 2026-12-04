@@ -208,7 +208,8 @@ internal fun planJTowerHostReason(app:AppState):String? {
         return "INTERACTIVE_OR_OVERLAPPING_UI"
     if(app.settings.subtitles)return "CAPTION_Z_ORDER_UNVERIFIED"
     val tower=app.towerSpot
-    if(tower.w<=0f||tower.h<=0f||!tower.w.isFinite()||!tower.h.isFinite())return "INVALID_GEOMETRY"
+    val (canvasWidth,canvasHeight)=app.canvasSize
+    if(!planJPanelFits(PlanJRect(tower.x,tower.y,tower.w,tower.h),canvasWidth,canvasHeight,1920L*1080L))return "INVALID_GEOMETRY"
     fun intersects(x:Float,y:Float,w:Float,h:Float)=
         x<tower.x+tower.w && x+w>tower.x && y<tower.y+tower.h && y+h>tower.y
     if(app.tiles.any{!it.protectedCompositionHidden && intersects(it.x,it.y,it.w,it.h)})return "VIDEO_OVERLAP"

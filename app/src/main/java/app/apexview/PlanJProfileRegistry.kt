@@ -48,7 +48,11 @@ internal object PlanJProfileRegistry {
         /** Unsupported proof-only paths are rejected, never silently applied. */
         fun productionErrors(): List<String> = dependencyErrors() + buildList {
             if (raw && map!=MapBackend.GLES && tower!=TowerBackend.GLES) add("RAW_REQUIRES_GLES")
-            if (raw && panel!=PanelStrategy.INLINE) add("RAW_AND_HWUI_HOSTS_CANNOT_SHARE_PANEL")
+            // Isolation is a per-role contract. A raw GLES map and an HWUI
+            // tower (or the reverse) own disjoint panels and are valid.
+            // Only competing ownership of the SAME role is invalid.
+            if (rawFor("map") && mapHosted) add("RAW_AND_HWUI_MAP_CANNOT_SHARE_PANEL")
+            if (rawFor("tower") && panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE,PanelStrategy.COMBINED)) add("RAW_AND_HWUI_TOWER_CANNOT_SHARE_PANEL")
             if (combinedRaw && panel!=PanelStrategy.INLINE) add("COMBINED_RAW_REQUIRES_RAW_PANEL_STRATEGY")
             if (mapHosted && map !in setOf(MapBackend.COMPOSE,MapBackend.RETAINED_COMPOSE)) add("MAP_HOST_REQUIRES_COMPOSE_PAINTER")
             if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE,PanelStrategy.COMBINED) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
@@ -105,7 +109,9 @@ internal object PlanJProfileRegistry {
         "raw-markers" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,raw=true),
         "full-raw" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,raw=true,fullRawMap=true,fullRawTower=true),
         "combined-raw" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,raw=true,fullRawMap=true,fullRawTower=true,combinedRaw=true),
-        "gl-extras" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,atlas=true,instancing=true,coordinated=true,fineTower=true,damage=true,swappy=true,adpf=true)
+        "gl-extras" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,atlas=true,instancing=true,coordinated=true,fineTower=true,damage=true,swappy=true,adpf=true),
+        "raw-map-hwui-tower" to glesHwui.copy(raw=true),
+        "hwui-map-raw-tower" to Vector(map=MapBackend.RETAINED_COMPOSE,tower=TowerBackend.GLES,panel=PanelStrategy.MAP_ONLY,raw=true)
     )
     // Historical explicit Compose is deliberately not the saved legacy choice.
     private val oldCompose = Entry("J-TV-06","Explicit Compose reference","explicit-compose",Kind.FIXED,Vector())

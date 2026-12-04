@@ -45,7 +45,7 @@ class PlanJPlaybackMatrixAndroidTest {
                 check(!a.isTv)
                 previousLogging=a.settings.diagnosticLogging
                 a.settings.updateDiagnosticLogging(false)
-                a.settings.updateMapDriverSelection(false)
+                a.settings.updateMapDriverSelection(true)
                 a.settings.updateDecoderMode(DecoderMode.SINGLE)
                 a.settings.updateNativeRustStitching(true)
                 a.settings.updateSubtitles(false)
@@ -79,7 +79,7 @@ class PlanJPlaybackMatrixAndroidTest {
             val capabilityReasons=setOf("MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE","LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER",
                 "GL_FLAGS_NOT_OBSERVED","GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED","COMBINED_RAW_FLAGS_NOT_OBSERVED",
                 "NATIVE_RENDER_NODE_UNAVAILABLE","RETAINED_COMPOSE_SOFTWARE_CANVAS","MAP_HOST_GEOMETRY","MAP_HOST_INTERACTION_OR_UI",
-                "MAP_HOST_TOWER_OVERLAP","MAP_HOST_VIDEO_OVERLAP","MAP_OVERLAP","VIDEO_OVERLAP","COMBINED_HWUI_LAYOUT_NOT_ADMITTED",
+                "MAP_HOST_TOWER_OVERLAP","MAP_HOST_VIDEO_OVERLAP","MAP_OVERLAP","VIDEO_OVERLAP","INVALID_GEOMETRY","COMBINED_HWUI_LAYOUT_NOT_ADMITTED",
                 "COMBINED_RAW_LAYOUT_NOT_ADMITTED","FULL_RAW_MAP_BUDGET","RAW_TOWER_BUDGET","FULL_RAW_SURFACE_NOT_ADMITTED")
             var executed=0
             for((index,selection) in choices.withIndex()){

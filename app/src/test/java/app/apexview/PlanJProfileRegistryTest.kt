@@ -30,6 +30,10 @@ class PlanJProfileRegistryTest {
         val separate=map.copy(panel=PlanJProfileRegistry.PanelStrategy.SEPARATE,tower=PlanJProfileRegistry.TowerBackend.HWUI)
         assertTrue(map.productionErrors().isEmpty())
         assertTrue(r.representativeCustom.all{(_,v)->v.productionErrors().isEmpty()})
+        val mixed=r.representativeCustom.filter{it.first in setOf("raw-map-hwui-tower","hwui-map-raw-tower")}
+        assertEquals(2,mixed.size)
+        assertTrue(mixed.all{(_,v)->v.rawFor("map")!=v.rawFor("tower")})
+        assertTrue(mixed.all{(_,v)->v.copy(panel=PlanJProfileRegistry.PanelStrategy.COMBINED).productionErrors().isNotEmpty()})
         assertEquals(r.representativeCustom.size,r.representativeCustom.map{it.second}.distinct().size)
         assertTrue(separate.productionErrors().isEmpty())
         assertTrue(map.copy(map=PlanJProfileRegistry.MapBackend.GLES).productionErrors().isNotEmpty())

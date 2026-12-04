@@ -14,4 +14,13 @@ class PlanJCombinedGeometryTest {
         assertNull(planJCombinedGeometry(listOf(a.copy(x=-1f)),emptyList(),200f,200f,100000L))
         assertEquals(PlanJCombinedGeometry(0,0,100,100),planJCombinedGeometry(listOf(a),emptyList(),200f,200f,100000L))
     }
+
+    @org.junit.Test fun individualPanelRequiresFiniteUnclippedGeometry(){
+        org.junit.Assert.assertTrue(planJPanelFits(PlanJRect(0f,0f,100f,100f),200f,200f,10000L))
+        org.junit.Assert.assertFalse(planJPanelFits(PlanJRect(-.1f,0f,100f,100f),200f,200f,20000L))
+        org.junit.Assert.assertFalse(planJPanelFits(PlanJRect(100.1f,0f,100f,100f),200f,200f,20000L))
+        org.junit.Assert.assertFalse(planJPanelFits(PlanJRect(0f,0f,100.1f,100f),200f,200f,10000L))
+        org.junit.Assert.assertFalse(planJPanelFits(PlanJRect(0f,0f,Float.NaN,100f),200f,200f,10000L))
+        org.junit.Assert.assertFalse(planJPanelFits(PlanJRect(0f,0f,100f,100f),Float.POSITIVE_INFINITY,200f,10000L))
+    }
 }

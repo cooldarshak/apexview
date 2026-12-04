@@ -12,8 +12,8 @@ class PlaybackCoverageTest(unittest.TestCase):
         return rows
     def test_all_cases_retained_and_fallback_not_active(self):
         x=audit(8,self.fixture())
-        self.assertEqual(x["cases"],84)
-        self.assertEqual(x["activatedOrOff"],83)
+        self.assertEqual(x["cases"],4*(len(NAMED)+len(CUSTOM)))
+        self.assertEqual(x["activatedOrOff"],x["cases"]-1)
         self.assertEqual(len(x["fallbacks"]),1)
     def test_missing_duplicate_and_wrong_vector_rejected(self):
         rows=self.fixture()

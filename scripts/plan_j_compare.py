@@ -14,7 +14,7 @@ import check_pitwall_diagnostic_bundle as diag
 
 NAMED=("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06","J-TV-03","J-TV-05")
 SCOPES=("OFF","MAP","TOWER","BOTH")
-CUSTOM=("explicit-compose","direct-circuit-events","native-native","retained-native","retained-hwui","map-host","separate-hwui","combined-hwui","raw-markers","full-raw","combined-raw","gl-extras")
+CUSTOM=("explicit-compose","direct-circuit-events","native-native","retained-native","retained-hwui","map-host","separate-hwui","combined-hwui","raw-markers","full-raw","combined-raw","gl-extras","raw-map-hwui-tower","hwui-map-raw-tower")
 DISPLAY=("60_FIXED","120_ADAPTIVE")
 def functional_inventory():
     return [{"id":f"{profile}:{custom or 'named'}:{feeds}:{scope}:{display}",
