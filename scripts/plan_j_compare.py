@@ -91,7 +91,9 @@ def read_capture(root,row):
     require(vector is not None,"missing exact requested renderer vector")
     if row["profile"]=="J-MOB-07":
         require(vector!="null","missing custom vector")
-        if row["phase"]=="FUNCTIONAL":require(row.get("custom") in CUSTOM,"unknown representative custom case")
+        if row["phase"]=="FUNCTIONAL":
+            require(row.get("custom") in CUSTOM,"unknown representative custom case")
+            require(scene.get("customCase")==row["custom"],"actual representative Custom vector differs")
     return dict(row,apk=diag.hash_record(bundle/"apk-start.sha256"),shell=shell,workload=workload,vector=vector,legacyRenderer=scene["raw"].split("legacyRenderer=",1)[-1].split(" ",1)[0],
                 startPosition=start["positionMs"],mediaDuration=end["positionMs"]-start["positionMs"],
                 actualMs=c["elapsedEndMs"]-c["elapsedStartMs"],metrics=c,
@@ -181,6 +183,11 @@ def main():
     for row in rows:
         try:valid.append(read_capture(a.root.resolve(),row))
         except (ValueError,KeyError,OSError,TypeError) as e:invalid.append({"captureId":row.get("captureId"),"reason":str(e)})
+    ids=[r["captureId"] for r in valid]
+    if len(ids)!=len(set(ids)):
+        duplicates={i for i in ids if ids.count(i)>1}
+        invalid.extend({"captureId":i,"reason":"capture reused across cases"} for i in sorted(duplicates))
+        valid=[r for r in valid if r["captureId"] not in duplicates]
     functional=[r for r in valid if r["phase"]=="FUNCTIONAL"]
     try:report=compare([r for r in valid if r["phase"]!="FUNCTIONAL"])
     except (ValueError,KeyError,TypeError) as e:report={"schema":1,"comparisons":[],"comparisonError":str(e)}
@@ -189,7 +196,8 @@ def main():
     for r in functional:
         key=f"{r['profile']}:{r.get('custom') or 'named'}:{r['feeds']}:{r['scope']}:{r['displayPolicy']}"
         if r["observations"]=="PASS" and key in expected:verified.add(key)
-    report["functionalCoverage"]={"expected":len(expected),"observedPass":len(verified),"outstanding":sorted(expected-verified),"qualification":"ACTUAL_CAPTURE_AND_OWNER_OBSERVATION_NOT_ALL_LIFECYCLE_FEATURES"}
+    identities={(r["apk"],r["sourceSha"]) for r in functional}
+    report["functionalCoverage"]={"expected":len(expected),"observedPass":len(verified),"outstanding":sorted(expected-verified),"singleSourceApk":len(identities)==1,"complete":verified==expected and len(identities)==1,"qualification":"ACTUAL_CAPTURE_AND_OWNER_OBSERVATION_NOT_ALL_LIFECYCLE_FEATURES"}
     report["rejected"]=invalid
     print(json.dumps(report,indent=2,allow_nan=False));return 2 if invalid or not valid or report.get("comparisonError") else 0
 

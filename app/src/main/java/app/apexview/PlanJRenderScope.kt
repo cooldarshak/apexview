@@ -156,7 +156,8 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
             incomplete -> "FALLBACK_OR_INCONCLUSIVE"
             else -> "AWAITING_FIRST_DRAW"
         }
-        val value="PLAN_J_SCENE generation=$generation requested=${selection.id} canonical=${selection.entry.canonical} "+
+        val customCase=if(selection.entry.kind==PlanJProfileRegistry.Kind.CUSTOM)PlanJProfileRegistry.representativeCustom.firstOrNull{it.second==selection.vector}?.first?:"user-defined" else "named"
+        val value="PLAN_J_SCENE generation=$generation requested=${selection.id} canonical=${selection.entry.canonical} customCase=$customCase "+
             "status=$status scope=${expected.sorted().joinToString("+").ifEmpty{"OFF"}} "+
             "requestedVector=${selection.vector} actual=${evidence.entries.joinToString(","){it.key+"="+it.value}} "+
             "reason=${rollback ?: "none"} legacyRenderer=${settings.overlayRendererMode.name} workload=$stateKey"

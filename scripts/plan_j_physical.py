@@ -12,7 +12,7 @@ import math
 import re
 from pathlib import Path
 
-TOKEN = re.compile(r"\b(captureId|uptimeMs|generation|requested|canonical|status|scope|inactive|feeds|requestedFeeds|decoder|requestedDecoder|requestedQuality|softwareDrm|layout|map|speed|playing|chrome|towerRequested|requestedScope|mapOpacity|towerOpacity|mapGeometry|towerGeometry|audio|captions|rustRequested)=([^\s]+)")
+TOKEN = re.compile(r"\b(captureId|uptimeMs|generation|requested|canonical|customCase|status|scope|inactive|feeds|requestedFeeds|decoder|requestedDecoder|requestedQuality|softwareDrm|layout|map|speed|playing|chrome|towerRequested|requestedScope|mapOpacity|towerOpacity|mapGeometry|towerGeometry|audio|captions|rustRequested)=([^\s]+)")
 SOURCES = {"ENERGY_COUNTER": "energyCounter",
            "CHARGE_VOLTAGE_ESTIMATE": "chargeVoltageEstimate",
            "CURRENT_INTEGRATION_ESTIMATE": "currentIntegrationEstimate"}
