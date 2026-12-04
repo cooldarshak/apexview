@@ -77,13 +77,47 @@ class PlanIReuseTests(unittest.TestCase):
         self.assertIsNone(r.completed_benchmark_job([job,job],"worker"))
 
     def test_raw_gate_repair_hash_is_pinned_and_production_not_allowlisted(self):
-        import hashlib
         actual=(ROOT/r.PRE_RAW_GATE_TEST).read_text().strip()
-        self.assertEqual(r.CURRENT_TEST_SHA,hashlib.sha256(actual.encode()).hexdigest())
+        # This digest is a historical compatibility boundary, not a requirement
+        # that all later APK test harnesses remain byte-identical to Plan I.
+        self.assertEqual(r.CURRENT_TEST_SHA,"92e569a7f8b8f4578e36bc3ba50a2f76d73fae7c9f2020ad9ec5a7b60f3354e5")
         self.assertIn("val researchLiveness=feedProof && traceHud && shortProtocol",actual)
         self.assertIn("if (!researchLiveness && scope",actual)
         self.assertIn("PLAN_I_LIVENESS_V2 ",actual)
         self.assertEqual({r.PRE_RAW_GATE_RUN,r.POST_RAW_GATE_RUN},set(r.PRIOR_HARNESS_EPOCHS))
         self.assertFalse(r.changed_ok("apk",[r.PRE_RAW_GATE_TEST]))
+
+    def test_historical_raw_gate_reuse_rejects_unapproved_harness_changes(self):
+        import hashlib
+        from types import SimpleNamespace
+        old_text="original harness"
+        approved_text="reviewed liveness-only repair"
+        actual=(ROOT/r.PRE_RAW_GATE_TEST).read_text().strip()
+        epoch=dict(r.PRIOR_HARNESS_EPOCHS[r.POST_RAW_GATE_RUN],
+                   test_sha=hashlib.sha256(old_text.encode()).hexdigest())
+        old=epoch["tooling"]
+        head="f"*40
+        def check(head_text,extra_paths=()):
+            def git(*args):
+                if args[:3]==("diff","--name-only","--no-renames"):
+                    return "\n".join((r.PRE_RAW_GATE_TEST,*extra_paths))
+                if args[:2]==("diff","--name-only"):
+                    return ""
+                if args[0]=="rev-parse":
+                    commit,path=args[1].split(":",1)
+                    before,after=r.LIVENESS_PARSER_BLOBS[path.split("/")[-1]]
+                    return before if commit==old else after
+                if args[0]=="show":
+                    commit,path=args[1].split(":",1)
+                    return WF if path==r.WORKFLOW else old_text if commit==old else head_text
+                raise AssertionError(args)
+            with patch.object(r.subprocess,"run",return_value=SimpleNamespace(returncode=0)),patch.object(r.c,"git",side_effect=git):
+                return r.prior_raw_gate_compatible(head,epoch)
+        with patch.object(r,"CURRENT_TEST_SHA",hashlib.sha256(approved_text.encode()).hexdigest()):
+            self.assertTrue(check(approved_text))
+            self.assertFalse(check(approved_text+"\nnew release protocol"))
+            self.assertFalse(check(approved_text,("app/src/main/java/app/apexview/AppState.kt",)))
+        # The real historical pin must reject an arbitrary modified harness.
+        self.assertFalse(check(actual+"\nadditional unreviewed change"))
 
 if __name__=="__main__":unittest.main()
