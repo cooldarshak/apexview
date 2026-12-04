@@ -5538,6 +5538,29 @@ class AppState(
         towerOpen=tower
         chromeVisible=false
     }
+    /** Extra real-playback scenario: free, unlocked, translucent panels on
+     * top of each other AND the video. Never changes the decoder or feed slots. */
+    internal fun setOfflinePlanJArchiveOverlap(enabled:Boolean){
+        check(BuildConfig.DEBUG&&offlinePlanJArchiveProof&&tiles.isNotEmpty())
+        val width=canvasW;val height=canvasH
+        if(enabled){
+            combinedOverlayPlan=null;layoutMode=LayoutMode.FEATURED
+            mapPanel.place(Area(width*.12f,height*.12f,width*.55f,height*.55f))
+            towerSpot.place(Area(width*.32f,height*.20f,width*.40f,height*.70f))
+            mapLocked=false;towerLocked=false;mapOpacity=.72f;towerOpacity=.65f
+            chromeVisible=true
+        }else{
+            val videoWidth=width*.55f;val hudLeft=kotlin.math.ceil(videoWidth)+2f
+            val towerTop=kotlin.math.floor(height*.43f)
+            val mapArea=Area(hudLeft,0f,width-hudLeft,towerTop)
+            val towerArea=Area(hudLeft,towerTop,width-hudLeft,height-towerTop)
+            combinedOverlayPlan=CombinedOverlayPlan(tileSlots(),Area(0f,0f,videoWidth,height),
+                Area(hudLeft,0f,width-hudLeft,height),towerArea,mapArea,false)
+            mapPanel.place(mapArea);towerSpot.place(towerArea)
+            mapLocked=true;towerLocked=true;mapOpacity=1f;towerOpacity=1f
+            chromeVisible=false;layoutMode=LayoutMode.CUSTOM
+        }
+    }
     internal fun releaseOfflinePlanJArchiveProof(){
         check(BuildConfig.DEBUG&&offlinePlanJArchiveProof)
         offlinePlanJArchiveProof=false;offlineHudProofClock=null

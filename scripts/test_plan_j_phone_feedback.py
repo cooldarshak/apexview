@@ -32,3 +32,25 @@ class PhoneFeedbackTests(unittest.TestCase):
         guard=(ROOT/"PlanJRenderScope.kt").read_text()
         for reason in ['MAP_OVERLAP','VIDEO_OVERLAP','CAPTION_Z_ORDER_UNVERIFIED','LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER']:
             self.assertIn(reason,guard)
+
+    def test_named_hwui_uses_embedded_real_draw_commit(self):
+        host=(ROOT/"PlanJEmbeddedHwui.kt").read_text()
+        tower=(ROOT/"Laptop.kt").read_text()
+        self.assertIn('PlanJEmbeddedHwui("tower",scene,"HWUI"',tower)
+        self.assertIn('LocalPlanJHostedDrawProof provides drawProof',host)
+        self.assertIn('registerFrameCommitCallback',host)
+        self.assertIn('if(proof.ready)',host)
+        self.assertNotIn('SurfaceView(',host)
+    def test_shizuku_service_is_scoped_and_optional(self):
+        service=(ROOT/"PitwallShellDiagnosticsService.kt").read_text()
+        client=(ROOT/"ShizukuDiagnostics.kt").read_text()
+        logs=(ROOT/"DiagnosticLogs.kt").read_text()
+        self.assertIn('Binder.getCallingUid()==appUid',service)
+        self.assertIn('android.os.Process.myUid()==2000',service)
+        self.assertIn('data.enforceInterface(DESCRIPTOR);check(data.dataAvail()==0)',service)
+        self.assertIn('check(identity.exit==0&&identity.text.trim()==pid.toString())',service)
+        self.assertNotIn('listOf("sh",',service)
+        self.assertIn('Shizuku.requestPermission(REQUEST)',client)
+        self.assertIn('DiagnosticLogs.planJWindowBusy',client)
+        self.assertIn('writeShellSnapshotLocked(context,id,"START",result)',logs)
+        self.assertIn('writeShellSnapshotLocked(context,id,"END",result)',logs)

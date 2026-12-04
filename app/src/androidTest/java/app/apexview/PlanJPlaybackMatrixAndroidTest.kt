@@ -142,6 +142,32 @@ class PlanJPlaybackMatrixAndroidTest {
                     val customCase=if(selection.vector!=null&&selection.id=="J-MOB-07")registry.representativeCustom.single{it.second==selection.vector}.first else "named"
                     android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_CASE feeds=$n index=$index profile=${selection.canonicalized().id} customCase=$customCase scope=$name outcome=$outcome fixtureSha256=${fixture.fixtureSha} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL")
                     executed++
+                    // The four physical-failure HWUI profiles and other fixed
+                    // named candidates must remain active with overlapping video,
+                    // unlocked panels, translucency and visible player controls.
+                    if(map&&tower&&selection.entry.kind==PlanJProfileRegistry.Kind.FIXED){
+                        var frames=0
+                        inst.runOnMainSync{frames=checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount;a.setOfflinePlanJArchiveOverlap(true)}
+                        await("overlap feeds=$n profile=${selection.id}"){
+                            val m=a.activeMapPanel;val t=a.towerSpot
+                            val overlap=PlanJRect(m.x,m.y,m.w,m.h).intersects(PlanJRect(t.x,t.y,t.w,t.h))
+                            val status=a.settings.planJRuntimeStatus
+                            val overVideo=a.tiles.any{tile->PlanJRect(tile.x,tile.y,tile.w,tile.h).intersects(PlanJRect(m.x,m.y,m.w,m.h))}
+                            val actual=PlanJRuntimeSnapshot.line
+                            overlap&&overVideo&&!a.mapLocked&&!a.towerLocked&&a.towerOpacity<1f&&a.chromeVisible&&
+                                actual.contains("layout=FEATURED ")&&actual.contains(" towerOpacity=0.65 ")&&actual.contains(" chrome=true ")&&
+                                status.startsWith("ACTIVATED")&&
+                                (selection.vector?.tower!=PlanJProfileRegistry.TowerBackend.HWUI||status.contains("embedded_hwui_frame_commit"))&&
+                                player.isPlaying&&a.observedActiveVideoDecoders==1&&
+                                checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount>=frames+2
+                        }
+                        inst.runOnMainSync{
+                            assertSame(player,f.player)
+                            assertEquals(initCount,checkNotNull(player.videoDecoderCounters).decoderInitCount)
+                            a.setOfflinePlanJArchiveOverlap(false)
+                        }
+                        android.util.Log.i("PitwallPlanJ","PLAN_J_OVERLAP_CASE feeds=$n profile=${selection.canonicalized().id} outcome=ACTIVE unlocked=true alpha=true overlap=true videoOverlap=true decoderOwners=1 fixtureSha256=${fixture.fixtureSha}")
+                    }
                 }
                 // Exercise pause and explicit seek with this candidate, not
                 // a renderer switch that silently starts a second player.

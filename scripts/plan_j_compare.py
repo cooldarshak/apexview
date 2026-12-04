@@ -11,6 +11,7 @@ from pathlib import Path
 import plan_j_physical as physical
 import plan_i_physical as identity
 import check_pitwall_diagnostic_bundle as diag
+import plan_j_shizuku as shizuku
 
 NAMED=("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06","J-TV-03","J-TV-05")
 SCOPES=("OFF","MAP","TOWER","BOTH")
@@ -32,12 +33,6 @@ def require(ok,message):
     if not ok:raise ValueError(message)
 
 def read_capture(root,row):
-    bundle=identity.safe_path(root,row["bundle"])
-    meta=diag.manifest(bundle/"manifest.txt")
-    shell=identity.device_identity(bundle)["properties"]
-    require(shell["model"].upper().startswith("SM-S908"),"wrong phone")
-    require(meta["mode"]=="memory","use low-overhead memory shell capture for battery comparison")
-    diag.verify(bundle)
     paths=[identity.safe_path(root,x) for x in row["logs"]]
     require(paths and len(set(paths))==len(paths),"missing or duplicate log paths")
     expected_hashes=row.get("logSha256")
@@ -46,6 +41,15 @@ def read_capture(root,row):
     def lines():
         for path in paths:
             with path.open(encoding="utf-8",errors="strict") as stream:yield from stream
+    if row.get("bundle"):
+        bundle=identity.safe_path(root,row["bundle"])
+        meta=diag.manifest(bundle/"manifest.txt")
+        shell=identity.device_identity(bundle)["properties"]
+        require(shell["model"].upper().startswith("SM-S908"),"wrong phone")
+        require(meta["mode"]=="memory","use low-overhead memory shell capture for battery comparison")
+        diag.verify(bundle);apk=diag.hash_record(bundle/"apk-start.sha256")
+    else:
+        meta,shell,apk=shizuku.identity_from_logs(lines(),row["captureId"])
     result=physical.audit(lines(),minimum_ms={"ENERGY":600000,"SCREEN":120000,"FUNCTIONAL":30000}[row["phase"]])
     require(not result["parseErrors"],"malformed app logs")
     captures=[c for c in result["captures"] if c["captureId"]==row["captureId"]]
@@ -57,7 +61,7 @@ def read_capture(root,row):
     require(str(start["pid"])==meta["pid"]==str(end["pid"]),"app/shell PID mismatch")
     require(isinstance(start.get("sourceSha"),str) and __import__("re").fullmatch(r"[0-9a-f]{40}",start["sourceSha"]),"source commit missing from APK")
     require(start["sourceSha"]==row["sourceSha"],"APK source mismatch with requested source")
-    require(diag.hash_record(bundle/"apk-start.sha256")==row["apkSha256"],"APK does not match requested build digest")
+    require(apk==row["apkSha256"],"APK does not match requested build digest")
     require(int(meta["start_uptime_ms"])<=c["elapsedStartMs"]<=c["elapsedEndMs"]<=int(meta["end_uptime_ms"]),"app window outside shell capture")
     require(scene.get("requested")==row["profile"] and int(scene["feeds"])==row["feeds"],"wrong profile or feed count")
     scopes={"OFF":"OFF","map":"MAP","tower":"TOWER","map+tower":"BOTH"}
@@ -100,7 +104,7 @@ def read_capture(root,row):
         if row["phase"]=="FUNCTIONAL":
             require(row.get("custom") in CUSTOM,"unknown representative custom case")
             require(scene.get("customCase")==row["custom"],"actual representative Custom vector differs")
-    return dict(row,apk=diag.hash_record(bundle/"apk-start.sha256"),shell=shell,workload=workload,vector=vector,legacyRenderer=scene["raw"].split("legacyRenderer=",1)[-1].split(" ",1)[0],
+    return dict(row,apk=apk,shell=shell,workload=workload,vector=vector,legacyRenderer=scene["raw"].split("legacyRenderer=",1)[-1].split(" ",1)[0],
                 startPosition=start["positionMs"],mediaDuration=end["positionMs"]-start["positionMs"],
                 actualMs=c["elapsedEndMs"]-c["elapsedStartMs"],metrics=c,
                 hashes=actual_hashes)

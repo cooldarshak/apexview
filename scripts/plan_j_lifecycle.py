@@ -8,23 +8,29 @@ import re
 from pathlib import Path
 import check_pitwall_diagnostic_bundle as diag
 import plan_i_physical as identity
+import plan_j_shizuku as shizuku
 
 def require(ok,message):
     if not ok:raise ValueError(message)
 
 def read_capture(root,row):
-    bundle=identity.safe_path(root,row["bundle"])
-    diag.verify(bundle)
-    meta=diag.manifest(bundle/"manifest.txt")
-    shell=identity.device_identity(bundle)["properties"]
-    require(shell["model"].upper().startswith("SM-S908"),"wrong mobile target")
-    require(meta["mode"]=="memory","lifecycle capture must use same memory-only shell mode")
-    require(diag.hash_record(bundle/"apk-start.sha256")==row["apkSha256"],"APK digest mismatch")
     paths=[identity.safe_path(root,p) for p in row["logs"]]
     require(paths and len(paths)==len(set(paths)),"missing/duplicated logs")
     hashes={str(p.relative_to(root)):diag.digest(p) for p in paths}
     require(hashes==row["logSha256"],"raw log seal mismatch")
     cid=row["captureId"];begin=[];end=[];events=[];video=[]
+    if row.get("bundle"):
+        bundle=identity.safe_path(root,row["bundle"]);diag.verify(bundle)
+        meta=diag.manifest(bundle/"manifest.txt");shell=identity.device_identity(bundle)["properties"]
+        require(shell["model"].upper().startswith("SM-S908"),"wrong mobile target")
+        require(meta["mode"]=="memory","lifecycle capture must use same memory-only shell mode")
+        apk=diag.hash_record(bundle/"apk-start.sha256")
+    else:
+        def lines():
+            for path in paths:
+                with path.open(encoding="utf-8") as stream:yield from stream
+        meta,shell,apk=shizuku.identity_from_logs(lines(),cid)
+    require(apk==row["apkSha256"],"APK digest mismatch")
     for path in paths:
         with path.open(encoding="utf-8") as stream:
             for line in stream:

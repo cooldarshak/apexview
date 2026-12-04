@@ -177,8 +177,11 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val scene=LocalPlanJScene.current
     val combined=LocalPlanJCombinedHwui.current
     val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI && !combined
-    val hostReason=if(wantsHost){if(scene?.vector?.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else if(!LocalPlanJSurfaceStable.current && !app.trackLogoAnchored && app.towerLocked)"VIEWER_TRANSITION" else planJTowerHostReason(app) ?: if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else null} else null
-    val ownsBackdrop=wantsHost && hostReason==null
+    // Named HWUI profiles use the same embedded transport on every layout.
+    // The explicit combined-window experiment retains its separate admission.
+    val embedded=wantsHost&&scene?.vector?.panel!=PlanJProfileRegistry.PanelStrategy.COMBINED
+    val hostReason=if(wantsHost&&!embedded)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else null
+    val ownsBackdrop=false
     val rawReason=if(scene?.vector?.rawFor("tower")==true){
         if(scene.vector?.combinedRaw==true&&LocalHudCombinedRaw.current==null)"COMBINED_RAW_LAYOUT_NOT_ADMITTED"
         else if(app.towerOpacity!=1f)"RAW_TOWER_GROUP_ALPHA_UNVERIFIED"
@@ -287,7 +290,8 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     val vector=scene?.vector
     val backend=vector?.tower
     val wantsHost=backend==PlanJProfileRegistry.TowerBackend.HWUI&&!LocalPlanJCombinedHwui.current
-    val hostReason=if(wantsHost)admissionReason else null
+    val embedded=wantsHost&&vector?.panel!=PlanJProfileRegistry.PanelStrategy.COMBINED
+    val hostReason=if(wantsHost&&!embedded)admissionReason else null
     if(wantsHost && hostReason!=null)androidx.compose.runtime.SideEffect{scene?.unavailable("tower",hostReason)}
     val rowsContent:@Composable ()->Unit={
         TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
@@ -304,18 +308,8 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
             .clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha=.72f))){rowsContent()}
         else rowsContent()
     }
-    if(wantsHost && hostReason==null && ownsBackdrop && scene!=null){
-        val lease=remember(scene){longArrayOf(0L)}
-        androidx.compose.runtime.DisposableEffect(scene){
-            lease[0]=scene.attachPanel("tower")
-            onDispose{scene.retirePanel("tower",lease[0]);lease[0]=0L}
-        }
-        HudPanelSurfaceWithEvidence(Modifier.fillMaxSize(),true,
-            onPresented={if(scene.ownsPanel("tower",lease[0])){
-                if(it)scene.activate("tower","HWUI","hardware_frame_commit rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}")
-                else scene.unavailable("tower","HWUI_SURFACE_RETIRED")
-            }},
-            onFailure={if(scene.ownsPanel("tower",lease[0]))scene.fail("tower","HWUI_HOST_FAILURE",lease[0])},requiredRoles=setOf("tower"),content=content)
+    if(embedded&&scene!=null){
+        PlanJEmbeddedHwui("tower",scene,"HWUI","rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}",content=content)
     }else content()
 }
 

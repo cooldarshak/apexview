@@ -30,7 +30,7 @@ def verify(root,source,bundle,apk_root=Path(".")):
         parsed=coverage.audit(n,(folder/"plan-j-playback.log").read_text().splitlines())
         require(parsed==json.loads((folder/"coverage.json").read_text()),"reported coverage differs from raw")
         results.append(parsed)
-    return {"sourceSha":source,"bundleSha256":bundle,"apkSha256":identities[DEBUG],"testApkSha256":identities[TESTS],"cases":sum(x["cases"] for x in results),"feedResults":results,"qualification":"CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE","physical":"PENDING"}
+    return {"sourceSha":source,"bundleSha256":bundle,"apkSha256":identities[DEBUG],"testApkSha256":identities[TESTS],"cases":sum(x["cases"] for x in results),"overlapCases":sum(x["overlapCases"] for x in results),"feedResults":results,"qualification":"CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE","physical":"PENDING"}
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("root",type=Path);p.add_argument("source");p.add_argument("bundle");p.add_argument("output",type=Path)
     a=p.parse_args();result=verify(a.root,a.source,a.bundle);a.output.write_text(json.dumps(result,indent=2)+"\n")

@@ -2546,6 +2546,13 @@ private fun LayoutSheet(app: AppState) {
                 if(!app.isTv){
                     Text("Mobile rendering: ${app.settings.planJRuntimeStatus}",style=Type.footnote)
                     Text("Physical test: ${DiagnosticLogs.planJWindowStatus}",style=Type.footnote)
+                    val diagnosticContext=androidx.compose.ui.platform.LocalContext.current
+                    Text(ShizukuDiagnostics.status,style=Type.footnote)
+                    PlayerSecondaryButton("Enable enhanced Shizuku diagnostics"){ShizukuDiagnostics.enable(diagnosticContext)}
+                    PlayerSecondaryButton("Disable enhanced diagnostics"){ShizukuDiagnostics.disable()}
+                    PlayerSecondaryButton("Record separate 60-second system trace"){
+                        ShizukuDiagnostics.startTrace(diagnosticContext);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
                     PlayerSecondaryButton("Start 30-second functional check") {
                         DiagnosticLogs.requestPlanJWindow(30);app.layoutSheetOpen=false;app.chromeVisible=false
                     }

@@ -571,11 +571,11 @@ internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=fals
     SettingsHint(s.planJSelection.entry.label)
     SettingsSubheading("Last recorded activation")
     SettingsHint(s.planJRuntimeStatus)
-    SettingsHint("Apply switches the local HUD without restarting playback. Independent surfaces activate after controls close. They require locked, disjoint panels and compatible UI; Android 12/13 also require an opaque docked tower.")
+    SettingsHint("Apply switches the local HUD without restarting playback. Named HWUI profiles use embedded hardware rendering and preserve floating, overlapping and translucent layouts. Experimental combined/raw surface transports may still have separate admission limits.")
     if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={
         if(s.applyPlanJSelection(draft)&&closeViewerOnApply){app.layoutSheetOpen=false;app.chromeVisible=false}
     })
-    if(closeViewerOnApply&&app.canPreparePlanJDockedLayout&&draft.vector?.let{it.raw||it.panel!=PlanJProfileRegistry.PanelStrategy.INLINE}==true&&errors.isEmpty()){
+    if(closeViewerOnApply&&app.canPreparePlanJDockedLayout&&draft.vector?.let{it.raw||it.panel==PlanJProfileRegistry.PanelStrategy.COMBINED}==true&&errors.isEmpty()){
         SettingsHint("Featured and Grid can anchor the map over video or the tower. Use the compatible docked layout for an independent-surface comparison. This changes the active layout and lock/reserve settings, not the feeds, quality or decoder mode. Existing named presets remain saved.")
         SettingRow("Apply with compatible docked layout",onClick={
             if(app.preparePlanJDockedLayout()&&s.applyPlanJSelection(draft)){app.layoutSheetOpen=false;app.chromeVisible=false}
@@ -719,6 +719,12 @@ fun SettingsScreen(app: AppState) {
                     if (s.diagnosticLogging) {
                         SettingRow("Log status", DiagnosticLogs.status)
                         if(!app.isTv){
+                            val diagnosticContext=androidx.compose.ui.platform.LocalContext.current
+                            SettingsSubheading("Enhanced system diagnostics (Shizuku)")
+                            SettingsHint(ShizukuDiagnostics.status)
+                            SettingRow("Enable enhanced diagnostics",onClick={ShizukuDiagnostics.enable(diagnosticContext)})
+                            SettingRow("Disable enhanced diagnostics",onClick={ShizukuDiagnostics.disable()})
+                            SettingsHint("Permission is optional. Read-only snapshots are collected automatically outside timed measurements. System traces are a separate action in Layout > Diagnostics.")
                             SettingsSubheading("Startup / seek capture")
                             SettingsHint(DiagnosticLogs.planJWindowStatus)
                             SettingRow("Start startup / seek check",onClick={DiagnosticLogs.requestPlanJLifecycleWindow(s.planJSelection)})

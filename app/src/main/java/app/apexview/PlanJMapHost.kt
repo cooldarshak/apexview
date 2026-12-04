@@ -41,19 +41,7 @@ internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,onInteractionFini
     if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED){
         SideEffect{scene.unavailable("map","COMBINED_HWUI_LAYOUT_NOT_ADMITTED")};content();return
     }
-    val reason=if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"else planJMapHostReason(app,controlsVisible)
-    if(reason!=null){
-        SideEffect{scene.unavailable("map",reason)}
-        content();return
-    }
-    val lease=remember(scene){longArrayOf(0L)}
-    DisposableEffect(scene){
-        lease[0]=scene.attachPanel("map")
-        onDispose{scene.retirePanel("map",lease[0]);lease[0]=0L}
-    }
-    HudPanelSurfaceWithEvidence(Modifier.fillMaxSize(),true,
-        onPresented={shown->if(scene.ownsPanel("map",lease[0])){
-            if(shown)scene.activate("map","HWUI_MAP","hardware_frame_commit painter=${vector.map.name}")
-            else scene.unavailable("map","MAP_SURFACE_RETIRED")
-        }},onFailure={if(scene.ownsPanel("map",lease[0]))scene.fail("map","MAP_HOST_FAILURE",lease[0])},requiredRoles=setOf("map"),onInteractionFinished=onInteractionFinished,content=content)
+    // The embedded child receives normal Compose input and obeys its parent
+    // stacking order. The outer map already owns the lock and gestures.
+    PlanJEmbeddedHwui("map",scene,"HWUI_MAP","painter=${vector.map.name}",onInteractionFinished=onInteractionFinished,content=content)
 }

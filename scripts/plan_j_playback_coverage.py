@@ -9,14 +9,20 @@ from plan_j_compare import NAMED,CUSTOM
 def audit(feeds,lines):
     profiles=[(p,"named") for p in NAMED]+[("J-MOB-07",v) for v in CUSTOM]
     expected={(i,s) for i in range(len(profiles)) for s in ("OFF","map","tower","map+tower")}
-    seen={};complete=[];fixtures=set()
+    seen={};complete=[];fixtures=set();overlap={}
     for line in lines:
-        if "PLAN_J_PLAYBACK_CASE " not in line and "PLAN_J_PLAYBACK_MATRIX_COMPLETE " not in line:continue
+        if not any(tag in line for tag in ("PLAN_J_PLAYBACK_CASE ","PLAN_J_PLAYBACK_MATRIX_COMPLETE ","PLAN_J_OVERLAP_CASE ")):continue
         fields=dict(re.findall(r"(\w+)=([^\s]+)",line))
         if int(fields["feeds"])!=feeds:raise ValueError("unexpected feed count")
         digest=fields["fixtureSha256"]
         if not re.fullmatch(r"[0-9a-f]{64}",digest):raise ValueError("bad fixture identity")
         fixtures.add(digest)
+        if "PLAN_J_OVERLAP_CASE " in line:
+            profile=fields["profile"]
+            if profile not in NAMED[1:] or profile in overlap or fields.get("outcome")!="ACTIVE" or fields.get("decoderOwners")!="1" or any(fields.get(k)!="true" for k in ("unlocked","alpha","overlap","videoOverlap")):
+                raise ValueError("invalid or duplicate overlapping playback case")
+            overlap[profile]=fields
+            continue
         if "PLAN_J_PLAYBACK_MATRIX_COMPLETE " in line:
             complete.append(fields);continue
         key=(int(fields["index"]),fields["scope"])
@@ -27,7 +33,8 @@ def audit(feeds,lines):
         seen[key]=fields
     if set(seen)!=expected or len(fixtures)!=1 or len(complete)!=1 or int(complete[0]["cases"])!=len(expected) or complete[0]["decoderOwners"]!="1":
         raise ValueError("missing case or completion evidence")
-    return {"feeds":feeds,"cases":len(seen),"activatedOrOff":sum(x["outcome"]=="ACTIVE_OR_OFF" for x in seen.values()),
+    if set(overlap)!=set(NAMED[1:]):raise ValueError("missing named overlapping playback cases")
+    return {"feeds":feeds,"cases":len(seen),"overlapCases":len(overlap),"activatedOrOff":sum(x["outcome"]=="ACTIVE_OR_OFF" for x in seen.values()),
             "fallbacks":[x for x in seen.values() if x["outcome"]=="CAPABILITY_FALLBACK"],
             "fixtureSha256":next(iter(fixtures)),"qualification":"CLEAR_ACTUAL_DECODER_NOT_PHYSICAL"}
 if __name__=="__main__":

@@ -244,6 +244,8 @@ android {
 
 dependencies {
     val media3 = "1.11.1"
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     if (System.getenv("PITWALL_MINIFIED_NATIVE_PROOF") == "1") {
         add("benchmarkImplementation", "androidx.tracing:tracing:1.2.0")
     }
