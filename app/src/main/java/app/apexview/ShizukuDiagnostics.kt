@@ -117,7 +117,8 @@ internal object ShizukuDiagnostics{
         SYSTEM(PitwallShellDiagnosticsService.TRACE,"system",60),
         NATIVE(PitwallShellDiagnosticsService.NATIVE_TRACE,"native-allocations",90),
         JAVA(PitwallShellDiagnosticsService.JAVA_TRACE,"java-object-graph",25),
-        PREFLIGHT(PitwallShellDiagnosticsService.PREFLIGHT,"diagnostic-preflight",5)
+        PREFLIGHT(PitwallShellDiagnosticsService.PREFLIGHT,"diagnostic-preflight",5),
+        NATIVE_PROBE(PitwallShellDiagnosticsService.NATIVE_PROBE,"native-probe",35)
     }
     data class TraceOutcome(val mode:TraceMode,val saved:Boolean,val detail:String,val file:String?=null,val sha256:String?=null,val bytes:Long=0,val durationMs:Long=0)
     var lastTraceOutcome by mutableStateOf<TraceOutcome?>(null)
@@ -140,9 +141,13 @@ internal object ShizukuDiagnostics{
         call(binder,PitwallShellDiagnosticsService.STATUS,{it.writeString(token)}){JSONObject(checkNotNull(it.readString()))}
     private fun readChunk(binder:IBinder,token:String,offset:Long):ByteArray=
         call(binder,PitwallShellDiagnosticsService.READ,{it.writeString(token);it.writeLong(offset)}){checkNotNull(it.createByteArray())}
-    fun startTrace(context:Context,mode:TraceMode=TraceMode.SYSTEM):Boolean{
+    fun startTrace(context:Context,mode:TraceMode=TraceMode.SYSTEM,profile:String?=null):Boolean{
         val c=context.applicationContext
+        require(profile==null||profile.matches(Regex("J-MOB-0[0-6]")))
         if(!DiagnosticLogs.recording){status="Enable diagnostic logging before tracing";return false}
+        if(runCatching{android.os.StatFs(c.filesDir.absolutePath).availableBytes<PitwallShellDiagnosticsService.traceLimit(mode.code)*2+128L*1024*1024}.getOrDefault(true)){
+            status="Insufficient free storage for bounded trace";return false
+        }
         val binder=remote?.takeIf{ready}
         if(binder==null){status="Enable Shizuku diagnostics first";return false}
         if(DiagnosticLogs.planJWindowBusy||!busy.compareAndSet(false,true)){status="Finish the active recording before tracing";return false}
@@ -174,16 +179,18 @@ internal object ShizukuDiagnostics{
                 phase="START"
                 started=true;traceRetirementConfirmed=false;rpc(binder,mode.code,token)
                 phase="POLL"
-                val deadline=SystemClock.elapsedRealtime()+(mode.seconds+75)*1000L
+                val deadline=SystemClock.elapsedRealtime()+(mode.seconds+180)*1000L
                 var terminal:JSONObject?=null
                 while(terminal==null){
                     check(!traceCancelled.get()){"Trace cancelled"}
                     val value=poll(binder,token)
                     check(value.getInt("servicePid")==servicePid&&value.getInt("pid")==android.os.Process.myPid()){"Trace service/target identity changed"}
                     lastDetail=value.optString("detail")
+                    savedBytes=value.optLong("bytes")
+                    savedDuration=(value.optLong("end")-value.optLong("start")).coerceAtLeast(0L)
                     when(value.getString("state")){
                         "RUNNING"->{check(SystemClock.elapsedRealtime()<deadline){"Trace completion timed out: $lastDetail"};Thread.sleep(500)}
-                        "READY"->terminal=value
+                        "READY","INCOMPLETE"->terminal=value
                         else->error("Trace worker ${value.optString("state")}: $lastDetail")
                     }
                 }
@@ -191,18 +198,19 @@ internal object ShizukuDiagnostics{
                 val start=trace.getLong("start");val end=trace.getLong("end")
                 val expectedBytes=trace.getLong("bytes");val expectedHash=trace.getString("sha256")
                 val producer=trace.getString("producer");val coverage=trace.getString("coverage")
-                val expectedProducer=when(mode){TraceMode.NATIVE->"android.heapprofd";TraceMode.JAVA->"android.java_hprof";else->"linux.ftrace"}
-                check(end-start>=mode.seconds*1000L-1000L&&expectedBytes in 1L..PitwallShellDiagnosticsService.TRACE_MAX&&expectedHash.matches(Regex("[0-9a-f]{64}"))&&producer==expectedProducer&&coverage.isNotBlank()){"Trace metadata incomplete"}
-                val name="pitwall-${mode.label}-${System.currentTimeMillis()}-$token.pftrace"
+                val expectedProducer=when(mode){TraceMode.NATIVE,TraceMode.NATIVE_PROBE->"android.heapprofd";TraceMode.JAVA->"android.java_hprof";else->"linux.ftrace"}
+                val qualified=trace.getString("state")=="READY"
+                check((!qualified||end-start>=mode.seconds*1000L-1000L)&&expectedBytes in 1L..PitwallShellDiagnosticsService.traceLimit(mode.code)&&expectedHash.matches(Regex("[0-9a-f]{64}"))&&producer==expectedProducer&&coverage.isNotBlank()){"Trace metadata incomplete"}
+                val name="pitwall-${profile?.let{it+"-"}?:""}${if(qualified)"" else "incomplete-"}${mode.label}-${System.currentTimeMillis()}-$token.pftrace"
                 val resolver=c.contentResolver
                 phase="EXPORT"
-                val uri=if(mode==TraceMode.PREFLIGHT)null else (resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
+                val uri=if(mode==TraceMode.PREFLIGHT&&qualified)null else (resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
                     put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/");put(MediaStore.MediaColumns.IS_PENDING,1)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH,profile?.let{"Download/Pitwall/Benchmark/$it/"}?:"Download/Pitwall/");put(MediaStore.MediaColumns.IS_PENDING,1)
                 })?:error("Could not create trace file"))
                 try{
                     val digest=MessageDigest.getInstance("SHA-256");var bytes=0L
-                    val transferDeadline=SystemClock.elapsedRealtime()+60_000L
+                    val transferDeadline=SystemClock.elapsedRealtime()+maxOf(60_000L,expectedBytes/1024L)
                     val output=uri?.let{checkNotNull(resolver.openOutputStream(it,"w"))}
                     try{
                         while(bytes<expectedBytes){
@@ -220,16 +228,18 @@ internal object ShizukuDiagnostics{
                     rpc(binder,PitwallShellDiagnosticsService.RELEASE,token);released=true
                     check(!traceCancelled.get()){"Trace cancelled before publication"}
                     if(uri!=null)check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
-                    val common="mode=${mode.name} token=$token bytes=$bytes sha256=$hash pid=${android.os.Process.myPid()} servicePid=$servicePid startUptimeMs=$start endUptimeMs=$end producer=$producer sourceSha=${BuildConfig.SOURCE_SHA} coverage=$coverage qualification=TARGET_PACKET_COVERAGE_HOST_REVIEW_REQUIRED"
+                    val common="mode=${mode.name} token=$token bytes=$bytes sha256=$hash pid=${android.os.Process.myPid()} servicePid=$servicePid startUptimeMs=$start endUptimeMs=$end producer=$producer sourceSha=${BuildConfig.SOURCE_SHA} coverage=$coverage qualification=${if(qualified)"TARGET_PACKET_COVERAGE_HOST_REVIEW_REQUIRED" else "INCOMPLETE_NOT_RANKED"}"
                     if(uri==null){
                         DiagnosticLogs.append(c,"PLAN_J_TRACE_PREFLIGHT $common")
                         "Preflight passed: bounded trace transfer, hash and target packet coverage"
                     }else{
-                        DiagnosticLogs.append(c,"PLAN_J_SYSTEM_TRACE file=$name $common")
+                        DiagnosticLogs.append(c,""+(if(!qualified)"PLAN_J_INCOMPLETE_TRACE" else if(mode==TraceMode.NATIVE_PROBE)"PLAN_J_PROBE_TRACE" else "PLAN_J_SYSTEM_TRACE")+" file=$name $common")
                         savedFile=name;savedHash=hash;savedBytes=bytes;savedDuration=end-start
                         name
                     }
                 }catch(e:Exception){if(uri!=null)runCatching{resolver.delete(uri,null,null)};throw e}
+                if(!qualified)error("Incomplete trace preserved: $savedFile; $lastDetail")
+                if(uri==null)"Preflight passed: bounded trace transfer, hash and target packet coverage" else name
             }
             // If a transaction fails, cancel and retire the shell job before allowing another stage.
             if(started&&!released){
@@ -248,7 +258,7 @@ internal object ShizukuDiagnostics{
                 recordFailure(c,binder,phase,it)
                 DiagnosticRedaction.redact("phase=$phase servicePid=$servicePid retired=$released "+it.javaClass.simpleName+": "+it.message.orEmpty()+" shellDetail="+lastDetail).replace('\n',' ').take(3500)
             }?:result.getOrThrow()
-            if(result.isFailure)DiagnosticLogs.append(c,"PLAN_J_TRACE_FAILURE mode=${mode.name} token=$token detail=$detail")
+            if(result.isFailure)DiagnosticLogs.append(c,"PLAN_J_TRACE_FAILURE mode=${mode.name} token=$token actualDurationMs=$savedDuration bytes=$savedBytes file=${savedFile?:"NONE"} detail=$detail")
             main.post{
                 traceActive=false;busy.set(false)
                 lastTraceOutcome=TraceOutcome(mode,result.isSuccess,detail,savedFile,savedHash,savedBytes,savedDuration)

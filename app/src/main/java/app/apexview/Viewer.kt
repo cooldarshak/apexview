@@ -2570,10 +2570,16 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Stop automated benchmark"){PlanJAutoBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
                         Text("Keep the replay and layout unchanged. All seven fixed profiles use the same 1:00:00 replay position.",style=Type.footnote)
                     }else{
-                    PlayerSecondaryButton("Run all 7 mobile renderers automatically"){PlanJAutoBenchmark.start(app,diagnosticContext)}
+                    LaunchedEffect(diagnosticContext){PlanJAutoBenchmark.refreshResume(diagnosticContext)}
+                    PlayerSecondaryButton("Run / resume all 7 mobile renderers"){PlanJAutoBenchmark.start(app,diagnosticContext)}
+                    PlayerSecondaryButton("Verify all 3 advanced diagnostics only"){PlanJAutoBenchmark.start(app,diagnosticContext,probeOnly=true)}
+                    PlayerSecondaryButton("Start fresh benchmark (discard progress)"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=false)}
                     if(PlanJAutoBenchmark.canResume){
+                        PlanJAutoBenchmark.rendererProgress.forEach{(id,count)->
+                            Text("$id: $count/7 saved · ${if(count==7)"COMPLETE" else if(count>0)"PARTIAL" else "NOT STARTED"} (revalidated on resume)",style=Type.footnote)
+                        }
                         PlayerSecondaryButton("Resume incomplete benchmark"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=true)}
-                        Text("Resume only within the same app and logging session, with identical workload. Previous captures keep their original IDs.",style=Type.footnote)
+                        Text("Completed stages survive restart and compatible app updates. Changed workloads or measurement methods require retesting. Logs and traces are grouped by renderer; see latest PARTIAL or COMPLETE manifest.",style=Type.footnote)
                     }
                     Text("Replay only. 49 diagnostic stages, five-minute endurance per renderer, plus setup. A short preflight checks Shizuku; failed advanced diagnostics stop early. No aShell commands.",style=Type.footnote)
                     PlayerSecondaryButton("Enable enhanced Shizuku diagnostics"){ShizukuDiagnostics.enable(diagnosticContext)}

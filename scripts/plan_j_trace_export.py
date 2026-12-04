@@ -15,7 +15,7 @@ def verify(trace,lines,source,processor=None):
     if len(records)!=1:raise ValueError("missing or conflicting trace export metadata")
     row=dict(next(iter(records)))
     if row.get("sourceSha")!=source or not re.fullmatch(r"[0-9a-f]{40}",source):raise ValueError("wrong source")
-    if not 0<trace.stat().st_size<=64*1024*1024 or int(row["bytes"])!=trace.stat().st_size or digest(trace)!=row["sha256"]:raise ValueError("trace bytes or hash mismatch")
+    if not 0<trace.stat().st_size<={"NATIVE":64,"JAVA":256,"SYSTEM":512}.get(row.get("mode"),0)*1024*1024 or int(row["bytes"])!=trace.stat().st_size or digest(trace)!=row["sha256"]:raise ValueError("trace bytes or hash mismatch")
     pid=int(row["pid"]);duration=int(row["endUptimeMs"])-int(row["startUptimeMs"])
     mode=row["mode"]
     expected={"SYSTEM":("linux.ftrace",60000),"NATIVE":("android.heapprofd",90000),"JAVA":("android.java_hprof",25000)}

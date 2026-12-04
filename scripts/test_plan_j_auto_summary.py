@@ -84,3 +84,34 @@ class ModernContinuationTest(unittest.TestCase):
         report=audit(r)
         self.assertEqual((report["failedOrSkipped"],report["unrecorded"]),(1,48))
 
+
+
+class DurableContinuationTest(ModernContinuationTest):
+    def fixture3(self):
+        prior=self.fixture()
+        run=self.fixture("next",True)
+        run["schema"]=3
+        old_begin=prior["records"][0]
+        current=run["records"][0]
+        old_begin["workloadKey"]=current["workloadKey"]="common-renderer-code"
+        current.update(sourceSha="e"*40,apkSha256="f"*64,pid=51,logEpoch=2)
+        run["sourceSha"]="e"*40
+        for record in run["records"]:record["sourceSha"]="e"*40
+        original=prior["records"][2]
+        original.update(measurementKey="native-v1",startPositionMs=3613000)
+        run["records"][2].update(origin=old_begin,originRecord=original,measurementKey="native-v1",startPositionMs=3613000,originLogProofs=[dict(bytes=100,sha256="d"*64)])
+        return run
+    def test_compatible_updated_apk_and_process(self):
+        r=self.fixture3()
+        report=audit(r)
+        self.assertEqual(report["reused"],1)
+        self.assertEqual(report["unverifiedReused"],1)
+    def test_changed_workload_or_measurement_rejected(self):
+        for change in ("workloadKey","measurementKey"):
+            r=self.fixture3()
+            r["records"][0 if change=="workloadKey" else 2][change]="changed"
+            with self.assertRaises(ValueError):audit(r)
+    def test_original_provenance_cannot_be_replaced(self):
+        r=self.fixture3()
+        r["records"][2]["originRecord"]["sourceSha"]="c"*40
+        with self.assertRaises(ValueError):audit(r)

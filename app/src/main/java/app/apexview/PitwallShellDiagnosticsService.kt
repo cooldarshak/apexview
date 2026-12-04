@@ -48,7 +48,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
             job?.let{it.cancelled=true;it.released=true;it.file.delete()}
             android.os.Process.killProcess(android.os.Process.myPid());return true
         }
-        if(code !in setOf(SNAPSHOT,TRACE,NATIVE_TRACE,JAVA_TRACE,PREFLIGHT,STATUS,READ,CANCEL,RELEASE,HEALTH))return super.onTransact(code,data,reply,flags)
+        if(code !in setOf(SNAPSHOT,TRACE,NATIVE_TRACE,JAVA_TRACE,PREFLIGHT,NATIVE_PROBE,STATUS,READ,CANCEL,RELEASE,HEALTH))return super.onTransact(code,data,reply,flags)
         check(Binder.getCallingUid()==appUid){"Unexpected diagnostics caller"}
         data.enforceInterface(DESCRIPTOR)
         val out=checkNotNull(reply)
@@ -97,7 +97,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         }
         val token=checkNotNull(data.readString())
         check(token.matches(Regex("[0-9a-f-]{36}"))){"Invalid trace token"}
-        if(code in setOf(TRACE,NATIVE_TRACE,JAVA_TRACE,PREFLIGHT)){
+        if(code in setOf(TRACE,NATIVE_TRACE,JAVA_TRACE,PREFLIGHT,NATIVE_PROBE)){
             check(data.dataAvail()==0);verifyPid(pid)
             val previous=job
             check(previous==null){"Previous trace must retire"}
@@ -122,7 +122,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
             }
             READ->{
                 val offset=data.readLong();check(data.dataAvail()==0)
-                check(active.state=="READY"&&!active.cancelled&&!active.released&&offset in 0 until active.bytes){"Trace unavailable"}
+                check(active.state in setOf("READY","INCOMPLETE")&&!active.cancelled&&!active.released&&offset in 0 until active.bytes){"Trace unavailable"}
                 val count=minOf(CHUNK_BYTES.toLong(),active.bytes-offset).toInt()
                 val bytes=ByteArray(count)
                 RandomAccessFile(active.file,"r").use{it.seek(offset);it.readFully(bytes)}
@@ -148,34 +148,33 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
     }
     private fun runTrace(j:TraceJob){
         val code=j.code
-        val producer=when(code){NATIVE_TRACE->"android.heapprofd";JAVA_TRACE->"android.java_hprof";else->"linux.ftrace"}
+        val producer=when(code){NATIVE_TRACE,NATIVE_PROBE->"android.heapprofd";JAVA_TRACE->"android.java_hprof";else->"linux.ftrace"}
         j.producer=producer
         try{
             val query=runCommand(listOf("perfetto","--query"),8,filter={text->text.lineSequence().filter{it.contains(producer)}.joinToString("\n")},cancelled={abandoned(j)})
             val queryEvidence="queryExit=${query.exit} producerListed=${query.text.contains(producer)}"
             j.detail=queryEvidence
             val config=when(code){
-                NATIVE_TRACE->"""
+                NATIVE_TRACE,NATIVE_PROBE->"""
                     buffers { size_kb: 32768 fill_policy: RING_BUFFER }
                     data_sources { config { name: "android.heapprofd" heapprofd_config {
                         process_cmdline: "$pkg" sampling_interval_bytes: 131072
                         shmem_size_bytes: 8388608 block_client: false
                         continuous_dump_config { dump_interval_ms: 10000 }
                     } } }
-                    duration_ms: 90000 write_into_file: true file_write_period_ms: 5000
+                    duration_ms: ${if(code==NATIVE_PROBE)35000 else 90000} write_into_file: true file_write_period_ms: 5000
                     max_file_size_bytes: 67108864
                 """.trimIndent()
                 JAVA_TRACE->"""
-                    buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+                    buffers { size_kb: 65536 fill_policy: DISCARD }
                     data_sources { config { name: "android.java_hprof" java_hprof_config {
                         process_cmdline: "$pkg" dump_smaps: true
-                        continuous_dump_config { dump_phase_ms: 10000 dump_interval_ms: 10000 }
                     } } }
-                    duration_ms: 25000 write_into_file: true file_write_period_ms: 5000
-                    max_file_size_bytes: 67108864
+                    duration_ms: 25000 write_into_file: true file_write_period_ms: 1000
+                    max_file_size_bytes: 268435456
                 """.trimIndent()
                 else->"""
-                buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+                buffers { size_kb: 32768 fill_policy: DISCARD }
                 data_sources { config { name: "linux.ftrace" ftrace_config {
                     atrace_categories: "gfx" atrace_categories: "view" atrace_categories: "video"
                     atrace_categories: "dalvik" atrace_apps: "$pkg"
@@ -186,22 +185,28 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 data_sources { config { name: "linux.process_stats" process_stats_config { proc_stats_poll_ms: 1000 } } }
                 duration_ms: ${if(code==PREFLIGHT)5000 else 60000}
                 write_into_file: true
-                file_write_period_ms: 5000
-                max_file_size_bytes: 67108864
+                file_write_period_ms: 1000
+                max_file_size_bytes: ${if(code==PREFLIGHT)67108864 else 536870912}
             """.trimIndent()
             }
-            val minimum=when(code){NATIVE_TRACE->90000L;JAVA_TRACE->25000L;PREFLIGHT->5000L;else->60000L}
+            val minimum=when(code){NATIVE_TRACE->90000L;NATIVE_PROBE->35000L;JAVA_TRACE->25000L;PREFLIGHT->5000L;else->60000L}
             j.start=SystemClock.elapsedRealtime()
             val result=runCommand(listOf("perfetto","--txt","-c","-","-o",j.file.absolutePath),minimum/1000+15,config,cancelled={abandoned(j)})
             j.end=SystemClock.elapsedRealtime()
             j.detail="Perfetto $queryEvidence exit=${result.exit} timeout=${result.timeout} bytes=${j.file.length()} elapsedMs=${j.end-j.start} output=${result.text.take(1800)}"
             check(!j.cancelled){"Trace cancelled"}
-            check(result.exit==0&&!result.timeout&&j.file.length() in 1L until TRACE_MAX&&j.end-j.start>=minimum-1000){j.detail}
+            val limit=traceLimit(code)
+            j.bytes=j.file.length()
+            check(j.bytes in 1L..limit){j.detail}
+            val durationValid=result.exit==0&&!result.timeout&&j.bytes<limit&&j.end-j.start>=minimum-1000
             verifyPid(j.pid)
-            val mode=when(code){NATIVE_TRACE->"NATIVE";JAVA_TRACE->"JAVA";else->"SYSTEM"}
-            val coverage=PlanJTraceCoverage.inspect(j.file,mode,j.pid){abandoned(j)}
+            val mode=when(code){NATIVE_TRACE,NATIVE_PROBE->"NATIVE";JAVA_TRACE->"JAVA";else->"SYSTEM"}
+            val coverage=runCatching{PlanJTraceCoverage.inspect(j.file,mode,j.pid){abandoned(j)}}.getOrElse{
+                PlanJTraceCoverage.Result(false,"scanError="+it.javaClass.simpleName+": "+it.message.orEmpty().take(200))
+            }
             j.coverage=coverage.detail
-            check(coverage.valid){"${j.detail} producerCoverage=${coverage.detail}"}
+            val valid=durationValid&&coverage.valid
+            j.detail=(j.detail+" producerCoverage="+coverage.detail+" durationValid="+durationValid).take(4000)
             val digest=MessageDigest.getInstance("SHA-256")
             j.file.inputStream().buffered().use{input->
                 val buffer=ByteArray(64*1024)
@@ -210,9 +215,11 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
             j.sha256=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
             j.bytes=j.file.length()
             j.touched=SystemClock.elapsedRealtime()
-            j.state="READY"
+            j.state=if(valid)"READY" else "INCOMPLETE"
         }catch(e:Exception){
+            if(j.start>0L&&j.end==0L)j.end=SystemClock.elapsedRealtime()
             j.detail=(j.detail+" error="+e.javaClass.simpleName+": "+e.message.orEmpty()).take(4000)
+            j.bytes=j.file.length()
             j.file.delete()
             j.touched=SystemClock.elapsedRealtime()
             j.state=if(j.cancelled)"CANCELLED" else "FAILED"
@@ -275,9 +282,15 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         internal const val CANCEL=IBinder.FIRST_CALL_TRANSACTION+7
         internal const val RELEASE=IBinder.FIRST_CALL_TRANSACTION+8
         internal const val HEALTH=IBinder.FIRST_CALL_TRANSACTION+9
+        internal const val NATIVE_PROBE=IBinder.FIRST_CALL_TRANSACTION+10
         private const val DESTROY=16777115
         private const val OUTPUT_LIMIT=12*1024
         private const val FILTER_INPUT_LIMIT=512*1024
-        internal const val TRACE_MAX=64L*1024*1024
+        internal const val TRACE_MAX=512L*1024*1024
+        internal fun traceLimit(code:Int)=when(code){
+            JAVA_TRACE->256L*1024*1024
+            TRACE->TRACE_MAX
+            else->64L*1024*1024
+        }
     }
 }

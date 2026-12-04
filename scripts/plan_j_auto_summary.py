@@ -27,16 +27,20 @@ def verify_saved(row,step):
     if not row.get("route"):
         raise ValueError("missing actual route")
     if step in TRACE_STEPS:
-        if not row.get("traceFile") or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceSha256") or "") or not 0<(row.get("traceBytes") or 0)<=64*1024*1024:
+        if not row.get("traceFile") or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceSha256") or "") or not 0<(row.get("traceBytes") or 0)<={"NATIVE":64,"JAVA":256,"SYSTEM":512}[step]*1024*1024:
             raise ValueError("missing trace export identity")
     elif not row.get("captureId"):
         raise ValueError("missing timed capture identity")
 
 def audit(summary,prior_summaries=()):
-    if summary.get("schema") not in (1,2) or summary.get("expectedSteps")!=49:
+    if summary.get("schema") not in (1,2,3) or summary.get("expectedSteps")!=49:
         raise ValueError("unexpected benchmark schema or inventory")
+    if summary.get("status")=="BOUNDARY_FAILURE":
+        return {"status":"BOUNDARY_FAILURE","qualification":"NOT_RANKED","detail":summary.get("detail")}
+    if summary.get("probeOnly"):
+        return {"runId":summary["runId"],"status":summary["status"],"qualification":"VERIFICATION_ONLY_NOT_RANKED","records":summary["records"]}
     run=summary["runId"];source=summary["sourceSha"]
-    modern=summary["schema"]==2 or "reused" in summary
+    modern=summary["schema"]>=2 or "reused" in summary
     outcomes={}
     begin=end=0
     last=-1
@@ -83,6 +87,28 @@ def audit(summary,prior_summaries=()):
                 if out["reused"]:
                     if out["saved"] or row.get("qualification")!="REUSED_NOT_RANKED" or not row.get("priorRunId") or row["priorRunId"]==run:
                         raise ValueError("invalid continuation reference")
+                    if summary["schema"]==3:
+                        origin=row.get("origin") or {}
+                        original=row.get("originRecord") or {}
+                        current=next(r for r in summary["records"] if r.get("kind")=="BEGIN")
+                        keys=("deviceFingerprint","layout","environment","workloadKey")
+                        if any(not current.get(k) or current[k]!=origin.get(k) for k in keys):
+                            raise ValueError("continuation workload mismatch")
+                        if not re.fullmatch(r"[a-f0-9]{64}",origin.get("apkSha256","")) or original.get("sourceSha")!=origin.get("sourceSha"):
+                            raise ValueError("missing original source or APK")
+                        if origin.get("runId")!=row["priorRunId"] or original.get("runId")!=row["priorRunId"] or original.get("uptimeMs")!=row.get("priorUptimeMs") or original.get("kind")!="STEP_END" or original.get("saved") is not True or (original.get("profile"),original.get("step"))!=key:
+                            raise ValueError("invalid original checkpoint")
+                        if any(original.get(k)!=row.get(k) for k in ORIGIN_FIELDS+("measurementKey","startPositionMs")) or not row.get("measurementKey") or not 3600000<=row.get("startPositionMs",0)<=3635000:
+                            raise ValueError("changed original checkpoint")
+                        # The original raw logs and trace must still be audited; embedded
+                        # checkpoint is not independent evidence or a new trial.
+                        proofs=row.get("originLogProofs")
+                        if not isinstance(proofs,list) or not proofs or any(not isinstance(p.get("bytes"),int) or not 0<p["bytes"]<=6*1024*1024 or not re.fullmatch(r"[0-9a-f]{64}",p.get("sha256","")) for p in proofs):
+                            raise ValueError("missing original log proofs")
+                        unresolved+=1
+                        out["originVerified"]=False
+                        outcomes[key]=out
+                        continue
                     prior=prior_by_id.get(row["priorRunId"])
                     if prior is None:
                         unresolved+=1

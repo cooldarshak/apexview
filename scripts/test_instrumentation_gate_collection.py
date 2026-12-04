@@ -81,7 +81,8 @@ case "$*" in
       OverlaySpriteRendererAndroidTest) echo 'OK (11 tests)' ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
-      PlanJProductionAndroidTest|ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HudPanelParityAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
+      PlanJProductionAndroidTest) echo 'OK (3 tests)' ;;
+      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HudPanelParityAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
       ArchiveStartupPlaybackAndroidTest) echo 'OK (3 tests)' ;;
       BakedCastCaptureAndroidTest) echo 'OK (4 tests)' ;;
       *) echo 'OK (1 test)' ;;

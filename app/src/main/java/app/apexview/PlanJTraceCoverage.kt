@@ -51,23 +51,26 @@ internal object PlanJTraceCoverage {
     }
     fun inspect(file:File,mode:String,pid:Int,cancelled:()->Boolean={false}):Result{
         val size=file.length()
-        check(pid>0&&size in 1L..(64L*1024*1024))
+        check(pid>0&&size in 1L..(512L*1024*1024))
         return file.inputStream().buffered(64*1024).use{inspect(it,size,mode,pid,cancelled)}
     }
     internal fun inspect(input:InputStream,size:Long,mode:String,pid:Int,cancelled:()->Boolean={false}):Result{
-        require(mode in setOf("NATIVE","JAVA","SYSTEM")&&pid>0&&size in 1L..(64L*1024*1024))
+        require(mode in setOf("NATIVE","JAVA","SYSTEM")&&pid>0&&size in 1L..(512L*1024*1024))
         val c=Cursor(input,cancelled)
         var packets=0;var compressed=0;var nativeSamples=0L;var nativeErrors=0
         var javaObjects=0L;var javaRoots=0L;var javaTypes=0L;var sched=0L;var frames=0L
         val snapshots=HashSet<Long>()
         val nativeIndexes=HashMap<Long,Long>();val nativeContinued=HashMap<Long,Boolean>()
-        val javaIndexes=HashMap<Long,Long>();val javaContinued=HashMap<Long,Boolean>()
+        data class Graph(var index:Long=-1,var objects:Long=0,var roots:Long=0,var types:Long=0)
+        val javaGraphs=HashMap<Long,Graph>()
+        var completeGraphs=0;var badGraphs=0
         var indexErrors=0
         c.walk(size){outer,wire,packetEnd->
             if(outer==1&&wire==2){
                 packets++
                 var seq=0L;var nativeIndex:Long?=null;var nativeMore=false
                 var javaIndex:Long?=null;var javaMore=false;var javaTarget=false
+                var packetObjects=0L;var packetRoots=0L;var packetTypes=0L
                 c.walk(packetEnd){tag,w,value->
                     if(tag==10&&w==0)seq=value
                     if(tag==50&&w==2&&value>c.pos)compressed++
@@ -101,7 +104,7 @@ internal object PlanJTraceCoverage {
                             if(f==5&&k==0)more=v!=0L
                             if(f==6&&k==0)index=v
                         }
-                        if(target==pid.toLong()){javaTarget=true;javaObjects+=objects;javaRoots+=roots;javaTypes+=types;javaIndex=index;javaMore=more}
+                        if(target==pid.toLong()){javaTarget=true;packetObjects=objects;packetRoots=roots;packetTypes=types;javaObjects+=objects;javaRoots+=roots;javaTypes+=types;javaIndex=index;javaMore=more}
                     }
                     if(mode=="SYSTEM"&&tag==1&&w==2){
                         c.walk(value){f,k,v->
@@ -140,22 +143,25 @@ internal object PlanJTraceCoverage {
                     }
                 }
                 if(javaTarget)javaIndex?.let{index->
-                    if(seq==0L||javaIndexes.size>=4096)indexErrors++
+                    if(seq==0L||javaGraphs.size>=4096)indexErrors++
                     else{
-                        val previous=javaIndexes.put(seq,index)
-                        if(previous==null&&index!=0L)indexErrors++
-                        if(previous!=null&&index!=previous+1&&!(javaContinued[seq]==false&&index==0L))indexErrors++
-                        javaContinued[seq]=javaMore
+                        val g=javaGraphs.getOrPut(seq){Graph()}
+                        if(index!=g.index+1)indexErrors++
+                        g.index=index;g.objects+=packetObjects;g.roots+=packetRoots;g.types+=packetTypes
+                        if(!javaMore){
+                            if(g.objects>0&&g.roots>0&&g.types>0)completeGraphs++ else badGraphs++
+                            javaGraphs.remove(seq)
+                        }
                     }
                 }
             }
         }
-        val unfinished=nativeContinued.values.count{it}+javaContinued.values.count{it}
+        val unfinished=nativeContinued.values.count{it}+javaGraphs.size
         val valid=packets>0&&compressed==0&&indexErrors==0&&unfinished==0&&when(mode){
             "NATIVE"->nativeSamples>0&&snapshots.size>=3&&nativeErrors==0
-            "JAVA"->javaObjects>0&&javaRoots>0&&javaTypes>0
+            "JAVA"->completeGraphs>0&&badGraphs==0
             else->sched>0&&frames>0
         }
-        return Result(valid,"packets=$packets,compressed=$compressed,nativeSamples=$nativeSamples,snapshots=${snapshots.size},nativeErrors=$nativeErrors,javaObjects=$javaObjects,javaRoots=$javaRoots,javaTypes=$javaTypes,targetSched=$sched,targetFrames=$frames,indexErrors=$indexErrors,unfinished=$unfinished")
+        return Result(valid,"packets=$packets,compressed=$compressed,nativeSamples=$nativeSamples,snapshots=${snapshots.size},nativeErrors=$nativeErrors,javaObjects=$javaObjects,javaRoots=$javaRoots,javaTypes=$javaTypes,completeGraphs=$completeGraphs,badGraphs=$badGraphs,targetSched=$sched,targetFrames=$frames,indexErrors=$indexErrors,unfinished=$unfinished")
     }
 }

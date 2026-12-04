@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.util.Properties
 import java.time.format.DateTimeFormatter
@@ -68,6 +69,33 @@ androidComponents {
     }
 }
 
+// Source compatibility is distinct from exact APK provenance. Exclude only
+// diagnostic orchestration; native, renderer, playback and dependency changes
+// remain conservative invalidators. Measurement contract revisions below must
+// be bumped for any change to the corresponding collection semantics.
+val planJWorkloadKey = run {
+    val excluded = setOf("PlanJAutoBenchmark.kt", "PlanJBenchmarkSafety.kt",
+        "PitwallShellDiagnosticsService.kt", "ShizukuDiagnostics.kt", "PlanJTraceCoverage.kt",
+        "DiagnosticLogs.kt", "PlanJBatteryCapture.kt", "PlanJBatteryEvidence.kt")
+    val digest = MessageDigest.getInstance("SHA-256")
+    val root = rootProject.projectDir
+    val sources = listOf("app/src/main", "app/src/debug", "native/architecture-g/src")
+        .flatMap { dir -> rootProject.file(dir).walkTopDown().filter { it.isFile && it.name !in excluded }.toList() }
+    val buildInputs = listOf("app/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts",
+        "gradle.properties", "native/architecture-g/Cargo.toml", "native/architecture-g/Cargo.lock")
+        .map { rootProject.file(it) }.filter { it.isFile }
+    (sources + buildInputs).distinct().sortedBy { it.relativeTo(root).invariantSeparatorsPath }.forEach { file ->
+        digest.update(file.relativeTo(root).invariantSeparatorsPath.toByteArray(Charsets.UTF_8))
+        digest.update(0.toByte())
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(65536)
+            while (true) { val n = stream.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+        }
+        digest.update(0.toByte())
+    }
+    digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+}
+
 android {
     namespace = "app.apexview"
     // Compose 1.13 and Material3 1.5 AAR metadata require Android API 37.
@@ -112,6 +140,11 @@ android {
         buildConfigField("String", "BUILT_AT", "\"$builtAt\"")
         val sourceSha = System.getenv("GITHUB_SHA")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "UNKNOWN"
         buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
+        buildConfigField("String", "PLAN_J_WORKLOAD_KEY", "\"$planJWorkloadKey\"")
+        buildConfigField("String", "PLAN_J_NATIVE_KEY", "\"native-90s-128k-v1\"")
+        buildConfigField("String", "PLAN_J_JAVA_KEY", "\"java-single-25s-256m-v2\"")
+        buildConfigField("String", "PLAN_J_SYSTEM_KEY", "\"system-60s-512m-v2\"")
+        buildConfigField("String", "PLAN_J_WINDOW_KEY", "\"sealed-windows-v2\"")
         buildConfigField("boolean", "HUD_SWAPPY_PROOF", hudSwappyProof.toString())
         // Where updates come from (owner/repo on GitHub). A fork points this at its own releases.
         buildConfigField("String", "UPDATE_REPO", "\"cooldarshak/apexview\"")

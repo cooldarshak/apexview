@@ -29,6 +29,16 @@ class PlanJTraceCoverageTest {
         assertFalse(checkTrace(heap(more=1),"JAVA").valid)
         assertFalse(checkTrace(heap(roots=false),"JAVA").valid)
     }
+    @Test fun incompleteGraphsCannotBorrowRootsOrTypesFromAnotherGraph(){
+        fun graph(index:Long,more:Long,objects:Boolean,roots:Boolean,types:Boolean)=packet(nested(56,
+            scalar(1,123)+scalar(5,more)+scalar(6,index)+
+            (if(objects)nested(2,scalar(1,1))else byteArrayOf())+
+            (if(roots)nested(7,scalar(2,1))else byteArrayOf())+
+            (if(types)nested(9,scalar(1,1))else byteArrayOf())))
+        assertTrue(checkTrace(graph(0,1,true,false,false)+graph(1,0,false,true,true),"JAVA").valid)
+        assertFalse(checkTrace(graph(0,0,true,false,false)+graph(0,0,false,true,true),"JAVA").valid)
+        assertFalse(checkTrace(graph(0,1,true,false,false)+graph(2,0,false,true,true),"JAVA").valid)
+    }
     @Test fun systemRequiresTargetSchedAndFramePayload() {
         val sched=packet(nested(1,nested(4,nested(3,varint(123)))))
         val frame=packet(nested(76,nested(4,scalar(4,123))))

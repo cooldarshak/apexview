@@ -38,6 +38,16 @@ object DiagnosticLogs {
     @Volatile private var generation = 0
     private var segment = 0
     private val benchmarkSegmentUris=LinkedHashSet<Uri>()
+    private var benchmarkProfile:String?=null
+    internal fun setBenchmarkProfile(context:Context,profile:String?):Boolean=synchronized(lock){
+        runCatching{
+            require(profile==null||profile.matches(Regex("J-MOB-0[0-6]")))
+            if(benchmarkProfile!=profile){
+                checkNotNull(writer);flushSummariesLocked(context,generation);writer?.close();writer=null
+                benchmarkProfile=profile;benchmarkSegmentUris.clear();openFile(context,rotate=true);flushLocked()
+            }
+        }.isSuccess
+    }
     internal fun benchmarkSegments():List<Uri> = synchronized(lock){benchmarkSegmentUris.toList()}
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
@@ -156,6 +166,7 @@ object DiagnosticLogs {
                 process = child
                 segment = 0
                 benchmarkSegmentUris.clear()
+                benchmarkProfile=null
                 captureId = "${Process.myPid()}-${SystemClock.elapsedRealtime()}"
                 history.clear()
                 openFile(context, rotate = true)
@@ -273,9 +284,9 @@ object DiagnosticLogs {
         if (uri == null || size == null || size > MAX_BYTES - 2_048L) {
             val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC).format(Instant.now())
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "pitwall-$stamp.log")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "pitwall-${benchmarkProfile?.let{it+"-"}?:""}$stamp.log")
                 put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Pitwall/")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, benchmarkProfile?.let{"Download/Pitwall/Benchmark/$it/"}?:"Download/Pitwall/")
             }
             uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: error("Could not create a log in Download/Pitwall")
@@ -373,7 +384,16 @@ object DiagnosticLogs {
         val valid=mutableSetOf<String>()
         for(i in 0 until commands.length()){
             val command=commands.getJSONObject(i)
-            if(command.getInt("exit")==0&&!command.getBoolean("timeout")&&!command.getBoolean("truncated")&&command.getString("text").isNotBlank())valid.add(command.getString("name"))
+            val name=command.getString("name");val text=command.getString("text").trim()
+            // ro.kernel.qemu may legitimately be absent on a physical phone.
+            val contentOk=when(name){
+                "qemu"->text.isEmpty()||text=="0"
+                "apk_sha256"->text.substringBefore(' ').matches(Regex("[0-9a-f]{64}"))
+                "fingerprint"->text==Build.FINGERPRINT
+                "sdk"->text==Build.VERSION.SDK_INT.toString()
+                else->text.isNotBlank()
+            }
+            if(command.getInt("exit")==0&&!command.getBoolean("timeout")&&!command.getBoolean("truncated")&&contentOk)valid.add(name)
         }
         valid.containsAll(required)
     }.getOrDefault(false)

@@ -21,6 +21,36 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlanJProductionAndroidTest {
+    @Test fun diagnosticFailureBoundarySurvivesSuspendAndCleanupFailure(){
+        kotlinx.coroutines.runBlocking(Dispatchers.Main){
+            var restored=false
+            var reported=false
+            PlanJBenchmarkSafety.run(body={
+                kotlinx.coroutines.delay(10)
+                throw IllegalStateException("simulated advanced diagnostic failure")
+            },onFailure={
+                assertEquals("simulated advanced diagnostic failure",it.message)
+                reported=true
+                kotlinx.coroutines.delay(10)
+                throw IllegalStateException("simulated export failure")
+            },onFinish={restored=true})
+            assertTrue(reported)
+            assertTrue(restored)
+            var cancelled=false
+            try{
+                PlanJBenchmarkSafety.run(body={throw kotlinx.coroutines.CancellationException("viewer closed")},
+                    onFailure={fail("Cancellation must propagate")},onFinish={cancelled=true})
+                fail("Cancellation must propagate")
+            }catch(_:kotlinx.coroutines.CancellationException){}
+            assertTrue(cancelled)
+        }
+        val data="sealed log".toByteArray()
+        val hash=PlanJBenchmarkSafety.prefixHash(data.inputStream(),data.size.toLong())
+        assertEquals(hash,PlanJBenchmarkSafety.prefixHash((data+" appended".toByteArray()).inputStream(),data.size.toLong()))
+        assertNotEquals(hash,PlanJBenchmarkSafety.prefixHash("other text".toByteArray().inputStream(),data.size.toLong()))
+        assertTrue(runCatching{PlanJBenchmarkSafety.prefixHash(byteArrayOf(1).inputStream(),2L)}.isFailure)
+    }
+
     @Test fun persistedProfilesRoundTripAndRejectUnsupportedCombinations(){
         for(entry in PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv){
             val selection=PlanJSelection(entry.id)
