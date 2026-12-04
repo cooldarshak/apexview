@@ -166,9 +166,10 @@ internal class HudPanelSurfaceView(context:Context,
                             if(packageAttached&&view.isAttachedToWindow&&view.isHardwareAccelerated&&proof.ready&&draws>0&&observer.isAlive&&commitCallback==null){
                                 val callback=object:Runnable{
                                     override fun run(){
-                                        val completed=this
                                         main.post{
-                                            if(epoch==generation&&host===actual&&commitCallback===completed){
+                                            // A slow submitted frame is still valid for
+                                            // this host even if a retry is already armed.
+                                            if(epoch==generation&&host===actual&&view.viewTreeObserver===observer&&!published){
                                                 cancelCommit()
                                                 if(proof.ready&&draws>0){
                                                     try{committed=true;publish()}catch(error:RuntimeException){retire();failCurrent()}

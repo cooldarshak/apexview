@@ -24,7 +24,11 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
     private var commitPendingSince=0L
     private val retry=object:Runnable{
         override fun run(){
-            if(presented||!isAttachedToWindow||child==null||attempts++>=120)return
+            if(presented||!isAttachedToWindow||child==null)return
+            if(attempts++>=120){
+                android.util.Log.w("PitwallOverlayPerf","EMBEDDED_HWUI_COMMIT_TIMEOUT epoch=$epoch size=${width}x$height painterReady=${proof.ready} accelerated=$isHardwareAccelerated pending=$queued attached=$isAttachedToWindow")
+                return
+            }
             // A static timing-only window may never schedule another frame
             // after a callback was registered during its draw traversal.
             // Register BEFORE invalidating the next frame, never fake proof.
@@ -36,11 +40,15 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
                     val current=epoch;val v=child
                     val callback=object:Runnable{
                         override fun run(){
-                            val completed=this
-                            post{
-                                if(current==epoch&&isAttachedToWindow&&child===v&&commitCallback===completed){
-                                    cancelCommit()
-                                    if(proof.ready){presented=true;onPresented()}
+                            // A submitted hardware frame may finish after a retry has
+                            // installed another callback. Accept either callback for
+                            // the SAME live host/root epoch; retirement still rejects
+                            // all old callbacks. Never starve slow RenderThread commits.
+                            main.post{
+                                if(current==epoch&&isAttachedToWindow&&child===v&&viewTreeObserver===tree&&!presented&&proof.ready){
+                                    if(onPresented()){
+                                        presented=true;cancelProof()
+                                    }
                                 }
                             }
                         }
@@ -50,10 +58,12 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
                 }
             }
             child?.invalidate();postInvalidateOnAnimation()
-            postDelayed(this,100L)
+            rootView.postInvalidateOnAnimation()
+            main.postDelayed(this,100L)
         }
     }
-    var onPresented:()->Unit={}
+    private val main=android.os.Handler(android.os.Looper.getMainLooper())
+    var onPresented:()->Boolean={false}
     var onInvalidated:()->Unit={}
     var onInteractionFinished:()->Unit={}
     private var child:ComposeView?=null
@@ -66,13 +76,13 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
     }
     override fun onAttachedToWindow(){
         super.onAttachedToWindow()
-        attempts=0;post(retry)
+        attempts=0;main.post(retry)
     }
     private fun cancelCommit(){
         commitCallback?.let{callback->observer?.takeIf{it.isAlive}?.unregisterFrameCommitCallback(callback)}
         commitCallback=null;observer=null;queued=false;commitPendingSince=0L
     }
-    private fun cancelProof(){removeCallbacks(retry);cancelCommit()}
+    private fun cancelProof(){main.removeCallbacks(retry);cancelCommit()}
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         val handled=super.dispatchTouchEvent(event)
         if(event.actionMasked==android.view.MotionEvent.ACTION_UP||event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)onInteractionFinished()
@@ -105,7 +115,11 @@ internal fun PlanJEmbeddedHwui(role:String,scene:PlanJScene,backend:String,detai
     AndroidView(factory={ctx->EmbeddedHwuiView(ctx,drawProof).apply{
         mount(parent){CompositionLocalProvider(LocalDensity provides density.value,LocalLayoutDirection provides direction.value,LocalPlanJHostedDrawProof provides drawProof){latest.value()}}
     }},modifier=modifier,onRelease={it.release()},update={view->
-        view.onPresented={if(scene.ownsPanel(role,lease[0]))scene.activate(role,backend,"embedded_hwui_frame_commit "+proof.value)}
+        view.onPresented={
+            if(scene.ownsPanel(role,lease[0])){
+                scene.activate(role,backend,"embedded_hwui_frame_commit "+proof.value);true
+            }else false
+        }
         view.onInvalidated={scene.invalidatePanel(role,lease[0])}
         view.onInteractionFinished=onInteractionFinished
     })

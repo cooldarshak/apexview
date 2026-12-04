@@ -39,8 +39,17 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private val leases=HashMap<String,Long>()
     private var leaseSequence=0L
     private val timeout=Runnable {
-        if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence})
-            fail("scene","FIRST_DRAW_TIMEOUT")
+        if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence}){
+            // A role may have offered actual proof just before the deadline.
+            // Drain that proof through the normal path before deciding failure.
+            if(expected.all{it in evidence||it in pending}&&pendingFailure==null){
+                timeoutArmed=false
+                scheduleProof()
+            }else{
+                Log.w("PitwallOverlayPerf","PLAN_J_FIRST_DRAW_TIMEOUT generation=$generation profile=${selection.id} expected=$expected evidence=$evidence pending=$pending leases=$leases")
+                fail("scene","FIRST_DRAW_TIMEOUT")
+            }
+        }
     }
     val hudMountKey:Long get()=if(selection.vector!=null||transition)generation else 0L
     private var timeoutArmed=false

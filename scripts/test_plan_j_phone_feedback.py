@@ -36,7 +36,7 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertIn('PlanJEmbeddedHwui("tower",scene,"HWUI"',tower)
         self.assertIn('LocalPlanJHostedDrawProof provides drawProof',host)
         self.assertIn('registerFrameCommitCallback',host)
-        self.assertIn('if(proof.ready)',host)
+        self.assertIn('!presented&&proof.ready',host)
         self.assertNotIn('SurfaceView(',host)
     def test_shizuku_service_is_scoped_and_optional(self):
         service=(ROOT/"PitwallShellDiagnosticsService.kt").read_text()
@@ -66,7 +66,7 @@ class PhoneFeedbackTests(unittest.TestCase):
     def test_both_hwui_hosts_rearm_lost_commit_and_cancel_on_retirement(self):
         for name in ("HudPanelSurface.kt","PlanJEmbeddedHwui.kt"):
             s=(ROOT/name).read_text()
-            self.assertIn('commitCallback===completed',s)
+            self.assertNotIn('commitCallback===completed',s)
             self.assertIn('now-commitPendingSince>=500L',s)
             self.assertIn('unregisterFrameCommitCallback',s)
             self.assertIn('cancelProof()',s)
@@ -76,3 +76,12 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertIn('main.postDelayed(timeout,10_000L)',legacy)
         self.assertIn('published=true;cancelProof()',legacy)
         self.assertIn('touchRoot.postInvalidateOnAnimation()',legacy)
+
+    def test_delayed_commit_remains_valid_for_same_live_epoch(self):
+        embedded=(ROOT/"PlanJEmbeddedHwui.kt").read_text()
+        legacy=(ROOT/"HudPanelSurface.kt").read_text()
+        self.assertIn('current==epoch&&isAttachedToWindow&&child===v&&viewTreeObserver===tree&&!presented&&proof.ready',embedded)
+        self.assertIn('if(onPresented())',embedded)
+        self.assertIn('rootView.postInvalidateOnAnimation()',embedded)
+        self.assertIn('epoch==generation&&host===actual&&view.viewTreeObserver===observer&&!published',legacy)
+        self.assertIn('PLAN_J_FIRST_DRAW_TIMEOUT',(ROOT/"PlanJRenderScope.kt").read_text())
