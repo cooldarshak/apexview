@@ -10,6 +10,7 @@ def audit(feeds,lines):
     profiles=[(p,"named") for p in NAMED]+[("J-MOB-07",v) for v in CUSTOM]
     expected={(i,s) for i in range(len(profiles)) for s in ("OFF","map","tower","map+tower")}
     seen={};complete=[];fixtures=set();overlap={}
+    expected_overlap=set(profiles[1:])
     for line in lines:
         if not any(tag in line for tag in ("PLAN_J_PLAYBACK_CASE ","PLAN_J_PLAYBACK_MATRIX_COMPLETE ","PLAN_J_OVERLAP_CASE ")):continue
         fields=dict(re.findall(r"(\w+)=([^\s]+)",line))
@@ -18,10 +19,12 @@ def audit(feeds,lines):
         if not re.fullmatch(r"[0-9a-f]{64}",digest):raise ValueError("bad fixture identity")
         fixtures.add(digest)
         if "PLAN_J_OVERLAP_CASE " in line:
-            profile=fields["profile"]
-            if profile not in NAMED[1:] or profile in overlap or fields.get("outcome")!="ACTIVE" or fields.get("decoderOwners")!="1" or any(fields.get(k)!="true" for k in ("unlocked","alpha","overlap","videoOverlap")):
+            key=(fields["profile"],fields.get("customCase","named"))
+            allowed={"ACTIVE","CAPABILITY_FALLBACK"} if key==("J-MOB-07","gl-extras") else {"ACTIVE"}
+            if key not in expected_overlap or key in overlap or fields.get("outcome") not in allowed or fields.get("decoderOwners")!="1" or any(fields.get(k)!="true" for k in ("unlocked","alpha","overlap","videoOverlap")):
                 raise ValueError("invalid or duplicate overlapping playback case")
-            overlap[profile]=fields
+            if fields.get("outcome")=="CAPABILITY_FALLBACK" and fields.get("capability")!="GL_FLAG_NOT_OBSERVED":raise ValueError("unproven hardware capability fallback")
+            overlap[key]=fields
             continue
         if "PLAN_J_PLAYBACK_MATRIX_COMPLETE " in line:
             complete.append(fields);continue
@@ -33,8 +36,8 @@ def audit(feeds,lines):
         seen[key]=fields
     if set(seen)!=expected or len(fixtures)!=1 or len(complete)!=1 or int(complete[0]["cases"])!=len(expected) or complete[0]["decoderOwners"]!="1":
         raise ValueError("missing case or completion evidence")
-    if set(overlap)!=set(NAMED[1:]):raise ValueError("missing named overlapping playback cases")
-    return {"feeds":feeds,"cases":len(seen),"overlapCases":len(overlap),"activatedOrOff":sum(x["outcome"]=="ACTIVE_OR_OFF" for x in seen.values()),
+    if set(overlap)!=expected_overlap:raise ValueError("missing named or Custom overlapping playback cases")
+    return {"feeds":feeds,"cases":len(seen),"overlapCases":len(overlap),"overlapFallbacks":[x for x in overlap.values() if x["outcome"]!="ACTIVE"],"activatedOrOff":sum(x["outcome"]=="ACTIVE_OR_OFF" for x in seen.values()),
             "fallbacks":[x for x in seen.values() if x["outcome"]=="CAPABILITY_FALLBACK"],
             "fixtureSha256":next(iter(fixtures)),"qualification":"CLEAR_ACTUAL_DECODER_NOT_PHYSICAL"}
 if __name__=="__main__":

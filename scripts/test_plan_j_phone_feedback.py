@@ -10,7 +10,7 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertIn('SettingsHint(s.planJRuntimeStatus)',s)
         self.assertNotIn('SettingRow("Last recorded activation",s.planJRuntimeStatus)',s)
         self.assertIn('if(s.applyPlanJSelection(draft)&&closeViewerOnApply)',s)
-        self.assertIn('Apply with compatible docked layout',s)
+        self.assertNotIn('Apply with compatible docked layout',s)
 
     def test_saved_toast_follows_seal_and_flush(self):
         s=(ROOT/"DiagnosticLogs.kt").read_text()
@@ -22,16 +22,13 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertIn('val flushed=saved && runCatching',s)
         self.assertIn('return result.isSuccess && sealed',s)
 
-    def test_layout_opt_in_preserves_decoder_and_guards(self):
-        s=(ROOT/"AppState.kt").read_text().split('internal fun preparePlanJDockedLayout():Boolean {',1)[1].split('fun chooseTowerReserve',1)[0]
-        for required in ['chooseLayout(LayoutMode.CUSTOM)','chooseSnap(false)','chooseMapReserve(true)','chooseTowerReserve(true)','chooseOverlayLayoutMode(OverlayLayoutMode.DOCKED)','mapLocked=true;towerLocked=true','requestOverlayLayout()']:
-            self.assertIn(required,s)
-        self.assertNotIn('chooseDecoderMode',s)
-        self.assertNotIn('updateSubtitles',s)
-        self.assertNotIn('toggleRadio()',s)
-        guard=(ROOT/"PlanJRenderScope.kt").read_text()
-        for reason in ['MAP_OVERLAP','VIDEO_OVERLAP','CAPTION_Z_ORDER_UNVERIFIED','LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER']:
-            self.assertIn(reason,guard)
+    def test_no_forced_docking_and_raw_texture_preserves_layer_order(self):
+        self.assertNotIn('preparePlanJDockedLayout',(ROOT/"AppState.kt").read_text())
+        host=(ROOT/"OverlaySpriteRenderer.kt").read_text()
+        self.assertIn('texture_acquired composition=',host)
+        self.assertIn('onTexturePresented={shown->',host)
+        self.assertIn('coordinated=vector.coordinated||vector.combinedRaw',host)
+        self.assertIn('val combinedGeometry:PlanJCombinedGeometry?=null',(ROOT/"Viewer.kt").read_text())
 
     def test_named_hwui_uses_embedded_real_draw_commit(self):
         host=(ROOT/"PlanJEmbeddedHwui.kt").read_text()
@@ -54,3 +51,14 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertIn('DiagnosticLogs.planJWindowBusy',client)
         self.assertIn('writeShellSnapshotLocked(context,id,"START",result)',logs)
         self.assertIn('writeShellSnapshotLocked(context,id,"END",result)',logs)
+
+    def test_advanced_trace_modes_scoped_and_bounded(self):
+        service=(ROOT/"PitwallShellDiagnosticsService.kt").read_text()
+        client=(ROOT/"ShizukuDiagnostics.kt").read_text()
+        self.assertIn('android.heapprofd',service)
+        self.assertIn('android.java_hprof',service)
+        self.assertIn('check(after.exit==0&&after.text.trim()==pid.toString())',service)
+        self.assertIn('max_file_size_bytes: 67108864',service)
+        self.assertIn('TraceMode.NATIVE',(ROOT/"Viewer.kt").read_text())
+        self.assertIn('TraceMode.JAVA',(ROOT/"Viewer.kt").read_text())
+        self.assertIn('producer=${trace.producer}',client)

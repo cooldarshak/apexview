@@ -7027,28 +7027,6 @@ class AppState(
         prefs.edit().putBoolean(PREF_TOWER_LOCKED, towerLocked).apply()
     }
 
-    /** Explicit user action only. Preserve decoder and feeds; use the existing
-     * normal layout/reservation path rather than weakening surface admission. */
-    internal val canPreparePlanJDockedLayout get() = !isTv && !laptopActive && !inPip &&
-        !castingActive && !castPlaybackHandedOff && !externalDisplayActive && bakedCastSession==null &&
-        tiles.isNotEmpty() && timing!=null && towerOpen && mapMode==MapMode.TRACK
-
-    internal fun preparePlanJDockedLayout():Boolean {
-        if(!canPreparePlanJDockedLayout)return false
-        chooseLayout(LayoutMode.CUSTOM)
-        chooseSnap(false)
-        chooseMapReserve(true)
-        chooseTowerReserve(true)
-        chooseOverlayLayoutMode(OverlayLayoutMode.DOCKED)
-        // Reserve an open radio too, instead of hiding a user's feature.
-        if(radioOpen)chooseRadioDock(true)
-        mapLocked=true;towerLocked=true
-        prefs.edit().putBoolean(PREF_MAP_LOCKED,true).putBoolean(PREF_TOWER_LOCKED,true).apply()
-        towerExpandedForMapMove=false
-        requestOverlayLayout()
-        return true
-    }
-
     fun chooseTowerReserve(on: Boolean) {
         if (towerReserve == on) return
         towerReserve = on

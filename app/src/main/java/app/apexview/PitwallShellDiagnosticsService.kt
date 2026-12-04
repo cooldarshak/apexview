@@ -27,7 +27,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
             check(Binder.getCallingUid()==2000||Binder.getCallingUid()==appUid)
             android.os.Process.killProcess(android.os.Process.myPid());return true
         }
-        if(code!=SNAPSHOT&&code!=TRACE)return super.onTransact(code,data,reply,flags)
+        if(code !in setOf(SNAPSHOT,TRACE,NATIVE_TRACE,JAVA_TRACE))return super.onTransact(code,data,reply,flags)
         check(Binder.getCallingUid()==appUid){"Unexpected diagnostics caller"}
         data.enforceInterface(DESCRIPTOR);check(data.dataAvail()==0)
         val out=checkNotNull(reply)
@@ -60,11 +60,35 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 .put("elapsedMs",android.os.SystemClock.elapsedRealtime()).put("commands",result).toString()
             out.writeNoException();out.writeString(payload);return true
         }
-        // Explicit, separate trace mode. Do not change the device's tracing
-        // settings or capture video/audio, credentials or Java heap contents.
+        // Explicit, mutually exclusive profiling sessions; never dump raw
+        // Java objects/field values or capture protected video/audio.
+        val producer=when(code){NATIVE_TRACE->"android.heapprofd";JAVA_TRACE->"android.java_hprof";else->"linux.ftrace"}
+        val query=runCommand(listOf("perfetto","--query"),8)
+        check(query.exit==0&&query.text.contains(producer)){"Requested Perfetto producer unavailable"}
         val file=File.createTempFile("pitwall-diag-",".pftrace",File("/data/misc/perfetto-traces"))
+        var cfg:File?=null
         try{
-            val config="""
+            val config=when(code){
+                NATIVE_TRACE->"""
+                    buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+                    data_sources { config { name: "android.heapprofd" heapprofd_config {
+                        process_cmdline: "$pkg" sampling_interval_bytes: 131072
+                        shmem_size_bytes: 8388608 block_client: false
+                        continuous_dump_config { dump_interval_ms: 10000 }
+                    } } }
+                    duration_ms: 90000 write_into_file: true file_write_period_ms: 5000
+                    max_file_size_bytes: 67108864
+                """.trimIndent()
+                JAVA_TRACE->"""
+                    buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+                    data_sources { config { name: "android.java_hprof" java_hprof_config {
+                        process_cmdline: "$pkg" dump_smaps: true
+                        continuous_dump_config { dump_phase_ms: 10000 dump_interval_ms: 10000 }
+                    } } }
+                    duration_ms: 25000 write_into_file: true file_write_period_ms: 5000
+                    max_file_size_bytes: 67108864
+                """.trimIndent()
+                else->"""
                 buffers { size_kb: 32768 fill_policy: RING_BUFFER }
                 data_sources { config { name: "linux.ftrace" ftrace_config {
                     atrace_categories: "gfx" atrace_categories: "view" atrace_categories: "video"
@@ -79,13 +103,22 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 file_write_period_ms: 5000
                 max_file_size_bytes: 67108864
             """.trimIndent()
-            val result=runCommand(listOf("perfetto","--txt","-c","-","-o",file.absolutePath),75,config)
+            }
+            val configFile=File.createTempFile("pitwall-diag-",".cfg",File("/data/misc/perfetto-configs"));cfg=configFile
+            configFile.writeText(config)
+            val start=android.os.SystemClock.elapsedRealtime()
+            val seconds=when(code){NATIVE_TRACE->105L;JAVA_TRACE->40L;else->75L}
+            val result=runCommand(listOf("perfetto","--txt","-c",configFile.absolutePath,"-o",file.absolutePath),seconds)
+            val end=android.os.SystemClock.elapsedRealtime()
             check(result.exit==0&&!result.timeout&&file.length() in 1L..TRACE_MAX){"Perfetto did not produce a bounded trace"}
+            val after=runCommand(listOf("pidof",pkg),3)
+            check(after.exit==0&&after.text.trim()==pid.toString()){"Pitwall process changed during trace"}
             ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use{fd->
-                out.writeNoException();out.writeTypedObject(fd,Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+                out.writeNoException();out.writeInt(pid);out.writeLong(start);out.writeLong(end);out.writeString(producer)
+                out.writeTypedObject(fd,Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
             }
             return true
-        }finally{file.delete()}
+        }finally{cfg?.delete();file.delete()}
     }
     private data class Result(val exit:Int,val timeout:Boolean,val truncated:Boolean,val text:String)
     private fun runCommand(args:List<String>,seconds:Long,input:String?=null):Result{
@@ -116,6 +149,8 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         internal const val DESCRIPTOR="app.apexview.PitwallShellDiagnostics.v1"
         internal const val SNAPSHOT=IBinder.FIRST_CALL_TRANSACTION
         internal const val TRACE=IBinder.FIRST_CALL_TRANSACTION+1
+        internal const val NATIVE_TRACE=IBinder.FIRST_CALL_TRANSACTION+2
+        internal const val JAVA_TRACE=IBinder.FIRST_CALL_TRANSACTION+3
         private const val DESTROY=16777115
         private const val OUTPUT_LIMIT=16*1024
         internal const val TRACE_MAX=64L*1024*1024

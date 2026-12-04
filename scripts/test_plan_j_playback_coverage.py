@@ -9,8 +9,8 @@ class PlaybackCoverageTest(unittest.TestCase):
                 outcome="CAPABILITY_FALLBACK" if scope=="tower" and i==3 else "ACTIVE_OR_OFF"
                 rows.append(f"PLAN_J_PLAYBACK_CASE feeds=8 index={i} profile={p} customCase={c} scope={scope} outcome={outcome} fixtureSha256={'a'*64} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL")
         count=len(rows)
-        for profile in NAMED[1:]:
-            rows.append(f"PLAN_J_OVERLAP_CASE feeds=8 profile={profile} outcome=ACTIVE unlocked=true alpha=true overlap=true videoOverlap=true decoderOwners=1 fixtureSha256={'a'*64}")
+        for profile,case in [(p,"named") for p in NAMED[1:]]+[("J-MOB-07",v) for v in CUSTOM]:
+            rows.append(f"PLAN_J_OVERLAP_CASE feeds=8 profile={profile} customCase={case} outcome=ACTIVE unlocked=true alpha=true overlap=true videoOverlap=true decoderOwners=1 fixtureSha256={'a'*64}")
         rows.append(f"PLAN_J_PLAYBACK_MATRIX_COMPLETE feeds=8 cases={count} fixtureSha256={'a'*64} decoderOwners=1")
         return rows
     def test_all_cases_retained_and_fallback_not_active(self):
@@ -18,7 +18,7 @@ class PlaybackCoverageTest(unittest.TestCase):
         self.assertEqual(x["cases"],4*(len(NAMED)+len(CUSTOM)))
         self.assertEqual(x["activatedOrOff"],x["cases"]-1)
         self.assertEqual(len(x["fallbacks"]),1)
-        self.assertEqual(x["overlapCases"],len(NAMED)-1)
+        self.assertEqual(x["overlapCases"],len(NAMED)-1+len(CUSTOM))
     def test_overlap_required_not_fallback(self):
         rows=self.fixture()
         i=next(i for i,r in enumerate(rows) if "PLAN_J_OVERLAP_CASE" in r)

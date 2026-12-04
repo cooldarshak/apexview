@@ -571,16 +571,11 @@ internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=fals
     SettingsHint(s.planJSelection.entry.label)
     SettingsSubheading("Last recorded activation")
     SettingsHint(s.planJRuntimeStatus)
-    SettingsHint("Apply switches the local HUD without restarting playback. Named HWUI profiles use embedded hardware rendering and preserve floating, overlapping and translucent layouts. Experimental combined/raw surface transports may still have separate admission limits.")
+    SettingsHint("Apply switches the local HUD without restarting playback. HWUI and raw GLES profiles use the normal window compositor, preserving floating, overlapping and translucent layouts. Combined profiles share a timing clock and retain separate layers for correct stacking. Full raster paths retain a bounded memory budget.")
     if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={
         if(s.applyPlanJSelection(draft)&&closeViewerOnApply){app.layoutSheetOpen=false;app.chromeVisible=false}
     })
-    if(closeViewerOnApply&&app.canPreparePlanJDockedLayout&&draft.vector?.let{it.raw||it.panel==PlanJProfileRegistry.PanelStrategy.COMBINED}==true&&errors.isEmpty()){
-        SettingsHint("Featured and Grid can anchor the map over video or the tower. Use the compatible docked layout for an independent-surface comparison. This changes the active layout and lock/reserve settings, not the feeds, quality or decoder mode. Existing named presets remain saved.")
-        SettingRow("Apply with compatible docked layout",onClick={
-            if(app.preparePlanJDockedLayout()&&s.applyPlanJSelection(draft)){app.layoutSheetOpen=false;app.chromeVisible=false}
-        })
-    }
+
     SettingRow("Cancel changes",onClick={draft=s.planJSelection.copy(custom=s.planJCustom)})
     if(!app.isTv)SettingRow("Reopen local HUD",onClick={s.reopenPlanJHud()})
     SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})

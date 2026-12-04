@@ -179,15 +179,10 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI && !combined
     // Named HWUI profiles use the same embedded transport on every layout.
     // The explicit combined-window experiment retains its separate admission.
-    val embedded=wantsHost&&scene?.vector?.panel!=PlanJProfileRegistry.PanelStrategy.COMBINED
-    val hostReason=if(wantsHost&&!embedded)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else null
+    val embedded=wantsHost
+    val hostReason:String?=null
     val ownsBackdrop=false
-    val rawReason=if(scene?.vector?.rawFor("tower")==true){
-        if(scene.vector?.combinedRaw==true&&LocalHudCombinedRaw.current==null)"COMBINED_RAW_LAYOUT_NOT_ADMITTED"
-        else if(app.towerOpacity!=1f)"RAW_TOWER_GROUP_ALPHA_UNVERIFIED"
-        else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
-        else planJTowerHostReason(app)
-    }else "RAW_NOT_REQUESTED"
+    val rawReason=if(scene?.vector?.rawFor("tower")==true)null else "RAW_NOT_REQUESTED"
     TowerTextScale(app) {
         FloatingPanel(
             app, app.towerSpot, "", "Hide timing tower", app::toggleTower, width, height, feedScale,
@@ -290,7 +285,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     val vector=scene?.vector
     val backend=vector?.tower
     val wantsHost=backend==PlanJProfileRegistry.TowerBackend.HWUI&&!LocalPlanJCombinedHwui.current
-    val embedded=wantsHost&&vector?.panel!=PlanJProfileRegistry.PanelStrategy.COMBINED
+    val embedded=wantsHost
     val hostReason=if(wantsHost&&!embedded)admissionReason else null
     if(wantsHost && hostReason!=null)androidx.compose.runtime.SideEffect{scene?.unavailable("tower",hostReason)}
     val rowsContent:@Composable ()->Unit={
@@ -309,7 +304,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
         else rowsContent()
     }
     if(embedded&&scene!=null){
-        PlanJEmbeddedHwui("tower",scene,"HWUI","rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}",content=content)
+        PlanJEmbeddedHwui("tower",scene,"HWUI","composition=${if(vector?.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"shared_window_layers" else "embedded_panel"} rowOffscreen=${vector?.rowOffscreen} fineTower=${if(vector?.fineTower==true)"INACTIVE_HWUI" else "OFF"}",content=content)
     }else content()
 }
 
@@ -375,7 +370,7 @@ internal fun TimingTowerContents(
             // Production raw surfaces yield to the normal clickable/scrollable
             // tower during interaction and may return once scrolling settles.
             // Do not change the historical research-only path.
-            if(planJ?.vector?.rawFor("tower")==true){
+            if(planJ==null && OverlayAtlasExperiment.rawSurface){
                 LaunchedEffect(rawInteraction,listState.isScrollInProgress){
                     if(rawInteraction&&!listState.isScrollInProgress){delay(500L);rawInteraction=false}
                 }
@@ -403,7 +398,7 @@ internal fun TimingTowerContents(
             val capture=if(rawComplete)remember(density,direction){HudTowerTextCapture(density,direction)}else null
             androidx.compose.runtime.SideEffect{capture?.suppressVisuals=fullVisible}
             Box(Modifier.fillMaxSize().then(if(capture!=null)Modifier.onGloballyPositioned{capture.origin(it)}else Modifier)
-                .then(if(rawComplete&&!bakedOwned)Modifier.pointerInput(Unit){
+                .then(if(rawComplete&&!bakedOwned&&planJ==null)Modifier.pointerInput(Unit){
                     awaitEachGesture{
                         awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
                         while(awaitPointerEvent(PointerEventPass.Final).changes.any{it.pressed}){}
@@ -446,7 +441,7 @@ internal fun TimingTowerContents(
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
                             speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||((rawComplete||rawMarkers)&&!rawPresented), rowOffscreen = rowOffscreen,
-                            onVisualInteraction=if(rawComplete&&!bakedOwned)({rawInteraction=true})else null, sampleMediaTimeMs=sampleMediaTimeMs) { onDriver(number) }
+                            onVisualInteraction=if(rawComplete&&!bakedOwned&&planJ==null)({rawInteraction=true})else null, sampleMediaTimeMs=sampleMediaTimeMs) { onDriver(number) }
                     }
                 }
                 }

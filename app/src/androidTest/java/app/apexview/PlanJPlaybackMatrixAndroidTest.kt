@@ -88,11 +88,8 @@ class PlanJPlaybackMatrixAndroidTest {
             val choices=listOf(PlanJSelection())+(registry.mobile+registry.tv).filter{it.kind==PlanJProfileRegistry.Kind.FIXED}
                 .distinctBy{it.canonical}.map{PlanJSelection(it.id)}+
                 registry.representativeCustom.map{(_,v)->PlanJSelection("J-MOB-07",v)}
-            val capabilityReasons=setOf("MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE","LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER",
-                "GL_FLAGS_NOT_OBSERVED","GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED","COMBINED_RAW_FLAGS_NOT_OBSERVED",
-                "NATIVE_RENDER_NODE_UNAVAILABLE","RETAINED_COMPOSE_SOFTWARE_CANVAS","MAP_HOST_GEOMETRY","MAP_HOST_INTERACTION_OR_UI",
-                "MAP_HOST_TOWER_OVERLAP","MAP_HOST_VIDEO_OVERLAP","MAP_OVERLAP","VIDEO_OVERLAP","INVALID_GEOMETRY","COMBINED_HWUI_LAYOUT_NOT_ADMITTED",
-                "COMBINED_RAW_LAYOUT_NOT_ADMITTED","FULL_RAW_MAP_BUDGET","RAW_TOWER_BUDGET","FULL_RAW_SURFACE_NOT_ADMITTED")
+            val capabilityReasons=setOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED",
+                "NATIVE_RENDER_NODE_UNAVAILABLE","RETAINED_COMPOSE_SOFTWARE_CANVAS")
             var executed=0
             for((index,selection) in choices.withIndex()){
                 for((map,tower) in listOf(false to false,true to false,false to true,true to true)){
@@ -145,7 +142,10 @@ class PlanJPlaybackMatrixAndroidTest {
                     // The four physical-failure HWUI profiles and other fixed
                     // named candidates must remain active with overlapping video,
                     // unlocked panels, translucency and visible player controls.
-                    if(map&&tower&&selection.entry.kind==PlanJProfileRegistry.Kind.FIXED){
+                    if(map&&tower&&selection.vector!=null){
+                        val vector=checkNotNull(selection.vector)
+                        val extras=customCase=="gl-extras"
+                        var overlapOutcome=""
                         var frames=0
                         inst.runOnMainSync{frames=checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount;a.setOfflinePlanJArchiveOverlap(true)}
                         await("overlap feeds=$n profile=${selection.id}"){
@@ -154,10 +154,14 @@ class PlanJPlaybackMatrixAndroidTest {
                             val status=a.settings.planJRuntimeStatus
                             val overVideo=a.tiles.any{tile->PlanJRect(tile.x,tile.y,tile.w,tile.h).intersects(PlanJRect(m.x,m.y,m.w,m.h))}
                             val actual=PlanJRuntimeSnapshot.line
+                            val active=status.startsWith("ACTIVATED")&&
+                                (vector.tower!=PlanJProfileRegistry.TowerBackend.HWUI||status.contains("embedded_hwui_frame_commit"))&&
+                                (!vector.raw||status.contains("texture_acquired"))
+                            val hardwareOnly=extras&&status.startsWith("FALLBACK_OR_INCONCLUSIVE")&&status.contains("GL_FLAG_NOT_OBSERVED")
+                            overlapOutcome=if(active)"ACTIVE" else if(hardwareOnly)"CAPABILITY_FALLBACK" else ""
                             overlap&&overVideo&&!a.mapLocked&&!a.towerLocked&&a.towerOpacity<1f&&a.chromeVisible&&
                                 actual.contains("layout=FEATURED ")&&actual.contains(" towerOpacity=0.65 ")&&actual.contains(" chrome=true ")&&
-                                status.startsWith("ACTIVATED")&&
-                                (selection.vector?.tower!=PlanJProfileRegistry.TowerBackend.HWUI||status.contains("embedded_hwui_frame_commit"))&&
+                                overlapOutcome.isNotEmpty()&&
                                 player.isPlaying&&a.observedActiveVideoDecoders==1&&
                                 checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount>=frames+2
                         }
@@ -166,7 +170,7 @@ class PlanJPlaybackMatrixAndroidTest {
                             assertEquals(initCount,checkNotNull(player.videoDecoderCounters).decoderInitCount)
                             a.setOfflinePlanJArchiveOverlap(false)
                         }
-                        android.util.Log.i("PitwallPlanJ","PLAN_J_OVERLAP_CASE feeds=$n profile=${selection.canonicalized().id} outcome=ACTIVE unlocked=true alpha=true overlap=true videoOverlap=true decoderOwners=1 fixtureSha256=${fixture.fixtureSha}")
+                        android.util.Log.i("PitwallPlanJ","PLAN_J_OVERLAP_CASE feeds=$n profile=${selection.canonicalized().id} customCase=$customCase outcome=$overlapOutcome capability=${if(overlapOutcome=="CAPABILITY_FALLBACK")"GL_FLAG_NOT_OBSERVED" else "none"} unlocked=true alpha=true overlap=true videoOverlap=true decoderOwners=1 fixtureSha256=${fixture.fixtureSha}")
                     }
                 }
                 // Exercise pause and explicit seek with this candidate, not

@@ -381,11 +381,13 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val hintRequested:Boolean?=null,
     private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val onInvalidated:()->Unit={},
+    private val onTexturePresented:((Boolean)->Unit)?=null,
     private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
     private var activeSurface: SurfaceTexture? = null
     private var surfaceEpoch = 0L
+    private var texturePresented=false
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)
     }, "$role-gl-sample-submit", failed,coordinated,recording)
@@ -425,16 +427,22 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         }
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        if (activeSurface === surface) ticker.invalidateScene()
+        if(activeSurface===surface){
+            texturePresented=false;onTexturePresented?.invoke(false)
+            ticker.invalidateScene()
+        }
     }
     internal val proofRole:String get()=role
     fun atlasProof(): OverlayAtlasProof = (worker?.atlasProof() ?: OverlayAtlasProof()).copy(
         coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture){
+        if(activeSurface===surface&&!texturePresented){texturePresented=true;onTexturePresented?.invoke(true)}
+    }
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         if (activeSurface !== surface) return true
         ++surfaceEpoch
         activeSurface = null
+        texturePresented=false;onTexturePresented?.invoke(false)
         onInvalidated()
         val active = worker.also { worker = null } ?: return true
         // EGL retirement owns the SurfaceTexture release. No stale failure
@@ -654,7 +662,6 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     val combined=LocalHudCombinedRaw.current
     if(rawRequired&&combined!=null){HudCombinedRawMember(combined,role,modifier,source,onRawPresented);return}
     val rawAllowed=rawRequested&&rawReason==null&&mode==OverlayRendererMode.GLES&& !LocalHudRawSuppressed.current &&
-        (vector?.combinedRaw!=true||combined!=null)&&
         (!(if(panel=="map")vector?.fullRawMap==true else vector?.fullRawTower==true)||rawRequired)
     val plain=mode==OverlayRendererMode.NATIVE && (if(role.startsWith("tower"))options.plainTower else options.plainMap)
     if(vector!=null){
@@ -679,21 +686,34 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     if(!scene.ownsPanel(panel,lease[0])||observed[0]==0)return
                     val required=(if(vector.atlas)1 else 0) or (if(vector.instancing)2 else 0) or
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
-                    if(observed[1] and required==required)scene.activate(panel,"RAW_GLES","surface_package_swap flags="+observed[1]+" full="+rawRequired)
+                    if(observed[1] and required==required)scene.activate(panel,"RAW_GLES","texture_acquired composition=${if(vector.combinedRaw)"shared_clock_layers" else "panel_layer"} flags="+observed[1]+" full="+rawRequired)
                     else scene.unavailable(panel,"RAW_GL_FLAGS_NOT_OBSERVED")
                 }
-                AndroidView(factory={ctx->OverlayRawMarkerView(ctx,role,profile=vector,effective={a,i,d,s,h->
-                    observed[1]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
-                    qualify()
-                },failed={if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.fail(panel,"RAW_SURFACE_FAILURE",lease[0])}})},
-                    modifier=modifier,onRelease={it.release()},update={view->
-                        view.onPresentationChanged={shown->
-                            if(!shown)observed[1]=0
-                            observed[0]=if(shown)1 else 0
-                            if(scene.ownsPanel(panel,lease[0]))latestPresented.value(shown)
-                            if(shown)qualify()else if(scene.ownsPanel(panel,lease[0]))scene.unavailable(panel,"RAW_SURFACE_RETIRED")
-                        };view.update(source)
-                    })
+                // The original raw GL sprite pipeline now presents through a
+                // transparent texture participating in the ordinary window.
+                // Keep one layer per panel: a single topmost crop cannot
+                // preserve arbitrary interleaved video, radio and controls.
+                val glReady=remember{booleanArrayOf(false)}
+                fun presentIfReady(){
+                    if(observed[0]==1&&glReady[0]&&scene.ownsPanel(panel,lease[0])){
+                        latestPresented.value(true);qualify()
+                    }
+                }
+                AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
+                    atlasRequested=vector.atlas,instancingRequested=vector.instancing,
+                    damageRequested=vector.damage,swappyRequested=vector.swappy,
+                    coordinated=vector.coordinated||vector.combinedRaw,recording=DiagnosticLogs.recording,
+                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h->
+                        observed[1]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
+                        glReady[0]=true;presentIfReady()
+                    },onTexturePresented={shown->
+                        observed[0]=if(shown)1 else 0
+                        if(shown)presentIfReady()else{
+                            if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.invalidatePanel(panel,lease[0])}
+                        }
+                    },onInvalidated={glReady[0]=false;observed[1]=0;scene.invalidatePanel(panel,lease[0])},
+                    failed={if(scene.ownsPanel(panel,lease[0])){latestPresented.value(false);scene.fail(panel,"RAW_TEXTURE_FAILURE",lease[0])}})},
+                    modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }else if(mode==OverlayRendererMode.GLES){
                 if(rawRequested)androidx.compose.runtime.SideEffect{scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")}
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,

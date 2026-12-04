@@ -18,6 +18,33 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
     private var epoch=0L
     private var queued=false
     private var presented=false
+    private var commitCallback:Runnable?=null
+    private var observer:android.view.ViewTreeObserver?=null
+    private var attempts=0
+    private val retry=object:Runnable{
+        override fun run(){
+            if(presented||!isAttachedToWindow||child==null||attempts++>=120)return
+            // A static timing-only window may never schedule another frame
+            // after a callback was registered during its draw traversal.
+            // Register BEFORE invalidating the next frame, never fake proof.
+            if(proof.ready&&isHardwareAccelerated&&!queued){
+                val tree=viewTreeObserver
+                if(tree.isAlive){
+                    val current=epoch;val v=child
+                    val callback=Runnable{post{
+                        if(current==epoch&&isAttachedToWindow&&child===v){
+                            queued=false;commitCallback=null;observer=null
+                            if(proof.ready){presented=true;onPresented()}
+                        }
+                    }}
+                    queued=true;observer=tree;commitCallback=callback
+                    tree.registerFrameCommitCallback(callback)
+                }
+            }
+            child?.invalidate();postInvalidateOnAnimation()
+            postDelayed(this,100L)
+        }
+    }
     var onPresented:()->Unit={}
     var onInvalidated:()->Unit={}
     var onInteractionFinished:()->Unit={}
@@ -29,31 +56,14 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
             setContent(content)
         }.also{addView(it,FrameLayout.LayoutParams(-1,-1))}
     }
-    private val drawListener=android.view.ViewTreeObserver.OnDrawListener{
-        // A retained AndroidView parent can skip re-recording while its child
-        // display list updates. Observe the actual root frame, and qualify only
-        // after this child's map/tower painter has drawn real content.
-        val v=child
-        if(!presented&&!queued&&isHardwareAccelerated&&isAttachedToWindow&&
-            width>0&&height>0&&v!=null&&v.childCount>0&&v.width>0&&v.height>0){
-            val observer=viewTreeObserver
-            if(observer.isAlive){
-                queued=true
-                val current=epoch
-                observer.registerFrameCommitCallback{
-                    post{
-                        if(current==epoch&&isAttachedToWindow&&child===v){
-                            queued=false
-                            if(proof.ready){presented=true;onPresented()}
-                        }
-                    }
-                }
-            }
-        }
-    }
     override fun onAttachedToWindow(){
         super.onAttachedToWindow()
-        viewTreeObserver.addOnDrawListener(drawListener)
+        attempts=0;post(retry)
+    }
+    private fun cancelProof(){
+        removeCallbacks(retry)
+        commitCallback?.let{callback->observer?.takeIf{it.isAlive}?.unregisterFrameCommitCallback(callback)}
+        commitCallback=null;observer=null;queued=false
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         val handled=super.dispatchTouchEvent(event)
@@ -61,12 +71,11 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
         return handled
     }
     override fun onDetachedFromWindow(){
-        if(viewTreeObserver.isAlive)viewTreeObserver.removeOnDrawListener(drawListener)
-        epoch++;queued=false;presented=false;onInvalidated()
+        cancelProof();epoch++;presented=false;onInvalidated()
         super.onDetachedFromWindow()
     }
     fun release(){
-        epoch++;queued=false;presented=false
+        cancelProof();epoch++;presented=false
         child?.disposeComposition();child=null;removeAllViews()
     }
 }

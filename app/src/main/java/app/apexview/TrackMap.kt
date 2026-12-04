@@ -553,10 +553,7 @@ private fun MapPanelContents(app:AppState,timing:SessionTiming){
             lockFocused = lockFocused,
         )
         val planJ=LocalPlanJScene.current
-        val rawReason=if(planJ?.vector?.rawFor("map")==true){
-            if(planJ.vector?.combinedRaw==true&&LocalHudCombinedRaw.current==null)"COMBINED_RAW_LAYOUT_NOT_ADMITTED"
-            else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJMapHostReason(app,showControls&&showLockControl)
-        }else "RAW_NOT_REQUESTED"
+        val rawReason=if(planJ?.vector?.rawFor("map")==true)null else "RAW_NOT_REQUESTED"
         CompositionLocalProvider(LocalPlanJRawReason provides rawReason){
             PlanJMapHost(app,showControls&&showLockControl,onInteractionFinished={mapInteractionGeneration++}){TrackDrawing(app,timing,panel.w,panel.h,panel.rotation)}
         }

@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -31,11 +30,12 @@ import androidx.compose.ui.unit.LayoutDirection
 internal class HudTowerTextCapture(private val density:Density,private val direction:LayoutDirection) {
     var suppressVisuals by mutableStateOf(false)
     private data class Item(val token:Any,var layout:TextLayoutResult?=null,var position:Offset?=null,
-        var asset:OverlaySpriteAsset?=null)
+        var asset:OverlaySpriteAsset?=null,var coordinates:LayoutCoordinates?=null)
     private val items=LinkedHashMap<String,Item>()
     private data class Backdrop(val key:List<Any>,val asset:OverlaySpriteAsset)
     private val backgrounds=LinkedHashMap<String,Backdrop>(4)
-    private var origin:Offset?=null
+    private var origin:LayoutCoordinates?=null
+    private var rowCoordinates:LayoutCoordinates?=null
     private var viewport:OverlaySpriteClip?=null
     var revision=0L
         private set
@@ -53,30 +53,40 @@ internal class HudTowerTextCapture(private val density:Density,private val direc
     fun position(key:String,token:Any,c:LayoutCoordinates) {
         val i=items[key]?.takeIf{it.token===token}?:return
         if(!c.isAttached)return
-        val p=c.positionInRoot()
+        i.coordinates=c
+        refreshPosition(i)
+    }
+    private fun refreshPosition(i:Item){
+        val root=origin?.takeIf{it.isAttached}
+        val c=i.coordinates?.takeIf{it.isAttached}
+        val p=if(root!=null&&c!=null)root.localPositionOf(c,Offset.Zero)else null
         if(i.position!=p){i.position=p;revision++}
     }
     fun origin(c:LayoutCoordinates) {
-        val p=c.positionInRoot()
-        if(origin!=p){origin=p;revision++}
+        if(!c.isAttached)return
+        origin=c
+        items.values.forEach{refreshPosition(it)}
+        refreshRows()
     }
-    fun rows(c:LayoutCoordinates) {
-        val p=c.positionInRoot()
-        val rect=OverlaySpriteClip(p.x,p.y,p.x+c.size.width,p.y+c.size.height)
+    fun rows(c:LayoutCoordinates) {rowCoordinates=c;refreshRows()}
+    private fun refreshRows(){
+        val root=origin?.takeIf{it.isAttached}
+        val c=rowCoordinates?.takeIf{it.isAttached}
+        val rect=if(root!=null&&c!=null){
+            val p=root.localPositionOf(c,Offset.Zero)
+            val q=root.localPositionOf(c,Offset(c.size.width.toFloat(),c.size.height.toFloat()))
+            OverlaySpriteClip(p.x,p.y,q.x,q.y)
+        }else null
         if(viewport!=rect){viewport=rect;revision++}
     }
-    fun rowsBounds():OverlaySpriteClip? {
-        val o=origin?:return null
-        val v=viewport?:return null
-        return OverlaySpriteClip(v.left-o.x,v.top-o.y,v.right-o.x,v.bottom-o.y)
-    }
+    fun rowsBounds():OverlaySpriteClip?=viewport
     /** Solid rounded background of the actual captured text with symmetric padding. */
     fun appendBackdrop(key:String,color:Color,padX:Int,padY:Int,radius:Float,
         out:MutableList<OverlaySpritePlacement>):Boolean {
-        val o=origin?:return false
+        if(origin?.isAttached!=true)return false
         val i=items[key]?:return false
         val layout=i.layout?:return false
-        val p=(i.position?:return false)-o
+        val p=i.position?:return false
         val w=layout.size.width+2*padX
         val h=layout.size.height+2*padY
         if(w<=0||h<=0)return true
@@ -92,11 +102,11 @@ internal class HudTowerTextCapture(private val density:Density,private val direc
         return true
     }
     fun append(keys:List<String>,out:MutableList<OverlaySpritePlacement>):Boolean {
-        val o=origin?:return false
+        if(origin?.isAttached!=true)return false
         if(keys.any{items[it]?.layout==null||items[it]?.position==null})return false
         for(key in keys) {
             val i=checkNotNull(items[key]);val layout=checkNotNull(i.layout)
-            val p=checkNotNull(i.position)-o
+            val p=checkNotNull(i.position)
             if(layout.size.width==0||layout.size.height==0)continue
             check(layout.size.width<=1024&&layout.size.height<=1024&&
                 layout.size.width.toLong()*layout.size.height*4L<=OVERLAY_SPRITE_BYTE_BUDGET)

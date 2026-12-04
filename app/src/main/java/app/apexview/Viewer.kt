@@ -582,9 +582,11 @@ internal fun ViewerLayers(
         ready&&settled
     }else false
     val combinedRequested=profile?.let{it.combinedRaw||it.panel==PlanJProfileRegistry.PanelStrategy.COMBINED}==true
-    val combinedGeometry=if(combinedRequested&&surfaceReady&&profile!=null&&requestedRoles==activeRoles)
-        planJCombinedAdmission(app,profile,activeRoles,width,height)else null
-    val sharedHudClock=rememberHudMediaClock(app,profile?.coordinated?.and(activeRoles.isNotEmpty()) ?: OverlayAtlasExperiment.coordinated)
+    // Arbitrarily interleaved map/tower/video/radio/chrome cannot be flattened
+    // into one topmost rectangle. Use one window compositor with independent
+    // panel layers and a common clock for the combined variants.
+    val combinedGeometry:PlanJCombinedGeometry?=null
+    val sharedHudClock=rememberHudMediaClock(app,profile?.let{(it.coordinated||combinedRequested)&&activeRoles.isNotEmpty()} ?: OverlayAtlasExperiment.coordinated)
     val legacyOptions=LocalPlanIHudOptions.current
     if(captureOwnership!=null){
         val roles=buildSet {
@@ -2552,6 +2554,13 @@ private fun LayoutSheet(app: AppState) {
                     PlayerSecondaryButton("Disable enhanced diagnostics"){ShizukuDiagnostics.disable()}
                     PlayerSecondaryButton("Record separate 60-second system trace"){
                         ShizukuDiagnostics.startTrace(diagnosticContext);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
+                    Text("Advanced memory profiling (separate from battery tests; may affect playback)",style=Type.footnote)
+                    PlayerSecondaryButton("Record 90-second native allocation trace"){
+                        ShizukuDiagnostics.startTrace(diagnosticContext,ShizukuDiagnostics.TraceMode.NATIVE);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
+                    PlayerSecondaryButton("Record 25-second Java object graph"){
+                        ShizukuDiagnostics.startTrace(diagnosticContext,ShizukuDiagnostics.TraceMode.JAVA);app.layoutSheetOpen=false;app.chromeVisible=false
                     }
                     PlayerSecondaryButton("Start 30-second functional check") {
                         DiagnosticLogs.requestPlanJWindow(30);app.layoutSheetOpen=false;app.chromeVisible=false

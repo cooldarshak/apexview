@@ -20,6 +20,6 @@ class ReleaseGateTest(unittest.TestCase):
                 (d/"apk-identities.sha256").write_text("".join(f"{digest(root/name)}  {name}\n" for name in (DEBUG,TESTS)))
             report=verify(e,"a"*40,"b"*64,root)
             self.assertEqual(report["cases"],736)
-            self.assertEqual(report["overlapCases"],64)
+            self.assertEqual(report["overlapCases"],176)
             (e/"plan-j-playback-8"/"apk-identities.sha256").write_text("x  "+DEBUG+"\n")
             with self.assertRaisesRegex(ValueError,"different APK"):verify(e,"a"*40,"b"*64,root)

@@ -38,10 +38,7 @@ internal fun PlanJMapHost(app:AppState,controlsVisible:Boolean,onInteractionFini
     val scene=LocalPlanJScene.current
     val vector=scene?.vector
     if(scene==null || vector?.mapHosted!=true || LocalPlanJCombinedHwui.current){content();return}
-    if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED){
-        SideEffect{scene.unavailable("map","COMBINED_HWUI_LAYOUT_NOT_ADMITTED")};content();return
-    }
     // The embedded child receives normal Compose input and obeys its parent
     // stacking order. The outer map already owns the lock and gestures.
-    PlanJEmbeddedHwui("map",scene,"HWUI_MAP","painter=${vector.map.name}",onInteractionFinished=onInteractionFinished,content=content)
+    PlanJEmbeddedHwui("map",scene,"HWUI_MAP","composition=${if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"shared_window_layers" else "embedded_panel"} painter=${vector.map.name}",onInteractionFinished=onInteractionFinished,content=content)
 }

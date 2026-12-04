@@ -95,16 +95,28 @@ internal object ShizukuDiagnostics{
         },"PitwallShellSnapshot").apply{isDaemon=true;start()}
         return true
     }
-    fun startTrace(context:Context){
+    enum class TraceMode(val code:Int,val label:String,val seconds:Int){
+        SYSTEM(PitwallShellDiagnosticsService.TRACE,"system",60),
+        NATIVE(PitwallShellDiagnosticsService.NATIVE_TRACE,"native-allocations",90),
+        JAVA(PitwallShellDiagnosticsService.JAVA_TRACE,"java-object-graph",25)
+    }
+    private data class TraceResult(val fd:ParcelFileDescriptor,val pid:Int,val start:Long,val end:Long,val producer:String)
+    fun startTrace(context:Context,mode:TraceMode=TraceMode.SYSTEM){
         val c=context.applicationContext
+        if(!DiagnosticLogs.recording){status="Enable diagnostic logging before tracing";return}
         val binder=remote?.takeIf{ready}
         if(binder==null){status="Enable Shizuku diagnostics first";return}
         if(DiagnosticLogs.planJWindowBusy||!busy.compareAndSet(false,true)){status="Finish the active recording before tracing";return}
-        traceActive=true;status="Recording 60-second system trace"
+        traceActive=true;status="Recording ${mode.seconds}-second ${mode.label} trace"
         Thread({
             val result=runCatching{
-                val fd=call(binder,PitwallShellDiagnosticsService.TRACE){checkNotNull(it.readTypedObject(ParcelFileDescriptor.CREATOR))}
-                val name="pitwall-system-${System.currentTimeMillis()}.pftrace"
+                val trace=call(binder,mode.code){
+                    val pid=it.readInt();val start=it.readLong();val end=it.readLong();val producer=checkNotNull(it.readString())
+                    TraceResult(checkNotNull(it.readTypedObject(ParcelFileDescriptor.CREATOR)),pid,start,end,producer)
+                }
+                val fd=trace.fd
+                if(trace.pid!=android.os.Process.myPid()||trace.end<=trace.start){fd.close();error("Trace identity mismatch")}
+                val name="pitwall-${mode.label}-${System.currentTimeMillis()}.pftrace"
                 val resolver=c.contentResolver
                 val uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
                     put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream")
@@ -120,13 +132,13 @@ internal object ShizukuDiagnostics{
                     }
                     check(bytes>0);check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
                     val hash=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
-                    DiagnosticLogs.append(c,"PLAN_J_SYSTEM_TRACE file=$name bytes=$bytes sha256=$hash qualification=TRACE_CAPTURE_NOT_VALIDATED")
+                    DiagnosticLogs.append(c,"PLAN_J_SYSTEM_TRACE mode=${mode.name} file=$name bytes=$bytes sha256=$hash pid=${trace.pid} startUptimeMs=${trace.start} endUptimeMs=${trace.end} producer=${trace.producer} sourceSha=${BuildConfig.SOURCE_SHA} qualification=TRACE_CAPTURE_NOT_VALIDATED")
                     name
                 }catch(e:Exception){runCatching{fd.close()};resolver.delete(uri,null,null);throw e}
             }
             traceActive=false;busy.set(false)
             main.post{
-                status=if(result.isSuccess)"60-second trace saved in Download/Pitwall" else "System trace failed: ${result.exceptionOrNull()?.javaClass?.simpleName}"
+                status=if(result.isSuccess)"${mode.label} trace saved in Download/Pitwall" else "${mode.label} trace failed: ${result.exceptionOrNull()?.javaClass?.simpleName}"
                 Toast.makeText(c,status,Toast.LENGTH_LONG).show()
             }
         },"PitwallShellTrace").apply{isDaemon=true;start()}

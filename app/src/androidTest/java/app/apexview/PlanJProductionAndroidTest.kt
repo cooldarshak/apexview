@@ -104,12 +104,8 @@ class PlanJProductionAndroidTest {
             }
             val fixture=offlineHudTiming(sessionName="Race")
             assertTrue(fixture.isRace)
-            val stableFallbacks=listOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED","COMBINED_RAW_FLAGS_NOT_OBSERVED",
-                "RETAINED_COMPOSE_SOFTWARE_CANVAS","NATIVE_RENDER_NODE_UNAVAILABLE","MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE",
-                "LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER","MAP_HOST_INTERACTION_OR_UI",
-                "COMBINED_HWUI_LAYOUT_NOT_ADMITTED","COMBINED_RAW_LAYOUT_NOT_ADMITTED","RAW_PANEL_NOT_ADMITTED",
-                "CAPTION_Z_ORDER_UNVERIFIED","RAW_TOWER_GROUP_ALPHA_UNVERIFIED","FULL_RAW_MAP_BUDGET","MAP_HOST_GEOMETRY","INVALID_GEOMETRY",
-                "FULL_RAW_SURFACE_NOT_ADMITTED","MAP_HOST_TOWER_OVERLAP","MAP_OVERLAP")
+            val stableFallbacks=listOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED",
+                "RETAINED_COMPOSE_SOFTWARE_CANVAS","NATIVE_RENDER_NODE_UNAVAILABLE")
             for((index,selection) in selections.withIndex()){
                 for((map,tower) in listOf(false to false,true to false,false to true,true to true)){
                     val scopeName=when{map&&tower->"map+tower";map->"map";tower->"tower";else->"OFF"}
