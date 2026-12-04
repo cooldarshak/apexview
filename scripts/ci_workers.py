@@ -21,16 +21,20 @@ def weight(kind, row):
     mode = row["mode"]
     if mode == "minified": return 300
     if mode == "route-soak": return 750
+    if mode == "route-smoke": return 210
     if mode in ("integration", "tls-only"): return 480
     if mode == "smoke25": return 45 + 8 * len(g0.expected_trials(mode))
     return 45 + 90 * len(g0.expected_trials(mode))
 
 def logical(kind, layout, proof, tier="exhaustive"):
     if kind=="rust":return rust.matrix(tier)["include"]
-    if kind not in ("g0","g0critical","g0soak","g0perf","g0releaseperf"):raise ValueError(kind)
+    if kind not in ("g0","g0critical","g0soak","g0perf","g0releaseperf","g0releasesoak"):raise ValueError(kind)
     rows=g0.matrix(layout,proof)["include"]
     if kind=="g0critical":return [r for r in rows if r["mode"] in CRITICAL_MODES and r["mode"]!="route-soak"]
     if kind=="g0soak":return [r for r in rows if r["mode"]=="route-soak"]
+    if kind=="g0releasesoak":
+        if layout!="parallel" or not proof:raise ValueError("release ownership requires parallel proof layout")
+        return [dict(r,mode="route-smoke",artifact_id=r["profile_id"]+"-route-smoke") for r in rows if r["mode"]=="route-soak"]
     if kind=="g0perf":return [r for r in rows if r["mode"] not in CRITICAL_MODES]
     # Routine publication: old smoke and cadence regression on both devices.
     # The full renderer research inventory remains unchanged in g0perf.
@@ -112,7 +116,7 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
             for row in ordered:
                 seconds=estimate(row)
                 compatible=[b for b in bins if b["seconds"]+seconds<=cap]
-                if kind in ("g0critical","g0soak","g0releaseperf"):compatible=[]
+                if kind in ("g0critical","g0soak","g0releaseperf","g0releasesoak"):compatible=[]
                 slot=max(compatible,key=lambda b:b["seconds"]) if compatible else None
                 if slot is None:
                     slot={"rows":[],"seconds":0};bins.append(slot)

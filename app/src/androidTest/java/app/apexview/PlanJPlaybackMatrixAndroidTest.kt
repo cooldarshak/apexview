@@ -128,9 +128,9 @@ class PlanJPlaybackMatrixAndroidTest {
                 }
                 // Exercise pause and explicit seek with this candidate, not
                 // a renderer switch that silently starts a second player.
-                inst.runOnMainSync{a.playing=false;player.pause();f.seekFromControls(8_000L)}
+                inst.runOnMainSync{assertTrue(a.playing);a.togglePlay();assertFalse(a.playing);f.seekFromControls(8_000L)}
                 await("paused seek profile ${selection.id}"){!player.isPlaying&&kotlin.math.abs(player.currentPosition-8_000L)<500L&&player.playbackState==androidx.media3.common.Player.STATE_READY}
-                inst.runOnMainSync{a.playing=true;player.play()}
+                inst.runOnMainSync{assertFalse(a.playing);a.togglePlay();assertTrue(a.playing)}
                 await("resume profile ${selection.id}"){player.isPlaying&&player.currentPosition>8_100L}
             }
             assertEquals(choices.size*4,executed)

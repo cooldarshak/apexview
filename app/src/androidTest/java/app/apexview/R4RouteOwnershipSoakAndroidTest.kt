@@ -11,20 +11,25 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Nonshipping 10-minute cross-route owner soak. Run real existing production
+/** Nonshipping cross-route ownership proof: 120s publication, 600s research.
+ * Run real existing production
  * fixtures in one instrumentation process without a process restart between
  * transitions. The protected device and F1 entitlement path remain separate
  * physical acceptance. This is clear synthetic media, not a device benchmark. */
 @RunWith(AndroidJUnit4::class)
 class R4RouteOwnershipSoakAndroidTest {
-    @Test fun repeatedRendererSeekArchiveAndCastOwnershipRetirementForTenMinutes(){
+    @Test fun repeatedRendererSeekArchiveAndCastOwnershipRetirement(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val ledger=SceneGraphicsOwners.process
         val initialIds=ledger.snapshot().keys
         val initialFailures=ledger.retirementFailureCount()
         val initialAllocatorOwners=Media3MemoryOwners.snapshot().first
         val begin=SystemClock.elapsedRealtime()
-        val duration=10*60*1000L
+        val duration=when(InstrumentationRegistry.getArguments().getString("routeSoakSeconds")?:"600"){
+            "120"->120_000L
+            "600"->600_000L
+            else->error("Unrecognized route ownership duration")
+        }
         val cycleCounter=java.util.concurrent.atomic.AtomicInteger()
         val peak=java.util.concurrent.atomic.AtomicInteger()
         val samplingFailure=java.util.concurrent.atomic.AtomicReference<Throwable?>()
@@ -68,6 +73,6 @@ class R4RouteOwnershipSoakAndroidTest {
         val cycles=cycleCounter.get()
         assertTrue("Need repeated full lifecycle cycles",cycles>=2)
         settle();sample("settled")
-        Log.i("PitwallR4Soak","R4_ROUTE_SOAK_COMPLETE cycles=$cycles elapsedMs=${SystemClock.elapsedRealtime()-begin} peakPssKiB=${peak.get()}")
+        Log.i("PitwallR4Soak","R4_ROUTE_SOAK_COMPLETE cycles=$cycles elapsedMs=${SystemClock.elapsedRealtime()-begin} peakPssKiB=${peak.get()} requestedMs=$duration")
     }
 }

@@ -39,7 +39,8 @@ class CompileCacheTest(unittest.TestCase):
     def test_soak_parallel_but_mandatory(self):
         soak=WF.split("  g0_soak:\n",1)[1].split("  g0_emulator:\n",1)[0]
         self.assertIn("needs: [build, native_kernel_checks, campaign_validate]",soak)
-        self.assertIn("scripts/ci_workers.py run g0soak",soak)
+        self.assertIn("scripts/ci_workers.py run",soak)
+        self.assertIn("inputs.plan_i_phase == 'plan-j-release' && 'g0releasesoak' || 'g0soak'",soak)
         for name in ("g0_emulator","rust_feed_matrix"):
             job=__import__("re").split(r"\n  [a-z0-9_]+:\n", WF.split("  "+name+":\n",1)[1],maxsplit=1)[0]
             self.assertTrue("needs: [build, g0_critical" in job or "needs: [build, native_kernel_checks" in job)

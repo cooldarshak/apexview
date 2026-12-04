@@ -87,7 +87,8 @@ def main():
     root,source,bundle,out,*mode=sys.argv[1:]
     perf=mode[0] if mode else "g0perf"
     if len(mode)>1 or perf not in ("g0perf","g0releaseperf"):raise ValueError("unknown regression inventory")
-    result=verify(root,source,bundle,ci_resume.actual_apks(),("g0critical",perf,"g0soak"))
+    soak="g0releasesoak" if perf=="g0releaseperf" else "g0soak"
+    result=verify(root,source,bundle,ci_resume.actual_apks(),("g0critical",perf,soak))
     ci_resume.dump(Path(out),result)
     return 0 if result["complete"] else 1
 if __name__=="__main__":

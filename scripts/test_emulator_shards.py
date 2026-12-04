@@ -21,6 +21,19 @@ class ShardsTest(unittest.TestCase):
                         route_soak_evidence(root,gates)
 
 
+    def test_publication_ownership_requires_two_minutes_and_two_full_cycles(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp);report=root/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
+            stages="\n".join("stage="+s+" " for s in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"))
+            gates=expected_gates("route-smoke",True)
+            for elapsed,cycles,requested,valid in ((119999,2,120000,False),(120000,1,120000,False),(120000,2,600000,False),(120000,2,120000,True)):
+                report.write_text(stages+f"\nR4_ROUTE_SOAK_COMPLETE cycles={cycles} elapsedMs={elapsed} peakPssKiB=1234 requestedMs={requested}\n")
+                if valid:
+                    self.assertTrue(route_soak_evidence(root,gates,"route-smoke"))
+                    with self.assertRaises(ValueError):route_soak_evidence(root,gates,"route-soak")
+                else:
+                    with self.assertRaises(ValueError):route_soak_evidence(root,gates,"route-smoke")
+
     def test_layouts(self):
         for layout,n in (("serial",3),("parallel",47),("equivalence",49)):
             rows=matrix(layout,True)["include"]

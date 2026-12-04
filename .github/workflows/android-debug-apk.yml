@@ -454,7 +454,7 @@ jobs:
             python3 -m unittest discover -s scripts -p 'test_instrumentation_gate_collection.py' -v
           fi
           echo "critical_matrix=$(python3 scripts/ci_workers.py plan g0critical "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
-          soak_matrix=$(python3 scripts/ci_workers.py plan g0soak "$TEST_LAYOUT" "$MINIFIED_PROOF")
+          soak_matrix=$(python3 scripts/ci_workers.py plan ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releasesoak' || 'g0soak' }} "$TEST_LAYOUT" "$MINIFIED_PROOF")
           echo "soak_matrix=$soak_matrix" >> "$GITHUB_OUTPUT"
           echo "has_soak=$(python3 -c 'import json,sys; print(str(bool(json.loads(sys.argv[1])["include"])).lower())' "$soak_matrix")" >> "$GITHUB_OUTPUT"
           echo "matrix=$(python3 scripts/ci_workers.py plan ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releaseperf' || 'g0perf' }} "$TEST_LAYOUT" "$MINIFIED_PROOF")" >> "$GITHUB_OUTPUT"
@@ -1468,7 +1468,7 @@ jobs:
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/ci_workers.py run g0soak "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
+          script: python3 scripts/ci_workers.py run ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releasesoak' || 'g0soak' }} "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
       - name: Retain per-API instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -2890,7 +2890,7 @@ jobs:
           set -euo pipefail
           echo "critical_matrix=$(python3 scripts/ci_workers.py plan g0critical parallel 1)" >> "$GITHUB_OUTPUT"
           echo "test_matrix=$(python3 scripts/ci_workers.py plan ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releaseperf' || 'g0perf' }} parallel 1)" >> "$GITHUB_OUTPUT"
-          matrix=$(python3 scripts/ci_workers.py plan g0soak parallel 1)
+          matrix=$(python3 scripts/ci_workers.py plan ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releasesoak' || 'g0soak' }} parallel 1)
           echo "soak_matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "has_soak=$(python3 -c 'import json,sys; print(str(bool(json.loads(sys.argv[1])["include"])).lower())' "$matrix")" >> "$GITHUB_OUTPUT"
       - name: Retain small reuse manifest for workers
@@ -3652,7 +3652,7 @@ jobs:
   campaign_regression_report:
     name: ${{ inputs.plan_i_phase == 'plan-j-release' && 'Final APK regression and publication gate' || 'Plan I exact residual regression evidence (no promotion)' }}
     needs: [campaign_validate, native_kernel_checks, build, g0_critical, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof, plan_j_playback_matrix]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release')) && needs.campaign_validate.result == 'success' ) }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release')) && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

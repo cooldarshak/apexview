@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off|route-soak) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off|route-soak|route-smoke) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -82,6 +82,7 @@ run_required_instrumentation() {
   if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
     extra+=(-e pitwallClearEmulatorCodecProof true)
   fi
+  if [[ "$class_name" == *R4RouteOwnershipSoakAndroidTest && "$mode" == route-smoke ]]; then extra+=(-e routeSoakSeconds 120); fi
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
     *OverlayProductionComparisonAndroidTest) limit=1200; if [[ "${5:-}" == full25 || "${5:-}" == full50 ]]; then limit=1800; fi ;;
@@ -89,7 +90,7 @@ run_required_instrumentation() {
     *ArchiveStartupPlaybackAndroidTest) limit=900 ;;
     *SurfaceDecoderSceneInstrumentationTest) limit=600 ;;
     *MinifiedNativeRuntimeAndroidTest) limit=180 ;;
-    *R4RouteOwnershipSoakAndroidTest) limit=1800 ;;
+    *R4RouteOwnershipSoakAndroidTest) limit=1800; if [[ "$mode" == route-smoke ]]; then limit=480; fi ;;
   esac
   for attempt in 1 2; do
     wait_for_android_services || return 1
@@ -620,11 +621,11 @@ run_extra_integration_gate app.apexview.cast.CastLifecycleAndroidTest 'OK (1 tes
 
 run_tls_gate
 fi
-if [[ ( "$mode" == full || "$mode" == route-soak ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
+if [[ ( "$mode" == full || "$mode" == route-soak || "$mode" == route-smoke ) && "${PITWALL_MINIFIED_NATIVE_PROOF:-0}" == 1 ]]; then
   route_report="$RUNNER_TEMP/pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
   adb logcat -c
   # Stream the relevant tag through the whole soak, rather than rely on
-  # the finite device log ring surviving the 10-minute playback stress.
+  # the finite device log ring surviving the ownership regression.
   route_log="$RUNNER_TEMP/pitwall-route-soak-stream.log"
   adb logcat -v brief -s PitwallR4Soak:I '*:S' > "$route_log" 2>&1 &
   # Persist crash/kill/codec diagnostics continuously, not just the memory tag.

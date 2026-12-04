@@ -6,6 +6,12 @@ from unittest.mock import patch
 import ci_workers as c
 
 class WorkerTests(unittest.TestCase):
+    def test_release_ownership_is_separate_from_research(self):
+        rows=c.logical("g0releasesoak","parallel",True)
+        self.assertEqual({(r["profile_id"],r["mode"]) for r in rows},{("phone31","route-smoke"),("tv31-lowram","route-smoke")})
+        self.assertEqual(len(c.plan("g0releasesoak","parallel",True)["include"]),2)
+        self.assertTrue(all(r["mode"]=="route-soak" for r in c.logical("g0soak","parallel",True)))
+
     def test_release_smoke_and_cadence_preserve_both_profiles(self):
         rows=c.logical("g0releaseperf","parallel",True)
         self.assertEqual({(r["profile_id"],r["mode"]) for r in rows},

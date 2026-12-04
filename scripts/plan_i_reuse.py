@@ -123,6 +123,8 @@ PLAN_J_ISOLATED_ONLY={
     "app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
     "app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
     "app/src/androidTest/java/app/apexview/PlanJPlaybackMatrixAndroidTest.kt",
+    "app/src/androidTest/java/app/apexview/R4RouteOwnershipSoakAndroidTest.kt",
+    "scripts/test_emulator_shards.py",
     "scripts/emulator_shards.py",
     "scripts/run_rendernode_instrumentation.sh",
     "scripts/plan_j_inherited_audit.py",
@@ -409,7 +411,7 @@ def g0_worker_ok(folder,kind,worker,source,bundle,apks):
         require(d["reports"]=={f.name:g.digest(f) for f in sorted(path.glob("pitwall-overlay-production-*.txt"))},"raw trial hash mismatch")
         gates,trials=g.validate(path,d["mode"],True)
         require(gates==d["gates"] and trials==d["trials"] and d["gate_reports"]==g.gate_reports(path,gates) and
-                d["route_soak"]==g.route_soak_evidence(path,gates) and d["apks"]==g.apk_identities(path,True),"raw gate evidence mismatch")
+                d["route_soak"]==g.route_soak_evidence(path,gates,d["mode"]) and d["apks"]==g.apk_identities(path,True),"raw gate evidence mismatch")
         timing=(path/"pitwall-gate-timings.tsv").read_text().splitlines()
         require(timing[0]=="class\tscope\tproof\tseconds\tstatus","wrong timing header")
         records=[line.split("\t") for line in timing[1:]]

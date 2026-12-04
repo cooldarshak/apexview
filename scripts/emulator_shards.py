@@ -79,7 +79,7 @@ def expected_gates(mode, proof):
             "smoke25":smoke,"long50":long,"history-cadence":history,"history50":[history[0]],"cadence50":[history[1]],"hud50":hud,"surface50":surfaces,
             "hud-map50":[hud[0]],"hud-tower50":[hud[1]],"hud-combined50":[hud[2]]+surfaces,
             "hud-map25":at25([hud[0]]),"hud-tower25":at25([hud[1]]),"hud-combined25":at25([hud[2]]+surfaces),
-            "raw50":raw50,"raw25":raw25,"minified":minified,"route-soak":route_soak}[mode]
+            "raw50":raw50,"raw25":raw25,"minified":minified,"route-soak":route_soak,"route-smoke":route_soak}[mode]
 
 def expected_trials(mode):
     if mode in FULL_SHARDS:
@@ -106,7 +106,7 @@ def expected_trials(mode):
             "hud-map25":at25([t for t in hud if t[:2]==("atlas50","MAP")]),
             "hud-tower25":at25([t for t in hud if t[:2]==("atlas50","TOWER")]),
             "hud-combined25":at25([t for t in hud if t[0]=="coord50"]+surfaces),
-            "raw50":raw50,"raw25":raw25,"minified":[],"route-soak":[],"integration":[],"tls-only":[]}[mode]
+            "raw50":raw50,"raw25":raw25,"minified":[],"route-soak":[],"route-smoke":[],"integration":[],"tls-only":[]}[mode]
 
 def digest(path):
     with Path(path).open("rb") as f:
@@ -187,12 +187,16 @@ def raw_trials(root):
             rows.append(key)
     return sorted(rows)
 
-def route_soak_evidence(root,gates):
+def route_soak_evidence(root,gates,mode="route-soak"):
     if gate("R4RouteOwnershipSoakAndroidTest",1) not in gates: return None
     path=root/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
     raw=path.read_text()
     rows=re.findall(r"R4_ROUTE_SOAK_COMPLETE cycles=(\d+) elapsedMs=(\d+) peakPssKiB=(\d+)",raw)
-    require(len(rows)==1 and int(rows[0][0])>=2 and int(rows[0][1])>=600000 and int(rows[0][2])>0,"invalid 10-minute route soak evidence")
+    duration=120000 if mode=="route-smoke" else 600000
+    require(len(rows)==1 and int(rows[0][0])>=2 and int(rows[0][1])>=duration and int(rows[0][2])>0,f"invalid {duration//60000}-minute route soak evidence")
+    requested=re.findall(r"R4_ROUTE_SOAK_COMPLETE [^\n]* requestedMs=(\d+)",raw)
+    if mode=="route-smoke":require(requested==["120000"],"wrong publication ownership duration")
+    elif requested:require(requested==["600000"],"wrong research ownership duration")
     for stage in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"):
         require("stage="+stage+" " in raw,"missing route soak stage: "+stage)
     return digest(path)
@@ -240,7 +244,7 @@ def seal(root, profile, mode, proof, source, bundle):
     guest = validate_guest(root,profile)
     timings=root/"pitwall-gate-timings.tsv"
     data=dict(profile=profile,mode=mode,source=source,bundle=digest(bundle),guest=guest,gates=gates,trials=trials,
-        timing_digest=digest(timings), route_soak=route_soak_evidence(root,gates),
+        timing_digest=digest(timings), route_soak=route_soak_evidence(root,gates,mode),
         ledger=digest(root/"pitwall-gate-ledger.txt"), gate_reports=gate_reports(root,gates), apks=apk_identities(root,proof),
         reports={p.name:digest(p) for p in sorted(root.glob("pitwall-overlay-production-*.txt"))})
     (root/"pitwall-shard-manifest.json").write_text(json.dumps(data,sort_keys=True)+"\n")
@@ -264,7 +268,7 @@ def verify(root,layout,proof,source,scope="full"):
         g,t=validate(path.parent,k[1],proof)
         require(g==d["gates"] and t==d["trials"],"manifest/raw mismatch")
         require(d["gate_reports"]==gate_reports(path.parent,g),"gate report digest mismatch")
-        require(d["route_soak"]==route_soak_evidence(path.parent,g),"route soak evidence mismatch")
+        require(d["route_soak"]==route_soak_evidence(path.parent,g,k[1]),"route soak evidence mismatch")
         require(d["apks"]==apk_identities(path.parent,proof),"APK identity mismatch")
         found[k]=d
     require(set(found)==set(wanted),"missing emulator shard")
