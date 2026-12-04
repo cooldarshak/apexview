@@ -115,3 +115,14 @@ class DurableContinuationTest(ModernContinuationTest):
         r=self.fixture3()
         r["records"][2]["originRecord"]["sourceSha"]="c"*40
         with self.assertRaises(ValueError):audit(r)
+
+
+class OneGiBTraceLimitTest(unittest.TestCase):
+    def test_each_full_trace_mode_accepts_one_gib_and_rejects_larger(self):
+        from plan_j_auto_summary import verify_saved, SECONDS
+        for step in ("NATIVE","JAVA","SYSTEM"):
+            row=dict(durationSeconds=SECONDS[step],actualDurationMs=SECONDS[step]*1000,
+                     route="verified",traceFile="trace.pftrace",traceSha256="a"*64,traceBytes=1024**3)
+            verify_saved(row,step)
+            row["traceBytes"]+=1
+            with self.assertRaises(ValueError):verify_saved(row,step)

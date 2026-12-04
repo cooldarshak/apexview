@@ -163,7 +163,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                         continuous_dump_config { dump_interval_ms: 10000 }
                     } } }
                     duration_ms: ${if(code==NATIVE_PROBE)35000 else 90000} write_into_file: true file_write_period_ms: 5000
-                    max_file_size_bytes: 67108864
+                    max_file_size_bytes: $TRACE_MAX
                 """.trimIndent()
                 JAVA_TRACE->"""
                     buffers { size_kb: 65536 fill_policy: DISCARD }
@@ -171,7 +171,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                         process_cmdline: "$pkg" dump_smaps: true
                     } } }
                     duration_ms: 25000 write_into_file: true file_write_period_ms: 1000
-                    max_file_size_bytes: 268435456
+                    max_file_size_bytes: $TRACE_MAX
                 """.trimIndent()
                 else->"""
                 buffers { size_kb: 32768 fill_policy: DISCARD }
@@ -186,7 +186,7 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 duration_ms: ${if(code==PREFLIGHT)5000 else 60000}
                 write_into_file: true
                 file_write_period_ms: 1000
-                max_file_size_bytes: ${if(code==PREFLIGHT)67108864 else 536870912}
+                max_file_size_bytes: $TRACE_MAX
             """.trimIndent()
             }
             val minimum=when(code){NATIVE_TRACE->90000L;NATIVE_PROBE->35000L;JAVA_TRACE->25000L;PREFLIGHT->5000L;else->60000L}
@@ -286,11 +286,11 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         private const val DESTROY=16777115
         private const val OUTPUT_LIMIT=12*1024
         private const val FILTER_INPUT_LIMIT=512*1024
-        internal const val TRACE_MAX=512L*1024*1024
-        internal fun traceLimit(code:Int)=when(code){
-            JAVA_TRACE->256L*1024*1024
-            TRACE->TRACE_MAX
-            else->64L*1024*1024
+        internal const val TRACE_MAX=1024L*1024*1024
+        internal const val TRACE_STORAGE_RESERVE=2*TRACE_MAX+128L*1024*1024
+        internal fun traceLimit(code:Int):Long{
+            require(code in setOf(TRACE,NATIVE_TRACE,JAVA_TRACE,PREFLIGHT,NATIVE_PROBE))
+            return TRACE_MAX
         }
     }
 }

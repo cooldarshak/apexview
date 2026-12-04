@@ -51,11 +51,11 @@ internal object PlanJTraceCoverage {
     }
     fun inspect(file:File,mode:String,pid:Int,cancelled:()->Boolean={false}):Result{
         val size=file.length()
-        check(pid>0&&size in 1L..(512L*1024*1024))
+        check(pid>0&&size in 1L..(1024L*1024*1024))
         return file.inputStream().buffered(64*1024).use{inspect(it,size,mode,pid,cancelled)}
     }
     internal fun inspect(input:InputStream,size:Long,mode:String,pid:Int,cancelled:()->Boolean={false}):Result{
-        require(mode in setOf("NATIVE","JAVA","SYSTEM")&&pid>0&&size in 1L..(512L*1024*1024))
+        require(mode in setOf("NATIVE","JAVA","SYSTEM")&&pid>0&&size in 1L..(1024L*1024*1024))
         val c=Cursor(input,cancelled)
         var packets=0;var compressed=0;var nativeSamples=0L;var nativeErrors=0
         var javaObjects=0L;var javaRoots=0L;var javaTypes=0L;var sched=0L;var frames=0L

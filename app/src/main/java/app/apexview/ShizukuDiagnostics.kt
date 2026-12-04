@@ -145,7 +145,7 @@ internal object ShizukuDiagnostics{
         val c=context.applicationContext
         require(profile==null||profile.matches(Regex("J-MOB-0[0-6]")))
         if(!DiagnosticLogs.recording){status="Enable diagnostic logging before tracing";return false}
-        if(runCatching{android.os.StatFs(c.filesDir.absolutePath).availableBytes<PitwallShellDiagnosticsService.traceLimit(mode.code)*2+128L*1024*1024}.getOrDefault(true)){
+        if(runCatching{android.os.StatFs(c.filesDir.absolutePath).availableBytes<PitwallShellDiagnosticsService.TRACE_STORAGE_RESERVE}.getOrDefault(true)){
             status="Insufficient free storage for bounded trace";return false
         }
         val binder=remote?.takeIf{ready}

@@ -141,9 +141,9 @@ android {
         val sourceSha = System.getenv("GITHUB_SHA")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "UNKNOWN"
         buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
         buildConfigField("String", "PLAN_J_WORKLOAD_KEY", "\"$planJWorkloadKey\"")
-        buildConfigField("String", "PLAN_J_NATIVE_KEY", "\"native-90s-128k-v1\"")
-        buildConfigField("String", "PLAN_J_JAVA_KEY", "\"java-single-25s-256m-v2\"")
-        buildConfigField("String", "PLAN_J_SYSTEM_KEY", "\"system-60s-512m-v2\"")
+        buildConfigField("String", "PLAN_J_NATIVE_KEY", "\"native-90s-128k-1g-v2\"")
+        buildConfigField("String", "PLAN_J_JAVA_KEY", "\"java-single-25s-1g-v3\"")
+        buildConfigField("String", "PLAN_J_SYSTEM_KEY", "\"system-60s-1g-v3\"")
         buildConfigField("String", "PLAN_J_WINDOW_KEY", "\"sealed-windows-v2\"")
         buildConfigField("boolean", "HUD_SWAPPY_PROOF", hudSwappyProof.toString())
         // Where updates come from (owner/repo on GitHub). A fork points this at its own releases.

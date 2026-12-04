@@ -27,7 +27,7 @@ def verify_saved(row,step):
     if not row.get("route"):
         raise ValueError("missing actual route")
     if step in TRACE_STEPS:
-        if not row.get("traceFile") or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceSha256") or "") or not 0<(row.get("traceBytes") or 0)<={"NATIVE":64,"JAVA":256,"SYSTEM":512}[step]*1024*1024:
+        if not row.get("traceFile") or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceSha256") or "") or not 0<(row.get("traceBytes") or 0)<=1024*1024*1024:
             raise ValueError("missing trace export identity")
     elif not row.get("captureId"):
         raise ValueError("missing timed capture identity")

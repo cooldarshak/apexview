@@ -159,7 +159,7 @@ internal object PlanJAutoBenchmark {
         PlanJAutoSchedule.Step.SYSTEM->BuildConfig.PLAN_J_SYSTEM_KEY
         else->BuildConfig.PLAN_J_WINDOW_KEY
     }
-    private const val MIN_FREE=2L*1024*1024*1024
+    private const val MIN_FREE=PitwallShellDiagnosticsService.TRACE_STORAGE_RESERVE
     private const val STAGE_FREE=256L*1024*1024
     private class Stop(message:String):Exception(message)
     private class StageFailure(message:String):Exception(message)
@@ -176,7 +176,7 @@ internal object PlanJAutoBenchmark {
             app.castingActive||app.inPip||app.externalDisplayActive->"Use local full-screen playback"
             !DiagnosticLogs.recording->"Enable diagnostic logging first"
             DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish the existing recording first"
-            runCatching{StatFs(context.filesDir.absolutePath).availableBytes<MIN_FREE}.getOrDefault(true)->"Free at least 2 GiB of storage"
+            runCatching{StatFs(context.filesDir.absolutePath).availableBytes<MIN_FREE}.getOrDefault(true)->"Free at least 2.125 GiB of storage"
             else->null
         }
         if(reason!=null){status=reason;Toast.makeText(context,reason,Toast.LENGTH_LONG).show();return}
@@ -434,7 +434,7 @@ internal object PlanJAutoBenchmark {
                     val mode=ShizukuDiagnostics.TraceMode.PREFLIGHT
                     if(!ShizukuDiagnostics.startTrace(context,mode,currentProfile))throw Stop("Diagnostic preflight could not start: "+ShizukuDiagnostics.status)
                     try{
-                        await(160_000L,"Diagnostic preflight timed out"){ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive}
+                        await((mode.seconds+180)*1000L+PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L,"Diagnostic preflight timed out"){ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive}
                     }catch(e:StageFailure){throw Stop(e.message.orEmpty())}
                     val probe=checkNotNull(ShizukuDiagnostics.lastTraceOutcome)
                     event("PREFLIGHT","passed" to probe.saved,"detail" to probe.detail)
