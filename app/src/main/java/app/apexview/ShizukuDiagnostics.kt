@@ -260,7 +260,10 @@ internal object ShizukuDiagnostics{
                         }
                         check(!traceCancelled.get()){"Trace cancelled before publication"}
                         check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
-                        savedFile=name;savedHash=expectedHash;savedBytes=expectedBytes;savedDuration=end-start
+                        savedFile=checkNotNull(resolver.query(uri,arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),null,null,null)).use{
+                            check(it.moveToFirst());it.getString(0)
+                        }
+                        savedHash=expectedHash;savedBytes=expectedBytes;savedDuration=end-start
                         savedCompressedBytes=compressed?.bytes?:0L;savedCompressedHash=compressed?.sha256
                     }catch(e:Exception){
                         runCatching{resolver.delete(uri,null,null)}

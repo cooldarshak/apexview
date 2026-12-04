@@ -63,18 +63,42 @@ class PlanJProductionAndroidTest {
             put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"text/plain")
         }))
         val raw="sealed diagnostic line\n".repeat(1024).toByteArray()
+        val prefs=context.getSharedPreferences("plan_j_compressed_logs_v1",Context.MODE_PRIVATE)
+        val actualName=checkNotNull(resolver.query(original,arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME),null,null,null)).use{
+            assertTrue(it.moveToFirst());it.getString(0)
+        }
+        var archive:android.net.Uri?=null
+        var archiveName:String?=null
         try{
+            assertTrue(PlanJCompressedLogs.eligible(name,path))
+            assertTrue(PlanJCompressedLogs.eligible(name+".txt",path))
+            assertFalse(PlanJCompressedLogs.eligible(name,"Download/Pitwall/"))
+            assertFalse(PlanJCompressedLogs.eligible(name+".gz",path))
+            assertTrue("MediaStore normalized name: $actualName",PlanJCompressedLogs.eligible(actualName,path))
             checkNotNull(resolver.openOutputStream(original,"w")).use{it.write(raw)}
-            assertTrue(PlanJCompressedLogs.compress(context,original))
-            assertNull(runCatching{resolver.openInputStream(original)?.use{it.read()}}.getOrNull())
+            assertTrue("Archive creation and raw removal failed for $actualName",PlanJCompressedLogs.compress(context,original))
+            val entry=org.json.JSONObject(checkNotNull(prefs.getString(original.toString(),null)){"Missing durable archive mapping"})
+            val archiveUri=android.net.Uri.parse(entry.getString("uri"))
+            archive=archiveUri
+            archiveName=entry.getString("file")
+            assertEquals(actualName,entry.getString("originalFile"))
+            assertEquals(raw.size.toLong(),entry.getJSONObject("raw").getLong("bytes"))
+            assertTrue("Raw MediaStore row still present",checkNotNull(resolver.query(collection,arrayOf(android.provider.MediaStore.MediaColumns._ID),"${android.provider.MediaStore.MediaColumns._ID}=?",arrayOf(checkNotNull(original.lastPathSegment)),null)).use{!it.moveToFirst()})
+            assertArrayEquals(raw,java.util.zip.GZIPInputStream(checkNotNull(resolver.openInputStream(archiveUri))).use{it.readBytes()})
             assertArrayEquals(raw,PlanJCompressedLogs.open(context,original).use{it.readBytes()})
+            assertTrue("Repeated archive request must reuse verified archive",PlanJCompressedLogs.compress(context,original))
+            // Tamper with the actual archived file: checkpoint must reject it.
+            checkNotNull(resolver.openOutputStream(archiveUri,"wt")).use{it.write(byteArrayOf(1,2,3))}
+            assertTrue(runCatching{PlanJCompressedLogs.open(context,original).use{it.readBytes()}}.isFailure)
         }finally{
-            for(file in listOf(name,name+".gz",name+".gz.integrity.json")){
+            archive?.let{runCatching{resolver.delete(it,null,null)}}
+            for(file in listOfNotNull(actualName,archiveName,archiveName?.let{"$it.integrity.json"})){
                 runCatching{resolver.delete(collection,
                     "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
                     arrayOf(file,path))}
             }
-            context.getSharedPreferences("plan_j_compressed_logs_v1",Context.MODE_PRIVATE).edit().remove(original.toString()).commit()
+            runCatching{resolver.delete(original,null,null)}
+            prefs.edit().remove(original.toString()).commit()
         }
     }
 
