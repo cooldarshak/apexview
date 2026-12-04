@@ -79,10 +79,36 @@ class PlanJBatteryEvidenceTest {
         assertEquals(2.0,r.energyCounter.value!!,.002)
     }
 
+    @Test fun thousandfoldGaugeMismatchWithholdsSelectedEnergy() {
+        val r=evaluate(sample(0,charge=100_000,current=-1000),
+            sample(3600,charge=99_000,current=-1000))
+        assertEquals("UNIT_OR_GAUGE_DISAGREEMENT",r.gaugeAgreement)
+        assertEquals(1000.0,r.gaugeMaxRatio!!,1e-8)
+        assertNull(r.selectedMWh)
+        assertNull(r.averageMW)
+        assertEquals("UNAVAILABLE",r.selectedSource)
+        assertEquals(4.0,r.voltageEstimate.value!!,1e-8)
+        assertEquals(0.004,r.integratedCurrent.value!!,1e-8)
+    }
+
     @Test fun unsealedOrTruncatedWindowCannotWin() {
         val samples = listOf(sample(0),sample(2000))
         assertNull(PlanJBatteryEvidence.summarize(samples,false).selectedMWh)
         assertNull(PlanJBatteryEvidence.summarize(samples,true,1).selectedMWh)
         assertNull(evaluate(sample(2000),sample(1000)).selectedMWh)
+    }
+    @Test fun samsungThreeOrderDisagreementWithholdsSelectedEnergy(){
+        val r=evaluate(sample(0,charge=100_000,current=-1_000),sample(3600,charge=99_000,current=-1_000))
+        assertEquals("UNIT_OR_GAUGE_DISAGREEMENT",r.gaugeAgreement)
+        assertEquals(1000.0,r.gaugeMaxRatio!!,1e-6)
+        assertNull(r.selectedMWh)
+        assertNull(r.averageMW)
+        assertEquals(4.0,r.voltageEstimate.value!!,1e-9)
+        assertEquals(0.004,r.integratedCurrent.value!!,1e-9)
+    }
+    @Test fun energyCounterAlsoParticipatesInAgreement(){
+        val r=evaluate(sample(0,100_000_000,100_000),sample(3600,99_996_000,99_000))
+        assertEquals("UNIT_OR_GAUGE_DISAGREEMENT",r.gaugeAgreement)
+        assertNull(r.selectedMWh)
     }
 }

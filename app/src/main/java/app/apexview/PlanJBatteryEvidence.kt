@@ -38,6 +38,7 @@ internal data class PlanJBatteryResult(
     val energyCounter: PlanJBatteryMethod, val chargeCounter: PlanJBatteryMethod,
     val voltageEstimate: PlanJBatteryMethod, val integratedCurrent: PlanJBatteryMethod,
     val selectedSource: String, val selectedMWh: Double?, val averageMW: Double?,
+    val gaugeAgreement: String, val gaugeMaxRatio: Double?,
     val meanDischargeUA: Double?, val medianDischargeUA: Double?, val p95DischargeUA: Double?,
     val meanSampleMW: Double?, val medianSampleMW: Double?, val p95SampleMW: Double?,
     val startPercent: Double?, val endPercent: Double?,
@@ -145,8 +146,19 @@ internal object PlanJBatteryEvidence {
                 minOf(chargeMs, voltageMs), counterResetCharge)
             else PlanJBatteryMethod(null, minOf(chargeMs, voltageMs), "INSUFFICIENT_MATCHED_CHARGE_VOLTAGE")
         val i = method(currentMWh, currentMs)
-        val chosen = if (complete) listOf("ENERGY_COUNTER" to e, "CHARGE_VOLTAGE_ESTIMATE" to v,
-            "CURRENT_INTEGRATION_ESTIMATE" to i).firstOrNull { it.second.reason == "QUALIFIED" } else null
+        val methods=listOf("ENERGY_COUNTER" to e, "CHARGE_VOLTAGE_ESTIMATE" to v,
+            "CURRENT_INTEGRATION_ESTIMATE" to i)
+        val qualified=methods.filter{it.second.reason=="QUALIFIED"}
+        val values=qualified.mapNotNull{it.second.value}
+        val ratio=if(values.size>=2)checkNotNull(values.maxOrNull())/checkNotNull(values.minOrNull()) else null
+        val agreement=when {
+            ratio==null -> "NOT_COMPARABLE"
+            ratio>10.0 -> "UNIT_OR_GAUGE_DISAGREEMENT"
+            else -> "WITHIN_WIDE_SANITY_RANGE"
+        }
+        // Never infer Samsung-specific scaling. Preserve each raw estimate and
+        // withhold the selected value when qualified gauges disagree.
+        val chosen=if(complete&&agreement!="UNIT_OR_GAUGE_DISAGREEMENT")qualified.firstOrNull() else null
         val energy = chosen?.second?.value
         val powers = samples.mapNotNull { it.dischargePowerMW }
         val currents = samples.mapNotNull { s ->
@@ -155,7 +167,7 @@ internal object PlanJBatteryEvidence {
         val temperatures = samples.mapNotNull { it.temperatureTenthsC?.div(10.0) }
         return PlanJBatteryResult(duration,dischargeMs,samples.size,dropped,sealed,continuous,e,c,v,i,
             chosen?.first ?: "UNAVAILABLE",energy,
-            energy?.let { it / (duration / 3_600_000.0) },
+            energy?.let { it / (duration / 3_600_000.0) },agreement,ratio,
             currents.takeIf { it.isNotEmpty() }?.average(),percentile(currents,.5),percentile(currents,.95),
             powers.takeIf { it.isNotEmpty() }?.average(),percentile(powers,.5),percentile(powers,.95),
             first?.percent,last?.percent,first?.temperatureTenthsC?.div(10.0),temperatures.maxOrNull(),

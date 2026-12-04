@@ -9,7 +9,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
-import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import java.util.UUID
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -29,11 +30,15 @@ internal object ShizukuDiagnostics{
     @Volatile private var enabled=false
     private val busy=AtomicBoolean(false)
     val operationActive get()=busy.get()
+    @Volatile var traceRetirementConfirmed=true
+        private set
+    private val traceCancelled=AtomicBoolean(false)
     @Volatile var traceActive=false
         private set
     private var ctx:Context?=null
     private var connection:ServiceConnection?=null
     private var args:Shizuku.UserServiceArgs?=null
+    private var disablePending=false
     var status by mutableStateOf("Off · optional Shizuku diagnostics")
         private set
     val ready get()=enabled&&remote?.isBinderAlive==true
@@ -45,6 +50,7 @@ internal object ShizukuDiagnostics{
     fun enable(context:Context){
         ctx=context.applicationContext
         if(ready)return
+        if(operationActive){status="Wait for diagnostic retirement before reconnecting";return}
         if(connection!=null)disable()
         enabled=true
         try{
@@ -60,10 +66,15 @@ internal object ShizukuDiagnostics{
         if(!enabled||connection!=null)return
         try{
             val service=Shizuku.UserServiceArgs(ComponentName(c,PitwallShellDiagnosticsService::class.java))
-                .daemon(false).processNameSuffix("pitwall_diag").tag("pitwall-readonly-diag-v1").version(BuildConfig.VERSION_CODE)
+                .daemon(false).processNameSuffix("pitwall_diag").tag("pitwall-readonly-diag-v2").version(BuildConfig.VERSION_CODE)
             val link=object:ServiceConnection{
                 override fun onServiceConnected(name:ComponentName,binder:IBinder){main.post{
-                    if(connection===this&&enabled){remote=binder;status="Ready · enhanced system snapshots"}
+                    if(connection===this&&enabled){
+                        remote=binder;status="Ready · enhanced system snapshots"
+                        runCatching{binder.linkToDeath({
+                            main.post{if(remote===binder){remote=null;status="Diagnostics service died; reconnect before retrying"}}
+                        },0)}
+                    }
                 }}
                 override fun onServiceDisconnected(name:ComponentName){main.post{
                     if(connection===this){remote=null;status="Shizuku service disconnected; app logs still available"}
@@ -74,16 +85,22 @@ internal object ShizukuDiagnostics{
         }catch(e:Exception){disable();val detail=DiagnosticRedaction.redact(e.javaClass.simpleName+": "+e.message.orEmpty()).take(1000);status="Shizuku connection failed: $detail";DiagnosticLogs.append(c,"PLAN_J_SHIZUKU_CONNECTION_FAILURE $detail")}
     }
     fun disable(){
+        if(traceActive){
+            disablePending=true;cancelTrace();status="Cancelling active trace before disabling";return
+        }
+        disablePending=false
         enabled=false;remote=null
         val a=args;val c=connection;args=null;connection=null
         if(a!=null&&c!=null)runCatching{Shizuku.unbindUserService(a,c,true)}
         status="Off · app logs remain available"
     }
-    private fun <T> call(binder:IBinder,code:Int,read:(Parcel)->T):T{
+    private fun <T> call(binder:IBinder,code:Int,write:(Parcel)->Unit={},read:(Parcel)->T):T{
         val data=Parcel.obtain();val reply=Parcel.obtain()
         try{
             data.writeInterfaceToken(PitwallShellDiagnosticsService.DESCRIPTOR)
-            check(binder.transact(code,data,reply,0));reply.readException();return read(reply)
+            write(data)
+            check(binder.transact(code,data,reply,0)){"Diagnostics transaction not handled: code=$code"}
+            reply.readException();return read(reply)
         }finally{reply.recycle();data.recycle()}
     }
     fun snapshot(done:(Result<JSONObject>)->Unit):Boolean{
@@ -91,6 +108,7 @@ internal object ShizukuDiagnostics{
         if(!busy.compareAndSet(false,true))return false
         Thread({
             val result=runCatching{call(binder,PitwallShellDiagnosticsService.SNAPSHOT){JSONObject(checkNotNull(it.readString()))}}
+            if(result.isFailure)recordFailure(c=ctx,binder=binder,phase="SNAPSHOT",error=checkNotNull(result.exceptionOrNull()))
             busy.set(false);done(result)
         },"PitwallShellSnapshot").apply{isDaemon=true;start()}
         return true
@@ -98,12 +116,30 @@ internal object ShizukuDiagnostics{
     enum class TraceMode(val code:Int,val label:String,val seconds:Int){
         SYSTEM(PitwallShellDiagnosticsService.TRACE,"system",60),
         NATIVE(PitwallShellDiagnosticsService.NATIVE_TRACE,"native-allocations",90),
-        JAVA(PitwallShellDiagnosticsService.JAVA_TRACE,"java-object-graph",25)
+        JAVA(PitwallShellDiagnosticsService.JAVA_TRACE,"java-object-graph",25),
+        PREFLIGHT(PitwallShellDiagnosticsService.PREFLIGHT,"diagnostic-preflight",5)
     }
-    data class TraceOutcome(val mode:TraceMode,val saved:Boolean,val detail:String)
+    data class TraceOutcome(val mode:TraceMode,val saved:Boolean,val detail:String,val file:String?=null,val sha256:String?=null,val bytes:Long=0,val durationMs:Long=0)
     var lastTraceOutcome by mutableStateOf<TraceOutcome?>(null)
         private set
-    private data class TraceResult(val fd:ParcelFileDescriptor,val pid:Int,val start:Long,val end:Long,val producer:String)
+    private fun recordFailure(c:Context?,binder:IBinder,phase:String,error:Throwable){
+        val detail=DiagnosticRedaction.redact(error.javaClass.simpleName+": "+error.message.orEmpty()).replace('\n',' ').take(3000)
+        val alive=runCatching{binder.pingBinder()}.getOrDefault(false)
+        if(c!=null)DiagnosticLogs.append(c,"PLAN_J_SHIZUKU_OPERATION_FAILURE phase=$phase binderAlive=$alive detail=$detail")
+        if(!alive)main.post{if(remote===binder){remote=null;status="Diagnostics service unavailable; enable to reconnect"}}
+    }
+    /** Explicit cancellation; the worker sends the short cancel RPC and waits for retirement. */
+    fun cancelTrace(){if(traceActive)traceCancelled.set(true)}
+    fun recover(context:Context){
+        if(!operationActive&&!ready)enable(context)
+    }
+    private fun rpc(binder:IBinder,code:Int,token:String){
+        call(binder,code,{it.writeString(token)}){Unit}
+    }
+    private fun poll(binder:IBinder,token:String):JSONObject=
+        call(binder,PitwallShellDiagnosticsService.STATUS,{it.writeString(token)}){JSONObject(checkNotNull(it.readString()))}
+    private fun readChunk(binder:IBinder,token:String,offset:Long):ByteArray=
+        call(binder,PitwallShellDiagnosticsService.READ,{it.writeString(token);it.writeLong(offset)}){checkNotNull(it.createByteArray())}
     fun startTrace(context:Context,mode:TraceMode=TraceMode.SYSTEM):Boolean{
         val c=context.applicationContext
         if(!DiagnosticLogs.recording){status="Enable diagnostic logging before tracing";return false}
@@ -111,42 +147,116 @@ internal object ShizukuDiagnostics{
         if(binder==null){status="Enable Shizuku diagnostics first";return false}
         if(DiagnosticLogs.planJWindowBusy||!busy.compareAndSet(false,true)){status="Finish the active recording before tracing";return false}
         lastTraceOutcome=null
+        traceCancelled.set(false)
         traceActive=true;status="Recording ${mode.seconds}-second ${mode.label} trace"
         Thread({
+            val token=UUID.randomUUID().toString()
+            var phase="HEALTH"
+            var started=false
+            var servicePid=-1
+            var released=false
+            var lastDetail=""
+            var savedFile:String?=null
+            var savedHash:String?=null
+            var savedBytes=0L
+            var savedDuration=0L
             val result=runCatching{
-                val trace=call(binder,mode.code){
-                    val pid=it.readInt();val start=it.readLong();val end=it.readLong();val producer=checkNotNull(it.readString())
-                    TraceResult(checkNotNull(it.readTypedObject(ParcelFileDescriptor.CREATOR)),pid,start,end,producer)
+                servicePid=call(binder,PitwallShellDiagnosticsService.HEALTH){reply->
+                    check(reply.readInt()==PitwallShellDiagnosticsService.PROTOCOL){"Trace protocol mismatch"}
+                    val id=reply.readInt()
+                    val idle=reply.readInt()==1
+                    traceRetirementConfirmed=idle
+                    check(idle){"Previous shell trace has not retired"}
+                    id
                 }
-                val fd=trace.fd
-                if(trace.pid!=android.os.Process.myPid()||trace.end<=trace.start){fd.close();error("Trace identity mismatch")}
-                val name="pitwall-${mode.label}-${System.currentTimeMillis()}.pftrace"
+                DiagnosticLogs.append(c,"PLAN_J_TRACE_BEGIN mode=${mode.name} token=$token servicePid=$servicePid durationSeconds=${mode.seconds} sourceSha=${BuildConfig.SOURCE_SHA}")
+                check(!traceCancelled.get()){"Trace cancelled before start"}
+                phase="START"
+                started=true;traceRetirementConfirmed=false;rpc(binder,mode.code,token)
+                phase="POLL"
+                val deadline=SystemClock.elapsedRealtime()+(mode.seconds+75)*1000L
+                var terminal:JSONObject?=null
+                while(terminal==null){
+                    check(!traceCancelled.get()){"Trace cancelled"}
+                    val value=poll(binder,token)
+                    check(value.getInt("servicePid")==servicePid&&value.getInt("pid")==android.os.Process.myPid()){"Trace service/target identity changed"}
+                    lastDetail=value.optString("detail")
+                    when(value.getString("state")){
+                        "RUNNING"->{check(SystemClock.elapsedRealtime()<deadline){"Trace completion timed out: $lastDetail"};Thread.sleep(500)}
+                        "READY"->terminal=value
+                        else->error("Trace worker ${value.optString("state")}: $lastDetail")
+                    }
+                }
+                val trace=checkNotNull(terminal)
+                val start=trace.getLong("start");val end=trace.getLong("end")
+                val expectedBytes=trace.getLong("bytes");val expectedHash=trace.getString("sha256")
+                val producer=trace.getString("producer");val coverage=trace.getString("coverage")
+                val expectedProducer=when(mode){TraceMode.NATIVE->"android.heapprofd";TraceMode.JAVA->"android.java_hprof";else->"linux.ftrace"}
+                check(end-start>=mode.seconds*1000L-1000L&&expectedBytes in 1L..PitwallShellDiagnosticsService.TRACE_MAX&&expectedHash.matches(Regex("[0-9a-f]{64}"))&&producer==expectedProducer&&coverage.isNotBlank()){"Trace metadata incomplete"}
+                val name="pitwall-${mode.label}-${System.currentTimeMillis()}-$token.pftrace"
                 val resolver=c.contentResolver
-                val uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
+                phase="EXPORT"
+                val uri=if(mode==TraceMode.PREFLIGHT)null else (resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
                     put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream")
                     put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/");put(MediaStore.MediaColumns.IS_PENDING,1)
-                })?:run{fd.close();error("Could not create trace file")}
+                })?:error("Could not create trace file"))
                 try{
                     val digest=MessageDigest.getInstance("SHA-256");var bytes=0L
-                    ParcelFileDescriptor.AutoCloseInputStream(fd).use{input->
-                        checkNotNull(resolver.openOutputStream(uri,"w")).use{output->
-                            val buffer=ByteArray(64*1024)
-                            while(true){val n=input.read(buffer);if(n<0)break;bytes+=n;check(bytes<=PitwallShellDiagnosticsService.TRACE_MAX);output.write(buffer,0,n);digest.update(buffer,0,n)}
+                    val transferDeadline=SystemClock.elapsedRealtime()+60_000L
+                    val output=uri?.let{checkNotNull(resolver.openOutputStream(it,"w"))}
+                    try{
+                        while(bytes<expectedBytes){
+                            check(!traceCancelled.get()){"Trace cancelled during export"}
+                            check(SystemClock.elapsedRealtime()<transferDeadline){"Trace transfer timed out"}
+                            val chunk=readChunk(binder,token,bytes)
+                            check(chunk.size==minOf(PitwallShellDiagnosticsService.CHUNK_BYTES.toLong(),expectedBytes-bytes).toInt()){"Short or invalid trace chunk"}
+                            output?.write(chunk);digest.update(chunk);bytes+=chunk.size
                         }
-                    }
-                    check(bytes>0);check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
+                    }finally{output?.close()}
                     val hash=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
-                    DiagnosticLogs.append(c,"PLAN_J_SYSTEM_TRACE mode=${mode.name} file=$name bytes=$bytes sha256=$hash pid=${trace.pid} startUptimeMs=${trace.start} endUptimeMs=${trace.end} producer=${trace.producer} sourceSha=${BuildConfig.SOURCE_SHA} qualification=TRACE_CAPTURE_NOT_VALIDATED")
-                    name
-                }catch(e:Exception){runCatching{fd.close()};resolver.delete(uri,null,null);throw e}
+                    check(bytes==expectedBytes&&hash==expectedHash){"Trace bytes or SHA-256 mismatch"}
+                    check(!traceCancelled.get()){"Trace cancelled before publication"}
+                    phase="RELEASE"
+                    rpc(binder,PitwallShellDiagnosticsService.RELEASE,token);released=true
+                    check(!traceCancelled.get()){"Trace cancelled before publication"}
+                    if(uri!=null)check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
+                    val common="mode=${mode.name} token=$token bytes=$bytes sha256=$hash pid=${android.os.Process.myPid()} servicePid=$servicePid startUptimeMs=$start endUptimeMs=$end producer=$producer sourceSha=${BuildConfig.SOURCE_SHA} coverage=$coverage qualification=TARGET_PACKET_COVERAGE_HOST_REVIEW_REQUIRED"
+                    if(uri==null){
+                        DiagnosticLogs.append(c,"PLAN_J_TRACE_PREFLIGHT $common")
+                        "Preflight passed: bounded trace transfer, hash and target packet coverage"
+                    }else{
+                        DiagnosticLogs.append(c,"PLAN_J_SYSTEM_TRACE file=$name $common")
+                        savedFile=name;savedHash=hash;savedBytes=bytes;savedDuration=end-start
+                        name
+                    }
+                }catch(e:Exception){if(uri!=null)runCatching{resolver.delete(uri,null,null)};throw e}
             }
-            val detail=result.exceptionOrNull()?.let{DiagnosticRedaction.redact(it.javaClass.simpleName+": "+it.message.orEmpty()).replace('\n',' ').take(2400)}?:result.getOrThrow()
-            if(result.isFailure)DiagnosticLogs.append(c,"PLAN_J_TRACE_FAILURE mode=${mode.name} detail=$detail")
+            // If a transaction fails, cancel and retire the shell job before allowing another stage.
+            if(started&&!released){
+                runCatching{
+                    rpc(binder,PitwallShellDiagnosticsService.CANCEL,token)
+                    val until=SystemClock.elapsedRealtime()+15_000L
+                    while(poll(binder,token).getString("state")=="RUNNING"){
+                        check(SystemClock.elapsedRealtime()<until){"Cancellation retirement timed out"}
+                        Thread.sleep(250)
+                    }
+                    rpc(binder,PitwallShellDiagnosticsService.RELEASE,token);released=true
+                }.onFailure{recordFailure(c,binder,"RETIRE",it)}
+            }
+            if(released)traceRetirementConfirmed=true
+            val detail=result.exceptionOrNull()?.let{
+                recordFailure(c,binder,phase,it)
+                DiagnosticRedaction.redact("phase=$phase servicePid=$servicePid retired=$released "+it.javaClass.simpleName+": "+it.message.orEmpty()+" shellDetail="+lastDetail).replace('\n',' ').take(3500)
+            }?:result.getOrThrow()
+            if(result.isFailure)DiagnosticLogs.append(c,"PLAN_J_TRACE_FAILURE mode=${mode.name} token=$token detail=$detail")
             main.post{
                 traceActive=false;busy.set(false)
-                lastTraceOutcome=TraceOutcome(mode,result.isSuccess,detail)
-                status=if(result.isSuccess)"${mode.label} trace saved in Download/Pitwall" else "${mode.label} trace failed: ${detail.take(180)}"
-                Toast.makeText(c,status,Toast.LENGTH_LONG).show()
+                lastTraceOutcome=TraceOutcome(mode,result.isSuccess,detail,savedFile,savedHash,savedBytes,savedDuration)
+                status=if(result.isSuccess) {
+                    if(mode==TraceMode.PREFLIGHT)detail else "${mode.label} saved; target packet coverage passed; host review required"
+                } else "${mode.label} trace failed: ${detail.take(180)}"
+                if(mode!=TraceMode.PREFLIGHT)Toast.makeText(c,status,Toast.LENGTH_LONG).show()
+                if(disablePending||(started&&!released))disable()
             }
         },"PitwallShellTrace").apply{isDaemon=true;start()}
         return true

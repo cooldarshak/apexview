@@ -45,3 +45,42 @@ class AutoSummaryTest(unittest.TestCase):
         self.assertIn("setOf(0,30,120,300,600)",(root/"DiagnosticLogs.kt").read_text())
         self.assertIn("requestPlanJWindow(300)",(root/"Viewer.kt").read_text())
         self.assertIn('"ENERGY":300000',(root.parents[5]/"scripts/plan_j_compare.py").read_text())
+
+
+class ModernContinuationTest(unittest.TestCase):
+    def fixture(self,run="prior",reuse=False):
+        base={"runId":run,"sourceSha":"a"*40}
+        begin=dict(base,kind="BEGIN",apkSha256="b"*64,deviceFingerprint="device",pid=42,logEpoch=1,layout="layout",environment="environment")
+        trace=dict(profile="J-MOB-00",step="NATIVE",durationSeconds=90,actualDurationMs=90100,route="actual",
+                   captureId=None,traceFile="native.pftrace",traceSha256="c"*64,traceBytes=100)
+        row=dict(base,**trace,kind="STEP_REUSED" if reuse else "STEP_END",uptimeMs=10)
+        if reuse:row.update(priorRunId="prior",priorUptimeMs=10,qualification="REUSED_NOT_RANKED")
+        else:row.update(saved=True,qualification="SAVED_NOT_RANKED")
+        counters=dict(status="STOPPED: User stopped",attempted=0 if reuse else 1,saved=0 if reuse else 1,
+                      reused=1 if reuse else 0,failedOrSkipped=0)
+        return dict(base,schema=2,expectedSteps=49,**counters,records=[begin,dict(base,kind="PREFLIGHT",passed=True),row,dict(base,kind="END",**counters)])
+    def test_reused_is_separate_not_fresh_success(self):
+        p=self.fixture();r=self.fixture("next",True)
+        self.assertEqual(audit(r)["unverifiedReused"],1)
+        report=audit(r,[p])
+        self.assertEqual((report["saved"],report["reused"],report["unverifiedReused"]),(0,1,0))
+        self.assertTrue(report["stages"][0]["originVerified"])
+    def test_reuse_rejects_wrong_identity_or_tampered_stage(self):
+        p=self.fixture();r=self.fixture("next",True)
+        r["records"][0]["environment"]="changed"
+        with self.assertRaises(ValueError):audit(r,[p])
+        r=self.fixture("next",True);r["records"][2]["traceSha256"]="d"*64
+        with self.assertRaises(ValueError):audit(r,[p])
+    def test_saved_requires_duration_trace_metadata_and_preflight(self):
+        for field,value in (("actualDurationMs",1000),("traceSha256","bad"),("route","")):
+            r=self.fixture();r["records"][2][field]=value
+            with self.assertRaises(ValueError):audit(r)
+        r=self.fixture();r["records"][1]["passed"]=False
+        with self.assertRaises(ValueError):audit(r)
+    def test_interrupt_is_an_attempted_failure_not_unrecorded(self):
+        r=self.fixture()
+        r["records"][2].update(saved=False,qualification="INTERRUPTED_NOT_RANKED")
+        for target in (r,r["records"][-1]):target.update(saved=0,failedOrSkipped=1)
+        report=audit(r)
+        self.assertEqual((report["failedOrSkipped"],report["unrecorded"]),(1,48))
+

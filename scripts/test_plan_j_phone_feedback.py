@@ -20,7 +20,7 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertLess(start,flush)
         self.assertLess(flush,toast)
         self.assertIn('val flushed=saved && runCatching',s)
-        self.assertIn('return result.isSuccess && sealed',s)
+        self.assertIn('return result.isSuccess && sealed && latestWindowSeal!=null',s)
 
     def test_no_forced_docking_and_raw_texture_preserves_layer_order(self):
         self.assertNotIn('preparePlanJDockedLayout',(ROOT/"AppState.kt").read_text())
@@ -44,7 +44,8 @@ class PhoneFeedbackTests(unittest.TestCase):
         logs=(ROOT/"DiagnosticLogs.kt").read_text()
         self.assertIn('Binder.getCallingUid()==appUid',service)
         self.assertIn('android.os.Process.myUid()==2000',service)
-        self.assertIn('data.enforceInterface(DESCRIPTOR);check(data.dataAvail()==0)',service)
+        self.assertIn('data.enforceInterface(DESCRIPTOR)',service)
+        self.assertIn('check(data.dataAvail()==0)',service)
         self.assertIn('check(identity.exit==0&&identity.text.trim()==pid.toString())',service)
         self.assertNotIn('listOf("sh",',service)
         self.assertIn('Shizuku.requestPermission(REQUEST)',client)
@@ -57,11 +58,13 @@ class PhoneFeedbackTests(unittest.TestCase):
         client=(ROOT/"ShizukuDiagnostics.kt").read_text()
         self.assertIn('android.heapprofd',service)
         self.assertIn('android.java_hprof',service)
-        self.assertIn('check(after.exit==0&&after.text.trim()==pid.toString())',service)
+        self.assertIn('verifyPid(j.pid)',service)
         self.assertIn('max_file_size_bytes: 67108864',service)
         self.assertIn('TraceMode.NATIVE',(ROOT/"Viewer.kt").read_text())
         self.assertIn('TraceMode.JAVA',(ROOT/"Viewer.kt").read_text())
-        self.assertIn('producer=${trace.producer}',client)
+        self.assertIn('producer=$producer',client)
+        self.assertIn('PlanJTraceCoverage.inspect(j.file,mode,j.pid)',service)
+        self.assertIn('hash==expectedHash',client)
 
     def test_both_hwui_hosts_rearm_lost_commit_and_cancel_on_retirement(self):
         for name in ("HudPanelSurface.kt","PlanJEmbeddedHwui.kt"):

@@ -2571,9 +2571,14 @@ private fun LayoutSheet(app: AppState) {
                         Text("Keep the replay and layout unchanged. All seven fixed profiles use the same 1:00:00 replay position.",style=Type.footnote)
                     }else{
                     PlayerSecondaryButton("Run all 7 mobile renderers automatically"){PlanJAutoBenchmark.start(app,diagnosticContext)}
-                    Text("Replay only. 49 diagnostic stages; allow about two hours including setup. Grant Shizuku once; no aShell commands.",style=Type.footnote)
+                    if(PlanJAutoBenchmark.canResume){
+                        PlayerSecondaryButton("Resume incomplete benchmark"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=true)}
+                        Text("Resume only within the same app and logging session, with identical workload. Previous captures keep their original IDs.",style=Type.footnote)
+                    }
+                    Text("Replay only. 49 diagnostic stages, five-minute endurance per renderer, plus setup. A short preflight checks Shizuku; failed advanced diagnostics stop early. No aShell commands.",style=Type.footnote)
                     PlayerSecondaryButton("Enable enhanced Shizuku diagnostics"){ShizukuDiagnostics.enable(diagnosticContext)}
                     PlayerSecondaryButton("Disable enhanced diagnostics"){ShizukuDiagnostics.disable()}
+                    if(ShizukuDiagnostics.traceActive)PlayerSecondaryButton("Cancel active trace"){ShizukuDiagnostics.cancelTrace()}
                     PlayerSecondaryButton("Record separate 60-second system trace"){
                         ShizukuDiagnostics.startTrace(diagnosticContext);app.layoutSheetOpen=false;app.chromeVisible=false
                     }

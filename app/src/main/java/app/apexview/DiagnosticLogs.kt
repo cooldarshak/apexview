@@ -37,12 +37,15 @@ object DiagnosticLogs {
     private var bytes = 0L
     @Volatile private var generation = 0
     private var segment = 0
+    private val benchmarkSegmentUris=LinkedHashSet<Uri>()
+    internal fun benchmarkSegments():List<Uri> = synchronized(lock){benchmarkSegmentUris.toList()}
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
     private var batteryWindowId: String?
         get()=PlanJCaptureScope.id
         set(value){PlanJCaptureScope.id=value}
     internal val activePlanJWindowId get()=PlanJCaptureScope.id
+    internal val benchmarkLogEpoch get()=generation
     private var windowDeadline=0L
     private var windowNextSample=0L
     private var windowSequence=0L
@@ -60,7 +63,10 @@ object DiagnosticLogs {
     internal val planJWindowBusy get()=windowBusy||windowRequest.get()?.seconds?.let{it>0}==true
     var planJWindowStatus by mutableStateOf("Idle")
         private set
-    internal data class WindowOutcome(val saved:Boolean,val detail:String)
+    internal data class WindowSeal(val captureId:String,val durationMs:Long,val samples:Int,val continuous:Boolean,val dropped:Int,val shellComplete:Boolean=false)
+    private var latestWindowSeal:WindowSeal?=null
+    private var windowShellStartComplete=false
+    internal data class WindowOutcome(val saved:Boolean,val detail:String,val seal:WindowSeal?=null)
     internal var planJWindowOutcome by mutableStateOf<WindowOutcome?>(null)
         private set
     fun requestPlanJWindow(seconds:Int):Boolean {
@@ -77,7 +83,8 @@ object DiagnosticLogs {
         return true
     }
     private fun completeWindow(text:String,token:Int,context:Context?,saved:Boolean){
-        main.post{if(token==generation)planJWindowOutcome=WindowOutcome(saved,text)}
+        val seal=latestWindowSeal.takeIf{saved}
+        main.post{if(token==generation)planJWindowOutcome=WindowOutcome(saved,text,seal)}
         windowStatus(text,token,context)
     }
     internal fun flushBenchmark(context:Context):Boolean=synchronized(lock){
@@ -148,6 +155,7 @@ object DiagnosticLogs {
                 if (token != generation) { child.destroy(); return }
                 process = child
                 segment = 0
+                benchmarkSegmentUris.clear()
                 captureId = "${Process.myPid()}-${SystemClock.elapsedRealtime()}"
                 history.clear()
                 openFile(context, rotate = true)
@@ -274,6 +282,7 @@ object DiagnosticLogs {
             size = 0L
             prefs.edit().putString(URI, uri.toString()).apply()
         }
+        benchmarkSegmentUris.add(uri)
         val output = resolver.openOutputStream(uri, "wa") ?: error("Could not open diagnostic log")
         writer = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
         bytes = size
@@ -340,7 +349,7 @@ object DiagnosticLogs {
     private fun writeShellSnapshotLocked(context:Context,id:String,phase:String,result:Result<org.json.JSONObject>){
         val payload=result.getOrNull()
         if(payload==null){
-            writeLocked(context,"PLAN_J_SHELL_SNAPSHOT captureId=$id phase=$phase status=UNAVAILABLE reason=${result.exceptionOrNull()?.javaClass?.simpleName}\n")
+            writeLocked(context,"PLAN_J_SHELL_SNAPSHOT captureId=$id phase=$phase status=UNAVAILABLE reason=${DiagnosticRedaction.redact(result.exceptionOrNull()?.let{it.javaClass.simpleName+": "+it.message.orEmpty()}.orEmpty()).replace('\n',' ').take(1000)}\n")
             return
         }
         val own=runCatching{java.io.File("/proc/self/smaps_rollup").bufferedReader().use{it.readText().take(16000)}}
@@ -350,11 +359,24 @@ object DiagnosticLogs {
             val command=commands.getJSONObject(i)
             command.put("captureId",id).put("phase",phase).put("pid",payload.getInt("pid"))
                 .put("shellUid",payload.getInt("shellUid")).put("elapsedMs",payload.getLong("elapsedMs"))
+                .put("servicePid",payload.optInt("servicePid",-1))
             // Preserve original redaction and avoid an unbounded raw line.
             command.put("text",DiagnosticRedaction.redact(command.optString("text")))
             writeLocked(context,"PLAN_J_SHELL_SNAPSHOT $command\n")
         }
     }
+    private fun snapshotIdentityComplete(result:Result<org.json.JSONObject>):Boolean=runCatching{
+        val payload=result.getOrThrow()
+        check(payload.getInt("pid")==Process.myPid()&&payload.getInt("shellUid")==2000)
+        val commands=payload.getJSONArray("commands")
+        val required=setOf("meminfo","model","fingerprint","sdk","abi","qemu","apk_sha256")
+        val valid=mutableSetOf<String>()
+        for(i in 0 until commands.length()){
+            val command=commands.getJSONObject(i)
+            if(command.getInt("exit")==0&&!command.getBoolean("timeout")&&!command.getBoolean("truncated")&&command.getString("text").isNotBlank())valid.add(command.getString("name"))
+        }
+        valid.containsAll(required)
+    }.getOrDefault(false)
     private fun tickPlanJWindow(context:Context,token:Int){
         val now=SystemClock.elapsedRealtime()
         if(shellStartPending&&now>=shellDeadline){
@@ -368,7 +390,7 @@ object DiagnosticLogs {
         windowRequest.getAndSet(null)?.let{request->
             val seconds=request.seconds
             if(seconds==0){
-                if(!shellEndPending){
+                if(shellEndPending){shellEndPending=false;shellEndId=null;windowBusy=false;completeWindow("Cancelled; incomplete system evidence",token,null,false)}else{
                     sealBatteryLocked(context,false);windowArmAt=0L;windowDuration=0
                     pendingWindowId=null;shellStartPending=false;windowBusy=false
                     completeWindow("Cancelled; incomplete evidence",token,null,false)
@@ -376,6 +398,7 @@ object DiagnosticLogs {
             }else if(batteryCapture==null&&windowArmAt==0L&&!shellEndPending&&ShizukuDiagnostics.operationActive){
                 completeWindow("System diagnostics busy; finish or disable enhanced diagnostics before recording",token,context,false)
             }else if(batteryCapture==null && windowArmAt==0L && !shellEndPending && !ShizukuDiagnostics.traceActive){
+                latestWindowSeal=null;windowShellStartComplete=false
                 lifecycleProfile=request.lifecycleProfile
                 windowDuration=seconds;windowArmAt=if(lifecycleProfile!=null)now else now+20_000L
                 windowBusy=true
@@ -387,7 +410,8 @@ object DiagnosticLogs {
                 shellStartPending=ShizukuDiagnostics.snapshot{result->
                     synchronized(lock){
                         if(token==generation&&pendingWindowId==id&&writer!=null){
-                            runCatching{writeShellSnapshotLocked(context,id,"START",result);flushLocked()}
+                            windowShellStartComplete=runCatching{writeShellSnapshotLocked(context,id,"START",result);flushLocked();snapshotIdentityComplete(result)}.getOrDefault(false)
+                            runCatching{check(windowShellStartComplete)}
                                 .onFailure{Log.w("PitwallDiagnostics","Shell snapshot write failed",it)}
                             shellStartPending=false
                             windowArmAt=maxOf(windowArmAt,SystemClock.elapsedRealtime()+if(lifecycleProfile==null)5_000L else 0L)
@@ -432,6 +456,7 @@ object DiagnosticLogs {
                         if(token==generation&&writer!=null&&shellEndPending&&shellEndId==id){
                             val enhancedSaved=runCatching{writeShellSnapshotLocked(context,id,"END",result);flushLocked()}.isSuccess
                             shellEndPending=false;shellEndId=null;windowBusy=false
+                            latestWindowSeal=latestWindowSeal?.copy(shellComplete=windowShellStartComplete&&enhancedSaved&&snapshotIdentityComplete(result))
                             val extra=if(enhancedSaved&&result.isSuccess)" System snapshot saved; unavailable probes are marked in logs." else " System evidence unavailable or incomplete."
                             completeWindow("$length recording complete. Saved in Download/Pitwall.$extra",token,context,true)
                         }
@@ -459,19 +484,26 @@ object DiagnosticLogs {
 
     private fun sealBatteryLocked(context: Context, sealed: Boolean):Boolean {
         val capture = batteryCapture.also { batteryCapture = null }
+        val requested=windowDuration
         val id=batteryWindowId
+        latestWindowSeal=null
         val lifecycle=lifecycleProfile
         batteryWindowId=null;windowArmAt=0L;windowDuration=0;lifecycleProfile=null
         if(capture==null)return false
         val result=runCatching {
             checkNotNull(writer)
-            capture.finish(sealed) { writeLocked(context, "$it\n") }
+            val evidence=capture.finish(sealed) { writeLocked(context, "$it\n") }
+            if(sealed&&id!=null&&evidence.durationMs>=requested*1000L&&evidence.sampleCount>=2){
+                latestWindowSeal=WindowSeal(id,evidence.durationMs,evidence.sampleCount,evidence.continuous,evidence.dropped)
+                writeLocked(context,"PLAN_J_WINDOW_END captureId=$id durationMs=${evidence.durationMs} samples=${evidence.sampleCount} continuous=${evidence.continuous} dropped=${evidence.dropped} sealed=true\n")
+            }
             if(lifecycle!=null&&id!=null)writeLocked(context,"PLAN_J_LIFECYCLE_END captureId=$id uptimeMs=${SystemClock.elapsedRealtime()} sealed=$sealed\n")
         }.onFailure { runCatching{writeLocked(context, "PLAN_J_BATTERY_ERROR stage=seal type=${it.javaClass.simpleName}\n")} }
-        return result.isSuccess && sealed
+        return result.isSuccess && sealed && latestWindowSeal!=null
     }
 
     private fun stop(context: Context) {
+        ShizukuDiagnostics.cancelTrace()
         val stoppedToken: Int
         synchronized(lock) {
             val oldToken = generation

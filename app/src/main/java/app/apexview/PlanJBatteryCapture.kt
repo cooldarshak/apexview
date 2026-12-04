@@ -66,7 +66,7 @@ internal class PlanJBatteryCapture(context: Context, private val captureId: Stri
         samples.add(s)
     }
 
-    fun finish(sealed: Boolean, write: (String) -> Unit) {
+    fun finish(sealed: Boolean, write: (String) -> Unit):PlanJBatteryResult {
         if (sealed) sample(write)
         val s = PlanJBatteryEvidence.summarize(samples,sealed,dropped)
         fun method(m: PlanJBatteryMethod, unit: String) = JSONObject().field("value",m.value)
@@ -76,6 +76,7 @@ internal class PlanJBatteryCapture(context: Context, private val captureId: Stri
             .put("sealed",s.sealed).put("continuous",s.continuous)
             .put("status",when {
                 !s.sealed || s.dropped > 0 -> "INCOMPLETE"
+                s.gaugeAgreement=="UNIT_OR_GAUGE_DISAGREEMENT" -> "INCONCLUSIVE_GAUGE_DISAGREEMENT"
                 s.selectedMWh == null -> "INCONCLUSIVE"
                 else -> "QUALIFIED_GAUGE_WINDOW"
             })
@@ -97,11 +98,11 @@ internal class PlanJBatteryCapture(context: Context, private val captureId: Stri
         val current=s.integratedCurrent.value
         val ratio=if(charge!=null&&current!=null&&charge>0.0&&current>0.0)charge/current else null
         data.field("chargeCurrentRatio",ratio)
-            .put("gaugeAgreement",when{
-                ratio==null->"NOT_COMPARABLE"
-                ratio>10.0||ratio<0.1->"UNIT_OR_GAUGE_DISAGREEMENT"
-                else->"WITHIN_WIDE_SANITY_RANGE"
-            })
+            .put("gaugeAgreement",s.gaugeAgreement)
+            .field("gaugeMaxRatio",s.gaugeMaxRatio)
+            .put("unitPolicy","DOCUMENTED_ANDROID_UNITS_NO_VENDOR_RESCALE")
+            .put("vendorGaugeSuspect",s.gaugeMaxRatio?.let{it in 500.0..2000.0}==true)
         write("PLAN_J_BATTERY_SUMMARY $data")
+        return s
     }
 }

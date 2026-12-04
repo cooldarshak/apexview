@@ -127,9 +127,8 @@ def audit(lines, minimum_ms=120000):
             issues.append("INVALID_ENERGY_METHOD")
         # Samsung and other vendor gauges can disagree by three orders of
         # magnitude despite nominal Android units. Do not infer a scale factor.
-        charge_est=raw_energy(raw,"CHARGE_VOLTAGE_ESTIMATE")
-        current_est=raw_energy(raw,"CURRENT_INTEGRATION_ESTIMATE")
-        if charge_est and current_est and not 0.1<=charge_est/current_est<=10.0:
+        estimates=[value for method in SOURCES for value in [raw_energy(raw,method)] if value is not None and value>0]
+        if len(estimates)>=2 and max(estimates)/min(estimates)>10.0:
             issues.append("BATTERY_GAUGE_DISAGREEMENT")
         recomputed=raw_energy(raw,source)
         if recomputed is None or not isinstance(energy,(int,float)) or not math.isclose(recomputed,energy,rel_tol=1e-5,abs_tol=0.001):
