@@ -84,8 +84,10 @@ def main():
     if len(sys.argv)==3 and sys.argv[1]=="oracle":
         clear_oracles(sys.argv[2],required=True)
         return 0
-    root,source,bundle,out=sys.argv[1:]
-    result=verify(root,source,bundle,ci_resume.actual_apks(),("g0critical","g0perf","g0soak"))
+    root,source,bundle,out,*mode=sys.argv[1:]
+    perf=mode[0] if mode else "g0perf"
+    if len(mode)>1 or perf not in ("g0perf","g0releaseperf"):raise ValueError("unknown regression inventory")
+    result=verify(root,source,bundle,ci_resume.actual_apks(),("g0critical",perf,"g0soak"))
     ci_resume.dump(Path(out),result)
     return 0 if result["complete"] else 1
 if __name__=="__main__":

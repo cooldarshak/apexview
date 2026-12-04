@@ -698,7 +698,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if: " + legacy + " && success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'", build)
         self.assertLess(build.index("- name: Execute native RenderNode recording and replay instrumentation"),
                         build.index("- name: Upload debug APK"))
-        self.assertIn("needs: [build, g0_critical, campaign_validate]", matrix)
+        self.assertIn("needs: [build, native_kernel_checks, campaign_validate]", matrix)
         self.assertIn("needs.build.result == 'success'", matrix)
         self.assertIn("fail-fast: false", matrix)
         self.assertIn("max-parallel: 20", matrix)

@@ -27,11 +27,16 @@ def weight(kind, row):
 
 def logical(kind, layout, proof, tier="exhaustive"):
     if kind=="rust":return rust.matrix(tier)["include"]
-    if kind not in ("g0","g0critical","g0soak","g0perf"):raise ValueError(kind)
+    if kind not in ("g0","g0critical","g0soak","g0perf","g0releaseperf"):raise ValueError(kind)
     rows=g0.matrix(layout,proof)["include"]
     if kind=="g0critical":return [r for r in rows if r["mode"] in CRITICAL_MODES and r["mode"]!="route-soak"]
     if kind=="g0soak":return [r for r in rows if r["mode"]=="route-soak"]
     if kind=="g0perf":return [r for r in rows if r["mode"] not in CRITICAL_MODES]
+    # Routine publication: old smoke and cadence regression on both devices.
+    # The full renderer research inventory remains unchanged in g0perf.
+    if kind=="g0releaseperf":
+        if layout!="parallel" or not proof:raise ValueError("release gate requires parallel proof layout")
+        return [r for r in rows if r["mode"] in ("smoke25","cadence50")]
     return rows
 
 def row_id(kind, row):
@@ -107,7 +112,7 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
             for row in ordered:
                 seconds=estimate(row)
                 compatible=[b for b in bins if b["seconds"]+seconds<=cap]
-                if kind in ("g0critical","g0soak"):compatible=[]
+                if kind in ("g0critical","g0soak","g0releaseperf"):compatible=[]
                 slot=max(compatible,key=lambda b:b["seconds"]) if compatible else None
                 if slot is None:
                     slot={"rows":[],"seconds":0};bins.append(slot)

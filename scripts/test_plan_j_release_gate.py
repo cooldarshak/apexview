@@ -1,0 +1,23 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from plan_j_release_gate import verify,digest,DEBUG,TESTS
+from plan_j_playback_coverage import audit
+import test_plan_j_playback_coverage as fixture
+class ReleaseGateTest(unittest.TestCase):
+    def test_complete_inventory_and_tamper(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);e=root/"evidence";e.mkdir()
+            for name in (DEBUG,TESTS):
+                p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(name)
+            for n in range(1,9):
+                d=e/f"plan-j-playback-{n}";d.mkdir()
+                rows=[r.replace("feeds=8",f"feeds={n}") for r in fixture.PlaybackCoverageTest().fixture()]
+                (d/"plan-j-playback.log").write_text("\n".join(rows))
+                (d/"coverage.json").write_text(json.dumps(audit(n,rows)))
+                (d/"instrumentation.txt").write_text("OK (1 test)\n")
+                (d/"apk-identities.sha256").write_text("".join(f"{digest(root/name)}  {name}\n" for name in (DEBUG,TESTS)))
+            self.assertEqual(verify(e,"a"*40,"b"*64,root)["cases"],736)
+            (e/"plan-j-playback-8"/"apk-identities.sha256").write_text("x  "+DEBUG+"\n")
+            with self.assertRaisesRegex(ValueError,"different APK"):verify(e,"a"*40,"b"*64,root)

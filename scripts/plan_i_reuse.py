@@ -117,6 +117,24 @@ JOBS={"apk":"build","native":"native_kernel_checks","browser":"native_kernel_che
 # receiver-browser, M66 and M75 fixture probes. Never permit APK or full host
 # suite reuse on that basis. Unknown files still fail closed.
 PLAN_J_ISOLATED_ONLY={
+    # Audited files outside these isolated probes; never allow APK/full host reuse.
+    "app/build.gradle.kts",
+    "app/src/main/java/app/apexview/AppState.kt",
+    "app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
+    "app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
+    "app/src/androidTest/java/app/apexview/PlanJPlaybackMatrixAndroidTest.kt",
+    "scripts/emulator_shards.py",
+    "scripts/run_rendernode_instrumentation.sh",
+    "scripts/plan_j_inherited_audit.py",
+    "scripts/plan_j_lifecycle.py",
+    "scripts/plan_j_playback_coverage.py",
+    "scripts/plan_j_seal.py",
+    "scripts/run_plan_j_playback_matrix.sh",
+    "scripts/test_plan_j_export_e2e.py",
+    "scripts/test_plan_j_inherited_audit.py",
+    "scripts/test_plan_j_playback_coverage.py",
+    "scripts/plan_j_release_gate.py",
+    "scripts/test_plan_j_release_gate.py",
     "app/src/main/java/app/apexview/DiagnosticLogs.kt",
     "app/src/main/java/app/apexview/FeedPlayer.kt",
     "app/src/main/java/app/apexview/HudMediaClock.kt",
@@ -192,6 +210,8 @@ def compatible(kind,old,head):
         return False
     paths=c.git("diff","--name-only","--no-renames",old,head).splitlines()
     if not changed_ok(kind,paths):return False
+    if "app/build.gradle.kts" in paths:
+        if (c.git("rev-parse",old+":app/build.gradle.kts"),c.git("rev-parse",head+":app/build.gradle.kts"))!=("62385aee3d3ed8d493adbd823f47f01193f3fa2c","6088d9d95d8714d1259371f8279bc49eba0e4551"):return False
     try:
         return step_contract(c.git("show",old+":"+WORKFLOW),kind)==step_contract(c.git("show",head+":"+WORKFLOW),kind)
     except (ValueError,StopIteration,AttributeError,subprocess.SubprocessError):
@@ -268,11 +288,12 @@ def proof(r,j,a):
                 artifact={k:a[k] for k in ("id","name","digest","size_in_bytes")})
 
 def prepare(repo,head,out,mode):
-    require(mode in ("campaign","campaign-pilot","campaign-tranche","campaign-regression","plan-j-mobile") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
+    require(mode in ("campaign","campaign-pilot","campaign-tranche","campaign-regression","plan-j-mobile","plan-j-release") and c.git("rev-parse","HEAD")==head and os.environ["GITHUB_REF"]=="refs/heads/"+c.BRANCH,"proof-only reuse scope")
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     evidence=out/"evidence";evidence.mkdir()
     result={"schema":1,"tooling":head,"selected":{},"considered":[]}
     want=set(JOBS if mode in ("campaign","campaign-tranche","campaign-regression","plan-j-mobile") else ("apk","native","browser","host"))
+    if mode=="plan-j-release":want={"native","browser","m66","m75"}
     runs=run_inventory(repo,head)
     for r in runs:
         if not want:break

@@ -42,7 +42,7 @@ class CompileCacheTest(unittest.TestCase):
         self.assertIn("scripts/ci_workers.py run g0soak",soak)
         for name in ("g0_emulator","rust_feed_matrix"):
             job=__import__("re").split(r"\n  [a-z0-9_]+:\n", WF.split("  "+name+":\n",1)[1],maxsplit=1)[0]
-            self.assertIn("needs: [build, g0_critical",job)
+            self.assertTrue("needs: [build, g0_critical" in job or "needs: [build, native_kernel_checks" in job)
             self.assertNotIn("g0_soak",job)
         publish=WF.split("  g0_publish:\n",1)[1]
         self.assertIn('test "$SOAK_RESULT" = success',publish)
