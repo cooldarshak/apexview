@@ -3,6 +3,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+from plan_j_archive import TRACE_MAX,TRACE_GZIP_MAX
 
 PROFILES=tuple("J-MOB-0"+str(i) for i in range(7))
 STEPS=("NATIVE","JAVA","SYSTEM","FUNCTIONAL","PERFORMANCE","ENDURANCE","SEEK")
@@ -10,7 +11,7 @@ EXPECTED=[(p,s) for p in PROFILES for s in STEPS]
 SECONDS=dict(zip(STEPS,(90,25,60,30,120,300,120)))
 TRACE_STEPS=set(STEPS[:3])
 IDENTITY=("sourceSha","apkSha256","deviceFingerprint","pid","logEpoch","layout","environment")
-ORIGIN_FIELDS=("durationSeconds","actualDurationMs","captureId","traceFile","traceSha256","traceBytes","route")
+ORIGIN_FIELDS=("durationSeconds","actualDurationMs","captureId","traceFile","traceSha256","traceBytes","route","traceCompressedBytes","traceCompressedSha256")
 
 def identity(summary):
     begin=[r for r in summary["records"] if r.get("kind")=="BEGIN"]
@@ -27,16 +28,20 @@ def verify_saved(row,step):
     if not row.get("route"):
         raise ValueError("missing actual route")
     if step in TRACE_STEPS:
-        if not row.get("traceFile") or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceSha256") or "") or not 0<(row.get("traceBytes") or 0)<=1024*1024*1024:
+        if not row.get("traceFile") or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceSha256") or "") or not 0<(row.get("traceBytes") or 0)<=TRACE_MAX:
             raise ValueError("missing trace export identity")
+        if row["traceFile"].endswith(".gz"):
+            compressed=row.get("traceCompressedBytes")
+            if not isinstance(compressed,int) or not 0<compressed<=TRACE_GZIP_MAX or not re.fullmatch(r"[a-f0-9]{64}",row.get("traceCompressedSha256") or ""):
+                raise ValueError("missing compressed trace identity")
     elif not row.get("captureId"):
         raise ValueError("missing timed capture identity")
 
 def audit(summary,prior_summaries=()):
+    if summary.get("schema")==3 and summary.get("status")=="BOUNDARY_FAILURE":
+        return {"status":"BOUNDARY_FAILURE","qualification":"NOT_RANKED","detail":summary.get("detail")}
     if summary.get("schema") not in (1,2,3) or summary.get("expectedSteps")!=49:
         raise ValueError("unexpected benchmark schema or inventory")
-    if summary.get("status")=="BOUNDARY_FAILURE":
-        return {"status":"BOUNDARY_FAILURE","qualification":"NOT_RANKED","detail":summary.get("detail")}
     if summary.get("probeOnly"):
         return {"runId":summary["runId"],"status":summary["status"],"qualification":"VERIFICATION_ONLY_NOT_RANKED","records":summary["records"]}
     run=summary["runId"];source=summary["sourceSha"]

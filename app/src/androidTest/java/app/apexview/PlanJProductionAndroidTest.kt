@@ -51,6 +51,33 @@ class PlanJProductionAndroidTest {
         assertTrue(runCatching{PlanJBenchmarkSafety.prefixHash(byteArrayOf(1).inputStream(),2L)}.isFailure)
     }
 
+    @Test fun compressedRendererLogSurvivesCheckpointUri(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver=context.contentResolver
+        val collection=android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val name="pitwall-J-MOB-00-test-${System.nanoTime()}.log"
+        val path="Download/Pitwall/Benchmark/J-MOB-00/"
+        val original=checkNotNull(resolver.insert(collection,android.content.ContentValues().apply{
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,path)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"text/plain")
+        }))
+        val raw="sealed diagnostic line\n".repeat(1024).toByteArray()
+        try{
+            checkNotNull(resolver.openOutputStream(original,"w")).use{it.write(raw)}
+            assertTrue(PlanJCompressedLogs.compress(context,original))
+            assertNull(runCatching{resolver.openInputStream(original)?.use{it.read()}}.getOrNull())
+            assertArrayEquals(raw,PlanJCompressedLogs.open(context,original).use{it.readBytes()})
+        }finally{
+            for(file in listOf(name,name+".gz",name+".gz.integrity.json")){
+                runCatching{resolver.delete(collection,
+                    "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                    arrayOf(file,path))}
+            }
+            context.getSharedPreferences("plan_j_compressed_logs_v1",Context.MODE_PRIVATE).edit().remove(original.toString()).commit()
+        }
+    }
+
     @Test fun persistedProfilesRoundTripAndRejectUnsupportedCombinations(){
         for(entry in PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv){
             val selection=PlanJSelection(entry.id)

@@ -39,14 +39,24 @@ object DiagnosticLogs {
     private var segment = 0
     private val benchmarkSegmentUris=LinkedHashSet<Uri>()
     private var benchmarkProfile:String?=null
-    internal fun setBenchmarkProfile(context:Context,profile:String?):Boolean=synchronized(lock){
-        runCatching{
-            require(profile==null||profile.matches(Regex("J-MOB-0[0-6]")))
-            if(benchmarkProfile!=profile){
-                checkNotNull(writer);flushSummariesLocked(context,generation);writer?.close();writer=null
-                benchmarkProfile=profile;benchmarkSegmentUris.clear();openFile(context,rotate=true);flushLocked()
-            }
-        }.isSuccess
+    internal fun setBenchmarkProfile(context:Context,profile:String?):Boolean{
+        var closed:List<Uri> = emptyList()
+        val rotated=synchronized(lock){
+            runCatching{
+                require(profile==null||profile.matches(Regex("J-MOB-0[0-6]")))
+                if(benchmarkProfile!=profile){
+                    checkNotNull(writer);flushSummariesLocked(context,generation);writer?.close();writer=null
+                    if(benchmarkProfile!=null)closed=benchmarkSegmentUris.toList()
+                    benchmarkProfile=profile;benchmarkSegmentUris.clear();openFile(context,rotate=true);flushLocked()
+                }
+            }.isSuccess
+        }
+        // Outside writer lock and outside capture. Failed compression leaves raw logs.
+        if(rotated&&!ShizukuDiagnostics.operationActive&&!planJWindowBusy)closed.forEach{uri->
+            if(!runCatching{PlanJCompressedLogs.compress(context,uri)}.getOrDefault(false))
+                append(context,"PLAN_J_LOG_COMPRESSION_FAILED uri=$uri rawRetained=true")
+        }
+        return rotated
     }
     internal fun benchmarkSegments():List<Uri> = synchronized(lock){benchmarkSegmentUris.toList()}
     private var captureId = ""

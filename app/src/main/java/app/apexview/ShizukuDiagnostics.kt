@@ -120,7 +120,7 @@ internal object ShizukuDiagnostics{
         PREFLIGHT(PitwallShellDiagnosticsService.PREFLIGHT,"diagnostic-preflight",5),
         NATIVE_PROBE(PitwallShellDiagnosticsService.NATIVE_PROBE,"native-probe",35)
     }
-    data class TraceOutcome(val mode:TraceMode,val saved:Boolean,val detail:String,val file:String?=null,val sha256:String?=null,val bytes:Long=0,val durationMs:Long=0)
+    data class TraceOutcome(val mode:TraceMode,val saved:Boolean,val detail:String,val file:String?=null,val sha256:String?=null,val bytes:Long=0,val durationMs:Long=0,val compressedBytes:Long=0,val compressedSha256:String?=null)
     var lastTraceOutcome by mutableStateOf<TraceOutcome?>(null)
         private set
     private fun recordFailure(c:Context?,binder:IBinder,phase:String,error:Throwable){
@@ -165,6 +165,8 @@ internal object ShizukuDiagnostics{
             var savedHash:String?=null
             var savedBytes=0L
             var savedDuration=0L
+            var savedCompressedBytes=0L
+            var savedCompressedHash:String?=null
             val result=runCatching{
                 servicePid=call(binder,PitwallShellDiagnosticsService.HEALTH){reply->
                     check(reply.readInt()==PitwallShellDiagnosticsService.PROTOCOL){"Trace protocol mismatch"}
@@ -201,45 +203,93 @@ internal object ShizukuDiagnostics{
                 val expectedProducer=when(mode){TraceMode.NATIVE,TraceMode.NATIVE_PROBE->"android.heapprofd";TraceMode.JAVA->"android.java_hprof";else->"linux.ftrace"}
                 val qualified=trace.getString("state")=="READY"
                 check((!qualified||end-start>=mode.seconds*1000L-1000L)&&expectedBytes in 1L..PitwallShellDiagnosticsService.traceLimit(mode.code)&&expectedHash.matches(Regex("[0-9a-f]{64}"))&&producer==expectedProducer&&coverage.isNotBlank()){"Trace metadata incomplete"}
-                val name="pitwall-${profile?.let{it+"-"}?:""}${if(qualified)"" else "incomplete-"}${mode.label}-${System.currentTimeMillis()}-$token.pftrace"
+                val baseName="pitwall-${profile?.let{it+"-"}?:""}${if(qualified)"" else "incomplete-"}${mode.label}-${System.currentTimeMillis()}-$token.pftrace"
                 val resolver=c.contentResolver
+                val rawProof=PlanJDiagnosticCompression.Digest(expectedBytes,expectedHash)
                 phase="EXPORT"
-                val uri=if(mode==TraceMode.PREFLIGHT&&qualified)null else (resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-                    put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH,profile?.let{"Download/Pitwall/Benchmark/$it/"}?:"Download/Pitwall/");put(MediaStore.MediaColumns.IS_PENDING,1)
-                })?:error("Could not create trace file"))
-                try{
+                main.post{status="Compressing and verifying ${mode.label} trace"}
+                fun activeUntil(deadline:Long){
+                    check(!traceCancelled.get()){"Trace cancelled during export"}
+                    check(SystemClock.elapsedRealtime()<deadline){"Trace export timed out"}
+                }
+                fun copyRaw(output:java.io.OutputStream?){
                     val digest=MessageDigest.getInstance("SHA-256");var bytes=0L
                     val transferDeadline=SystemClock.elapsedRealtime()+maxOf(60_000L,expectedBytes/1024L)
-                    val output=uri?.let{checkNotNull(resolver.openOutputStream(it,"w"))}
-                    try{
-                        while(bytes<expectedBytes){
-                            check(!traceCancelled.get()){"Trace cancelled during export"}
-                            check(SystemClock.elapsedRealtime()<transferDeadline){"Trace transfer timed out"}
-                            val chunk=readChunk(binder,token,bytes)
-                            check(chunk.size==minOf(PitwallShellDiagnosticsService.CHUNK_BYTES.toLong(),expectedBytes-bytes).toInt()){"Short or invalid trace chunk"}
-                            output?.write(chunk);digest.update(chunk);bytes+=chunk.size
-                        }
-                    }finally{output?.close()}
+                    while(bytes<expectedBytes){
+                        activeUntil(transferDeadline)
+                        val chunk=readChunk(binder,token,bytes)
+                        check(chunk.size==minOf(PitwallShellDiagnosticsService.CHUNK_BYTES.toLong(),expectedBytes-bytes).toInt()){"Short or invalid trace chunk"}
+                        output?.write(chunk);digest.update(chunk);bytes+=chunk.size
+                    }
                     val hash=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
                     check(bytes==expectedBytes&&hash==expectedHash){"Trace bytes or SHA-256 mismatch"}
-                    check(!traceCancelled.get()){"Trace cancelled before publication"}
-                    phase="RELEASE"
-                    rpc(binder,PitwallShellDiagnosticsService.RELEASE,token);released=true
-                    check(!traceCancelled.get()){"Trace cancelled before publication"}
-                    if(uri!=null)check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
-                    val common="mode=${mode.name} token=$token bytes=$bytes sha256=$hash pid=${android.os.Process.myPid()} servicePid=$servicePid startUptimeMs=$start endUptimeMs=$end producer=$producer sourceSha=${BuildConfig.SOURCE_SHA} coverage=$coverage qualification=${if(qualified)"TARGET_PACKET_COVERAGE_HOST_REVIEW_REQUIRED" else "INCOMPLETE_NOT_RANKED"}"
-                    if(uri==null){
-                        DiagnosticLogs.append(c,"PLAN_J_TRACE_PREFLIGHT $common")
-                        "Preflight passed: bounded trace transfer, hash and target packet coverage"
-                    }else{
-                        DiagnosticLogs.append(c,""+(if(!qualified)"PLAN_J_INCOMPLETE_TRACE" else if(mode==TraceMode.NATIVE_PROBE)"PLAN_J_PROBE_TRACE" else "PLAN_J_SYSTEM_TRACE")+" file=$name $common")
-                        savedFile=name;savedHash=hash;savedBytes=bytes;savedDuration=end-start
-                        name
+                }
+                fun export(gzip:Boolean){
+                    val name=baseName+if(gzip)".gz" else ""
+                    val uri=checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
+                        put(MediaStore.MediaColumns.DISPLAY_NAME,name)
+                        put(MediaStore.MediaColumns.MIME_TYPE,if(gzip)"application/gzip" else "application/octet-stream")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH,profile?.let{"Download/Pitwall/Benchmark/$it/"}?:"Download/Pitwall/")
+                        put(MediaStore.MediaColumns.IS_PENDING,1)
+                    })){"Could not create trace file"}
+                    try{
+                        checkNotNull(resolver.openOutputStream(uri,"w")).use{output->
+                            if(gzip)PlanJDiagnosticCompression.gzip(output).use{copyRaw(it)}
+                            else copyRaw(output)
+                        }
+                        phase=if(gzip)"VERIFY_GZIP" else "VERIFY_RAW"
+                        val verifyDeadline=SystemClock.elapsedRealtime()+maxOf(60_000L,expectedBytes/1024L)
+                        var nextHeartbeat=0L
+                        val verifyActive:()->Unit={
+                            activeUntil(verifyDeadline)
+                            val now=SystemClock.elapsedRealtime()
+                            if(now>=nextHeartbeat){
+                                val state=poll(binder,token)
+                                check(state.getString("state") in setOf("READY","INCOMPLETE")&&state.getInt("servicePid")==servicePid&&state.getInt("pid")==android.os.Process.myPid()){"Trace identity changed during verification"}
+                                nextHeartbeat=now+5000L
+                            }
+                        }
+                        val compressed=if(gzip)PlanJDiagnosticCompression.verify(
+                            {checkNotNull(resolver.openInputStream(uri))},rawProof,
+                            PlanJDiagnosticCompression.COMPRESSED_TRACE_MAX,verifyActive).compressed
+                        else{
+                            val actual=checkNotNull(resolver.openInputStream(uri)).use{
+                                PlanJDiagnosticCompression.digest(it,expectedBytes,checkActive=verifyActive)
+                            }
+                            check(actual==rawProof){"Raw fallback hash mismatch"};null
+                        }
+                        check(!traceCancelled.get()){"Trace cancelled before publication"}
+                        check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
+                        savedFile=name;savedHash=expectedHash;savedBytes=expectedBytes;savedDuration=end-start
+                        savedCompressedBytes=compressed?.bytes?:0L;savedCompressedHash=compressed?.sha256
+                    }catch(e:Exception){
+                        runCatching{resolver.delete(uri,null,null)}
+                        throw e
                     }
-                }catch(e:Exception){if(uri!=null)runCatching{resolver.delete(uri,null,null)};throw e}
-                if(!qualified)error("Incomplete trace preserved: $savedFile; $lastDetail")
-                if(uri==null)"Preflight passed: bounded trace transfer, hash and target packet coverage" else name
+                }
+                val preflightOnly=mode==TraceMode.PREFLIGHT&&qualified
+                run{
+                    try{export(true)}catch(e:Exception){
+                        check(!traceCancelled.get()){"Trace cancelled during compression"}
+                        // One bounded raw fallback if gzip export fails. Keep
+                        // the shell original until a verified publication exists.
+                        DiagnosticLogs.append(c,"PLAN_J_TRACE_COMPRESSION_FAILED token=$token reason="+DiagnosticRedaction.redact(e.javaClass.simpleName+": "+e.message.orEmpty()).take(300))
+                        phase="RAW_FALLBACK"
+                        export(false)
+                    }
+                }
+                phase="RELEASE"
+                rpc(binder,PitwallShellDiagnosticsService.RELEASE,token);released=true
+                val hash=expectedHash
+                val common="mode=${mode.name} token=$token bytes=$expectedBytes sha256=$hash pid=${android.os.Process.myPid()} servicePid=$servicePid startUptimeMs=$start endUptimeMs=$end producer=$producer sourceSha=${BuildConfig.SOURCE_SHA} coverage=$coverage compression=${if(savedCompressedHash==null)"none" else "gzip"} compressedBytes=$savedCompressedBytes compressedSha256=${savedCompressedHash?:"NONE"} qualification=${if(qualified)"TARGET_PACKET_COVERAGE_HOST_REVIEW_REQUIRED" else "INCOMPLETE_NOT_RANKED"}"
+                if(preflightOnly){
+                    DiagnosticLogs.append(c,"PLAN_J_TRACE_PREFLIGHT file=$savedFile $common")
+                    "Preflight passed: trace export, hash and target packet coverage · $savedFile"
+                }else{
+                    DiagnosticLogs.append(c,(if(!qualified)"PLAN_J_INCOMPLETE_TRACE" else if(mode==TraceMode.NATIVE_PROBE)"PLAN_J_PROBE_TRACE" else "PLAN_J_SYSTEM_TRACE")+" file=$savedFile $common")
+                    if(!qualified)error("Incomplete trace preserved: $savedFile; $lastDetail")
+                    checkNotNull(savedFile)
+                }
             }
             // If a transaction fails, cancel and retire the shell job before allowing another stage.
             if(started&&!released){
@@ -261,7 +311,7 @@ internal object ShizukuDiagnostics{
             if(result.isFailure)DiagnosticLogs.append(c,"PLAN_J_TRACE_FAILURE mode=${mode.name} token=$token actualDurationMs=$savedDuration bytes=$savedBytes file=${savedFile?:"NONE"} detail=$detail")
             main.post{
                 traceActive=false;busy.set(false)
-                lastTraceOutcome=TraceOutcome(mode,result.isSuccess,detail,savedFile,savedHash,savedBytes,savedDuration)
+                lastTraceOutcome=TraceOutcome(mode,result.isSuccess,detail,savedFile,savedHash,savedBytes,savedDuration,savedCompressedBytes,savedCompressedHash)
                 status=if(result.isSuccess) {
                     if(mode==TraceMode.PREFLIGHT)detail else "${mode.label} saved; target packet coverage passed; host review required"
                 } else "${mode.label} trace failed: ${detail.take(180)}"

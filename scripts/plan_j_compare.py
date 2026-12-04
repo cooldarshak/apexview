@@ -8,6 +8,7 @@ import math
 import statistics
 from collections import defaultdict
 from pathlib import Path
+from plan_j_archive import open_log
 import plan_j_physical as physical
 import plan_i_physical as identity
 import check_pitwall_diagnostic_bundle as diag
@@ -40,7 +41,7 @@ def read_capture(root,row):
     require(expected_hashes==actual_hashes,"missing or changed raw app log seal")
     def lines():
         for path in paths:
-            with path.open(encoding="utf-8",errors="strict") as stream:yield from stream
+            with open_log(path) as stream:yield from stream
     if row.get("bundle"):
         bundle=identity.safe_path(root,row["bundle"])
         meta=diag.manifest(bundle/"manifest.txt")

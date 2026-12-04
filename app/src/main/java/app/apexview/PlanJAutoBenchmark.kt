@@ -108,11 +108,11 @@ internal object PlanJAutoBenchmark {
     private fun stageLogPresent(context:Context,stage:SavedStage):Boolean{
         // Verify every original segment prefix. Appended bytes are allowed.
         return stage.logs.isNotEmpty()&&stage.logs.all{proof->runCatching{
-            checkNotNull(context.contentResolver.openInputStream(android.net.Uri.parse(proof.uri))).use{
+            PlanJCompressedLogs.open(context,android.net.Uri.parse(proof.uri)).use{
                 PlanJBenchmarkSafety.prefixHash(it,proof.bytes)==proof.sha256
             }
         }.getOrDefault(false)}&&stage.logs.asReversed().any{proof->runCatching{
-            context.contentResolver.openInputStream(android.net.Uri.parse(proof.uri))?.bufferedReader()?.useLines{lines->
+            PlanJCompressedLogs.open(context,android.net.Uri.parse(proof.uri)).bufferedReader().useLines{lines->
                 lines.any{line->line.substringAfter("PLAN_J_AUTO_STEP_END ","").takeIf{it.startsWith("{")}?.let{
                     runCatching{JSONObject(it).toString()==stage.record.toString()}.getOrDefault(false)
                 }==true}
@@ -145,12 +145,16 @@ internal object PlanJAutoBenchmark {
             val uri=resolver.query(collection,arrayOf(android.provider.BaseColumns._ID,MediaStore.MediaColumns.SIZE),
                 "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
                 arrayOf(file),null)?.use{c->
-                if(!c.moveToFirst()||c.getLong(1)!=bytes)null else{
+                if(!c.moveToFirst()||c.getLong(1)!=(if(file.endsWith(".gz"))row.optLong("traceCompressedBytes") else bytes))null else{
                     val found=android.content.ContentUris.withAppendedId(collection,c.getLong(0))
                     if(c.moveToNext())null else found
                 }
             }?:return false
-            sha256(checkNotNull(resolver.openInputStream(uri)))==hash
+            if(file.endsWith(".gz")){
+                val proof=PlanJDiagnosticCompression.verify({checkNotNull(resolver.openInputStream(uri))},
+                    PlanJDiagnosticCompression.Digest(bytes,hash),PlanJDiagnosticCompression.COMPRESSED_TRACE_MAX)
+                proof.compressed.bytes==row.optLong("traceCompressedBytes")&&proof.compressed.sha256==row.optString("traceCompressedSha256")
+            }else sha256(checkNotNull(resolver.openInputStream(uri)))==hash
         }.getOrDefault(false)
     }
     private fun measurementKey(step:PlanJAutoSchedule.Step)=when(step){
@@ -352,7 +356,7 @@ internal object PlanJAutoBenchmark {
                 val dispatch=app.benchmarkSeekDispatch
                 val owner=app.benchmarkPlaybackOwner
                 var altered=false
-                await((step.seconds+180)*1000L+PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L,"Trace completion timed out"){
+                await((step.seconds+180)*1000L+4*maxOf(60_000L,PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L)+30_000L,"Trace completion timed out"){
                     if(app.benchmarkSeekDispatch!=dispatch||app.benchmarkPlaybackOwner!==owner||app.layoutSheetOpen||app.chromeVisible)altered=true
                     ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive
                 }
@@ -434,10 +438,10 @@ internal object PlanJAutoBenchmark {
                     val mode=ShizukuDiagnostics.TraceMode.PREFLIGHT
                     if(!ShizukuDiagnostics.startTrace(context,mode,currentProfile))throw Stop("Diagnostic preflight could not start: "+ShizukuDiagnostics.status)
                     try{
-                        await((mode.seconds+180)*1000L+PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L,"Diagnostic preflight timed out"){ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive}
+                        await((mode.seconds+180)*1000L+4*maxOf(60_000L,PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L)+30_000L,"Diagnostic preflight timed out"){ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive}
                     }catch(e:StageFailure){throw Stop(e.message.orEmpty())}
                     val probe=checkNotNull(ShizukuDiagnostics.lastTraceOutcome)
-                    event("PREFLIGHT","passed" to probe.saved,"detail" to probe.detail)
+                    event("PREFLIGHT","passed" to probe.saved,"detail" to probe.detail,"traceFile" to probe.file,"traceBytes" to probe.bytes,"traceSha256" to probe.sha256,"traceCompressedBytes" to probe.compressedBytes,"traceCompressedSha256" to probe.compressedSha256)
                     if(!probe.saved)throw Stop("Diagnostic preflight failed: "+probe.detail.take(250))
                     preflightPassed=true
                     settle(PlanJAutoSchedule.ANCHOR_MS)
@@ -449,12 +453,12 @@ internal object PlanJAutoBenchmark {
                         if(!ShizukuDiagnostics.startTrace(context,mode,currentProfile)){
                             failures++;finish="VERIFICATION_FAILED: "+ShizukuDiagnostics.status;break
                         }
-                        await((mode.seconds+180)*1000L+PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L,"Verification timed out"){
+                        await((mode.seconds+180)*1000L+4*maxOf(60_000L,PitwallShellDiagnosticsService.traceLimit(mode.code)/1024L)+30_000L,"Verification timed out"){
                             ShizukuDiagnostics.lastTraceOutcome?.mode==mode&&!ShizukuDiagnostics.operationActive
                         }
                         val result=checkNotNull(ShizukuDiagnostics.lastTraceOutcome)
                         event("PROBE","mode" to mode.name,"passed" to result.saved,"detail" to result.detail,
-                            "traceFile" to result.file,"traceBytes" to result.bytes,"actualDurationMs" to result.durationMs)
+                            "traceFile" to result.file,"traceBytes" to result.bytes,"traceSha256" to result.sha256,"traceCompressedBytes" to result.compressedBytes,"traceCompressedSha256" to result.compressedSha256,"actualDurationMs" to result.durationMs)
                         if(!result.saved){failures++;finish="VERIFICATION_FAILED: "+mode.label;break}
                     }
                     if(failures==0)finish="VERIFICATION_PASSED"
@@ -468,7 +472,14 @@ internal object PlanJAutoBenchmark {
                     if(prior!=null&&prior.record.optString("measurementKey")==measurementKey(step)&&prior.route==actualRoute()&&prior.record.optLong("startPositionMs") in PlanJAutoSchedule.ANCHOR_MS..(PlanJAutoSchedule.ANCHOR_MS+35_000L)){
                         val priorTrace=step in setOf(PlanJAutoSchedule.Step.NATIVE,PlanJAutoSchedule.Step.JAVA,PlanJAutoSchedule.Step.SYSTEM)
                         val available=withContext(Dispatchers.IO){
-                            stageLogPresent(context,prior)&&(!priorTrace||tracePresent(context,prior.record))
+                            val valid=stageLogPresent(context,prior)&&(!priorTrace||tracePresent(context,prior.record))
+                            if(valid&&!ShizukuDiagnostics.operationActive&&!DiagnosticLogs.planJWindowBusy){
+                                val activeUris=DiagnosticLogs.benchmarkSegments().toSet()
+                                prior.logs.map{android.net.Uri.parse(it.uri)}.distinct().filter{it !in activeUris}.forEach{
+                                    runCatching{PlanJCompressedLogs.compress(context,it)}
+                                }
+                            }
+                            valid
                         }
                         guard()
                         if(available){
@@ -479,7 +490,9 @@ internal object PlanJAutoBenchmark {
                                 "captureId" to prior.record.optString("captureId").takeUnless{it=="null"||it.isBlank()},
                                 "traceFile" to prior.record.optString("traceFile").takeUnless{it=="null"||it.isBlank()},
                                 "traceSha256" to prior.record.optString("traceSha256").takeUnless{it=="null"||it.isBlank()},
-                                "traceBytes" to prior.record.optLong("traceBytes").takeIf{it>0},"route" to prior.route,
+                                "traceBytes" to prior.record.optLong("traceBytes").takeIf{it>0},
+                                "traceCompressedBytes" to prior.record.optLong("traceCompressedBytes").takeIf{it>0},
+                                "traceCompressedSha256" to prior.record.optString("traceCompressedSha256").takeUnless{it=="null"||it.isBlank()},"route" to prior.route,
                                 "startPositionMs" to prior.record.optLong("startPositionMs"),"measurementKey" to prior.record.optString("measurementKey"),"origin" to prior.origin,"originRecord" to prior.record,
                                 "originLogProofs" to JSONArray(prior.logs.map{JSONObject().put("bytes",it.bytes).put("sha256",it.sha256)}),
                                 "qualification" to "REUSED_NOT_RANKED")
@@ -522,7 +535,8 @@ internal object PlanJAutoBenchmark {
                     val route=actualRoute()
                     val row=event("STEP_END","durationSeconds" to step.seconds,"actualDurationMs" to actualDuration,"stageElapsedMs" to (SystemClock.elapsedRealtime()-stageStarted),
                         "measurementKey" to measurementKey(step),"startPositionMs" to actualStartPosition,"saved" to result.first,"detail" to result.second,"captureId" to currentCapture,"positionMs" to app.castFramePositionMs,
-                        "traceFile" to currentTrace?.file,"traceSha256" to currentTrace?.sha256,"traceBytes" to currentTrace?.bytes,"route" to route,
+                        "traceFile" to currentTrace?.file,"traceSha256" to currentTrace?.sha256,"traceBytes" to currentTrace?.bytes,"traceCompressedBytes" to currentTrace?.compressedBytes?.takeIf{it>0},
+                        "traceCompressedSha256" to currentTrace?.compressedSha256,"route" to route,
                         "thermal" to power?.currentThermalStatus,"batteryPercent" to battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
                         "qualification" to if(result.first)"SAVED_NOT_RANKED" else "FAILED_NOT_RANKED")
                     stageOpen=false

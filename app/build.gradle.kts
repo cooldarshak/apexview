@@ -74,7 +74,7 @@ androidComponents {
 // remain conservative invalidators. Measurement contract revisions below must
 // be bumped for any change to the corresponding collection semantics.
 val planJWorkloadKey = run {
-    val excluded = setOf("PlanJAutoBenchmark.kt", "PlanJBenchmarkSafety.kt",
+    val excluded = setOf("PlanJAutoBenchmark.kt", "PlanJBenchmarkSafety.kt", "PlanJDiagnosticCompression.kt", "PlanJCompressedLogs.kt",
         "PitwallShellDiagnosticsService.kt", "ShizukuDiagnostics.kt", "PlanJTraceCoverage.kt",
         "DiagnosticLogs.kt", "PlanJBatteryCapture.kt", "PlanJBatteryEvidence.kt")
     val digest = MessageDigest.getInstance("SHA-256")

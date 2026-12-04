@@ -6,6 +6,7 @@ Use Perfetto and exact-build symbols for allocation-site attribution.
 import argparse
 import collections
 import io
+import gzip
 import pathlib
 import zipfile
 
@@ -155,10 +156,10 @@ def main():
                 with archive.open(traces[0]) as stream:
                     quality = inspect_heap_quality(stream, args.pid)
     else:
-        with args.trace.open("rb") as stream:
+        with (gzip.open(args.trace,"rb") if args.trace.name.endswith(".gz") else args.trace.open("rb")) as stream:
             counts = inspect(stream)
         if args.strict_heap:
-            with args.trace.open("rb") as stream:
+            with (gzip.open(args.trace,"rb") if args.trace.name.endswith(".gz") else args.trace.open("rb")) as stream:
                 quality = inspect_heap_quality(stream, args.pid)
     print("packets=%d profile_packets=%d compressed_packets=%d" %
           tuple(counts[k] for k in ("packets", "profile_packets", "compressed_packets")))

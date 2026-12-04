@@ -11,6 +11,7 @@ import json
 import math
 import re
 from pathlib import Path
+from plan_j_archive import open_log
 
 TOKEN = re.compile(r"\b(captureId|uptimeMs|generation|requested|canonical|customCase|status|scope|inactive|feeds|requestedFeeds|decoder|requestedDecoder|requestedQuality|softwareDrm|layout|map|speed|playing|chrome|towerRequested|requestedScope|mapOpacity|towerOpacity|mapGeometry|towerGeometry|audio|captions|rustRequested)=([^\s]+)")
 SOURCES = {"ENERGY_COUNTER": "energyCounter",
@@ -309,7 +310,7 @@ def main():
     args = parser.parse_args()
     def lines():
         for path in args.logs:
-            with path.open(encoding="utf-8", errors="replace") as stream:
+            with open_log(path, errors="replace") as stream:
                 yield from stream
     output = audit(lines(), args.minimum_ms)
     output["files"] = [{"file": p.name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in args.logs]

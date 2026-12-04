@@ -53,3 +53,8 @@ Under Download/Pitwall/Benchmark, each J-MOB-00 through J-MOB-06 directory conta
 
 
 **Current trace ceiling:** 1 GiB per native, Java and system trace, including probes; supersedes earlier caps. Full capture durations remain 90/25/60 seconds and verification 35/25/5 seconds. Allow at least 2.125 GiB free before each trace (two file copies plus headroom); total exported advanced traces can reach 21 GiB across all seven renderers, plus logs. Actual size varies. Keep enough space; the benchmark preserves prior completed stages if storage runs low.
+
+
+## D27: compressed evidence
+
+Advanced recordings (including verification probes) now export as .pftrace.gz in the renderer folder, unless a verified raw fallback is needed. The 1 GiB limit applies to uncompressed trace data; recording durations are unchanged. Closed renderer log segments become .log.gz with .integrity.json sidecars. Keep the archives, sidecars, PARTIAL/COMPLETE manifests and run summary together. Raw and compressed sizes and SHA-256 are distinct. Existing raw files remain readable; do not manually decompress or delete files to resume. The raw log is retained if compression fails; active logs are never compressed. Actual storage savings vary. Host plan_j_trace_export.py, plan_j_physical.py and plan_j_compare.py read gzip evidence directly.
