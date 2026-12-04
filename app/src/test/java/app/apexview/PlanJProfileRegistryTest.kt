@@ -45,5 +45,7 @@ class PlanJProfileRegistryTest {
         assertTrue(PlanJProfileRegistry.Vector(instancing=true).dependencyErrors().isNotEmpty())
         assertTrue(PlanJProfileRegistry.Vector(combinedRaw=true).dependencyErrors().isNotEmpty())
         assertTrue(PlanJProfileRegistry.Vector(plainTower=true).dependencyErrors().isNotEmpty())
+        assertTrue(PlanJProfileRegistry.Vector(retainCircuit=false,retainMapEvents=false).productionErrors().isEmpty())
+        assertTrue(PlanJProfileRegistry.Vector(map=PlanJProfileRegistry.MapBackend.GLES,raw=true,fullRawMap=true,retainCircuit=false).productionErrors().isNotEmpty())
     }
 }

@@ -22,7 +22,7 @@ internal fun planJCombinedAdmission(app:AppState,vector:PlanJProfileRegistry.Vec
         app.layoutMode==LayoutMode.TILE_TEST||app.arranging||app.chromeVisible||app.inPip)return null
     val panels=ArrayList<PlanJRect>(2)
     if("map" in roles){
-        if(!app.combinedOverlaysDocked||planJMapHostReason(app,false)!=null)return null
+        if(planJMapHostReason(app,false)!=null)return null
         val m=app.activeMapPanel;panels+=PlanJRect(m.x,m.y,m.w,m.h)
     }
     if("tower" in roles){

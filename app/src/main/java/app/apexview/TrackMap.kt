@@ -1012,13 +1012,16 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
             var changed = 0
-            if (staticValidity.needsRecord(circuit, pixelWidth, pixelHeight)) {
-                staticLayer.record(density = this, layoutDirection = layoutDirection,
-                    size = IntSize(pixelWidth, pixelHeight)) { circuit(1f) }
-                staticValidity.markRecorded(circuit, pixelWidth, pixelHeight)
-                changed = 1
-            } else staticValidity.markReplayed()
-            drawLayer(staticLayer)
+            if(planJ?.vector?.retainCircuit==false){circuit(1f);changed=1}
+            else{
+                if (staticValidity.needsRecord(circuit, pixelWidth, pixelHeight)) {
+                    staticLayer.record(density = this, layoutDirection = layoutDirection,
+                        size = IntSize(pixelWidth, pixelHeight)) { circuit(1f) }
+                    staticValidity.markRecorded(circuit, pixelWidth, pixelHeight)
+                    changed = 1
+                } else staticValidity.markReplayed()
+                drawLayer(staticLayer)
+            }
             staticProbe.record(System.nanoTime() - start, timing.corners.size, changed)
         }
         // The transient flag remains BELOW pit annotations and moving cars.
@@ -1038,6 +1041,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
             var changed = 0
+            if(planJ?.vector?.retainMapEvents==false){events(1f);changed=1}
+            else{
             if (eventValidity.needsRecord(eventKey, w, h)) {
                 eventLayer.record(density = this, layoutDirection = layoutDirection,
                     size = IntSize(w, h)) {
@@ -1047,6 +1052,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 changed = 1
             } else eventValidity.markReplayed()
             drawLayer(eventLayer)
+            }
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
         if (foregroundMode != TrackForegroundMode.STATIC_ONLY && markerScene != null) {
@@ -1815,13 +1821,16 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             val pixelWidth = size.width.toInt().coerceAtLeast(1)
             val pixelHeight = size.height.toInt().coerceAtLeast(1)
             var changed = 0
-            if (staticValidity.needsRecord(circuit, pixelWidth, pixelHeight)) {
-                staticLayer.record(density = this, layoutDirection = layoutDirection,
-                    size = IntSize(pixelWidth, pixelHeight)) { circuit(1f) }
-                staticValidity.markRecorded(circuit, pixelWidth, pixelHeight)
-                changed = 1
-            } else staticValidity.markReplayed()
-            drawLayer(staticLayer)
+            if(planJ?.vector?.retainCircuit==false){circuit(1f);changed=1}
+            else{
+                if (staticValidity.needsRecord(circuit, pixelWidth, pixelHeight)) {
+                    staticLayer.record(density = this, layoutDirection = layoutDirection,
+                        size = IntSize(pixelWidth, pixelHeight)) { circuit(1f) }
+                    staticValidity.markRecorded(circuit, pixelWidth, pixelHeight)
+                    changed = 1
+                } else staticValidity.markReplayed()
+                drawLayer(staticLayer)
+            }
             staticProbe.record(System.nanoTime() - start, timing.corners.size, changed)
         }
         if (!fullVisible && flags.track.ending) {
@@ -1840,6 +1849,8 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             val w = size.width.toInt().coerceAtLeast(1)
             val h = size.height.toInt().coerceAtLeast(1)
             var changed = 0
+            if(planJ?.vector?.retainMapEvents==false){events(1f);changed=1}
+            else{
             if (eventValidity.needsRecord(eventKey, w, h)) {
                 eventLayer.record(density = this, layoutDirection = layoutDirection,
                     size = IntSize(w, h)) {
@@ -1849,6 +1860,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 changed = 1
             } else eventValidity.markReplayed()
             drawLayer(eventLayer)
+            }
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
         if (markerScene != null) {

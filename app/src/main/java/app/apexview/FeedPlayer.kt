@@ -433,7 +433,8 @@ class FeedPlayer(
 
     private fun playbackEvent(event: String, detail: String) {
         if (DiagnosticLogs.recording) {
-            Log.i("PitwallPlayback", "feed=$diagnosticId uptimeMs=${android.os.SystemClock.elapsedRealtime()} event=$event $detail")
+            val window=PlanJCaptureScope.id?.let{" planJCaptureId=$it"}.orEmpty()
+            Log.i("PitwallPlayback", "feed=$diagnosticId uptimeMs=${android.os.SystemClock.elapsedRealtime()} event=$event $detail$window")
         }
     }
 

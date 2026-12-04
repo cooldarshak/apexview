@@ -444,6 +444,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     @Volatile private var failed = false
     private var rendered = 0L
     private var lastLogNs = 0L
+    private var lastPlanJStageCaptureId:String?=null
     private var lastPipelineWindowRevision = -1L
     private fun pipelineHealthy(): Boolean =
         codecCorrelation?.allowsAcceleratedOutput(System.nanoTime()) == true
@@ -999,6 +1000,20 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 "bufferQueueStage=${SceneBufferQueueEvidence.stage(metrics.latched, metrics.presented, metrics.callbackGaps, metrics.slowSwaps, metrics.unavailableDraws)} " +
                 "bufferQueuePlatformDepth=NOT_MEASURED " +
                 "gpuSubmitNotGpuCompletion=true physicalPresentation=NOT_MEASURED")
+            val captureId=app.apexview.PlanJCaptureScope.id
+            if(captureId!=null&&captureId==lastPlanJStageCaptureId&&lastLogNs>0L){
+                // Compact dedicated log; do not depend on the platform logcat
+                // message size limit for the older verbose scene summary.
+                Log.i("PitwallPlanJ","PLAN_J_VIDEO_STAGE captureId=$captureId uptimeMs=${android.os.SystemClock.elapsedRealtime()} intervalMs=${(now-lastLogNs)/1_000_000L} "+
+                    "owner=$graphicsOwnerId epoch=$surfaceEpoch route=TEXTURE latched=${metrics.latched} uniqueSubmits=${metrics.presented} "+
+                    "maxGapMs=${metrics.maxDisplayGapMs} maxLatchMs=${metrics.maxLatchMs} maxSwapMs=${metrics.maxSwapMs} "+
+                    "callbackGaps=${metrics.callbackGaps} duplicateDraws=${metrics.noNewVideoDraws} deferrals=${metrics.pacingDeferrals} "+
+                    "unavailableDraws=${metrics.unavailableDraws} timestampRegressions=${metrics.surfaceTimestampRegressions} "+
+                    "codecCallbacks=${correlation?.codecFrames?:-1L} codecMatchedLatches=${correlation?.matchedLatches?:-1L} "+
+                    "latchP95Ms=${metrics.latchDurations.percentileUpperMs(95)} submitP95Ms=${metrics.glDrawDurations.percentileUpperMs(95)} "+
+                    "swapP95Ms=${metrics.eglSwapDurations.percentileUpperMs(95)} physicalPresentation=UNKNOWN")
+            }
+            lastPlanJStageCaptureId=captureId
             lastLogNs = now
         }
         return DrawTiming(swapStarted - drawStarted, swapCompleted - swapStarted, newAsyncVideo)
@@ -1077,7 +1092,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         displayClock = null
         frameDemand.reset()
         cadenceGate.reset()
-        lastLogNs = 0L
+        lastLogNs = 0L;lastPlanJStageCaptureId=null
         lastPipelineWindowRevision = -1L
         val endedCapture = castSession
         steps.run("baked-cast") { stopBakedCastOnGl() }

@@ -14,6 +14,7 @@ internal object PlanJPlaybackEvidence {
         val captureId=DiagnosticLogs.activePlanJWindowId?:return
         val row=JSONObject().put("schema",1).put("captureId",captureId).put("elapsedMs",SystemClock.elapsedRealtime())
             .put("pid",android.os.Process.myPid()).put("build",BuildConfig.BUILT_AT)
+            .put("sourceSha",BuildConfig.SOURCE_SHA)
             .put("versionCode",BuildConfig.VERSION_CODE).put("versionName",BuildConfig.VERSION_NAME)
             .put("package",view.context.packageName)
             .put("model",Build.MODEL).put("sdk",Build.VERSION.SDK_INT)
@@ -47,6 +48,7 @@ internal object PlanJPlaybackEvidence {
             val counters=player.videoDecoderCounters
             counters?.ensureUpdated()
             feeds.put(JSONObject().put("index",index).put("contentId",tile.contentId)
+                .put("feedOwner",System.identityHashCode(feed))
                 .put("playerOwner",System.identityHashCode(player)).put("counterOwner",counters?.let{System.identityHashCode(it)}?:JSONObject.NULL)
                 .put("channelId",tile.channel.channelId)
                 .put("requested",app.settings.videoQualityForFeed(label).name)
@@ -63,7 +65,10 @@ internal object PlanJPlaybackEvidence {
                 .put("decoderHardware",feed.activeVideoDecoderHardware)
                 .put("showingVideo",feed.showingVideo)
                 .put("playing",player.isPlaying).put("state",player.playbackState)
+                .put("bufferedDurationMs",player.totalBufferedDuration)
+                .put("firstFrame",feed.hasRenderedFirstFrame)
                 .put("rendered",counters?.renderedOutputBufferCount?:JSONObject.NULL)
+                .put("skipped",counters?.skippedOutputBufferCount?:JSONObject.NULL)
                 .put("dropped",counters?.droppedBufferCount?:JSONObject.NULL)
                 .put("hidden",tile.protectedCompositionHidden)
                 .put("coolingOff",tile.coolingOff).put("heldForSpeed",tile.heldForSpeed)

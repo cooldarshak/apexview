@@ -110,6 +110,8 @@ android {
         }
         buildConfigField("String", "CAST_RECEIVER_APP_ID", "\"$castReceiverId\"")
         buildConfigField("String", "BUILT_AT", "\"$builtAt\"")
+        val sourceSha = System.getenv("GITHUB_SHA")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "UNKNOWN"
+        buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
         buildConfigField("boolean", "HUD_SWAPPY_PROOF", hudSwappyProof.toString())
         // Where updates come from (owner/repo on GitHub). A fork points this at its own releases.
         buildConfigField("String", "UPDATE_REPO", "\"cooldarshak/apexview\"")

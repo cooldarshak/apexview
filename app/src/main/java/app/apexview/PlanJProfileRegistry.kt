@@ -29,6 +29,8 @@ internal object PlanJProfileRegistry {
         val damage: Boolean = false,
         val swappy: Boolean = false,
         val adpf: Boolean = false,
+        val retainCircuit: Boolean = true,
+        val retainMapEvents: Boolean = true,
     ) {
         val mapHosted get()=panel==PanelStrategy.MAP_ONLY || panel==PanelStrategy.SEPARATE || panel==PanelStrategy.COMBINED
         fun rawFor(role:String)=raw && if(role=="map")map==MapBackend.GLES else tower==TowerBackend.GLES
@@ -36,6 +38,7 @@ internal object PlanJProfileRegistry {
             if (instancing && !atlas) add("INSTANCING_REQUIRES_ATLAS")
             if (plainMap && map != MapBackend.NATIVE) add("PLAIN_MAP_REQUIRES_NATIVE")
             if (plainTower && tower != TowerBackend.NATIVE) add("PLAIN_TOWER_REQUIRES_NATIVE")
+            if (fullRawMap && (!retainCircuit || !retainMapEvents)) add("FULL_RAW_MAP_REQUIRES_RETAINED_RASTER_LAYERS")
             if (fullRawMap && (!raw || map != MapBackend.GLES)) add("FULL_RAW_MAP_REQUIRES_RAW_GLES")
             if (fullRawTower && (!raw || tower != TowerBackend.GLES)) add("FULL_RAW_TOWER_REQUIRES_RAW_GLES")
             if (combinedRaw && (!fullRawMap || !fullRawTower)) add("COMBINED_RAW_REQUIRES_BOTH_FULL_RAW")
@@ -51,6 +54,8 @@ internal object PlanJProfileRegistry {
             if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE,PanelStrategy.COMBINED) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
             val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
             if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
+            if (fullTowerRedraw && tower !in setOf(TowerBackend.COMPOSE,TowerBackend.HWUI)) add("FULL_TOWER_REDRAW_REQUIRES_COMPOSE_ROWS")
+            if (fineTower && tower==TowerBackend.COMPOSE) add("FINE_SPRITE_TOWER_REQUIRES_SPRITE_BACKEND")
         }
     }
     enum class Kind { LEGACY, FIXED, DESIGN_PENDING, CUSTOM }

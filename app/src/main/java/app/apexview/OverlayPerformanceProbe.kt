@@ -18,6 +18,11 @@ internal class OverlayPerformanceProbe(
     private var duration = 0L
     private var slowest = 0L
     private var windowId:String?=null
+    private var lastMediaTime:Long?=null
+    private var lastFreshAt=0L
+    private var fresh=0L
+    private var maxFreshGap=0L
+    private var backwards=0L
 
     fun record(durationNs: Long, count: Int, changedCount: Int, seekCount: Long = 0, mediaTimeMs: Long? = null) {
         PlanIHudTrace.record(owner,durationNs,count,changedCount,mediaTimeMs)
@@ -25,6 +30,11 @@ internal class OverlayPerformanceProbe(
         val capture=PlanJCaptureScope.id
         if(capture!=windowId){reset(now);windowId=capture}
         if (startedMs == Long.MIN_VALUE) startedMs = now
+        if(capture!=null&&mediaTimeMs!=null&&mediaTimeMs!=lastMediaTime){
+            val previous=lastMediaTime
+            if(previous!=null){if(mediaTimeMs<previous)backwards++ else maxFreshGap=maxOf(maxFreshGap,now-lastFreshAt)}
+            lastMediaTime=mediaTimeMs;lastFreshAt=now;fresh++
+        }
         samples++
         entities += count.coerceAtLeast(0)
         changed += changedCount.coerceAtLeast(0)
@@ -61,12 +71,13 @@ internal class OverlayPerformanceProbe(
         report("OVERLAY_5S owner=$owner samples=$samples meanObjects=" + (entities / samples) +
             " changed=$changed seeks=$seeks meanUs=" + (duration / samples / 1_000L) +
             " p95BucketUpperUs=$upper maxUs=" + (slowest / 1_000L)+
-            (windowId?.let{" planJCaptureId=$it uptimeMs=${android.os.SystemClock.elapsedRealtime()} intervalMs=${now-startedMs} binsUs250_500_1000_2000_4000_8000_16000_32000="+buckets.joinToString(",")}?:""))
+            (windowId?.let{" planJCaptureId=$it uptimeMs=${android.os.SystemClock.elapsedRealtime()} intervalMs=${now-startedMs} freshMediaSamples=$fresh maxFreshGapMs=$maxFreshGap backwardsMedia=$backwards binsUs250_500_1000_2000_4000_8000_16000_32000="+buckets.joinToString(",")}?:""))
         reset(now)
     }
     private fun reset(now:Long){
         buckets.fill(0)
         samples = 0; entities = 0; changed = 0; seeks = 0
         duration = 0; slowest = 0; startedMs = now
+        lastMediaTime=null;lastFreshAt=0L;fresh=0L;maxFreshGap=0L;backwards=0L
     }
 }

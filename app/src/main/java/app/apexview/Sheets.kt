@@ -546,6 +546,8 @@ internal fun PlanJRenderingSettings(app:AppState){
         SwitchRow("GLES instancing",c.instancing){change(c.copy(instancing=it,atlas=c.atlas||it))}
         SwitchRow("Coordinated HUD clock and scheduling",c.coordinated){change(c.copy(coordinated=it))}
         SwitchRow("Fine tower sprite regions",c.fineTower){change(c.copy(fineTower=it))}
+        SwitchRow("Retain circuit display list",c.retainCircuit){change(c.copy(retainCircuit=it))}
+        SwitchRow("Retain map event display list",c.retainMapEvents){change(c.copy(retainMapEvents=it))}
         SwitchRow("Plain native map",c.plainMap){change(c.copy(plainMap=it))}
         SwitchRow("Plain native tower",c.plainTower){change(c.copy(plainTower=it))}
         SwitchRow("Full tower redraw",c.fullTowerRedraw){change(c.copy(fullTowerRedraw=it))}
