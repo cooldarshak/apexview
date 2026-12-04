@@ -114,7 +114,9 @@ def audit(lines, minimum_ms=120000):
             issues.append("BATTERY_SAMPLE_GAP")
         if any(r.get("plugged") != 0 or r.get("batteryStatus") != 3 for r in raw):
             issues.append("NOT_CONTINUOUS_DISCHARGE")
-        if not seal.get("sealed") or seal.get("dropped") != 0 or seal.get("status") != "QUALIFIED_GAUGE_WINDOW":
+        if seal.get("sealed") is not True or seal.get("dropped") != 0:
+            issues.append("INCOMPLETE_WINDOW_SEAL")
+        if seal.get("status") != "QUALIFIED_GAUGE_WINDOW":
             issues.append("UNQUALIFIED_GAUGE")
         source = seal.get("selectedSource")
         method = seal.get(SOURCES.get(source, ""), {})
@@ -151,11 +153,11 @@ def audit(lines, minimum_ms=120000):
         def in_window(rows,key):
             return [r for r in rows if raw and raw[0]["elapsedMs"]<=int(r[key])<=raw[-1]["elapsedMs"]]
         video=in_window(video,"elapsedMs");mem=in_window(mem,"uptimeMs")
-        if not video or video[0]["elapsedMs"]-raw[0]["elapsedMs"]>6000 or raw[-1]["elapsedMs"]-video[-1]["elapsedMs"]>6000 or any(not 0<b["elapsedMs"]-a["elapsedMs"]<=6000 for a,b in zip(video,video[1:])):
+        if not raw or not video or video[0]["elapsedMs"]-raw[0]["elapsedMs"]>6000 or raw[-1]["elapsedMs"]-video[-1]["elapsedMs"]>6000 or any(not 0<b["elapsedMs"]-a["elapsedMs"]<=6000 for a,b in zip(video,video[1:])):
             issues.append("VIDEO_COVERAGE_GAP")
         def workload(v):
-            return [v.get(k) for k in ("build","sourceSha","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","epoch","speed")]+[
-                [f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","audible","geometry")] for f in v["feeds"]]
+            return [v.get(k) for k in ("build","sourceSha","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","atlasRustRequested","archiveStitchingActual","networkType","epoch","speed")]+[
+                [f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","decoder","activeDecoders","drmKeysLoaded","audible","geometry")] for f in v["feeds"]]
         if video:
             if not str(video[0].get("model","")).upper().startswith("SM-S908") or video[0].get("sdk",0)<31 or not str(video[0].get("abi","")).startswith(("arm64","armeabi")):
                 issues.append("TARGET_DEVICE_UNCONFIRMED")
@@ -190,6 +192,7 @@ def audit(lines, minimum_ms=120000):
         for x in overlay_rows:
             if x.get("owner"):stages[x["owner"]].append(x)
         frame_count=sum(int(x.get("frames","0")) for x in frame_rows)
+        frame_coverage=sum(int(x.get("intervalMs","0")) for x in frame_rows if x.get("role")=="viewer")
         slow=sum(int(x.get("slow","0")) for x in frame_rows)
         missed=sum(int(x.get("missedReports","0")) for x in frame_rows)
         def integers(rows,key):
@@ -232,7 +235,7 @@ def audit(lines, minimum_ms=120000):
                 "maxGapMs":maximum(stage_rows,"maxGapMs"),"callbackGaps":total(stage_rows,"callbackGaps"),
                 "duplicateDraws":total(stage_rows,"duplicateDraws"),"unavailableDraws":total(stage_rows,"unavailableDraws"),
                 "timestampRegressions":total(stage_rows,"timestampRegressions"),"physicalPresentation":"UNKNOWN"}
-        active_feeds={str(f.get("feedOwner")) for v in video for f in v["feeds"] if f.get("showingVideo") and not f.get("hidden")}
+        active_feeds={str(f.get("feedOwner")) for v in video for f in v["feeds"] if f.get("activeDecoders",0)>0}
         event_rows=[x for x in event_rows if x.get("feed") in active_feeds]
         buffer_events=[x for x in event_rows if x.get("event")=="buffer-episode" and x.get("phase")=="REBUFFER"]
         # A steady window with every active player READY at both boundaries
@@ -259,7 +262,7 @@ def audit(lines, minimum_ms=120000):
             for v in video:
                 owners={}
                 for f in v["feeds"]:
-                    if f.get("hidden") or not f.get("showingVideo"):continue
+                    if f.get("activeDecoders",0)<=0:continue
                     owner=(f.get("playerOwner"),f.get("counterOwner"))
                     value=f.get(key)
                     if None in owner or not isinstance(value,int) or value<0:return None
@@ -285,7 +288,7 @@ def audit(lines, minimum_ms=120000):
                        "memoryStart":mem[0] if mem else None,"memoryEnd":mem[-1] if mem else None,
                        "elapsedStartMs":raw[0]["elapsedMs"] if raw else None,"elapsedEndMs":raw[-1]["elapsedMs"] if raw else None,
                        "pssKiB":{"start":pss[0],"end":pss[-1],"peak":max(pss),"median":__import__("statistics").median(pss),"p95":sorted(pss)[math.ceil(.95*len(pss))-1],"growth":pss[-1]-pss[0]} if pss else None,
-                       "cpuSingleCorePercent":cpu,"windowFrames":frame_count,"windowSlowFrames":slow,"windowMissedReports":missed,
+                       "cpuSingleCorePercent":cpu,"windowFrames":frame_count,"windowSlowFrames":slow,"windowMissedReports":missed,"windowCoverageMs":frame_coverage,
                        "overlayStages":stage_summary,"videoStage":scene_stage,"playbackEvents":playback_events,
                        "memoryCategories":memory_summary,"gc":gc_summary,
                        "decoderRenderedDelta":delta("rendered"),"decoderDroppedDelta":delta("dropped"),"decoderSkippedDelta":delta("skipped"),

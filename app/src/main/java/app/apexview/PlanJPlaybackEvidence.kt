@@ -33,6 +33,7 @@ internal object PlanJPlaybackEvidence {
             .put("cast",app.castingActive).put("singleScene",app.singleDecoderSceneActive||app.protectedRollingSceneActive)
             .put("route",when{app.protectedRollingSceneActive->"PROTECTED_ROLLING_ATLAS";app.singleDecoderSceneActive->"ARCHIVE_ATLAS";app.tiles.size==1->"SINGLE_FEED_PASSTHROUGH";else->"INDEPENDENT_PLAYERS"})
             .put("atlasRustRequested",app.settings.nativeRustStitching)
+            .put("archiveStitchingActual",app.singleDecoderScenePlayer?.archiveSceneSession?.let{if(it.sourceLabels.size==1)"PASSTHROUGH" else it.nativeStitchingDecision.actual.name}?:JSONObject.NULL)
             .put("networkType",runCatching{
                 val cm=view.context.getSystemService(android.net.ConnectivityManager::class.java)
                 val nc=cm?.getNetworkCapabilities(cm.activeNetwork)
@@ -59,6 +60,7 @@ internal object PlanJPlaybackEvidence {
                 .put("codedFps",format?.frameRate?.takeIf{it>0f}?.toDouble()?:JSONObject.NULL)
                 .put("codedBitrate",format?.bitrate?.takeIf{it>0}?:JSONObject.NULL)
                 .put("decoder",feed.activeVideoDecoderName?:JSONObject.NULL)
+                .put("activeDecoders",feed.activeVideoDecoderCount)
                 .put("softwareDrm",feed.usesSoftwareDrm)
                 .put("drmSecurityLevel",feed.planJDrmLevel?:JSONObject.NULL)
                 .put("drmKeysLoaded",feed.hasLoadedDrmKeys)

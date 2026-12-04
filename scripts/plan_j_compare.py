@@ -40,6 +40,9 @@ def read_capture(root,row):
     diag.verify(bundle)
     paths=[identity.safe_path(root,x) for x in row["logs"]]
     require(paths and len(set(paths))==len(paths),"missing or duplicate log paths")
+    expected_hashes=row.get("logSha256")
+    actual_hashes={str(x.relative_to(root.resolve())):diag.digest(x) for x in paths}
+    require(expected_hashes==actual_hashes,"missing or changed raw app log seal")
     def lines():
         for path in paths:
             with path.open(encoding="utf-8",errors="strict") as stream:yield from stream
@@ -69,6 +72,9 @@ def read_capture(root,row):
     require(row["displayPolicy"]!="120_ADAPTIVE" or (max(refresh)>=110 and float(start.get("configuredPeakHz") or 0)>=110),"120Hz adaptive not established")
     require(start.get("brightness",-1)>=0 and start.get("networkType") not in ("UNKNOWN",None),"brightness or network unknown")
     require(start.get("route") and start.get("decoderCount",0)>0,"decoder route unavailable")
+    require(start["decoderMode"]=="SINGLE" and start["decoderCount"]==1,"not the requested single decoder experiment")
+    if row["feeds"]>1:
+        require(start.get("route")=="ARCHIVE_ATLAS" and start.get("archiveStitchingActual")=="RUST","archive Rust route not established")
     require(all(f.get("actualWidth",0)>0 and f.get("actualHeight",0)>0 for f in start["feeds"]),"actual source format unavailable")
     require(b.get("startTempC") is not None and b.get("maxThermalStatus") is not None and b.get("startPercent") is not None,"battery/thermal state missing")
     require(c["cpuSingleCorePercent"] is not None and c["decoderRenderedDelta"] is not None and c["decoderDroppedDelta"] is not None,"missing CPU or decoder evidence")
@@ -83,9 +89,9 @@ def read_capture(root,row):
     # All selected/actual qualities, scene geometry, speed, display, audio, DRM
     # and network must match; epoch differs across intentional replay seeks.
     # Use explicit field names rather than relying on array shape for comparison.
-    keys=("build","sourceSha","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","speed")
+    keys=("build","sourceSha","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","atlasRustRequested","archiveStitchingActual","networkType","speed")
     workload={k:start.get(k) for k in keys}
-    workload["feeds"]=[{k:f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","audible","geometry")} for f in start["feeds"]]
+    workload["feeds"]=[{k:f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","decoder","activeDecoders","drmKeysLoaded","audible","geometry")} for f in start["feeds"]]
     workload["scene"]={k:scene.get(k) for k in ("layout","map","mapOpacity","towerOpacity","mapGeometry","towerGeometry","audio","captions","rustRequested","scope")}
     vector=scene["raw"].split("requestedVector=",1)[1].split(" actual=",1)[0] if "requestedVector=" in scene["raw"] else None
     require(vector is not None,"missing exact requested renderer vector")
@@ -97,7 +103,7 @@ def read_capture(root,row):
     return dict(row,apk=diag.hash_record(bundle/"apk-start.sha256"),shell=shell,workload=workload,vector=vector,legacyRenderer=scene["raw"].split("legacyRenderer=",1)[-1].split(" ",1)[0],
                 startPosition=start["positionMs"],mediaDuration=end["positionMs"]-start["positionMs"],
                 actualMs=c["elapsedEndMs"]-c["elapsedStartMs"],metrics=c,
-                hashes={str(x.relative_to(root.resolve())):hashlib.sha256(x.read_bytes()).hexdigest() for x in paths})
+                hashes=actual_hashes)
 
 def pair(control,candidate):
     a=control["metrics"];b=candidate["metrics"]

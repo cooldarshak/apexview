@@ -707,6 +707,12 @@ fun SettingsScreen(app: AppState) {
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {
                         SettingRow("Log status", DiagnosticLogs.status)
+                        if(!app.isTv){
+                            SettingRow("Startup / seek capture",DiagnosticLogs.planJWindowStatus)
+                            SettingRow("Start startup / seek check",onClick={DiagnosticLogs.requestPlanJLifecycleWindow(s.planJSelection)})
+                            SettingRow("Cancel physical capture",onClick={DiagnosticLogs.requestPlanJWindow(0)})
+                            SettingsHint("Start before opening a replay, or before a seek. These measurements are separate from steady battery windows.")
+                        }
                     }
                 }
             }

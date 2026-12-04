@@ -1121,6 +1121,7 @@ class FeedPlayer(
             .build()
         originalMediaItem = item
         if (!offlineHudProof) {
+            playbackEvent("startup-created","createdMs=$createdAt")
             if (startMs == C.TIME_UNSET) player.setMediaItem(item) else player.setMediaItem(item, startMs)
             player.playWhenReady = true
             player.prepare()

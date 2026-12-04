@@ -2555,6 +2555,9 @@ private fun LayoutSheet(app: AppState) {
                     PlayerSecondaryButton("Start 10-minute battery / endurance test") {
                         DiagnosticLogs.requestPlanJWindow(600);app.layoutSheetOpen=false;app.chromeVisible=false
                     }
+                    PlayerSecondaryButton("Start 2-minute startup / seek check"){
+                        DiagnosticLogs.requestPlanJLifecycleWindow(app.settings.planJSelection);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
                     PlayerSecondaryButton("Cancel physical test"){DiagnosticLogs.requestPlanJWindow(0)}
                     Text("Unplug the phone, match brightness and refresh, use the same replay position and quality. Leave playback and layout unchanged until the timed window finishes.",style=Type.footnote)
                 }

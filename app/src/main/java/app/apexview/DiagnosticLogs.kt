@@ -46,13 +46,18 @@ object DiagnosticLogs {
     private var windowDeadline=0L
     private var windowNextSample=0L
     private var windowSequence=0L
-    private val windowRequest=java.util.concurrent.atomic.AtomicReference<Int?>(null)
+    private data class WindowRequest(val seconds:Int,val lifecycleProfile:String?=null)
+    private val windowRequest=java.util.concurrent.atomic.AtomicReference<WindowRequest?>(null)
+    private var lifecycleProfile:String?=null
     private var windowArmAt=0L
     private var windowDuration=0
     var planJWindowStatus by mutableStateOf("Idle")
         private set
     fun requestPlanJWindow(seconds:Int) {
-        if(recording && seconds in setOf(0,30,120,600))windowRequest.set(seconds)
+        if(recording && seconds in setOf(0,30,120,600))windowRequest.set(WindowRequest(seconds))
+    }
+    internal fun requestPlanJLifecycleWindow(selection:PlanJSelection){
+        if(recording)windowRequest.set(WindowRequest(120,selection.canonicalized().id))
     }
     private fun windowStatus(text:String,token:Int){main.post{if(token==generation)planJWindowStatus=text}}
     private var dirty = false
@@ -120,7 +125,7 @@ object DiagnosticLogs {
                 flushLocked()
                 appendQueue.start(token)
                 recording = true
-                windowRequest.set(null);windowArmAt=0L;windowDuration=0;windowSequence=0L
+                windowRequest.set(null);windowArmAt=0L;windowDuration=0;windowSequence=0L;lifecycleProfile=null
                 windowStatus("Idle",token)
             }
             timer.scheduleAtFixedRate(timerTask {
@@ -301,19 +306,21 @@ object DiagnosticLogs {
 
     private fun tickPlanJWindow(context:Context,token:Int){
         val now=SystemClock.elapsedRealtime()
-        windowRequest.getAndSet(null)?.let{seconds->
+        windowRequest.getAndSet(null)?.let{request->
+            val seconds=request.seconds
             if(seconds==0){
                 sealBatteryLocked(context,false);windowArmAt=0L;windowDuration=0
                 windowStatus("Cancelled; incomplete evidence",token)
             }else if(batteryCapture==null && windowArmAt==0L){
-                windowDuration=seconds;windowArmAt=now+20_000L
-                windowStatus("Armed: close controls and allow 20 seconds to settle",token)
+                lifecycleProfile=request.lifecycleProfile
+                windowDuration=seconds;windowArmAt=if(lifecycleProfile!=null)now else now+20_000L
+                windowStatus(if(lifecycleProfile!=null)"Armed: startup/seek action window" else "Armed: close controls and allow 20 seconds to settle",token)
             }
         }
         if(windowArmAt!=0L && now>=windowArmAt){
             val snapshot=PlanJRuntimeSnapshot.line
             val ready=listOf("status=ACTIVATED ","status=ORIGINAL ","status=NO_ACTIVE_HUD ").any{snapshot.contains(it)}
-            if(!ready || snapshot.contains(" playing=false") || snapshot.contains(" chrome=true")){
+            if(lifecycleProfile==null && (!ready || snapshot.contains(" playing=false") || snapshot.contains(" chrome=true"))){
                 if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;windowStatus("Not started: renderer/workload not ready",token)}
             }else{
                 windowArmAt=0L
@@ -321,7 +328,10 @@ object DiagnosticLogs {
                 batteryWindowId=id;batteryCapture=PlanJBatteryCapture(context,id)
                 windowDeadline=now+windowDuration*1_000L;windowNextSample=now
                 writeLocked(context,"PLAN_J_WINDOW_BEGIN captureId=$id uptimeMs=$now durationSeconds=$windowDuration\n")
-                windowStatus("Recording $windowDuration seconds",token)
+                lifecycleProfile?.let{profile->
+                    writeLocked(context,"PLAN_J_LIFECYCLE_BEGIN captureId=$id uptimeMs=$now profile=$profile sourceSha=${BuildConfig.SOURCE_SHA} pid=${Process.myPid()}\n")
+                }
+                windowStatus(if(lifecycleProfile!=null)"Recording startup/seek: open replay or seek now; 120 seconds" else "Recording $windowDuration seconds",token)
             }
         }
         val id=batteryWindowId?:return
@@ -342,10 +352,14 @@ object DiagnosticLogs {
     }
 
     private fun sealBatteryLocked(context: Context, sealed: Boolean) {
-        val capture = batteryCapture.also { batteryCapture = null } ?: return
-        batteryWindowId=null;windowArmAt=0L;windowDuration=0
+        val capture = batteryCapture.also { batteryCapture = null }
+        val id=batteryWindowId
+        val lifecycle=lifecycleProfile
+        batteryWindowId=null;windowArmAt=0L;windowDuration=0;lifecycleProfile=null
+        if(capture==null)return
         runCatching { capture.finish(sealed) { writeLocked(context, "$it\n") } }
             .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=seal type=${it.javaClass.simpleName}\n") }
+        if(lifecycle!=null&&id!=null)writeLocked(context,"PLAN_J_LIFECYCLE_END captureId=$id uptimeMs=${SystemClock.elapsedRealtime()} sealed=$sealed\n")
     }
 
     private fun stop(context: Context) {
