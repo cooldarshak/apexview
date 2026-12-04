@@ -119,12 +119,19 @@ internal fun TowerCapturedText(text:String,style:TextStyle,modifier:Modifier=Mod
     }
     else {
         val token=remember(capture,captureKey){Any()}
+        // Text's initial measure/layout can precede the registration effect.
+        // Retain only the latest callback for this token and replay it on
+        // registration; static text may otherwise never publish again.
+        val pendingLayout=remember(token){arrayOfNulls<TextLayoutResult>(1)}
+        val pendingPosition=remember(token){arrayOfNulls<LayoutCoordinates>(1)}
         DisposableEffect(capture,captureKey,token){
             capture.register(captureKey,token)
-            onDispose{capture.remove(captureKey,token)}
+            pendingLayout[0]?.let{capture.layout(captureKey,token,it)}
+            pendingPosition[0]?.takeIf{it.isAttached}?.let{capture.position(captureKey,token,it)}
+            onDispose{capture.remove(captureKey,token);pendingLayout[0]=null;pendingPosition[0]=null}
         }
         Text(text=text,style=style,textAlign=textAlign,maxLines=maxLines,
-            modifier=modifier.onGloballyPositioned{capture.position(captureKey,token,it)}.drawWithContent{if(!capture.suppressVisuals)drawContent()},
-            onTextLayout={capture.layout(captureKey,token,it)})
+            modifier=modifier.onGloballyPositioned{pendingPosition[0]=it;capture.position(captureKey,token,it)}.drawWithContent{if(!capture.suppressVisuals)drawContent()},
+            onTextLayout={pendingLayout[0]=it;capture.layout(captureKey,token,it)})
     }
 }

@@ -6540,3 +6540,12 @@ Build 1032 failed in Android test Kotlin compilation because the test assigned A
 ## Build 1034 recovery and faster Plan J publication (4 December 2026)
 
 Build 1034 failed in 10 jobs (eight playback shards, API36 production viewer and dependent publication); elapsed 25m08s. Correct offline tile placement and use a Race fixture for the disjoint HUD scenario rather than bypass the real countdown admission guard. Preserve a separate countdown rejection check, original radio preference, 736 real playback cases and exact APK identity gates. Publication ownership: minimum 60s and two complete cycles; research remains 600s. Publication smoke scope sharding retains all 44 trials per device; cadence retains five candidates, 10s per playback-speed phase with explicitly identified release evidence; research cadence remains 30s per phase. These are shorter regression screens, not performance or endurance qualification. Build preparation remains a measured bottleneck; sub-15-minute end-to-end duration is a target, not demonstrated. No physical or green sign-off until verified.
+
+
+### Build 1036 consolidated release recovery
+
+- Playback proof completes first-use Help through the real UI state methods and restores its preference. Actual one-decoder checks, all profile/scope rows, pause/seek and restoration remain mandatory.
+- Offline archive fixture reserves a docked map/tower workspace with disjoint geometry; minimum tower height is bounded by the real reservation rather than the floating minimum.
+- API 31 countdown check expects the actual preceding legacy docked-surface admission guard; API 34+ still checks the interactive guard. Clear timing geometry is balanced to avoid a narrow tower changing the crop after admission.
+- Raw text callback replay prevents missing initial static text when callback order precedes registration. Renderer exception stacks and playback failure guard details are retained; runtime rollback remains a failed proof, never an accepted capability fallback.
+- Full host regression is required before dispatch; Android emulator activation and physical performance remain separate evidence.

@@ -25,6 +25,9 @@ kill "$logpid" 2>/dev/null || true
 wait "$logpid" 2>/dev/null || true
 trap - EXIT
 cat "$out/instrumentation.txt"
+# Always retain renderer failure stacks and the final main-thread state, even
+# when instrumentation stops before its first case ledger is emitted.
+adb logcat -d -v threadtime -s PitwallOverlayPerf:W AndroidRuntime:E > "$out/renderer-errors.log" || true
 test "$rc" = 0
 grep -F 'OK (1 test)' "$out/instrumentation.txt"
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrumentation.txt"; then exit 1; fi

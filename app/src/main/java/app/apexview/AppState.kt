@@ -5519,8 +5519,16 @@ class AppState(
             showProtectedCompositionPresentation(host,tiles.toList(),sceneLayout=true)
             nativeArchiveTiles=tiles.toList()
         }
-        mapPanel.x=videoWidth;mapPanel.y=0f;mapPanel.w=width-videoWidth;mapPanel.h=height*.43f
-        towerSpot.place(Area(videoWidth,height*.43f,width-videoWidth,height*.57f))
+        // Real reserved layout bounds: FloatingPanel must not expand a narrow
+        // timing tower across the map to satisfy the floating minimum height.
+        val hudLeft=kotlin.math.ceil(videoWidth)+2f
+        val towerTop=kotlin.math.floor(height*.43f)
+        val mapArea=Area(hudLeft,0f,width-hudLeft,towerTop)
+        val towerArea=Area(hudLeft,towerTop,width-hudLeft,height-towerTop)
+        combinedOverlayPlan=CombinedOverlayPlan(tileSlots(),Area(0f,0f,videoWidth,height),
+            Area(hudLeft,0f,width-hudLeft,height),towerArea,mapArea,false)
+        mapPanel.x=mapArea.x;mapPanel.y=mapArea.y;mapPanel.w=mapArea.w;mapPanel.h=mapArea.h
+        towerSpot.place(towerArea)
         host.feed.installOfflinePlanJArchive(session)
         return host.feed
     }
@@ -5533,6 +5541,7 @@ class AppState(
     internal fun releaseOfflinePlanJArchiveProof(){
         check(BuildConfig.DEBUG&&offlinePlanJArchiveProof)
         offlinePlanJArchiveProof=false;offlineHudProofClock=null
+        combinedOverlayPlan=null
         // No normal F1 session is opened. Release the player before the
         // fixture deletes its backing media, then clear test-only scene state.
         nativeArchiveTiles=emptyList()

@@ -98,7 +98,9 @@ class PlanJProductionAndroidTest {
             inst.runOnMainSync{
                 a.installOfflineHudProof(offlineHudTiming(),8_000L,640f,400f,opacity=1f,towerAlpha=1f,withTower=true,mode=MapMode.OFF)
                 assertTrue(a.countdownOverScreen)
-                assertEquals("INTERACTIVE_OR_OVERLAPPING_UI",planJTowerHostReason(a))
+                val expected=if(android.os.Build.VERSION.SDK_INT<34)"LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER"
+                    else "INTERACTIVE_OR_OVERLAPPING_UI"
+                assertEquals(expected,planJTowerHostReason(a))
             }
             val fixture=offlineHudTiming(sessionName="Race")
             assertTrue(fixture.isRace)
@@ -115,7 +117,7 @@ class PlanJProductionAndroidTest {
                         // Reuse the same actual viewer and timing owner. Only
                         // the saved profile and HUD scope change.
                         a.installOfflineHudProof(fixture,8_000L,640f,400f,opacity=1f,towerAlpha=1f,
-                            withTower=tower,mode=if(map)MapMode.TRACK else MapMode.OFF)
+                            withTower=tower,mode=if(map)MapMode.TRACK else MapMode.OFF,mapFraction=.5f)
                         assertTrue("Invalid approved candidate "+selection.id,a.settings.applyPlanJSelection(selection))
                     }
                     val status=await("profile ${selection.id} vector $index scope $scopeName"){
@@ -149,7 +151,7 @@ class PlanJProductionAndroidTest {
                 var point=androidx.compose.ui.geometry.Offset.Zero
                 var car=""
                 inst.runOnMainSync{
-                    a.installOfflineHudProof(fixture,8_000L,640f,400f,opacity=1f,towerAlpha=1f,withTower=false)
+                    a.installOfflineHudProof(fixture,8_000L,640f,400f,opacity=1f,towerAlpha=1f,withTower=false,mapFraction=.5f)
                     a.pitDriver=null
                     a.settings.updateMapDriverSelection(true)
                     assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-07",vector)))

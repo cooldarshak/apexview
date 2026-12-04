@@ -169,7 +169,7 @@ internal class OverlayLatestFrame<T : Any>(private val discarded:(T)->Unit={}) {
 }
 
 internal class OverlayFrameTicker(private val view: View,
-    private val present: (OverlaySpriteFrame) -> Unit, owner: String, private val failure: () -> Unit,
+    private val present: (OverlaySpriteFrame) -> Unit, private val owner: String, private val failure: () -> Unit,
     private val coordinated:Boolean=OverlayAtlasExperiment.coordinated,
     private val recording:Boolean=OverlayAtlasExperiment.recording
 ) : Choreographer.FrameCallback {
@@ -285,7 +285,7 @@ internal class OverlayFrameTicker(private val view: View,
                 unchangedFrames = 4
             }
         } catch (error: Exception) {
-            Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED " + error.javaClass.simpleName)
+            Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED owner=$owner", error)
             detach(); failure()
         } finally {
             if (attached) schedule(if (unchangedFrames >= 4) 48L else 0L)

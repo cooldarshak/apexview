@@ -34,7 +34,7 @@ class PlanJPlaybackMatrixAndroidTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
-        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","mapDriverSelection","decoderMode","nativeRustStitching","subtitles","radioOpen")
+        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","mapDriverSelection","decoderMode","nativeRustStitching","subtitles","radioOpen","helpSeen")
         val before=prefs.all.filterKeys{it in keys}
         var state:AppState?=null;var view:ComposeView?=null;var feed:FeedPlayer?=null
         var previousLogging=false
@@ -50,10 +50,16 @@ class PlanJPlaybackMatrixAndroidTest {
                 a.settings.updateNativeRustStitching(true)
                 a.settings.updateSubtitles(false)
                 if(a.radioOpen)a.toggleRadio()
+                // Complete real first-use onboarding before a steady-state playback proof.
+                // Never weaken the production interaction guard or persist test preferences.
+                a.showHelp();assertTrue(a.helpOpen);a.closeHelp()
+                assertTrue(a.helpSeen);assertFalse(a.helpOpen)
                 assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))
                 feed=a.installOfflinePlanJArchiveProof(fixture.archive,offlineHudTiming(sessionName="Race"),width,height)
                 assertTrue(a.timing?.isRace==true)
                 assertTrue(a.tiles.all{it.hasLayoutSlot})
+                assertTrue(a.combinedOverlaysDocked)
+                assertTrue(a.towerHeightBounds()?.h==a.towerSpot.h)
                 a.setOfflinePlanJArchiveScope(false,false)
                 val v=ComposeView(activity).apply{setContent{AppTheme{Box(Modifier.fillMaxSize()){
                     PlaybackVideoCanvas(a,width,height)
@@ -70,7 +76,9 @@ class PlanJPlaybackMatrixAndroidTest {
                     if(ready)return
                     SystemClock.sleep(60L)
                 }
-                fail("$label status=${a.settings.planJRuntimeStatus} snapshot=${PlanJRuntimeSnapshot.line}")
+                var detail=""
+                inst.runOnMainSync{detail="help=${a.helpOpen} chrome=${a.chromeVisible} tower=${planJTowerHostReason(a)} map=${planJMapHostReason(a,false)} docked=${a.combinedOverlaysDocked} messagePresent=${a.message!=null}"}
+                fail("$label status=${a.settings.planJRuntimeStatus} snapshot=${PlanJRuntimeSnapshot.line} $detail")
             }
             await("real first decoder frame",45_000L){f.hasRenderedFirstFrame&&a.observedActiveVideoDecoders==1&&player.isPlaying&&player.currentPosition>250L}
             val owner=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet()
@@ -97,6 +105,11 @@ class PlanJPlaybackMatrixAndroidTest {
                         beforePosition=player.currentPosition
                         beforeFrames=checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount
                         a.setOfflinePlanJArchiveScope(map,tower)
+                        assertFalse("Onboarding leaked into steady-state proof",a.helpOpen)
+                        if(map&&tower){
+                            val m=a.activeMapPanel;val t=a.towerSpot
+                            assertFalse("Reserved HUD panels overlap",PlanJRect(m.x,m.y,m.w,m.h).intersects(PlanJRect(t.x,t.y,t.w,t.h)))
+                        }
                         assertTrue(selection.id,a.settings.applyPlanJSelection(selection))
                         a.settings.reopenPlanJHud()
                         currentAttempt=a.settings.planJRequestEpoch
