@@ -33,7 +33,7 @@ internal class OwnedSpriteRevision(private val changed:()->Unit={}) {
     private var valid=false
     private var requiresPicture=true
     fun visibility(value:Boolean){requiresPicture=value}
-    fun captureReady():Boolean=!requiresPicture||valid
+    fun captureReady():Boolean=!requiresPicture||(valid&&drawnSource===source&&geometry!=null&&drawnGeometry==geometry)
     fun invalidate(){valid=false}
     fun drawn(s:OverlaySpriteSource,t:Long,c:Long,frame:OverlaySpriteFrame){
         val g=geometry?:return

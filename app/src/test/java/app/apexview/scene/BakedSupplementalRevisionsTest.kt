@@ -62,6 +62,24 @@ class BakedSupplementalRevisionsTest {
         tree.remove(unknown,true);tree.recorded()
         assertNotNull(tree.revision())
     }
+    @Test fun asynchronousSeekMustNotCertifyOldTowerOrFreshCapture(){
+        val tree=BakedViewerRevisions()
+        tree.configure(listOf(640,400),setOf("tower"))
+        val tower=Any();val epochOwner=Any()
+        var requested=1L;var sampled=1L
+        tree.addFrameOwner(tower,"tower",{1L},{true})
+        tree.addSupplementalFrameOwner(epochOwner,"tower-sample-epoch",{sampled.takeIf{it==requested}},{sampled==requested})
+        tree.recorded()
+        val initial=tree.revision();assertNotNull(initial)
+        requested=2L
+        assertFalse(tree.captureReady());assertNull(tree.revision())
+        // A new root recording alone cannot certify asynchronous old rows.
+        tree.configure(listOf(640,400,requested),setOf("tower"));tree.recorded()
+        assertFalse(tree.captureReady());assertNull(tree.revision())
+        sampled=requested;tree.childChanged()
+        assertFalse(tree.captureReady());assertNull(tree.revision())
+        tree.recorded();assertTrue(tree.captureReady());assertNotEquals(initial,tree.revision())
+    }
     @Test fun transformedOwnerMustDrawAgainBeforeRootCanCertify(){
         val tree=BakedViewerRevisions()
         tree.configure(listOf(640,400),emptySet())

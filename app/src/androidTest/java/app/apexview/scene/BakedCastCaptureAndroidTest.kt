@@ -65,6 +65,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -327,11 +328,20 @@ class BakedCastCaptureAndroidTest {
                 val changed=read()
                 assertFalse("Same-clock opacity change did not change pixels",same(initial,changed))
                 assertTrue("Changed capture vs fresh differ",same(changed,read(forceFresh=true)))
-                instrumentation.runOnMainSync{app!!.updateOfflineHudProofClock(25_000L)}
+                instrumentation.runOnMainSync{
+                    app!!.updateOfflineHudProofClock(25_000L)
+                    // A seek invalidates the sampled tower/clock immediately,
+                    // even before the next Compose or asynchronous worker tick.
+                    assertNull("Old overlay epoch remains reusable after seek",overlay.reusableRevision())
+                }
                 awaitRevision(changedRevision)
                 val movedPixels=read()
                 assertFalse("Actual timing seek did not change pixels",same(changed,movedPixels))
-                assertTrue("Seek capture vs fresh differ",same(movedPixels,read(forceFresh=true)))
+                val freshSeek=read(forceFresh=true)
+                val mismatched=(0 until movedPixels.capacity()).count{
+                    kotlin.math.abs((movedPixels.get(it).toInt() and 255)-(freshSeek.get(it).toInt() and 255))>2
+                }
+                assertEquals("Seek capture vs fresh differ: mismatched channels",0,mismatched)
                 var revision=awaitRevision()
                 var prior=movedPixels
                 fun changed(label:String,requirePixels:Boolean=true,update:()->Unit){

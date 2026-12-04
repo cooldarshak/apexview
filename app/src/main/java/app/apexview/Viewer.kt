@@ -586,7 +586,19 @@ internal fun ViewerLayers(
     // into one topmost rectangle. Use one window compositor with independent
     // panel layers and a common clock for the combined variants.
     val combinedGeometry:PlanJCombinedGeometry?=null
-    val sharedHudClock=rememberHudMediaClock(app,profile?.let{(it.coordinated||combinedRequested)&&activeRoles.isNotEmpty()} ?: OverlayAtlasExperiment.coordinated)
+    // Cast must not certify a new root epoch with old independently sampled
+    // map metadata. One clock publishes motion and metadata atomically on seek.
+    val sharedHudClock=rememberHudMediaClock(app,captureOwnership!=null || (profile?.let{(it.coordinated||combinedRequested)&&activeRoles.isNotEmpty()} ?: OverlayAtlasExperiment.coordinated))
+    if(captureOwnership!=null&&sharedHudClock!=null){
+        val token=remember(captureOwnership,sharedHudClock){Any()}
+        val ready={sharedHudClock.epoch.longValue==app.hudClockEpoch}
+        DisposableEffect(captureOwnership,token){
+            val role=captureOwnership.allocateRole("hud-clock-epoch")
+            val admitted=captureOwnership.addSupplementalFrameOwner(token,role,{sharedHudClock.epoch.longValue.takeIf{ready()}},ready)
+            onDispose{captureOwnership.remove(token,admitted)}
+        }
+        LaunchedEffect(captureOwnership,sharedHudClock.epoch.longValue){captureOwnership.childChanged()}
+    }
     val legacyOptions=LocalPlanIHudOptions.current
     if(captureOwnership!=null){
         val roles=buildSet {

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -246,6 +247,23 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
         timing.live, timing.startUtcMs)
     var sample by remember(app, sessionOwner) { mutableStateOf<TowerSample?>(null) }
     var sampleMediaTime by remember(app, sessionOwner) { mutableStateOf<Long?>(null) }
+    // Retain old rows locally while sampling, but never certify them as the
+    // new seek epoch in a baked Cast frame. Even visually equal rows must
+    // acknowledge the current generation and timing source.
+    var sampledEpoch by remember(app,sessionOwner){mutableStateOf<Long?>(null)}
+    var sampledSource by remember(app,sessionOwner){mutableStateOf<SessionTiming?>(null)}
+    val bakedTree=LocalBakedViewerRevisions.current
+    if(bakedTree!=null){
+        val token=remember(bakedTree,sessionOwner){Any()}
+        val requiredTiming=rememberUpdatedState(timing)
+        val ready={sampledEpoch==app.hudClockEpoch&&sampledSource===requiredTiming.value&&sample!=null}
+        DisposableEffect(bakedTree,token){
+            val role=bakedTree.allocateRole("tower-sample-epoch")
+            val admitted=bakedTree.addSupplementalFrameOwner(token,role,{sampledEpoch.takeIf{ready()}},ready)
+            onDispose{bakedTree.remove(token,admitted)}
+        }
+        LaunchedEffect(bakedTree,sampledEpoch,sampledSource){bakedTree.childChanged()}
+    }
     val currentTiming by rememberUpdatedState(timing)
     val sharedHudClock=LocalHudMediaClock.current
     LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock) {
@@ -270,10 +288,13 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
             // If a newer immutable timing publication arrived during sampling,
             // do not publish the superseded result over its current state.
             // The existing display survives until the next complete sample.
-            if (app.hudClockEpoch==sampleEpoch && (sharedHudClock==null || sharedHudClock.epoch.value==sampleEpoch) && currentTiming === source && (sample == null || !sample!!.visuallyEquals(next))) {
+            if (app.hudClockEpoch==sampleEpoch && (sharedHudClock==null || sharedHudClock.epoch.value==sampleEpoch) && currentTiming === source) {
                 androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                    sample = next
-                    sampleMediaTime = now
+                    if(sample==null||!sample!!.visuallyEquals(next)||sampledEpoch!=sampleEpoch||sampledSource!==source){
+                        sample = next
+                        sampleMediaTime = now
+                    }
+                    sampledEpoch=sampleEpoch;sampledSource=source
                 }
             }
             delay(if (app.isTv) 250L else 500L)

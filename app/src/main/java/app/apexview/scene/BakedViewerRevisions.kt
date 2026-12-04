@@ -38,6 +38,7 @@ internal class BakedViewerRevisions {
     }
     fun add(token:Any,role:String?,read:()->Long?):Boolean=register(token,role,false,read,{true})
     fun addFrameOwner(token:Any,role:String,read:()->Long?,ready:()->Boolean):Boolean=register(token,role,false,read,ready)
+    fun addSupplementalFrameOwner(token:Any,role:String,read:()->Long?,ready:()->Boolean):Boolean=register(token,role,true,read,ready)
     // Supplemental owners are instantiated at actual visual branches. They
     // cannot satisfy a required map/tower slot or silently replace one.
     fun addSupplemental(token:Any,role:String,read:()->Long?):Boolean=register(token,role,true,read,{true})
@@ -75,7 +76,7 @@ internal class BakedViewerRevisions {
     }
     fun invalidate(){recorded=null;recordedGeneration=-1L}
     fun recorded(){recordedGeneration=generation;recorded=current()}
-    fun revision():List<Long>?=current()?.takeIf{it==recorded}
+    fun revision():List<Long>?=if(captureReady())current()?.takeIf{it==recorded}else null
     fun diagnostic():String="generation=$generation recorded=$recordedGeneration overflow=$overflow expected=$expected unresolved="+
         children.values.filter{try{it.read()==null}catch(_:RuntimeException){true}}.map{child->child.role+(child.diagnostic?.let{read->":"+runCatching{read()}.getOrDefault("diagnostic-unavailable")}?:"")}
 }
