@@ -1054,6 +1054,7 @@ jobs:
           path: ${{ runner.temp }}/pitwall-g0-baseline
 
       - name: Verify G.0 signed native APK and build-ID-matched symbols
+        id: verify_g0_symbols
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         run: |
           set -euo pipefail
@@ -1064,8 +1065,23 @@ jobs:
           bash scripts/verify_architecture_g0_apk.sh app/build/outputs/apk/debug/app-debug.apk "$baseline" "$RUNNER_TEMP/pitwall-g0"
           echo "PITWALL_G0_BASELINE_APK=$baseline" >> "$GITHUB_ENV"
 
+      - name: Check available G.0 symbol evidence
+        id: g0_symbols_present
+        if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (steps.verify_g0_symbols.outcome == 'success' || steps.verify_g0_symbols.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d "$RUNNER_TEMP/pitwall-g0" ]] && [[ -n "$(find "$RUNNER_TEMP/pitwall-g0" -type f -print -quit)" ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            if [[ "${{ steps.verify_g0_symbols.outcome }}" == success ]]; then
+              echo "::error::Successful G.0 verification must produce symbol evidence"
+              exit 1
+            fi
+          fi
       - name: Retain G.0 APK and native symbol evidence
-        if: always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: ${{ always() && steps.g0_symbols_present.outputs.present == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: architecture-g0-apk-symbols

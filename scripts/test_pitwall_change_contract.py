@@ -98,6 +98,16 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertIn("PITWALL_MINIFIED_NATIVE_PROOF:",step)
         self.assertIn("PITWALL_MINIFIED_NATIVE_PROOF:",assemble)
 
+    def test_g0_symbol_upload_requires_actual_producer_and_preserves_success_contract(self):
+        workflow=(Path(__file__).resolve().parents[1] / ".github/workflows/android-debug-apk.yml").read_text()
+        section=workflow.split("      - name: Verify G.0 signed native APK and build-ID-matched symbols",1)[1].split("      - name: Encrypt exact-source APKs",1)[0]
+        self.assertIn("id: verify_g0_symbols",section)
+        self.assertIn("steps.verify_g0_symbols.outcome == 'success'",section)
+        self.assertIn("steps.verify_g0_symbols.outcome == 'failure'",section)
+        self.assertIn("Successful G.0 verification must produce symbol evidence",section)
+        self.assertIn("steps.g0_symbols_present.outputs.present == 'true'",section)
+        self.assertIn("if-no-files-found: error",section)
+
     def test_workflow_changes_are_subject_to_same_contract(self):
         self.assertTrue(is_production(".github/workflows/android-debug-apk.yml"))
         self.assertEqual(2, len(validate_change_set([".github/workflows/android-debug-apk.yml"])))
