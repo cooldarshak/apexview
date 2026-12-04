@@ -34,7 +34,7 @@ class PlanJPlaybackMatrixAndroidTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
-        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","mapDriverSelection","decoderMode","nativeRustStitching","subtitles")
+        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","mapDriverSelection","decoderMode","nativeRustStitching","subtitles","radioOpen")
         val before=prefs.all.filterKeys{it in keys}
         var state:AppState?=null;var view:ComposeView?=null;var feed:FeedPlayer?=null
         var previousLogging=false
@@ -49,8 +49,12 @@ class PlanJPlaybackMatrixAndroidTest {
                 a.settings.updateDecoderMode(DecoderMode.SINGLE)
                 a.settings.updateNativeRustStitching(true)
                 a.settings.updateSubtitles(false)
+                if(a.radioOpen)a.toggleRadio()
                 assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))
-                feed=a.installOfflinePlanJArchiveProof(fixture.archive,offlineHudTiming(),width,height)
+                feed=a.installOfflinePlanJArchiveProof(fixture.archive,offlineHudTiming(sessionName="Race"),width,height)
+                assertTrue(a.timing?.isRace==true)
+                assertTrue(a.tiles.all{it.hasLayoutSlot})
+                a.setOfflinePlanJArchiveScope(false,false)
                 val v=ComposeView(activity).apply{setContent{AppTheme{Box(Modifier.fillMaxSize()){
                     PlaybackVideoCanvas(a,width,height)
                     ViewerLayers(a,width,height,Modifier,0f,0f,0f,0f,0,0,emptyList(),false,false,null,false)
@@ -107,7 +111,7 @@ class PlanJPlaybackMatrixAndroidTest {
                         val active=if(selection.vector==null)status.startsWith("ORIGINAL") else if(name=="OFF")status.startsWith("NO_ACTIVE_HUD") else status.startsWith("ACTIVATED")
                         val unsupported=status.startsWith("FALLBACK_OR_INCONCLUSIVE")&&capabilityReasons.any{status.contains(it)}&&
                             !status.contains("VIEWER_TRANSITION")&&!status.contains("SURFACE_RETIRED")
-                        if(matches&&(active||unsupported)){outcome=if(active)"ACTIVE_OR_OFF" else "CAPABILITY_FALLBACK"}
+                        outcome=if(matches&&active)"ACTIVE_OR_OFF" else if(matches&&unsupported)"CAPABILITY_FALLBACK" else ""
                         matches&&outcome.isNotEmpty()&&a.settings.planJRequestEpoch==currentAttempt&&player.isPlaying&&
                             checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount>=beforeFrames+2
                     }

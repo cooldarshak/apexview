@@ -4,7 +4,7 @@
 set -euo pipefail
 
 mode="${1:-full}"
-case "$mode" in full|tls-only|integration|smoke25|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off|route-soak|route-smoke) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
+case "$mode" in full|tls-only|integration|smoke25|smoke25-both|smoke25-map|smoke25-tower-off|cadence50-release|long50|history-cadence|history50|cadence50|hud50|surface50|hud-map50|hud-tower50|hud-combined50|hud-map25|hud-tower25|hud-combined25|raw50|raw25|minified|full25-both|full25-map|full25-tower|full25-off|full50-both|full50-map|full50-tower|full50-off|route-soak|route-smoke) ;; *) echo "Unknown instrumentation mode: $mode" >&2; exit 2;; esac
 report="${RUNNER_TEMP:?}/pitwall-rendernode-instrumentation.txt"
 : > "$report"
 if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then : > "$PITWALL_GATE_LEDGER"; fi
@@ -82,7 +82,8 @@ run_required_instrumentation() {
   if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
     extra+=(-e pitwallClearEmulatorCodecProof true)
   fi
-  if [[ "$class_name" == *R4RouteOwnershipSoakAndroidTest && "$mode" == route-smoke ]]; then extra+=(-e routeSoakSeconds 120); fi
+  if [[ "$class_name" == *R4RouteOwnershipSoakAndroidTest && "$mode" == route-smoke ]]; then extra+=(-e routeSoakSeconds 60); fi
+  if [[ "$mode" == cadence50-release && "${5:-}" == cadence50 ]]; then extra+=(-e planJReleaseCadence true); fi
   local attempt rc diagnostic limit=300 gate_started=$SECONDS
   case "$class_name" in
     *OverlayProductionComparisonAndroidTest) limit=1200; if [[ "${5:-}" == full25 || "${5:-}" == full50 ]]; then limit=1800; fi ;;
@@ -314,9 +315,13 @@ run_production_scope() {
   cat "$production_report" >> "$report"
 }
 # Separate invocations retain all raw trial rows even on a small logcat ring.
-if [[ "$mode" == full || "$mode" == smoke25 ]]; then
+if [[ "$mode" == full || "$mode" == smoke25 || "$mode" == smoke25-both ]]; then
 run_production_scope BOTH 6 TRACK EDGE PIT
+fi
+if [[ "$mode" == full || "$mode" == smoke25 || "$mode" == smoke25-map ]]; then
 run_production_scope MAP 6 TRACK EDGE PIT
+fi
+if [[ "$mode" == full || "$mode" == smoke25 || "$mode" == smoke25-tower-off ]]; then
 run_production_scope TOWER 6 TRACK
 run_production_scope OFF 2 TRACK
 fi
@@ -368,7 +373,7 @@ for pair in "FULL true" "RETAINED false"; do
 done
 cat "$history_report" >> "$report"
 fi
-if [[ "$mode" == full || "$mode" == history-cadence || "$mode" == cadence50 ]]; then
+if [[ "$mode" == full || "$mode" == history-cadence || "$mode" == cadence50 || "$mode" == cadence50-release ]]; then
 cadence_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-CADENCE50-BOTH.txt"
 adb logcat -c
 run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \

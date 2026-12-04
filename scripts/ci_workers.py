@@ -21,9 +21,10 @@ def weight(kind, row):
     mode = row["mode"]
     if mode == "minified": return 300
     if mode == "route-soak": return 750
-    if mode == "route-smoke": return 210
+    if mode == "route-smoke": return 150
     if mode in ("integration", "tls-only"): return 480
-    if mode == "smoke25": return 45 + 8 * len(g0.expected_trials(mode))
+    if mode == "cadence50-release": return 45 + 30 * len(g0.expected_trials(mode))
+    if mode.startswith("smoke25"): return 45 + 8 * len(g0.expected_trials(mode))
     return 45 + 90 * len(g0.expected_trials(mode))
 
 def logical(kind, layout, proof, tier="exhaustive"):
@@ -40,7 +41,9 @@ def logical(kind, layout, proof, tier="exhaustive"):
     # The full renderer research inventory remains unchanged in g0perf.
     if kind=="g0releaseperf":
         if layout!="parallel" or not proof:raise ValueError("release gate requires parallel proof layout")
-        return [r for r in rows if r["mode"] in ("smoke25","cadence50")]
+        return [dict(r,mode=m,artifact_id=r["profile_id"]+"-"+m)
+                for r in rows if r["mode"] in ("smoke25","cadence50")
+                for m in (("smoke25-both","smoke25-map","smoke25-tower-off") if r["mode"]=="smoke25" else ("cadence50-release",))]
     return rows
 
 def row_id(kind, row):

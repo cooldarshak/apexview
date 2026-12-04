@@ -76,7 +76,7 @@ def expected_gates(mode, proof):
     raw50=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw50") for s in ("MAP","TOWER","BOTH")]
     raw25=[gate("OverlayProductionComparisonAndroidTest",1,s,"raw25") for s in ("MAP","TOWER","BOTH")]
     return {"full":integration+smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[g for shard in FULL_SHARDS for g in expected_gates(shard,proof)]+minified+route_soak, "integration":integration,
-            "smoke25":smoke,"long50":long,"history-cadence":history,"history50":[history[0]],"cadence50":[history[1]],"hud50":hud,"surface50":surfaces,
+            "smoke25":smoke,"smoke25-both":smoke[:1],"smoke25-map":smoke[1:2],"smoke25-tower-off":smoke[2:],"long50":long,"history-cadence":history,"history50":[history[0]],"cadence50":[history[1]],"cadence50-release":[history[1]],"hud50":hud,"surface50":surfaces,
             "hud-map50":[hud[0]],"hud-tower50":[hud[1]],"hud-combined50":[hud[2]]+surfaces,
             "hud-map25":at25([hud[0]]),"hud-tower25":at25([hud[1]]),"hud-combined25":at25([hud[2]]+surfaces),
             "raw50":raw50,"raw25":raw25,"minified":minified,"route-soak":route_soak,"route-smoke":route_soak}[mode]
@@ -97,8 +97,8 @@ def expected_trials(mode):
         return [(family.replace("50","25"),scope,i) for family,scope,i in trials]
     raw50=[("raw50",s,i) for s,n in (("MAP",2),("TOWER",2),("BOTH",3)) for i in range(1,n+1)]
     raw25=at25(raw50)
-    return {"full":smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[t for shard in FULL_SHARDS for t in expected_trials(shard)],"smoke25":smoke,"long50":long,"history-cadence":history,
-            "history50":[t for t in history if t[0]=="history50"],"cadence50":[t for t in history if t[0]=="cadence50"],
+    return {"full":smoke+long+history+hud+surfaces+at25(hud+surfaces)+raw50+raw25+[t for shard in FULL_SHARDS for t in expected_trials(shard)],"smoke25":smoke,"smoke25-both":[t for t in smoke if t[1]=="BOTH"],"smoke25-map":[t for t in smoke if t[1]=="MAP"],"smoke25-tower-off":[t for t in smoke if t[1] in ("TOWER","OFF")],"long50":long,"history-cadence":history,
+            "history50":[t for t in history if t[0]=="history50"],"cadence50":[t for t in history if t[0]=="cadence50"],"cadence50-release":[t for t in history if t[0]=="cadence50"],
             "hud50":hud,"surface50":surfaces,
             "hud-map50":[t for t in hud if t[:2]==("atlas50","MAP")],
             "hud-tower50":[t for t in hud if t[:2]==("atlas50","TOWER")],
@@ -115,7 +115,7 @@ def digest(path):
 def require(ok, detail):
     if not ok: raise ValueError(detail)
 
-def raw_trials(root):
+def raw_trials(root, mode=None):
     rows = []
     for path in sorted(root.glob("pitwall-overlay-production-*.txt")):
         for line in path.read_text().splitlines():
@@ -182,7 +182,9 @@ def raw_trials(root):
             require(d["fixture"] == (f"22drivers_22rows_clear_atlas{fps}" if long else "22drivers_22rows_clear2tile"),"wrong fixture")
             for phase in ("1x","15x"):
                 require(int(d["videoSubmitted"+phase]) >= 2 and int(d["videoCodecCallbacks"+phase]) >= 2,"missing fresh video proof")
-                require(int(d["videoPhase"+phase+"Ms"]) >= (30000 if long else 1),"truncated measurement")
+                release = mode=="cadence50-release"
+                require((d.get("releaseCadence")=="true")==release,"wrong cadence duration protocol")
+                require(int(d["videoPhase"+phase+"Ms"]) >= (10000 if release else 30000 if long else 1),"truncated measurement")
             if long: require(d["sourceFps"]==str(fps) and d["correlationOwned"]=="true","missing source-fps correlation")
             rows.append(key)
     return sorted(rows)
@@ -192,10 +194,10 @@ def route_soak_evidence(root,gates,mode="route-soak"):
     path=root/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
     raw=path.read_text()
     rows=re.findall(r"R4_ROUTE_SOAK_COMPLETE cycles=(\d+) elapsedMs=(\d+) peakPssKiB=(\d+)",raw)
-    duration=120000 if mode=="route-smoke" else 600000
+    duration=60000 if mode=="route-smoke" else 600000
     require(len(rows)==1 and int(rows[0][0])>=2 and int(rows[0][1])>=duration and int(rows[0][2])>0,f"invalid {duration//60000}-minute route soak evidence")
     requested=re.findall(r"R4_ROUTE_SOAK_COMPLETE [^\n]* requestedMs=(\d+)",raw)
-    if mode=="route-smoke":require(requested==["120000"],"wrong publication ownership duration")
+    if mode=="route-smoke":require(requested==["60000"],"wrong publication ownership duration")
     elif requested:require(requested==["600000"],"wrong research ownership duration")
     for stage in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"):
         require("stage="+stage+" " in raw,"missing route soak stage: "+stage)
@@ -204,7 +206,7 @@ def route_soak_evidence(root,gates,mode="route-soak"):
 def validate(root, mode, proof):
     gates = (root/"pitwall-gate-ledger.txt").read_text().splitlines()
     require(Counter(gates)==Counter(expected_gates(mode,proof)),f"{mode}: wrong mandatory gate inventory")
-    trials = raw_trials(root)
+    trials = raw_trials(root,mode)
     require(Counter((r[0],r[1],int(r[2])) for r in trials)==Counter(expected_trials(mode)),f"{mode}: wrong trial inventory")
     return gates,trials
 

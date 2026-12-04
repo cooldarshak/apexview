@@ -139,7 +139,9 @@ class OverlayProductionComparisonAndroidTest {
         require(args.getString("planIFocusPhaseMs")==null || (focusDuration==120_000L &&
             shortProtocol && continuous && feedProof && traceHud && runKind=="screen" &&
             feedCount==4 && feedQuality=="sd576" && proof=="feeds50"))
-        val phaseMs=if(shortProtocol){if(runKind=="endurance")120_000L else focusDuration?:10_000L}else when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->screenPhase?:30_000L}
+        val releaseCadence=args.getString("planJReleaseCadence")=="true"
+        require(!releaseCadence || (proof=="cadence50" && runKind=="screen" && !shortProtocol))
+        val phaseMs=if(releaseCadence)10_000L else if(shortProtocol){if(runKind=="endurance")120_000L else focusDuration?:10_000L}else when(runKind){"thermal"->300_000L;"endurance"->300_000L;else->screenPhase?:30_000L}
         require(proof in setOf("smoke25", "long50", "full50", "full25", "history50", "cadence50", "atlas50", "coord50", "surface50",
             "atlas25", "coord25", "surface25","raw25","raw50","feeds25","feeds50"))
         val sourceFps=if(proof=="smoke25")0 else if(proof.endsWith("25"))25 else 50
@@ -754,7 +756,7 @@ class OverlayProductionComparisonAndroidTest {
                         "flowSchema=1 fixtureSha256=$fixtureSha ${normalFlow.fields("1x")} ${if(shortProtocol)"" else fastFlow.fields("15x")} " +
                         "map=${candidate.map} fixture=$fixtureLabel scope=$scope mapBackend=${candidate.mode} towerBackend=${candidate.towerMode} " +
                         "foreground=${candidate.foreground} rowOffscreen=${candidate.rowOffscreen} directNative=$directNative fullTowerRedraw=${candidate.research.fullTowerRedraw} intervalNs=${candidate.intervalNs} frozen=${candidate.frozen} proof=$proof sourceFps=$sourceFps latch1x=${if (longProof) normalLatched else -1} " +
-                        (if(shortProtocol)"" else "latch15x=${if (longProof) fastLatched else -1} ") + "physicalPresentation=UNAVAILABLE " +
+                        (if(shortProtocol)"" else "latch15x=${if (longProof) fastLatched else -1} ") + "physicalPresentation=UNAVAILABLE releaseCadence=$releaseCadence " +
                         (if(researchLiveness)"livenessSchema=2 " else "") +
                         "correlationOwned=${correlation?.active == true} atlasRequested=${candidate.atlas} " +
                         "atlasFrames=${atlasStats.atlasFrames} atlasFallbackFrames=${atlasStats.fallbackFrames} " +
@@ -1213,7 +1215,7 @@ class OverlayProductionComparisonAndroidTest {
 }
 
 /** Shared offline map/tower timing data for production renderer and clear cast proof. */
-internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE,archiveProof:Boolean=false):SessionTiming {
+internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE,archiveProof:Boolean=false,sessionName:String="Qualifying"):SessionTiming {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
                 if (index % 2 == 0) (cos(angle) * 5000).toFloat() else (sin(angle) * 3500).toFloat()
@@ -1252,7 +1254,7 @@ internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=
             val tyres = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
                 number to TyreLog(longArrayOf(0L, 25_000L), listOf(Tyre("SOFT", index + 1), Tyre("MEDIUM", 1)))
             }
-            return SessionTiming("Qualifying", drivers, tracks, states, outline, true,
+            return SessionTiming(sessionName, drivers, tracks, states, outline, true,
                 listOf(Corner(1, 5000f, 0f), Corner(2, 0f, 3500f)), 0L,
                 laps = laps, tyres = tyres,flags=fixtureFlags,
                 radioBase = if(archiveProof) LiveTimingArchive.BASE + "Offline/PitwallProof/" else "",

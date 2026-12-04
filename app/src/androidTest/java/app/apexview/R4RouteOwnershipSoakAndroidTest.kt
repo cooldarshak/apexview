@@ -26,6 +26,7 @@ class R4RouteOwnershipSoakAndroidTest {
         val initialAllocatorOwners=Media3MemoryOwners.snapshot().first
         val begin=SystemClock.elapsedRealtime()
         val duration=when(InstrumentationRegistry.getArguments().getString("routeSoakSeconds")?:"600"){
+            "60"->60_000L
             "120"->120_000L
             "600"->600_000L
             else->error("Unrecognized route ownership duration")

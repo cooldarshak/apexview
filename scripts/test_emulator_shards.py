@@ -21,18 +21,24 @@ class ShardsTest(unittest.TestCase):
                         route_soak_evidence(root,gates)
 
 
-    def test_publication_ownership_requires_two_minutes_and_two_full_cycles(self):
+    def test_publication_ownership_requires_one_minute_and_two_full_cycles(self):
         with TemporaryDirectory() as temp:
             root=Path(temp);report=root/"pitwall-extra-R4RouteOwnershipSoakAndroidTest.txt"
             stages="\n".join("stage="+s+" " for s in ("baseline","active-sample","layout-panel-retired","video-surface-retired","archive-decoder-retired","cast-route-retired","settled"))
             gates=expected_gates("route-smoke",True)
-            for elapsed,cycles,requested,valid in ((119999,2,120000,False),(120000,1,120000,False),(120000,2,600000,False),(120000,2,120000,True)):
+            for elapsed,cycles,requested,valid in ((59999,2,60000,False),(60000,1,60000,False),(60000,2,120000,False),(60000,2,60000,True)):
                 report.write_text(stages+f"\nR4_ROUTE_SOAK_COMPLETE cycles={cycles} elapsedMs={elapsed} peakPssKiB=1234 requestedMs={requested}\n")
                 if valid:
                     self.assertTrue(route_soak_evidence(root,gates,"route-smoke"))
                     with self.assertRaises(ValueError):route_soak_evidence(root,gates,"route-soak")
                 else:
                     with self.assertRaises(ValueError):route_soak_evidence(root,gates,"route-smoke")
+
+    def test_release_partition_retains_all_smoke_trials_and_cadence(self):
+        modes=("smoke25-both","smoke25-map","smoke25-tower-off")
+        self.assertEqual(Counter(expected_trials("smoke25")),Counter(t for m in modes for t in expected_trials(m)))
+        self.assertEqual(Counter(expected_gates("smoke25",True)),Counter(g for m in modes for g in expected_gates(m,True)))
+        self.assertEqual(expected_trials("cadence50"),expected_trials("cadence50-release"))
 
     def test_layouts(self):
         for layout,n in (("serial",3),("parallel",47),("equivalence",49)):

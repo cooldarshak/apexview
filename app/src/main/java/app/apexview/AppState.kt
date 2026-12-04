@@ -5509,6 +5509,8 @@ class AppState(
             val row=i/cols;val count=minOf(cols,n-row*cols)
             tile.w=videoWidth/count;tile.h=height/rows
             tile.x=(i%cols)*tile.w;tile.y=row*tile.h;tile.z=i.toFloat()
+            // Normal single-feed TileView requires a placed slot before binding video.
+            tile.hasLayoutSlot=true
             tiles.add(tile)
             feed.suspendForArchiveComposition()
         }

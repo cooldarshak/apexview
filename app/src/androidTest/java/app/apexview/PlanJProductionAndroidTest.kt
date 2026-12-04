@@ -45,6 +45,7 @@ class PlanJProductionAndroidTest {
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
         val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1")
         val saved=keys.associateWith{prefs.getString(it,null)}
+        val savedRadio=prefs.all["radioOpen"] as? Boolean
         var state:AppState?=null
         var view:ComposeView?=null
         var previousLogging=false
@@ -59,6 +60,7 @@ class PlanJProductionAndroidTest {
                 // Production driver hit targets must remain on while the
                 // selected map host or raw marker route is exercised.
                 a.settings.updateMapDriverSelection(true)
+                if(a.radioOpen)a.toggleRadio()
                 assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))
                 a.installOfflineHudProof(offlineHudTiming(),8_000L,640f,400f,withTower=false)
                 val v=ComposeView(activity).apply{setContent{AppTheme{
@@ -91,7 +93,15 @@ class PlanJProductionAndroidTest {
                 .filter{it.kind==PlanJProfileRegistry.Kind.FIXED}.distinctBy{it.canonical}
                 .map{PlanJSelection(it.id)}+
                 registry.representativeCustom.map{(_,vector)->PlanJSelection("J-MOB-07",vector)}
-            val fixture=offlineHudTiming()
+            // Countdown chrome and an undocked radio are not part of the disjoint HUD workload.
+            // Preserve the real admission guard; exercise it separately on API 36+.
+            inst.runOnMainSync{
+                a.installOfflineHudProof(offlineHudTiming(),8_000L,640f,400f,opacity=1f,towerAlpha=1f,withTower=true,mode=MapMode.OFF)
+                assertTrue(a.countdownOverScreen)
+                assertEquals("INTERACTIVE_OR_OVERLAPPING_UI",planJTowerHostReason(a))
+            }
+            val fixture=offlineHudTiming(sessionName="Race")
+            assertTrue(fixture.isRace)
             val stableFallbacks=listOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED","COMBINED_RAW_FLAGS_NOT_OBSERVED",
                 "RETAINED_COMPOSE_SOFTWARE_CANVAS","NATIVE_RENDER_NODE_UNAVAILABLE","MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE",
                 "LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER","MAP_HOST_INTERACTION_OR_UI",
@@ -223,6 +233,7 @@ class PlanJProductionAndroidTest {
                 scope.cancel()
                 val editor=prefs.edit()
                 for((k,v) in saved)if(v==null)editor.remove(k)else editor.putString(k,v)
+                if(savedRadio==null)editor.remove("radioOpen")else editor.putBoolean("radioOpen",savedRadio)
                 editor.commit()
                 activity.finish()
             }

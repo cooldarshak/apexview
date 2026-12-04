@@ -15,8 +15,8 @@ class WorkerTests(unittest.TestCase):
     def test_release_smoke_and_cadence_preserve_both_profiles(self):
         rows=c.logical("g0releaseperf","parallel",True)
         self.assertEqual({(r["profile_id"],r["mode"]) for r in rows},
-            {(p,m) for p in ("phone31","tv31-lowram") for m in ("smoke25","cadence50")})
-        self.assertEqual(len(c.plan("g0releaseperf","parallel",True)["include"]),4)
+            {(p,m) for p in ("phone31","tv31-lowram") for m in ("smoke25-both","smoke25-map","smoke25-tower-off","cadence50-release")})
+        self.assertEqual(len(c.plan("g0releaseperf","parallel",True)["include"]),8)
         self.assertGreater(len(c.logical("g0perf","parallel",True)),len(rows))
     def test_identical_inventory(self):
         for kind in ("g0","rust"):
