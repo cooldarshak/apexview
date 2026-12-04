@@ -1420,6 +1420,14 @@ class ProductionWiringTests(unittest.TestCase):
             name, _, _, footer = entry.split("|")
             count, noun = re.fullmatch(r"OK \((\d+) (tests?)\)", footer).groups()
             counts[name] = (count, noun)
+        # Plan J has a dedicated feed-indexed exact-source matrix instead of
+        # duplicating it in each legacy G0 shard. Verify the actual runner.
+        matrix=contents("scripts/run_plan_j_playback_matrix.sh")
+        self.assertIn("app.apexview.PlanJPlaybackMatrixAndroidTest",matrix)
+        self.assertIn("OK (1 test)",matrix)
+        self.assertIn("plan_j_playback_coverage.py",matrix)
+        self.assertIn("plan_j_playback_matrix:",contents(".github/workflows/android-debug-apk.yml"))
+        counts["PlanJPlaybackMatrixAndroidTest"]=("1","test")
         # Include single-line/helper-driven gates; all AndroidTest classes
         # must appear in the actual full mandatory inventory.
         actual = {p.stem for p in (ROOT / "app/src/androidTest/java").rglob("*Test.kt")}

@@ -5536,9 +5536,11 @@ class AppState(
         nativeArchiveTiles=emptyList()
         protectedCompositionHost=null
         protectedCompositionBounds=emptyMap()
-        retirePlaybackOwners(tiles.map{it.feed},{it.release()}){throw it}
+        val failures=ArrayList<Exception>()
+        retirePlaybackOwners(tiles.map{it.feed},{it.release()}){failures.add(it)}
         tiles.clear()
         timing=null
+        if(failures.isNotEmpty())throw IllegalStateException("Offline proof owner retirement failed",failures.first()).also{failure->failures.drop(1).forEach(failure::addSuppressed)}
     }
     internal fun updateOfflineHudProofClock(clock:Long){
         check(BuildConfig.DEBUG&&offlineHudProofClock!=null&&tiles.isEmpty())

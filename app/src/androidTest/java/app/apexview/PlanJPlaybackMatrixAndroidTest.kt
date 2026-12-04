@@ -50,7 +50,7 @@ class PlanJPlaybackMatrixAndroidTest {
                 a.settings.updateNativeRustStitching(true)
                 a.settings.updateSubtitles(false)
                 assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))
-                feed=a.installOfflinePlanJArchiveProof(fixture.archive,offlineHudTiming(archiveProof=true),width,height)
+                feed=a.installOfflinePlanJArchiveProof(fixture.archive,offlineHudTiming(),width,height)
                 val v=ComposeView(activity).apply{setContent{AppTheme{Box(Modifier.fillMaxSize()){
                     PlaybackVideoCanvas(a,width,height)
                     ViewerLayers(a,width,height,Modifier,0f,0f,0f,0f,0,0,emptyList(),false,false,null,false)
@@ -122,7 +122,8 @@ class PlanJPlaybackMatrixAndroidTest {
                         }else assertNull(a.videoScene(width,height))
                     }
                     if(n>1)assertEquals("video output owner changed",owner,app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet().intersect(owner))
-                    android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_CASE feeds=$n index=$index profile=${selection.canonicalized().id} scope=$name outcome=$outcome fixtureSha256=${fixture.fixtureSha} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL")
+                    val customCase=if(selection.vector!=null&&selection.id=="J-MOB-07")registry.representativeCustom.single{it.second==selection.vector}.first else "named"
+                    android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_CASE feeds=$n index=$index profile=${selection.canonicalized().id} customCase=$customCase scope=$name outcome=$outcome fixtureSha256=${fixture.fixtureSha} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL")
                     executed++
                 }
                 // Exercise pause and explicit seek with this candidate, not

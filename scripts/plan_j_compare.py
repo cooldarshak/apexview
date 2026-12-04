@@ -78,7 +78,7 @@ def read_capture(root,row):
     require(all(f.get("actualWidth",0)>0 and f.get("actualHeight",0)>0 for f in start["feeds"]),"actual source format unavailable")
     require(b.get("startTempC") is not None and b.get("maxThermalStatus") is not None and b.get("startPercent") is not None,"battery/thermal state missing")
     require(c["cpuSingleCorePercent"] is not None and c["decoderRenderedDelta"] is not None and c["decoderDroppedDelta"] is not None,"missing CPU or decoder evidence")
-    require(c["windowFrames"]>0 and c["windowMissedReports"]==0,"missing/incomplete UI frame reporting")
+    require(c["windowFrames"]>0 and c["windowMissedReports"]==0 and c["windowCoverageMs"]>=c["elapsedEndMs"]-c["elapsedStartMs"]-12000,"missing/incomplete UI frame reporting")
     require(c["playbackEvents"]["rebufferMs"] is not None,"buffer state boundary unavailable")
     require(not c["playbackEvents"]["errors"] and not c["playbackEvents"]["discontinuities"],"playback error or discontinuity during steady window")
     if start["singleScene"]:

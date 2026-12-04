@@ -3585,7 +3585,7 @@ jobs:
   plan_j_playback_matrix:
     name: Plan J actual playback / ${{ matrix.feeds }} feeds
     needs: [build, campaign_validate, native_kernel_checks]
-    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'plan-j-mobile' && needs.campaign_validate.result == 'success' && needs.native_kernel_checks.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && always() && !cancelled() && inputs.plan_i_phase == 'plan-j-mobile' && needs.campaign_validate.result == 'success' && needs.native_kernel_checks.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:

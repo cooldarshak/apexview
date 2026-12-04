@@ -11,11 +11,19 @@ timeout 120s adb wait-for-device
 timeout 120s adb install -r "$apk"
 timeout 120s adb install -r "$tests"
 adb logcat -c
+# Stream only the proof tag while the matrix is executing, rather than rely
+# on the finite device logcat ring retaining the first feed/profile rows.
+adb logcat -v threadtime -s PitwallPlanJ:I > "$out/plan-j-playback.log" &
+logpid=$!
+trap 'kill "$logpid" 2>/dev/null || true; wait "$logpid" 2>/dev/null || true' EXIT
 set +e
 timeout --kill-after=15s 1500s adb shell am instrument -w -r -e class app.apexview.PlanJPlaybackMatrixAndroidTest -e planJFeeds "$n" -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/instrumentation.txt" 2>&1
 rc=$?
 set -e
-adb logcat -d -s PitwallPlanJ:I > "$out/plan-j-playback.log" || true
+sleep 1
+kill "$logpid" 2>/dev/null || true
+wait "$logpid" 2>/dev/null || true
+trap - EXIT
 cat "$out/instrumentation.txt"
 test "$rc" = 0
 grep -F 'OK (1 test)' "$out/instrumentation.txt"

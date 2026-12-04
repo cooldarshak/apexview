@@ -184,7 +184,7 @@ def audit(lines, minimum_ms=120000):
         def complete_intervals(rows):
             return [r for r in in_window(unique(rows),"uptimeMs")
                     if 0<int(r.get("intervalMs","0")) and int(r["uptimeMs"])-int(r["intervalMs"])>=raw[0]["elapsedMs"]]
-        frame_rows=complete_intervals(frames[cid])
+        frame_rows=[r for r in complete_intervals(frames[cid]) if r.get("role")=="player"]
         overlay_rows=complete_intervals(overlay[cid])
         stage_rows=complete_intervals(video_stages[cid])
         event_rows=in_window(unique(events[cid]),"uptimeMs")
@@ -192,7 +192,7 @@ def audit(lines, minimum_ms=120000):
         for x in overlay_rows:
             if x.get("owner"):stages[x["owner"]].append(x)
         frame_count=sum(int(x.get("frames","0")) for x in frame_rows)
-        frame_coverage=sum(int(x.get("intervalMs","0")) for x in frame_rows if x.get("role")=="viewer")
+        frame_coverage=sum(int(x.get("intervalMs","0")) for x in frame_rows if x.get("role")=="player")
         slow=sum(int(x.get("slow","0")) for x in frame_rows)
         missed=sum(int(x.get("missedReports","0")) for x in frame_rows)
         def integers(rows,key):
