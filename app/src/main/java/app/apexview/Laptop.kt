@@ -177,12 +177,12 @@ fun TowerPanel(app: AppState, timing: SessionTiming, width: Float, height: Float
     val scene=LocalPlanJScene.current
     val combined=LocalPlanJCombinedHwui.current
     val wantsHost=scene?.vector?.tower==PlanJProfileRegistry.TowerBackend.HWUI && !combined
-    val hostReason=if(wantsHost){if(scene?.vector?.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else planJTowerHostReason(app)} else null
+    val hostReason=if(wantsHost){if(scene?.vector?.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"COMBINED_HWUI_LAYOUT_NOT_ADMITTED" else if(!LocalPlanJSurfaceStable.current && !app.trackLogoAnchored && app.towerLocked)"VIEWER_TRANSITION" else planJTowerHostReason(app) ?: if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION" else null} else null
     val ownsBackdrop=wantsHost && hostReason==null
     val rawReason=if(scene?.vector?.rawFor("tower")==true){
         if(scene.vector?.combinedRaw==true&&LocalHudCombinedRaw.current==null)"COMBINED_RAW_LAYOUT_NOT_ADMITTED"
-        else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
         else if(app.towerOpacity!=1f)"RAW_TOWER_GROUP_ALPHA_UNVERIFIED"
+        else if(!LocalPlanJSurfaceStable.current)"VIEWER_TRANSITION"
         else planJTowerHostReason(app)
     }else "RAW_NOT_REQUESTED"
     TowerTextScale(app) {

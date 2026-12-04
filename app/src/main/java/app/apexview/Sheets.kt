@@ -524,7 +524,7 @@ private fun streamPlatformLabel(platform: String): String {
 }
 
 @Composable
-internal fun PlanJRenderingSettings(app:AppState){
+internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=false){
     val s=app.settings
     val registry=PlanJProfileRegistry
     var draft by remember(s.planJSelection,s.planJCustom){mutableStateOf(s.planJSelection.copy(custom=s.planJCustom))}
@@ -566,10 +566,21 @@ internal fun PlanJRenderingSettings(app:AppState){
     val errors=draft.errors()
     if(errors.isNotEmpty())SettingsHint("Cannot apply: "+errors.joinToString())
     if(app.isTv)SettingsHint("TV-specific production activation is deferred; these settings do not replace the TV original renderer yet.")
-    SettingRow("Saved request",s.planJSelection.entry.label)
-    SettingRow("Last recorded activation",s.planJRuntimeStatus)
-    SettingsHint("Apply switches the local HUD without restarting playback. Close player controls to let independent surfaces activate. HWUI requires a locked non-overlapping tower and compatible UI; incompatible layouts retain inline rendering. Android 12/13 require opaque docked tower.")
-    if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={s.applyPlanJSelection(draft)})
+    // A long backend/status string must never consume the label's horizontal space.
+    SettingsSubheading("Saved request")
+    SettingsHint(s.planJSelection.entry.label)
+    SettingsSubheading("Last recorded activation")
+    SettingsHint(s.planJRuntimeStatus)
+    SettingsHint("Apply switches the local HUD without restarting playback. Independent surfaces activate after controls close. They require locked, disjoint panels and compatible UI; Android 12/13 also require an opaque docked tower.")
+    if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={
+        if(s.applyPlanJSelection(draft)&&closeViewerOnApply){app.layoutSheetOpen=false;app.chromeVisible=false}
+    })
+    if(closeViewerOnApply&&app.canPreparePlanJDockedLayout&&draft.vector?.let{it.raw||it.panel!=PlanJProfileRegistry.PanelStrategy.INLINE}==true&&errors.isEmpty()){
+        SettingsHint("Featured and Grid can anchor the map over video or the tower. Use the compatible docked layout for an independent-surface comparison. This changes the active layout and lock/reserve settings, not the feeds, quality or decoder mode. Existing named presets remain saved.")
+        SettingRow("Apply with compatible docked layout",onClick={
+            if(app.preparePlanJDockedLayout()&&s.applyPlanJSelection(draft)){app.layoutSheetOpen=false;app.chromeVisible=false}
+        })
+    }
     SettingRow("Cancel changes",onClick={draft=s.planJSelection.copy(custom=s.planJCustom)})
     if(!app.isTv)SettingRow("Reopen local HUD",onClick={s.reopenPlanJHud()})
     SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})
@@ -708,7 +719,8 @@ fun SettingsScreen(app: AppState) {
                     if (s.diagnosticLogging) {
                         SettingRow("Log status", DiagnosticLogs.status)
                         if(!app.isTv){
-                            SettingRow("Startup / seek capture",DiagnosticLogs.planJWindowStatus)
+                            SettingsSubheading("Startup / seek capture")
+                            SettingsHint(DiagnosticLogs.planJWindowStatus)
                             SettingRow("Start startup / seek check",onClick={DiagnosticLogs.requestPlanJLifecycleWindow(s.planJSelection)})
                             SettingRow("Cancel physical capture",onClick={DiagnosticLogs.requestPlanJWindow(0)})
                             SettingsHint("Start before opening a replay, or before a seek. These measurements are separate from steady battery windows.")

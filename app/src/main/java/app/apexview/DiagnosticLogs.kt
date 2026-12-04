@@ -59,7 +59,12 @@ object DiagnosticLogs {
     internal fun requestPlanJLifecycleWindow(selection:PlanJSelection){
         if(recording)windowRequest.set(WindowRequest(120,selection.canonicalized().id))
     }
-    private fun windowStatus(text:String,token:Int){main.post{if(token==generation)planJWindowStatus=text}}
+    private fun windowStatus(text:String,token:Int,toastContext:Context?=null){main.post{
+        if(token==generation){
+            planJWindowStatus=text
+            toastContext?.let{android.widget.Toast.makeText(it.applicationContext,text,android.widget.Toast.LENGTH_LONG).show()}
+        }
+    }}
     private var dirty = false
     private val history = DiagnosticHistory()
     private val appendQueue = DiagnosticAppendQueue()
@@ -321,7 +326,7 @@ object DiagnosticLogs {
             val snapshot=PlanJRuntimeSnapshot.line
             val ready=listOf("status=ACTIVATED ","status=ORIGINAL ","status=NO_ACTIVE_HUD ").any{snapshot.contains(it)}
             if(lifecycleProfile==null && (!ready || snapshot.contains(" playing=false") || snapshot.contains(" chrome=true"))){
-                if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;windowStatus("Not started: renderer/workload not ready",token)}
+                if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;windowStatus("Recording not started: renderer/workload not ready",token,context)}
             }else{
                 windowArmAt=0L
                 val id="$captureId-J${++windowSequence}"
@@ -338,10 +343,16 @@ object DiagnosticLogs {
         writeLocked(context,PlanJRuntimeSnapshot.line+" captureId="+id+" uptimeMs="+now+"\n")
         val first=batteryCapture?.firstElapsedMs
         if(first!=null && now>=first+windowDuration*1_000L){
-            sealBatteryLocked(context,true);windowStatus("Sealed. Export all diagnostic log segments.",token);return
+            val seconds=windowDuration
+            val saved=sealBatteryLocked(context,true)
+            // Timer owns the writer lock; no storage operation is posted to main.
+            val flushed=saved && runCatching{checkNotNull(writer);flushSummariesLocked(context,token)}.isSuccess
+            val length=if(seconds<60)"$seconds-second" else "${seconds/60}-minute"
+            windowStatus(if(flushed)"$length recording complete. Saved in Download/Pitwall." else "Recording could not be saved completely.",token,context)
+            return
         }
         if(first==null && now>=windowDeadline){
-            sealBatteryLocked(context,false);windowStatus("Capture failed: no battery samples",token);return
+            sealBatteryLocked(context,false);windowStatus("Capture failed: no battery samples",token,context);return
         }
         if(now>=windowNextSample){
             windowNextSample=now+PlanJBatteryEvidence.CADENCE_MS
@@ -351,15 +362,18 @@ object DiagnosticLogs {
         }
     }
 
-    private fun sealBatteryLocked(context: Context, sealed: Boolean) {
+    private fun sealBatteryLocked(context: Context, sealed: Boolean):Boolean {
         val capture = batteryCapture.also { batteryCapture = null }
         val id=batteryWindowId
         val lifecycle=lifecycleProfile
         batteryWindowId=null;windowArmAt=0L;windowDuration=0;lifecycleProfile=null
-        if(capture==null)return
-        runCatching { capture.finish(sealed) { writeLocked(context, "$it\n") } }
-            .onFailure { writeLocked(context, "PLAN_J_BATTERY_ERROR stage=seal type=${it.javaClass.simpleName}\n") }
-        if(lifecycle!=null&&id!=null)writeLocked(context,"PLAN_J_LIFECYCLE_END captureId=$id uptimeMs=${SystemClock.elapsedRealtime()} sealed=$sealed\n")
+        if(capture==null)return false
+        val result=runCatching {
+            checkNotNull(writer)
+            capture.finish(sealed) { writeLocked(context, "$it\n") }
+            if(lifecycle!=null&&id!=null)writeLocked(context,"PLAN_J_LIFECYCLE_END captureId=$id uptimeMs=${SystemClock.elapsedRealtime()} sealed=$sealed\n")
+        }.onFailure { runCatching{writeLocked(context, "PLAN_J_BATTERY_ERROR stage=seal type=${it.javaClass.simpleName}\n")} }
+        return result.isSuccess && sealed
     }
 
     private fun stop(context: Context) {

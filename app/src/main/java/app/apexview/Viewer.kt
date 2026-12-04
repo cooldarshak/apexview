@@ -2529,7 +2529,7 @@ private fun LayoutSheet(app: AppState) {
                 (if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList())
             val tab = layoutTab.takeIf { it in tabs } ?: "Presets"
             PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
-            if(tab=="Rendering")PlanJRenderingSettings(app)
+            if(tab=="Rendering")PlanJRenderingSettings(app,closeViewerOnApply=true)
             if (tab == "Diagnostics") {
             // Diagnostics are opt-in. Layout presets and editing stay available
             // independently of the logger, and playback errors remain visible.
