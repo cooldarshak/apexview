@@ -29,6 +29,8 @@ class PlanJProfileRegistryTest {
         val map=PlanJProfileRegistry.Vector(panel=PlanJProfileRegistry.PanelStrategy.MAP_ONLY)
         val separate=map.copy(panel=PlanJProfileRegistry.PanelStrategy.SEPARATE,tower=PlanJProfileRegistry.TowerBackend.HWUI)
         assertTrue(map.productionErrors().isEmpty())
+        assertTrue(r.representativeCustom.all{(_,v)->v.productionErrors().isEmpty()})
+        assertEquals(r.representativeCustom.size,r.representativeCustom.map{it.second}.distinct().size)
         assertTrue(separate.productionErrors().isEmpty())
         assertTrue(map.copy(map=PlanJProfileRegistry.MapBackend.GLES).productionErrors().isNotEmpty())
         assertTrue(separate.copy(panel=PlanJProfileRegistry.PanelStrategy.COMBINED).productionErrors().isEmpty())

@@ -48,12 +48,15 @@ class PlanJProductionAndroidTest {
         var state:AppState?=null
         var view:ComposeView?=null
         var previousLogging=false
+        var previousMapSelection=true
         try{
             inst.runOnMainSync{
                 val a=AppState(activity,scope,"PitwallOfflineProof","0"){}
                 state=a
                 previousLogging=a.settings.diagnosticLogging
                 if(previousLogging)a.settings.updateDiagnosticLogging(false)
+                previousMapSelection=a.settings.mapDriverSelection
+                a.settings.updateMapDriverSelection(false)
                 assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))
                 a.installOfflineHudProof(offlineHudTiming(),8_000L,640f,400f,withTower=false)
                 val v=ComposeView(activity).apply{setContent{AppTheme{
@@ -70,24 +73,61 @@ class PlanJProductionAndroidTest {
                 inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
                 return
             }
-            fun await(label:String,predicate:(String)->Boolean){
+            fun await(label:String,predicate:(String)->Boolean):String{
                 val until=SystemClock.elapsedRealtime()+20_000L
                 var status=""
                 while(SystemClock.elapsedRealtime()<until){
                     inst.runOnMainSync{status=a.settings.planJRuntimeStatus}
-                    if(predicate(status))return
+                    if(predicate(status))return status
                     SystemClock.sleep(50)
                 }
-                fail("$label: $status")
+                throw AssertionError("$label: $status")
             }
             await("retained Compose actual draw"){it.startsWith("ACTIVATED") || it.contains("RETAINED_COMPOSE_SOFTWARE_CANVAS")}
-            inst.runOnMainSync{
-                assertFalse(a.settings.diagnosticLogging)
-                assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-06")))
+            val registry=PlanJProfileRegistry
+            val selections=(registry.mobile+registry.tv)
+                .filter{it.kind==PlanJProfileRegistry.Kind.FIXED}.distinctBy{it.canonical}
+                .map{PlanJSelection(it.id)}+
+                registry.representativeCustom.map{(_,vector)->PlanJSelection("J-MOB-07",vector)}
+            val fixture=offlineHudTiming()
+            val stableFallbacks=listOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED","COMBINED_RAW_FLAGS_NOT_OBSERVED",
+                "RETAINED_COMPOSE_SOFTWARE_CANVAS","NATIVE_RENDER_NODE_UNAVAILABLE","MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE",
+                "LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER","MAP_HOST_INTERACTION_OR_UI",
+                "COMBINED_HWUI_LAYOUT_NOT_ADMITTED","COMBINED_RAW_LAYOUT_NOT_ADMITTED","RAW_PANEL_NOT_ADMITTED",
+                "CAPTION_Z_ORDER_UNVERIFIED","RAW_TOWER_GROUP_ALPHA_UNVERIFIED","FULL_RAW_MAP_BUDGET",
+                "FULL_RAW_SURFACE_NOT_ADMITTED","MAP_HOST_TOWER_OVERLAP","MAP_OVERLAP")
+            for((index,selection) in selections.withIndex()){
+                for((map,tower) in listOf(false to false,true to false,false to true,true to true)){
+                    val scopeName=when{map&&tower->"map+tower";map->"map";tower->"tower";else->"OFF"}
+                    inst.runOnMainSync{
+                        // Reuse the same actual viewer and timing owner. Only
+                        // the saved profile and HUD scope change.
+                        a.installOfflineHudProof(fixture,8_000L,640f,400f,opacity=1f,towerAlpha=1f,
+                            withTower=tower,mode=if(map)MapMode.TRACK else MapMode.OFF)
+                        assertTrue("Invalid approved candidate "+selection.id,a.settings.applyPlanJSelection(selection))
+                    }
+                    val status=await("profile ${selection.id} vector $index scope $scopeName"){
+                        val current=PlanJRuntimeSnapshot.line
+                        val matches=current.contains("requested=${selection.canonicalized().id} ")&&
+                            current.contains(" scope=$scopeName ")&&
+                            current.contains("requestedVector=${selection.vector} ")
+                        val effective=if(scopeName=="OFF")it.startsWith("NO_ACTIVE_HUD") else
+                            it.startsWith("ACTIVATED") ||
+                                (it.startsWith("FALLBACK_OR_INCONCLUSIVE") && stableFallbacks.any{reason->it.contains(reason)} &&
+                                    !it.contains("VIEWER_TRANSITION")&&!it.contains("SURFACE_RETIRED"))
+                        matches&&effective
+                    }
+                    android.util.Log.i("PitwallPlanJ","PLAN_J_VIEWER_SCOPE index=$index profile=${selection.id} scope=$scopeName "+
+                        "outcome=${if(status.startsWith("ACTIVATED")||status.startsWith("NO_ACTIVE_HUD"))"ACTIVE_OR_OFF" else "CAPABILITY_FALLBACK"} qualification=CLEAR_TIMING_NO_VIDEO")
+                    if(scopeName=="OFF"){
+                        val deadline=SystemClock.elapsedRealtime()+3000L
+                        while((HudWorkerAdmission.count()!=0||HudRawSurfaceAdmission.count()!=0)&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(25L)
+                        assertEquals("OFF retains HUD worker",0,HudWorkerAdmission.count())
+                        assertEquals("OFF retains hosted surface",0,HudRawSurfaceAdmission.count())
+                    }
+                }
             }
-            await("GLES atlas actual activation or reported fallback"){
-                it.startsWith("ACTIVATED")||it.contains("UNAVAILABLE")||it.contains("FALLBACK")||it.contains("ROLLBACK")
-            }
+            inst.runOnMainSync{assertFalse(a.settings.diagnosticLogging)}
             inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
             await("legacy restored"){it.startsWith("ORIGINAL")}
             inst.runOnMainSync{
@@ -98,6 +138,7 @@ class PlanJProductionAndroidTest {
         }finally{
             inst.runOnMainSync{
                 view?.let{activity.root.removeView(it);it.disposeComposition()}
+                state?.settings?.updateMapDriverSelection(previousMapSelection)
                 if(previousLogging)state?.settings?.updateDiagnosticLogging(true)
                 state?.close()
                 scope.cancel()

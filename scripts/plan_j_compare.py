@@ -14,6 +14,14 @@ import check_pitwall_diagnostic_bundle as diag
 
 NAMED=("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06","J-TV-03","J-TV-05")
 SCOPES=("OFF","MAP","TOWER","BOTH")
+CUSTOM=("explicit-compose","direct-circuit-events","native-native","retained-native","retained-hwui","map-host","separate-hwui","combined-hwui","raw-markers","full-raw","combined-raw","gl-extras")
+DISPLAY=("60_FIXED","120_ADAPTIVE")
+def functional_inventory():
+    return [{"id":f"{profile}:{custom or 'named'}:{feeds}:{scope}:{display}",
+             "profile":profile,"custom":custom,"feeds":feeds,"scope":scope,"displayPolicy":display,
+             "purpose":"FUNCTIONAL_AND_ACTIVATION","requiredSeconds":30}
+            for profile,custom in [(p,None) for p in NAMED]+[("J-MOB-07",v) for v in CUSTOM]
+            for feeds in range(1,9) for scope in SCOPES for display in DISPLAY]
 def inventory():
     return [{"profile":p,"feeds":n,"scope":s,"speed":1,
              "purpose":"SCREEN" if n in (1,4,8) else "FUNCTIONAL_TARGETED",
@@ -35,7 +43,7 @@ def read_capture(root,row):
     def lines():
         for path in paths:
             with path.open(encoding="utf-8",errors="strict") as stream:yield from stream
-    result=physical.audit(lines(),minimum_ms=600000 if row["phase"]=="ENERGY" else 120000)
+    result=physical.audit(lines(),minimum_ms={"ENERGY":600000,"SCREEN":120000,"FUNCTIONAL":30000}[row["phase"]])
     require(not result["parseErrors"],"malformed app logs")
     captures=[c for c in result["captures"] if c["captureId"]==row["captureId"]]
     require(len(captures)==1,"missing capture ID")
@@ -51,9 +59,9 @@ def read_capture(root,row):
     require(scene.get("requested")==row["profile"] and int(scene["feeds"])==row["feeds"],"wrong profile or feed count")
     scopes={"OFF":"OFF","map":"MAP","tower":"TOWER","map+tower":"BOTH"}
     require(scopes.get(scene["scope"])==row["scope"],"wrong scope")
-    require(row["phase"] in ("SCREEN","ENERGY") and row["displayPolicy"] in ("60_FIXED","120_ADAPTIVE"),"invalid phase or refresh policy")
+    require(row["phase"] in ("SCREEN","ENERGY","FUNCTIONAL") and row["displayPolicy"] in DISPLAY,"invalid phase or refresh policy")
     require(row["profile"] in NAMED or row["profile"]=="J-MOB-07","unknown profile")
-    require(row["candidate"]!= "J-MOB-00","candidate cannot be original")
+    if row["phase"]!="FUNCTIONAL":require(row["candidate"]!= "J-MOB-00","candidate cannot be original")
     require(start.get("displayHz") and end.get("displayHz"),"actual refresh unavailable")
     refresh=c["refreshSamplesHz"]
     require(refresh and all(isinstance(x,(int,float)) and 0<x<=240 for x in refresh),"missing refresh samples")
@@ -81,7 +89,9 @@ def read_capture(root,row):
     workload["scene"]={k:scene.get(k) for k in ("layout","map","mapOpacity","towerOpacity","mapGeometry","towerGeometry","audio","captions","rustRequested","scope")}
     vector=scene["raw"].split("requestedVector=",1)[1].split(" actual=",1)[0] if "requestedVector=" in scene["raw"] else None
     require(vector is not None,"missing exact requested renderer vector")
-    if row["profile"]=="J-MOB-07":require(vector!="null","missing custom vector")
+    if row["profile"]=="J-MOB-07":
+        require(vector!="null","missing custom vector")
+        if row["phase"]=="FUNCTIONAL":require(row.get("custom") in CUSTOM,"unknown representative custom case")
     return dict(row,apk=diag.hash_record(bundle/"apk-start.sha256"),shell=shell,workload=workload,vector=vector,legacyRenderer=scene["raw"].split("legacyRenderer=",1)[-1].split(" ",1)[0],
                 startPosition=start["positionMs"],mediaDuration=end["positionMs"]-start["positionMs"],
                 actualMs=c["elapsedEndMs"]-c["elapsedStartMs"],metrics=c,
@@ -162,16 +172,24 @@ def compare(rows):
     return {"schema":1,"comparisons":out,"promotion":"OWNER_APPROVAL_AND_FULL_FUNCTIONAL_MATRIX_REQUIRED"}
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--inventory",action="store_true")
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--inventory",action="store_true");p.add_argument("--functional-inventory",action="store_true")
     p.add_argument("--root",type=Path);p.add_argument("--manifest",type=Path);a=p.parse_args()
     if a.inventory:print(json.dumps(inventory(),indent=2));return 0
+    if a.functional_inventory:print(json.dumps(functional_inventory(),indent=2));return 0
     require(a.root and a.manifest,"provide --root and --manifest")
     rows=json.loads(a.manifest.read_text())["captures"];valid=[];invalid=[]
     for row in rows:
         try:valid.append(read_capture(a.root.resolve(),row))
         except (ValueError,KeyError,OSError,TypeError) as e:invalid.append({"captureId":row.get("captureId"),"reason":str(e)})
-    try:report=compare(valid)
+    functional=[r for r in valid if r["phase"]=="FUNCTIONAL"]
+    try:report=compare([r for r in valid if r["phase"]!="FUNCTIONAL"])
     except (ValueError,KeyError,TypeError) as e:report={"schema":1,"comparisons":[],"comparisonError":str(e)}
+    expected={r["id"] for r in functional_inventory()}
+    verified=set()
+    for r in functional:
+        key=f"{r['profile']}:{r.get('custom') or 'named'}:{r['feeds']}:{r['scope']}:{r['displayPolicy']}"
+        if r["observations"]=="PASS" and key in expected:verified.add(key)
+    report["functionalCoverage"]={"expected":len(expected),"observedPass":len(verified),"outstanding":sorted(expected-verified),"qualification":"ACTUAL_CAPTURE_AND_OWNER_OBSERVATION_NOT_ALL_LIFECYCLE_FEATURES"}
     report["rejected"]=invalid
     print(json.dumps(report,indent=2,allow_nan=False));return 2 if invalid or not valid or report.get("comparisonError") else 0
 

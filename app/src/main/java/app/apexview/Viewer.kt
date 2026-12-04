@@ -2546,6 +2546,9 @@ private fun LayoutSheet(app: AppState) {
                 if(!app.isTv){
                     Text("Mobile rendering: ${app.settings.planJRuntimeStatus}",style=Type.footnote)
                     Text("Physical test: ${DiagnosticLogs.planJWindowStatus}",style=Type.footnote)
+                    PlayerSecondaryButton("Start 30-second functional check") {
+                        DiagnosticLogs.requestPlanJWindow(30);app.layoutSheetOpen=false;app.chromeVisible=false
+                    }
                     PlayerSecondaryButton("Start 2-minute performance screen") {
                         DiagnosticLogs.requestPlanJWindow(120);app.layoutSheetOpen=false;app.chromeVisible=false
                     }

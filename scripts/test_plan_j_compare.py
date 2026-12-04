@@ -57,3 +57,6 @@ class CompareTest(unittest.TestCase):
         with self.assertRaises(ValueError):c.compare(rows)
     def test_inventory(self):
         self.assertEqual(len(c.inventory()),9*8*4)
+        cases=c.functional_inventory()
+        self.assertEqual(len(cases),(9+len(c.CUSTOM))*8*4*2)
+        self.assertEqual(len({x["id"] for x in cases}),len(cases))

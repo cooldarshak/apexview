@@ -52,7 +52,7 @@ object DiagnosticLogs {
     var planJWindowStatus by mutableStateOf("Idle")
         private set
     fun requestPlanJWindow(seconds:Int) {
-        if(recording && seconds in setOf(0,120,600))windowRequest.set(seconds)
+        if(recording && seconds in setOf(0,30,120,600))windowRequest.set(seconds)
     }
     private fun windowStatus(text:String,token:Int){main.post{if(token==generation)planJWindowStatus=text}}
     private var dirty = false
