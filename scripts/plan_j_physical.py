@@ -166,6 +166,7 @@ def audit(lines, minimum_ms=120000):
         if len(mem)<2 or (raw and mem and (int(mem[0]["uptimeMs"])-raw[0]["elapsedMs"]>20000 or raw[-1]["elapsedMs"]-int(mem[-1]["uptimeMs"])>20000)) or any(not r.get("pssKiB","").isdigit() for r in mem):
             issues.append("MEMORY_COVERAGE_MISSING")
         pss=[int(r["pssKiB"]) for r in mem if r.get("pssKiB","").isdigit()]
+        if any(int(b["uptimeMs"])-int(a["uptimeMs"])>20000 for a,b in zip(mem,mem[1:])):issues.append("MEMORY_COVERAGE_GAP")
         cpu=None
         if len(mem)>=2:
             try:
@@ -182,13 +183,33 @@ def audit(lines, minimum_ms=120000):
         missed=sum(int(x.get("missedReports","0")) for x in frame_rows)
         stage_summary={owner:{"samples":sum(int(x["samples"]) for x in rows),"maxUs":max(int(x["maxUs"]) for x in rows)} for owner,rows in stages.items()}
         def delta(key):
-            if not video:return None
-            start=[f.get(key) for f in video[0]["feeds"]];end=[f.get(key) for f in video[-1]["feeds"]]
-            vals=[b-a for a,b in zip(start,end) if isinstance(a,int) and isinstance(b,int) and b>=a]
-            return sum(vals) if vals else None
+            # Hidden logical atlas tiles may reference the same player, or a
+            # dormant decoder. Count each visible active decoder owner once.
+            # Counter replacement/reset invalidates the window.
+            if len(video)<2:return None
+            previous=None;total=0
+            for v in video:
+                owners={}
+                for f in v["feeds"]:
+                    if f.get("hidden") or not f.get("showingVideo"):continue
+                    owner=(f.get("playerOwner"),f.get("counterOwner"))
+                    value=f.get(key)
+                    if None in owner or not isinstance(value,int) or value<0:return None
+                    if owner in owners and owners[owner]!=value:return None
+                    owners[owner]=value
+                if not owners or len(owners)!=v.get("decoderCount"):return None
+                if previous is not None:
+                    if owners.keys()!=previous.keys() or any(owners[k]<previous[k] for k in owners):return None
+                    total+=sum(owners[k]-previous[k] for k in owners)
+                previous=owners
+            return total
         if inside and any(p.get("playing")!="true" or p.get("chrome")!="false" for p in inside):
             issues.append("CONTROLS_OR_PAUSE_DURING_WINDOW")
+        gauge_issues={"UNQUALIFIED_GAUGE","INVALID_ENERGY_METHOD","RAW_ENERGY_MISMATCH","POWER_UNIT_MISMATCH"}
+        screen_issues=[x for x in issues if x not in gauge_issues]
+        refresh=[v.get("displayHz") for v in video]
         result.append({"captureId": cid, "status": "GAUGE_AND_SCENE_SCREEN_ONLY" if not issues else "INCONCLUSIVE",
+                       "screenQualified":not screen_issues,"screenIssues":screen_issues,"refreshSamplesHz":refresh,
                        "issues": issues, "scene": inside[0] if inside else None,
                        "battery": seal, "rawSampleCount": len(raw), "videoSamples":len(video), "memorySamples":len(mem),
                        "actualWorkload":workload(video[0]) if video else None,

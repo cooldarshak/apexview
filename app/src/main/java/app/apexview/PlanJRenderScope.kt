@@ -30,6 +30,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private var active=false
     private var expected=emptySet<String>()
     private var requestedRoles=emptySet<String>()
+    private var excludedRoles=emptySet<String>()
     private val evidence=LinkedHashMap<String,String>()
     private var stateKey=""
     private var published=""
@@ -39,10 +40,11 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence})
             fail("scene","FIRST_DRAW_TIMEOUT")
     }
+    private var timeoutArmed=false
     private fun armTimeout(){
-        main.removeCallbacks(timeout)
-        if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence})
-            main.postDelayed(timeout,15_000L)
+        val waiting=active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence}
+        if(!waiting){main.removeCallbacks(timeout);timeoutArmed=false}
+        else if(!timeoutArmed){timeoutArmed=true;main.postDelayed(timeout,15_000L)}
     }
     fun attachPanel(role:String):Long {
         val id=++leaseSequence;leases[role]=id
@@ -67,17 +69,17 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
-    fun close(){active=false;main.removeCallbacksAndMessages(null);pending.clear();pendingFailure=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
-    fun configure(roles:Set<String>, workload:String,requested:Set<String> = roles){
+    fun close(){active=false;main.removeCallbacksAndMessages(null);timeoutArmed=false;pending.clear();pendingFailure=null;failureLease=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
+    fun configure(roles:Set<String>, workload:String,requested:Set<String> = roles,excluded:Set<String> = emptySet()){
         if(!active)return
-        val key=roles.sorted().joinToString(",")+" requestedScope="+requested.sorted().joinToString("+").ifEmpty{"OFF"}+" "+workload
+        val key=roles.sorted().joinToString(",")+" requestedScope="+requested.sorted().joinToString("+").ifEmpty{"OFF"}+" excludedScope="+excluded.sorted().joinToString("+").ifEmpty{"NONE"}+" "+workload
         if(key==stateKey)return
         if(roles!=expected){
             // Disabled panel activation cannot qualify later re-enable.
             evidence.keys.retainAll(roles);pending.keys.retainAll(roles);expected=roles
             armTimeout()
         }
-        requestedRoles=requested
+        requestedRoles=requested;excludedRoles=excluded
         stateKey=key
         publish()
     }
@@ -120,6 +122,10 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         if(selection.vector?.rawFor(role)==true && backend!="RAW_GLES")return
         offer(role,"$backend:$detail")
     }
+    fun invalidatePanel(role:String,id:Long){
+        if(!ownsPanel(role,id)||rollback!=null)return
+        evidence.remove(role);pending.remove(role);publish();armTimeout()
+    }
     fun unavailable(role:String,reason:String){
         if(!active || rollback!=null || role !in expected)return
         offer(role,"FALLBACK:$reason")
@@ -142,6 +148,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         val status=when {
             transition -> "SWITCHING_INLINE"
             rollback!=null -> if(legacyRestored)"ROLLBACK_ORIGINAL" else "ROLLBACK_SAFE_INLINE"
+            excludedRoles.isNotEmpty() -> "INACTIVE_UNCHANGED_HUD"
             expected!=requestedRoles -> "WAITING_TIMING"
             selection.vector==null -> "ORIGINAL"
             expected.isEmpty() -> "NO_ACTIVE_HUD"

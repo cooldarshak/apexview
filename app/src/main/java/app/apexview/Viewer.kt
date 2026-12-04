@@ -564,13 +564,14 @@ internal fun ViewerLayers(
         if(!app.inPip && (app.laptopActive||app.mapMode!=MapMode.OFF))add("map")
         if(!app.inPip && (app.towerOpen||app.laptopActive))add("tower")
     }
+    val excludedRoles=if(localScene?.selection?.vector!=null && !app.laptopActive && app.mapMode==MapMode.PIT)setOf("map") else emptySet()
     val activeRoles=if(localScene==null)emptySet<String>() else buildSet<String>{
-        if("map" in requestedRoles && app.timing?.let{if(app.mapMode==MapMode.TRACK||app.laptopActive)it.outline.size>=8 else true}==true)add("map")
+        if("map" in requestedRoles && "map" !in excludedRoles && app.timing?.let{if(app.mapMode==MapMode.TRACK||app.laptopActive)it.outline.size>=8 else true}==true)add("map")
         if("tower" in requestedRoles && app.timing?.laps?.isNotEmpty()==true)add("tower")
     }
     val profile=localScene?.vector
     val workload=if(localScene==null)"" else "feeds=${app.tiles.size} visibleTiles=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
-    androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload,requestedRoles)}
+    androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload,requestedRoles,excludedRoles)}
     // A platform surface cannot follow an arbitrary Compose transform or
     // remain above fading controls. Only mount once the actual animation ends.
     val wantsIndependent=profile?.let{it.raw||it.panel!=PlanJProfileRegistry.PanelStrategy.INLINE}==true

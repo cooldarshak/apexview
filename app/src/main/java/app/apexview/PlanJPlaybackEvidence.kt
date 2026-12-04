@@ -47,6 +47,7 @@ internal object PlanJPlaybackEvidence {
             val counters=player.videoDecoderCounters
             counters?.ensureUpdated()
             feeds.put(JSONObject().put("index",index).put("contentId",tile.contentId)
+                .put("playerOwner",System.identityHashCode(player)).put("counterOwner",counters?.let{System.identityHashCode(it)}?:JSONObject.NULL)
                 .put("channelId",tile.channel.channelId)
                 .put("requested",app.settings.videoQualityForFeed(label).name)
                 .put("actualWidth",actual?.first?:JSONObject.NULL)

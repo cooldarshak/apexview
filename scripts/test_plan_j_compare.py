@@ -39,6 +39,19 @@ class CompareTest(unittest.TestCase):
         self.assertIn("OVERLAPPING_WINDOWS",x["pairs"][0]["issues"])
         self.assertIn("DECODER_THROUGHPUT",x["pairs"][0]["issues"])
         self.assertEqual(x["status"],"INCONCLUSIVE")
+    def test_changed_custom_vector_cannot_qualify(self):
+        rows=self.data()
+        for r in rows:
+            r["candidate"]="J-MOB-07"
+            if r["profile"]!="J-MOB-00":r["profile"]="J-MOB-07";r["vector"]="atlas=true"
+        rows[-1]["vector"]="atlas=false"
+        self.assertEqual(c.compare(rows)["comparisons"][0]["status"],"INCONCLUSIVE")
+    def test_screen_without_gauge_is_not_a_power_winner(self):
+        rows=self.data()
+        for r in rows:r["phase"]="SCREEN";r["metrics"]["battery"]["averageMW"]=None
+        x=c.compare(rows)["comparisons"][0]
+        self.assertEqual(x["status"],"REPEAT_BLOCKS_QUALIFIED_NO_POWER_WINNER")
+        self.assertIsNone(x["medianPowerDeltaPercent"])
     def test_duplicate_capture_rejected(self):
         rows=self.data();rows[1]["captureId"]=rows[0]["captureId"]
         with self.assertRaises(ValueError):c.compare(rows)

@@ -29,6 +29,13 @@ class PhysicalLogTest(unittest.TestCase):
     def test_good_is_screen_only(self):
         self.assertEqual(audit(self.fixture())["captures"][0]["status"], "GAUGE_AND_SCENE_SCREEN_ONLY")
 
+    def test_unavailable_battery_can_screen_but_not_rank_power(self):
+        lines=self.fixture()
+        seal=json.loads(lines[-1].split(" ",1)[1]);seal.update(status="INCONCLUSIVE",selectedMWh=None,averageMW=None,selectedSource="UNAVAILABLE")
+        lines[-1]="PLAN_J_BATTERY_SUMMARY "+json.dumps(seal)
+        result=audit(lines)["captures"][0]
+        self.assertTrue(result["screenQualified"])
+        self.assertEqual(result["status"],"INCONCLUSIVE")
     def test_fallback_rejected(self):
         self.assertIn("RENDERER_NOT_ACTIVATED", audit(self.fixture(fallback=True))["captures"][0]["issues"])
 

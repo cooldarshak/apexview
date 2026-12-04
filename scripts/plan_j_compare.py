@@ -40,7 +40,7 @@ def read_capture(root,row):
     captures=[c for c in result["captures"] if c["captureId"]==row["captureId"]]
     require(len(captures)==1,"missing capture ID")
     c=captures[0]
-    require(c["status"]=="GAUGE_AND_SCENE_SCREEN_ONLY","unqualified app window: "+",".join(c["issues"]))
+    require(c["status"]=="GAUGE_AND_SCENE_SCREEN_ONLY" if row["phase"]=="ENERGY" else c["screenQualified"],"unqualified app window: "+",".join(c["issues"]))
     start=c["videoStart"];end=c["videoEnd"];scene=c["scene"];b=c["battery"]
     require(start["model"]==shell["model"] and start["fingerprint"]==shell["fingerprint"] and str(start["sdk"])==shell["ro.build.version.sdk"] and start["abi"]==shell["ro.product.cpu.abi"],"app/shell identity mismatch")
     require(str(start["pid"])==meta["pid"]==str(end["pid"]),"app/shell PID mismatch")
@@ -52,7 +52,10 @@ def read_capture(root,row):
     require(row["profile"] in NAMED or row["profile"]=="J-MOB-07","unknown profile")
     require(row["candidate"]!= "J-MOB-00","candidate cannot be original")
     require(start.get("displayHz") and end.get("displayHz"),"actual refresh unavailable")
-    require(row["displayPolicy"]!="60_FIXED" or all(58<=x["displayHz"]<=62 for x in (start,end)),"60Hz mismatch")
+    refresh=c["refreshSamplesHz"]
+    require(refresh and all(isinstance(x,(int,float)) and 0<x<=240 for x in refresh),"missing refresh samples")
+    require(row["displayPolicy"]!="60_FIXED" or all(58<=x<=62 for x in refresh),"60Hz mismatch")
+    require(row["displayPolicy"]!="120_ADAPTIVE" or (max(refresh)>=110 and float(start.get("configuredPeakHz") or 0)>=110),"120Hz adaptive not established")
     require(start.get("brightness",-1)>=0 and start.get("networkType") not in ("UNKNOWN",None),"brightness or network unknown")
     require(start.get("route") and start.get("decoderCount",0)>0,"decoder route unavailable")
     require(all(f.get("actualWidth",0)>0 and f.get("actualHeight",0)>0 for f in start["feeds"]),"actual source format unavailable")
@@ -67,7 +70,10 @@ def read_capture(root,row):
     workload={k:start.get(k) for k in keys}
     workload["feeds"]=[{k:f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","audible","geometry")} for f in start["feeds"]]
     workload["scene"]={k:scene.get(k) for k in ("layout","map","mapOpacity","towerOpacity","mapGeometry","towerGeometry","audio","captions","rustRequested","scope")}
-    return dict(row,apk=diag.hash_record(bundle/"apk-start.sha256"),shell=shell,workload=workload,
+    vector=scene["raw"].split("requestedVector=",1)[1].split(" actual=",1)[0] if "requestedVector=" in scene["raw"] else None
+    require(vector is not None,"missing exact requested renderer vector")
+    if row["profile"]=="J-MOB-07":require(vector!="null","missing custom vector")
+    return dict(row,apk=diag.hash_record(bundle/"apk-start.sha256"),shell=shell,workload=workload,vector=vector,legacyRenderer=scene["raw"].split("legacyRenderer=",1)[-1].split(" ",1)[0],
                 startPosition=start["positionMs"],mediaDuration=end["positionMs"]-start["positionMs"],
                 actualMs=c["elapsedEndMs"]-c["elapsedStartMs"],metrics=c,
                 hashes={str(x.relative_to(root.resolve())):hashlib.sha256(x.read_bytes()).hexdigest() for x in paths})
@@ -83,7 +89,7 @@ def pair(control,candidate):
     check(abs(control["actualMs"]-candidate["actualMs"])<=3000,"MEASUREMENT_DURATION")
     check(abs(control["mediaDuration"]-candidate["mediaDuration"])<=3000,"MEDIA_DURATION")
     x=a["battery"];y=b["battery"]
-    check(x["selectedSource"]==y["selectedSource"],"ENERGY_METHOD")
+    if control["phase"]=="ENERGY":check(x["selectedSource"]==y["selectedSource"],"ENERGY_METHOD")
     check(abs(x["startTempC"]-y["startTempC"])<=1.0,"START_TEMPERATURE")
     check(abs(x["startPercent"]-y["startPercent"])<=5,"START_BATTERY")
     check(control["observations"]==candidate["observations"]=="PASS","VISUAL_FUNCTIONAL_FAILURE")
@@ -97,11 +103,11 @@ def pair(control,candidate):
     check(b["pssKiB"]["peak"]<=1.05*a["pssKiB"]["peak"],"PEAK_PSS_GUARD")
     check(b["pssKiB"]["growth"]<=a["pssKiB"]["growth"]+10240,"PSS_GROWTH_GUARD")
     check(b["windowSlowFrames"]/b["windowFrames"]<=a["windowSlowFrames"]/a["windowFrames"]+.02,"WINDOW_JANK_GUARD")
-    def pct(c,d):return (d-c)*100/c if c else None
+    def pct(c,d):return (d-c)*100/c if c is not None and c!=0 and d is not None else None
     return dict(block=control["block"],controlId=control["captureId"],candidateId=candidate["captureId"],
         order="AB" if a["elapsedStartMs"]<b["elapsedStartMs"] else "BA",
-        issues=reasons,qualified=not reasons,controlMW=x["averageMW"],candidateMW=y["averageMW"],
-        energyDeltaPercent=pct(x["averageMW"],y["averageMW"]),medianPssDeltaPercent=pct(a["pssKiB"]["median"],b["pssKiB"]["median"]),
+        issues=reasons,qualified=not reasons,controlMW=x.get("averageMW"),candidateMW=y.get("averageMW"),
+        energyDeltaPercent=pct(x.get("averageMW"),y.get("averageMW")),medianPssDeltaPercent=pct(a["pssKiB"]["median"],b["pssKiB"]["median"]),
         cpuDeltaPercent=pct(a["cpuSingleCorePercent"],b["cpuSingleCorePercent"]),decoderFramesPerSecond=[ar,br],
         qualification="STAGE_PROXY_AND_OWNER_OBSERVATION_NOT_PHYSICAL_SCANOUT")
 
@@ -125,7 +131,8 @@ def compare(rows):
         # A series of individually matched pairs is not one experiment if
         # APK, source, device or configuration changes between blocks.
         reference=group[0]
-        consistent=all(all(r[k]==reference[k] for k in ("apk","shell","workload","phase","feeds","scope","displayPolicy")) and r["metrics"]["battery"]["selectedSource"]==reference["metrics"]["battery"]["selectedSource"] for r in group)
+        consistent=all(all(r[k]==reference[k] for k in ("apk","shell","workload","phase","feeds","scope","displayPolicy")) and (key[0]!="ENERGY" or r["metrics"]["battery"]["selectedSource"]==reference["metrics"]["battery"]["selectedSource"]) for r in group)
+        consistent=consistent and all(len({(r.get("vector"),r.get("legacyRenderer")) for r in group if r["profile"]==profile})==1 for profile in ("J-MOB-00",key[-1]))
         ordered=sorted(group,key=lambda r:r["metrics"]["elapsedStartMs"])
         independent=all(a["metrics"]["elapsedEndMs"]<=b["metrics"]["elapsedStartMs"] for a,b in zip(ordered,ordered[1:]))
         status="INCONCLUSIVE"
@@ -136,7 +143,7 @@ def compare(rows):
             else:status="REPEAT_BLOCKS_QUALIFIED_NO_POWER_WINNER"
         out.append(dict(workload=key,status=status,pairs=pairs,qualifiedBlocks=len(good),
             consistentAcrossBlocks=consistent,independentWindows=independent,
-            medianPowerDeltaPercent=statistics.median([p["energyDeltaPercent"] for p in good]) if good else None))
+            medianPowerDeltaPercent=statistics.median([p["energyDeltaPercent"] for p in good if p["energyDeltaPercent"] is not None]) if any(p["energyDeltaPercent"] is not None for p in good) else None))
     return {"schema":1,"comparisons":out,"promotion":"OWNER_APPROVAL_AND_FULL_FUNCTIONAL_MATRIX_REQUIRED"}
 
 def main():

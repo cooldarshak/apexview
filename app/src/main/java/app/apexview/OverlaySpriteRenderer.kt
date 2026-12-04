@@ -337,7 +337,7 @@ internal class OverlayNativeSpriteCache {
 
 internal class OverlayNativeMarkerView(context: Context, private val role: String = "map", internal val retainSprites:Boolean, private val failed: () -> Unit,
     coordinated:Boolean=OverlayAtlasExperiment.coordinated,recording:Boolean=OverlayAtlasExperiment.recording,
-    private val firstDraw:(Boolean)->Unit={}) : View(context) {
+    private val firstDraw:(Boolean)->Unit={},private val onInvalidated:()->Unit={}) : View(context) {
     constructor(context:Context,role:String="map",failed:()->Unit):this(context,role,true,failed)
     private var drew=false
     private val retained = if(retainSprites) OverlayNativeSpriteCache() else null
@@ -349,10 +349,10 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
     fun release(){ticker.release();retained?.clear();frame=null}
     override fun onAttachedToWindow() { super.onAttachedToWindow(); drew=false; ticker.attach() }
     override fun onDetachedFromWindow() {
-        ticker.detach(); retained?.clear(); frame = null; super.onDetachedFromWindow()
+        ticker.detach(); retained?.clear(); frame = null; drew=false;onInvalidated();super.onDetachedFromWindow()
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh); frame = null; invalidate(); ticker.invalidateScene()
+        super.onSizeChanged(w, h, oldw, oldh);frame=null;drew=false;onInvalidated();invalidate();ticker.invalidateScene()
     }
     override fun onDraw(canvas: AndroidCanvas) {
         val current = frame ?: return
@@ -380,6 +380,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val hintRequested:Boolean?=null,
     private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
+    private val onInvalidated:()->Unit={},
     private val failed: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var worker: OverlayGlWorker? = null
@@ -434,6 +435,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         if (activeSurface !== surface) return true
         ++surfaceEpoch
         activeSurface = null
+        onInvalidated()
         val active = worker.also { worker = null } ?: return true
         // EGL retirement owns the SurfaceTexture release. No stale failure
         // from this worker may replace the new generation's renderer.
@@ -698,7 +700,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s)||(vector.adpf&&!h))
                             scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
                         else scene.activate(panel,"GLES","swap_observed atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
-                    },failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE",lease[0])})},
+                    },onInvalidated={scene.invalidatePanel(panel,lease[0])},failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE",lease[0])})},
                     modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }else{
                 AndroidView(factory={ctx->OverlayNativeMarkerView(ctx,role,!plain,
@@ -706,7 +708,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
                     firstDraw={hw->if(!scene.ownsPanel(panel,lease[0]))Unit
                         else if(!plain&&!hw)scene.unavailable(panel,"NATIVE_RENDER_NODE_UNAVAILABLE")
-                        else scene.activate(panel,"NATIVE","draw plain=$plain hardware=$hw")})},
+                        else scene.activate(panel,"NATIVE","draw plain=$plain hardware=$hw")},onInvalidated={scene.invalidatePanel(panel,lease[0])})},
                     modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }
         }
