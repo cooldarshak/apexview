@@ -155,3 +155,44 @@ class WorkloadRecoveryTest(DurableContinuationTest):
         self.assertIn("checkpoint=journal",src)
         self.assertIn("Playback layout did not stabilise",src)
         self.assertIn("WORKLOAD_MISMATCH",src)
+
+
+class IndependentCollectionTest(WorkloadRecoveryTest):
+    def test_adaptive_brightness_preserved_and_manual_change_rejected(self):
+        r=self.fixture3()
+        origin=r["records"][2]["origin"]
+        origin["environment"]="display=0:2316x1080 brightness=82 autoBrightness=1 volume=0 plugged=0"
+        r["records"][0]["environment"]=origin["environment"].replace("brightness=82","brightness=95")
+        self.assertEqual(audit(r)["reused"],1)
+        r["records"][0]["environment"]=r["records"][0]["environment"].replace("autoBrightness=1","autoBrightness=0")
+        with self.assertRaises(ValueError):audit(r)
+    def test_failed_preflight_does_not_discard_independent_verified_trace(self):
+        r=self.fixture3()
+        r["records"][1]["passed"]=False
+        r["records"][2]["captureVerified"]=True
+        self.assertEqual(audit(r)["reused"],1)
+        r["records"][2]["captureVerified"]=False
+        with self.assertRaises(ValueError):audit(r)
+    def test_collected_unqualified_not_counted_as_complete(self):
+        r=self.fixture()
+        r["schema"]=3
+        row=r["records"][2]
+        row.update(saved=False,collected=True,captureVerified=True,qualification="COLLECTED_UNQUALIFIED")
+        for obj in (r,r["records"][-1]):obj.update(saved=0,failedOrSkipped=1)
+        result=audit(r)
+        self.assertEqual(result["collectedUnqualified"],1)
+        self.assertEqual(result["saved"],0)
+        self.assertEqual(result["unrecorded"],48)
+    def test_real_controller_prepares_before_releasing_and_persists_receipts(self):
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/apexview"
+        src=(root/"PlanJAutoBenchmark.kt").read_text()
+        prep=src.index("DiagnosticLogs.requestAutomatedWindow")
+        seek=src.index("settle(PlanJAutoSchedule.ANCHOR_MS)",prep)
+        release=src.index("DiagnosticLogs.releaseAutomatedWindow()",seek)
+        self.assertLess(prep,seek)
+        self.assertLess(seek,release)
+        self.assertIn("COLLECTED_UNQUALIFIED",src)
+        self.assertIn("sealBenchmarkRecord",src)
+        self.assertIn("pitwall-auto-receipt-",src)
+        self.assertIn("if(!ShizukuDiagnostics.traceRetirementConfirmed)",src)
+        self.assertNotIn("STOPPED: Advanced diagnostic failed:",src)

@@ -69,7 +69,17 @@ object DiagnosticLogs {
     private var windowDeadline=0L
     private var windowNextSample=0L
     private var windowSequence=0L
-    private data class WindowRequest(val seconds:Int,val lifecycleProfile:String?=null)
+    private data class WindowRequest(val seconds:Int,val lifecycleProfile:String?=null,val automated:Boolean=false)
+    private val automatedWindowGate=PlanJPreparedWindowGate()
+    internal val automatedWindowReady get()=automatedWindowGate.ready()
+    internal fun releaseAutomatedWindow()=automatedWindowGate.release()
+    internal fun requestAutomatedWindow(seconds:Int,selection:PlanJSelection?=null):Boolean{
+        if(!recording||seconds !in setOf(30,120,300)||ShizukuDiagnostics.operationActive||planJWindowBusy)return false
+        automatedWindowGate.clear();planJWindowOutcome=null
+        windowRequest.set(WindowRequest(seconds,selection?.canonicalized()?.id,true))
+        return true
+    }
+    private var autoWindow=false
     private val windowRequest=java.util.concurrent.atomic.AtomicReference<WindowRequest?>(null)
     private var lifecycleProfile:String?=null
     private var windowArmAt=0L
@@ -103,12 +113,21 @@ object DiagnosticLogs {
         return true
     }
     private fun completeWindow(text:String,token:Int,context:Context?,saved:Boolean){
+        automatedWindowGate.clear();autoWindow=false
         val seal=latestWindowSeal.takeIf{saved}
         main.post{if(token==generation)planJWindowOutcome=WindowOutcome(saved,text,seal)}
         windowStatus(text,token,context)
     }
     internal fun flushBenchmark(context:Context):Boolean=synchronized(lock){
         runCatching{checkNotNull(writer);flushSummariesLocked(context,generation);flushLocked()}.isSuccess
+    }
+    internal fun sealBenchmarkRecord(context:Context,record:String):Boolean=synchronized(lock){
+        runCatching{
+            checkNotNull(writer)
+            flushSummariesLocked(context,generation)
+            writeLocked(context,"$record\n")
+            flushLocked()
+        }.isSuccess
     }
     private fun windowStatus(text:String,token:Int,toastContext:Context?=null){main.post{
         if(token==generation){
@@ -410,8 +429,15 @@ object DiagnosticLogs {
     private fun tickPlanJWindow(context:Context,token:Int){
         val now=SystemClock.elapsedRealtime()
         if(shellStartPending&&now>=shellDeadline){
-            shellStartPending=false;pendingWindowId=null;windowArmAt=0L;windowDuration=0;windowBusy=false
-            completeWindow("Recording not started: system snapshot timed out; disable enhanced diagnostics to retry",token,context,false)
+            shellStartPending=false
+            if(autoWindow){
+                windowShellStartComplete=false
+                windowArmAt=now
+                writeLocked(context,"PLAN_J_SHELL_SNAPSHOT captureId=$pendingWindowId phase=START status=TIMEOUT\n")
+            }else{
+                pendingWindowId=null;windowArmAt=0L;windowDuration=0;windowBusy=false
+                completeWindow("Recording not started: system snapshot timed out; disable enhanced diagnostics to retry",token,context,false)
+            }
         }
         if(shellEndPending&&now>=shellDeadline){
             shellEndPending=false;shellEndId=null;windowBusy=false
@@ -420,6 +446,7 @@ object DiagnosticLogs {
         windowRequest.getAndSet(null)?.let{request->
             val seconds=request.seconds
             if(seconds==0){
+                autoWindow=false;automatedWindowGate.clear()
                 if(shellEndPending){shellEndPending=false;shellEndId=null;windowBusy=false;completeWindow("Cancelled; incomplete system evidence",token,null,false)}else{
                     sealBatteryLocked(context,false);windowArmAt=0L;windowDuration=0
                     pendingWindowId=null;shellStartPending=false;windowBusy=false
@@ -430,7 +457,8 @@ object DiagnosticLogs {
             }else if(batteryCapture==null && windowArmAt==0L && !shellEndPending && !ShizukuDiagnostics.traceActive){
                 latestWindowSeal=null;windowShellStartComplete=false
                 lifecycleProfile=request.lifecycleProfile
-                windowDuration=seconds;windowArmAt=if(lifecycleProfile!=null)now else now+20_000L
+                autoWindow=request.automated;automatedWindowGate.clear()
+                windowDuration=seconds;windowArmAt=if(autoWindow||lifecycleProfile!=null)now else now+20_000L
                 windowBusy=true
                 val id="$captureId-J${++windowSequence}"
                 pendingWindowId=id
@@ -439,26 +467,32 @@ object DiagnosticLogs {
                 shellDeadline=now+90_000L
                 shellStartPending=ShizukuDiagnostics.snapshot{result->
                     synchronized(lock){
-                        if(token==generation&&pendingWindowId==id&&writer!=null){
+                        if(token==generation&&pendingWindowId==id&&writer!=null&&shellStartPending){
                             windowShellStartComplete=runCatching{writeShellSnapshotLocked(context,id,"START",result);flushLocked();snapshotIdentityComplete(result)}.getOrDefault(false)
                             runCatching{check(windowShellStartComplete)}
                                 .onFailure{Log.w("PitwallDiagnostics","Shell snapshot write failed",it)}
                             shellStartPending=false
-                            windowArmAt=maxOf(windowArmAt,SystemClock.elapsedRealtime()+if(lifecycleProfile==null)5_000L else 0L)
+                            windowArmAt=maxOf(windowArmAt,SystemClock.elapsedRealtime()+if(!autoWindow&&lifecycleProfile==null)5_000L else 0L)
                         }
                     }
                 }
                 if(!shellStartPending)writeLocked(context,"PLAN_J_SHELL_SNAPSHOT captureId=$id phase=START status=NOT_REQUESTED_OR_UNAVAILABLE\n")
-                windowStatus(if(shellStartPending)"Armed: gathering system evidence; close controls" else if(lifecycleProfile!=null)"Armed: startup/seek action window" else "Armed: close controls and allow 20 seconds to settle",token)
+                windowStatus(if(shellStartPending)"Armed: gathering system evidence; close controls" else if(lifecycleProfile!=null)"Armed: startup/seek action window" else if(autoWindow)"Armed: waiting for benchmark seek and release" else "Armed: close controls and allow 20 seconds to settle",token)
             }
         }
         if(windowArmAt!=0L && now>=windowArmAt && !shellStartPending){
+            if(autoWindow&&!automatedWindowGate.released()){
+                automatedWindowGate.arm()
+                // The controller seeks and settles only after the snapshot is complete.
+                // No timed window starts until the controller releases it.
+                return
+            }
             val snapshot=PlanJRuntimeSnapshot.line
             val ready=listOf("status=ACTIVATED ","status=ORIGINAL ","status=NO_ACTIVE_HUD ").any{snapshot.contains(it)}
             if(lifecycleProfile==null && (!ready || snapshot.contains(" playing=false") || snapshot.contains(" chrome=true"))){
                 if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;pendingWindowId=null;windowBusy=false;completeWindow("Recording not started: renderer/workload not ready",token,context,false)}
             }else{
-                windowArmAt=0L
+                windowArmAt=0L;automatedWindowGate.clear()
                 val id=checkNotNull(pendingWindowId);pendingWindowId=null
                 batteryWindowId=id;batteryCapture=PlanJBatteryCapture(context,id)
                 windowDeadline=now+windowDuration*1_000L;windowNextSample=now
@@ -518,7 +552,7 @@ object DiagnosticLogs {
         val id=batteryWindowId
         latestWindowSeal=null
         val lifecycle=lifecycleProfile
-        batteryWindowId=null;windowArmAt=0L;windowDuration=0;lifecycleProfile=null
+        batteryWindowId=null;windowArmAt=0L;windowDuration=0;lifecycleProfile=null;autoWindow=false;automatedWindowGate.clear()
         if(capture==null)return false
         val result=runCatching {
             checkNotNull(writer)
@@ -539,7 +573,7 @@ object DiagnosticLogs {
             val oldToken = generation
             stoppedToken = ++generation
             recording = false
-            windowRequest.set(null);windowArmAt=0L;windowDuration=0
+            windowRequest.set(null);windowArmAt=0L;windowDuration=0;autoWindow=false;automatedWindowGate.clear()
             pendingWindowId=null;shellStartPending=false;shellEndPending=false;shellEndId=null;windowBusy=false
             runCatching {
                 if (writer != null) {

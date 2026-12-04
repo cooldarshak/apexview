@@ -47,6 +47,14 @@ def layout_difference(saved,current):
     except (ValueError,IndexError,TypeError):
         return "unrecognized layout signature"
 
+def collection_environment_matches(a,b):
+    if not isinstance(a,str) or not isinstance(b,str) or not a or not b:return False
+    if a==b:return True
+    x,y=a.split(),b.split()
+    if "autoBrightness=1" in x and "autoBrightness=1" in y:
+        return [v for v in x if not v.startswith("brightness=")]==[v for v in y if not v.startswith("brightness=")]
+    return False
+
 def identity(summary):
     begin=[r for r in summary["records"] if r.get("kind")=="BEGIN"]
     if len(begin)!=1 or any(begin[0].get(k) in (None,"") for k in IDENTITY):
@@ -120,7 +128,7 @@ def audit(summary,prior_summaries=()):
                 last=EXPECTED.index(key)
                 out=dict(row,step=key[1],saved=row.get("saved") is True,reused=kind=="STEP_REUSED")
                 if modern and (out["saved"] or out["reused"]):
-                    if not preflight:raise ValueError("saved stage without passing preflight")
+                    if not preflight and not (summary["schema"]==3 and preflight_seen and row.get("captureVerified") is True):raise ValueError("saved stage without passing preflight or independent capture verification")
                     identity(summary)
                     verify_saved(row,key[1])
                 if out["reused"]:
@@ -130,8 +138,8 @@ def audit(summary,prior_summaries=()):
                         origin=row.get("origin") or {}
                         original=row.get("originRecord") or {}
                         current=next(r for r in summary["records"] if r.get("kind")=="BEGIN")
-                        keys=("deviceFingerprint","environment","workloadKey")
-                        if any(not current.get(k) or current[k]!=origin.get(k) for k in keys) or not current.get("layout") or not origin.get("layout") or layout_difference(origin["layout"],current["layout"]) is not None:
+                        keys=("deviceFingerprint","workloadKey")
+                        if any(not current.get(k) or current[k]!=origin.get(k) for k in keys) or not collection_environment_matches(current.get("environment"),origin.get("environment")) or not current.get("layout") or not origin.get("layout") or layout_difference(origin["layout"],current["layout"]) is not None:
                             raise ValueError("continuation workload mismatch")
                         if not re.fullmatch(r"[a-f0-9]{64}",origin.get("apkSha256","")) or original.get("sourceSha")!=origin.get("sourceSha"):
                             raise ValueError("missing original source or APK")
@@ -172,6 +180,7 @@ def audit(summary,prior_summaries=()):
         raise ValueError("missing run boundaries")
     if summary["status"] in ("COMPLETED","COMPLETED_WITH_FAILURES") and set(outcomes)!=set(EXPECTED):
         raise ValueError("completed run missing stages")
+    collected_unqualified=sum(x.get("collected") is True and not x["saved"] and not x["reused"] for x in outcomes.values())
     saved=sum(x["saved"] for x in outcomes.values())
     reused=sum(x["reused"] for x in outcomes.values())
     failed=len(outcomes)-saved-reused
@@ -180,7 +189,7 @@ def audit(summary,prior_summaries=()):
     if modern and (attempted!=summary.get("attempted") or failed!=summary.get("failedOrSkipped")):
         raise ValueError("attempted/failed stage count mismatch")
     return {"runId":run,"status":summary["status"],"expected":49,"saved":saved,"reused":reused,
-            "unverifiedReused":unresolved,"failedOrSkipped":failed,"unrecorded":49-len(outcomes),
+            "unverifiedReused":unresolved,"collectedUnqualified":collected_unqualified,"failedOrSkipped":failed,"unrecorded":49-len(outcomes),
             "qualification":"INVENTORY_ONLY; verify raw windows, original trace files, log seals and matched workload separately",
             "stages":[outcomes.get(k,dict(profile=k[0],step=k[1],saved=False,detail="UNRECORDED")) for k in EXPECTED]}
 

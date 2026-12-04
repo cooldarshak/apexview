@@ -183,6 +183,52 @@ class PlanJProductionAndroidTest {
         }
     }
 
+    @Test fun automatedWindowRequiresExplicitReleaseAndSealsRecord(){
+        val gate=PlanJPreparedWindowGate()
+        gate.arm()
+        assertTrue(gate.ready())
+        assertFalse(gate.released())
+        assertTrue(gate.release())
+        gate.clear()
+        assertFalse(gate.release())
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        // TV does not run the phone-only battery window timer.
+        if(isTvDevice(context))return
+        kotlinx.coroutines.runBlocking(Dispatchers.Main){
+            suspend fun waitFor(predicate:()->Boolean){
+                kotlinx.coroutines.withTimeout(20_000L){while(!predicate())kotlinx.coroutines.delay(100)}
+            }
+            val enabled=DiagnosticLogs.isEnabled(context)
+            try{
+                DiagnosticLogs.setEnabled(context,true)
+                waitFor{DiagnosticLogs.recording}
+                val text="PLAN_J_AUTO_TEST_SEAL ${SystemClock.elapsedRealtime()}"
+                kotlinx.coroutines.withContext(Dispatchers.IO){
+                    assertTrue(DiagnosticLogs.setBenchmarkProfile(context,"J-MOB-00"))
+                    assertTrue(DiagnosticLogs.sealBenchmarkRecord(context,text))
+                    val logs=DiagnosticLogs.benchmarkSegments()
+                    assertTrue(logs.any{uri->context.contentResolver.openInputStream(uri)?.bufferedReader()?.useLines{lines->lines.any{it==text}}==true})
+                }
+                assertTrue(DiagnosticLogs.requestAutomatedWindow(120,PlanJSelection("J-MOB-00")))
+                waitFor{DiagnosticLogs.automatedWindowReady}
+                kotlinx.coroutines.delay(1500)
+                assertNull(DiagnosticLogs.activePlanJWindowId)
+                assertTrue(DiagnosticLogs.releaseAutomatedWindow())
+                waitFor{DiagnosticLogs.activePlanJWindowId!=null}
+                DiagnosticLogs.requestPlanJWindow(0)
+                waitFor{!DiagnosticLogs.planJWindowBusy}
+                assertNull(DiagnosticLogs.activePlanJWindowId)
+                assertFalse(DiagnosticLogs.releaseAutomatedWindow())
+            }finally{
+                DiagnosticLogs.requestPlanJWindow(0)
+                kotlinx.coroutines.withContext(Dispatchers.IO){
+                    runCatching{DiagnosticLogs.setBenchmarkProfile(context,null)}
+                }
+                DiagnosticLogs.setEnabled(context,enabled)
+            }
+        }
+    }
+
     @Test fun persistedProfilesRoundTripAndRejectUnsupportedCombinations(){
         for(entry in PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv){
             val selection=PlanJSelection(entry.id)

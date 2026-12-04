@@ -14,6 +14,26 @@ internal object PlanJBenchmarkSafety {
         finally{runCatching{onFinish()}}
     }
 
+    fun prefixStream(input:InputStream,length:Long):InputStream{
+        require(length in 1L..(6L*1024*1024))
+        return object:java.io.FilterInputStream(input){
+            private var remaining=length
+            override fun read():Int{
+                if(remaining<=0L)return -1
+                val value=super.read()
+                if(value>=0)remaining--
+                return value
+            }
+            override fun read(b:ByteArray,off:Int,len:Int):Int{
+                if(len==0)return 0
+                if(remaining<=0L)return -1
+                val n=super.read(b,off,minOf(len.toLong(),remaining).toInt())
+                if(n>0)remaining-=n
+                return n
+            }
+        }
+    }
+
     fun prefixHash(input:InputStream,length:Long):String{
         require(length in 1L..(6L*1024*1024))
         val digest=MessageDigest.getInstance("SHA-256")
@@ -78,6 +98,15 @@ internal object PlanJWorkloadMatch {
             null
         }.getOrElse{"unrecognized layout signature"}
     }
+    fun savedQualitiesForSameLayout(saved:String,current:String):Map<String,VideoQuality>?=runCatching{
+        val a=parse(saved)
+        // Preserve all non-quality options and geometry including actual overlap.
+        fun neutral(raw:String)=raw.split('|').mapIndexed{i,p->
+            if(i<12)p else p.split(':').toMutableList().apply{this[2]="QUALITY"}.joinToString(":")
+        }.joinToString("|")
+        check(layoutDifference(neutral(saved),neutral(current))==null)
+        a.tiles.associate{it.id to VideoQuality.valueOf(it.quality)}
+    }.getOrNull()
     fun routeMatches(saved:String,current:String):Boolean{
         if(saved==current)return true
         val pattern=Regex("(?:mapGeometry|towerGeometry)=[^ ]+")
@@ -88,10 +117,34 @@ internal object PlanJWorkloadMatch {
                 a.zip(b).all{(x,y)->x.substringBefore('=')==y.substringBefore('=')&&rect(x.substringAfter('=')).near(rect(y.substringAfter('=')))}
         }.getOrDefault(false)
     }
+    // Adaptive brightness is a variable measured condition, not a user-selected
+    // workload change. Preserve exact original readings; do not imply matched
+    // power evidence. Manual brightness changes remain incompatible.
+    fun collectionEnvironmentDifference(saved:String,current:String):String?{
+        val a=saved.split(' ');val b=current.split(' ')
+        if("autoBrightness=1" in a&&"autoBrightness=1" in b)
+            return environmentDifference(a.filterNot{it.startsWith("brightness=")}.joinToString(" "),b.filterNot{it.startsWith("brightness=")}.joinToString(" "))
+        return environmentDifference(saved,current)
+    }
     fun environmentDifference(saved:String,current:String):String?{
         if(saved==current)return null
         val a=saved.split(' ').associate{it.substringBefore('=') to it.substringAfter('=')}
         val b=current.split(' ').associate{it.substringBefore('=') to it.substringAfter('=')}
         return (a.keys+b.keys).firstOrNull{a[it]!=b[it]}?.let{"environment $it"}?:"environment"
     }
+}
+
+/** One explicit handoff from snapshot preparation to the timed window. */
+internal class PlanJPreparedWindowGate {
+    private enum class State{IDLE,ARMED,RELEASED}
+    private var state=State.IDLE
+    @Synchronized fun clear(){state=State.IDLE}
+    @Synchronized fun arm(){if(state==State.IDLE)state=State.ARMED}
+    @Synchronized fun release():Boolean{
+        if(state!=State.ARMED)return false
+        state=State.RELEASED
+        return true
+    }
+    @Synchronized fun ready()=state==State.ARMED
+    @Synchronized fun released()=state==State.RELEASED
 }

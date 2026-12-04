@@ -28,4 +28,38 @@ class PlanJWorkloadMatchTest {
         assertFalse(PlanJWorkloadMatch.routeMatches(route,route.replace("1920x2176","1920x1080")))
         assertFalse(PlanJWorkloadMatch.routeMatches(route,route.replace("1.0,2.0","3.0,2.0")))
     }
+    @Test fun adaptiveBrightnessAndSavedQualityRecovery(){
+        val a="display=0:2316x1080 brightness=82 autoBrightness=1 volume=0 plugged=0"
+        val b=a.replace("brightness=82","brightness=95")
+        assertNull(PlanJWorkloadMatch.collectionEnvironmentDifference(a,b))
+        assertNotNull(PlanJWorkloadMatch.collectionEnvironmentDifference(a.replace("autoBrightness=1","autoBrightness=0"),b))
+        assertNotNull(PlanJWorkloadMatch.collectionEnvironmentDifference(a,b.replace("volume=0","volume=1")))
+        val desired=PlanJWorkloadMatch.savedQualitiesForSameLayout(original,original.replace(":P480:",":P540:"))
+        assertEquals(VideoQuality.P480,desired?.get("1000010453:1008"))
+        assertNull(PlanJWorkloadMatch.savedQualitiesForSameLayout(original,original.replace("1127.9194","1130.0")))
+        assertNull(PlanJWorkloadMatch.savedQualitiesForSameLayout(original,original.replace("1008:P480","1007:P480")))
+    }
+    @Test fun preparedWindowCannotStartEarlyOrReuseStaleRelease(){
+        val gate=PlanJPreparedWindowGate()
+        assertFalse(gate.release())
+        assertFalse(gate.released())
+        gate.arm()
+        assertTrue(gate.ready())
+        assertFalse(gate.released())
+        assertTrue(gate.release())
+        assertTrue(gate.released())
+        assertFalse(gate.ready())
+        assertFalse(gate.release())
+        gate.clear()
+        assertFalse(gate.released())
+        assertFalse(gate.release())
+        gate.arm()
+        assertTrue(gate.ready())
+        gate.clear()
+        assertFalse(gate.release())
+    }
+    @Test fun logProofCannotReadPastSealedPrefix(){
+        val raw="record1\nrecord2\n".toByteArray()
+        assertEquals("record1\n",PlanJBenchmarkSafety.prefixStream(raw.inputStream(),8L).use{it.readBytes().decodeToString()})
+    }
 }
