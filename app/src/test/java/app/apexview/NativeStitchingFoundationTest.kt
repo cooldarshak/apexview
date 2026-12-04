@@ -10,7 +10,7 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class NativeStitchingFoundationTest {
-    @Test fun preferencePersistsWithoutChangingDecoderOrDrm() {
+    @Test fun rustIsMandatoryWithoutChangingDecoderOrDrm() {
         val ctx=RuntimeEnvironment.getApplication()
         val prefs=ctx.getSharedPreferences("f1mv",android.content.Context.MODE_PRIVATE)
         val had=prefs.contains("nativeRustStitching")
@@ -20,14 +20,14 @@ class NativeStitchingFoundationTest {
             val s=Settings(ctx)
             val decoder=s.decoderMode
             val drm=s.softwareDrm
-            assertFalse(s.nativeRustStitching)
-            s.updateNativeRustStitching(true)
+            assertTrue(s.nativeRustStitching)
+            prefs.edit().putBoolean("nativeRustStitching",false).commit()
             val fresh=Settings(ctx)
             assertTrue(fresh.nativeRustStitching)
             assertEquals(decoder,fresh.decoderMode)
             assertEquals(drm,fresh.softwareDrm)
-            fresh.updateNativeRustStitching(false)
-            assertFalse(Settings(ctx).nativeRustStitching)
+            assertFalse(prefs.contains("nativeRustStitching"))
+            assertTrue(Settings(ctx).nativeRustStitching)
         }finally{
             if(had)prefs.edit().putBoolean("nativeRustStitching",old).commit()
             else prefs.edit().remove("nativeRustStitching").commit()

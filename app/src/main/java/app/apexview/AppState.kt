@@ -2245,34 +2245,6 @@ class AppState(
             session.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
             session.frameRate)
     }
-    fun setNativeStitchingPreference(value: Boolean) {
-        if (settings.nativeRustStitching == value) return
-        val session = singleDecoderScenePlayer?.archiveSceneSession
-        val host = protectedCompositionHost
-        val restart = session != null && host != null && nativeArchiveTiles.isNotEmpty() &&
-            settings.decoderMode == DecoderMode.SINGLE && !castingActive && !castPlaybackHandedOff &&
-            !archiveCompositionStarting &&
-            (value || session.nativeStitchingCandidate ||
-                session.nativeStitchingDecision.actual == NativeStitchingSelection.Route.RUST)
-        settings.updateNativeRustStitching(value)
-        ProtectedHevcLiveComposition.updateLocalNativeHeaderPreference(value && !castingActive && !castPlaybackHandedOff)
-        // Cast owners apply the new preference at a complete fragment boundary.
-        // A baked scene retains its existing clear archive producer.
-        nativeComposedCast?.setNativePreference(value)
-        preparingNativeCast?.setNativePreference(value)
-        bakedCastSession?.setNativePreference(value)
-        val castArchive = castRelay?.session ?: if (bakedCastSession != null) session else null
-        if (castArchive != null && value) castArchive.configureNativeClear(context)
-        else castArchive?.disableNativeClear("USER_DISABLED", false)
-        if (session !== castArchive) session?.disableNativeClear(if (restart) "PREFERENCE_RESTART" else
-            "PREFERENCE_CHANGED", value)
-        val path = if (session != null) NativeStitchingSelection.Path.VERIFIED_CLEAR
-            else NativeStitchingSelection.Path.NON_COMPOSED
-        val next = session?.nativeStitchingDecision ?: NativeStitchingSelection.resolve(value, path)
-        android.util.Log.i("ApexviewSingleDecoder", next.diagnostic(path) + " restartRequired=$restart")
-        if (restart && host != null) startArchiveSingleDecoderComposition(host.contentId)
-    }
-
     private fun logStitchingEngine(path: NativeStitchingSelection.Path) {
         val choice = NativeStitchingSelection.resolve(settings.nativeRustStitching,path)
         android.util.Log.i("ApexviewSingleDecoder",choice.diagnostic(path))

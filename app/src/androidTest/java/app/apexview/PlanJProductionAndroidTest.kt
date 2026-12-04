@@ -229,6 +229,84 @@ class PlanJProductionAndroidTest {
         }
     }
 
+    @Test fun productionDeviceDefaultsAndLegacyMigration(){
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val context=inst.targetContext
+        val prefs=context.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
+        val bases=listOf("planJSelection","planJCustom","planJLastWorking","overlayRendererMode",
+            "overlayPerformanceHints","clearSceneSurfaceExperiment","independentTextureLatch")
+        val keys=bases.flatMap{base->listOf(base,base+"V1",base+"MobileV2",base+"TvV2")}+"nativeRustStitching"
+        val before=prefs.all.filterKeys{it in keys}
+        val tv=isTvDevice(context)
+        val prior=PlanJSelection("J-TV-03").canonicalized()
+        val other=PlanJSelection("J-MOB-04").canonicalized()
+        val opposite=PlanJDevicePolicy.key("planJSelection",!tv)
+        try{
+            inst.runOnMainSync{
+                val edit=prefs.edit()
+                keys.forEach{edit.remove(it)}
+                edit.putString("planJSelectionV1",PlanJSelectionCodec.encode(prior))
+                    .putString("planJLastWorkingV1",PlanJSelectionCodec.encode(prior))
+                    .putString(opposite,PlanJSelectionCodec.encode(other))
+                    .putString("overlayRendererMode",OverlayRendererMode.NATIVE.name)
+                    .putBoolean("overlayPerformanceHints",true)
+                    .putBoolean("nativeRustStitching",false)
+                    .putBoolean("clearSceneSurfaceExperiment",true)
+                    .putBoolean("independentTextureLatch",false).commit()
+                val s=Settings(context)
+                assertEquals(if(tv)prior.id else PlanJDevicePolicy.MOBILE_DEFAULT,s.planJSelection.id)
+                assertEquals(if(tv)OverlayRendererMode.NATIVE else OverlayRendererMode.COMPOSE,s.overlayRendererMode)
+                assertEquals(tv,s.overlayPerformanceHints)
+                assertTrue(s.nativeRustStitching)
+                assertFalse(prefs.contains("nativeRustStitching"))
+                assertTrue(s.clearSceneSurfaceExperiment)
+                assertFalse(s.independentTextureLatch)
+                assertFalse(s.mobileRendererExperiments)
+                assertEquals(prior.id,PlanJSelectionCodec.decode(prefs.getString("planJSelectionV1",null)).id)
+                assertEquals(other.id,PlanJSelectionCodec.decode(prefs.getString(opposite,null)).id)
+                if(!tv){
+                    s.updateMobileRendererExperiments(true)
+                    assertTrue(s.mobileRendererExperiments)
+                    assertTrue(s.applyPlanJSelection(other))
+                    s.updateOverlayRendererMode(OverlayRendererMode.NATIVE)
+                    s.updateOverlayPerformanceHints(true)
+                    s.updateMobileRendererExperiments(false)
+                    assertFalse(s.mobileRendererExperiments)
+                    assertEquals(PlanJDevicePolicy.MOBILE_DEFAULT,s.planJSelection.id)
+                    assertEquals(OverlayRendererMode.COMPOSE,s.overlayRendererMode)
+                    assertFalse(s.overlayPerformanceHints)
+                    s.updateMobileRendererExperiments(true)
+                    assertTrue(s.applyPlanJSelection(other))
+                    val restarted=Settings(context)
+                    assertEquals(PlanJDevicePolicy.MOBILE_DEFAULT,restarted.planJSelection.id)
+                    assertFalse(restarted.mobileRendererExperiments)
+                }else{
+                    s.updateMobileRendererExperiments(true)
+                    assertFalse(s.mobileRendererExperiments)
+                    assertTrue(s.applyPlanJSelection(other))
+                    assertEquals(other.id,Settings(context).planJSelection.id)
+                }
+                assertEquals(other.id,PlanJSelectionCodec.decode(prefs.getString(opposite,null)).id)
+                assertEquals(prior.id,PlanJSelectionCodec.decode(prefs.getString("planJSelectionV1",null)).id)
+                val clear=prefs.edit()
+                keys.forEach{clear.remove(it)}
+                clear.commit()
+                val fresh=Settings(context)
+                assertEquals(if(tv)"J-MOB-00" else PlanJDevicePolicy.MOBILE_DEFAULT,fresh.planJSelection.id)
+                assertTrue(fresh.nativeRustStitching)
+            }
+        }finally{
+            val edit=prefs.edit()
+            keys.forEach{edit.remove(it)}
+            before.forEach{(key,value)->when(value){
+                is String->edit.putString(key,value)
+                is Boolean->edit.putBoolean(key,value)
+                else->error("Unexpected preference type for $key")
+            }}
+            edit.commit()
+        }
+    }
+
     @Test fun persistedProfilesRoundTripAndRejectUnsupportedCombinations(){
         for(entry in PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv){
             val selection=PlanJSelection(entry.id)
@@ -251,7 +329,7 @@ class PlanJProductionAndroidTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
-        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1")
+        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","planJSelectionMobileV2","planJLastWorkingMobileV2","planJCustomMobileV2","planJSelectionTvV2","planJLastWorkingTvV2","planJCustomTvV2")
         val saved=keys.associateWith{prefs.getString(it,null)}
         val savedRadio=prefs.all["radioOpen"] as? Boolean
         var state:AppState?=null

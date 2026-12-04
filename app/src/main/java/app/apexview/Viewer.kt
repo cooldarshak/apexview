@@ -2542,7 +2542,7 @@ private fun LayoutSheet(app: AppState) {
             Text("Layout", style = Type.title2)
             Text("Choose an arrangement or customize your race view.", style = Type.footnote)
             val tabs = listOf("Presets", "F1 style", "Saved", "Arrange", "Backups") +
-                (if(!app.isTv && !app.castingActive)listOf("Rendering") else emptyList()) +
+                (if(!app.isTv && !app.castingActive && app.settings.mobileRendererExperiments)listOf("Rendering") else emptyList()) +
                 (if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList())
             val tab = layoutTab.takeIf { it in tabs } ?: "Presets"
             PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
@@ -2570,18 +2570,20 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Stop automated benchmark"){PlanJAutoBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
                         Text("Keep the replay and layout unchanged. All seven fixed profiles use the same 1:00:00 replay position.",style=Type.footnote)
                     }else{
-                    LaunchedEffect(diagnosticContext){PlanJAutoBenchmark.refreshResume(diagnosticContext)}
-                    PlayerSecondaryButton("Run / resume all 7 mobile renderers"){PlanJAutoBenchmark.start(app,diagnosticContext)}
-                    PlayerSecondaryButton("Verify all 3 advanced diagnostics only"){PlanJAutoBenchmark.start(app,diagnosticContext,probeOnly=true)}
-                    PlayerSecondaryButton("Start fresh benchmark (discard progress)"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=false)}
-                    if(PlanJAutoBenchmark.canResume){
-                        PlanJAutoBenchmark.rendererProgress.forEach{(id,count)->
-                            Text("$id: $count/7 saved · ${if(count==7)"COMPLETE" else if(count>0)"PARTIAL" else "NOT STARTED"} (revalidated on resume)",style=Type.footnote)
+                    if(app.settings.mobileRendererExperiments){
+                        LaunchedEffect(diagnosticContext){PlanJAutoBenchmark.refreshResume(diagnosticContext)}
+                        PlayerSecondaryButton("Run / resume all 7 mobile renderers"){PlanJAutoBenchmark.start(app,diagnosticContext)}
+                        PlayerSecondaryButton("Start fresh benchmark (discard progress)"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=false)}
+                        if(PlanJAutoBenchmark.canResume){
+                            PlanJAutoBenchmark.rendererProgress.forEach{(id,count)->
+                                Text("$id: $count/7 saved · ${if(count==7)"COMPLETE" else if(count>0)"PARTIAL" else "NOT STARTED"} (revalidated on resume)",style=Type.footnote)
+                            }
+                            PlayerSecondaryButton("Resume incomplete benchmark"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=true)}
+                            Text("Completed stages survive restart and compatible app updates. Changed workloads or measurement methods require retesting. Logs and traces are grouped by renderer; see latest PARTIAL or COMPLETE manifest.",style=Type.footnote)
                         }
-                        PlayerSecondaryButton("Resume incomplete benchmark"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=true)}
-                        Text("Completed stages survive restart and compatible app updates. Changed workloads or measurement methods require retesting. Logs and traces are grouped by renderer; see latest PARTIAL or COMPLETE manifest.",style=Type.footnote)
+                        Text("Replay only. 49 diagnostic stages, five-minute endurance per renderer, plus setup. Independent diagnostics continue after safe retirement. No aShell commands.",style=Type.footnote)
                     }
-                    Text("Replay only. 49 diagnostic stages, five-minute endurance per renderer, plus setup. A short preflight checks Shizuku; failed advanced diagnostics stop early. No aShell commands.",style=Type.footnote)
+                    PlayerSecondaryButton("Verify all 3 advanced diagnostics only"){PlanJAutoBenchmark.start(app,diagnosticContext,probeOnly=true)}
                     PlayerSecondaryButton("Enable enhanced Shizuku diagnostics"){ShizukuDiagnostics.enable(diagnosticContext)}
                     PlayerSecondaryButton("Disable enhanced diagnostics"){ShizukuDiagnostics.disable()}
                     if(ShizukuDiagnostics.traceActive)PlayerSecondaryButton("Cancel active trace"){ShizukuDiagnostics.cancelTrace()}

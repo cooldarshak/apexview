@@ -271,7 +271,7 @@ run_overlay_comparison_gate() {
 
 run_plan_j_production_gate() {
   local output="${RUNNER_TEMP:?}/pitwall-plan-j-production-${PITWALL_TEST_PROFILE:-default}.txt"
-  run_required_instrumentation app.apexview.PlanJProductionAndroidTest 'OK (6 tests)' "$output" || failed_gates+=("PlanJProductionAndroidTest")
+  run_required_instrumentation app.apexview.PlanJProductionAndroidTest 'OK (7 tests)' "$output" || failed_gates+=("PlanJProductionAndroidTest")
   cat "$output" >> "$report"
 }
 

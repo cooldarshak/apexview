@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanJProfileRegistryTest {
+    @Test fun productionMobileDefaultDoesNotChangeTvProfiles(){
+        val policy=PlanJDevicePolicy
+        val profiles=PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv
+        for(profile in profiles){
+            val saved=PlanJSelection(profile.id).canonicalized()
+            assertEquals("J-MOB-03",policy.startup(false,saved).id)
+            assertEquals(saved,policy.startup(true,saved))
+            assertEquals(saved.custom,policy.startup(false,saved).custom)
+        }
+        val actual=policy.startup(false,PlanJSelection()).vector!!
+        assertEquals(PlanJProfileRegistry.MapBackend.GLES,actual.map)
+        assertEquals(PlanJProfileRegistry.TowerBackend.HWUI,actual.tower)
+        assertEquals(PlanJProfileRegistry.PanelStrategy.TOWER_ONLY,actual.panel)
+        assertFalse(actual.atlas)
+        assertFalse(actual.instancing)
+        assertFalse(actual.coordinated)
+        assertTrue(actual.rowOffscreen)
+        for(base in listOf("planJSelection","planJCustom","planJLastWorking","overlayRendererMode",
+            "overlayPerformanceHints","clearSceneSurfaceExperiment","independentTextureLatch")){
+            assertEquals(base+"MobileV2",policy.key(base,false))
+            assertEquals(base+"TvV2",policy.key(base,true))
+        }
+    }
     @Test fun preservesApprovedMenuCountsAndLegacyIdentity() {
         val r = PlanJProfileRegistry
         assertEquals(8,r.mobile.size)

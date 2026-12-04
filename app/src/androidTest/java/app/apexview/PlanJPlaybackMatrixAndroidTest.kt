@@ -34,7 +34,7 @@ class PlanJPlaybackMatrixAndroidTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
         val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
-        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","mapDriverSelection","decoderMode","nativeRustStitching","subtitles","radioOpen","helpSeen")
+        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","planJSelectionMobileV2","planJLastWorkingMobileV2","planJCustomMobileV2","planJSelectionTvV2","planJLastWorkingTvV2","planJCustomTvV2","mapDriverSelection","decoderMode","nativeRustStitching","subtitles","radioOpen","helpSeen")
         val before=prefs.all.filterKeys{it in keys}
         var state:AppState?=null;var view:ComposeView?=null;var feed:FeedPlayer?=null
         var previousLogging=false
@@ -47,7 +47,7 @@ class PlanJPlaybackMatrixAndroidTest {
                 a.settings.updateDiagnosticLogging(false)
                 a.settings.updateMapDriverSelection(true)
                 a.settings.updateDecoderMode(DecoderMode.SINGLE)
-                a.settings.updateNativeRustStitching(true)
+                assertTrue(a.settings.nativeRustStitching)
                 a.settings.updateSubtitles(false)
                 if(a.radioOpen)a.toggleRadio()
                 // Complete real first-use onboarding before a steady-state playback proof.

@@ -1,6 +1,5 @@
 package app.apexview
 
-import app.apexview.tiled.NativeStitchingSelection
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -527,12 +526,17 @@ private fun streamPlatformLabel(platform: String): String {
 internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=false){
     val s=app.settings
     val registry=PlanJProfileRegistry
+    if(!app.isTv&&!s.mobileRendererExperiments){
+        SettingRow("Mobile renderer","GLES + HWUI")
+        SettingsHint("Production configuration. Track map uses GLES and timing tower uses HWUI.")
+        return
+    }
     var draft by remember(s.planJSelection,s.planJCustom){mutableStateOf(s.planJSelection.copy(custom=s.planJCustom))}
     val entry=draft.entry
     fun select(e:PlanJProfileRegistry.Entry){draft=draft.copy(id=e.id)}
     fun menuValue(entries:List<PlanJProfileRegistry.Entry>)=entries.firstOrNull{it.canonical==entry.canonical}?:entry
     SettingsDropdown("Mobile Rendering",registry.mobile,menuValue(registry.mobile),{it.label},::select)
-    SettingsDropdown("Android TV Rendering",registry.tv,menuValue(registry.tv),{it.label},::select)
+    SettingsDropdown(if(app.isTv)"Android TV Rendering" else "TV test profiles (this phone only)",registry.tv,menuValue(registry.tv),{it.label},::select)
     SettingsHint(planJProfileDescription(entry))
     if(entry.kind==PlanJProfileRegistry.Kind.CUSTOM){
         val c=draft.custom
@@ -687,16 +691,18 @@ fun SettingsScreen(app: AppState) {
                     SettingsSubheading("Streaming and DRM")
                     SwitchRow("Software DRM", s.softwareDrm, s::updateSoftwareDrm)
                     SettingsHint("Requests authorized Widevine L3 playback. Some devices are more stable in this mode. When off, normal hardware-secure negotiation is used. Content availability and capture restrictions still apply.")
-                    SwitchRow(NativeStitchingSelection.LABEL, s.nativeRustStitching, app::setNativeStitchingPreference)
-                    SettingsHint("Uses Rust for supported video stitching, commentary processing and timing overlays. When off, uses JVM processing. Android decoding and DRM are unchanged; unsupported paths retain their safe fallback.")
+                    SettingRow("Processing engine","Rust")
+                    SettingsHint("Rust is always requested for supported stitching, commentary and timing processing. Android decoding and DRM are unchanged; unsupported paths retain automatic compatibility fallback.")
                     SettingsDropdown("Streaming type", F1TvApi.PLATFORMS.toList(), s.platform, ::streamPlatformLabel, app::choosePlatform)
                     SettingsHint("Selects the F1 TV player profile requested for streams. The actual manifest and available qualities depend on the session and account. Web DASH is the default.")
                     SettingsSubheading("Rendering")
                     PlanJRenderingSettings(app)
-                    SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
-                    SettingsHint("Experimental independent video surface for compatible clear replays. Turning it off uses the existing TextureView path. Some devices capture independent surfaces differently. Protected video and Cast capture rules are unchanged. Applies to the next playback.")
-                    SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
-                    SettingsHint("Separates decoder texture acquisition from rendering using a shared graphics context. Turning it off uses the original single-context renderer. Change only when troubleshooting; applies to the next playback.")
+                    if(app.isTv||s.mobileRendererExperiments){
+                        SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
+                        SettingsHint("Experimental independent video surface for compatible clear replays. Turning it off uses the existing TextureView path. Some devices capture independent surfaces differently. Protected video and Cast capture rules are unchanged. Applies to the next playback.")
+                        SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
+                        SettingsHint("Separates decoder texture acquisition from rendering using a shared graphics context. Turning it off uses the original single-context renderer. Change only when troubleshooting; applies to the next playback.")
+                    }
                     SettingsHint(if (app.isTv) "On a TV, start with a compatible single-decoder layout and supported secondary feed quality."
                         else "At faster playback speeds, smoothness depends on the display refresh rate, temperature and rendering capacity.")
                 }
@@ -704,11 +710,19 @@ fun SettingsScreen(app: AppState) {
             item(key = "diagnostics") {
                 SettingsSection("Diagnostics", "Recording and troubleshooting information", Icons.Rounded.Code,
                     openSection == "diagnostics", { toggle("diagnostics") }) {
-                    SettingsDropdown("Original overlay renderer (comparison)", OverlayRendererMode.entries.toList(),
-                        s.overlayRendererMode, { it.label }, s::updateOverlayRendererMode)
-                    SettingsHint("Experimental track, edge and pit map foregrounds and visible timing tower rows. Compose is the control; native and OpenGL reuse overlay graphics. No video or DRM change. Compare the same race and layout with diagnostics enabled.")
-                    SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)
-                    SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
+                    if(!app.isTv){
+                        SwitchRow("Developer rendering experiments",s.mobileRendererExperiments){enabled->
+                            if(!PlanJAutoBenchmark.running)s.updateMobileRendererExperiments(enabled)
+                        }
+                        SettingsHint("Temporary renderer comparison controls for this phone only. Off on app restart. Turning off restores GLES + HWUI; TV settings are independent.")
+                    }
+                    if(app.isTv||s.mobileRendererExperiments){
+                        SettingsDropdown("Original overlay renderer (comparison)", OverlayRendererMode.entries.toList(),
+                            s.overlayRendererMode, { it.label }, s::updateOverlayRendererMode)
+                        SettingsHint("Experimental track, edge and pit map foregrounds and visible timing tower rows. Compose is the control; native and OpenGL reuse overlay graphics. No video or DRM change. Compare the same race and layout with diagnostics enabled.")
+                        SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)
+                        SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
+                    }
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {

@@ -243,6 +243,7 @@ internal object PlanJAutoBenchmark {
         if(running)return
         refreshResume(context)
         val reason=when{
+            !probeOnly&&!app.settings.mobileRendererExperiments->"Enable Developer rendering experiments to compare renderers"
             app.isTv||app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Use a recorded race replay, not live playback"
             app.tiles.isEmpty()||!app.playing->"Start the selected feeds first"
             app.tiles.map{it.contentId}.distinct().size!=1->"Select feeds from one replay"
@@ -583,7 +584,9 @@ internal object PlanJAutoBenchmark {
             }
             if(!ShizukuDiagnostics.ready&&probesOnly)throw Stop("Diagnostic preflight: Shizuku is not connected")
             if(!expectedEnvironment.endsWith("plugged=0"))throw Stop("Unplug the phone before automatic physical benchmarking")
-            val profiles=PlanJAutoSchedule.profiles
+            val profiles=if(probesOnly&&!app.settings.mobileRendererExperiments)
+                PlanJAutoSchedule.profiles.filter{it.id==PlanJDevicePolicy.MOBILE_DEFAULT}
+            else PlanJAutoSchedule.profiles
             profilesLoop@ for((index,profile) in profiles.withIndex()){
                 guard()
                 currentProfile=profile.id;currentStep="activation"

@@ -2,7 +2,15 @@ package app.apexview
 
 import org.json.JSONObject
 
-/** One local role selection for both menus. No migration of unrelated preferences. */
+/** Device-local persistence; the experimental registry and codec stay intact. */
+internal object PlanJDevicePolicy {
+    const val MOBILE_DEFAULT="J-MOB-03"
+    fun key(base:String,tv:Boolean)=base+(if(tv)"TvV2" else "MobileV2")
+    fun startup(tv:Boolean,saved:PlanJSelection):PlanJSelection =
+        if(tv)saved else PlanJSelection(MOBILE_DEFAULT,saved.custom)
+}
+
+/** One local role selection; aliases do not share persisted device state. */
 internal data class PlanJSelection(val id: String = "J-MOB-00",
     val custom: PlanJProfileRegistry.Vector = PlanJProfileRegistry.Vector()) {
     val entry get() = PlanJProfileRegistry.find(id) ?: PlanJProfileRegistry.mobile.first()

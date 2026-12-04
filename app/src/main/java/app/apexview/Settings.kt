@@ -47,18 +47,30 @@ class Settings(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
 
-    internal var overlayRendererMode by mutableStateOf(OverlayRendererMode.fromPreference(prefs.getString("overlayRendererMode", null)))
+    // Separate phone/TV preferences; V1 remains untouched for downgrade.
+    private val planJTvDevice = isTvDevice(appContext)
+    private fun planJKey(base:String)=PlanJDevicePolicy.key(base,planJTvDevice)
+    private fun planJSaved(base:String)=prefs.getString(planJKey(base),null)
+        ?:prefs.getString(base+"V1",null)
+    internal var mobileRendererExperiments by mutableStateOf(false)
+        private set
+
+    internal var overlayRendererMode by mutableStateOf(
+        if(planJTvDevice)OverlayRendererMode.fromPreference(
+            prefs.getString(planJKey("overlayRendererMode"),prefs.getString("overlayRendererMode",null)))
+        else OverlayRendererMode.COMPOSE)
         private set
     internal fun updateOverlayRendererMode(value: OverlayRendererMode) {
         overlayRendererMode = value
-        prefs.edit().putString("overlayRendererMode", value.name).apply()
+        prefs.edit().putString(planJKey("overlayRendererMode"), value.name).apply()
     }
 
-    internal var planJSelection by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJSelectionV1",null)))
+    internal var planJSelection by mutableStateOf(
+        PlanJDevicePolicy.startup(planJTvDevice,PlanJSelectionCodec.decode(planJSaved("planJSelection"))))
         private set
-    internal var planJCustom by mutableStateOf(prefs.getString("planJCustomV1",null)?.let{PlanJSelectionCodec.decode(it).custom} ?: planJSelection.custom)
+    internal var planJCustom by mutableStateOf(planJSaved("planJCustom")?.let{PlanJSelectionCodec.decode(it).custom} ?: planJSelection.custom)
         private set
-    internal var planJLastWorking by mutableStateOf(PlanJSelectionCodec.decode(prefs.getString("planJLastWorkingV1",null)))
+    internal var planJLastWorking by mutableStateOf(PlanJSelectionCodec.decode(planJSaved("planJLastWorking")))
         private set
     internal var planJRequestEpoch by mutableStateOf(0L)
         private set
@@ -69,10 +81,10 @@ class Settings(context: Context) {
         val candidate=selection.canonicalized()
         val canonical=if(candidate.entry.kind==PlanJProfileRegistry.Kind.CUSTOM)candidate else candidate.copy(custom=planJCustom)
         if(planJSelection==canonical && (planJRuntimeStatus.startsWith("ACTIVATED") || planJRuntimeStatus.startsWith("ORIGINAL") || planJRuntimeStatus.startsWith("NO_ACTIVE_HUD")))return true
-        val editor=prefs.edit().putString("planJSelectionV1",PlanJSelectionCodec.encode(canonical))
+        val editor=prefs.edit().putString(planJKey("planJSelection"),PlanJSelectionCodec.encode(canonical))
         if(canonical.entry.kind==PlanJProfileRegistry.Kind.CUSTOM){
             planJCustom=canonical.custom
-            editor.putString("planJCustomV1",PlanJSelectionCodec.encode(canonical))
+            editor.putString(planJKey("planJCustom"),PlanJSelectionCodec.encode(canonical))
         }
         editor.apply()
         planJSelection=canonical
@@ -94,15 +106,38 @@ class Settings(context: Context) {
         // confirmed candidate when the user chooses the original renderer.
         if(working && selection.vector!=null && planJLastWorking!=selection){
             planJLastWorking=selection
-            prefs.edit().putString("planJLastWorkingV1",PlanJSelectionCodec.encode(selection)).apply()
+            prefs.edit().putString(planJKey("planJLastWorking"),PlanJSelectionCodec.encode(selection)).apply()
         }
     }
 
-    internal var overlayPerformanceHints by mutableStateOf(prefs.getBoolean("overlayPerformanceHints", false))
+    internal var overlayPerformanceHints by mutableStateOf(planJTvDevice &&
+        prefs.getBoolean(planJKey("overlayPerformanceHints"),prefs.getBoolean("overlayPerformanceHints",false)))
         private set
     internal fun updateOverlayPerformanceHints(value: Boolean) {
         overlayPerformanceHints = value
-        prefs.edit().putBoolean("overlayPerformanceHints", value).apply()
+        prefs.edit().putBoolean(planJKey("overlayPerformanceHints"), value).apply()
+    }
+
+    init {
+        // Seal each role's migration independently; preserve old TV choices.
+        prefs.edit()
+            .putString(planJKey("planJSelection"),PlanJSelectionCodec.encode(planJSelection))
+            .putString(planJKey("planJCustom"),PlanJSelectionCodec.encode(PlanJSelection("J-MOB-07",planJCustom)))
+            .putString(planJKey("planJLastWorking"),PlanJSelectionCodec.encode(planJLastWorking))
+            .putString(planJKey("overlayRendererMode"),overlayRendererMode.name)
+            .putBoolean(planJKey("overlayPerformanceHints"),overlayPerformanceHints)
+            .remove("nativeRustStitching")
+            .apply()
+    }
+
+    internal fun updateMobileRendererExperiments(value:Boolean){
+        if(planJTvDevice)return
+        if(!value){
+            if(!applyPlanJSelection(PlanJSelection(PlanJDevicePolicy.MOBILE_DEFAULT)))return
+            updateOverlayRendererMode(OverlayRendererMode.COMPOSE)
+            updateOverlayPerformanceHints(false)
+        }
+        mobileRendererExperiments=value
     }
 
     var diagnosticLogging by mutableStateOf(DiagnosticLogs.isEnabled(appContext))
@@ -146,14 +181,9 @@ class Settings(context: Context) {
     var showStats by mutableStateOf(prefs.getBoolean("showStats", false))
         private set
 
-    /** G-A stores the request; actual native playback is gated by integrated capability. */
-    var nativeRustStitching by mutableStateOf(prefs.getBoolean("nativeRustStitching", false))
-        private set
-
-    fun updateNativeRustStitching(value: Boolean) {
-        nativeRustStitching = value
-        prefs.edit().putBoolean("nativeRustStitching", value).apply()
-    }
+    /** The only production preference. Native admission and automatic safe
+     * fallback for unsupported paths remain independently reported. */
+    val nativeRustStitching: Boolean = true
 
     var thermalPlaybackAdaptation by mutableStateOf(prefs.getBoolean("thermalPlaybackAdaptation", true))
         private set
@@ -167,12 +197,12 @@ class Settings(context: Context) {
     init { VideoThermalBudget.setAdaptation(thermalPlaybackAdaptation) }
 
     /** Opt-in clear GLES SurfaceView A/B. Never changes Widevine or decoder selection. */
-    var clearSceneSurfaceExperiment by mutableStateOf(prefs.getBoolean("clearSceneSurfaceExperiment", false))
+    var clearSceneSurfaceExperiment by mutableStateOf(prefs.getBoolean(planJKey("clearSceneSurfaceExperiment"),prefs.getBoolean("clearSceneSurfaceExperiment", false)))
         private set
 
     fun updateClearSceneSurfaceExperiment(value: Boolean) {
         clearSceneSurfaceExperiment = value
-        prefs.edit().putBoolean("clearSceneSurfaceExperiment", value).apply()
+        prefs.edit().putBoolean(planJKey("clearSceneSurfaceExperiment"), value).apply()
     }
     // Retired user-facing trials. Test B did not qualify the guarded loading
     // policy; mixed atlases cannot use the compact candidate. Keep the tested
@@ -193,12 +223,17 @@ class Settings(context: Context) {
             .apply()
     }
 
-    var independentTextureLatch by mutableStateOf(prefs.getBoolean("independentTextureLatch", true))
+    var independentTextureLatch by mutableStateOf(prefs.getBoolean(planJKey("independentTextureLatch"),prefs.getBoolean("independentTextureLatch", true)))
         private set
     fun updateIndependentTextureLatch(value: Boolean) {
         independentTextureLatch = value
-        prefs.edit().putBoolean("independentTextureLatch", value).apply()
+        prefs.edit().putBoolean(planJKey("independentTextureLatch"), value).apply()
     }
+    init {
+        prefs.edit().putBoolean(planJKey("clearSceneSurfaceExperiment"),clearSceneSurfaceExperiment)
+            .putBoolean(planJKey("independentTextureLatch"),independentTextureLatch).apply()
+    }
+
     var mapDriverSelection by mutableStateOf(prefs.getBoolean("mapDriverSelection", true))
         private set
 
