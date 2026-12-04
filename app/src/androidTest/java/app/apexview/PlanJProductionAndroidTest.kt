@@ -102,6 +102,87 @@ class PlanJProductionAndroidTest {
         }
     }
 
+    @Test fun recoverCompletedStageAfterCheckpointLossAndApkChange(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver=context.contentResolver
+        val collection=android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val path="Download/Pitwall/Benchmark/J-MOB-00/"
+        val stamp=System.nanoTime().toString()
+        val token="test-$stamp"
+        val layout="FEATURED|TRACK|true|1.0|1.0|false|audio=en|captions=false|softwareDrm=false|quality=P1080|map=10,0,10,10|tower=20,0,10,10|1:2:P1080:0,0,10,10:5.0:true|1:3:P540:10,0,10,10:2.0:false"
+        val target=PlanJAutoBenchmark.ResumeIdentity("b".repeat(40),"c".repeat(64),
+            android.os.Build.FINGERPRINT,android.os.Process.myPid(),2,layout.replace(":5.0:true",":1.0:true"),
+            "display=0:2316x1080 brightness=82",token)
+        val origin=org.json.JSONObject().put("kind","BEGIN").put("runId",token).put("sourceSha","a".repeat(40))
+            .put("apkSha256","d".repeat(64)).put("deviceFingerprint",target.fingerprint).put("pid",123)
+            .put("logEpoch",1).put("layout",layout).put("environment",target.environment).put("workloadKey",token)
+        val created=mutableListOf<android.net.Uri>()
+        val archivePrefs=context.getSharedPreferences("plan_j_compressed_logs_v1",Context.MODE_PRIVATE)
+        var logUri:android.net.Uri?=null
+        fun put(name:String,mime:String,bytes:ByteArray):android.net.Uri{
+            val uri=checkNotNull(resolver.insert(collection,android.content.ContentValues().apply{
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name)
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,path)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE,mime)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING,1)
+            }))
+            created.add(uri)
+            checkNotNull(resolver.openOutputStream(uri,"w")).use{it.write(bytes)}
+            assertTrue(resolver.update(uri,android.content.ContentValues().apply{
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING,0)
+            },null,null)>0)
+            return uri
+        }
+        fun fileName(uri:android.net.Uri)=checkNotNull(resolver.query(uri,arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME),null,null,null)).use{
+            assertTrue(it.moveToFirst());it.getString(0)
+        }
+        try{
+            // Synthetic bytes test archive identity/recovery only, not Perfetto producer qualification.
+            val raw="fixture trace $token".repeat(128).toByteArray()
+            val output=java.io.ByteArrayOutputStream()
+            PlanJDiagnosticCompression.gzip(output).use{it.write(raw)}
+            val compressed=output.toByteArray()
+            val trace=put("pitwall-J-MOB-00-$token.pftrace.gz","application/gzip",compressed)
+            val rawDigest=PlanJDiagnosticCompression.digest(raw.inputStream(),raw.size.toLong())
+            val gzDigest=PlanJDiagnosticCompression.digest(compressed.inputStream(),compressed.size.toLong())
+            val record=org.json.JSONObject().put("kind","STEP_END").put("runId",token).put("sourceSha",origin.getString("sourceSha"))
+                .put("profile","J-MOB-00").put("step","NATIVE").put("saved",true).put("qualification","SAVED_NOT_RANKED")
+                .put("durationSeconds",90).put("actualDurationMs",90000).put("startPositionMs",3613000)
+                .put("measurementKey",BuildConfig.PLAN_J_NATIVE_KEY).put("route","J-MOB-00 original fixture")
+                .put("traceFile",fileName(trace)).put("traceBytes",rawDigest.bytes).put("traceSha256",rawDigest.sha256)
+                .put("traceCompressedBytes",gzDigest.bytes).put("traceCompressedSha256",gzDigest.sha256)
+            val logBytes=("PLAN_J_AUTO_STEP_END "+record.toString()+"\n").toByteArray()
+            val log=put("pitwall-J-MOB-00-$token.log","text/plain",logBytes)
+            logUri=log
+            val digest=PlanJDiagnosticCompression.digest(logBytes.inputStream(),logBytes.size.toLong())
+            val proof=org.json.JSONObject().put("uri",log.toString()).put("bytes",digest.bytes).put("sha256",digest.sha256)
+            val stage=org.json.JSONObject().put("record",record).put("origin",origin)
+                .put("logProofs",org.json.JSONArray().put(proof))
+            val manifest=org.json.JSONObject().put("profile","J-MOB-00").put("expected",7).put("completed",1)
+                .put("state","PARTIAL").put("workloadKey",token).put("stages",org.json.JSONArray().put(stage))
+            put("pitwall-auto-J-MOB-00-PARTIAL-1of7-$token.json","application/json",manifest.toString().toByteArray())
+            assertTrue(PlanJCompressedLogs.compress(context,log))
+            val entry=org.json.JSONObject(checkNotNull(archivePrefs.getString(log.toString(),null)))
+            val archive=android.net.Uri.parse(entry.getString("uri"))
+            created.add(archive)
+            resolver.query(collection,arrayOf(android.provider.BaseColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                arrayOf(entry.getString("file")+".integrity.json",path),null)?.use{
+                while(it.moveToNext())created.add(android.content.ContentUris.withAppendedId(collection,it.getLong(0)))
+            }
+            val recovered=PlanJAutoBenchmark.recoverManifests(context,target)
+            assertEquals(setOf("J-MOB-00|NATIVE"),recovered.keys)
+            assertEquals(origin.toString(),recovered.values.single().origin.toString())
+            assertEquals(record.toString(),recovered.values.single().record.toString())
+            assertTrue(PlanJAutoBenchmark.recoverManifests(context,target.copy(layout=target.layout.replace(":P540:",":P720:"))).isEmpty())
+            checkNotNull(resolver.openOutputStream(trace,"wt")).use{it.write(byteArrayOf(0,1,2))}
+            assertTrue(PlanJAutoBenchmark.recoverManifests(context,target).isEmpty())
+        }finally{
+            created.asReversed().forEach{runCatching{resolver.delete(it,null,null)}}
+            logUri?.let{archivePrefs.edit().remove(it.toString()).commit()}
+        }
+    }
+
     @Test fun persistedProfilesRoundTripAndRejectUnsupportedCombinations(){
         for(entry in PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv){
             val selection=PlanJSelection(entry.id)

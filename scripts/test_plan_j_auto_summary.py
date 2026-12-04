@@ -126,3 +126,32 @@ class OneGiBTraceLimitTest(unittest.TestCase):
             verify_saved(row,step)
             row["traceBytes"]+=1
             with self.assertRaises(ValueError):verify_saved(row,step)
+
+class WorkloadRecoveryTest(DurableContinuationTest):
+    layout="FEATURED|TRACK|true|1.0|1.0|false|audio=en|captions=false|softwareDrm=false|quality=P1080|map=1127.9194,0.13183594,788.7739,405.65616|tower=1740.6941,0.0,575.3059,1080.0|1000010453:1025:P1080:0.0,150.79169,1383.8518,778.4166:5.0:true|1000010453:1008:P480:1383.8518,238.9143,356.8423,200.72379:2.0:false|1000010453:1011:P540:1383.8518,439.6381,356.8423,200.72379:3.0:false|1000010453:1009:P540:1383.8518,640.3619,356.8423,200.72379:4.0:false"
+    def test_actual_1048_signatures_reuse_across_pid_apk_and_counter(self):
+        for z in (1,6,7):
+            r=self.fixture3()
+            r["records"][2]["origin"]["layout"]=self.layout
+            r["records"][0]["layout"]=self.layout.replace(":5.0:true",f":{z}.0:true")
+            self.assertEqual(audit(r)["reused"],1)
+    def test_geometry_and_order_guard(self):
+        from plan_j_auto_summary import layout_difference
+        self.assertIsNone(layout_difference(self.layout,self.layout.replace("1127.9194","1128.0")))
+        self.assertIsNotNone(layout_difference(self.layout,self.layout.replace("1127.9194","1130.0")))
+        overlapping=self.layout.replace("1383.8518,238.9143,356.8423","1300.0,238.9143,356.8423")
+        self.assertIsNone(layout_difference(overlapping,overlapping.replace(":5.0:true",":7.0:true")))
+        self.assertIsNotNone(layout_difference(overlapping,overlapping.replace(":5.0:true",":1.0:true")))
+        self.assertIsNotNone(layout_difference(self.layout,self.layout.replace(":P480:",":P540:")))
+    def test_recovery_preserves_origin_and_fresh_checkpoint(self):
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/apexview"
+        src=(root/"PlanJAutoBenchmark.kt").read_text()
+        self.assertIn("recoverManifests(context,actualIdentity)",src)
+        self.assertIn("stageLogPresent(context,stage)",src)
+        self.assertIn("tracePresent(context,record)",src)
+        self.assertIn("previous_journal",src)
+        self.assertNotIn("checkpoint=null;canResume=false",src)
+        self.assertNotIn("journal?.stages?.remove(key)",src)
+        self.assertIn("checkpoint=journal",src)
+        self.assertIn("Playback layout did not stabilise",src)
+        self.assertIn("WORKLOAD_MISMATCH",src)

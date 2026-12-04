@@ -35,28 +35,35 @@ internal object PlanJAutoBenchmark {
     private var stopRequested=false
     private var resumeRequested=false
     private var probesOnly=false
-    private data class ResumeIdentity(val source:String,val apk:String,val fingerprint:String,val pid:Int,val logEpoch:Int,val layout:String,val environment:String,val workloadKey:String)
-    private data class LogProof(val uri:String,val bytes:Long,val sha256:String)
-    private data class SavedStage(val runId:String,val route:String,val record:JSONObject,val logs:List<LogProof>,val origin:JSONObject)
+    internal data class ResumeIdentity(val source:String,val apk:String,val fingerprint:String,val pid:Int,val logEpoch:Int,val layout:String,val environment:String,val workloadKey:String)
+    internal data class LogProof(val uri:String,val bytes:Long,val sha256:String)
+    internal data class SavedStage(val runId:String,val route:String,val record:JSONObject,val logs:List<LogProof>,val origin:JSONObject)
     private data class Checkpoint(val identity:ResumeIdentity,val stages:MutableMap<String,SavedStage>,val original:String)
-    // Private atomic checkpoint survives a process crash; same binary and
-    // workload only. Original PID/log epoch stay in the stage provenance.
+    // Durable checkpoint keeps original build/PID/log epoch. Compatible APK
+    // updates can recover evidence without rewriting the stage provenance.
     private var checkpoint:Checkpoint?=null
     var rendererProgress by mutableStateOf<Map<String,Int>>(emptyMap())
         private set
     var canResume by mutableStateOf(false)
         private set
     private const val CHECKPOINT="plan_j_checkpoint_v3"
-    private fun compatible(a:ResumeIdentity,b:ResumeIdentity)=
-        a.fingerprint==b.fingerprint&&a.layout==b.layout&&a.environment==b.environment&&a.workloadKey==b.workloadKey
+    private fun difference(a:ResumeIdentity,b:ResumeIdentity):String?=when{
+        a.fingerprint!=b.fingerprint->"device/OS fingerprint"
+        a.workloadKey!=b.workloadKey->"playback/renderer source contract"
+        else->PlanJWorkloadMatch.layoutDifference(a.layout,b.layout)?:PlanJWorkloadMatch.environmentDifference(a.environment,b.environment)
+    }
+    private fun compatible(a:ResumeIdentity,b:ResumeIdentity)=difference(a,b)==null
+    private fun originIdentity(o:JSONObject)=ResumeIdentity(o.getString("sourceSha"),o.getString("apkSha256"),
+        o.getString("deviceFingerprint"),o.getInt("pid"),o.getInt("logEpoch"),o.getString("layout"),
+        o.getString("environment"),o.getString("workloadKey"))
     private fun prefs(context:Context)=context.getSharedPreferences(CHECKPOINT,Context.MODE_PRIVATE)
     private fun encodeIdentity(i:ResumeIdentity)=JSONObject().put("source",i.source).put("apk",i.apk)
         .put("fingerprint",i.fingerprint).put("pid",i.pid).put("logEpoch",i.logEpoch)
         .put("layout",i.layout).put("environment",i.environment).put("workloadKey",i.workloadKey)
     private fun decodeIdentity(o:JSONObject)=ResumeIdentity(o.getString("source"),o.getString("apk"),
         o.getString("fingerprint"),o.getInt("pid"),o.getInt("logEpoch"),o.getString("layout"),o.getString("environment"),o.getString("workloadKey"))
-    private fun readCheckpoint(context:Context):Checkpoint?=runCatching{
-        val data=JSONObject(prefs(context).getString("journal",null)?:return null)
+    private fun readCheckpoint(context:Context,keyName:String="journal"):Checkpoint?=runCatching{
+        val data=JSONObject(prefs(context).getString(keyName,null)?:return null)
         check(data.getInt("schema")==3)
         val id=decodeIdentity(data.getJSONObject("identity"))
         check(id.fingerprint==Build.FINGERPRINT)
@@ -66,7 +73,7 @@ internal object PlanJAutoBenchmark {
             val row=rows.getJSONObject(n);val record=row.getJSONObject("record");val origin=row.getJSONObject("origin")
             val key=row.getString("key")
             check(key==record.getString("profile")+"|"+record.getString("step")&&record.getBoolean("saved"))
-            check(record.getString("sourceSha")==origin.getString("sourceSha")&&origin.getString("apkSha256").matches(Regex("[0-9a-f]{64}"))&&origin.getString("layout")==id.layout&&origin.getString("environment")==id.environment&&origin.getString("workloadKey")==id.workloadKey)
+            check(record.getString("sourceSha")==origin.getString("sourceSha")&&origin.getString("apkSha256").matches(Regex("[0-9a-f]{64}"))&&compatible(originIdentity(origin),id))
             val logs=row.getJSONArray("logs")
             check(logs.length() in 1..256)
             check(stages.put(key,SavedStage(record.getString("runId"),record.getString("route"),record,
@@ -74,13 +81,78 @@ internal object PlanJAutoBenchmark {
         }
         Checkpoint(id,stages,data.getString("original"))
     }.getOrNull()
-    private fun persist(context:Context,journal:Checkpoint):Boolean{
+    private fun persist(context:Context,journal:Checkpoint,backup:Boolean=false):Boolean{
         val rows=JSONArray()
         journal.stages.forEach{(key,s)->rows.put(JSONObject().put("key",key).put("record",s.record)
             .put("origin",s.origin).put("logs",JSONArray(s.logs.map{JSONObject().put("uri",it.uri).put("bytes",it.bytes).put("sha256",it.sha256)})))}
         val data=JSONObject().put("schema",3).put("identity",encodeIdentity(journal.identity))
             .put("original",journal.original).put("stages",rows)
-        return prefs(context).edit().putString("journal",data.toString()).commit()
+        val pref=prefs(context);val edit=pref.edit()
+        if(backup)pref.getString("journal",null)?.let{edit.putString("previous_journal",it)}
+        return edit.putString("journal",data.toString()).commit()
+    }
+    internal fun recoverManifests(context:Context,target:ResumeIdentity,known:Set<String> = emptySet()):Map<String,SavedStage>{
+        val resolver=context.contentResolver
+        val collection=MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val candidates=mutableListOf<Pair<String,android.net.Uri>>()
+        val name=MediaStore.MediaColumns.DISPLAY_NAME
+        val path=MediaStore.MediaColumns.RELATIVE_PATH
+        for(profile in PlanJAutoSchedule.profiles){
+            resolver.query(collection,arrayOf(android.provider.BaseColumns._ID),
+                "$name LIKE ? AND $path=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
+                arrayOf("pitwall-auto-${profile.id}-%.json","Download/Pitwall/Benchmark/${profile.id}/"),
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${android.provider.BaseColumns._ID} DESC")?.use{cursor->
+                var count=0
+                while(count<128&&cursor.moveToNext()){
+                    candidates.add(profile.id to android.content.ContentUris.withAppendedId(collection,cursor.getLong(0)));count++
+                }
+            }
+        }
+        val recovered=linkedMapOf<String,SavedStage>()
+        for((expectedProfile,uri) in candidates){
+            if(PlanJAutoSchedule.steps.all{"$expectedProfile|${it.name}" in recovered||"$expectedProfile|${it.name}" in known})continue
+            runCatching{
+                val raw=checkNotNull(resolver.openInputStream(uri)).use{input->
+                    val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(16*1024)
+                    while(true){val n=input.read(buffer);if(n<0)break;check(n>0&&out.size()+n<=2*1024*1024);out.write(buffer,0,n)}
+                    out.toString("UTF-8")
+                }
+                val manifest=JSONObject(raw)
+                val profile=manifest.getString("profile")
+                check(profile==expectedProfile&&manifest.getString("workloadKey")==target.workloadKey&&manifest.getInt("expected")==7)
+                val rows=manifest.getJSONArray("stages");check(rows.length()<=7)
+                for(i in 0 until rows.length())runCatching stage@{
+                    val item=rows.getJSONObject(i);val record=item.getJSONObject("record");val origin=item.getJSONObject("origin")
+                    val step=PlanJAutoSchedule.Step.valueOf(record.getString("step"))
+                    val key="$profile|${step.name}"
+                    if(key in recovered||key in known)return@stage
+                    check(record.getString("profile")==profile&&record.getString("kind")=="STEP_END"&&record.getBoolean("saved")&&
+                        record.getString("qualification")=="SAVED_NOT_RANKED"&&record.getString("runId")==origin.getString("runId")&&
+                        origin.getString("kind")=="BEGIN"&&record.getString("sourceSha")==origin.getString("sourceSha")&&
+                        origin.getString("apkSha256").matches(Regex("[a-f0-9]{64}"))&&compatible(originIdentity(origin),target))
+                    check(record.getString("measurementKey")==measurementKey(step)&&record.getInt("durationSeconds")==step.seconds&&
+                        record.getLong("actualDurationMs")>=step.seconds*1000L-(if(step.ordinal<3)1000L else 0L)&&
+                        record.getLong("startPositionMs") in PlanJAutoSchedule.ANCHOR_MS..(PlanJAutoSchedule.ANCHOR_MS+35_000L))
+                    val proofs=item.getJSONArray("logProofs");check(proofs.length() in 1..256)
+                    val logs=(0 until proofs.length()).map{n->
+                        val l=proofs.getJSONObject(n);val proof=LogProof(l.getString("uri"),l.getLong("bytes"),l.getString("sha256"))
+                        check(proof.uri.startsWith("content://media/")&&proof.bytes in 1L..(6L*1024*1024)&&proof.sha256.matches(Regex("[a-f0-9]{64}")));proof
+                    }
+                    val stage=SavedStage(record.getString("runId"),record.getString("route"),record,logs,origin)
+                    check(stage.route.startsWith("$profile ")&&stageLogPresent(context,stage))
+                    if(step.ordinal<3)check(tracePresent(context,record)) else {
+                        val capture=record.getString("captureId")
+                        check(capture.isNotBlank()&&capture!="null"&&logs.any{proof->
+                            PlanJCompressedLogs.open(context,android.net.Uri.parse(proof.uri)).bufferedReader().useLines{lines->
+                                lines.any{it.contains("PLAN_J_WINDOW_END captureId=$capture ")&&it.contains("sealed=true")&&it.contains("continuous=true")&&it.contains("dropped=0")}
+                            }
+                        })
+                    }
+                    recovered[key]=stage
+                }
+            }
+        }
+        return recovered
     }
     fun refreshResume(context:Context){
         if(running)return
@@ -186,7 +258,7 @@ internal object PlanJAutoBenchmark {
         if(reason!=null){status=reason;Toast.makeText(context,reason,Toast.LENGTH_LONG).show();return}
         resumeRequested=resume&&!probeOnly
         probesOnly=probeOnly
-        if(!resume&&!probeOnly){checkpoint=null;canResume=false;refreshCounts()}
+        // Starting fresh does not destroy the last checkpoint before any new stage is saved.
         stopRequested=false;running=true;status=if(probeOnly)"Preparing three-producer verification" else if(resume)"Checking continuation identity" else "Preparing automated benchmark"
         request++
         app.layoutSheetOpen=false;app.chromeVisible=false
@@ -257,7 +329,7 @@ internal object PlanJAutoBenchmark {
             val o=JSONObject().put("kind",kind).put("runId",runId).put("uptimeMs",SystemClock.elapsedRealtime())
                 .put("profile",currentProfile).put("step",currentStep).put("sourceSha",BuildConfig.SOURCE_SHA)
             fields.forEach{(k,v)->o.put(k,v?:JSONObject.NULL)}
-            if(kind in setOf("BEGIN","STEP_END","STEP_REUSED","PROFILE_SKIPPED","PREFLIGHT","PROBE","END"))results.put(JSONObject(o.toString()))
+            if(kind in setOf("BEGIN","STEP_END","STEP_REUSED","PROFILE_SKIPPED","PREFLIGHT","PROBE","WORKLOAD_MISMATCH","RECOVERY","END"))results.put(JSONObject(o.toString()))
             DiagnosticLogs.append(context,"PLAN_J_AUTO_$kind $o")
             return o
         }
@@ -272,13 +344,25 @@ internal object PlanJAutoBenchmark {
             if(app.playbackSpeed!=1f)throw Stop("Playback speed changed")
             if(app.decoderMode.name!="SINGLE")throw Stop("Decoder mode changed")
             if(!app.settings.nativeRustStitching)throw Stop("Rust pipeline disabled")
-            if(checkLayout&&signature(app)!=expectedSignature)throw Stop("Feeds, quality or layout changed")
+            if(checkLayout&&expectedSignature.isNotEmpty()){
+                val actual=signature(app)
+                PlanJWorkloadMatch.layoutDifference(expectedSignature,actual)?.let{reason->
+                    event("WORKLOAD_MISMATCH","reason" to reason,"expectedLayout" to expectedSignature,"actualLayout" to actual)
+                    throw Stop("Workload changed: $reason")
+                }
+            }
             if(currentProfile!="none"&&app.settings.planJSelection.canonicalized().id!=currentProfile)throw Stop("Renderer changed manually")
             val now=SystemClock.elapsedRealtime()
             if(now>=nextHealthCheck){
                 nextHealthCheck=now+5000L
                 if(identity!=null&&DiagnosticLogs.benchmarkLogEpoch!=identity?.logEpoch)throw Stop("Diagnostic log session changed")
-                if(expectedEnvironment.isNotEmpty()&&environment(context,view)!=expectedEnvironment)throw Stop("Display, brightness, power or audio environment changed")
+                if(expectedEnvironment.isNotEmpty()){
+                    val actual=environment(context,view)
+                    PlanJWorkloadMatch.environmentDifference(expectedEnvironment,actual)?.let{reason->
+                        event("WORKLOAD_MISMATCH","reason" to reason,"expectedEnvironment" to expectedEnvironment,"actualEnvironment" to actual)
+                        throw Stop("Workload changed: $reason")
+                    }
+                }
                 val level=battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 if(level!=null&&level in 0..15)throw Stop("Battery at or below 15%")
                 if((power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_CRITICAL)throw Stop("Device thermal status critical")
@@ -397,6 +481,22 @@ internal object PlanJAutoBenchmark {
             // Permission dialog is allowed before any timed window.
             val deadline=SystemClock.elapsedRealtime()+60_000L
             while(!ShizukuDiagnostics.ready&&SystemClock.elapsedRealtime()<deadline&&!stopRequested)delay(500)
+            // The sheet closes asynchronously and orientation/layout can still
+            // be changing. Seal identity only after 3 seconds of stable geometry.
+            status="Waiting for playback layout to stabilise"
+            var stableSince=SystemClock.elapsedRealtime()
+            var candidateLayout=signature(app)
+            var candidateEnvironment=environment(context,view)
+            await(30_000L,"Playback layout did not stabilise",checkLayout=false){
+                app.chromeVisible=false
+                val layout=signature(app);val env=environment(context,view)
+                if(PlanJWorkloadMatch.layoutDifference(candidateLayout,layout)!=null||candidateEnvironment!=env||
+                    app.benchmarkSeekPending||app.layoutSheetOpen||view.width<=0||view.height<=0||
+                    (view.width>view.height)!=(view.resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE)){
+                    candidateLayout=layout;candidateEnvironment=env;stableSince=SystemClock.elapsedRealtime()
+                }
+                SystemClock.elapsedRealtime()-stableSince>=3000L
+            }
             expectedSignature=signature(app)
             expectedEnvironment=environment(context,view)
             val apk=withContext(Dispatchers.IO){sha256(File(context.applicationInfo.sourceDir).inputStream())}
@@ -409,13 +509,35 @@ internal object PlanJAutoBenchmark {
             began=true
             guard()
             if(!probesOnly){
-                val old=if(resumeRequested)checkpoint?.takeIf{compatible(it.identity,actualIdentity)}else null
-                if(resumeRequested&&checkpoint!=null&&old==null)throw Stop("Saved workload changed; restore it or choose Start fresh")
-                journal=old?:Checkpoint(actualIdentity,linkedMapOf(),PlanJSelectionCodec.encode(original))
-                if(old!=null)original=PlanJSelectionCodec.decode(old.original)
-                checkpoint=journal
-                refreshCounts()
-                check(withContext(Dispatchers.IO){persist(context,checkNotNull(journal))}){"Could not persist benchmark checkpoint"}
+                if(resumeRequested){
+                    status="Checking saved renderer evidence"
+                    val compatibleSaved=checkpoint?.takeIf{compatible(it.identity,actualIdentity)}
+                    val backup=withContext(Dispatchers.IO){readCheckpoint(context,"previous_journal")?.takeIf{compatible(it.identity,actualIdentity)}}
+                    val recovered=withContext(Dispatchers.IO){
+                        runCatching{recoverManifests(context,actualIdentity)}.onFailure{
+                            DiagnosticLogs.append(context,"PLAN_J_MANIFEST_RECOVERY_FAILED "+it.javaClass.simpleName)
+                        }.getOrDefault(emptyMap())
+                    }
+                    val merged=linkedMapOf<String,SavedStage>()
+                    merged.putAll(recovered)
+                    backup?.stages?.forEach{(key,stage)->if(key !in merged&&compatible(originIdentity(stage.origin),actualIdentity))merged[key]=stage}
+                    compatibleSaved?.stages?.forEach{(key,stage)->if(key !in merged&&compatible(originIdentity(stage.origin),actualIdentity))merged[key]=stage}
+                    if(merged.isEmpty()&&checkpoint?.stages?.isNotEmpty()==true&&compatibleSaved==null){
+                        val reason=difference(checkNotNull(checkpoint).identity,actualIdentity)
+                        event("WORKLOAD_MISMATCH","reason" to reason,"expectedLayout" to checkpoint?.identity?.layout,
+                            "actualLayout" to actualIdentity.layout,"expectedEnvironment" to checkpoint?.identity?.environment,
+                            "actualEnvironment" to actualIdentity.environment)
+                        throw Stop("Saved workload differs: $reason; prior evidence preserved")
+                    }
+                    journal=Checkpoint(actualIdentity,merged,PlanJSelectionCodec.encode(original))
+                    event("RECOVERY","manifestStages" to recovered.size,"checkpointCandidates" to merged.size)
+                    // Persist recovered candidates without rewriting their origin.
+                    if(merged.isNotEmpty()){
+                        withContext(Dispatchers.IO){check(persist(context,checkNotNull(journal),backup=true))}
+                        checkpoint=journal;refreshCounts()
+                    }
+                }else journal=Checkpoint(actualIdentity,linkedMapOf(),PlanJSelectionCodec.encode(original))
+                // An empty fresh run must not replace a previous checkpoint.
             }
             if(!ShizukuDiagnostics.ready)throw Stop("Diagnostic preflight: Shizuku is not connected")
             if(!expectedEnvironment.endsWith("plugged=0"))throw Stop("Unplug the phone before automatic physical benchmarking")
@@ -469,7 +591,7 @@ internal object PlanJAutoBenchmark {
                     val key="${profile.id}|${step.name}"
                     currentStep=step.name;currentCapture=null;actualDuration=0L;currentTrace=null;resumableWindow=false;actualStartPosition=0L
                     val prior=journal?.stages?.get(key)
-                    if(prior!=null&&prior.record.optString("measurementKey")==measurementKey(step)&&prior.route==actualRoute()&&prior.record.optLong("startPositionMs") in PlanJAutoSchedule.ANCHOR_MS..(PlanJAutoSchedule.ANCHOR_MS+35_000L)){
+                    if(prior!=null&&prior.record.optString("measurementKey")==measurementKey(step)&&PlanJWorkloadMatch.routeMatches(prior.route,actualRoute())&&prior.record.optLong("startPositionMs") in PlanJAutoSchedule.ANCHOR_MS..(PlanJAutoSchedule.ANCHOR_MS+35_000L)){
                         val priorTrace=step in setOf(PlanJAutoSchedule.Step.NATIVE,PlanJAutoSchedule.Step.JAVA,PlanJAutoSchedule.Step.SYSTEM)
                         val available=withContext(Dispatchers.IO){
                             val valid=stageLogPresent(context,prior)&&(!priorTrace||tracePresent(context,prior.record))
@@ -499,11 +621,12 @@ internal object PlanJAutoBenchmark {
                             continue
                         }
                     }
-                    // Re-run the stage if its old route or trace identity no longer matches.
-                    journal?.stages?.remove(key)
+                    // Keep prior evidence until a replacement has been sealed.
+                    if(prior!=null)event("RECOVERY","stage" to key,"action" to "RERUN_UNVERIFIED","reason" to
+                        (if(prior.record.optString("measurementKey")!=measurementKey(step))"measurement contract"
+                        else if(!PlanJWorkloadMatch.routeMatches(prior.route,actualRoute()))"actual renderer/format route"
+                        else "missing or changed evidence"))
                     verifiedKeys.remove(key)
-                    refreshCounts()
-                    withContext(Dispatchers.IO){check(persist(context,checkNotNull(journal)))}
                     attempted++;stageOpen=true;stageStarted=SystemClock.elapsedRealtime();requestedSeconds=step.seconds
                     stageStartSegments=withContext(Dispatchers.IO){DiagnosticLogs.benchmarkSegments().size}
                     status="${index+1}/${profiles.size} · ${profile.label} · ${stepIndex+1}/${PlanJAutoSchedule.steps.size}: ${step.label}"
@@ -523,7 +646,7 @@ internal object PlanJAutoBenchmark {
                         val captureRoute=actualRoute()
                         actualStartPosition=app.castFramePositionMs
                         result=capture(step)
-                        if(actualStartPosition !in PlanJAutoSchedule.ANCHOR_MS..(PlanJAutoSchedule.ANCHOR_MS+35_000L)||!active()||actualRoute()!=captureRoute)result=false to "Renderer/playback route changed during diagnostic; "+result.second
+                        if(actualStartPosition !in PlanJAutoSchedule.ANCHOR_MS..(PlanJAutoSchedule.ANCHOR_MS+35_000L)||!active()||!PlanJWorkloadMatch.routeMatches(captureRoute,actualRoute()))result=false to "Renderer/playback route changed during diagnostic; "+result.second
                     }catch(e:StageFailure){
                         result=false to (e.message?:"Stage failed")
                         if(DiagnosticLogs.planJWindowBusy)DiagnosticLogs.requestPlanJWindow(0)
@@ -541,7 +664,7 @@ internal object PlanJAutoBenchmark {
                         "qualification" to if(result.first)"SAVED_NOT_RANKED" else "FAILED_NOT_RANKED")
                     stageOpen=false
                     withContext(Dispatchers.IO){check(DiagnosticLogs.flushBenchmark(context)){"Benchmark log flush failed"}}
-                    if(result.first&&active()&&(currentTrace?.saved==true||resumableWindow)){
+                    if(result.first&&(currentTrace?.saved==true||resumableWindow)){
                         val proofs=withContext(Dispatchers.IO){
                             DiagnosticLogs.benchmarkSegments().drop((stageStartSegments-1).coerceAtLeast(0)).map{logProof(context,it)}
                         }
@@ -549,8 +672,10 @@ internal object PlanJAutoBenchmark {
                         val entry=SavedStage(runId,route,JSONObject(row.toString()),proofs,checkNotNull(origin))
                         journal?.stages?.put(key,entry)
                         verifiedKeys.add(key)
+                        val replacing=checkpoint!==journal
+                        withContext(Dispatchers.IO){check(persist(context,checkNotNull(journal),backup=replacing)){"Could not durably checkpoint saved stage"};publishRendererProgress(context,checkNotNull(journal),profile.id,verifiedKeys)}
+                        checkpoint=journal
                         refreshCounts()
-                        withContext(Dispatchers.IO){check(persist(context,checkNotNull(journal))){"Could not durably checkpoint saved stage"};publishRendererProgress(context,checkNotNull(journal),profile.id,verifiedKeys)}
                     }
                     // Fail fast rather than repeating a broken advanced producer seven times.
                     if(!result.first&&step in setOf(PlanJAutoSchedule.Step.NATIVE,PlanJAutoSchedule.Step.JAVA,PlanJAutoSchedule.Step.SYSTEM)){
@@ -559,7 +684,7 @@ internal object PlanJAutoBenchmark {
                     }
                 }
                 event("PROFILE_END")
-                withContext(Dispatchers.IO){publishRendererProgress(context,checkNotNull(journal),profile.id,verifiedKeys)}
+                withContext(Dispatchers.IO){if(verifiedKeys.any{it.startsWith("${profile.id}|")})publishRendererProgress(context,checkNotNull(journal),profile.id,verifiedKeys)}
             }
             if(failures>0&&finish=="COMPLETED")finish="COMPLETED_WITH_FAILURES"
         }catch(e:Stop){finish="STOPPED: "+e.message}
@@ -588,7 +713,7 @@ internal object PlanJAutoBenchmark {
                     .put("attempted",attempted).put("saved",saved).put("reused",reused).put("failedOrSkipped",failures).put("records",results)
                 val exports=withContext(Dispatchers.IO){
                     val flushed=runCatching{DiagnosticLogs.flushBenchmark(context)}.getOrDefault(false)
-                    runCatching{journal?.let{if(!probesOnly&&currentProfile!="none")publishRendererProgress(context,it,currentProfile,verifiedKeys)}}
+                    runCatching{journal?.let{if(!probesOnly&&currentProfile!="none"&&verifiedKeys.any{key->key.startsWith("$currentProfile|")})publishRendererProgress(context,it,currentProfile,verifiedKeys)}}
                     runCatching{DiagnosticLogs.setBenchmarkProfile(context,null)}
                     val exported=runCatching{saveSummary(context,runId,summary)}.getOrNull()
                     flushed to exported

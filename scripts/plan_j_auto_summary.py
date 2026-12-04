@@ -1,6 +1,7 @@
 """Read the unattended inventory. Saved/reused never means qualified."""
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 from plan_j_archive import TRACE_MAX,TRACE_GZIP_MAX
@@ -12,6 +13,39 @@ SECONDS=dict(zip(STEPS,(90,25,60,30,120,300,120)))
 TRACE_STEPS=set(STEPS[:3])
 IDENTITY=("sourceSha","apkSha256","deviceFingerprint","pid","logEpoch","layout","environment")
 ORIGIN_FIELDS=("durationSeconds","actualDurationMs","captureId","traceFile","traceSha256","traceBytes","route","traceCompressedBytes","traceCompressedSha256")
+
+def layout_difference(saved,current):
+    if saved==current:return None
+    def rect(value):
+        r=tuple(map(float,value.split(",")))
+        if len(r)!=4 or not all(math.isfinite(v) for v in r) or min(r[2:])<0:raise ValueError("invalid rectangle")
+        return r
+    def parse(value):
+        p=value.split("|")
+        if len(p)<13 or not p[10].startswith("map=") or not p[11].startswith("tower="):raise ValueError("layout")
+        tiles=[]
+        for t in p[12:]:
+            a=t.split(":")
+            if len(a)!=6 or a[5] not in ("true","false") or not math.isfinite(float(a[4])):raise ValueError("tile")
+            tiles.append((a[0]+":"+a[1],a[2],rect(a[3]),float(a[4]),a[5]))
+        if len(set(t[0] for t in tiles))!=len(tiles):raise ValueError("duplicate feeds")
+        return p[:10],rect(p[10].split("=",1)[1]),rect(p[11].split("=",1)[1]),tiles
+    def near(a,b):return all(abs(x-y)<=1.0 for x,y in zip(a,b))
+    def overlap(a,b):return min(a[0]+a[2],b[0]+b[2])-max(a[0],b[0])>1.0 and min(a[1]+a[3],b[1]+b[3])-max(a[1],b[1])>1.0
+    def cmp(a,b):return (a>b)-(a<b)
+    try:
+        x,y=parse(saved),parse(current)
+        if x[0]!=y[0]:return "layout options"
+        if not near(x[1],y[1]) or not near(x[2],y[2]):return "overlay geometry"
+        a,b=x[3],y[3]
+        if [t[0] for t in a]!=[t[0] for t in b]:return "feed identities/order"
+        for i,(t,u) in enumerate(zip(a,b)):
+            if t[1]!=u[1] or t[4]!=u[4] or not near(t[2],u[2]):return "feed quality/audio/geometry"
+            for j in range(i):
+                if (overlap(t[2],a[j][2]) or overlap(u[2],b[j][2])) and cmp(t[3],a[j][3])!=cmp(u[3],b[j][3]):return "overlapping feed stacking order"
+        return None
+    except (ValueError,IndexError,TypeError):
+        return "unrecognized layout signature"
 
 def identity(summary):
     begin=[r for r in summary["records"] if r.get("kind")=="BEGIN"]
@@ -96,8 +130,8 @@ def audit(summary,prior_summaries=()):
                         origin=row.get("origin") or {}
                         original=row.get("originRecord") or {}
                         current=next(r for r in summary["records"] if r.get("kind")=="BEGIN")
-                        keys=("deviceFingerprint","layout","environment","workloadKey")
-                        if any(not current.get(k) or current[k]!=origin.get(k) for k in keys):
+                        keys=("deviceFingerprint","environment","workloadKey")
+                        if any(not current.get(k) or current[k]!=origin.get(k) for k in keys) or not current.get("layout") or not origin.get("layout") or layout_difference(origin["layout"],current["layout"]) is not None:
                             raise ValueError("continuation workload mismatch")
                         if not re.fullmatch(r"[a-f0-9]{64}",origin.get("apkSha256","")) or original.get("sourceSha")!=origin.get("sourceSha"):
                             raise ValueError("missing original source or APK")
