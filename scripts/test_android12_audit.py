@@ -7,13 +7,18 @@ class Android12AuditTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / MAIN_PREFIX
         for name, layer in (("HudPanelSurface.kt", "child"), ("OverlayRawMarkerView.kt", "layer")):
             source = (root / name).read_text()
-            self.assertIn("actual.setView(view,width,height)", source, name)
-            self.assertNotIn("actual.setView(view,params)", source, name)
+            root_view="touchRoot" if name=="HudPanelSurface.kt" else "view"
+            self.assertIn(f"actual.setView({root_view},width,height)", source, name)
+            self.assertNotRegex(source,r"actual\.setView\([^,]+,\s*params\)")
             self.assertNotIn("SurfaceControlViewHost.LayoutParams(", source, name)
             self.assertNotRegex(source, r"\bit\.(?:show|hide)\(")
             self.assertIn("it.setVisibility(" + layer + ",false).reparent(" + layer + ",null).apply()", source)
             self.assertIn("setChildSurfacePackage(pkg)", source)
             self.assertIn("it.setVisibility(" + layer + ",true).apply()", source)
+        hwui=(root / "HudPanelSurface.kt").read_text()
+        self.assertIn("addView(view,android.widget.FrameLayout.LayoutParams(-1,-1))",hwui)
+        self.assertLess(hwui.index("val handled=super.dispatchTouchEvent(event)"),hwui.index("&&published)onInteractionFinished()"))
+        self.assertIn("ACTION_UP||event.actionMasked==android.view.MotionEvent.ACTION_CANCEL",hwui)
         raw = (root / "OverlayRawMarkerView.kt").read_text()
         self.assertIn("isFocusableInTouchMode=false", raw)
         self.assertIn("isClickable=false", raw)
