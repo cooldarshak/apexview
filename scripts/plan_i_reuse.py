@@ -125,6 +125,7 @@ PLAN_J_ISOLATED_ONLY={
     "app/src/androidTest/java/app/apexview/PlanJPlaybackMatrixAndroidTest.kt",
     "app/src/androidTest/java/app/apexview/R4RouteOwnershipSoakAndroidTest.kt",
     "scripts/test_emulator_shards.py",
+    "scripts/test_build1001_runtime_contract.py",
     "scripts/emulator_shards.py",
     "scripts/run_rendernode_instrumentation.sh",
     "scripts/plan_j_inherited_audit.py",

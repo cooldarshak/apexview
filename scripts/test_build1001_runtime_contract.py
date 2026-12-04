@@ -34,7 +34,10 @@ class Build1001RuntimeContract(unittest.TestCase):
             s=(TEST/"tiled"/f).read_text()
             self.assertIn("hardwareProof=",s)
             self.assertIn("NOT_TESTED",s)
-    def test_stress_duration_unchanged(self):
+    def test_research_stress_unchanged_and_publication_explicitly_shorter(self):
         s=(TEST/"R4RouteOwnershipSoakAndroidTest.kt").read_text()
-        self.assertIn("val duration=10*60*1000L",s)
+        self.assertIn('getString("routeSoakSeconds")?:"600"',s)
+        self.assertIn('"600"->600_000L',s)
+        self.assertIn('"120"->120_000L',s)
+        self.assertIn('else->error("Unrecognized route ownership duration")',s)
         self.assertIn("cycleCounter.get()<2",s)
