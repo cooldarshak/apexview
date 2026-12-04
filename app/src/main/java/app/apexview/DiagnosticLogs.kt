@@ -60,17 +60,28 @@ object DiagnosticLogs {
     internal val planJWindowBusy get()=windowBusy||windowRequest.get()?.seconds?.let{it>0}==true
     var planJWindowStatus by mutableStateOf("Idle")
         private set
-    fun requestPlanJWindow(seconds:Int) {
-        if(recording && seconds in setOf(0,30,120,600)){
-            if(seconds>0&&ShizukuDiagnostics.traceActive){windowStatus("Finish the system trace before recording",generation);return}
-            windowRequest.set(WindowRequest(seconds))
-        }
+    internal data class WindowOutcome(val saved:Boolean,val detail:String)
+    internal var planJWindowOutcome by mutableStateOf<WindowOutcome?>(null)
+        private set
+    fun requestPlanJWindow(seconds:Int):Boolean {
+        if(!recording||seconds !in setOf(0,30,120,600))return false
+        if(seconds>0&&(ShizukuDiagnostics.operationActive||planJWindowBusy))return false
+        if(seconds>0)planJWindowOutcome=null
+        windowRequest.set(WindowRequest(seconds))
+        return true
     }
-    internal fun requestPlanJLifecycleWindow(selection:PlanJSelection){
-        if(recording){
-            if(ShizukuDiagnostics.traceActive){windowStatus("Finish the system trace before recording",generation);return}
-            windowRequest.set(WindowRequest(120,selection.canonicalized().id))
-        }
+    internal fun requestPlanJLifecycleWindow(selection:PlanJSelection):Boolean{
+        if(!recording||ShizukuDiagnostics.operationActive||planJWindowBusy)return false
+        planJWindowOutcome=null
+        windowRequest.set(WindowRequest(120,selection.canonicalized().id))
+        return true
+    }
+    private fun completeWindow(text:String,token:Int,context:Context?,saved:Boolean){
+        main.post{if(token==generation)planJWindowOutcome=WindowOutcome(saved,text)}
+        windowStatus(text,token,context)
+    }
+    internal fun flushBenchmark(context:Context):Boolean=synchronized(lock){
+        runCatching{checkNotNull(writer);flushSummariesLocked(context,generation);flushLocked()}.isSuccess
     }
     private fun windowStatus(text:String,token:Int,toastContext:Context?=null){main.post{
         if(token==generation){
@@ -332,6 +343,8 @@ object DiagnosticLogs {
             writeLocked(context,"PLAN_J_SHELL_SNAPSHOT captureId=$id phase=$phase status=UNAVAILABLE reason=${result.exceptionOrNull()?.javaClass?.simpleName}\n")
             return
         }
+        val own=runCatching{java.io.File("/proc/self/smaps_rollup").bufferedReader().use{it.readText().take(16000)}}
+        writeLocked(context,"PLAN_J_SELF_SMAPS "+org.json.JSONObject().put("captureId",id).put("phase",phase).put("status",if(own.isSuccess)"OK" else "UNAVAILABLE").put("text",own.getOrNull()?:own.exceptionOrNull()?.javaClass?.simpleName)+"\n")
         val commands=payload.getJSONArray("commands")
         for(i in 0 until commands.length()){
             val command=commands.getJSONObject(i)
@@ -346,11 +359,11 @@ object DiagnosticLogs {
         val now=SystemClock.elapsedRealtime()
         if(shellStartPending&&now>=shellDeadline){
             shellStartPending=false;pendingWindowId=null;windowArmAt=0L;windowDuration=0;windowBusy=false
-            windowStatus("Recording not started: system snapshot timed out; disable enhanced diagnostics to retry",token,context)
+            completeWindow("Recording not started: system snapshot timed out; disable enhanced diagnostics to retry",token,context,false)
         }
         if(shellEndPending&&now>=shellDeadline){
             shellEndPending=false;shellEndId=null;windowBusy=false
-            windowStatus("App recording saved. System snapshot timed out.",token,context)
+            completeWindow("App recording saved. System snapshot timed out.",token,context,true)
         }
         windowRequest.getAndSet(null)?.let{request->
             val seconds=request.seconds
@@ -358,10 +371,10 @@ object DiagnosticLogs {
                 if(!shellEndPending){
                     sealBatteryLocked(context,false);windowArmAt=0L;windowDuration=0
                     pendingWindowId=null;shellStartPending=false;windowBusy=false
-                    windowStatus("Cancelled; incomplete evidence",token)
+                    completeWindow("Cancelled; incomplete evidence",token,null,false)
                 }
             }else if(batteryCapture==null&&windowArmAt==0L&&!shellEndPending&&ShizukuDiagnostics.operationActive){
-                windowStatus("System diagnostics busy; finish or disable enhanced diagnostics before recording",token,context)
+                completeWindow("System diagnostics busy; finish or disable enhanced diagnostics before recording",token,context,false)
             }else if(batteryCapture==null && windowArmAt==0L && !shellEndPending && !ShizukuDiagnostics.traceActive){
                 lifecycleProfile=request.lifecycleProfile
                 windowDuration=seconds;windowArmAt=if(lifecycleProfile!=null)now else now+20_000L
@@ -389,7 +402,7 @@ object DiagnosticLogs {
             val snapshot=PlanJRuntimeSnapshot.line
             val ready=listOf("status=ACTIVATED ","status=ORIGINAL ","status=NO_ACTIVE_HUD ").any{snapshot.contains(it)}
             if(lifecycleProfile==null && (!ready || snapshot.contains(" playing=false") || snapshot.contains(" chrome=true"))){
-                if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;pendingWindowId=null;windowBusy=false;windowStatus("Recording not started: renderer/workload not ready",token,context)}
+                if(now-windowArmAt>=40_000L){windowArmAt=0L;windowDuration=0;pendingWindowId=null;windowBusy=false;completeWindow("Recording not started: renderer/workload not ready",token,context,false)}
             }else{
                 windowArmAt=0L
                 val id=checkNotNull(pendingWindowId);pendingWindowId=null
@@ -420,7 +433,7 @@ object DiagnosticLogs {
                             val enhancedSaved=runCatching{writeShellSnapshotLocked(context,id,"END",result);flushLocked()}.isSuccess
                             shellEndPending=false;shellEndId=null;windowBusy=false
                             val extra=if(enhancedSaved&&result.isSuccess)" System snapshot saved; unavailable probes are marked in logs." else " System evidence unavailable or incomplete."
-                            windowStatus("$length recording complete. Saved in Download/Pitwall.$extra",token,context)
+                            completeWindow("$length recording complete. Saved in Download/Pitwall.$extra",token,context,true)
                         }
                     }
                 }
@@ -428,13 +441,13 @@ object DiagnosticLogs {
                 else{
                     runCatching{writeLocked(context,"PLAN_J_SHELL_SNAPSHOT captureId=$id phase=END status=NOT_REQUESTED_OR_UNAVAILABLE\n");flushLocked()}
                     windowBusy=false
-                    windowStatus("$length recording complete. Saved in Download/Pitwall.",token,context)
+                    completeWindow("$length recording complete. Saved in Download/Pitwall.",token,context,true)
                 }
-            }else{windowBusy=false;windowStatus("Recording could not be saved completely.",token,context)}
+            }else{windowBusy=false;completeWindow("Recording could not be saved completely.",token,context,false)}
             return
         }
         if(first==null && now>=windowDeadline){
-            sealBatteryLocked(context,false);windowBusy=false;windowStatus("Capture failed: no battery samples",token,context);return
+            sealBatteryLocked(context,false);windowBusy=false;completeWindow("Capture failed: no battery samples",token,context,false);return
         }
         if(now>=windowNextSample){
             windowNextSample=now+PlanJBatteryEvidence.CADENCE_MS

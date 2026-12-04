@@ -37,12 +37,12 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         if(code==SNAPSHOT){
             val result=JSONArray()
             fun collect(name:String,cmd:List<String>,filter:((String)->String)?=null){
-                val r=runCatching{runCommand(cmd,4)}.getOrElse{Result(-1,false,false,"UNAVAILABLE "+it.javaClass.simpleName)}
+                val r=runCatching{runCommand(cmd,4,filter=filter)}.getOrElse{Result(-1,false,false,"UNAVAILABLE "+it.javaClass.simpleName+": "+it.message.orEmpty().take(500))}
                 result.put(JSONObject().put("name",name).put("exit",r.exit).put("timeout",r.timeout)
-                    .put("truncated",r.truncated).put("text",if(filter!=null)filter(r.text)else r.text))
+                    .put("truncated",r.truncated).put("text",r.text))
             }
             collect("meminfo",listOf("dumpsys","meminfo",pkg))
-            collect("gfxinfo",listOf("dumpsys","gfxinfo",pkg))
+            collect("gfxinfo",listOf("dumpsys","gfxinfo",pkg)){text->text.lineSequence().takeWhile{!it.contains("View hierarchy:")}.joinToString("\n")}
             collect("smaps_rollup",listOf("cat","/proc/$pid/smaps_rollup"))
             collect("system_memory",listOf("cat","/proc/meminfo"))
             collect("layers",listOf("dumpsys","SurfaceFlinger","--list")){it.lineSequence().filter{line->line.contains(pkg)}.joinToString("\n")}
@@ -63,10 +63,11 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         // Explicit, mutually exclusive profiling sessions; never dump raw
         // Java objects/field values or capture protected video/audio.
         val producer=when(code){NATIVE_TRACE->"android.heapprofd";JAVA_TRACE->"android.java_hprof";else->"linux.ftrace"}
-        val query=runCommand(listOf("perfetto","--query"),8)
-        check(query.exit==0&&query.text.contains(producer)){"Requested Perfetto producer unavailable"}
-        val file=File.createTempFile("pitwall-diag-",".pftrace",File("/data/misc/perfetto-traces"))
-        var cfg:File?=null
+        val query=runCommand(listOf("perfetto","--query"),8,filter={text->text.lineSequence().filter{it.contains(producer)}.joinToString("\n")})
+        // Some producers start lazily. A query is diagnostic, not an admission gate.
+        val queryEvidence="queryExit=${query.exit} producerListed=${query.text.contains(producer)}"
+        val file=File("/data/misc/perfetto-traces","pitwall-diag-${java.util.UUID.randomUUID()}.pftrace")
+        check(!file.exists()){"Trace output collision"}
         try{
             val config=when(code){
                 NATIVE_TRACE->"""
@@ -104,13 +105,11 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 max_file_size_bytes: 67108864
             """.trimIndent()
             }
-            val configFile=File.createTempFile("pitwall-diag-",".cfg",File("/data/misc/perfetto-configs"));cfg=configFile
-            configFile.writeText(config)
             val start=android.os.SystemClock.elapsedRealtime()
             val seconds=when(code){NATIVE_TRACE->105L;JAVA_TRACE->40L;else->75L}
-            val result=runCommand(listOf("perfetto","--txt","-c",configFile.absolutePath,"-o",file.absolutePath),seconds)
+            val result=runCommand(listOf("perfetto","--txt","-c","-","-o",file.absolutePath),seconds,config)
             val end=android.os.SystemClock.elapsedRealtime()
-            check(result.exit==0&&!result.timeout&&file.length() in 1L..TRACE_MAX){"Perfetto did not produce a bounded trace"}
+            check(result.exit==0&&!result.timeout&&file.length() in 1L..TRACE_MAX){"Perfetto $queryEvidence exit=${result.exit} timeout=${result.timeout} bytes=${file.length()} output=${result.text.take(1800)}"}
             val after=runCommand(listOf("pidof",pkg),3)
             check(after.exit==0&&after.text.trim()==pid.toString()){"Pitwall process changed during trace"}
             ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use{fd->
@@ -118,10 +117,10 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 out.writeTypedObject(fd,Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
             }
             return true
-        }finally{cfg?.delete();file.delete()}
+        }finally{file.delete()}
     }
     private data class Result(val exit:Int,val timeout:Boolean,val truncated:Boolean,val text:String)
-    private fun runCommand(args:List<String>,seconds:Long,input:String?=null):Result{
+    private fun runCommand(args:List<String>,seconds:Long,input:String?=null,filter:((String)->String)?=null):Result{
         val process=ProcessBuilder(args).redirectErrorStream(true).start()
         val captured=AtomicReference<Pair<String,Boolean>?>(null)
         val reader=Thread({
@@ -129,11 +128,13 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
                 val bytes=ByteArrayOutputStream();val buffer=ByteArray(4096);var truncated=false
                 process.inputStream.use{stream->while(true){
                     val n=stream.read(buffer);if(n<0)break
-                    val count=minOf(n,(OUTPUT_LIMIT-bytes.size()).coerceAtLeast(0))
+                    val count=minOf(n,((if(filter!=null)FILTER_INPUT_LIMIT else OUTPUT_LIMIT)-bytes.size()).coerceAtLeast(0))
                     if(count>0)bytes.write(buffer,0,count)
                     if(count<n)truncated=true
                 }}
-                captured.set(bytes.toString("UTF-8") to truncated)
+                val raw=bytes.toString("UTF-8")
+                val selected=filter?.invoke(raw)?:raw
+                captured.set(selected.take(OUTPUT_LIMIT) to (truncated||selected.length>OUTPUT_LIMIT))
             }catch(_:Exception){captured.set("OUTPUT_READ_FAILED" to true)}
         },"PitwallShellRead").apply{isDaemon=true;start()}
         try{
@@ -152,7 +153,8 @@ class PitwallShellDiagnosticsService @Keep constructor(private val context:Conte
         internal const val NATIVE_TRACE=IBinder.FIRST_CALL_TRANSACTION+2
         internal const val JAVA_TRACE=IBinder.FIRST_CALL_TRANSACTION+3
         private const val DESTROY=16777115
-        private const val OUTPUT_LIMIT=16*1024
+        private const val OUTPUT_LIMIT=24*1024
+        private const val FILTER_INPUT_LIMIT=512*1024
         internal const val TRACE_MAX=64L*1024*1024
     }
 }

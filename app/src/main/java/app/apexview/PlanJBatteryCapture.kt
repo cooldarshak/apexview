@@ -93,6 +93,15 @@ internal class PlanJBatteryCapture(context: Context, private val captureId: Stri
             .put("thermalTransitions",s.thermalTransitions).field("maxThermalStatus",s.maxThermal)
             .put("attribution","WHOLE_DEVICE").put("cadenceMs",PlanJBatteryEvidence.CADENCE_MS)
             .put("currentSign","ANDROID_NEGATIVE_DISCHARGE").put("maxGapMs",PlanJBatteryEvidence.MAX_GAP_MS)
+        val charge=s.voltageEstimate.value
+        val current=s.integratedCurrent.value
+        val ratio=if(charge!=null&&current!=null&&charge>0.0&&current>0.0)charge/current else null
+        data.field("chargeCurrentRatio",ratio)
+            .put("gaugeAgreement",when{
+                ratio==null->"NOT_COMPARABLE"
+                ratio>10.0||ratio<0.1->"UNIT_OR_GAUGE_DISAGREEMENT"
+                else->"WITHIN_WIDE_SANITY_RANGE"
+            })
         write("PLAN_J_BATTERY_SUMMARY $data")
     }
 }

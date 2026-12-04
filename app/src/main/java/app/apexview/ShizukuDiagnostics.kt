@@ -71,7 +71,7 @@ internal object ShizukuDiagnostics{
             }
             args=service;connection=link;status="Connecting to Shizuku"
             Shizuku.bindUserService(service,link)
-        }catch(e:Exception){disable();status="Shizuku connection failed: ${e.javaClass.simpleName}"}
+        }catch(e:Exception){disable();val detail=DiagnosticRedaction.redact(e.javaClass.simpleName+": "+e.message.orEmpty()).take(1000);status="Shizuku connection failed: $detail";DiagnosticLogs.append(c,"PLAN_J_SHIZUKU_CONNECTION_FAILURE $detail")}
     }
     fun disable(){
         enabled=false;remote=null
@@ -100,13 +100,17 @@ internal object ShizukuDiagnostics{
         NATIVE(PitwallShellDiagnosticsService.NATIVE_TRACE,"native-allocations",90),
         JAVA(PitwallShellDiagnosticsService.JAVA_TRACE,"java-object-graph",25)
     }
+    data class TraceOutcome(val mode:TraceMode,val saved:Boolean,val detail:String)
+    var lastTraceOutcome by mutableStateOf<TraceOutcome?>(null)
+        private set
     private data class TraceResult(val fd:ParcelFileDescriptor,val pid:Int,val start:Long,val end:Long,val producer:String)
-    fun startTrace(context:Context,mode:TraceMode=TraceMode.SYSTEM){
+    fun startTrace(context:Context,mode:TraceMode=TraceMode.SYSTEM):Boolean{
         val c=context.applicationContext
-        if(!DiagnosticLogs.recording){status="Enable diagnostic logging before tracing";return}
+        if(!DiagnosticLogs.recording){status="Enable diagnostic logging before tracing";return false}
         val binder=remote?.takeIf{ready}
-        if(binder==null){status="Enable Shizuku diagnostics first";return}
-        if(DiagnosticLogs.planJWindowBusy||!busy.compareAndSet(false,true)){status="Finish the active recording before tracing";return}
+        if(binder==null){status="Enable Shizuku diagnostics first";return false}
+        if(DiagnosticLogs.planJWindowBusy||!busy.compareAndSet(false,true)){status="Finish the active recording before tracing";return false}
+        lastTraceOutcome=null
         traceActive=true;status="Recording ${mode.seconds}-second ${mode.label} trace"
         Thread({
             val result=runCatching{
@@ -136,11 +140,15 @@ internal object ShizukuDiagnostics{
                     name
                 }catch(e:Exception){runCatching{fd.close()};resolver.delete(uri,null,null);throw e}
             }
-            traceActive=false;busy.set(false)
+            val detail=result.exceptionOrNull()?.let{DiagnosticRedaction.redact(it.javaClass.simpleName+": "+it.message.orEmpty()).replace('\n',' ').take(2400)}?:result.getOrThrow()
+            if(result.isFailure)DiagnosticLogs.append(c,"PLAN_J_TRACE_FAILURE mode=${mode.name} detail=$detail")
             main.post{
-                status=if(result.isSuccess)"${mode.label} trace saved in Download/Pitwall" else "${mode.label} trace failed: ${result.exceptionOrNull()?.javaClass?.simpleName}"
+                traceActive=false;busy.set(false)
+                lastTraceOutcome=TraceOutcome(mode,result.isSuccess,detail)
+                status=if(result.isSuccess)"${mode.label} trace saved in Download/Pitwall" else "${mode.label} trace failed: ${detail.take(180)}"
                 Toast.makeText(c,status,Toast.LENGTH_LONG).show()
             }
         },"PitwallShellTrace").apply{isDaemon=true;start()}
+        return true
     }
 }

@@ -36,6 +36,17 @@ class PhysicalLogTest(unittest.TestCase):
         result=audit(lines)["captures"][0]
         self.assertTrue(result["screenQualified"])
         self.assertEqual(result["status"],"INCONCLUSIVE")
+    def test_vendor_current_unit_disagreement_blocks_energy_not_screen(self):
+        lines=self.fixture()
+        for i,line in enumerate(lines):
+            if line.startswith("PLAN_J_BATTERY_SAMPLE "):
+                row=json.loads(line.split(" ",1)[1])
+                row.update(chargeUAh=3000000-round(row["elapsedMs"]*25000/120000),voltageMV=4000,currentUA=-750)
+                lines[i]="PLAN_J_BATTERY_SAMPLE "+json.dumps(row)
+        result=audit(lines)["captures"][0]
+        self.assertTrue(result["screenQualified"])
+        self.assertIn("BATTERY_GAUGE_DISAGREEMENT",result["issues"])
+        self.assertEqual(result["status"],"INCONCLUSIVE")
     def test_stage_and_memory_are_not_scanout_or_additive(self):
         lines=self.fixture()
         for t in range(5000,120001,5000):

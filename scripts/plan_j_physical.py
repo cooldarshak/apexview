@@ -125,6 +125,12 @@ def audit(lines, minimum_ms=120000):
                 or method.get("reason") != "QUALIFIED" or method.get("unit") != "mWh"
                 or method.get("validMs") != duration or method.get("value") != energy):
             issues.append("INVALID_ENERGY_METHOD")
+        # Samsung and other vendor gauges can disagree by three orders of
+        # magnitude despite nominal Android units. Do not infer a scale factor.
+        charge_est=raw_energy(raw,"CHARGE_VOLTAGE_ESTIMATE")
+        current_est=raw_energy(raw,"CURRENT_INTEGRATION_ESTIMATE")
+        if charge_est and current_est and not 0.1<=charge_est/current_est<=10.0:
+            issues.append("BATTERY_GAUGE_DISAGREEMENT")
         recomputed=raw_energy(raw,source)
         if recomputed is None or not isinstance(energy,(int,float)) or not math.isclose(recomputed,energy,rel_tol=1e-5,abs_tol=0.001):
             issues.append("RAW_ENERGY_MISMATCH")
@@ -276,7 +282,7 @@ def audit(lines, minimum_ms=120000):
             return total
         if inside and any(p.get("playing")!="true" or p.get("chrome")!="false" for p in inside):
             issues.append("CONTROLS_OR_PAUSE_DURING_WINDOW")
-        gauge_issues={"UNQUALIFIED_GAUGE","INVALID_ENERGY_METHOD","RAW_ENERGY_MISMATCH","POWER_UNIT_MISMATCH"}
+        gauge_issues={"UNQUALIFIED_GAUGE","INVALID_ENERGY_METHOD","RAW_ENERGY_MISMATCH","POWER_UNIT_MISMATCH","BATTERY_GAUGE_DISAGREEMENT"}
         screen_issues=[x for x in issues if x not in gauge_issues]
         refresh=[v.get("displayHz") for v in video]
         result.append({"captureId": cid, "status": "GAUGE_AND_SCENE_SCREEN_ONLY" if not issues else "INCONCLUSIVE",
