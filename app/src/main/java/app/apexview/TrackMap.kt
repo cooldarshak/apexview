@@ -879,9 +879,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val sectors = remember(fit, timing.marshalSectors, nativeGeometry) { sectorPaths(timing, ::progress, ::lapPoint) }
     val scLabel = remember(measurer) { measurer.label("SC", 8.sp) }
     val direction = LocalLayoutDirection.current
-    var nativeMarkerFailed by remember(rendererMode, fit) { mutableStateOf(false) }
-    val bakedOwned=LocalBakedViewerRevisions.current!=null
     val planJ=LocalPlanJScene.current
+    var nativeMarkerFailed by remember(rendererMode, fit,planJ?.generation) { mutableStateOf(false) }
+    val bakedOwned=LocalBakedViewerRevisions.current!=null
     val retainedCompose = rendererMode == OverlayRendererMode.COMPOSE && foregroundMode == TrackForegroundMode.RETAINED
     val rawReason=LocalPlanJRawReason.current
     val hostedProof=LocalPlanJHostedDrawProof.current

@@ -371,15 +371,23 @@ internal fun TimingTowerContents(
                 ((maxHeight.value / contentScale - 67f) / rows.size)
                     .coerceIn((minimumRowHeight / contentScale).coerceAtMost(ROW_HEIGHT.value), ROW_HEIGHT.value).dp
             }
-            var nativeFailed by remember(rendererMode) { mutableStateOf(false) }
-            var rawInteraction by remember(rendererMode) { mutableStateOf(false) }
+            val planJ=LocalPlanJScene.current
+            var nativeFailed by remember(rendererMode,planJ?.generation) { mutableStateOf(false) }
+            var rawInteraction by remember(rendererMode,planJ?.generation) { mutableStateOf(false) }
+            // Production raw surfaces yield to the normal clickable/scrollable
+            // tower during interaction and may return once scrolling settles.
+            // Do not change the historical research-only path.
+            if(planJ?.vector?.rawFor("tower")==true){
+                LaunchedEffect(rawInteraction,listState.isScrollInProgress){
+                    if(rawInteraction&&!listState.isScrollInProgress){delay(500L);rawInteraction=false}
+                }
+            }
             val bakedOwned=LocalBakedViewerRevisions.current!=null
             // The actual panel backdrop and each visible row's interaction
             // owner are now registered separately; no blanket unknown layer.
             val alternate = (rendererMode != OverlayRendererMode.COMPOSE || bakedOwned) && !nativeFailed && !rawInteraction && !LocalHudRawSuppressed.current
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
-            val planJ=LocalPlanJScene.current
             val fine=planJ?.vector?.fineTower?:OverlayAtlasExperiment.fineTower
             val cache=if(alternate)remember(density,direction,fine){TowerSpriteCache(density,direction,fine)}else null
             val panelWidth=with(baseDensity){maxWidth.toPx()}
