@@ -1,0 +1,155 @@
+package app.apexview
+
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.widget.FrameLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.apexview.scene.SingleDecoderSceneTestActivity
+import app.apexview.tiled.NativeStitchingSelection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Actual clear video and production viewer, using the existing independently
+ * verified HEVC fixture. All named and representative Custom vectors x all
+ * scopes on one continuous decoder owner. DRM/audio/physical proof separate. */
+@RunWith(AndroidJUnit4::class)
+class PlanJPlaybackMatrixAndroidTest {
+    @Test fun oneDecoderSurvivesEveryProfileAndScope(){
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val n=checkNotNull(InstrumentationRegistry.getArguments().getString("planJFeeds")).toInt()
+        require(n in 1..8)
+        val fixture=RustFeedBenchmarkFixture.open(inst,n,25,"sd576")
+        val activity=inst.startActivitySync(Intent(inst.targetContext,SingleDecoderSceneTestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
+        val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
+        val prefs=activity.getSharedPreferences("f1mv",Context.MODE_PRIVATE)
+        val keys=listOf("planJSelectionV1","planJLastWorkingV1","planJCustomV1","mapDriverSelection","decoderMode","nativeRustStitching","subtitles")
+        val before=prefs.all.filterKeys{it in keys}
+        var state:AppState?=null;var view:ComposeView?=null;var feed:FeedPlayer?=null
+        var previousLogging=false
+        val width=800f;val height=600f
+        try{
+            inst.runOnMainSync{
+                val a=AppState(activity,scope,"PitwallOfflineProof","0"){};state=a
+                check(!a.isTv)
+                previousLogging=a.settings.diagnosticLogging
+                a.settings.updateDiagnosticLogging(false)
+                a.settings.updateMapDriverSelection(false)
+                a.settings.updateDecoderMode(DecoderMode.SINGLE)
+                a.settings.updateNativeRustStitching(true)
+                a.settings.updateSubtitles(false)
+                assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))
+                feed=a.installOfflinePlanJArchiveProof(fixture.archive,offlineHudTiming(archiveProof=true),width,height)
+                val v=ComposeView(activity).apply{setContent{AppTheme{Box(Modifier.fillMaxSize()){
+                    PlaybackVideoCanvas(a,width,height)
+                    ViewerLayers(a,width,height,Modifier,0f,0f,0f,0f,0,0,emptyList(),false,false,null,false)
+                }}}}
+                view=v;activity.root.addView(v,FrameLayout.LayoutParams(width.toInt(),height.toInt()))
+            }
+            val a=checkNotNull(state);val f=checkNotNull(feed);val player=f.player
+            fun await(label:String,timeout:Long=20_000L,condition:()->Boolean){
+                val until=SystemClock.elapsedRealtime()+timeout
+                while(SystemClock.elapsedRealtime()<until){
+                    var ready=false
+                    inst.runOnMainSync{check(player.playerError==null){player.playerError.toString()};ready=condition()}
+                    if(ready)return
+                    SystemClock.sleep(60L)
+                }
+                fail("$label status=${a.settings.planJRuntimeStatus} snapshot=${PlanJRuntimeSnapshot.line}")
+            }
+            await("real first decoder frame",45_000L){f.hasRenderedFirstFrame&&a.observedActiveVideoDecoders==1&&player.isPlaying&&player.currentPosition>250L}
+            val owner=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet()
+            var initCount=0
+            inst.runOnMainSync{initCount=checkNotNull(player.videoDecoderCounters).decoderInitCount}
+            val registry=PlanJProfileRegistry
+            val choices=listOf(PlanJSelection())+(registry.mobile+registry.tv).filter{it.kind==PlanJProfileRegistry.Kind.FIXED}
+                .distinctBy{it.canonical}.map{PlanJSelection(it.id)}+
+                registry.representativeCustom.map{(_,v)->PlanJSelection("J-MOB-07",v)}
+            val capabilityReasons=setOf("MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE","LEGACY_SURFACE_REQUIRES_OPAQUE_DOCKED_TOWER",
+                "GL_FLAGS_NOT_OBSERVED","GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED","COMBINED_RAW_FLAGS_NOT_OBSERVED",
+                "NATIVE_RENDER_NODE_UNAVAILABLE","RETAINED_COMPOSE_SOFTWARE_CANVAS","MAP_HOST_GEOMETRY","MAP_HOST_INTERACTION_OR_UI",
+                "MAP_HOST_TOWER_OVERLAP","MAP_HOST_VIDEO_OVERLAP","MAP_OVERLAP","VIDEO_OVERLAP","COMBINED_HWUI_LAYOUT_NOT_ADMITTED",
+                "COMBINED_RAW_LAYOUT_NOT_ADMITTED","FULL_RAW_MAP_BUDGET","RAW_TOWER_BUDGET","FULL_RAW_SURFACE_NOT_ADMITTED")
+            var executed=0
+            for((index,selection) in choices.withIndex()){
+                for((map,tower) in listOf(false to false,true to false,false to true,true to true)){
+                    val name=when{map&&tower->"map+tower";map->"map";tower->"tower";else->"OFF"}
+                    var beforeFrames=0;var beforePosition=0L;var currentAttempt=0L
+                    inst.runOnMainSync{
+                        // The 120s fixture is finite. Rewind the same player
+                        // outside each observed activation, never create a decoder.
+                        if(player.currentPosition>80_000L)f.seekFromControls(8_000L)
+                        beforePosition=player.currentPosition
+                        beforeFrames=checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount
+                        a.setOfflinePlanJArchiveScope(map,tower)
+                        assertTrue(selection.id,a.settings.applyPlanJSelection(selection))
+                        a.settings.reopenPlanJHud()
+                        currentAttempt=a.settings.planJRequestEpoch
+                    }
+                    var outcome=""
+                    await("feeds=$n profile=${selection.id} vector=$index scope=$name"){
+                        val status=a.settings.planJRuntimeStatus
+                        val scene=PlanJRuntimeSnapshot.line
+                        val matches=if(selection.vector==null)status.startsWith("ORIGINAL") else
+                            scene.contains("requested=${selection.canonicalized().id} ")&&scene.contains(" scope=$name ")&&
+                            scene.contains("requestedVector=${selection.vector} ")
+                        val active=if(selection.vector==null)status.startsWith("ORIGINAL") else if(name=="OFF")status.startsWith("NO_ACTIVE_HUD") else status.startsWith("ACTIVATED")
+                        val unsupported=status.startsWith("FALLBACK_OR_INCONCLUSIVE")&&capabilityReasons.any{status.contains(it)}&&
+                            !status.contains("VIEWER_TRANSITION")&&!status.contains("SURFACE_RETIRED")
+                        if(matches&&(active||unsupported)){outcome=if(active)"ACTIVE_OR_OFF" else "CAPABILITY_FALLBACK"}
+                        matches&&outcome.isNotEmpty()&&a.settings.planJRequestEpoch==currentAttempt&&player.isPlaying&&
+                            checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount>=beforeFrames+2
+                    }
+                    inst.runOnMainSync{
+                        assertSame(player,f.player);assertSame(fixture.archive,f.archiveSceneSession)
+                        assertEquals(n,a.tiles.size);assertEquals(1,a.observedActiveVideoDecoders)
+                        assertEquals(initCount,checkNotNull(player.videoDecoderCounters).decoderInitCount)
+                        assertTrue(player.currentPosition>=beforePosition||beforePosition>80_000L)
+                        if(n>1){
+                            assertEquals(NativeStitchingSelection.Route.RUST,fixture.archive.nativeStitchingDecision.actual)
+                            assertEquals(n,a.videoScene(width,height)?.windows?.size)
+                        }else assertNull(a.videoScene(width,height))
+                    }
+                    if(n>1)assertEquals("video output owner changed",owner,app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet().intersect(owner))
+                    android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_CASE feeds=$n index=$index profile=${selection.canonicalized().id} scope=$name outcome=$outcome fixtureSha256=${fixture.fixtureSha} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL")
+                    executed++
+                }
+                // Exercise pause and explicit seek with this candidate, not
+                // a renderer switch that silently starts a second player.
+                inst.runOnMainSync{a.playing=false;player.pause();f.seekFromControls(8_000L)}
+                await("paused seek profile ${selection.id}"){!player.isPlaying&&kotlin.math.abs(player.currentPosition-8_000L)<500L&&player.playbackState==androidx.media3.common.Player.STATE_READY}
+                inst.runOnMainSync{a.playing=true;player.play()}
+                await("resume profile ${selection.id}"){player.isPlaying&&player.currentPosition>8_100L}
+            }
+            assertEquals(choices.size*4,executed)
+            inst.runOnMainSync{a.setOfflinePlanJArchiveScope(false,false);assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
+            await("restore original") { a.settings.planJRuntimeStatus.startsWith("ORIGINAL")&&a.observedActiveVideoDecoders==1 }
+            val until=SystemClock.elapsedRealtime()+3000
+            while((HudWorkerAdmission.count()!=0||HudRawSurfaceAdmission.count()!=0)&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(25)
+            assertEquals(0,HudWorkerAdmission.count());assertEquals(0,HudRawSurfaceAdmission.count())
+            android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_MATRIX_COMPLETE feeds=$n cases=$executed fixtureSha256=${fixture.fixtureSha} decoderOwners=1")
+        }finally{
+            inst.runOnMainSync{
+                view?.let{activity.root.removeView(it);it.disposeComposition()}
+                state?.let{a->if(a.tiles.isNotEmpty())a.releaseOfflinePlanJArchiveProof();a.close();a.settings.updateDiagnosticLogging(previousLogging)}
+                scope.cancel()
+                val editor=prefs.edit()
+                for(k in keys){when(val value=before[k]){null->editor.remove(k);is String->editor.putString(k,value);is Boolean->editor.putBoolean(k,value);else->error("Unexpected preference type")}}
+                editor.commit();activity.finish()
+            }
+            assertTrue(activity.awaitDestroyed())
+            fixture.close()
+        }
+    }
+}

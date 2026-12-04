@@ -1823,6 +1823,30 @@ class FeedPlayer(
         ).joinToString(" · ")
     }
 
+    /** Debug-only verified clear fixture. Reuse the normal Media3 owner,
+     * allocator, archive DataSource, codec callbacks and presentation. No
+     * synthetic audio/DRM success and no change to authorized source setup. */
+    internal fun installOfflinePlanJArchive(session:HevcArchiveVodSession){
+        check(BuildConfig.DEBUG&&offlineHudProof&&sourceStream.licenseUrl==null&&player.mediaItemCount==0&&archiveVodSession==null)
+        check(sourceStream.profileLabel in session.sourceLabels&&session.audioUri==null&&session.audioUris.isEmpty())
+        archiveVodSession=session
+        outputCadence.composedSingle=session.sourceLabels.size>1
+        parkedForArchive=false
+        videoSuppressedByProtectedComposition=false
+        videoOn=true
+        firstFrameRendered=false
+        player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,false).setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).build()
+        archiveForwardBuffers.bindProduction(session.bufferProduction)
+        val video=sourceAllocations.source(DashMediaSource.Factory(session.dataSourceFactory())
+            .createMediaSource(MediaItem.fromUri(HevcArchiveVodSession.MANIFEST_URI)),Media3SourceAllocationLedger.Kind.ARCHIVE_VIDEO)
+        player.setMediaSource(video)
+        player.playWhenReady=true
+        player.prepare()
+        updateMemoryOwner()
+    }
+
     internal fun publishOfflineHudProofVisual(statusText: String, errorText: String? = null, waiting: Boolean = false) {
         check(BuildConfig.DEBUG && offlineHudProof && player.mediaItemCount == 0)
         status = statusText; problem = errorText; buffering = waiting

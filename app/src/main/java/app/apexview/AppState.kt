@@ -5459,6 +5459,7 @@ class AppState(
      * has one; otherwise guesses from the timing feed's start and lets the user line it up.
      */
     private var offlineHudProofClock by mutableStateOf<Long?>(null)
+    private var offlinePlanJArchiveProof=false
     internal var offlineHudProofCaptionPlayer by mutableStateOf<Player?>(null)
         private set
     internal var offlineHudProofCaptionAppearance by mutableStateOf(CaptionAppearance())
@@ -5487,12 +5488,64 @@ class AppState(
         mapPanel.x=0f;mapPanel.y=0f;mapPanel.w=width*mapFraction;mapPanel.h=height;mapPanel.rotation=rotation
         towerSpot.place(Area(width*mapFraction,0f,width*(1f-mapFraction),height))
     }
+    /** Clear, offline instrumentation entry only. Real viewer tiles and
+     * normal single-decoder presentation, with parked non-host feed owners.
+     * No credentials, network playback or protected sample modifications. */
+    internal fun installOfflinePlanJArchiveProof(session:app.apexview.tiled.HevcArchiveVodSession,timing:SessionTiming,
+        width:Float,height:Float):FeedPlayer {
+        check(BuildConfig.DEBUG&&tiles.isEmpty()&&!isTv&&!retainForCast())
+        check(session.sourceLabels.size in 1..8&&session.audioUri==null&&session.audioUris.isEmpty())
+        installOfflineHudProof(timing,0L,width,height,opacity=1f,towerAlpha=1f,withTower=false,mode=MapMode.OFF)
+        offlinePlanJArchiveProof=true
+        decoderMode=DecoderMode.SINGLE
+        val n=session.sourceLabels.size
+        val videoWidth=width*.55f
+        val cols=kotlin.math.ceil(kotlin.math.sqrt(n.toDouble())).toInt()
+        val rows=(n+cols-1)/cols
+        for((i,label) in session.sourceLabels.withIndex()){
+            val feed=FeedPlayer(context,PlayInfo("https://offline.invalid/hud.mpd",null,"DASH",profileLabel=label),
+                "","","PitwallOfflineProof",false,false,"en",startWithVideo=false,offlineHudProof=true)
+            val tile=Tile(10_000+i,900_001L,Channel("Clear camera "+(i+1),i+1,i==0),feed)
+            val row=i/cols;val count=minOf(cols,n-row*cols)
+            tile.w=videoWidth/count;tile.h=height/rows
+            tile.x=(i%cols)*tile.w;tile.y=row*tile.h;tile.z=i.toFloat()
+            tiles.add(tile)
+            feed.suspendForArchiveComposition()
+        }
+        val host=tiles.first()
+        if(n>1){
+            showProtectedCompositionPresentation(host,tiles.toList(),sceneLayout=true)
+            nativeArchiveTiles=tiles.toList()
+        }
+        mapPanel.x=videoWidth;mapPanel.y=0f;mapPanel.w=width-videoWidth;mapPanel.h=height*.43f
+        towerSpot.place(Area(videoWidth,height*.43f,width-videoWidth,height*.57f))
+        host.feed.installOfflinePlanJArchive(session)
+        return host.feed
+    }
+    internal fun setOfflinePlanJArchiveScope(map:Boolean,tower:Boolean){
+        check(BuildConfig.DEBUG&&offlinePlanJArchiveProof&&tiles.isNotEmpty())
+        mapMode=if(map)MapMode.TRACK else MapMode.OFF
+        towerOpen=tower
+        chromeVisible=false
+    }
+    internal fun releaseOfflinePlanJArchiveProof(){
+        check(BuildConfig.DEBUG&&offlinePlanJArchiveProof)
+        offlinePlanJArchiveProof=false;offlineHudProofClock=null
+        // No normal F1 session is opened. Release the player before the
+        // fixture deletes its backing media, then clear test-only scene state.
+        nativeArchiveTiles=emptyList()
+        protectedCompositionHost=null
+        protectedCompositionBounds=emptyMap()
+        retirePlaybackOwners(tiles.map{it.feed},{it.release()}){throw it}
+        tiles.clear()
+        timing=null
+    }
     internal fun updateOfflineHudProofClock(clock:Long){
         check(BuildConfig.DEBUG&&offlineHudProofClock!=null&&tiles.isEmpty())
         offlineHudProofClock=clock
         replayPreviewGeneration.incrementAndGet()
     }
-    fun mapTimeMs(): Long? = if(BuildConfig.DEBUG)offlineHudProofClock ?: mapTimeAt(castFramePositionMs)
+    fun mapTimeMs(): Long? = if(BuildConfig.DEBUG)offlineHudProofClock?.let{if(offlinePlanJArchiveProof)it+castFramePositionMs else it} ?: mapTimeAt(castFramePositionMs)
         else mapTimeAt(castFramePositionMs)
 
     internal fun mapTimeAt(position: Long): Long? {

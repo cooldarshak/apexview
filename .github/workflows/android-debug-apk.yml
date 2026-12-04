@@ -3582,9 +3582,71 @@ jobs:
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_8" = success || { test "$RESULT_8" = skipped && test "$M66_REUSED" = true; }; fi
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_9" = success || { test "$RESULT_9" = skipped && test "$M75_REUSED" = true; }; fi
 
+  plan_j_playback_matrix:
+    name: Plan J actual playback / ${{ matrix.feeds }} feeds
+    needs: [build, campaign_validate, native_kernel_checks]
+    if: ${{ always() && !cancelled() && inputs.plan_i_phase == 'plan-j-mobile' && needs.campaign_validate.result == 'success' && needs.native_kernel_checks.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        feeds: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ (needs.build.outputs.stage_name || needs.campaign_validate.outputs.stage_name) }}
+          path: ${{ runner.temp }}/g0-stage
+      - name: Restore exact APK identities
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ (needs.build.outputs.stage_name || needs.campaign_validate.outputs.stage_name) }}
+          BUNDLE: ${{ (needs.build.outputs.bundle_sha256 || needs.campaign_validate.outputs.bundle_sha256) }}
+        run: |
+          set -euo pipefail
+          echo "$BUNDLE  $RUNNER_TEMP/g0-stage/g0-stage.gpg" | sha256sum -c -
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage/g0-stage.gpg"
+      - name: Enable KVM
+        run: |
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+      - name: Exercise actual normal viewer and one clear decoder
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PLAN_J_FEEDS: ${{ matrix.feeds }}
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 3072M
+          heap-size: 256M
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: bash scripts/run_plan_j_playback_matrix.sh "$PLAN_J_FEEDS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-j-playback-${{ matrix.feeds }}
+          path: ${{ runner.temp }}/plan-j-playback
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
   campaign_regression_report:
     name: Plan I exact residual regression evidence (no promotion)
-    needs: [campaign_validate, native_kernel_checks, build, g0_critical, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof]
+    needs: [campaign_validate, native_kernel_checks, build, g0_critical, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof, plan_j_playback_matrix]
     if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign-regression' || inputs.plan_i_phase == 'plan-j-mobile') && needs.campaign_validate.result == 'success' ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -3609,7 +3671,7 @@ jobs:
           path: ${{ runner.temp }}/plan-i-functional
       - name: Revalidate all exact raw G0 correctness, performance and soak gates
         env:
-          SOURCE: ${{ needs.campaign_validate.outputs.measured_source }}
+          SOURCE: ${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}
           BUNDLE: ${{ (needs.build.outputs.bundle_sha256 || needs.campaign_validate.outputs.bundle_sha256) }}
         run: python3 scripts/plan_i_functional.py "$RUNNER_TEMP/plan-i-functional" "$SOURCE" "$BUNDLE" "$RUNNER_TEMP/plan-i-regression.json"
       - uses: actions/upload-artifact@v4
@@ -3623,6 +3685,8 @@ jobs:
       - name: Require all mandatory job results or exact reusable host proof
         if: always()
         env:
+          PLAN_J_MATRIX: ${{ needs.plan_j_playback_matrix.result }}
+          PLAN_J_PHASE: ${{ inputs.plan_i_phase }}
           BUILD: ${{ needs.build.result }}
           APK_REUSED: ${{ needs.campaign_validate.outputs.apk_reused }}
           NATIVE: ${{ needs.native_kernel_checks.result }}
@@ -3635,6 +3699,7 @@ jobs:
           M75_REUSED: ${{ needs.campaign_validate.outputs.m75_reused }}
         run: |
           set -euo pipefail
+          if [[ "$PLAN_J_PHASE" == plan-j-mobile ]]; then test "$PLAN_J_MATRIX" = success; fi
           test "$BUILD" = success || { test "$BUILD" = skipped && test "$APK_REUSED" = true; }
           for result in "$NATIVE" "$CRITICAL" "$PERF" "$SOAK"; do test "$result" = success; done
           test "$M66" = success || { test "$M66" = skipped && test "$M66_REUSED" = true; }

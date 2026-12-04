@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+n="${1:?feeds}"
+[[ "$n" =~ ^[1-8]$ ]]
+out="${RUNNER_TEMP:?}/plan-j-playback"
+mkdir -p "$out"
+apk=app/build/outputs/apk/debug/app-debug.apk
+tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+sha256sum "$apk" "$tests" > "$out/apk-identities.sha256"
+timeout 120s adb wait-for-device
+timeout 120s adb install -r "$apk"
+timeout 120s adb install -r "$tests"
+adb logcat -c
+set +e
+timeout --kill-after=15s 1500s adb shell am instrument -w -r -e class app.apexview.PlanJPlaybackMatrixAndroidTest -e planJFeeds "$n" -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/instrumentation.txt" 2>&1
+rc=$?
+set -e
+adb logcat -d -s PitwallPlanJ:I > "$out/plan-j-playback.log" || true
+cat "$out/instrumentation.txt"
+test "$rc" = 0
+grep -F 'OK (1 test)' "$out/instrumentation.txt"
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrumentation.txt"; then exit 1; fi
+python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$out/coverage.json"
