@@ -62,3 +62,17 @@ class PhoneFeedbackTests(unittest.TestCase):
         self.assertIn('TraceMode.NATIVE',(ROOT/"Viewer.kt").read_text())
         self.assertIn('TraceMode.JAVA',(ROOT/"Viewer.kt").read_text())
         self.assertIn('producer=${trace.producer}',client)
+
+    def test_both_hwui_hosts_rearm_lost_commit_and_cancel_on_retirement(self):
+        for name in ("HudPanelSurface.kt","PlanJEmbeddedHwui.kt"):
+            s=(ROOT/name).read_text()
+            self.assertIn('commitCallback===completed',s)
+            self.assertIn('now-commitPendingSince>=500L',s)
+            self.assertIn('unregisterFrameCommitCallback',s)
+            self.assertIn('cancelProof()',s)
+            self.assertIn('registerFrameCommitCallback(callback)',s)
+        legacy=(ROOT/"HudPanelSurface.kt").read_text()
+        self.assertIn('proof.ready&&draws>0',legacy)
+        self.assertIn('main.postDelayed(timeout,10_000L)',legacy)
+        self.assertIn('published=true;cancelProof()',legacy)
+        self.assertIn('touchRoot.postInvalidateOnAnimation()',legacy)

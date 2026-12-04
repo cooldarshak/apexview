@@ -174,7 +174,8 @@ class HudPanelParityAndroidTest {
                 if(condition()){instrumentation.waitForIdleSync();SystemClock.sleep(200);return}
                 SystemClock.sleep(35)
             }
-            error("Timed out: $label")
+            val hostStates=main{allViews(view).filterIsInstance<HudPanelSurfaceView>().map{it.proofState()}}
+            error("Timed out: $label raw=${rawCount()} hwui=${hwuiCount()} drawnEpoch=${drawnEpoch.get()} expectedEpoch=$epoch hosts=$hostStates admission=${HudRawSurfaceAdmission.count()}")
         }
         fun set(f:Fixture,raw:Int,hwui:Int){
             main{

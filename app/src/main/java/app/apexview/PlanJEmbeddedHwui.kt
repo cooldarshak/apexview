@@ -21,23 +21,31 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
     private var commitCallback:Runnable?=null
     private var observer:android.view.ViewTreeObserver?=null
     private var attempts=0
+    private var commitPendingSince=0L
     private val retry=object:Runnable{
         override fun run(){
             if(presented||!isAttachedToWindow||child==null||attempts++>=120)return
             // A static timing-only window may never schedule another frame
             // after a callback was registered during its draw traversal.
             // Register BEFORE invalidating the next frame, never fake proof.
+            val now=android.os.SystemClock.uptimeMillis()
+            if(queued&&(observer!==viewTreeObserver||now-commitPendingSince>=500L))cancelCommit()
             if(proof.ready&&isHardwareAccelerated&&!queued){
                 val tree=viewTreeObserver
                 if(tree.isAlive){
                     val current=epoch;val v=child
-                    val callback=Runnable{post{
-                        if(current==epoch&&isAttachedToWindow&&child===v){
-                            queued=false;commitCallback=null;observer=null
-                            if(proof.ready){presented=true;onPresented()}
+                    val callback=object:Runnable{
+                        override fun run(){
+                            val completed=this
+                            post{
+                                if(current==epoch&&isAttachedToWindow&&child===v&&commitCallback===completed){
+                                    cancelCommit()
+                                    if(proof.ready){presented=true;onPresented()}
+                                }
+                            }
                         }
-                    }}
-                    queued=true;observer=tree;commitCallback=callback
+                    }
+                    queued=true;observer=tree;commitCallback=callback;commitPendingSince=now
                     tree.registerFrameCommitCallback(callback)
                 }
             }
@@ -60,11 +68,11 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
         super.onAttachedToWindow()
         attempts=0;post(retry)
     }
-    private fun cancelProof(){
-        removeCallbacks(retry)
+    private fun cancelCommit(){
         commitCallback?.let{callback->observer?.takeIf{it.isAlive}?.unregisterFrameCommitCallback(callback)}
-        commitCallback=null;observer=null;queued=false
+        commitCallback=null;observer=null;queued=false;commitPendingSince=0L
     }
+    private fun cancelProof(){removeCallbacks(retry);cancelCommit()}
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         val handled=super.dispatchTouchEvent(event)
         if(event.actionMasked==android.view.MotionEvent.ACTION_UP||event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)onInteractionFinished()

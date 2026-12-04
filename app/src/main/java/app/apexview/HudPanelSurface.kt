@@ -44,6 +44,23 @@ internal class HudPanelSurfaceView(context:Context,
     private var packageAttached=false
     private var committed=false
     private var published=false
+    private val main=android.os.Handler(android.os.Looper.getMainLooper())
+    private var proofRetry:Runnable?=null
+    private var proofTimeout:Runnable?=null
+    private var commitObserver:android.view.ViewTreeObserver?=null
+    private var commitCallback:Runnable?=null
+    private var commitPendingSince=0L
+    private fun cancelCommit(){
+        val callback=commitCallback
+        if(callback!=null)commitObserver?.takeIf{it.isAlive}?.unregisterFrameCommitCallback(callback)
+        commitCallback=null;commitObserver=null;commitPendingSince=0L
+    }
+    private fun cancelProof(){
+        proofRetry?.let{main.removeCallbacks(it)};proofRetry=null
+        proofTimeout?.let{main.removeCallbacks(it)};proofTimeout=null
+        cancelCommit()
+    }
+    internal fun proofState():String="epoch=$epoch size=${w}x$h draws=$draws attached=$packageAttached committed=$committed published=$published pending=${commitCallback!=null} quarantined=$quarantined"
     private fun publish(){
         if(!committed||!packageAttached||published)return
         if(Build.VERSION.SDK_INT>=34){ // publish committed child
@@ -51,7 +68,7 @@ internal class HudPanelSurfaceView(context:Context,
             if(!child.isValid)return
             SurfaceControl.Transaction().use{it.setVisibility(child,true).apply()}
         }
-        published=true;onPresentationChanged(true)
+        published=true;cancelProof();onPresentationChanged(true)
     }
     private var host:SurfaceControlViewHost?=null
     private var embedded:ComposeView?=null
@@ -89,7 +106,6 @@ internal class HudPanelSurfaceView(context:Context,
                 val actual=SurfaceControlViewHost(context,checkNotNull(display),checkNotNull(hostToken))
                 host=actual
                 val proof=PlanJHostedDrawProof(requiredRoles)
-                var commitPending=false
                 val view=ComposeView(context).apply {
                     setViewTreeLifecycleOwner(lifecycle)
                     setViewTreeSavedStateRegistryOwner(saved)
@@ -100,17 +116,6 @@ internal class HudPanelSurfaceView(context:Context,
                     viewTreeObserver.addOnDrawListener {
                         if(epoch==generation&&host===actual){
                             draws++
-                            if(!published&&!commitPending&&isHardwareAccelerated){
-                                commitPending=true
-                                viewTreeObserver.registerFrameCommitCallback{
-                                    post{
-                                        commitPending=false
-                                        if(epoch==generation&&host===actual&&proof.ready){
-                                            try{committed=true;publish()}catch(error:RuntimeException){retire();failCurrent()}
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -145,23 +150,52 @@ internal class HudPanelSurfaceView(context:Context,
                     try{setChildSurfacePackage(pkg);packageAttached=true}
                     catch(error:RuntimeException){pkg.release();throw error}
                 }
-                // A draw callback alone is not a committed buffer. Use the
-                // actual hardware renderer frame-commit callback (API29+).
-                view.post{
-                    if(epoch==generation&&host===actual){
+                // Register BEFORE scheduling the next frame, not inside the
+                // draw traversal. A static/paused windowless renderer may not
+                // otherwise produce the next frame on which commit is delivered.
+                // Retry only during initial admission, never steady playback.
+                val retry=object:Runnable{
+                    override fun run(){
+                        if(epoch!=generation||host!==actual||published)return
                         try{
-                            check(view.isHardwareAccelerated)
-                            // Actual map/tower draw readiness is checked at commit,
-                            // not at the first possibly empty Compose frame.
-                            view.invalidate()
-                        }catch(error:RuntimeException){retire();failCurrent()}
+                            val now=android.os.SystemClock.uptimeMillis()
+                            val observer=view.viewTreeObserver
+                            // A callback can be lost on a retired/replaced VTO
+                            // or a traversal without submission. Rearm safely.
+                            if(commitCallback!=null&&(commitObserver!==observer||now-commitPendingSince>=500L))cancelCommit()
+                            if(packageAttached&&view.isAttachedToWindow&&view.isHardwareAccelerated&&proof.ready&&draws>0&&observer.isAlive&&commitCallback==null){
+                                val callback=object:Runnable{
+                                    override fun run(){
+                                        val completed=this
+                                        main.post{
+                                            if(epoch==generation&&host===actual&&commitCallback===completed){
+                                                cancelCommit()
+                                                if(proof.ready&&draws>0){
+                                                    try{committed=true;publish()}catch(error:RuntimeException){retire();failCurrent()}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                commitCallback=callback;commitObserver=observer;commitPendingSince=now
+                                observer.registerFrameCommitCallback(callback)
+                            }
+                            view.invalidate();touchRoot.postInvalidateOnAnimation()
+                            main.postDelayed(this,100L)
+                        }catch(error:RuntimeException){
+                            android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_PROOF_FAILED "+proofState(),error)
+                            retire();failCurrent()
+                        }
                     }
                 }
-                // A host that never produces a draw must fall back, including
-                // failed initial layout or a stalled windowless renderer.
-                postDelayed({
-                    if(epoch==generation&&host===actual&&!published){retire();failCurrent()}
-                },10_000L)
+                proofRetry=retry;main.post(retry)
+                val timeout=Runnable{
+                    if(epoch==generation&&host===actual&&!published){
+                        android.util.Log.w("PitwallOverlayPerf","HUD_HWUI_FIRST_COMMIT_TIMEOUT "+proofState()+" painterReady="+proof.ready+" childAttached="+view.isAttachedToWindow+" hardware="+view.isHardwareAccelerated)
+                        retire();failCurrent()
+                    }
+                }
+                proofTimeout=timeout;main.postDelayed(timeout,10_000L)
             }
             w=width;h=height
         } catch(error:RuntimeException) {
@@ -178,6 +212,7 @@ internal class HudPanelSurfaceView(context:Context,
     }
     private fun retire() {
         ++epoch
+        cancelProof()
         committed=false
         if(published){published=false;onPresentationChanged(false)}
         packageAttached=false
