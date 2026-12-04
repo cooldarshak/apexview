@@ -54,7 +54,7 @@ def raw_energy(samples, source):
 
 def audit(lines, minimum_ms=120000):
     samples, summaries, scenes = defaultdict(list), defaultdict(list), defaultdict(list)
-    playback, memory, overlay, frames=(defaultdict(list) for _ in range(4))
+    playback, memory, overlay, frames, video_stages, events=(defaultdict(list) for _ in range(6))
     errors = []
     for line in lines:
         try:
@@ -74,6 +74,12 @@ def audit(lines, minimum_ms=120000):
             if " planJCaptureId=" in line and ("OVERLAY_5S " in line or "PitwallFrames:" in line):
                 fields=dict(re.findall(r"(\w+)=([^\s]+)",line))
                 (overlay if "OVERLAY_5S " in line else frames)[fields["planJCaptureId"]].append(fields)
+            if "PLAN_J_VIDEO_STAGE " in line:
+                fields=dict(re.findall(r"(\w+)=([^\s]+)",line.split("PLAN_J_VIDEO_STAGE ",1)[1]))
+                video_stages[fields["captureId"]].append(fields)
+            if "PitwallPlayback" in line and " planJCaptureId=" in line:
+                fields=dict(re.findall(r"(\w+)=([^\s]+)",line))
+                events[fields["planJCaptureId"]].append(fields)
             if "PLAN_J_SCENE " in line:
                 part = line.split("PLAN_J_SCENE ", 1)[1]
                 fields = dict(TOKEN.findall(part))
@@ -148,7 +154,7 @@ def audit(lines, minimum_ms=120000):
         if not video or video[0]["elapsedMs"]-raw[0]["elapsedMs"]>6000 or raw[-1]["elapsedMs"]-video[-1]["elapsedMs"]>6000 or any(not 0<b["elapsedMs"]-a["elapsedMs"]<=6000 for a,b in zip(video,video[1:])):
             issues.append("VIDEO_COVERAGE_GAP")
         def workload(v):
-            return [v.get(k) for k in ("build","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","epoch","speed")]+[
+            return [v.get(k) for k in ("build","sourceSha","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","epoch","speed")]+[
                 [f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","audible","geometry")] for f in v["feeds"]]
         if video:
             if not str(video[0].get("model","")).upper().startswith("SM-S908") or video[0].get("sdk",0)<31 or not str(video[0].get("abi","")).startswith(("arm64","armeabi")):
@@ -173,15 +179,77 @@ def audit(lines, minimum_ms=120000):
                 dc=int(mem[-1]["processCpuMs"])-int(mem[0]["processCpuMs"]);dt=int(mem[-1]["uptimeMs"])-int(mem[0]["uptimeMs"])
                 if dc>=0 and dt>0:cpu=100*dc/dt
             except (KeyError,ValueError):pass
-        frame_rows=in_window(unique(frames[cid]),"uptimeMs")
-        overlay_rows=in_window(unique(overlay[cid]),"uptimeMs")
+        def complete_intervals(rows):
+            return [r for r in in_window(unique(rows),"uptimeMs")
+                    if 0<int(r.get("intervalMs","0")) and int(r["uptimeMs"])-int(r["intervalMs"])>=raw[0]["elapsedMs"]]
+        frame_rows=complete_intervals(frames[cid])
+        overlay_rows=complete_intervals(overlay[cid])
+        stage_rows=complete_intervals(video_stages[cid])
+        event_rows=in_window(unique(events[cid]),"uptimeMs")
         stages=defaultdict(list)
         for x in overlay_rows:
             if x.get("owner"):stages[x["owner"]].append(x)
         frame_count=sum(int(x.get("frames","0")) for x in frame_rows)
         slow=sum(int(x.get("slow","0")) for x in frame_rows)
         missed=sum(int(x.get("missedReports","0")) for x in frame_rows)
-        stage_summary={owner:{"samples":sum(int(x["samples"]) for x in rows),"maxUs":max(int(x["maxUs"]) for x in rows)} for owner,rows in stages.items()}
+        def integers(rows,key):
+            vals=[int(x[key]) for x in rows if re.fullmatch(r"[0-9]+",x.get(key,""))]
+            return vals if len(vals)==len(rows) and vals else None
+        def stats(vals):
+            if not vals:return None
+            return {"start":vals[0],"end":vals[-1],"median":__import__("statistics").median(vals),
+                    "p95":sorted(vals)[math.ceil(.95*len(vals))-1],"peak":max(vals),"growth":vals[-1]-vals[0]}
+        def total(rows,key):
+            v=integers(rows,key);return sum(v) if v is not None else None
+        def maximum(rows,key):
+            v=integers(rows,key);return max(v) if v is not None else None
+        def histogram(rows,key,bounds):
+            if not rows:return None
+            try:
+                bins=[list(map(int,x[key].split(","))) for x in rows]
+                if any(len(b)!=len(bounds) or min(b)<0 for b in bins):return None
+                values=list(map(sum,zip(*bins)));n=sum(values)
+                if not n:return None
+                rank=math.ceil(n*.95);seen=0
+                for bound,count in zip(bounds,values):
+                    seen+=count
+                    if seen>=rank:return {"p95Upper":bound,"bins":values,"samples":n}
+            except (KeyError,ValueError):return None
+        stage_summary={owner:{"samples":total(rows,"samples"),"maxUs":maximum(rows,"maxUs"),
+            "freshMediaSamples":total(rows,"freshMediaSamples"),"maxFreshGapMs":maximum(rows,"maxFreshGapMs"),
+            "backwardsMedia":total(rows,"backwardsMedia"),
+            "duration":histogram(rows,"binsUs250_500_1000_2000_4000_8000_16000_32000",[250,500,1000,2000,4000,8000,16000,32000,None])}
+            for owner,rows in stages.items()}
+        scene_stage=None
+        if stage_rows:
+            stage_rows.sort(key=lambda x:int(x["uptimeMs"]))
+            stable=len({(x["owner"],x["epoch"],x["route"]) for x in stage_rows})==1
+            continuous=all(0<int(b["uptimeMs"])-int(a["uptimeMs"])<=8000 for a,b in zip(stage_rows,stage_rows[1:]))
+            interval=total(stage_rows,"intervalMs")
+            complete=stable and continuous and interval is not None and interval>=max(0,duration-15000)
+            scene_stage={"qualified":complete,"intervalMs":interval,"windows":len(stage_rows),
+                "latched":total(stage_rows,"latched"),"uniqueSubmits":total(stage_rows,"uniqueSubmits"),
+                "maxGapMs":maximum(stage_rows,"maxGapMs"),"callbackGaps":total(stage_rows,"callbackGaps"),
+                "duplicateDraws":total(stage_rows,"duplicateDraws"),"unavailableDraws":total(stage_rows,"unavailableDraws"),
+                "timestampRegressions":total(stage_rows,"timestampRegressions"),"physicalPresentation":"UNKNOWN"}
+        active_feeds={str(f.get("feedOwner")) for v in video for f in v["feeds"] if f.get("showingVideo") and not f.get("hidden")}
+        event_rows=[x for x in event_rows if x.get("feed") in active_feeds]
+        buffer_events=[x for x in event_rows if x.get("event")=="buffer-episode" and x.get("phase")=="REBUFFER"]
+        # A steady window with every active player READY at both boundaries
+        # can report zero completed buffer episodes, not zero network stalls.
+        ready_bounds=bool(active_feeds) and bool(video) and all(
+            f.get("state")==3 for v in (video[0],video[-1]) for f in v["feeds"]
+            if str(f.get("feedOwner")) in active_feeds)
+        playback_events={"rebufferCount":len(buffer_events) if ready_bounds else None,
+            "rebufferMs":(total(buffer_events,"durationMs") if buffer_events else 0) if ready_bounds else None,
+            "seekRenderedMs":[int(x["elapsedMs"]) for x in event_rows if x.get("event")=="seek-rendered" and x.get("elapsedMs","").isdigit()],
+            "startupRenderedMs":[int(x["elapsedMs"]) for x in event_rows if x.get("event") in ("startup-rendered","archive-startup-rendered") and x.get("elapsedMs","").isdigit()],
+            "discontinuities":len([x for x in event_rows if x.get("event")=="discontinuity"]),
+            "errors":len([x for x in event_rows if x.get("event")=="error"]),
+            "qualification":"OBSERVED_PLAYER_STATE_EVENTS_NOT_NETWORK_CAUSE_OR_SCANOUT"}
+        memory_summary={k:stats(integers(mem,k)) for k in ("pssKiB","rssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","media3InUseBytes","hudWorkers","hudQuarantinedWorkers","hudRawSurfaceOwners")}
+        gc_summary={k:(v[-1]-v[0] if v and len(v)>=2 and all(a<=b for a,b in zip(v,v[1:])) else None)
+                    for k in ("gcCount","gcTimeMs","gcAllocatedBytes") for v in [integers(mem,k)]}
         def delta(key):
             # Hidden logical atlas tiles may reference the same player, or a
             # dormant decoder. Count each visible active decoder owner once.
@@ -218,7 +286,9 @@ def audit(lines, minimum_ms=120000):
                        "elapsedStartMs":raw[0]["elapsedMs"] if raw else None,"elapsedEndMs":raw[-1]["elapsedMs"] if raw else None,
                        "pssKiB":{"start":pss[0],"end":pss[-1],"peak":max(pss),"median":__import__("statistics").median(pss),"p95":sorted(pss)[math.ceil(.95*len(pss))-1],"growth":pss[-1]-pss[0]} if pss else None,
                        "cpuSingleCorePercent":cpu,"windowFrames":frame_count,"windowSlowFrames":slow,"windowMissedReports":missed,
-                       "overlayStages":stage_summary,"decoderRenderedDelta":delta("rendered"),"decoderDroppedDelta":delta("dropped"),
+                       "overlayStages":stage_summary,"videoStage":scene_stage,"playbackEvents":playback_events,
+                       "memoryCategories":memory_summary,"gc":gc_summary,
+                       "decoderRenderedDelta":delta("rendered"),"decoderDroppedDelta":delta("dropped"),"decoderSkippedDelta":delta("skipped"),
                        "metricQualification":"WINDOW_AND_DECODER_PROXY_NOT_PHYSICAL_SCANOUT"})
     return {"schema": 1, "parseErrors": errors, "captures": result,
             "qualification": "NO_WINNER; requires matching APK, actual qualities, physical identity, performance and independent blocks"}

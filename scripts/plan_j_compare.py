@@ -44,6 +44,9 @@ def read_capture(root,row):
     start=c["videoStart"];end=c["videoEnd"];scene=c["scene"];b=c["battery"]
     require(start["model"]==shell["model"] and start["fingerprint"]==shell["fingerprint"] and str(start["sdk"])==shell["ro.build.version.sdk"] and start["abi"]==shell["ro.product.cpu.abi"],"app/shell identity mismatch")
     require(str(start["pid"])==meta["pid"]==str(end["pid"]),"app/shell PID mismatch")
+    require(isinstance(start.get("sourceSha"),str) and __import__("re").fullmatch(r"[0-9a-f]{40}",start["sourceSha"]),"source commit missing from APK")
+    require(start["sourceSha"]==row["sourceSha"],"APK source mismatch with requested source")
+    require(diag.hash_record(bundle/"apk-start.sha256")==row["apkSha256"],"APK does not match requested build digest")
     require(int(meta["start_uptime_ms"])<=c["elapsedStartMs"]<=c["elapsedEndMs"]<=int(meta["end_uptime_ms"]),"app window outside shell capture")
     require(scene.get("requested")==row["profile"] and int(scene["feeds"])==row["feeds"],"wrong profile or feed count")
     scopes={"OFF":"OFF","map":"MAP","tower":"TOWER","map+tower":"BOTH"}
@@ -62,11 +65,17 @@ def read_capture(root,row):
     require(b.get("startTempC") is not None and b.get("maxThermalStatus") is not None and b.get("startPercent") is not None,"battery/thermal state missing")
     require(c["cpuSingleCorePercent"] is not None and c["decoderRenderedDelta"] is not None and c["decoderDroppedDelta"] is not None,"missing CPU or decoder evidence")
     require(c["windowFrames"]>0 and c["windowMissedReports"]==0,"missing/incomplete UI frame reporting")
+    require(c["playbackEvents"]["rebufferMs"] is not None,"buffer state boundary unavailable")
+    require(not c["playbackEvents"]["errors"] and not c["playbackEvents"]["discontinuities"],"playback error or discontinuity during steady window")
+    if start["singleScene"]:
+        stage=c["videoStage"]
+        require(stage and stage["qualified"] and stage["latched"] and stage["uniqueSubmits"],"composed video stage coverage incomplete")
+        require(stage["timestampRegressions"]==0 and stage["unavailableDraws"]==0,"composed video regression")
     require(row.get("observations") in ("PASS","FAIL"),"explicit owner visual/feature observation required")
     # All selected/actual qualities, scene geometry, speed, display, audio, DRM
     # and network must match; epoch differs across intentional replay seeks.
     # Use explicit field names rather than relying on array shape for comparison.
-    keys=("build","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","speed")
+    keys=("build","sourceSha","versionCode","versionName","package","model","sdk","abi","hardware","fingerprint","brightness","windowBrightness","configuredPeakHz","configuredMinHz","decoderMode","decoderCount","singleScene","route","networkType","speed")
     workload={k:start.get(k) for k in keys}
     workload["feeds"]=[{k:f.get(k) for k in ("contentId","channelId","requested","actualWidth","actualHeight","codedWidth","codedHeight","codedFps","softwareDrm","drmSecurityLevel","audible","geometry")} for f in start["feeds"]]
     workload["scene"]={k:scene.get(k) for k in ("layout","map","mapOpacity","towerOpacity","mapGeometry","towerGeometry","audio","captions","rustRequested","scope")}
@@ -103,6 +112,12 @@ def pair(control,candidate):
     check(b["pssKiB"]["peak"]<=1.05*a["pssKiB"]["peak"],"PEAK_PSS_GUARD")
     check(b["pssKiB"]["growth"]<=a["pssKiB"]["growth"]+10240,"PSS_GROWTH_GUARD")
     check(b["windowSlowFrames"]/b["windowFrames"]<=a["windowSlowFrames"]/a["windowFrames"]+.02,"WINDOW_JANK_GUARD")
+    if a.get("playbackEvents") and b.get("playbackEvents"):
+        check(b["playbackEvents"]["rebufferMs"]<=a["playbackEvents"]["rebufferMs"]+250,"BUFFERING_GUARD")
+    if a.get("videoStage") and b.get("videoStage"):
+        va,vb=a["videoStage"],b["videoStage"]
+        check(vb["uniqueSubmits"]/vb["intervalMs"]>=.95*va["uniqueSubmits"]/va["intervalMs"],"UNIQUE_SUBMIT_THROUGHPUT")
+        check(vb["maxGapMs"]<=1.1*va["maxGapMs"],"VIDEO_GAP_GUARD")
     def pct(c,d):return (d-c)*100/c if c is not None and c!=0 and d is not None else None
     return dict(block=control["block"],controlId=control["captureId"],candidateId=candidate["captureId"],
         order="AB" if a["elapsedStartMs"]<b["elapsedStartMs"] else "BA",

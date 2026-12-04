@@ -36,6 +36,16 @@ class PhysicalLogTest(unittest.TestCase):
         result=audit(lines)["captures"][0]
         self.assertTrue(result["screenQualified"])
         self.assertEqual(result["status"],"INCONCLUSIVE")
+    def test_stage_and_memory_are_not_scanout_or_additive(self):
+        lines=self.fixture()
+        for t in range(5000,120001,5000):
+            lines.append(f"PLAN_J_VIDEO_STAGE captureId=run uptimeMs={t} intervalMs=5000 owner=1 epoch=2 route=SURFACE latched=250 uniqueSubmits=249 maxGapMs=30 callbackGaps=0 duplicateDraws=1 unavailableDraws=0 timestampRegressions=0")
+        result=audit(lines)["captures"][0]
+        self.assertTrue(result["videoStage"]["qualified"])
+        self.assertEqual(result["videoStage"]["uniqueSubmits"],24*249)
+        self.assertEqual(result["videoStage"]["physicalPresentation"],"UNKNOWN")
+        self.assertIsNone(result["memoryCategories"]["rssKiB"])
+        self.assertIsNone(result["playbackEvents"]["rebufferMs"])
     def test_fallback_rejected(self):
         self.assertIn("RENDERER_NOT_ACTIVATED", audit(self.fixture(fallback=True))["captures"][0]["issues"])
 
