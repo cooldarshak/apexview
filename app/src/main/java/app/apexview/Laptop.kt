@@ -233,6 +233,10 @@ internal data class TowerSample(
 /** Live running order. The screen follows the same delayed picture clock as the map. */
 @Composable
 private fun TimingTower(app: AppState, timing: SessionTiming,admissionReason:String?="LAPTOP_HOST_NOT_ADMITTED",ownsBackdrop:Boolean=false) {
+    androidx.compose.runtime.key(LocalPlanJScene.current?.hudMountKey?:0L){TimingTowerMounted(app,timing,admissionReason,ownsBackdrop)}
+}
+@Composable
+private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason:String?,ownsBackdrop:Boolean){
     LaunchedEffect(timing) { app.loadSpeeds(timing) }
     // Session-scoped worker owns the immutable display snapshots. Keep heavy
     // sampling off main, and do not publish unchanged frames to Compose.

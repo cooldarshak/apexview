@@ -80,13 +80,19 @@ class Settings(context: Context) {
         planJRuntimeStatus="Requested; waiting for local renderer transition"
         return true
     }
-    internal fun recordPlanJSwitchFailure(selection:PlanJSelection,reason:String) {
-        if(planJSelection==selection)planJRuntimeStatus="Switch blocked: $reason. Safe inline HUD retained. Choose Restore Original to retry."
+    internal fun reopenPlanJHud(){
+        planJRequestEpoch++
+        planJRuntimeStatus="Requested; reopening HUD owners only"
     }
-    internal fun recordPlanJRuntime(selection:PlanJSelection,status:String,working:Boolean) {
-        if(planJSelection!=selection)return
+    internal fun recordPlanJSwitchFailure(selection:PlanJSelection,attempt:Long,reason:String) {
+        if(planJSelection==selection&&planJRequestEpoch==attempt)planJRuntimeStatus="Switch blocked: $reason. Safe inline HUD retained. Reopen HUD or restore Original after retirement."
+    }
+    internal fun recordPlanJRuntime(selection:PlanJSelection,attempt:Long,status:String,working:Boolean) {
+        if(planJSelection!=selection||planJRequestEpoch!=attempt)return
         planJRuntimeStatus=status
-        if(working && planJLastWorking!=selection){
+        // Original remains separately restorable; do not erase the last
+        // confirmed candidate when the user chooses the original renderer.
+        if(working && selection.vector!=null && planJLastWorking!=selection){
             planJLastWorking=selection
             prefs.edit().putString("planJLastWorkingV1",PlanJSelectionCodec.encode(selection)).apply()
         }

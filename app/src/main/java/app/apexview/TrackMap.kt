@@ -494,6 +494,10 @@ internal fun shouldShowMapLockControl(
  */
 @Composable
 fun MapPanelView(app: AppState, timing: SessionTiming) {
+    key(LocalPlanJScene.current?.hudMountKey?:0L){MapPanelContents(app,timing)}
+}
+@Composable
+private fun MapPanelContents(app:AppState,timing:SessionTiming){
     val panel = app.activeMapPanel
     val density = LocalDensity.current
     val keepControlsForLayout = app.isTv || app.layoutMode == LayoutMode.TV
@@ -560,6 +564,10 @@ fun MapPanelView(app: AppState, timing: SessionTiming) {
 /** The track map filling whatever box it's given (laptop mode's lower half). */
 @Composable
 fun TrackMapFill(app: AppState, timing: SessionTiming) {
+    key(LocalPlanJScene.current?.hudMountKey?:0L){TrackMapFillContents(app,timing)}
+}
+@Composable
+private fun TrackMapFillContents(app:AppState,timing:SessionTiming){
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         TrackDrawing(app, timing, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), 0f)
     }
@@ -1548,6 +1556,10 @@ internal class Ribbon(
 
 @Composable
 fun EdgeMap(app: AppState, timing: SessionTiming, width: Float, height: Float, inset: Float, screenCornerRadius: Float) {
+    key(LocalPlanJScene.current?.hudMountKey?:0L){EdgeMapContents(app,timing,width,height,inset,screenCornerRadius)}
+}
+@Composable
+private fun EdgeMapContents(app:AppState,timing:SessionTiming,width:Float,height:Float,inset:Float,screenCornerRadius:Float){
     val now = rememberMapRenderTime(app)
     val drawSampler = remember(timing, app.settings.nativeRustStitching) {
         OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-edge-draw-position"), app.settings.nativeRustStitching)

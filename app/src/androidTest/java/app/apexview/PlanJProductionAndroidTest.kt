@@ -128,10 +128,27 @@ class PlanJProductionAndroidTest {
                 }
             }
             inst.runOnMainSync{assertFalse(a.settings.diagnosticLogging)}
-            inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
+            inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection("J-MOB-02")))}
+            await("before reopen"){it.startsWith("ACTIVATED") || it.contains("RETAINED_COMPOSE_SOFTWARE_CANVAS")}
+            var previousEpoch=0L;var previousSelection=PlanJSelection();var previousGeneration=""
+            inst.runOnMainSync{
+                previousEpoch=a.settings.planJRequestEpoch;previousSelection=a.settings.planJSelection
+                previousGeneration=PlanJRuntimeSnapshot.line.substringAfter("generation=").substringBefore(" ")
+                a.settings.reopenPlanJHud()
+                // A callback from the superseded attempt may not qualify the new mount.
+                a.settings.recordPlanJRuntime(previousSelection,previousEpoch,"STALE_TEST_CALLBACK",true)
+                assertNotEquals("STALE_TEST_CALLBACK",a.settings.planJRuntimeStatus)
+            }
+            await("new HUD generation after reopen"){
+                PlanJRuntimeSnapshot.line.substringAfter("generation=").substringBefore(" ")!=previousGeneration &&
+                    (it.startsWith("ACTIVATED") || it.contains("RETAINED_COMPOSE_SOFTWARE_CANVAS"))
+            }
+            var lastWorking=PlanJSelection()
+            inst.runOnMainSync{lastWorking=a.settings.planJLastWorking;assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
             await("legacy restored"){it.startsWith("ORIGINAL")}
             inst.runOnMainSync{
                 assertFalse(a.settings.diagnosticLogging)
+                assertEquals(lastWorking,a.settings.planJLastWorking)
                 assertEquals(0,HudWorkerAdmission.count())
                 assertEquals(0,HudRawSurfaceAdmission.count())
             }

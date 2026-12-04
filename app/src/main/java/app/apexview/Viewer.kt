@@ -547,7 +547,7 @@ internal fun ViewerLayers(
     val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff
     val mount=if(localEligible)rememberPlanJMount(app.settings,true)else null
     val localScene=if(mount!=null && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
-        val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional)}
+        val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional,mount.attempt)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
         LaunchedEffect(scene,scene.rollback){
             if(scene.rollback!=null)scene.restoreAfterRetirement(awaitPlanJHudRetirement())
@@ -558,7 +558,7 @@ internal fun ViewerLayers(
     // the mounted selection without allocating a diagnostic or rendering owner.
     androidx.compose.runtime.SideEffect {
         if(mount!=null && !mount.transitional && mount.selection.vector==null && localScene==null)
-            app.settings.recordPlanJRuntime(mount.selection,"ORIGINAL: legacy viewer mounted",true)
+            app.settings.recordPlanJRuntime(mount.selection,mount.attempt,"ORIGINAL: legacy viewer mounted",true)
     }
     val requestedRoles=if(localScene==null)emptySet<String>()else buildSet<String>{
         if(!app.inPip && (app.laptopActive||app.mapMode!=MapMode.OFF))add("map")

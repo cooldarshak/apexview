@@ -571,6 +571,7 @@ internal fun PlanJRenderingSettings(app:AppState){
     SettingsHint("Apply switches the local HUD without restarting playback. Close player controls to let independent surfaces activate. HWUI requires a locked non-overlapping tower and compatible UI; incompatible layouts retain inline rendering. Android 12/13 require opaque docked tower.")
     if(errors.isEmpty())SettingRow("Apply renderer configuration",onClick={s.applyPlanJSelection(draft)})
     SettingRow("Cancel changes",onClick={draft=s.planJSelection.copy(custom=s.planJCustom)})
+    if(!app.isTv)SettingRow("Reopen local HUD",onClick={s.reopenPlanJHud()})
     SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})
     SettingRow("Restore Last Working Configuration",onClick={s.applyPlanJSelection(s.planJLastWorking)})
 }

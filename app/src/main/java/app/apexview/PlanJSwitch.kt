@@ -40,10 +40,11 @@ internal fun rememberPlanJMount(settings:Settings,eligible:Boolean):PlanJMount {
         if(mount.selection==request && mount.attempt==epoch && !mount.transitional)return@LaunchedEffect
         mount=PlanJMount(PlanJSelection("J-MOB-07",PlanJProfileRegistry.Vector()),true,epoch)
         if(!awaitPlanJHudRetirement()){
-            settings.recordPlanJSwitchFailure(request,"HUD_OWNER_RETIREMENT_TIMEOUT")
+            settings.recordPlanJSwitchFailure(request,epoch,"HUD_OWNER_RETIREMENT_TIMEOUT")
             return@LaunchedEffect
         }
-        mount=PlanJMount(request,attempt=epoch)
+        if(settings.planJRequestEpoch==epoch && settings.planJSelection==request)
+            mount=PlanJMount(request,attempt=epoch)
     }
     return mount
 }

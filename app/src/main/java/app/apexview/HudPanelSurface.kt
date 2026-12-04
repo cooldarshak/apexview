@@ -155,6 +155,7 @@ internal class HudPanelSurfaceView(context:Context,
             retire();failCurrent()
         }
     }
+    fun releaseHost(){holder.removeCallback(this);retire()}
     override fun surfaceDestroyed(holder:SurfaceHolder)=retire()
     override fun onDetachedFromWindow() {retire();super.onDetachedFromWindow()}
     private fun failCurrent(){
@@ -210,7 +211,7 @@ internal fun HudPanelSurfaceWithEvidence(modifier:Modifier=Modifier,enabled:Bool
         Box(modifier){
             if(!presented)Box(Modifier.fillMaxSize()){content()}
             AndroidView(factory={HudPanelSurfaceView(it,parent,{latest.value()},requiredRoles) {presented=false;fallback=true;latestFailure.value()}},
-                modifier=Modifier.fillMaxSize(),update={it.onPresentationChanged={presented=it;latestPresented.value(it)}})
+                modifier=Modifier.fillMaxSize(),onRelease={it.releaseHost()},update={it.onPresentationChanged={presented=it;latestPresented.value(it)}})
         }
     }
 }
