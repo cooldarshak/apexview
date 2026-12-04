@@ -687,6 +687,7 @@ class ProductionWiringTests(unittest.TestCase):
         workflow = contents(".github/workflows/android-debug-apk.yml")
         build, rest = workflow.split("\n  g0_emulator:\n", 1)
         matrix, publish = rest.split("\n  g0_publish:\n", 1)
+        publish=publish.split("\n  resume_final:\n",1)[0]
         self.assertRegex(build,
             r"- name: Assemble debug APK\s+id: assemble_apks\s+if: success\(\)")
         self.assertNotIn("if: always() && !cancelled()", workflow)
