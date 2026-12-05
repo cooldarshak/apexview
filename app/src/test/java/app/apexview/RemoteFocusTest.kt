@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import org.robolectric.RuntimeEnvironment
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -34,6 +36,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -294,4 +299,34 @@ class RemoteFocusTest {
         assertFalse(shouldShowMapControls(isTv = false, arranging = false, floating = false, docked = false))
     }
 
+
+    @Test
+    fun towerViewportStaysAtFirstClassificationSlotWhenLeaderChanges(){
+        val drivers=(listOf("81" to "PIA","1" to "VER","6" to "HAD")+
+            (7..23).map{it.toString() to "D$it"}).toMap()
+        val timing=SessionTiming("Qualifying",drivers.mapValues{(n,name)->DriverInfo(n,name,0xff4477aa.toInt())},
+            emptyMap(),emptyMap(),floatArrayOf(),false,emptyList(),1000L)
+        fun order(first:List<String>):List<Pair<String,CardState>> =
+            (first+drivers.keys.filter{it !in first}).mapIndexed{i,n->
+                n to CardState(i+1,emptyList(),emptyList(),null,null,null,false)
+            }
+        var rows by mutableStateOf(order(listOf("81","1","6")))
+        val selected=mutableListOf<String>()
+        val header=TowerSessionHeaderData("QUALIFYING","TRACK CLEAR",androidx.compose.ui.graphics.Color.Green,"Q1",emptyList())
+        rule.setContent{
+            AppTheme{
+                Box(Modifier.width(379.dp).height(180.dp)){
+                    TimingTowerContents(timing,rows,header,emptyMap(),emptyMap(),null,Settings.KMH,true,
+                        onDriver={selected.add(it)})
+                }
+            }
+        }
+        fun first(name:String)=rule.onNodeWithContentDescription("Position 1, $name.",substring=true)
+        first("PIA").assertIsDisplayed()
+        rule.runOnIdle{rows=order(listOf("1","81","6"))}
+        first("VER").assertIsDisplayed()
+        rule.runOnIdle{rows=order(listOf("6","1","81"))}
+        first("HAD").assertIsDisplayed().performClick()
+        rule.runOnIdle{assertEquals(listOf("6"),selected)}
+    }
 }

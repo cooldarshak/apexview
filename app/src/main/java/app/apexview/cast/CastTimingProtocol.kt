@@ -227,7 +227,8 @@ internal object CastTimingProtocol {
                 readSector(r.opt(6)), r.getBoolean(3), r.optionalInt(4), n in stopped)
         }
         require(rows.map { it.first }.distinct().size == rows.size)
-        return Table(rows, tyres, speeds)
+        // A receiver must also start at the current P1 if a peer sends unsorted rows.
+        return Table(rows.sortedBy { it.second.position ?: Int.MAX_VALUE }, tyres, speeds)
     }
     fun encodeFrame(geometryId: String, positionMs: Long, now: Long, density: Float, fontScale: Float,
         app: AppState, timing: SessionTiming?, table: JSONArray, circle: PitCircleData?, stop: PitStopNow?,

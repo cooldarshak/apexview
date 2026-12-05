@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -454,7 +453,7 @@ internal fun TimingTowerContents(
                             cache.beginFrame()
                             for (item in listState.layoutInfo.visibleItemsInfo) {
                                 val (number, state) = rows.getOrNull(item.index) ?: continue
-                                if (item.key != number) continue
+                                if (item.key != item.index) continue
                                 cache.append(out, width, item.size, item.offset, timing.drivers[number], number,
                                     state, tyres[number], speeds[number]?.first, speeds[number]?.second,
                                     speedUnit, number == onTop, normalizedSectors[number], preparedText[number])
@@ -466,7 +465,10 @@ internal fun TimingTowerContents(
                         OverlayMarkerHost(rendererMode, Modifier.fillMaxSize(), source, role = "tower",onRawPresented={rawPresented=it}) { rawPresented=false;nativeFailed = true }
                     }
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                    items(rows, key = { it.first }) { (number, state) ->
+                    // Anchor the viewport to classification slots, never driver identity.
+                    // A lead change must replace P1 in place, not scroll to the old leader.
+                    items(count = rows.size, key = { it }) { slot ->
+                        val (number, state) = rows[slot]
                         val kmh = speeds[number]?.first
                         val gear = speeds[number]?.second
                         // Use the same single-Canvas row on phone and TV. The previous phone
@@ -511,7 +513,7 @@ internal fun TimingTowerContents(
                             cache.beginFrame()
                             for(item in listState.layoutInfo.visibleItemsInfo) {
                                 val (number,state)=rows.getOrNull(item.index)?:continue
-                                if(item.key!=number)continue
+                                if(item.key!=item.index)continue
                                 cache.append(rowSprites,(bounds.right-bounds.left).toInt().coerceAtLeast(1),
                                     item.size,item.offset,timing.drivers[number],number,state,tyres[number],
                                     speeds[number]?.first,speeds[number]?.second,speedUnit,number==onTop,

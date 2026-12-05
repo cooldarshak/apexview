@@ -393,4 +393,17 @@ class CastTableFingerprintTest {
         assertFalse(policy.allowed("unknown",true,MapMode.TRACK))
         assertNull(CastTimingProtocol.decodeFrame(frame(id).put("mapDriverSelection","true")).mapDriverSelection)
     }
+
+    @Test fun receiverClassificationStartsAtNewLeaderEvenIfPacketOrderIsStale(){
+        val packet=frame(CastTimingProtocol.geometry(timing()).getString("id"))
+        val template=packet.getJSONArray("rows").getJSONArray(0).toString()
+        fun row(n:String,p:Int)=JSONArray(template).put(0,n).put(1,p)
+        for((leader,second,third) in listOf(Triple("81","1","6"),Triple("1","81","6"),Triple("6","1","81"))){
+            val rank=mapOf(leader to 1,second to 2,third to 3)
+            packet.put("rows",JSONArray().put(row("81",rank.getValue("81"))).put(row("1",rank.getValue("1"))).put(row("6",rank.getValue("6"))))
+            val decoded=CastTimingProtocol.decodeFrame(packet)
+            assertEquals(listOf(leader,second,third),decoded.table.rows.map{it.first})
+            assertEquals(listOf(1,2,3),decoded.table.rows.map{it.second.position})
+        }
+    }
 }

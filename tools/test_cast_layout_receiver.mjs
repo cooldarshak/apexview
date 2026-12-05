@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {attachCastScene,NAMESPACE,ReceiverDrawGate} from '../web/cast/cast-scene-controller.mjs';
 import {quads} from '../app/src/main/assets/cast/receiver-model.mjs';
-import {TimingChunks} from '../web/cast/timing-receiver.mjs';
+import {TimingChunks,ReceiverTimingState,paintTimingPanel} from '../web/cast/timing-receiver.mjs';
 import './test_overtake_receiver.mjs';
 const drawGate=new ReceiverDrawGate();
 assert.equal(drawGate.needsDraw(1,1,1280,720),true);
@@ -160,3 +160,25 @@ assert.equal(channel.isAdopted(),false);
 mediaInfo={contentId:'timed',customData:{playbackId:'timed1'}};
 assert.equal(channel.isAdopted(),true);
 console.log('CAST_LAYOUT_RECEIVER_PASS: CAF load, main+three, source order, live geometry, quality floor, baked picture and load identity');
+
+// Classification packets may arrive in prior driver order. The validated
+// receiver table is rank ordered and the actual Canvas painter starts at P1.
+{
+  const state=new ReceiverTimingState();
+  state.begin('rank','phone');
+  const bytes=Buffer.alloc(32);
+  for(const [i,v] of [0,0,100,0,100,100,0,100].entries())bytes.writeFloatLE(v,i*4);
+  const accept=p=>state.accept({playbackId:'rank',epoch:0,packet:{...p,version:1,playbackId:'rank'}},'phone',0);
+  assert(accept({kind:'geometry',id:'g',type:'Qualifying',name:'Qualifying',outline:bytes.toString('base64'),drivers:[['81','PIA',-1,'','',''],['1','VER',-1,'','',''],['6','HAD',-1,'','','']],corners:[],sectors:[],finish:true}));
+  const row=(n,pos)=>[n,pos,false,false,null,null,null,[null,null,null],null,null,null,null,0,null,null];
+  for(const [i,order] of [['81','1','6'],['1','81','6'],['6','1','81']].entries()){
+    assert(accept({kind:'table',id:i+1,clockEpoch:0,rows:['81','1','6'].map(n=>row(n,order.indexOf(n)+1)),stoppedDrivers:[]}));
+    assert(accept({kind:'frame',sequence:i+1,clockEpoch:0,tableId:i+1,geometry:'g',position:1000,utc:1000,mapMode:'OFF',map:null,tower:[0,0,379,100],density:1,fontScale:1,rotation:0,mapOpacity:1,towerOpacity:1,dot:3,label:8,towerFont:1,towerHeader:0,speedUnit:'km/h',tv:true,onTop:null,leader:order[0],condition:0,circle:null,stop:null,resumption:null,yellow:[],header:['QUALIFYING','TRACK CLEAR',-1,'Q1',[]],message:null,cars:[]}));
+    const snap=state.snapshot(0,1000,true);
+    assert.deepEqual(snap.table.rows.map(r=>r[0]),order);
+    const labels=[];
+    const ctx={setTransform(){},clearRect(){},save(){},restore(){},beginPath(){},rect(){},clip(){},fillRect(){},fillText(v){labels.push(v)}};
+    paintTimingPanel(ctx,snap,{width:379,height:100},'tower',[0,0,379,100],379,100);
+    assert.equal(labels.find(v=>/^1 /.test(v)).trim(),'1 '+({81:'PIA',1:'VER',6:'HAD'})[order[0]]);
+  }
+}

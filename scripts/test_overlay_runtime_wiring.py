@@ -33,6 +33,14 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("remember(state.sectors, state.lapSectors)", row)
         self.assertNotIn("remember(number, driver?.tla, state, tyre, kmh, gear, speedUnit)", row)
 
+    def test_tower_anchors_classification_slots_for_every_android_renderer(self):
+        tower=source("Laptop.kt")
+        self.assertIn("items(count = rows.size, key = { it })",tower)
+        self.assertNotIn("items(rows, key = { it.first })",tower)
+        self.assertIn("if (item.key != item.index) continue",tower)
+        self.assertIn("if(item.key!=item.index)continue",tower)
+        self.assertIn("TimingTowerContents(timing, f.table.rows",source("cast/CastTimingLayer.kt"))
+
     def test_tv_hit_sampling_is_worker_owned_and_remote_keys_are_not_compose_state(self):
         track=source("TrackMap.kt")
         self.assertIn("snapshotFlow{latestNow.value}.conflate().collect",track)

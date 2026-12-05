@@ -71,7 +71,8 @@ function table(p){
     numbers.add(r[0]);
   }
   need((p.stoppedDrivers??[]).every(n=>driver(n)&&numbers.has(n)));
-  return p;
+  // Sort once on publication, not on every paint. Canvas always begins at P1.
+  return {...p,rows:[...p.rows].sort((a,b)=>(a[1]??Infinity)-(b[1]??Infinity))};
 }
 function validateCircle(c){
   if(c==null)return true;
