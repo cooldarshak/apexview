@@ -1218,7 +1218,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                                         Log.i("PitwallReceiver", "TIMING_UI_DRAWN rows=$rows cars=$cars")
                                     }
                                 }
-                            }, nativeRequested = captionSettings.nativeRustStitching, playbackReady = { active && player === current && overtakePlaying && current.isPlaying })
+                            }, nativeRequested = captionSettings.nativeRustStitching, playbackReady = { active && player === current && overtakePlaying && current.isPlaying }, receiverSettings=captionSettings)
                             }
                         }
                     } else AndroidView(factory = { PlayerView(it).apply {

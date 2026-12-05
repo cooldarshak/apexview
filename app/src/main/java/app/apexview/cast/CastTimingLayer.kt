@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.apexview.*
+import kotlinx.coroutines.delay
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -26,7 +27,8 @@ import kotlin.math.roundToInt
 @Composable
 internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canvasHeight: Float, positionMs: () -> Long,
                              onDriver: (String, String) -> Unit, onDrawn: (Int, Int) -> Unit,
-                             nativeRequested: Boolean = false, playbackReady: () -> Boolean = { true }) {
+                             nativeRequested: Boolean = false, playbackReady: () -> Boolean = { true },
+                             receiverSettings:Settings?=null) {
     // Counts are read in draw, not composition. Pitwall Cast's packet/UI contract
     // is unchanged; this records receiver-specific render costs every five seconds.
     val drawProbe = remember(state) {
@@ -50,6 +52,53 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
             rows to cars
         }
     }
+    // Only the native Pitwall receiver supplies its own device Settings.
+    // External displays continue using their existing independently owned route.
+    val mount=if(receiverSettings!=null)rememberPlanJMount(receiverSettings,true)else null
+    val scene=if(mount!=null&&receiverSettings!=null){
+        var retry by remember(mount){mutableStateOf(0)}
+        val owner=remember(receiverSettings,mount,retry){PlanJScene(mount.selection,receiverSettings,mount.transitional,mount.attempt)}
+        DisposableEffect(owner){owner.attach();onDispose{owner.close()}}
+        LaunchedEffect(owner,owner.rollback){
+            val failure=owner.rollback
+            if(failure!=null){
+                val retired=awaitPlanJHudRetirement()
+                owner.restoreAfterRetirement(retired)
+                if(retired&&!mount.transitional&&retry<2&&
+                    (failure.endsWith("FIRST_DRAW_TIMEOUT")||failure.endsWith("GL_WORKER_FAILURE")||failure.endsWith("RAW_TEXTURE_FAILURE"))){
+                    delay(250)
+                    if(receiverSettings.planJRequestEpoch==mount.attempt&&receiverSettings.planJSelection==mount.selection)retry++
+                }
+            }
+        }
+        val requested by remember(state){
+            derivedStateOf{
+                buildSet<String>{
+                    if(state.frame?.mapMode?.let{it!=MapMode.OFF}==true)add("map")
+                    if(state.towerFrame?.tower!=null)add("tower")
+                }
+            }
+        }
+        val ready by remember(state){
+            derivedStateOf{buildSet<String>{
+                val f=state.frame
+                if(f!=null&&f.mapMode!=MapMode.OFF&&state.geometry?.id==f.geometryId&&
+                    (!f.mapMode.inWindow||f.map!=null)&&f.cars.isNotEmpty())add("map")
+                val tower=state.towerFrame
+                if(tower?.tower!=null&&state.towerGeometry?.id==tower.geometryId&&
+                    (state.currentTable?:tower.table).rows.isNotEmpty())add("tower")
+            }}
+        }
+        val excluded by remember(state,mount){
+            derivedStateOf{receiverExcludedRoles(mount.selection.vector,state.frame?.mapMode,requested)}
+        }
+        SideEffect{
+            owner.configure(ready-excluded,"route=pitwall_receiver",requested,excluded)
+        }
+        owner
+    }else null
+    CompositionLocalProvider(LocalPlanJScene provides scene,LocalPlanIHudOptions provides scene?.options,
+        LocalPlanJRawReason provides "CAST_RAW_NOT_ADMITTED"){
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = constraints.maxWidth / canvasWidth
         Box(Modifier.fillMaxSize().drawWithContent {
@@ -59,13 +108,23 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
             drawProbe.record(System.nanoTime() - startedNs, rows + cars, rows + cars)
             onDrawn(rows, cars)
         }) {
-            ReceiverTower(state, scale, onDriver)
-            ReceiverTrack(state, canvasWidth, canvasHeight, scale, positionMs, onDriver, nativeRequested)
+            key(scene?.hudMountKey?:0L,scene?.vector){
+                ReceiverTower(state, scale, onDriver)
+                ReceiverTrack(state, canvasWidth, canvasHeight, scale, positionMs, onDriver, nativeRequested)
+            }
         }
         ReceiverOvertakes(state, positionMs, playbackReady, Modifier.align(Alignment.TopCenter)
             .padding(top=12.dp,start=8.dp,end=8.dp).fillMaxWidth())
     }
+    }
 }
+
+/** Pit circle is not a track renderer; raw proof routes need a separate
+ * receiver admission contract. Do not certify them as named profiles. */
+internal fun receiverExcludedRoles(vector:PlanJProfileRegistry.Vector?,mode:MapMode?,requested:Set<String>):Set<String> =
+    if(vector==null)emptySet() else requested.filterTo(mutableSetOf()){role->
+        vector.rawFor(role)||(role=="map"&&(mode==MapMode.PIT||(mode==MapMode.EDGE&&vector.mapHosted)))
+    }
 
 private data class TowerFrame(
     val panel: CastTimingProtocol.Panel, val geometryId: String,
@@ -100,9 +159,18 @@ private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (St
             if (f.table.rows.isEmpty()) {
                 Text(f.emptyMessage ?: "Waiting for timing rows…", style = Type.footnote, modifier = Modifier.padding(12.dp))
             } else {
-                TimingTowerContents(timing, f.table.rows, f.header, f.table.tyres, f.table.speeds,
-                    f.onTop, f.speedUnit, f.tvLayout, rendererMode = OverlayRendererMode.fromPreference(
-                        receiverRendererPreference(LocalContext.current))) { onDriver(it, if(f.explicitMapPolicy)CastDriverSelectionPolicy.TOWER else CastDriverSelectionPolicy.LEGACY) }
+                val scene=LocalPlanJScene.current
+                val vector=scene?.vector
+                val backend=vector?.tower
+                val legacy=OverlayRendererMode.fromPreference(receiverRendererPreference(LocalContext.current))
+                val content:@Composable ()->Unit={
+                    TimingTowerContents(timing, f.table.rows, f.header, f.table.tyres, f.table.speeds,
+                        f.onTop, f.speedUnit, f.tvLayout, rendererMode=backend?.rendererMode()?:legacy,
+                        rowOffscreen=vector?.rowOffscreen?:true) { onDriver(it, if(f.explicitMapPolicy)CastDriverSelectionPolicy.TOWER else CastDriverSelectionPolicy.LEGACY) }
+                }
+                if(scene!=null&&backend==PlanJProfileRegistry.TowerBackend.HWUI){
+                    PlanJEmbeddedHwui("tower",scene,"HWUI","pitwall_receiver rowOffscreen=${vector.rowOffscreen}",content=content)
+                }else content()
             }
         }
     }
@@ -163,7 +231,10 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
     val mapTargets:(@Composable (List<Pair<String,Offset>>)->Unit)?=if(allowMap){{ targets ->
         DriverTargets(targets){if(latestAllow.value)onDriver(it,CastDriverSelectionPolicy.MAP)}
     }}else null
-    val rendererMode = OverlayRendererMode.fromPreference(receiverRendererPreference(context))
+    val scene=LocalPlanJScene.current
+    val vector=scene?.vector
+    val legacy=OverlayRendererMode.fromPreference(receiverRendererPreference(context))
+    val rendererMode=vector?.map?.rendererMode()?:legacy
     if (frame.mapMode == MapMode.EDGE) {
         EdgeDrawingContent(timing, canvasWidth * scale, canvasHeight * scale,
             with(density) { 30.dp.toPx() }, 0f, frame.mapOpacity, frame.utcMs + position - frame.positionMs,
@@ -179,14 +250,23 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
                 val centre = Offset((left + right) / 2 * scale, (top + bottom) / 2 * scale)
                 val radius = (min(right - left, bottom - top) / 2 - LABEL_ROOM.value * frame.density).coerceAtLeast(1f) * scale
                 PitCircleDrawing(timing, frame.circle, p.width * scale, p.height * scale, centre, radius,
-                    frame.mapOpacity, rendererMode = rendererMode) { targets ->
+                    frame.mapOpacity, rendererMode = legacy) { targets ->
                     if(allowMap)DriverTargets(targets) { if(latestAllow.value)onDriver(it,CastDriverSelectionPolicy.PIT) }
                 }
-            } else TrackDrawingContent(timing, p.width * scale, p.height * scale, frame.mapRotation,
-                frame.mapOpacity, frame.dotSize, frame.labelSize, frame.utcMs + position - frame.positionMs,
-                cars, frame.stop, frame.flags, frame.leader,
-                motion = motion, nativeRequested = nativeRequested,
-                rendererMode = rendererMode,targets=mapTargets)
+            } else {
+                val content:@Composable ()->Unit={
+                    TrackDrawingContent(timing, p.width * scale, p.height * scale, frame.mapRotation,
+                        frame.mapOpacity, frame.dotSize, frame.labelSize, frame.utcMs + position - frame.positionMs,
+                        cars, frame.stop, frame.flags, frame.leader,
+                        motion = motion, nativeRequested = nativeRequested,
+                        rendererMode = rendererMode,
+                        foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE)TrackForegroundMode.RETAINED else TrackForegroundMode.FULL,
+                        targets=mapTargets)
+                }
+                if(scene!=null&&vector?.mapHosted==true){
+                    PlanJEmbeddedHwui("map",scene,"HWUI_MAP","pitwall_receiver painter=${vector.map}",content=content)
+                }else content()
+            }
             if (cars.isEmpty() && frame.message != null) {
                 Text(frame.message, style = Type.footnote, modifier = Modifier.align(Alignment.BottomCenter))
             }
