@@ -31,7 +31,7 @@ internal fun towerRegionVisualKeys(
 ): TowerRegionVisualKeys = TowerRegionVisualKeys(
     base = TowerRegionVisualKeys.Base(
         name = prepared.name, position = prepared.position,
-        positionChange = state.positionChange,
+        positionChange = prepared.positionChange,
         retired = state.retired, inPit = state.inPit, selected = highlight,
         teamColor = driver?.color, gear = prepared.gearText, speed = prepared.speed,
         lastLap = prepared.lastLap, bestLap = prepared.bestLap,

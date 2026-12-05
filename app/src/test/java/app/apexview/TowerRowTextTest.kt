@@ -59,4 +59,19 @@ class TowerRowTextTest {
         cache.endFrame()
         assertTrue(TowerAccessibilitySummary.prepare("VER",state,null).contains("In pit"))
     }
+    @Test fun nonRaceDoesNotShowRaceGainsOrImplausibleLastLap(){
+        val state=CardState(3,emptyList(),emptyList(),null,SectorCell("7:20.210",Pace.YELLOW),null,false,
+            bestLap=SectorCell("1:24.980",Pace.GREEN),positionChange=2)
+        val qualifying=TowerRowText.prepare("LEC",state,0,0,Settings.KMH,showPitInLast=false)
+        assertEquals("–",qualifying.lastLap)
+        assertEquals("1:24.980",qualifying.bestLap)
+        assertEquals(null,qualifying.positionChange)
+        val race=TowerRowText.prepare("LEC",state,0,0,Settings.KMH)
+        assertEquals("7:20.210",race.lastLap)
+        assertEquals(2,race.positionChange)
+        assertTrue(TowerTimedLapPolicy.plausible(SectorCell("1:24.980",Pace.GREEN)))
+        assertTrue(TowerTimedLapPolicy.plausible(SectorCell("84.980",Pace.GREEN)))
+        assertTrue(!TowerTimedLapPolicy.plausible(SectorCell("7:20.210",Pace.YELLOW)))
+        assertTrue(!TowerTimedLapPolicy.plausible(SectorCell("1:99.000",Pace.YELLOW)))
+    }
 }

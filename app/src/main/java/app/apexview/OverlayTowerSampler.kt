@@ -15,6 +15,7 @@ internal class OverlayTowerSampler(
 ) {
     private data class LapSnapshot(val source: DriverLaps, val index: Int, val row: Pair<String, CardState>)
     private val rowCache = HashMap<String, LapSnapshot>()
+    private val timedLaps=TowerTimedLapHistory()
     private val sectorNormalizer = TowerSectorNormalizer(nativeRequested)
     private val scratchSectors = HashMap<String, List<SectorCell?>>()
     private val lapEntries = timing.laps.entries.toList()
@@ -35,7 +36,7 @@ internal class OverlayTowerSampler(
 
     /** Position-only and circuit-only publications can keep the native indices and row cache. */
     fun updateSource(next: SessionTiming): Boolean {
-        if (timing.laps !== next.laps || timing.tyres !== next.tyres || timing.weather !== next.weather)
+        if (timing.isRace!=next.isRace || timing.laps !== next.laps || timing.tyres !== next.tyres || timing.weather !== next.weather)
             return false
         if (timing !== next) {
             timing = next
@@ -60,7 +61,8 @@ internal class OverlayTowerSampler(
             }
             val cached = rowCache[number]
             val row = if (cached?.source === source && cached.index == index) cached.row else {
-                val value = requireNotNull(source.atSnapshot(index, now))
+                val raw = requireNotNull(source.atSnapshot(index, now))
+                val value = timedLaps.state(number,source,index,raw,timing.isRace)
                 (number to value).also { rowCache[number] = LapSnapshot(source, index, it) }
             }
             scratchRows += row

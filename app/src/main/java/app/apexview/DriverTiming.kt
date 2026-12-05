@@ -37,6 +37,66 @@ data class CardState(
     val stopped: Boolean = false,
 )
 
+/**
+ * Non-race LAST is a timed-lap display, not elapsed pit/out-lap time.
+ * Use the same 40–240 second plausibility window as DriverLaps.lapWindows.
+ * This is a display sanity rule, not an FIA lap-deletion or validity verdict.
+ * Never replace LAST with BEST or a future lap.
+ */
+internal object TowerTimedLapPolicy {
+    private val format=Regex("(?:(\\d{1,2}):([0-5]\\d)|([0-9]{1,3}))\\.([0-9]{3})")
+    fun plausible(cell:SectorCell?):Boolean {
+        val text=cell?.time?:return false
+        val m=format.matchEntire(text.trim())?:return false
+        val seconds=if(m.groupValues[1].isNotEmpty())
+            m.groupValues[1].toLong()*60+m.groupValues[2].toLong()
+        else m.groupValues[3].toLong()
+        return seconds*1000+m.groupValues[4].toLong() in 40_000L..240_000L
+    }
+    fun display(state:CardState,race:Boolean):String = when{
+        state.retired -> "OUT"
+        state.stopped -> "STOP"
+        race&&state.inPit -> "PIT"
+        race||plausible(state.lastLap) -> state.lastLap?.time?.ifBlank{"–"}?:"–"
+        else -> "–"
+    }
+}
+
+/** One worker-owned cursor per driver; a repeated invalid interval is
+ * searched once. Bounded lookback cannot manufacture a last lap if a preview
+ * or live subscription omits prior history. Backward seeks never use future data. */
+internal class TowerTimedLapHistory {
+    private data class Interval(val source:DriverLaps,val from:Int,val through:Int,val last:SectorCell?)
+    private val intervals=HashMap<String,Interval>()
+    fun state(number:String,source:DriverLaps,index:Int,raw:CardState,race:Boolean):CardState{
+        if(race)return raw
+        val lap=raw.lastLap
+        val chosen=if(lap==null||TowerTimedLapPolicy.plausible(lap))lap else {
+            val old=intervals[number]?.takeIf{it.source===source&&index>=it.from}
+            if(old!=null&&index<=old.through)old.last else {
+                var i=index-1
+                val limit=maxOf(0,index-4096)
+                var result:SectorCell?=null
+                var from=index
+                while(i>=limit){
+                    if(old!=null&&i in old.from..old.through){
+                        result=old.last;from=old.from;break
+                    }
+                    val candidate=source.states[i].lastLap
+                    if(candidate==null)break
+                    if(TowerTimedLapPolicy.plausible(candidate)){
+                        result=candidate;break
+                    }
+                    from=i;i--
+                }
+                intervals[number]=Interval(source,from,index,result)
+                result
+            }
+        }
+        return if(raw.positionChange==null&&chosen===lap)raw else raw.copy(lastLap=chosen,positionChange=null)
+    }
+}
+
 /** The tower shows a single lap. A previous sector supplies only the strip's width. */
 internal fun CardState.towerSector(index: Int): SectorCell? {
     val current = sectors.getOrNull(index)

@@ -700,7 +700,7 @@ fun TowerRow(
                     style = cell.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                     textAlign = TextAlign.End,
                 )
-                state.positionChange?.takeIf { it != 0 }?.let { change ->
+                state.positionChange?.takeIf { timing.isRace && it != 0 }?.let { change ->
                     val gained = change > 0
                     Text(
                         "${if (gained) "▲" else "▼"}${if (gained) change else -change}",
@@ -748,7 +748,7 @@ fun TowerRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("LAST", style = cell.copy(fontSize = 6.sp, color = Ink.secondary), modifier = Modifier.width(19.dp))
                 Text(
-                    when { state.retired -> "OUT"; state.stopped -> "STOP"; state.inPit && timing.isRace -> "PIT"; else -> last?.time?.ifBlank { "–" } ?: "–" },
+                    TowerTimedLapPolicy.display(state,timing.isRace),
                     style = cell.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (state.inPit && timing.isRace) Color(0xFFFF453A) else lapColor(last?.pace)),
                     maxLines = 1,
                 )

@@ -212,4 +212,26 @@ class OverlayTowerSamplerTest {
         assertEquals("SOFT", earlier.tyres.getValue("44")?.compound)
         assertEquals(260, earlier.speeds.getValue("44").first)
     }
+    @Test fun qualifyingLastLapRetainsPriorPlausibleTimeWithoutLeakingFutureLaps(){
+        fun row(rank:Int,time:String?,pit:Boolean=false)=DriverLaps.Snapshot(rank,emptyList(),emptyList(),
+            time?.let{SectorCell(it,Pace.YELLOW)},null,pit,null,null,bestLap=SectorCell("1:24.980",Pace.GREEN))
+        val history=DriverLaps(longArrayOf(1000L,2000L,3000L,4000L,5000L),
+            listOf(row(5,"7:20.210"),row(4,"1:26.123"),row(3,"7:20.210",true),row(2,"7:20.210"),row(1,"1:25.999")),longArrayOf())
+        val q=SessionTiming(type="Qualifying",drivers=emptyMap(),tracks=emptyMap(),states=emptyMap(),
+            outline=floatArrayOf(),hasStartFinish=false,corners=emptyList(),startUtcMs=1000L,laps=mapOf("16" to history))
+        val sampler=OverlayTowerSampler(q)
+        fun at(utc:Long)=sampler.sample(utc).rows.single().second
+        assertEquals(null,at(1000).lastLap)
+        assertEquals("1:26.123",at(2000).lastLap?.time)
+        val pit=at(3000)
+        assertTrue(pit.inPit)
+        assertEquals("1:26.123",pit.lastLap?.time)
+        assertEquals(null,pit.positionChange)
+        assertEquals("1:26.123",at(4000).lastLap?.time)
+        assertEquals("1:25.999",at(5000).lastLap?.time)
+        assertEquals(null,at(1000).lastLap)
+        assertEquals("1:26.123",at(4000).lastLap?.time)
+        assertEquals("7:20.210",history.at(3000)?.lastLap?.time)
+        assertEquals(2,history.at(3000)?.positionChange)
+    }
 }

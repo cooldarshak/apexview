@@ -81,7 +81,7 @@ internal fun TvTowerRow(
     }
     // runningMs changes without changing any tower text. Keep formatting
     // tied to the exact visible inputs, not the full timing snapshot.
-    val content = remember(number, driver?.tla, state.position, state.retired, state.stopped,
+    val content = remember(number, driver?.tla, state.position, state.positionChange, state.retired, state.stopped,
         state.inPit, state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader,
         kmh, gear, speedUnit, sectorsForDraw, showPitInLast, preparedText) {
         Trace.beginSection("PitwallTowerTextPrepare")
@@ -180,16 +180,12 @@ internal data class TowerRowText(
     val name: String, val lastLap: String, val bestLap: String, val position: String,
     val interval: String, val leader: String, val gearText: String, val speed: String,
     val sectors: List<SectorCell?>,
+    val positionChange:Int?=null,
 ) {
     companion object {
         fun prepare(name: String, state: CardState, kmh: Int?, gear: Int?, speedUnit: String,
             normalizedSectors: List<SectorCell?>? = null, showPitInLast:Boolean=true): TowerRowText {
-            val lastLap = when {
-                state.retired -> "OUT"
-                state.stopped -> "STOP"
-                state.inPit && showPitInLast -> "PIT"
-                else -> state.lastLap?.time?.ifBlank { "–" } ?: "–"
-            }
+            val lastLap = TowerTimedLapPolicy.display(state,showPitInLast)
             val bestLap = state.bestLap?.time?.ifBlank { "–" } ?: "–"
             val position = state.position?.toString() ?: "–"
             val interval = state.ahead ?: "–"
@@ -198,7 +194,7 @@ internal data class TowerRowText(
             val speed = kmh?.let { speedIn(it, speedUnit).toString() } ?: "–"
             val sectors = normalizedSectors ?: (0..2).map(state::towerSector)
             // The live TalkBack summary is prepared separately from stable row fields.
-            return TowerRowText(name, lastLap, bestLap, position, interval, leader, gearText, speed, sectors)
+            return TowerRowText(name, lastLap, bestLap, position, interval, leader, gearText, speed, sectors,state.positionChange.takeIf{showPitInLast})
         }
     }
 }
@@ -207,7 +203,7 @@ internal data class TowerRowText(
  * and running-lap milliseconds do not change the actual tower text. */
 internal class TowerVisibleTextCache(private val maxRows: Int = 32, private val showPitInLast:Boolean=true) {
     init { require(maxRows > 0) }
-    private data class Input(val name: String, val position: Int?, val retired: Boolean,
+    private data class Input(val name: String, val position: Int?, val positionChange:Int?, val retired: Boolean,
         val stopped: Boolean, val inPit: Boolean, val lastLap: String?, val bestLap: String?,
         val ahead: String?, val leader: String?, val kmh: Int?, val gear: Int?, val speedUnit: String,
         val normalized: List<SectorCell?>?, val current: List<SectorCell?>?, val previous: List<SectorCell?>?)
@@ -219,7 +215,7 @@ internal class TowerVisibleTextCache(private val maxRows: Int = 32, private val 
     fun prepare(number: String, name: String, state: CardState, kmh: Int?, gear: Int?,
         speedUnit: String, normalized: List<SectorCell?>?): TowerRowText {
         visible.add(number)
-        val input = Input(name, state.position, state.retired, state.stopped, state.inPit,
+        val input = Input(name, state.position, state.positionChange.takeIf{showPitInLast}, state.retired, state.stopped, state.inPit,
             state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, kmh, gear,
             speedUnit, normalized, if (normalized == null) state.sectors else null,
             if (normalized == null) state.lapSectors else null)
@@ -287,7 +283,7 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
                 )
             }
             if(basePart==-1 || basePart==1) {
-            val delta = state.positionChange ?: 0
+            val delta = content.positionChange ?: 0
             label(position, 9f, if (delta == 0) mid else upper,
                 12f, 18f, bold = true, centered = true)
             if (delta != 0) {
