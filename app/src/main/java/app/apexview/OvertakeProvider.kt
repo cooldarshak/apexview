@@ -54,6 +54,7 @@ internal object OvertakeProvider {
 internal class OvertakeHintLog{
     private val hints=LinkedHashSet<OvertakeHint>()
     private var cached:List<OvertakeHint>?=null
+    fun clear(){hints.clear();cached=null}
     fun add(json:JSONObject){
         OvertakeProvider.read(json).forEach{
             if(hints.add(it)){cached=null;if(hints.size>2048)hints.remove(hints.first())}

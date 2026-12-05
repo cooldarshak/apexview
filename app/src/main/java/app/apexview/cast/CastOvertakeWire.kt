@@ -53,14 +53,19 @@ internal class CastOvertakePublication {
             clear();key=owner;this.options=options;engine=OvertakeEngine(options);sampler=OvertakeFrameSampler()
         }
         val localEngine=requireNotNull(engine);val localSampler=requireNotNull(sampler)
-        val next=withContext(Dispatchers.Default){
+        val batchResult=withContext(Dispatchers.Default){
             val batch=localSampler.through(timing,utc,native,localEngine)
             if(batch==null||!localEngine.allowed(batch.frame.condition)){localEngine.reset();localSampler.reset();null}
-            else batch.events
+            else batch
         }
-        if(next==null){recent.clear();return null}
-        recent.removeAll{position-it.utc !in 0..2000L}
-        next.forEach{event->recent+=event.copy(utc=position+(event.utc-utc))}
+        if(batchResult==null){recent.clear();return null}
+        recent.removeAll{position-it.utc !in 0..2000L||
+            (it.kind==OvertakeKind.PREDICTION&&!overtakeStillBattling(it,batchResult.frame))}
+        batchResult.events.forEach{event->
+            if(event.kind==OvertakeKind.CONFIRMED)recent.removeAll{
+                it.kind==OvertakeKind.PREDICTION&&it.driver==event.driver&&it.opponent==event.opponent}
+            recent+=event.copy(utc=position+(event.utc-utc))
+        }
         recent.sortWith(compareByDescending<OvertakeEvent>{it.kind==OvertakeKind.CONFIRMED}.thenByDescending{it.utc})
         while(recent.size>16)recent.removeAt(recent.lastIndex)
         return CastOvertakeWire.Payload(options.size,options.opacity,options.sound,recent.toList())

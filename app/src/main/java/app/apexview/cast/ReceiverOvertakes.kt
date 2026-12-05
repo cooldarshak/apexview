@@ -8,12 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import app.apexview.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 
-/** The receiver evaluates media-position eligibility using its own player.
- * Repeated network frames cannot restart a visible cell. */
 @Composable
 internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:()->Boolean,modifier:Modifier){
     if(!LocalView.current.isHardwareAccelerated)return
@@ -21,53 +20,40 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
     val currentReady by rememberUpdatedState(ready)
     BoxWithConstraints(modifier,contentAlignment=Alignment.TopCenter){
         val payload=state.frame?.overtakes
-        val capacity=(maxWidth.value/(145f*(payload?.size?:100)/100f).coerceAtLeast(110f)).toInt().coerceIn(1,3)
+        val fit=overtakeStripFit(maxWidth.value,payload?.size?:100,LocalDensity.current.fontScale)
+        val capacity=fit.capacity
         var visible by remember(state,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
         LaunchedEffect(state,capacity){
-            val queue=OvertakeQueue(capacity)
-            val seen=LinkedHashSet<OvertakeEvent>()
-            var epoch:Long?=null
-            var primed=false
+            val model=OvertakeReceiverPresentation(capacity)
             var lastTone:Long?=null
             var last=emptyList<OvertakeQueue.Visible>()
             var tone:ToneGenerator?=null
             try{
-                snapshotFlow{state.frame to currentReady()}.collect{(frame,readyNow)->
-                    val data=frame?.overtakes
-                    if(frame==null||data==null||!readyNow||epoch!=state.clockEpoch){
-                        queue.reset();visible=emptyList();last=emptyList();primed=false
-                        if(epoch!=state.clockEpoch){seen.clear();epoch=state.clockEpoch}
-                        if(frame==null||data==null||!readyNow)return@collect
-                    }
-                    val now=currentPosition();val elapsed=SystemClock.elapsedRealtime()
-                    if(!primed){
-                        data.events.filter{it.utc<=now}.forEach{seen.add(it)};primed=true
-                    }
-                    val fresh=data.events.filter{now-it.utc in 0..2000L&&seen.add(it)}
-                    while(seen.size>128)seen.remove(seen.first())
-                    queue.offer(fresh)
-                    val next=queue.advance(now,elapsed)
-                    if(next!=last){
-                        val play=data.sound&&next.any{v->last.none{it.id==v.id}}
-                        last=next;visible=next
-                        if(play&&(lastTone?.let{elapsed-it>=250}!=false))runCatching{
-                            lastTone=elapsed
-                            val generator=tone?:ToneGenerator(AudioManager.STREAM_MUSIC,20).also{tone=it}
-                            generator.startTone(ToneGenerator.TONE_PROP_BEEP,70)
+                snapshotFlow{Triple(state.frame?.overtakes,state.clockEpoch,currentReady())}.collectLatest{(data,epoch,readyNow)->
+                    do {
+                        val elapsed=SystemClock.elapsedRealtime()
+                        val next=model.update(data?.events,currentPosition(),elapsed,epoch,readyNow&&currentReady())
+                        if(next!=last){
+                            val play=data?.sound==true&&next.any{v->last.none{it.id==v.id}}
+                            last=next;visible=next
+                            if(play&&(lastTone?.let{elapsed-it>=250}!=false))runCatching{
+                                lastTone=elapsed
+                                val generator=tone?:ToneGenerator(AudioManager.STREAM_MUSIC,20).also{tone=it}
+                                generator.startTone(ToneGenerator.TONE_PROP_BEEP,70)
+                            }
                         }
-                    }
+                        if(!model.needsTick||!currentReady())break
+                        // Wake only for in-flight events, on the receiver's own
+                        // playhead; do not need another network packet to fire.
+                        val untilExpiry=next.minOfOrNull{it.since+1000L-elapsed}?:100L
+                        delay(untilExpiry.coerceIn(1L,100L))
+                    }while(true)
                 }
             }finally{tone?.release();visible=emptyList()}
         }
-        visible.forEach{item->key(item.id){
-            LaunchedEffect(item.id,item.since){
-                delay((1000L-(SystemClock.elapsedRealtime()-item.since)).coerceAtLeast(0))
-                visible=visible.filterNot{it.id==item.id}
-            }
-        }}
         if(payload!=null&&visible.isNotEmpty()&&currentReady()){
             OvertakeStrip(visible,state.geometry?.timing?.drivers.orEmpty(),
-                OvertakeOptions(size=payload.size,opacity=payload.opacity,sound=payload.sound),false)
+                OvertakeOptions(size=fit.size,opacity=payload.opacity,sound=payload.sound),false)
         }
     }
 }

@@ -77,7 +77,7 @@ internal class OvertakeFrameSampler {
             return Batch(frame,emptyList())
         }
         if(target-prior<100L)return last?.let{Batch(it,emptyList())}
-        var cursor=prior
+        var cursor:Long=prior
         val events=ArrayList<OvertakeEvent>()
         while(target-cursor>=100L){
             cursor+=100L

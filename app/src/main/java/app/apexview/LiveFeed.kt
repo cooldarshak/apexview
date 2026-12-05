@@ -189,7 +189,7 @@ class LiveTimingFeed(
                 if (count.has("CurrentLap")) currentLap = count.optInt("CurrentLap")
                 if (count.has("TotalLaps")) totalLaps = count.optInt("TotalLaps")
             }
-            "OvertakeSeries" -> if (data is JSONObject) overtakeHints.add(data)
+            "OvertakeSeries" -> if (overtakesEnabled()&&data is JSONObject) overtakeHints.add(data)
             "TimingData" -> {
                 append(timingLines, start, utc, data, opening)
                 if(overtakesEnabled()&&data is JSONObject)overtakeHistory.accept(data,utc,subscriptionSnapshot,true)
@@ -385,7 +385,7 @@ class LiveTimingFeed(
                 if(overtakesEnabled()){
                     it.overtakeHints=overtakeHints.snapshot()
                     it.overtakeLiveRows=overtakeHistory.snapshot()
-                }else overtakeHistory.clear()
+                }else {overtakeHistory.clear();overtakeHints.clear()}
             }
             if(overtakesEnabled())it.overtakeRestrictions=runCatching{
                 archive.parseOvertakeRestrictions(meta.control,start)

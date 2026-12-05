@@ -173,22 +173,28 @@ internal class OvertakeQueue(private val capacity: Int) {
         pending.sortWith(compareByDescending<OvertakeEvent>{it.kind==OvertakeKind.CONFIRMED}.thenBy{it.utc})
         while(pending.size>16){pending.removeAt(pending.lastIndex);overflow++}
     }
-    private fun stillBattling(e:OvertakeEvent,frame:OvertakeFrame):Boolean{
-        val a=frame.cars.firstOrNull{it.id==e.driver&&it.active}?:return false
-        val b=frame.cars.firstOrNull{it.id==e.opponent&&it.active}?:return false
-        return a.rank==b.rank+1&&a.gapUtc?.let{frame.utc-it in 0..2500L}==true&&a.gap?.let{it<=(e.gap?:0)+50}==true&&
-            abs(a.distance-b.distance)<=.045&&a.distance<=b.distance+.001
+    fun withdrawPredictions(eligible:List<OvertakeEvent>){
+        val count=pending.size
+        pending.removeAll{it.kind==OvertakeKind.PREDICTION&&it !in eligible}
+        expired+=count-pending.size
     }
     fun advance(media:Long,now:Long,frame:OvertakeFrame?=null):List<Visible>{
         active.removeAll{now-it.since>=1000}
         val n=pending.size
         pending.removeAll{e->
             media-e.utc !in 0..2000 || (e.kind==OvertakeKind.PREDICTION && frame!=null &&
-                !stillBattling(e,frame))
+                !overtakeStillBattling(e,frame))
         }
         expired+=n-pending.size
         while(active.size<capacity.coerceIn(1,3)&&pending.isNotEmpty())
             active+=Visible(++serial,pending.removeAt(0),now)
         return active.toList()
     }
+}
+
+internal fun overtakeStillBattling(e:OvertakeEvent,frame:OvertakeFrame):Boolean{
+    val a=frame.cars.firstOrNull{it.id==e.driver&&it.active}?:return false
+    val b=frame.cars.firstOrNull{it.id==e.opponent&&it.active}?:return false
+    return a.rank==b.rank+1&&a.gapUtc?.let{frame.utc-it in 0..2500L}==true&&a.gap?.let{it<=(e.gap?:0)+50}==true&&
+        abs(a.distance-b.distance)<=.045&&a.distance<=b.distance+.001
 }

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +45,17 @@ internal fun OvertakeSettingsPanel(app:AppState){
             supportingText={Text("0.001–5.000 seconds. Current: "+OvertakeGap.format(o.thresholdMs)+"s")})
         TextButton(onClick={value?.let{update(o.copy(thresholdMs=it));input=OvertakeGap.format(it)}},
             enabled=value!=null){Text("Apply interval")}
+        if(app.isTv){
+            // DPAD-only editing can reach every integer millisecond without IME.
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                listOf(-10,-1,1,10).forEach{step->
+                    val candidate=(value?:o.thresholdMs)+step
+                    TextButton(onClick={input=OvertakeGap.format(candidate)},enabled=candidate in 1..5000){
+                        Text((if(step>0)"+" else "")+step+" ms")
+                    }
+                }
+            }
+        }
     }
     PlayerSwitchRow("Confirmed overtakes",o.confirmed){update(o.copy(confirmed=it))}
     PlayerSwitchRow("Include safety car",o.sc){update(o.copy(sc=it))}
@@ -83,8 +95,9 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
     val o=app.settings.overtakeOptions
     if(!o.enabled||app.inPip||app.timing==null||!LocalView.current.isHardwareAccelerated)return
     BoxWithConstraints(modifier,contentAlignment=Alignment.TopCenter){
-        val effective=o.copy(size=minOf(o.size,(maxWidth.value/1.5f).toInt().coerceAtLeast(60)))
-        val capacity=((maxWidth.value-14f)/(155f*effective.size/100f).coerceAtLeast(105f)).toInt().coerceIn(1,3)
+        val fit=overtakeStripFit(maxWidth.value,o.size,LocalDensity.current.fontScale)
+        val effective=o.copy(size=fit.size)
+        val capacity=fit.capacity
         val clock=rememberMapTimeState(app)
         val owner=app.timing?.let{timingOverlayKey(app.timingOverlayOwner,it,it.radioBase,it.live,it.startUtcMs)}
         var visible by remember(owner,o,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
@@ -118,7 +131,7 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
                         android.util.Log.i("PitwallOvertake","PLAN_O shown="+newly.size+" predicted="+engine.predictions+
                             " confirmed="+engine.confirmations+" provider="+engine.providerMatches+
                             " suppressed="+engine.suppressed+" expired="+queue.expired+" overflow="+queue.overflow+
-                            " mediaUtc="+tick.utc+" renderer=HWUI")
+                            " mediaUtc="+tick.utc+" eventAgeMs="+newly.maxOf{tick.utc-it.event.utc}+" renderer=HWUI")
                         if(o.sound&&!baked&&(lastSound?.let{now-it>=250}!=false)){
                             lastSound=now
                             runCatching{val generator=tone?:ToneGenerator(AudioManager.STREAM_MUSIC,20).also{tone=it}
@@ -161,9 +174,9 @@ internal fun OvertakeStrip(items:List<OvertakeQueue.Visible>,drivers:Map<String,
         Text(heading,fontSize=(9f*f).sp,color=Color(0xffc6cbd4),fontWeight=FontWeight.SemiBold,maxLines=1)
         Row(verticalAlignment=Alignment.CenterVertically){
             items.forEachIndexed{i,item->
-                if(i>0)Box(Modifier.padding(horizontal=3.dp).width(1.dp).height((30f*f).dp)
-                    .background(Color.White.copy(alpha=.2f)))
                 key(item.id){
+                    if(i>0)Box(Modifier.padding(horizontal=3.dp).width(1.dp).height((30f*f).dp)
+                        .background(Color.White.copy(alpha=.2f)))
                     val alpha=remember{Animatable(if(preview)1f else 0f)}
                     LaunchedEffect(item.id,preview){
                         if(!preview){alpha.animateTo(1f,tween(120));delay(700);alpha.animateTo(0f,tween(180))}

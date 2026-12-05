@@ -72,6 +72,7 @@ class PitwallReceiverActivity : ComponentActivity() {
     private var active by mutableStateOf(false)
     private var generation by mutableIntStateOf(0)
     private var player: ExoPlayer? by mutableStateOf(null)
+    private var overtakePlaying by mutableStateOf(false)
     private var receiverTrackSelector: androidx.media3.exoplayer.trackselection.DefaultTrackSelector? = null
     // Context is not attached during Activity field initialization.
     // Restore per-TV caption preferences only after super.onCreate().
@@ -981,7 +982,9 @@ class PitwallReceiverActivity : ComponentActivity() {
                 if (state == Player.STATE_READY) liveWindowRecovery.ready() else liveWindowRecovery.notReady()
                 if (state == Player.STATE_ENDED) stopPlayback()
             }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (player === next) sendPlayback() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player === next) { overtakePlaying=isPlaying; sendPlayback() }
+            }
         })
         next.trackSelectionParameters = next.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1215,7 +1218,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                                         Log.i("PitwallReceiver", "TIMING_UI_DRAWN rows=$rows cars=$cars")
                                     }
                                 }
-                            }, nativeRequested = captionSettings.nativeRustStitching, playbackReady = { player === current && current.isPlaying })
+                            }, nativeRequested = captionSettings.nativeRustStitching, playbackReady = { active && player === current && overtakePlaying && current.isPlaying })
                             }
                         }
                     } else AndroidView(factory = { PlayerView(it).apply {
