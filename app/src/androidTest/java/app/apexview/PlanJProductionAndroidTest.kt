@@ -192,8 +192,7 @@ class PlanJProductionAndroidTest {
         gate.clear()
         assertFalse(gate.release())
         val context=InstrumentationRegistry.getInstrumentation().targetContext
-        // TV does not run the phone-only battery window timer.
-        if(isTvDevice(context))return
+        // Mains-powered TV must also execute timed diagnostic windows.
         kotlinx.coroutines.runBlocking(Dispatchers.Main){
             suspend fun waitFor(predicate:()->Boolean){
                 kotlinx.coroutines.withTimeout(20_000L){while(!predicate())kotlinx.coroutines.delay(100)}

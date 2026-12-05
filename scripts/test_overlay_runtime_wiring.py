@@ -33,6 +33,16 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("remember(state.sectors, state.lapSectors)", row)
         self.assertNotIn("remember(number, driver?.tla, state, tyre, kmh, gear, speedUnit)", row)
 
+    def test_tv_hit_sampling_is_worker_owned_and_remote_keys_are_not_compose_state(self):
+        track=source("TrackMap.kt")
+        self.assertIn("snapshotFlow{latestNow.value}.conflate().collect",track)
+        self.assertIn("withContext(Dispatchers.Default){sampler.sample(clock)}",track)
+        self.assertIn('rememberTvMapHitCars(app,timing,now,"tv-track-hit-position")',track)
+        self.assertIn('rememberTvMapHitCars(app,timing,now,"tv-edge-hit-position")',track)
+        self.assertIn("latestByNumber.value[number]",track)
+        self.assertIn("remote.down(event.nativeKeyEvent.isLongPress)",track)
+        self.assertNotIn("var remotePressed by remember",track)
+
     def test_map_animation_is_draw_phase_and_flags_are_not_recorded_every_frame(self):
         track = source("TrackMap.kt")
         self.assertEqual(track.count("rememberOverlayFlagPulse(flags.track.ending)"), 2)

@@ -16,6 +16,7 @@ import androidx.compose.ui.viewinterop.AndroidView
  * This is an embedded host, NOT independent SurfaceControl composition. */
 private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDrawProof):FrameLayout(context){
     private var epoch=0L
+    private var released=false
     private var queued=false
     private var presented=false
     private var commitCallback:Runnable?=null
@@ -24,7 +25,7 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
     private var commitPendingSince=0L
     private val retry=object:Runnable{
         override fun run(){
-            if(presented||!isAttachedToWindow||child==null)return
+            if(released||presented||!isAttachedToWindow||child==null||width<=0||height<=0)return
             if(attempts++>=120){
                 android.util.Log.w("PitwallOverlayPerf","EMBEDDED_HWUI_COMMIT_TIMEOUT epoch=$epoch size=${width}x$height painterReady=${proof.ready} accelerated=$isHardwareAccelerated pending=$queued attached=$isAttachedToWindow")
                 return
@@ -45,7 +46,7 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
                             // the SAME live host/root epoch; retirement still rejects
                             // all old callbacks. Never starve slow RenderThread commits.
                             main.post{
-                                if(current==epoch&&isAttachedToWindow&&child===v&&viewTreeObserver===tree&&!presented&&proof.ready){
+                                if(!released&&current==epoch&&isAttachedToWindow&&width>0&&height>0&&child===v&&viewTreeObserver===tree&&!presented&&proof.ready){
                                     if(onPresented()){
                                         presented=true;cancelProof()
                                     }
@@ -76,7 +77,18 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
     }
     override fun onAttachedToWindow(){
         super.onAttachedToWindow()
-        attempts=0;main.post(retry)
+        if(!released){attempts=0;main.post(retry)}
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+        super.onSizeChanged(w,h,oldw,oldh)
+        if(released||w==oldw&&h==oldh)return
+        // Old hardware commit callbacks and painter observations cannot prove
+        // the new geometry. Wait for the first real draw at its current size.
+        resetProof()
+        if(isAttachedToWindow&&w>0&&h>0)main.post(retry)
+    }
+    private fun resetProof(){
+        cancelProof();epoch++;presented=false;attempts=0;proof.reset();onInvalidated()
     }
     private fun cancelCommit(){
         commitCallback?.let{callback->observer?.takeIf{it.isAlive}?.unregisterFrameCommitCallback(callback)}
@@ -89,11 +101,12 @@ private class EmbeddedHwuiView(context:Context,private val proof:PlanJHostedDraw
         return handled
     }
     override fun onDetachedFromWindow(){
-        cancelProof();epoch++;presented=false;onInvalidated()
+        resetProof()
         super.onDetachedFromWindow()
     }
     fun release(){
-        cancelProof();epoch++;presented=false
+        if(released)return
+        released=true;resetProof()
         child?.disposeComposition();child=null;removeAllViews()
     }
 }

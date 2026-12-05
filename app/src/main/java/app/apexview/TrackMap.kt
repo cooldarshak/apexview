@@ -88,6 +88,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collect
+import androidx.compose.runtime.snapshotFlow
 
 /**
  * Maps archive coordinates onto a box. The track is turned to whichever angle lets it fill the
@@ -371,6 +376,23 @@ internal fun CarTargets(
     }
 }
 
+/** Remote press state is event-local, not observable Compose UI state. */
+internal class DriverRemotePress {
+    private var pressed=false
+    private var held=false
+    fun down(longPress:Boolean):Boolean{
+        if(!pressed){pressed=true;held=false}
+        if(longPress&&!held){held=true;return true}
+        return false
+    }
+    fun up(cancelled:Boolean):Boolean{
+        val click=pressed&&!held&&!cancelled
+        reset()
+        return click
+    }
+    fun reset(){pressed=false;held=false}
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun DriverFocusTargets(
@@ -383,24 +405,24 @@ internal fun DriverFocusTargets(
     proofFocused: ((Boolean) -> Unit)? = null,
 ) {
     val target = with(LocalDensity.current) { (half * 2).toDp() }
-    val latest = rememberUpdatedState(positions)
     val select = rememberUpdatedState(onTap)
     val hold = rememberUpdatedState(onHold)
-    positions.forEachIndexed { index, (number, _) ->
+    val byNumber=remember(positions){positions.toMap()}
+    val latestByNumber=rememberUpdatedState(byNumber)
+    positions.forEach { (number, _) ->
         key(number) {
             val interaction=rememberBakedInteractionSource("map-target:$number")
             val click=if(interaction==null)Modifier.combinedClickable(onLongClick={hold.value(number)}){select.value(number)}
                 else Modifier.combinedClickable(interactionSource=interaction,indication=null,
                     onLongClick={hold.value(number)}){select.value(number)}
-            var remotePressed by remember { mutableStateOf(false) }
-            var remoteHeld by remember { mutableStateOf(false) }
+            val remote=remember(number){DriverRemotePress()}
             Box(Modifier.offset {
-                val p = latest.value.getOrNull(index)?.second ?: Offset.Zero
+                val p = latestByNumber.value[number] ?: Offset.Zero
                 IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
             }.size(target).then(
                 if(proofFocus!=null&&number==proofNumber)Modifier.focusRequester(proofFocus) else Modifier
             ).onFocusChanged {
-                if(!it.isFocused){remotePressed=false;remoteHeld=false}
+                if(!it.isFocused)remote.reset()
                 if(number==proofNumber)proofFocused?.invoke(it.isFocused)
             }.onPreviewKeyEvent { event ->
                 // A remote OK key is not consistently translated into a click by
@@ -408,13 +430,11 @@ internal fun DriverFocusTargets(
                 if(event.key!=Key.DirectionCenter&&event.key!=Key.Enter&&event.key!=Key.NumPadEnter)return@onPreviewKeyEvent false
                 when(event.type){
                     KeyEventType.KeyDown->{
-                        if(!remotePressed){remotePressed=true;remoteHeld=false}
-                        if(event.nativeKeyEvent.isLongPress&&!remoteHeld){remoteHeld=true;hold.value(number)}
+                        if(remote.down(event.nativeKeyEvent.isLongPress))hold.value(number)
                         true
                     }
                     KeyEventType.KeyUp->{
-                        if(remotePressed&&!remoteHeld&&!event.nativeKeyEvent.isCanceled)select.value(number)
-                        remotePressed=false;remoteHeld=false
+                        if(remote.up(event.nativeKeyEvent.isCanceled))select.value(number)
                         true
                     }
                     else->false
@@ -762,6 +782,28 @@ private class LineMarks(timing: SessionTiming) {
     val finishLabel = if (together) "START · FINISH" else "FINISH"
 }
 
+/** TV hit-target history sampling is serialized on a worker, with latest
+ * clock coalescing. Moving markers retain their own draw/GL clock. Never
+ * move Compose measurement, View operations or a shared mutable cursor off main. */
+@Composable
+private fun rememberTvMapHitCars(app:AppState,timing:SessionTiming,now:Long,owner:String):List<Car>{
+    val session=timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs)
+    val epoch=app.hudClockEpoch
+    val native=app.settings.nativeRustStitching
+    val latestNow=rememberUpdatedState(now)
+    var cars by remember(app,session,epoch,owner){mutableStateOf<List<Car>>(emptyList())}
+    LaunchedEffect(timing,session,epoch,native,owner){
+        val sampler=withContext(Dispatchers.Default){
+            OverlayPositionSampler(timing,OverlayPerformanceProbe(owner),native)
+        }
+        snapshotFlow{latestNow.value}.conflate().collect{clock->
+            val next=withContext(Dispatchers.Default){sampler.sample(clock)}
+            if(app.hudClockEpoch==epoch)cars=next
+        }
+    }
+    return cars
+}
+
 /** Circuit outline, start and finish, turn numbers and the cars, fitted into a w x h box. */
 @Composable
 private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, height: Float, turn: Float) {
@@ -772,12 +814,14 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
         OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-track-draw-position"), app.settings.nativeRustStitching)
     }
     val cars = if (app.settings.mapDriverSelection || app.pitDriver != null) {
+        if(app.isTv)rememberTvMapHitCars(app,timing,now,"tv-track-hit-position") else {
         val hitSampler = remember(timing, app.settings.nativeRustStitching) {
             OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-track-position"), app.settings.nativeRustStitching)
         }
         remember(timing, now, hitSampler) {
             android.os.Trace.beginSection("PitwallMapCars")
             try { hitSampler.sample(now) } finally { android.os.Trace.endSection() }
+        }
         }
     } else emptyList()
     // The screen clock is read ONLY by the foreground Canvas draw lambda.
@@ -1567,12 +1611,14 @@ private fun EdgeMapContents(app:AppState,timing:SessionTiming,width:Float,height
         OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-edge-draw-position"), app.settings.nativeRustStitching)
     }
     val cars = if (app.settings.mapDriverSelection || app.pitDriver != null) {
+        if(app.isTv)rememberTvMapHitCars(app,timing,now,"tv-edge-hit-position") else {
         val hitSampler = remember(timing, app.settings.nativeRustStitching) {
             OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-edge-position"), app.settings.nativeRustStitching)
         }
         remember(timing, now, hitSampler) {
             android.os.Trace.beginSection("PitwallEdgeCars")
             try { hitSampler.sample(now) } finally { android.os.Trace.endSection() }
+        }
         }
     } else emptyList()
     // Live snapshots replace coordinate/state data, not the animation clock owner.

@@ -683,7 +683,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
     onRawPresented:(Boolean)->Unit={}, onNativeFailure: () -> Unit) {
     val options=LocalPlanIHudOptions.current
-    val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"||role=="track-full-raw"||role=="tower-full-raw"}
+    val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"||role=="track-full-raw"||role=="edge-full-raw"||role=="tower-full-raw"}
     val vector=scene?.vector
     val panel=if(role.startsWith("tower"))"tower" else "map"
     val rawReason=LocalPlanJRawReason.current

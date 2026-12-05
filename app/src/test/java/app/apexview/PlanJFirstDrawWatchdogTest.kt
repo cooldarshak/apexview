@@ -27,4 +27,31 @@ class PlanJFirstDrawWatchdogTest{
         assertNull(w.check(setOf("map"),setOf("map"),29998))
         assertEquals("map",w.check(setOf("map"),setOf("map"),29999))
     }
+    @Test fun hostedDrawProofNeverSurvivesSurfaceGeneration(){
+        val proof=PlanJHostedDrawProof(setOf("map","tower"))
+        proof.drawn("map");proof.drawn("tower")
+        assertTrue(proof.ready)
+        proof.reset()
+        assertFalse(proof.ready)
+        proof.drawn("tower")
+        assertFalse(proof.ready)
+        proof.drawn("map")
+        assertTrue(proof.ready)
+    }
+    @Test fun nativeRemotePressOnlyDispatchesOneTapOrHold(){
+        val press=DriverRemotePress()
+        assertFalse(press.down(false))
+        assertFalse(press.down(false))
+        assertTrue(press.up(false))
+        assertFalse(press.up(false))
+        assertFalse(press.down(false))
+        assertTrue(press.down(true))
+        assertFalse(press.down(true))
+        assertFalse(press.up(false))
+        assertFalse(press.down(false))
+        assertFalse(press.up(true))
+        assertFalse(press.down(false))
+        press.reset()
+        assertFalse(press.up(false))
+    }
 }
