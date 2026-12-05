@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import {decodeOvertakes,OvertakePresentation} from '../web/cast/overtake-receiver.mjs';
+const wire=(events)=>({version:1,size:100,opacity:90,sound:false,events});
+const pred=(a,b,pos)=>[0,a,b,pos,187,null,null,0];
+const pass=(a,b,pos)=>[1,a,b,pos,null,4,3,0];
+assert.equal(decodeOvertakes(undefined),null);
+assert.equal(decodeOvertakes(wire([pass('1','1',1000)])),null);
+assert.equal(decodeOvertakes(wire([[0,'1','44',1000,6000,null,null,0]])),null);
+assert.equal(decodeOvertakes(wire(Array.from({length:17},()=>pred('1','44',1000)))),null);
+const m=new OvertakePresentation();
+const payload=decodeOvertakes(wire([pred('1','44',1000)]));
+assert.equal(m.update(payload,1000,0,'a',true,3).length,0); // initial snapshot
+const fresh=decodeOvertakes(wire([pred('1','44',1100),pred('16','63',1100),pass('14','55',1100)]));
+let visible=m.update(fresh,1100,100,'a',true,3);
+assert.equal(visible.length,3);assert.equal(visible[0].kind,1);
+const since=visible.map(x=>x.since);
+assert.deepEqual(m.update(fresh,1300,300,'a',true,3).map(x=>x.since),since);
+assert.equal(m.update(fresh,2100,1100,'a',true,3).length,0);
+assert.equal(m.update(fresh,2100,1200,'a',false,3).length,0);
+assert.equal(m.update(fresh,2100,1300,'a',true,3).length,0);
+assert.equal(m.update(fresh,1100,1400,'b',true,3).length,0);
+const future=decodeOvertakes(wire([pass('1','44',1200)]));
+assert.equal(m.update(future,1150,1450,'b',true,3).length,0);
+assert.equal(m.update(future,1200,1500,'b',true,3).length,1);
+console.log('PLAN_O_WEB_RECEIVER_PASS: optional schema, multiple events, priority, one-second lifetime, pause, seek, future event');

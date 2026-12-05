@@ -294,6 +294,9 @@ jobs:
             --tests app.apexview.tiled.ArchiveCompositionStartupTest \
             --tests app.apexview.scene.ProducerRetirementTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest \
+            --tests app.apexview.OvertakeEngineTest \
+            --tests app.apexview.OvertakeProviderTest \
+            --tests app.apexview.cast.CastOvertakeWireTest \
             --tests app.apexview.LayoutsTest \
             --tests app.apexview.F1StyleLayoutTest \
             --tests app.apexview.ChromeLayoutPolicyTest \

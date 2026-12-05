@@ -347,7 +347,7 @@ object LiveConnection {
                     val token = TokenStore.load(context) ?: firstToken
                     try {
                         setStatus("Connecting to live timing…", actor)
-                        connectOnce(token, userAgent, actor)
+                        connectOnce(context, token, userAgent, actor)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -395,7 +395,7 @@ object LiveConnection {
     }
 
     /** One connection, until it closes. */
-    private suspend fun connectOnce(token: String, userAgent: String, actor: RecordingActor): Unit = kotlinx.coroutines.coroutineScope {
+    private suspend fun connectOnce(context: Context, token: String, userAgent: String, actor: RecordingActor): Unit = kotlinx.coroutines.coroutineScope {
         val owner = actor.owner
         val negotiated = withContext(Dispatchers.IO) { negotiate(token, userAgent) }
         val inbox = LiveFrameInbox()
@@ -427,6 +427,25 @@ object LiveConnection {
         val failed = AtomicBoolean(false)
         val overloaded = AtomicBoolean(false)
         val stateReceived = AtomicBoolean(false)
+        val prefs = context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
+        val optionalRequested = AtomicBoolean(false)
+        val optionalEnabled = AtomicBoolean(prefs.getBoolean("overtakePredictor",true) ||
+            prefs.getBoolean("overtakeConfirmed",true))
+        // Optional topic failure must never invalidate the core subscription
+        // or tear down the shared timing/recording connection.
+        fun requestOvertakes() {
+            if (!stateReceived.get() || !optionalEnabled.get() || !optionalRequested.compareAndSet(false,true)) return
+            val request = JSONObject().put("type",1).put("invocationId","plan-o")
+                .put("target","Subscribe").put("arguments",JSONArray().put(JSONArray(listOf("OvertakeSeries"))))
+            if(!socket.send(request.toString()+RS)) Log.w(TAG,"optional overtake subscription unavailable")
+        }
+        val optionListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if(key=="overtakePredictor"||key=="overtakeConfirmed"){
+                optionalEnabled.set(prefs.getBoolean("overtakePredictor",true)||prefs.getBoolean("overtakeConfirmed",true))
+                requestOvertakes()
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(optionListener)
         // Flush commands share the same FIFO as append and registration.
         // A disk failure invalidates subscribers and forces a new snapshot.
         val flusher = launch {
@@ -463,6 +482,7 @@ object LiveConnection {
                             1 -> if (stateReceived.get() && message.optString("target") == "feed") {
                                 val args = message.optJSONArray("arguments") ?: continue
                                 val data = args.opt(1) ?: continue
+                                if(args.optString(0)=="OvertakeSeries"&&!optionalEnabled.get())continue
                                 val update = Message(args.optString(0), data, parseUtc(args.optString(2)), false)
                                 if (!actor.inbox.offer(update.catchupChars) {
                                     if (!failed.get()) try { deliver(update, owner) }
@@ -481,6 +501,21 @@ object LiveConnection {
                                 }
                             }
                             3 -> {
+                                if(message.optString("invocationId")=="plan-o"){
+                                    if(message.optString("error").isNotEmpty()){
+                                        Log.i(TAG,"optional overtake topic unavailable; retaining core timing")
+                                        continue
+                                    }
+                                    if(optionalEnabled.get()){
+                                        val value=message.optJSONObject("result")?.optJSONObject("OvertakeSeries")
+                                            ?.let(OvertakeProvider::normalized)
+                                        if(value!=null){
+                                            val update=Message("OvertakeSeries",value,System.currentTimeMillis(),true)
+                                            actor.inbox.call(update.catchupChars){deliver(update,owner)}
+                                        }
+                                    }
+                                    continue
+                                }
                                 message.optString("error").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
                                 val state = message.optJSONObject("result") ?: continue
                                 Log.i(TAG, "subscribed: " + state.keys().asSequence().joinToString())
@@ -489,6 +524,7 @@ object LiveConnection {
                                     catch (failure: Exception) { recordingFailed(owner); throw failure }
                                 }
                                 stateReceived.set(true)
+                                requestOvertakes()
                                 setStatus(null, actor)
                             }
                             6 -> socket.send("""{"type":6}""" + RS)
@@ -502,6 +538,7 @@ object LiveConnection {
                 }
             }
         } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(optionListener)
             flusher.cancel()
             inbox.cancel()
             socket.cancel()
@@ -683,7 +720,7 @@ object LiveConnection {
     private const val HEADER = "#session\t"
     private val TOPICS = listOf(
         "Heartbeat", "Position.z", "CarData.z", "TimingData", "TimingDataF1", "DriverList", "SessionInfo", "SessionStatus", "RaceControlMessages",
-        "TeamRadio", "TimingAppData", "WeatherData", "TrackStatus", "LapCount", "ExtrapolatedClock", "OvertakeSeries",
+        "TeamRadio", "TimingAppData", "WeatherData", "TrackStatus", "LapCount", "ExtrapolatedClock",
     )
     private const val RECONNECT_MS = 5_000L
     private const val FLUSH_MS = 2_000L

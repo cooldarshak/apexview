@@ -1,6 +1,7 @@
 import {quads,fitScene} from './receiver-model.mjs';
 import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
 import {panelBounds,panelKey,paintTimingPanel} from './timing-receiver.mjs';
+import {OvertakePresentation} from './overtake-receiver.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#scene'),status=document.querySelector('#status');
 const gl=canvas.getContext('webgl',{alpha:false,preserveDrawingBuffer:false});
 const hudPanels=['tower','map'].map(kind=>({kind,canvas:document.querySelector('#timing-'+kind),ctx:null,key:'',count:null,last:-1}));
@@ -9,8 +10,69 @@ function hideHud(panel){
   if(!c.hidden){c.hidden=true;c.width=1;c.height=1;}
   panel.key='';panel.count=null;panel.last=-1;
 }
+const overtakePanel=document.querySelector('#overtakes'),overtakeHeading=document.querySelector('#overtake-heading'),
+  overtakeCells=document.querySelector('#overtake-cells'),overtakeModel=new OvertakePresentation();
+const eventNodes=new Map();
+let soundContext=null,lastTone=-Infinity;
+function hideOvertakes(reset=false){
+  if(reset)overtakeModel.reset();
+  else if(overtakeModel.primed||overtakeModel.pending.length||overtakeModel.visible.length)overtakeModel.suspend();
+  if(eventNodes.size){eventNodes.clear();overtakeCells?.replaceChildren();}
+  if(overtakePanel&&!overtakePanel.hidden)overtakePanel.hidden=true;
+}
+function eventTone(now){
+  if(now-lastTone<250)return;lastTone=now;
+  try{
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio)return;
+    soundContext??=new Audio();
+    if(soundContext.state!=='running')return;
+    const oscillator=soundContext.createOscillator(),gain=soundContext.createGain();
+    oscillator.frequency.value=760;gain.gain.value=.035;oscillator.connect(gain);gain.connect(soundContext.destination);
+    oscillator.start();oscillator.stop(soundContext.currentTime+.07);
+    oscillator.onended=()=>{oscillator.disconnect();gain.disconnect();};
+  }catch{}
+}
+function renderOvertakes(snapshot,now){
+  if(!overtakePanel)return;
+  const p=snapshot?.frame?.overtakes;
+  const ready=!!snapshot&&!video.paused&&!video.seeking&&video.readyState>=3;
+  if(!p||!ready){hideOvertakes();return;}
+  const scale=Math.max(.6,Math.min(p.size/100,innerWidth/250));
+  const capacity=Math.max(1,Math.min(3,Math.floor(innerWidth/(190*scale))));
+  const items=overtakeModel.update(p,snapshot.position,now,loadEpoch+':'+snapshot.frame.clockEpoch,ready,capacity);
+  const active=new Set(items.map(e=>e.id));
+  for(const [id,node] of eventNodes)if(!active.has(id)){node.remove();eventNodes.delete(id);}
+  if(!items.length){overtakePanel.hidden=true;return;}
+  overtakePanel.hidden=false;
+  const background='rgba(22, 25, 31, '+(p.opacity/100)+')',font=(12*scale)+'px';
+  if(overtakePanel.style.background!==background)overtakePanel.style.background=background;
+  if(overtakePanel.style.fontSize!==font)overtakePanel.style.fontSize=font;
+  const heading=items.every(e=>e.kind===0)?'OVERTAKE PREDICTOR':
+    items.every(e=>e.kind===1)?'OVERTAKE CONFIRMED':'OVERTAKES & BATTLES';
+  if(overtakeHeading.textContent!==heading)overtakeHeading.textContent=heading;
+  const names=snapshot.geometry?.drivers;
+  const color=n=>n?'#'+(n[2]>>>0).toString(16).padStart(8,'0').slice(2):'#bbc3cf';
+  for(const e of items){
+    if(eventNodes.has(e.id))continue;
+    const node=document.createElement('div'),pair=document.createElement('div'),detail=document.createElement('div');
+    const a=names?.get(e.driver),b=names?.get(e.opponent);
+    const first=document.createElement('span'),arrow=document.createElement('span'),second=document.createElement('span');
+    first.textContent=a?.[1]||e.driver;second.textContent=b?.[1]||e.opponent;arrow.textContent=' → ';
+    first.style.borderLeft='3px solid '+color(a);second.style.borderRight='3px solid '+color(b);
+    first.style.paddingLeft='4px';second.style.paddingRight='4px';
+    pair.style.fontSize='1.35em';pair.append(first,arrow,second);
+    const accent=e.kind===1?'#80dda2':'#f5c16a';
+    arrow.style.color=accent;detail.style.color=accent;
+    detail.textContent=(e.kind===1?'PASS · P'+e.from+' → P'+e.to:'GAP · '+(e.gap/1000).toFixed(3)+'s')+
+      (e.condition===1?' · SC':e.condition===2?' · VSC':'');
+    node.append(pair,detail);overtakeCells.append(node);eventNodes.set(e.id,node);
+    if(p.sound)eventTone(now);
+  }
+}
 function renderTiming(fit){
   const now=performance.now(),snapshot=channel?.timingSnapshot(now);
+  renderOvertakes(snapshot,now);
   if(!snapshot){hudPanels.forEach(hideHud);return;}
   const f=snapshot.frame;
   let rows=0,cars=0,towerDrawn=false,mapDrawn=false,complete=true;
@@ -118,15 +180,15 @@ function render(){
       // polling must not depend on another picture being produced.
       if(!reported&&channel?.rendered(scene.sources)){reported=true;canvas.hidden=false;message('');}
       renderTiming(fit);
-    }catch(error){failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);message(error.message);channel?.failed(error.message);}
-  }else{hudPanels.forEach(hideHud);}
+    }catch(error){failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);hideOvertakes();message(error.message);channel?.failed(error.message);}
+  }else{hudPanels.forEach(hideHud);hideOvertakes();}
   // Reuse the existing animation loop, including while video is waiting.
   if(!failed)channel?.sampleStats(performance.now());
   requestAnimationFrame(render);
 }
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
-  if(newLoad){reported=false;canvas.hidden=true;resetFrameOwner();hudPanels.forEach(hideHud);}
+  if(newLoad){reported=false;canvas.hidden=true;resetFrameOwner();hudPanels.forEach(hideHud);hideOvertakes(true);}
   const nextGeometry=quads(next);
   if(newLoad||!scene||next.width!==scene.width||next.height!==scene.height||JSON.stringify(nextGeometry)!==JSON.stringify(geometry)){
     geometry=nextGeometry;layoutRevision++;
@@ -134,5 +196,5 @@ channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
   scene=next;
   if(!reported)message('Loading video with the phone layout…');
 },message);
-canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});
+canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);hideOvertakes();message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});
 render();

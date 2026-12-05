@@ -88,7 +88,8 @@ internal object CastTimingProtocol {
         val speedUnit: String, val onTop: String?, val leader: String?, val cars: List<CarMotion>,
         val flags: FlagPicture, val stop: PitStopNow?, val circle: PitCircleData?, val table: Table,
         val header: TowerSessionHeaderData, val message: String?,
-        val nativeOverlayRequested: Boolean? = null) {
+        val nativeOverlayRequested: Boolean? = null,
+        val overtakes: CastOvertakeWire.Payload? = null) {
         fun carsAt(position: Long): List<Car> {
             // Hold the last measured endpoint between packets. Seeks invalidate frames at the receiver.
             val steps = (position - positionMs).toFloat() / POSITION_STEP_MS
@@ -297,7 +298,8 @@ internal object CastTimingProtocol {
             if (j.isNull("leader")) null else j.getString("leader").safe(8), cars, FlagPicture(TrackCondition.entries[j.getInt("condition")], yellow, resumption),
             stop, decodeCircle(j.optJSONObject("circle")), table, header, if (j.isNull("message")) null else j.getString("message").safe(220),
             if (j.has("nativeOverlayRequested") && !j.isNull("nativeOverlayRequested"))
-                j.getBoolean("nativeOverlayRequested") else null)
+                j.getBoolean("nativeOverlayRequested") else null,
+            CastOvertakeWire.decode(j.optJSONObject("overtakes")))
     }
     private fun encodeCircle(c: PitCircleData?): Any = c?.let {
         JSONObject().put("reference", it.referenceMs).put("ring", JSONArray().apply { it.ring.take(MAX_DRIVERS).forEach { r -> put(JSONArray(listOf(r.car.number, r.car.state.ordinal, r.at, r.distance))) } })

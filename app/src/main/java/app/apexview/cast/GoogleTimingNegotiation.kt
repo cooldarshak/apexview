@@ -17,7 +17,9 @@ internal class GoogleTimingNegotiation {
     private var modes = emptySet<MapMode>()
     var version = 0
         private set
-    fun reset() { nonce = ""; modes = emptySet(); version = 0 }
+    var overtakes = false
+        private set
+    fun reset() { nonce = ""; modes = emptySet(); version = 0; overtakes = false }
     fun probe(): JSONObject {
         reset()
         nonce = UUID.randomUUID().toString()
@@ -36,6 +38,7 @@ internal class GoogleTimingNegotiation {
         if (accepted.size != values.length() || MapMode.OFF !in accepted) return false
         version = 1
         modes = accepted
+        overtakes = message.opt("overtakeEvents") == true
         return true
     }
     fun supports(mode: MapMode) = version == 1 && mode in modes

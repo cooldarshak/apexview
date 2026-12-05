@@ -969,6 +969,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         playhead: () -> ReplayPlayhead? = { null },
         previewGeneration: () -> Long = { 0L },
         traceId: Long = 0,
+        overtakesRequested: Boolean = false,
         onProgress: suspend (String) -> Unit = {},
         onPartial: suspend (SessionTiming) -> Unit = {},
     ): SessionTiming = withContext(Dispatchers.IO) {
@@ -1814,7 +1815,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         val radioTask = topic("TeamRadio.jsonStream")
         val lapCountTask = if (isRace) topic("LapCount.jsonStream") else null
         val clockTask = topic("ExtrapolatedClock.jsonStream")
-        val overtakeTask = if (isRace || type.equals("Sprint", true)) async(metadataIo) {
+        val overtakeTask = if (overtakesRequested && (isRace || type.equals("Sprint", true))) async(metadataIo) {
             val index = fetchOptionalStage(path + "Index.json")
             val stream = index?.let { runCatching { OvertakeProvider.archivePath(JSONObject(it)) }.getOrNull() }
             stream?.let { fetchOptionalStage(path + it) }?.let(OvertakeProvider::archive).orEmpty()

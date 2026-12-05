@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {attachCastScene,NAMESPACE,ReceiverDrawGate} from '../web/cast/cast-scene-controller.mjs';
 import {quads} from '../app/src/main/assets/cast/receiver-model.mjs';
 import {TimingChunks} from '../web/cast/timing-receiver.mjs';
+import './test_overtake_receiver.mjs';
 const drawGate=new ReceiverDrawGate();
 assert.equal(drawGate.needsDraw(1,1,1280,720),true);
 drawGate.presented(1,1,1280,720);
@@ -105,6 +106,7 @@ assert.equal(accepted,baked);
 custom({senderId:'phone',data:{type:'timingHello',version:1,nonce:'probe'}});
 assert.equal(messages.at(-1).clockProbe,true);
 assert.equal(messages.at(-1).drawIdentity,true);
+assert.equal(messages.at(-1).overtakeEvents,true);
 const timingRequest={senderId:'phone',media:{contentId:'timed',customData:{
   playbackId:'timed1',pitwallScene:scene,pitwallTiming:{version:1,nonce:'probe',clockProbe:true,drawIdentity:true}}}};
 assert.equal(load(timingRequest),timingRequest);

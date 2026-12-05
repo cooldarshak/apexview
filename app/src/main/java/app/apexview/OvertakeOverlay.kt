@@ -90,7 +90,7 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
         var visible by remember(owner,o,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
         val currentOptions by rememberUpdatedState(o)
         LaunchedEffect(owner,o,capacity,baked){
-            val engine=OvertakeEngine(o);val queue=OvertakeQueue(capacity)
+            val engine=OvertakeEngine(o);val queue=OvertakeQueue(capacity);val sampler=OvertakeFrameSampler()
             var epoch:Long?=null
             var lastSound:Long?=null
             var tone:ToneGenerator?=null
@@ -103,7 +103,7 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
                     }
                     val t=tick.timing?:return@collect
                     val native=app.settings.nativeRustStitching
-                    val frame=withContext(Dispatchers.Default){sampleOvertakeFrame(t,tick.utc,native)}
+                    val frame=withContext(Dispatchers.Default){sampler.sample(t,tick.utc,native)}
                     if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=o)return@collect
                     if(frame==null||!engine.allowed(frame.condition)){engine.reset();queue.reset();visible=emptyList();last=emptyList();return@collect}
                     val events=withContext(Dispatchers.Default){engine.advance(frame)}
@@ -145,7 +145,7 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
     }
 }
 @Composable
-private fun OvertakeStrip(items:List<OvertakeQueue.Visible>,drivers:Map<String,DriverInfo>,
+internal fun OvertakeStrip(items:List<OvertakeQueue.Visible>,drivers:Map<String,DriverInfo>,
     o:OvertakeOptions,preview:Boolean){
     val f=o.size/100f
     val heading=when{
@@ -153,7 +153,7 @@ private fun OvertakeStrip(items:List<OvertakeQueue.Visible>,drivers:Map<String,D
         items.all{it.event.kind==OvertakeKind.CONFIRMED}->"OVERTAKE CONFIRMED"
         else->"OVERTAKES & BATTLES"
     }
-    Column(Modifier.background(Color(0xff16191f).copy(alpha=o.opacity/100f),RoundedCornerShape(8.dp))
+    Column(Modifier.graphicsLayer().background(Color(0xff16191f).copy(alpha=o.opacity/100f),RoundedCornerShape(8.dp))
         .padding(horizontal=7.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Text(heading,fontSize=(9f*f).sp,color=Color(0xffc6cbd4),fontWeight=FontWeight.SemiBold,maxLines=1)
         Row(verticalAlignment=Alignment.CenterVertically){

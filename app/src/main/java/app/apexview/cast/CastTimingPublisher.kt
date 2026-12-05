@@ -43,13 +43,15 @@ internal class CastTimingPublisher(private val context: Context, private val app
     private var lastTowerSample: TowerSample? = null
     private var towerSampler: OverlayTowerSampler? = null
     private var towerSamplerNative = false
+    private val overtakePublication = CastOvertakePublication()
 
     // Dropped batches never leave the receiver permanently referencing an
     // unsent geometry or table. The next permitted sample sends all three.
     fun requestFullRefresh() { lastFullSnapshotAt = Long.MIN_VALUE }
 
-    fun messages(playbackId: String,
-        receiverPredictionSteps: Int = CastTimingProtocol.V1_SEND_PREDICTION_STEPS
+    suspend fun messages(playbackId: String,
+        receiverPredictionSteps: Int = CastTimingProtocol.V1_SEND_PREDICTION_STEPS,
+        receiverOvertakes: Boolean = false
     ): List<JSONObject> {
         val elapsed = android.os.SystemClock.elapsedRealtime()
         val epoch = app.castTimingEpoch
@@ -199,6 +201,16 @@ internal class CastTimingPublisher(private val context: Context, private val app
             context.resources.displayMetrics.density, context.resources.configuration.fontScale,
             app, timing, rows, circle, stop, cars, receiverPredictionSteps, stoppedDrivers,
             prediction?.sample(now, receiverPredictionSteps))
+        if(receiverOvertakes&&timing!=null&&app.bakedCastSession==null){
+            val options=app.settings.overtakeOptions
+            val owner=Triple(playbackId,epoch,timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs))
+            val payload=overtakePublication.sample(owner,options,timing,now,position,nativeRequested,app.overtakePlaybackReady())
+            if(app.castTimingEpoch!=epoch||app.settings.overtakeOptions!=options||
+                owner.third!=timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs)){
+                overtakePublication.clear();requestFullRefresh();return emptyList()
+            }
+            if(payload!=null)message.put("overtakes",CastOvertakeWire.encode(payload))
+        }else overtakePublication.clear()
         message.remove("rows")
         message.remove("stoppedDrivers")
         output += message.put("playbackId", playbackId).put("tableId", rowsId).put("sequence", ++sequence).put("clockEpoch", epoch)

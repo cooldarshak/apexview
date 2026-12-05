@@ -1,4 +1,5 @@
 /** Bounded CAF display-state protocol. No media URL, token, license or video pixels. */
+import {decodeOvertakes} from './overtake-receiver.mjs';
 const MAX_BYTES=128000, CHUNK=16000, MAX_ROWS=24;
 const integer=(v,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
 const finite=(v,min=-1e7,max=1e7)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -102,6 +103,7 @@ function frame(p){
       integer(c[5],0,5)&&c.slice(1,5).every(v=>finite(v))&&c.slice(6).every(v=>finite(v)));
     seen.add(c[0]);
   }
+  if(Object.prototype.hasOwnProperty.call(p,'overtakes'))p.overtakes=decodeOvertakes(p.overtakes);
   return p;
 }
 export class ReceiverTimingState {

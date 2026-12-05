@@ -470,7 +470,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         owner.send(FcastProtocol.INITIAL, JSONObject().put("displayName", receiverName)
             .put("appName", "Pitwall TV").put("appVersion", BuildConfig.VERSION_NAME).put("pitwallScene", 1).put("pitwallOverlays", 1)
             .put("pitwallWidevine", 1).put("pitwallDirect", 1).put("pitwallCaptions", 1).put("pitwallCaptionOwnerControl", 1)
-            .put("pitwallMapPredictionSteps", CastTimingProtocol.MAX_PREDICTION_STEPS)
+            .put("pitwallMapPredictionSteps", CastTimingProtocol.MAX_PREDICTION_STEPS).put("pitwallOvertakes",1)
             .put("pitwallCaptionTrackMetadata", 1).put("pitwallDirectQuality", 1).put("pitwallRememberedPeers", 1))
     }
 
@@ -1215,7 +1215,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                                         Log.i("PitwallReceiver", "TIMING_UI_DRAWN rows=$rows cars=$cars")
                                     }
                                 }
-                            }, nativeRequested = captionSettings.nativeRustStitching)
+                            }, nativeRequested = captionSettings.nativeRustStitching, playbackReady = { player === current && current.isPlaying })
                             }
                         }
                     } else AndroidView(factory = { PlayerView(it).apply {

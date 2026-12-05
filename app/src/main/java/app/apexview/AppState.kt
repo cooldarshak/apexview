@@ -261,6 +261,7 @@ class AppState(
     private val localConnectionGeneration get() = castCoordinator.connection
     private var localReady = false
     private var localTimingSupported = false
+    private var localOvertakesSupported = false
     private var localWidevineSupported = false
     private var localCaptionsSupported = false
     private var localCaptionOwnerControl = false
@@ -658,6 +659,7 @@ class AppState(
                     if (!localReady) {
                         localConnection?.handshakeComplete()
                         localTimingSupported = body?.optInt("pitwallOverlays") == 1
+                        localOvertakesSupported = localTimingSupported && body?.optInt("pitwallOvertakes") == 1
                         localWidevineSupported = body?.optInt("pitwallWidevine") == 1
                         localDirectSupported = body?.optInt("pitwallDirect") == 1
                         localDirectQualitySupported = body?.optInt("pitwallDirectQuality") == 1
@@ -1794,7 +1796,7 @@ class AppState(
         if (localChosen) localConnection?.send(app.apexview.cast.local.FcastProtocol.STOP)
         else runCatching { ownedGoogleRemoteClient()?.stop() }
         castResources.closeConnection()
-        localReady = false; localTimingSupported = false; localWidevineSupported = false
+        localReady = false; localTimingSupported = false; localOvertakesSupported = false; localWidevineSupported = false
         localDirectSupported = false; localDirectQualitySupported = false
         localCaptionsSupported = false; localCaptionOwnerControl = false
         remoteCaptionTracks = emptyList()
@@ -2038,7 +2040,7 @@ class AppState(
         return app.apexview.cast.CastMapCoverage.sampleWindowStart(estimated, advancing, playbackSpeed)
     }
 
-    private fun publishLocalCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
+    private suspend fun publishLocalCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
         if (!localChosen || !localTimingSupported || !castSceneConfirmed || leaderTile()?.contentId != contentId) return
         runCatching {
             if (castPlaybackHandedOff && bakedCastSession == null && (mapMode != MapMode.OFF || towerOpen)) {
@@ -2046,9 +2048,15 @@ class AppState(
                     localConnection?.sendOptionalClock(request)
                 }
             }
-            val packets = timing.messages(localLoadId, localMapPredictionSteps)
-            if (localConnection?.sendTimingBatch(packets) != true) timing.requestFullRefresh()
+            val id=localLoadId
+            val connection=localConnection
+            val packets = timing.messages(id, localMapPredictionSteps, localOvertakesSupported)
+            if(id!=localLoadId||connection!==localConnection||!localChosen||!castSceneConfirmed){
+                timing.requestFullRefresh();return
+            }
+            if (connection?.sendTimingBatch(packets) != true) timing.requestFullRefresh()
         }.onFailure {
+            if(it is kotlinx.coroutines.CancellationException)throw it
             // Encoding/chunking can fail after the publisher advanced its
             // table/version state. Retry with all prerequisites, just as
             // when a bounded transport queue rejects the completed batch.
@@ -2059,7 +2067,7 @@ class AppState(
 
     /** One ordered optional batch in flight. Do not queue an unbounded CAF
      * backlog if the remote message channel is slower than timing sampling. */
-    private fun publishGoogleCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
+    private suspend fun publishGoogleCastTiming(timing: app.apexview.cast.CastTimingPublisher, contentId: Long?) {
         val id = googleTimingLoadId ?: return
         val session = googleCastSession ?: return
         if (id != googleLoadId || localChosen || googleLoading || !castSceneConfirmed ||
@@ -2074,9 +2082,10 @@ class AppState(
             try { session.sendMessage(app.apexview.cast.CastSceneProtocol.NAMESPACE,request.put("type","clockProbe").toString()) }
             catch (_:Exception){googleTimingClockProbe.invalidate()}
         }
-        val packets = try { timing.messages(id, app.apexview.cast.CastTimingProtocol.MAX_PREDICTION_STEPS) }
-        catch (_: Exception) { timing.requestFullRefresh(); return }
-        if (packets.isEmpty()) return
+        val packets = try { timing.messages(id, app.apexview.cast.CastTimingProtocol.MAX_PREDICTION_STEPS, googleTimingNegotiation.overtakes) }
+        catch (failure: Exception) { if(failure is kotlinx.coroutines.CancellationException)throw failure; timing.requestFullRefresh(); return }
+        if (packets.isEmpty() || id!=googleLoadId || googleCastSession!==session ||
+            googleTimingLoadId!=id || localChosen || googleLoading || !castSceneConfirmed) return
         val serial = ++googleTimingSendSerial
         val epoch=googleTimingEpoch
         val sequence=timing.lastIssuedSequence
@@ -5219,6 +5228,7 @@ class AppState(
                 playhead = playhead::get,
                 previewGeneration = replayPreviewGeneration::get,
                 traceId = trace,
+                overtakesRequested = settings.overtakeOptions.enabled,
                 onProgress = { status ->
                     if (timingWork.owns(timingOwner)) {
                         if (timing?.outline?.size?.let { it >= 8 } != true) mapStatus = status

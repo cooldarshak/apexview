@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canvasHeight: Float, positionMs: () -> Long,
                              onDriver: (String, Boolean) -> Unit, onDrawn: (Int, Int) -> Unit,
-                             nativeRequested: Boolean = false) {
+                             nativeRequested: Boolean = false, playbackReady: () -> Boolean = { true }) {
     // Counts are read in draw, not composition. Pitwall Cast's packet/UI contract
     // is unchanged; this records receiver-specific render costs every five seconds.
     val drawProbe = remember(state) {
@@ -62,6 +62,8 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
             ReceiverTower(state, scale, onDriver)
             ReceiverTrack(state, canvasWidth, canvasHeight, scale, positionMs, onDriver, nativeRequested)
         }
+        ReceiverOvertakes(state, positionMs, playbackReady, Modifier.align(Alignment.TopCenter)
+            .padding(top=12.dp,start=8.dp,end=8.dp).fillMaxWidth())
     }
 }
 

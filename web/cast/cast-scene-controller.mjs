@@ -77,7 +77,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
         if(!capabilities.has(event.senderId)&&capabilities.size>=4)capabilities.delete(capabilities.keys().next().value);
         capabilities.set(event.senderId,data.nonce);
         context.sendCustomMessage(NAMESPACE,event.senderId,{type:'timingCapabilities',version:1,
-          nonce:data.nonce,modes:['OFF','TRACK','EDGE','PIT'],tower:true,drawIdentity:true,clockProbe:true});
+          nonce:data.nonce,modes:['OFF','TRACK','EDGE','PIT'],tower:true,drawIdentity:true,clockProbe:true,overtakeEvents:true});
       }else if(data?.type==='clockProbe'){
         // The CAF media element is the authoritative clock; sender RTT uses
         // only its own elapsed timestamps. No cross-device time arithmetic.
