@@ -97,7 +97,7 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
         }
         owner
     }else null
-    CompositionLocalProvider(LocalPlanJScene provides scene,LocalPlanIHudOptions provides scene?.options,
+    CompositionLocalProvider(LocalPlanJScene provides scene,LocalPlanIHudOptions provides (scene?.options?:LocalPlanIHudOptions.current),
         LocalPlanJRawReason provides "CAST_RAW_NOT_ADMITTED"){
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = constraints.maxWidth / canvasWidth
@@ -169,7 +169,7 @@ private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (St
                         rowOffscreen=vector?.rowOffscreen?:true) { onDriver(it, if(f.explicitMapPolicy)CastDriverSelectionPolicy.TOWER else CastDriverSelectionPolicy.LEGACY) }
                 }
                 if(scene!=null&&backend==PlanJProfileRegistry.TowerBackend.HWUI){
-                    PlanJEmbeddedHwui("tower",scene,"HWUI","pitwall_receiver rowOffscreen=${vector.rowOffscreen}",content=content)
+                    PlanJEmbeddedHwui("tower",scene,"HWUI","pitwall_receiver rowOffscreen=${vector?.rowOffscreen}",content=content)
                 }else content()
             }
         }
