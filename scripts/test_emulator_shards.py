@@ -6,6 +6,17 @@ from collections import Counter
 from emulator_shards import matrix, expected_gates, expected_trials, shards, seal, verify, route_soak_evidence, gate
 
 class ShardsTest(unittest.TestCase):
+    def test_gles_instrumentation_count_matches_runner_and_source(self):
+        root=Path(__file__).resolve().parents[1]
+        source=(root/"app/src/androidTest/java/app/apexview/OverlaySpriteRendererAndroidTest.kt").read_text()
+        import re
+        count=len(re.findall(r"@Test\s+fun\s+",source))
+        self.assertEqual(count,12)
+        runner=(root/"scripts/run_rendernode_instrumentation.sh").read_text()
+        self.assertIn(f"'OK ({count} tests)' \"$overlay_comparison_report\"",runner)
+        self.assertIn(gate("OverlaySpriteRendererAndroidTest",count),expected_gates("integration",True))
+        self.assertIn(gate("OverlaySpriteRendererAndroidTest",count),expected_gates("tls-only",True))
+
     def test_route_soak_requires_ten_minutes_and_two_complete_cycles(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

@@ -29,6 +29,7 @@ class PlanJPlaybackMatrixAndroidTest {
         val inst=InstrumentationRegistry.getInstrumentation()
         val n=checkNotNull(InstrumentationRegistry.getArguments().getString("planJFeeds")).toInt()
         require(n in 1..8)
+        val tv=InstrumentationRegistry.getArguments().getString("planJDevice")=="tv"
         val fixture=RustFeedBenchmarkFixture.open(inst,n,25,"sd576")
         val activity=inst.startActivitySync(Intent(inst.targetContext,SingleDecoderSceneTestActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SingleDecoderSceneTestActivity
@@ -42,7 +43,7 @@ class PlanJPlaybackMatrixAndroidTest {
         try{
             inst.runOnMainSync{
                 val a=AppState(activity,scope,"PitwallOfflineProof","0"){};state=a
-                check(!a.isTv)
+                check(a.isTv==tv){"Wrong device class for playback proof"}
                 previousLogging=a.settings.diagnosticLogging
                 a.settings.updateDiagnosticLogging(false)
                 a.settings.updateMapDriverSelection(true)
@@ -112,7 +113,7 @@ class PlanJPlaybackMatrixAndroidTest {
             var initCount=0
             inst.runOnMainSync{initCount=checkNotNull(player.videoDecoderCounters).decoderInitCount}
             val registry=PlanJProfileRegistry
-            val choices=listOf(PlanJSelection())+(registry.mobile+registry.tv).filter{it.kind==PlanJProfileRegistry.Kind.FIXED}
+            val choices=if(tv)PlanJAutoSchedule.profilesFor(true).map{PlanJSelection(it.id)} else listOf(PlanJSelection())+(registry.mobile+registry.tv).filter{it.kind==PlanJProfileRegistry.Kind.FIXED}
                 .distinctBy{it.canonical}.map{PlanJSelection(it.id)}+
                 registry.representativeCustom.map{(_,v)->PlanJSelection("J-MOB-07",v)}
             val capabilityReasons=setOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED",
@@ -164,12 +165,12 @@ class PlanJPlaybackMatrixAndroidTest {
                     }
                     if(n>1)assertEquals("video output owner changed",owner,app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet().intersect(owner))
                     val customCase=if(selection.vector!=null&&selection.id=="J-MOB-07")registry.representativeCustom.single{it.second==selection.vector}.first else "named"
-                    android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_CASE feeds=$n index=$index profile=${selection.canonicalized().id} customCase=$customCase scope=$name outcome=$outcome fixtureSha256=${fixture.fixtureSha} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL")
+                    android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_CASE feeds=$n index=$index profile=${selection.canonicalized().id} customCase=$customCase scope=$name outcome=$outcome fixtureSha256=${fixture.fixtureSha} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL device=${if(tv)"tv" else "phone"}")
                     executed++
                     // The four physical-failure HWUI profiles and other fixed
                     // named candidates must remain active with overlapping video,
                     // unlocked panels, translucency and visible player controls.
-                    if(map&&tower&&selection.vector!=null){
+                    if(map&&tower&&selection.vector!=null&&!tv){
                         val vector=checkNotNull(selection.vector)
                         val extras=customCase=="gl-extras"
                         var overlapOutcome=""
@@ -213,7 +214,7 @@ class PlanJPlaybackMatrixAndroidTest {
             val until=SystemClock.elapsedRealtime()+3000
             while((HudWorkerAdmission.count()!=0||HudRawSurfaceAdmission.count()!=0)&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(25)
             assertEquals(0,HudWorkerAdmission.count());assertEquals(0,HudRawSurfaceAdmission.count())
-            android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_MATRIX_COMPLETE feeds=$n cases=$executed fixtureSha256=${fixture.fixtureSha} decoderOwners=1")
+            android.util.Log.i("PitwallPlanJ","PLAN_J_PLAYBACK_MATRIX_COMPLETE feeds=$n cases=$executed fixtureSha256=${fixture.fixtureSha} decoderOwners=1 device=${if(tv)"tv" else "phone"}")
         }finally{
             inst.runOnMainSync{
                 view?.let{activity.root.removeView(it);it.disposeComposition()}

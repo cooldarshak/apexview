@@ -2,6 +2,11 @@
 set -euo pipefail
 n="${1:?feeds}"
 [[ "$n" =~ ^[1-8]$ ]]
+device="${2:-phone}"
+[[ "$device" == phone || "$device" == tv ]]
+if [[ "$device" == tv ]]; then
+  adb shell pm list features | tr -d '\r' | grep -Fx feature:android.software.leanback
+fi
 out="${RUNNER_TEMP:?}/plan-j-playback"
 mkdir -p "$out"
 apk=app/build/outputs/apk/debug/app-debug.apk
@@ -17,7 +22,7 @@ adb logcat -v threadtime -s PitwallPlanJ:I > "$out/plan-j-playback.log" &
 logpid=$!
 trap 'kill "$logpid" 2>/dev/null || true; wait "$logpid" 2>/dev/null || true' EXIT
 set +e
-timeout --kill-after=15s 1500s adb shell am instrument -w -r -e class app.apexview.PlanJPlaybackMatrixAndroidTest -e planJFeeds "$n" -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/instrumentation.txt" 2>&1
+timeout --kill-after=15s 1500s adb shell am instrument -w -r -e class app.apexview.PlanJPlaybackMatrixAndroidTest -e planJFeeds "$n" -e planJDevice "$device" -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/instrumentation.txt" 2>&1
 rc=$?
 set -e
 sleep 1
@@ -31,4 +36,4 @@ adb logcat -d -v threadtime -s PitwallOverlayPerf:W AndroidRuntime:E > "$out/ren
 test "$rc" = 0
 grep -F 'OK (1 test)' "$out/instrumentation.txt"
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrumentation.txt"; then exit 1; fi
-python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$out/coverage.json"
+python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$out/coverage.json" "$device"

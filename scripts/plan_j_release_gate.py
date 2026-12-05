@@ -16,10 +16,11 @@ def verify(root,source,bundle,apk_root=Path(".")):
     require(re.fullmatch(r"[0-9a-f]{64}",bundle),"invalid bundle hash")
     root=Path(root);apk_root=Path(apk_root)
     identities={name:digest(apk_root/name) for name in (DEBUG,TESTS)}
-    require({p.name for p in root.iterdir()}=={f"plan-j-playback-{i}" for i in range(1,9)},"missing or unexpected feed shards")
+    inventory=[("phone",n,f"plan-j-playback-{n}") for n in range(1,9)]+[("tv",n,f"plan-j-playback-tv-{n}") for n in (1,4,8)]
+    require({p.name for p in root.iterdir()}=={name for _,_,name in inventory},"missing or unexpected feed shards")
     results=[]
-    for n in range(1,9):
-        folder=root/f"plan-j-playback-{n}"
+    for device,n,name in inventory:
+        folder=root/name
         observed={}
         for row in (folder/"apk-identities.sha256").read_text().splitlines():
             sha,name=row.split("  ",1)
@@ -27,7 +28,7 @@ def verify(root,source,bundle,apk_root=Path(".")):
         require(observed==identities,"playback tested a different APK")
         footer=(folder/"instrumentation.txt").read_text()
         require(len(re.findall(r"(?m)^OK \(1 test\)\s*$",footer))==1 and not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed",footer),"invalid instrumentation footer")
-        parsed=coverage.audit(n,(folder/"plan-j-playback.log").read_text().splitlines())
+        parsed=coverage.audit(n,(folder/"plan-j-playback.log").read_text().splitlines(),device)
         require(parsed==json.loads((folder/"coverage.json").read_text()),"reported coverage differs from raw")
         results.append(parsed)
     return {"sourceSha":source,"bundleSha256":bundle,"apkSha256":identities[DEBUG],"testApkSha256":identities[TESTS],"cases":sum(x["cases"] for x in results),"overlapCases":sum(x["overlapCases"] for x in results),"feedResults":results,"qualification":"CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE","physical":"PENDING"}

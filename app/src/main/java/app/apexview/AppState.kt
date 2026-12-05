@@ -5475,7 +5475,7 @@ class AppState(
      * No credentials, network playback or protected sample modifications. */
     internal fun installOfflinePlanJArchiveProof(session:app.apexview.tiled.HevcArchiveVodSession,timing:SessionTiming,
         width:Float,height:Float):FeedPlayer {
-        check(BuildConfig.DEBUG&&tiles.isEmpty()&&!isTv&&!retainForCast())
+        check(BuildConfig.DEBUG&&tiles.isEmpty()&&!retainForCast())
         check(session.sourceLabels.size in 1..8&&session.audioUri==null&&session.audioUris.isEmpty())
         installOfflineHudProof(timing,0L,width,height,opacity=1f,towerAlpha=1f,withTower=false,mode=MapMode.OFF)
         offlinePlanJArchiveProof=true

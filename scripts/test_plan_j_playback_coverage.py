@@ -1,5 +1,5 @@
 import unittest
-from plan_j_playback_coverage import audit
+from plan_j_playback_coverage import audit,TV_NAMED
 from plan_j_compare import NAMED,CUSTOM
 class PlaybackCoverageTest(unittest.TestCase):
     def fixture(self):
@@ -28,3 +28,16 @@ class PlaybackCoverageTest(unittest.TestCase):
         rows=self.fixture()
         for bad in (rows[1:],rows+[rows[0]], [rows[0].replace("profile=J-MOB-00","profile=J-MOB-01")]+rows[1:]):
             with self.assertRaises(ValueError):audit(8,bad)
+
+    def tv_fixture(self,feeds=4):
+        rows=[f"PLAN_J_PLAYBACK_CASE feeds={feeds} index={i} profile={p} customCase=named scope={scope} outcome=ACTIVE_OR_OFF fixtureSha256={'a'*64} qualification=CLEAR_ACTUAL_DECODER_NOT_PHYSICAL device=tv" for i,p in enumerate(TV_NAMED) for scope in ("OFF","map","tower","map+tower")]
+        rows.append(f"PLAN_J_PLAYBACK_MATRIX_COMPLETE feeds={feeds} cases={len(rows)} fixtureSha256={'a'*64} decoderOwners=1 device=tv")
+        return rows
+
+    def test_tv_requires_all_nine_fixed_profiles_and_device_identity(self):
+        rows=self.tv_fixture()
+        report=audit(4,rows,"tv")
+        self.assertEqual(report["cases"],36)
+        self.assertEqual(report["overlapCases"],0)
+        for invalid in (rows[1:],rows+[rows[0]],[r.replace("device=tv","device=phone") for r in rows]):
+            with self.assertRaises(ValueError):audit(4,invalid,"tv")

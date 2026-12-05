@@ -3611,16 +3611,21 @@ jobs:
           if [ "$CAMPAIGN_MODE" = campaign ]; then test "$RESULT_9" = success || { test "$RESULT_9" = skipped && test "$M75_REUSED" = true; }; fi
 
   plan_j_playback_matrix:
-    name: Plan J actual playback / ${{ matrix.feeds }} feeds
+    name: Plan J actual playback / ${{ matrix.device }} / ${{ matrix.feeds }} feeds
     needs: [build, campaign_validate, native_kernel_checks]
     if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && always() && !cancelled() && (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release') && needs.campaign_validate.result == 'success' && needs.native_kernel_checks.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 11
       matrix:
         feeds: [1, 2, 3, 4, 5, 6, 7, 8]
+        device: [phone]
+        include:
+          - {device: tv, feeds: 1}
+          - {device: tv, feeds: 4}
+          - {device: tv, feeds: 8}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -3651,22 +3656,22 @@ jobs:
         env:
           PLAN_J_FEEDS: ${{ matrix.feeds }}
         with:
-          api-level: 36
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
+          api-level: ${{ matrix.device == 'tv' && 31 || 36 }}
+          target: ${{ matrix.device == 'tv' && 'android-tv' || 'google_apis' }}
+          arch: ${{ matrix.device == 'tv' && 'x86' || 'x86_64' }}
+          profile: ${{ matrix.device == 'tv' && 'tv_1080p' || 'pixel_2' }}
           cores: 2
-          ram-size: 3072M
+          ram-size: ${{ matrix.device == 'tv' && '2048M' || '3072M' }}
           heap-size: 256M
           disable-animations: true
           disable-linux-hw-accel: auto
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: bash scripts/run_plan_j_playback_matrix.sh "$PLAN_J_FEEDS"
+          script: bash scripts/run_plan_j_playback_matrix.sh "$PLAN_J_FEEDS" "${{ matrix.device }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: plan-j-playback-${{ matrix.feeds }}
+          name: plan-j-playback-${{ matrix.device == 'tv' && 'tv-' || '' }}${{ matrix.feeds }}
           path: ${{ runner.temp }}/plan-j-playback
           retention-days: 14
           if-no-files-found: error
@@ -3740,7 +3745,7 @@ jobs:
         with:
           pattern: plan-j-playback-*
           path: ${{ runner.temp }}/plan-j-release-matrix
-      - name: Verify all 1–8 feed cases and exact tested APK identity
+      - name: Verify phone 1–8 and TV 1/4/8 feed cases and exact tested APK identity
         if: ${{ success() && inputs.plan_i_phase == 'plan-j-release' }}
         env:
           SOURCE: ${{ github.sha }}
