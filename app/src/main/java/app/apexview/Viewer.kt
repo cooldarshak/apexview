@@ -301,7 +301,7 @@ fun ViewerScreen(app: AppState) {
     // Device-only P0 observability: a standalone TV feed with both overlays
     // must never be diagnosed as successful from phone-side Cast metrics.
     LaunchedEffect(app.settings.diagnosticLogging,app.isTv){
-        if(!app.isTv && app.settings.diagnosticLogging){
+        if(app.settings.diagnosticLogging){
             while(true){
                 if(DiagnosticLogs.recording && DiagnosticLogs.activePlanJWindowId!=null)runCatching{PlanJPlaybackEvidence.record(app,view)}
                     .onFailure{android.util.Log.w("PitwallPlanJ","PLAN_J_PLAYBACK_UNAVAILABLE "+it.javaClass.simpleName)}
@@ -547,7 +547,7 @@ internal fun ViewerLayers(
     val density = LocalDensity.current
     // Only HUD ownership changes. The video composition and its player
     // remain outside the renderer generation and keep their stable keys.
-    val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff && app.bakedCastSession==null
+    val localEligible=!controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff && app.bakedCastSession==null
     val mount=if(localEligible)rememberPlanJMount(app.settings,true)else null
     val localScene=if(mount!=null && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
         var retry by remember(app,mount){mutableStateOf(0)}
@@ -558,7 +558,7 @@ internal fun ViewerLayers(
             if(failure!=null){
                 val retired=awaitPlanJHudRetirement()
                 scene.restoreAfterRetirement(retired)
-                if(retired && !mount.transitional && mount.selection.id==PlanJDevicePolicy.MOBILE_DEFAULT &&
+                if(retired && !mount.transitional && (mount.selection.vector?.map==PlanJProfileRegistry.MapBackend.GLES || mount.selection.vector?.tower==PlanJProfileRegistry.TowerBackend.GLES) &&
                     retry<2 && (failure.endsWith("FIRST_DRAW_TIMEOUT")||failure.endsWith("GL_WORKER_FAILURE"))){
                     delay(250L)
                     if(app.settings.planJRequestEpoch==mount.attempt&&app.settings.planJSelection==mount.selection){
@@ -2572,7 +2572,7 @@ private fun LayoutSheet(app: AppState) {
             Text("Layout", style = Type.title2)
             Text("Choose an arrangement or customize your race view.", style = Type.footnote)
             val tabs = listOf("Presets", "F1 style", "Saved", "Arrange", "Backups") +
-                (if(!app.isTv && !app.castingActive && app.settings.mobileRendererExperiments)listOf("Rendering") else emptyList()) +
+                (if(!app.castingActive && (app.isTv || app.settings.mobileRendererExperiments))listOf("Rendering") else emptyList()) +
                 (if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList())
             val tab = layoutTab.takeIf { it in tabs } ?: "Presets"
             PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
@@ -2590,19 +2590,20 @@ private fun LayoutSheet(app: AppState) {
                     Text(diagnostic, style = Type.footnote)
                 }
                 Text("Active video decoders (app callbacks): ${app.observedActiveVideoDecoders}", style = Type.footnote)
-                if(!app.isTv){
-                    Text("Mobile rendering: ${app.settings.planJRuntimeStatus}",style=Type.footnote)
+                run {
+                    Text("${if(app.isTv) "TV" else "Mobile"} rendering: ${app.settings.planJRuntimeStatus}",style=Type.footnote)
+                    if(app.isTv)PlayerSecondaryButton("Change renderer"){layoutTab="Rendering"}
                     Text("Physical test: ${DiagnosticLogs.planJWindowStatus}",style=Type.footnote)
                     val diagnosticContext=androidx.compose.ui.platform.LocalContext.current
                     Text(ShizukuDiagnostics.status,style=Type.footnote)
                     Text("Automatic benchmark: ${PlanJAutoBenchmark.status}",style=Type.footnote)
                     if(PlanJAutoBenchmark.running){
                         PlayerSecondaryButton("Stop automated benchmark"){PlanJAutoBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
-                        Text("Keep the replay and layout unchanged. All seven fixed profiles use the same 1:00:00 replay position.",style=Type.footnote)
+                        Text("Keep the replay and layout unchanged. All fixed profiles use the same 1:00:00 replay position.",style=Type.footnote)
                     }else{
-                    if(app.settings.mobileRendererExperiments){
+                    if(app.isTv||app.settings.mobileRendererExperiments){
                         LaunchedEffect(diagnosticContext){PlanJAutoBenchmark.refreshResume(diagnosticContext)}
-                        PlayerSecondaryButton("Run / resume all 7 mobile renderers"){PlanJAutoBenchmark.start(app,diagnosticContext)}
+                        PlayerSecondaryButton("Run / resume all ${PlanJAutoSchedule.profilesFor(app.isTv).size} ${if(app.isTv) "TV" else "mobile"} renderers"){PlanJAutoBenchmark.start(app,diagnosticContext)}
                         PlayerSecondaryButton("Start fresh benchmark (discard progress)"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=false)}
                         if(PlanJAutoBenchmark.canResume){
                             PlanJAutoBenchmark.rendererProgress.forEach{(id,count)->
@@ -2611,7 +2612,7 @@ private fun LayoutSheet(app: AppState) {
                             PlayerSecondaryButton("Resume incomplete benchmark"){PlanJAutoBenchmark.start(app,diagnosticContext,resume=true)}
                             Text("Completed stages survive restart and compatible app updates. Changed workloads or measurement methods require retesting. Logs and traces are grouped by renderer; see latest PARTIAL or COMPLETE manifest.",style=Type.footnote)
                         }
-                        Text("Replay only. 49 diagnostic stages, five-minute endurance per renderer, plus setup. Independent diagnostics continue after safe retirement. No aShell commands.",style=Type.footnote)
+                        Text("Replay only. ${PlanJAutoSchedule.profilesFor(app.isTv).size*PlanJAutoSchedule.steps.size} diagnostic stages, five-minute endurance per renderer, plus setup. Independent diagnostics continue after safe retirement. No aShell commands.",style=Type.footnote)
                     }
                     PlayerSecondaryButton("Verify all 3 advanced diagnostics only"){PlanJAutoBenchmark.start(app,diagnosticContext,probeOnly=true)}
                     PlayerSecondaryButton("Enable enhanced Shizuku diagnostics"){ShizukuDiagnostics.enable(diagnosticContext)}
@@ -2633,7 +2634,7 @@ private fun LayoutSheet(app: AppState) {
                     PlayerSecondaryButton("Start 2-minute performance screen") {
                         DiagnosticLogs.requestPlanJWindow(120);app.layoutSheetOpen=false;app.chromeVisible=false
                     }
-                    PlayerSecondaryButton("Start 5-minute battery / endurance test") {
+                    PlayerSecondaryButton(if(app.isTv) "Start 5-minute endurance test" else "Start 5-minute battery / endurance test") {
                         DiagnosticLogs.requestPlanJWindow(300);app.layoutSheetOpen=false;app.chromeVisible=false
                     }
                     PlayerSecondaryButton("Start 2-minute startup / seek check"){
@@ -2641,7 +2642,7 @@ private fun LayoutSheet(app: AppState) {
                     }
                     PlayerSecondaryButton("Cancel physical test"){DiagnosticLogs.requestPlanJWindow(0)}
                     }
-                    Text("Unplug the phone, match brightness and refresh, use the same replay position and quality. Leave playback and layout unchanged until the timed window finishes.",style=Type.footnote)
+                    Text(if(app.isTv) "Keep TV power, display mode, replay position and quality unchanged. Battery readings may be unavailable on mains-powered TVs." else "Unplug the phone, match brightness and refresh, use the same replay position and quality. Leave playback and layout unchanged until the timed window finishes.",style=Type.footnote)
                 }
             }
             }

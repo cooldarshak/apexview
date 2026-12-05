@@ -211,7 +211,6 @@ internal fun PlanJProfileRegistry.TowerBackend.rendererMode()=when(this){
  * No video capture/readback, no permission bypass. Ineligible layouts retain
  * the original inline painter and are NOT candidate passes. */
 internal fun planJTowerHostReason(app:AppState):String? {
-    if(app.isTv)return "TV_PHASE_DEFERRED"
     if(app.castingActive||app.castPlaybackHandedOff||app.externalDisplayActive||app.bakedCastSession!=null)return "CAST_OR_EXTERNAL"
     if(!app.towerLocked||app.laptopActive||app.trackLogoAnchored)return "REQUIRES_LOCKED_UNANCHORED_TOWER"
     if(!app.towerOpacity.isFinite()||app.towerOpacity !in 0f..1f)return "INVALID_ALPHA"

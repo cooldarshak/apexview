@@ -186,7 +186,6 @@ object DiagnosticLogs {
 
     private fun capture(context: Context, token: Int) {
         val timer = Timer("PitwallLogFlush", true)
-        val phone=!isTvDevice(context)
         try {
             val child = ProcessBuilder("logcat", "-b", "main", "-b", "system", "-b", "crash",
                 "-v", "threadtime", "--pid=${Process.myPid()}", "-T", "2000").redirectErrorStream(true).start()
@@ -210,7 +209,7 @@ object DiagnosticLogs {
                 synchronized(lock) {
                     if (token != generation) return@synchronized
                     try {
-                        if(phone)tickPlanJWindow(context,token)
+                        tickPlanJWindow(context,token)
                         flushSummariesLocked(context, token)
                     } catch (e: Exception) {
                         Log.e("PitwallDiagnostics", "Periodic write failed", e)

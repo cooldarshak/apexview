@@ -56,7 +56,7 @@ internal object PlanJAutoBenchmark {
     private fun originIdentity(o:JSONObject)=ResumeIdentity(o.getString("sourceSha"),o.getString("apkSha256"),
         o.getString("deviceFingerprint"),o.getInt("pid"),o.getInt("logEpoch"),o.getString("layout"),
         o.getString("environment"),o.getString("workloadKey"))
-    private fun prefs(context:Context)=context.getSharedPreferences(CHECKPOINT,Context.MODE_PRIVATE)
+    private fun prefs(context:Context)=context.getSharedPreferences(CHECKPOINT+(if(isTvDevice(context)) "_tv" else ""),Context.MODE_PRIVATE)
     private fun encodeIdentity(i:ResumeIdentity)=JSONObject().put("source",i.source).put("apk",i.apk)
         .put("fingerprint",i.fingerprint).put("pid",i.pid).put("logEpoch",i.logEpoch)
         .put("layout",i.layout).put("environment",i.environment).put("workloadKey",i.workloadKey)
@@ -67,7 +67,7 @@ internal object PlanJAutoBenchmark {
         check(data.getInt("schema")==3)
         val id=decodeIdentity(data.getJSONObject("identity"))
         check(id.fingerprint==Build.FINGERPRINT)
-        val rows=data.getJSONArray("stages");check(rows.length()<=49)
+        val rows=data.getJSONArray("stages");check(rows.length()<=PlanJAutoSchedule.profilesFor(isTvDevice(context)).size*PlanJAutoSchedule.steps.size)
         val stages=linkedMapOf<String,SavedStage>()
         for(n in 0 until rows.length()){
             val row=rows.getJSONObject(n);val record=row.getJSONObject("record");val origin=row.getJSONObject("origin")
@@ -97,7 +97,7 @@ internal object PlanJAutoBenchmark {
         val candidates=mutableListOf<Pair<String,android.net.Uri>>()
         val name=MediaStore.MediaColumns.DISPLAY_NAME
         val path=MediaStore.MediaColumns.RELATIVE_PATH
-        for(profile in PlanJAutoSchedule.profiles){
+        for(profile in PlanJAutoSchedule.profilesFor(isTvDevice(context))){
             resolver.query(collection,arrayOf(android.provider.BaseColumns._ID),
                 "($name LIKE ? OR $name LIKE ?) AND $path=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
                 arrayOf("pitwall-auto-${profile.id}-%.json","pitwall-auto-receipt-${profile.id}-%.json","Download/Pitwall/Benchmark/${profile.id}/"),
@@ -158,10 +158,10 @@ internal object PlanJAutoBenchmark {
         if(running)return
         checkpoint=readCheckpoint(context)
         canResume=checkpoint?.stages?.isNotEmpty()==true
-        refreshCounts()
+        refreshCounts(context)
     }
-    private fun refreshCounts(){
-        rendererProgress=PlanJAutoSchedule.profiles.associate{profile->profile.id to PlanJAutoSchedule.steps.count{step->checkpoint?.stages?.get("${profile.id}|${step.name}")?.record?.optString("measurementKey")==measurementKey(step)}}
+    private fun refreshCounts(context:Context){
+        rendererProgress=PlanJAutoSchedule.profilesFor(isTvDevice(context)).associate{profile->profile.id to PlanJAutoSchedule.steps.count{step->checkpoint?.stages?.get("${profile.id}|${step.name}")?.record?.optString("measurementKey")==measurementKey(step)}}
     }
     private fun logProof(context:Context,uri:android.net.Uri):LogProof{
         val digest=MessageDigest.getInstance("SHA-256")
@@ -243,8 +243,8 @@ internal object PlanJAutoBenchmark {
         if(running)return
         refreshResume(context)
         val reason=when{
-            !probeOnly&&!app.settings.mobileRendererExperiments->"Enable Developer rendering experiments to compare renderers"
-            app.isTv||app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Use a recorded race replay, not live playback"
+            !probeOnly&&!app.isTv&&!app.settings.mobileRendererExperiments->"Enable Developer rendering experiments to compare renderers"
+            app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Use a recorded race replay, not live playback"
             app.tiles.isEmpty()||!app.playing->"Start the selected feeds first"
             app.tiles.map{it.contentId}.distinct().size!=1->"Select feeds from one replay"
             app.durationMs<PlanJAutoSchedule.minimumReplayMs->"Replay must extend beyond 1:06:30"
@@ -378,13 +378,13 @@ internal object PlanJAutoBenchmark {
                 if(identity!=null&&DiagnosticLogs.benchmarkLogEpoch!=identity?.logEpoch)throw Stop("Diagnostic log session changed")
                 if(expectedEnvironment.isNotEmpty()){
                     val actual=environment(context,view)
-                    if(!actual.endsWith("plugged=0"))throw Stop("Device connected to power")
+                    if(!app.isTv&&!actual.endsWith("plugged=0"))throw Stop("Device connected to power")
                     PlanJWorkloadMatch.collectionEnvironmentDifference(expectedEnvironment,actual)?.let{reason->
                         if(collecting&&deviations.add(reason))event("WORKLOAD_MISMATCH","reason" to reason,"expectedEnvironment" to expectedEnvironment,"actualEnvironment" to actual)
                     }
                 }
                 val level=battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                if(level!=null&&level in 0..15)throw Stop("Battery at or below 15%")
+                if(!app.isTv&&level!=null&&level in 0..15)throw Stop("Battery at or below 15%")
                 if((power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_CRITICAL)throw Stop("Device thermal status critical")
             }
         }
@@ -545,7 +545,7 @@ internal object PlanJAutoBenchmark {
             val actualIdentity=ResumeIdentity(BuildConfig.SOURCE_SHA,apk,Build.FINGERPRINT,android.os.Process.myPid(),DiagnosticLogs.benchmarkLogEpoch,expectedSignature,expectedEnvironment,BuildConfig.PLAN_J_WORKLOAD_KEY)
             identity=actualIdentity
             origin=event("BEGIN","apkSha256" to apk,"deviceFingerprint" to Build.FINGERPRINT,"pid" to actualIdentity.pid,
-                "logEpoch" to actualIdentity.logEpoch,"workloadKey" to actualIdentity.workloadKey,"environment" to expectedEnvironment,"resumeRequested" to resumeRequested,"probeOnly" to probesOnly,"anchorMs" to PlanJAutoSchedule.ANCHOR_MS,"profiles" to PlanJAutoSchedule.profiles.joinToString(","){it.id},
+                "logEpoch" to actualIdentity.logEpoch,"workloadKey" to actualIdentity.workloadKey,"environment" to expectedEnvironment,"resumeRequested" to resumeRequested,"probeOnly" to probesOnly,"anchorMs" to PlanJAutoSchedule.ANCHOR_MS,"profiles" to PlanJAutoSchedule.profilesFor(app.isTv).joinToString(","){it.id},
                 "layout" to expectedSignature,"savedQualityRestored" to qualityRestored,"shizukuReady" to ShizukuDiagnostics.ready,
                 "batteryPercent" to battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
             began=true
@@ -577,16 +577,16 @@ internal object PlanJAutoBenchmark {
                     // Persist recovered candidates without rewriting their origin.
                     if(merged.isNotEmpty()){
                         withContext(Dispatchers.IO){check(persist(context,checkNotNull(journal),backup=true))}
-                        checkpoint=journal;refreshCounts()
+                        checkpoint=journal;refreshCounts(context)
                     }
                 }else journal=Checkpoint(actualIdentity,linkedMapOf(),PlanJSelectionCodec.encode(original))
                 // An empty fresh run must not replace a previous checkpoint.
             }
             if(!ShizukuDiagnostics.ready&&probesOnly)throw Stop("Diagnostic preflight: Shizuku is not connected")
-            if(!expectedEnvironment.endsWith("plugged=0"))throw Stop("Unplug the phone before automatic physical benchmarking")
-            val profiles=if(probesOnly&&!app.settings.mobileRendererExperiments)
-                PlanJAutoSchedule.profiles.filter{it.id==PlanJDevicePolicy.MOBILE_DEFAULT}
-            else PlanJAutoSchedule.profiles
+            if(!app.isTv&&!expectedEnvironment.endsWith("plugged=0"))throw Stop("Unplug the phone before automatic physical benchmarking")
+            val profiles=if(probesOnly&&app.isTv) listOf(app.settings.planJSelection.canonicalized().entry)
+            else if(probesOnly&&!app.settings.mobileRendererExperiments) PlanJAutoSchedule.profiles.filter{it.id==PlanJDevicePolicy.MOBILE_DEFAULT}
+            else PlanJAutoSchedule.profilesFor(app.isTv)
             profilesLoop@ for((index,profile) in profiles.withIndex()){
                 guard()
                 currentProfile=profile.id;currentStep="activation"
@@ -755,7 +755,7 @@ internal object PlanJAutoBenchmark {
                             val exported=runCatching{publishRendererProgress(context,checkNotNull(journal),profile.id,verifiedKeys)}.isSuccess
                             persisted||exported
                         }
-                        if(durable){checkpoint=journal;refreshCounts()}
+                        if(durable){checkpoint=journal;refreshCounts(context)}
                         else event("RECOVERY","stage" to key,"action" to "CHECKPOINT_WRITE_FAILED_RECEIPT_RETAINED")
                     }else if(qualified)event("RECOVERY","stage" to key,"action" to "CAPTURE_SAVED_LOG_PROOF_UNAVAILABLE")
                     // A failed producer is not a failure of unrelated diagnostics.
@@ -799,7 +799,7 @@ internal object PlanJAutoBenchmark {
                     "failedOrSkipped" to failures,"collectedUnqualified" to collectedUnqualified,"diagnosticsRetired" to retired)
                 val restored=runCatching{app.settings.applyPlanJSelection(original)}.getOrDefault(false)
                 val summary=JSONObject().put("schema",3).put("probeOnly",probesOnly).put("rendererRestored",restored).put("runId",runId).put("status",finish)
-                    .put("sourceSha",BuildConfig.SOURCE_SHA).put("expectedSteps",PlanJAutoSchedule.profiles.size*PlanJAutoSchedule.steps.size)
+                    .put("sourceSha",BuildConfig.SOURCE_SHA).put("expectedSteps",PlanJAutoSchedule.profilesFor(app.isTv).size*PlanJAutoSchedule.steps.size)
                     .put("attempted",attempted).put("saved",saved).put("reused",reused).put("failedOrSkipped",failures).put("collectedUnqualified",collectedUnqualified).put("records",results)
                 val exports=withContext(Dispatchers.IO){
                     val flushed=runCatching{DiagnosticLogs.flushBenchmark(context)}.getOrDefault(false)

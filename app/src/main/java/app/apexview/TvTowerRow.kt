@@ -44,7 +44,7 @@ internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, showPitInLast:Boolean=true, preparedText:TowerRowText?=null, onClick: () -> Unit,
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
     val watch=if(onVisualInteraction==null)Modifier else Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value?.invoke()}.pointerInput(Unit){
@@ -83,9 +83,9 @@ internal fun TvTowerRow(
     // tied to the exact visible inputs, not the full timing snapshot.
     val content = remember(number, driver?.tla, state.position, state.retired, state.stopped,
         state.inPit, state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader,
-        kmh, gear, speedUnit, sectorsForDraw) {
+        kmh, gear, speedUnit, sectorsForDraw, showPitInLast, preparedText) {
         Trace.beginSection("PitwallTowerTextPrepare")
-        try { TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, sectorsForDraw) }
+        try { preparedText ?: TowerRowText.prepare(driver?.tla ?: number, state, kmh, gear, speedUnit, sectorsForDraw, showPitInLast) }
         finally { Trace.endSection() }
     }
     // Keep dirty-field keys in a testable pure contract: sector-only changes
@@ -183,11 +183,11 @@ internal data class TowerRowText(
 ) {
     companion object {
         fun prepare(name: String, state: CardState, kmh: Int?, gear: Int?, speedUnit: String,
-            normalizedSectors: List<SectorCell?>? = null): TowerRowText {
+            normalizedSectors: List<SectorCell?>? = null, showPitInLast:Boolean=true): TowerRowText {
             val lastLap = when {
                 state.retired -> "OUT"
                 state.stopped -> "STOP"
-                state.inPit -> "PIT"
+                state.inPit && showPitInLast -> "PIT"
                 else -> state.lastLap?.time?.ifBlank { "–" } ?: "–"
             }
             val bestLap = state.bestLap?.time?.ifBlank { "–" } ?: "–"
@@ -205,7 +205,7 @@ internal data class TowerRowText(
 
 /** One bounded preparation per visible driver. Recreated timing snapshots
  * and running-lap milliseconds do not change the actual tower text. */
-internal class TowerVisibleTextCache(private val maxRows: Int = 32) {
+internal class TowerVisibleTextCache(private val maxRows: Int = 32, private val showPitInLast:Boolean=true) {
     init { require(maxRows > 0) }
     private data class Input(val name: String, val position: Int?, val retired: Boolean,
         val stopped: Boolean, val inPit: Boolean, val lastLap: String?, val bestLap: String?,
@@ -224,7 +224,7 @@ internal class TowerVisibleTextCache(private val maxRows: Int = 32) {
             speedUnit, normalized, if (normalized == null) state.sectors else null,
             if (normalized == null) state.lapSectors else null)
         rows[number]?.let { if (it.input == input) return it.text }
-        val text = TowerRowText.prepare(name, state, kmh, gear, speedUnit, normalized)
+        val text = TowerRowText.prepare(name, state, kmh, gear, speedUnit, normalized,showPitInLast)
         rows[number] = Prepared(input, text)
         while (rows.size > maxRows) {
             val iterator = rows.entries.iterator(); iterator.next(); iterator.remove()
@@ -314,7 +314,7 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
             label("LAST", 96f, upper, 6f, 18f, secondary)
             label("BEST", 96f, lower, 6f, 18f, secondary)
             label(lastLap, 115f, upper, 9f, 40f,
-                if (state.inPit) Ink.live else lapColor(state.lastLap?.pace),
+                if (lastLap=="PIT") Ink.live else lapColor(state.lastLap?.pace),
                 bold = true)
             label(bestLap, 115f, lower, 9f, 40f, lapColor(state.bestLap?.pace))
             label("INT", 158f, upper, 6f, 13f, secondary)
@@ -373,13 +373,13 @@ internal fun towerSpriteBaseRight(width: Int, unit: Float, highlight: Boolean, r
 
 /** Bounded immutable visual regions for one visible tower panel, not one GL worker per driver. */
 internal class TowerSpriteCache(private val density: Density, private val direction: LayoutDirection,
-    private val fine:Boolean=OverlayAtlasExperiment.fineTower) {
+    private val fine:Boolean=OverlayAtlasExperiment.fineTower, private val showPitInLast:Boolean=true) {
     private data class Key(val visual: Any, val region: Int, val width: Int, val height: Int, val left: Int, val right: Int)
     private val assets = LinkedHashMap<Key, OverlaySpriteAsset>(128, .75f, true)
     private var bytes = 0L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val widthCache = TowerTextWidthCache()
-    private val textCache = TowerVisibleTextCache()
+    private val textCache = TowerVisibleTextCache(showPitInLast=showPitInLast)
     fun beginFrame() = textCache.beginFrame()
     fun endFrame() = textCache.endFrame()
 

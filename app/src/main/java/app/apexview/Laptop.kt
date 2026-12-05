@@ -217,10 +217,11 @@ internal data class TowerSample(
     val tyres: Map<String, Tyre?>,
     val speeds: Map<String, Pair<Int?, Int?>>,
     val normalizedSectors: Map<String, List<SectorCell?>> = emptyMap(),
+    val preparedText: Map<String,TowerRowText> = emptyMap(),
 ) {
     /** A new polling epoch should not invalidate every visible row if the pixels are unchanged. */
     fun visuallyEquals(other: TowerSample): Boolean = rows == other.rows &&
-        header == other.header && speeds == other.speeds &&
+        header == other.header && speeds == other.speeds && preparedText==other.preparedText &&
         normalizedSectors == other.normalizedSectors &&
         tyres.size == other.tyres.size && tyres.all { (number, tyre) ->
             val candidate = other.tyres[number]
@@ -266,9 +267,11 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     }
     val currentTiming by rememberUpdatedState(timing)
     val sharedHudClock=LocalHudMediaClock.current
-    LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock) {
+    LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock,app.settings.speedUnit) {
         val probe = OverlayPerformanceProbe("phone-tv-tower-sample")
         var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
+        val tvText=TowerVisibleTextCache(showPitInLast=currentTiming.isRace)
+        val unit=app.settings.speedUnit
         while (true) {
             val sampleEpoch=app.hudClockEpoch
             if(sharedHudClock!=null && sharedHudClock.epoch.value!=sampleEpoch){delay(16L);continue}
@@ -281,7 +284,13 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
                 android.os.Trace.beginSection("PitwallTowerSampleBuild")
                 try {
                     if (!sampler.updateSource(source)) sampler = OverlayTowerSampler(source, probe, nativeRequested)
-                    sampler.sample(now, speeds)
+                    val raw=sampler.sample(now, speeds)
+                    if(!app.isTv)raw else {
+                        tvText.beginFrame()
+                        val prepared=raw.rows.associate{(number,state)->number to tvText.prepare(number,source.drivers[number]?.tla?:number,state,raw.speeds[number]?.first,raw.speeds[number]?.second,unit,raw.normalizedSectors[number])}
+                        tvText.endFrame()
+                        raw.copy(preparedText=prepared)
+                    }
                 }
                 finally { android.os.Trace.endSection() }
             }
@@ -312,7 +321,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     val rowsContent:@Composable ()->Unit={
         TimingTowerContents(timing, visible.rows, visible.header, visible.tyres, visible.speeds,
             onTop, app.settings.speedUnit, app.layoutMode == LayoutMode.TV,
-            normalizedSectors = visible.normalizedSectors,
+            normalizedSectors = visible.normalizedSectors, preparedText=visible.preparedText,
             rendererMode = backend?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.towerOpacity,interactive=app.arranging||app.isTv||app.towerOpacity!=1f),
             rowOffscreen=vector?.rowOffscreen?:true,sampleMediaTimeMs = sampleMediaTime, onDriver = app::showOnboard)
     }
@@ -336,6 +345,7 @@ internal fun TimingTowerContents(
     tyres: Map<String, Tyre?>, speeds: Map<String, Pair<Int?, Int?>>, onTop: String?,
     speedUnit: String, tvLayout: Boolean, normalizedSectors: Map<String, List<SectorCell?>> = emptyMap(),
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
+    preparedText: Map<String,TowerRowText> = emptyMap(),
     rowOffscreen: Boolean = true,
     sampleMediaTimeMs: Long? = null,
     proofScrollIdle: ((Boolean)->Unit)? = null,
@@ -403,7 +413,7 @@ internal fun TimingTowerContents(
             val density=LocalDensity.current
             val direction=LocalLayoutDirection.current
             val fine=planJ?.vector?.fineTower?:OverlayAtlasExperiment.fineTower
-            val cache=if(alternate)remember(density,direction,fine){TowerSpriteCache(density,direction,fine)}else null
+            val cache=if(alternate)remember(density,direction,fine,timing.isRace){TowerSpriteCache(density,direction,fine,timing.isRace)}else null
             val panelWidth=with(baseDensity){maxWidth.toPx()}
             val panelHeight=with(baseDensity){maxHeight.toPx()}
             val rawReason=LocalPlanJRawReason.current
@@ -461,7 +471,7 @@ internal fun TimingTowerContents(
                         // timing sample. The native row preserves the broadcast columns,
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
-                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||((rawComplete||rawMarkers)&&!rawPresented), rowOffscreen = rowOffscreen,
+                            speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||((rawComplete||rawMarkers)&&!rawPresented), rowOffscreen = rowOffscreen, showPitInLast=timing.isRace, preparedText=preparedText[number],
                             onVisualInteraction=if(rawComplete&&!bakedOwned&&planJ==null)({rawInteraction=true})else null, sampleMediaTimeMs=sampleMediaTimeMs) { onDriver(number) }
                     }
                 }

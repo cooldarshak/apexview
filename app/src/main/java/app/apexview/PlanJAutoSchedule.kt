@@ -20,5 +20,12 @@ internal object PlanJAutoSchedule {
         position>=initialPosition+3000L&&frames>=initialFrames+2
     val steps=Step.entries.toList()
     val profiles get()=PlanJProfileRegistry.mobile.filter{it.kind==PlanJProfileRegistry.Kind.LEGACY||it.kind==PlanJProfileRegistry.Kind.FIXED}
+    // All distinct fixed vectors exposed by the TV and mobile menus. Aliases
+    // use their canonical ID because activation and resume evidence use it.
+    fun profilesFor(tv:Boolean):List<PlanJProfileRegistry.Entry> =
+        if(!tv)profiles else (PlanJProfileRegistry.tv+PlanJProfileRegistry.mobile)
+            .filter{it.kind==PlanJProfileRegistry.Kind.LEGACY||it.kind==PlanJProfileRegistry.Kind.FIXED}
+            .distinctBy{it.canonical}
+            .map{PlanJSelection(it.id).canonicalized().entry}
     val minimumReplayMs get()=ANCHOR_MS+(steps.maxOf{it.seconds}+90)*1000L
 }

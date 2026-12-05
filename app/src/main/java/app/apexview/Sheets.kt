@@ -569,7 +569,7 @@ internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=fals
     }
     val errors=draft.errors()
     if(errors.isNotEmpty())SettingsHint("Cannot apply: "+errors.joinToString())
-    if(app.isTv)SettingsHint("TV-specific production activation is deferred; these settings do not replace the TV original renderer yet.")
+    if(app.isTv)SettingsHint("TV configuration is independent of mobile. Verify actual renderer activation in Diagnostics; unsupported routes report fallback.")
     // A long backend/status string must never consume the label's horizontal space.
     SettingsSubheading("Saved request")
     SettingsHint(s.planJSelection.entry.label)
@@ -581,7 +581,7 @@ internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=fals
     })
 
     SettingRow("Cancel changes",onClick={draft=s.planJSelection.copy(custom=s.planJCustom)})
-    if(!app.isTv)SettingRow("Reopen local HUD",onClick={s.reopenPlanJHud()})
+    SettingRow("Reopen local HUD",onClick={s.reopenPlanJHud()})
     SettingRow("Restore Original",onClick={s.applyPlanJSelection(s.planJSelection.copy(id="J-MOB-00"))})
     SettingRow("Restore Last Working Configuration",onClick={s.applyPlanJSelection(s.planJLastWorking)})
 }
