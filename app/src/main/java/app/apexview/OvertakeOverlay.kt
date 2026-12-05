@@ -58,10 +58,15 @@ internal fun OvertakeSettingsPanel(app:AppState){
         }
     }
     PlayerSwitchRow("Confirmed overtakes",o.confirmed){update(o.copy(confirmed=it))}
-    Text("Popup duration",style=Type.subhead,modifier=Modifier.padding(top=10.dp))
-    PlayerSheetTabs(OvertakeDuration.choices.map(OvertakeDuration::label),OvertakeDuration.label(o.durationMs),{ label ->
-        OvertakeDuration.choices.firstOrNull{OvertakeDuration.label(it)==label}?.let{update(o.copy(durationMs=it))}
-    })
+    Text("Popup duration: "+OvertakeDuration.label(o.durationMs),style=Type.subhead,modifier=Modifier.padding(top=10.dp))
+    AppleSlider((o.durationMs/OvertakeDuration.STEP).toFloat(),{value->
+        update(app.settings.overtakeOptions.copy(durationMs=OvertakeDuration.fromSlider(value)))
+    },modifier=Modifier.fillMaxWidth().semantics{contentDescription="Popup duration, "+OvertakeDuration.label(o.durationMs)},
+        valueRange=(OvertakeDuration.MIN/OvertakeDuration.STEP).toFloat()..(OvertakeDuration.MAX/OvertakeDuration.STEP).toFloat(),
+        steps=(OvertakeDuration.MAX-OvertakeDuration.MIN)/OvertakeDuration.STEP-1)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        Text("1 sec",style=Type.caption);Text("3 sec",style=Type.caption)
+    }
     PlayerSwitchRow("Include safety car",o.sc){update(o.copy(sc=it))}
     PlayerSwitchRow("Include virtual safety car",o.vsc){update(o.copy(vsc=it))}
     PlayerSwitchRow("Favourite drivers only",o.favouriteOnly){update(o.copy(favouriteOnly=it))}

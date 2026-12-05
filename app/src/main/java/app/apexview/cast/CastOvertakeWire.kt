@@ -34,7 +34,7 @@ internal object CastOvertakeWire {
             OvertakeEvent(kind,driver,opponent,position,gap,from,to,OvertakeCondition.entries[r.getInt(7)])
         }
         val rawDuration=if(j.has("durationMs"))j.get("durationMs") else OvertakeDuration.DEFAULT
-        val duration=(rawDuration as? Number)?.toDouble()?.takeIf{it in OvertakeDuration.choices.map(Int::toDouble)}?.toInt()?:OvertakeDuration.DEFAULT
+        val duration=(rawDuration as? Number)?.toDouble()?.takeIf{it.isFinite()&&it%1.0==0.0&&it in OvertakeDuration.MIN.toDouble()..OvertakeDuration.MAX.toDouble()}?.toInt()?.takeIf(OvertakeDuration::valid)?:OvertakeDuration.DEFAULT
         Payload(size,opacity,j.getBoolean("sound"),events,duration)
     }.getOrNull()
 }

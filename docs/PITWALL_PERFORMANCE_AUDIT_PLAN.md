@@ -6673,3 +6673,8 @@ Build 1055 confirmed the 1054 coordinated-plan and offline Chromium repairs: the
 ### Plan O configurable popup duration (2026-12-05)
 
 User requested 1, 1.5, 2 and 3 second popup options in the existing Overtakes submenu. Persist selection, default 1 second, apply to both event kinds and supported Cast receivers. Preserve the fixed 120 ms entry and 180 ms exit; adjust only hold time. Duration is captured per displayed cell, so changing it never restarts or extends an existing notification. The two-second freshness window, seek/pause retirement, queue bounds, hardware rendering, independent TV renderer and video routes remain unchanged. Extend the optional v1 Cast payload backward-compatibly; old or invalid duration falls back to 1 second. JVM and web regression fixtures cover four exact expiry boundaries and compatibility. Include the Build 1055 relay-test correction from the parent. Actual Android/physical acceptance requires release CI and device testing.
+
+
+### Plan O duration slider refinement (2026-12-05)
+
+Replace the four duration buttons with the existing styled AppleSlider, optionally stepped at 0.1 seconds from 1.0 to 3.0. Explicit DPAD steps match touch; default continuous sliders are unaffected. All prior choices remain valid. Settings, native and optional web Cast duration validation share the same 21 allowed millisecond values, with backward-compatible one-second fallback. Expand queue, receiver and wire test loops to all 21 values and invalid boundaries; retain active notification lifetimes and all existing release gates. Android and physical testing remain required.

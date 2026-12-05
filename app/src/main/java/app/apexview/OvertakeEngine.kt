@@ -17,10 +17,18 @@ internal object OvertakeDuration {
     const val DEFAULT=1000
     const val ENTER=120
     const val EXIT=180
-    val choices=listOf(1000,1500,2000,3000)
-    fun valid(ms:Int)=ms in choices
+    const val MIN=1000
+    const val MAX=3000
+    const val STEP=100
+    val choices=(MIN..MAX step STEP).toList()
+    fun valid(ms:Int)=ms in MIN..MAX && ms%STEP==0
     fun normalize(ms:Int)=if(valid(ms))ms else DEFAULT
-    fun label(ms:Int)=when(normalize(ms)){1500->"1.5 sec";2000->"2 sec";3000->"3 sec";else->"1 sec"}
+    fun label(ms:Int):String {
+        val value=normalize(ms)
+        val fraction=(value%1000)/100
+        return (value/1000).toString()+(if(fraction==0)"" else "."+fraction)+" sec"
+    }
+    fun fromSlider(value:Float):Int=if(value.isFinite()) (kotlin.math.round(value).toInt().coerceIn(MIN/STEP,MAX/STEP))*STEP else DEFAULT
     fun hold(ms:Int)=normalize(ms)-ENTER-EXIT
 }
 internal object OvertakeGap {

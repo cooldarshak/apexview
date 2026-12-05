@@ -139,7 +139,15 @@ class OvertakeEngineTest {
     }
     @Test fun selectablePopupDurationsPreserveIndependentExpiry(){
         assertEquals(1000,OvertakeOptions().durationMs)
-        assertEquals(1000,OvertakeDuration.normalize(2500))
+        assertEquals(2500,OvertakeDuration.normalize(2500))
+        assertEquals(1000,OvertakeDuration.normalize(2550))
+        assertEquals(21,OvertakeDuration.choices.size)
+        assertEquals(1200,OvertakeDuration.fromSlider(12f))
+        assertEquals(1300,OvertakeDuration.fromSlider(13f))
+        assertEquals(2400,OvertakeDuration.fromSlider(24f))
+        assertEquals(3000,OvertakeDuration.fromSlider(40f))
+        assertEquals(1000,OvertakeDuration.fromSlider(Float.NaN))
+        assertEquals("2.4 sec",OvertakeDuration.label(2400))
         for(ms in OvertakeDuration.choices){
             assertEquals(ms,OvertakeDuration.ENTER+OvertakeDuration.hold(ms)+OvertakeDuration.EXIT)
             val q=OvertakeQueue(2)

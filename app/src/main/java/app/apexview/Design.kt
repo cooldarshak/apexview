@@ -270,6 +270,7 @@ fun AppleSlider(
     trackColor: Color = Color.White.copy(alpha = 0.25f),
     /** The remote is on it: the thumb grows, without moving anything around it. */
     emphasised: Boolean = false,
+    steps: Int = 0,
 ) {
     val reducedMotion = LocalReduceMotion.current
     val thumbScale by animateFloatAsState(if (emphasised) 1.5f else 1f,
@@ -278,7 +279,7 @@ fun AppleSlider(
     // Material 3 1.5 moved custom thumb/track slots to the state-based overload.
     // Preserve two-way external state (remote, app settings, restore) as well as
     // direct drag updates. An active gesture must not be reset by recomposition.
-    val sliderState = remember(valueRange) { SliderState(value = value, trackRange = valueRange) }
+    val sliderState = remember(valueRange, steps) { SliderState(value = value, steps = steps, trackRange = valueRange) }
     SideEffect {
         if (!sliderState.isDragging && sliderState.value != value) sliderState.value = value
     }
@@ -303,7 +304,10 @@ fun AppleSlider(
                             // the app. Holding a physical remote key can send events faster
                             // than the parent Compose snapshot recomposes; do not step from
                             // the stale externally-supplied value for every repeated key.
-                            val next = sliderDpadValue(
+                            val next = if (steps > 0) {
+                                val increment = (valueRange.endInclusive - valueRange.start) / (steps + 1)
+                                (sliderState.value + direction * increment).coerceIn(valueRange.start,valueRange.endInclusive)
+                            } else sliderDpadValue(
                                 sliderState.value,
                                 valueRange.start,
                                 valueRange.endInclusive,

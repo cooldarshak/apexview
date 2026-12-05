@@ -21,7 +21,7 @@ class CastOvertakeWireTest {
         }
         val legacy=CastOvertakeWire.encode(base).apply{remove("durationMs")}
         assertEquals(base,CastOvertakeWire.decode(legacy))
-        for(invalid in listOf(2500,-1,1500.5,"3000")){
+        for(invalid in listOf(2550,900,3100,-1,1500.5,"3000")){
             assertEquals(base,CastOvertakeWire.decode(CastOvertakeWire.encode(base).put("durationMs",invalid)))
         }
     }

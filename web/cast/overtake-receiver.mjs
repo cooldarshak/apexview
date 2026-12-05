@@ -1,6 +1,6 @@
 // Optional event-only extension. A malformed payload cannot invalidate map/tower frames.
 const integer=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
-const duration=v=>[1000,1500,2000,3000].includes(v)?v:1000;
+const duration=v=>Number.isInteger(v)&&v>=1000&&v<=3000&&v%100===0?v:1000;
 const driver=v=>typeof v==='string'&&/^[0-9]{1,3}$/.test(v);
 export function decodeOvertakes(p){
   if(!p||p.version!==1||!integer(p.size,60,150)||!integer(p.opacity,30,100)||

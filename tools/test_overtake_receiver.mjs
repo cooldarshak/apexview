@@ -34,7 +34,7 @@ assert.equal(withdraw.update(decodeOvertakes(wire([])),2100,1100,'a',true,1).len
 assert.equal(withdraw.update(decodeOvertakes(wire([pass('1','44',800)])),800,1200,'a',true,1).length,0);
 console.log('PLAN_O_WEB_WITHDRAWAL_PASS');
 
-for(const ms of [1000,1500,2000,3000]){
+for(const ms of Array.from({length:21},(_,i)=>1000+100*i)){
   const model=new OvertakePresentation();
   const initial=decodeOvertakes({...wire([]),durationMs:ms});
   const payload=decodeOvertakes({...wire([pred('1','44',1100)]),durationMs:ms});
@@ -44,6 +44,6 @@ for(const ms of [1000,1500,2000,3000]){
   assert.deepEqual(model.update(initial,1200,99+ms,'duration',true,2)[0],first);
   assert.equal(model.update(initial,1300,100+ms,'duration',true,2).length,0);
 }
-for(const invalid of [undefined,2500,-1,1500.5,'3000',null])
+for(const invalid of [undefined,2550,900,3100,-1,1500.5,'3000',null])
   assert.equal(decodeOvertakes({...wire([]),durationMs:invalid}).durationMs,1000);
 console.log('PLAN_O_DURATION_PASS');
