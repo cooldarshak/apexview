@@ -186,22 +186,31 @@ class FeedPlayer(
     private fun checkDirectPresentation() {
         val view = directView ?: return
         if (memoryOwnerRetired || outputCadence.composedSingle || !directPresentation.owns(view)) return
-        val eligible = directLifecycle.surface != null && player.playWhenReady &&
+        val eligible = directLifecycle.surface != null && view.isShown && player.playWhenReady &&
             player.playbackState == Player.STATE_READY && selectedVideoTrackCount > 0
-        when (directLifecycle.recovery.observe(android.os.SystemClock.elapsedRealtime(), eligible)) {
+        val now=android.os.SystemClock.elapsedRealtime()
+        val recovery=directLifecycle.recovery
+        val first=recovery.observe(now,eligible)
+        val counters=player.videoDecoderCounters
+        counters?.ensureUpdated()
+        val action=if(first!=DirectSurfaceRecovery.Action.NONE)first else recovery.observeProgress(
+            now,eligible&&player.isPlaying&&player.totalBufferedDuration>=1_000L,
+            counters?.renderedOutputBufferCount?:-1,player.currentPosition)
+        when (action) {
             DirectSurfaceRecovery.Action.NONE -> Unit
             DirectSurfaceRecovery.Action.REBIND -> {
                 directLifecycle.rebindStarted()
                 try {
                     directPresentation.detach(view)
                     directPresentation.attach(view)
-                    Log.w("PitwallVideo", "DIRECT_SURFACE_REBIND feed=$diagnosticId")
+                    Log.w("PitwallVideo", "DIRECT_SURFACE_REBIND feed=$diagnosticId stage=${recovery.stage} physicalPresentation=NOT_MEASURED")
                 } catch (_: Exception) {
                     problem = "Video surface could not be rebound safely"
                 }
             }
             DirectSurfaceRecovery.Action.FAILED -> {
                 problem = "Video surface did not render after rebind"
+                Log.w("PitwallVideo","DIRECT_SURFACE_RECOVERY_EXHAUSTED feed=$diagnosticId stage=${recovery.stage} physicalPresentation=NOT_MEASURED")
             }
         }
     }
@@ -430,6 +439,8 @@ class FeedPlayer(
     private var archiveStartupSequence = 0L
     private var lastSampleUptimeMs = 0L
     private var lastSamplePositionMs = 0L
+    private var lastSampleRendered = -1
+    private var lastSampleDropped = -1
 
     private fun playbackEvent(event: String, detail: String) {
         if (DiagnosticLogs.recording) {
@@ -449,6 +460,11 @@ class FeedPlayer(
         val clockDifferenceMs = if (sampleIntervalMs > 0L && player.isPlaying) {
             positionDeltaMs - (sampleIntervalMs * player.playbackParameters.speed).toLong()
         } else 0L
+        val rendered=counters?.renderedOutputBufferCount?:-1
+        val dropped=counters?.droppedBufferCount?:-1
+        val renderedDelta=if(lastSampleRendered>=0&&rendered>=lastSampleRendered)rendered-lastSampleRendered else -1
+        val droppedDelta=if(lastSampleDropped>=0&&dropped>=lastSampleDropped)dropped-lastSampleDropped else -1
+        lastSampleRendered=rendered;lastSampleDropped=dropped
         lastSampleUptimeMs = uptime
         lastSamplePositionMs = position
         playbackEvent("sample", "positionMs=${player.currentPosition} bufferedMs=${player.bufferedPosition} " +
@@ -456,6 +472,7 @@ class FeedPlayer(
             "rendered=${counters?.renderedOutputBufferCount ?: 0} dropped=${counters?.droppedBufferCount ?: 0} " +
             "skipped=${counters?.skippedOutputBufferCount ?: 0} maxConsecutiveDrops=${counters?.maxConsecutiveDroppedBufferCount ?: 0} " +
             "sampleIntervalMs=$sampleIntervalMs mediaPositionDeltaMs=$positionDeltaMs " +
+            "renderedDelta=$renderedDelta droppedDelta=$droppedDelta outputRoute=${if(outputCadence.composedSingle) "COMPOSED" else if(directLifecycle.tracksSurface) "DIRECT_SURFACE" else "OTHER"} directOutputStage=${if(!outputCadence.composedSingle&&directLifecycle.tracksSurface)directLifecycle.recovery.stage else "NOT_APPLICABLE"} physicalPresentation=NOT_MEASURED " +
             "mediaClockProgressionDifferenceMs=$clockDifferenceMs playbackSpeed=${player.playbackParameters.speed} " +
             "audioFormat=${player.audioFormat?.sampleMimeType ?: "none"} " +
             "media3InUseBytes=${playbackAllocator.totalBytesAllocated} parkedForArchive=$parkedForArchive mediaItems=${player.mediaItemCount} " +
@@ -802,6 +819,8 @@ class FeedPlayer(
                     reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
                     sceneCodecCorrelation.reset()
                     codecReleaseTiming.resetEpoch()
+                    directLifecycle.recovery.resetProgress()
+                    lastSampleRendered=-1;lastSampleDropped=-1
                     archiveForwardBuffers.reset()
                 }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
@@ -822,11 +841,12 @@ class FeedPlayer(
                 steadyFreeTrim.reset()
                 sceneCodecCorrelation.reset()
                 codecReleaseTiming.resetEpoch()
+                directLifecycle.recovery.resetProgress()
                 playbackEvent("playback-rate", "speed=${playbackParameters.speed}")
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying) steadyFreeTrim.reset()
+                if (!isPlaying) { steadyFreeTrim.reset(); directLifecycle.recovery.resetProgress() }
                 if (isPlaying) problem = null
             }
 
@@ -910,6 +930,8 @@ class FeedPlayer(
             ) {
                 sceneCodecCorrelation.reset()
                 codecReleaseTiming.resetEpoch()
+                directLifecycle.recovery.resetProgress()
+                lastSampleRendered=-1;lastSampleDropped=-1
                 decoder = decoderName
                 if (archiveVodSession != null) {
                     firstFrameRendered = false
@@ -929,6 +951,8 @@ class FeedPlayer(
             override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
                 sceneCodecCorrelation.reset()
                 codecReleaseTiming.resetEpoch()
+                directLifecycle.recovery.resetProgress()
+                lastSampleRendered=-1;lastSampleDropped=-1
                 activeVideoDecoderCount = (activeVideoDecoderCount - 1).coerceAtLeast(0)
                 playbackEvent("codec-owner-release", "decoder=$decoderName count=$activeVideoDecoderCount actualCodecBytes=NOT_MEASURED")
                 if (activeVideoDecoderCount == 0) { decoder = ""; nativeSourceRendition = null }

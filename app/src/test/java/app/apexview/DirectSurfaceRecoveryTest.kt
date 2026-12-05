@@ -51,4 +51,34 @@ class DirectSurfaceRecoveryTest {
         assertEquals(DirectSurfaceRecovery.Action.NONE, r.observe(101_000, true))
         assertEquals(DirectSurfaceRecovery.Action.REBIND, r.observe(109_000, true))
     }
+    @Test fun healthyOutputNeverRebinds() {
+        val r=DirectSurfaceRecovery()
+        r.acknowledge()
+        for(i in 0..100) assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(i*1000L,true,i*50,i*1000L))
+        assertEquals("CODEC_OUTPUT_PROGRESSING",r.stage)
+    }
+    @Test fun sustainedOutputGapRebindsOnceAndDoesNotLoop() {
+        val r=DirectSurfaceRecovery()
+        r.acknowledge()
+        for(i in 0..7) assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(i*1000L,true,10,i*1000L))
+        assertEquals(DirectSurfaceRecovery.Action.REBIND,r.observeProgress(8000,true,10,8000))
+        assertEquals("SUSTAINED_CODEC_OUTPUT_STALL",r.stage)
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observe(9000,true))
+        assertEquals(DirectSurfaceRecovery.Action.FAILED,r.observe(16000,true))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observe(24000,true))
+    }
+    @Test fun pauseSeekCounterResetAndObserverGapDoNotSpendRetry() {
+        val r=DirectSurfaceRecovery()
+        r.acknowledge()
+        for(i in 0..6) assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(i*1000L,true,100,i*1000L))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(7000,false,100,6000))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(20000,true,100,6000))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(21000,true,100,100))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(22000,true,0,1100))
+        r.resetProgress()
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(30000,true,0,10000))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(34000,true,0,14000))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observeProgress(35000,true,50,15000))
+        assertEquals("CODEC_OUTPUT_PROGRESSING",r.stage)
+    }
 }
