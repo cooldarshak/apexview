@@ -98,7 +98,7 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
         owner
     }else null
     CompositionLocalProvider(LocalPlanJScene provides scene,LocalPlanIHudOptions provides (scene?.options?:LocalPlanIHudOptions.current),
-        LocalPlanJRawReason provides "CAST_RAW_NOT_ADMITTED"){
+        LocalPlanJRawReason provides "RAW_NOT_REQUESTED"){
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = constraints.maxWidth / canvasWidth
         Box(Modifier.fillMaxSize().drawWithContent {
@@ -119,12 +119,16 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
     }
 }
 
-/** Pit circle is not a track renderer; raw proof routes need a separate
- * receiver admission contract. Do not certify them as named profiles. */
+/** Like the local viewer, combined profiles use independent panel layers
+ * with one receiver video clock, never a topmost surface covering video.
+ * Pit circle is a different workload and remains outside Track Map proof. */
 internal fun receiverExcludedRoles(vector:PlanJProfileRegistry.Vector?,mode:MapMode?,requested:Set<String>):Set<String> =
     if(vector==null)emptySet() else requested.filterTo(mutableSetOf()){role->
-        vector.rawFor(role)||(role=="map"&&(mode==MapMode.PIT||(mode==MapMode.EDGE&&vector.mapHosted)))
+        role=="map"&&mode==MapMode.PIT
     }
+
+internal fun receiverRawReason(vector:PlanJProfileRegistry.Vector?,role:String):String? =
+    if(vector?.rawFor(role)==true)null else "RAW_NOT_REQUESTED"
 
 private data class TowerFrame(
     val panel: CastTimingProtocol.Panel, val geometryId: String,
@@ -168,9 +172,11 @@ private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (St
                         f.onTop, f.speedUnit, f.tvLayout, rendererMode=backend?.rendererMode()?:legacy,
                         rowOffscreen=vector?.rowOffscreen?:true) { onDriver(it, if(f.explicitMapPolicy)CastDriverSelectionPolicy.TOWER else CastDriverSelectionPolicy.LEGACY) }
                 }
-                if(scene!=null&&backend==PlanJProfileRegistry.TowerBackend.HWUI){
-                    PlanJEmbeddedHwui("tower",scene,"HWUI","pitwall_receiver rowOffscreen=${vector?.rowOffscreen}",content=content)
-                }else content()
+                CompositionLocalProvider(LocalPlanJRawReason provides receiverRawReason(vector,"tower")){
+                    if(scene!=null&&backend==PlanJProfileRegistry.TowerBackend.HWUI){
+                        PlanJEmbeddedHwui("tower",scene,"HWUI","pitwall_receiver rowOffscreen=${vector?.rowOffscreen}",content=content)
+                    }else content()
+                }
             }
         }
     }
@@ -204,7 +210,8 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
     // Previously rememberTvMapTime(positionMs) recomposed the entire Map subtree
     // at 30Hz *in addition* to this draw clock, causing avoidable TV UI jank.
     val position = frame.positionMs
-    val cars = frame.carsAt(position)
+    // Allocate packet hit targets only when the input policy permits selection.
+    val hitCars=remember(frame){lazy(LazyThreadSafetyMode.NONE){frame.carsAt(position)}}
     // Keep map state changes on Cast packets and position-only motion in drawing.
     val drawClock = rememberOverlayDrawClock(timing, positionMs, "pitwall-cast-map-motion-clock")
     val diagnostics = remember { ReceiverMotionDiagnostics() }
@@ -228,6 +235,7 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
     }
     val allowMap=CastDriverSelectionPolicy.mapEnabled(frame.mapDriverSelection,localSelection)
     val latestAllow=rememberUpdatedState(allowMap)
+    val cars=if(allowMap||frame.stop!=null)hitCars.value else emptyList()
     val mapTargets:(@Composable (List<Pair<String,Offset>>)->Unit)?=if(allowMap){{ targets ->
         DriverTargets(targets){if(latestAllow.value)onDriver(it,CastDriverSelectionPolicy.MAP)}
     }}else null
@@ -236,10 +244,17 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
     val legacy=OverlayRendererMode.fromPreference(receiverRendererPreference(context))
     val rendererMode=vector?.map?.rendererMode()?:legacy
     if (frame.mapMode == MapMode.EDGE) {
-        EdgeDrawingContent(timing, canvasWidth * scale, canvasHeight * scale,
-            with(density) { 30.dp.toPx() }, 0f, frame.mapOpacity, frame.utcMs + position - frame.positionMs,
-            cars, frame.stop, frame.flags, frame.leader, frame.dotSize, frame.labelSize,
-            motion = motion, nativeRequested = nativeRequested, rendererMode = rendererMode,targets=mapTargets)
+        val content:@Composable ()->Unit={
+            EdgeDrawingContent(timing, canvasWidth * scale, canvasHeight * scale,
+                with(density) { 30.dp.toPx() }, 0f, frame.mapOpacity, frame.utcMs + position - frame.positionMs,
+                cars, frame.stop, frame.flags, frame.leader, frame.dotSize, frame.labelSize,
+                motion = motion, nativeRequested = nativeRequested, rendererMode = rendererMode,targets=mapTargets)
+        }
+        CompositionLocalProvider(LocalPlanJRawReason provides receiverRawReason(vector,"map")){
+            if(scene!=null&&vector?.mapHosted==true)
+                PlanJEmbeddedHwui("map",scene,"HWUI_MAP","pitwall_receiver edge painter=${vector.map}",content=content)
+            else content()
+        }
     }
     if (frame.mapMode.inWindow) frame.map?.let { p ->
         Box(panel(p)) {
@@ -263,11 +278,13 @@ private fun ReceiverMap(timing: SessionTiming, frame: CastTimingProtocol.Frame, 
                         foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE)TrackForegroundMode.RETAINED else TrackForegroundMode.FULL,
                         targets=mapTargets)
                 }
-                if(scene!=null&&vector?.mapHosted==true){
-                    PlanJEmbeddedHwui("map",scene,"HWUI_MAP","pitwall_receiver painter=${vector.map}",content=content)
-                }else content()
+                CompositionLocalProvider(LocalPlanJRawReason provides receiverRawReason(vector,"map")){
+                    if(scene!=null&&vector?.mapHosted==true){
+                        PlanJEmbeddedHwui("map",scene,"HWUI_MAP","pitwall_receiver painter=${vector.map}",content=content)
+                    }else content()
+                }
             }
-            if (cars.isEmpty() && frame.message != null) {
+            if (frame.cars.isEmpty() && frame.message != null) {
                 Text(frame.message, style = Type.footnote, modifier = Modifier.align(Alignment.BottomCenter))
             }
         }

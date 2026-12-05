@@ -87,7 +87,14 @@ class PlanJProfileRegistryTest {
             if(profile.vector!=null)
                 assertEquals(setOf("map"),app.apexview.cast.receiverExcludedRoles(profile.vector,MapMode.PIT,requested))
         }
-        val raw=PlanJProfileRegistry.Vector(map=PlanJProfileRegistry.MapBackend.GLES,raw=true)
-        assertEquals(setOf("map"),app.apexview.cast.receiverExcludedRoles(raw,MapMode.TRACK,requested))
+        for((_,vector) in PlanJProfileRegistry.representativeCustom){
+            for(mode in listOf(MapMode.TRACK,MapMode.EDGE)){
+                assertTrue(app.apexview.cast.receiverExcludedRoles(vector,mode,requested).isEmpty())
+                for(role in requested){
+                    assertEquals(vector.rawFor(role),app.apexview.cast.receiverRawReason(vector,role)==null)
+                }
+            }
+            assertEquals(setOf("map"),app.apexview.cast.receiverExcludedRoles(vector,MapMode.PIT,requested))
+        }
     }
 }

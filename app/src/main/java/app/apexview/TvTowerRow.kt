@@ -20,6 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -38,6 +44,19 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.abs
 
+/** Rank slots can change occupants between DOWN and UP. Never send a
+ * stale click to a different driver. Native key repeats do not allocate UI state. */
+internal class TowerRemoteSelection {
+    private var pressed:String?=null
+    fun down(number:String){if(pressed==null)pressed=number}
+    fun up(number:String,cancelled:Boolean):Boolean {
+        val valid=!cancelled&&pressed==number
+        reset()
+        return valid
+    }
+    fun reset(){pressed=null}
+}
+
 /** A single draw surface and one remote focus target per driver on Android TV. */
 @Composable
 internal fun TvTowerRow(
@@ -47,6 +66,19 @@ internal fun TvTowerRow(
     renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, showPitInLast:Boolean=true, preparedText:TowerRowText?=null, onClick: () -> Unit,
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
+    val context=LocalContext.current
+    val television=remember(context){isTvDevice(context)}
+    val latestClick=rememberUpdatedState(onClick)
+    val remote=remember{TowerRemoteSelection()}
+    val remoteKeys=if(television)Modifier.onFocusChanged{if(!it.isFocused)remote.reset()}
+        .onPreviewKeyEvent{event->
+            if(event.key!=Key.DirectionCenter&&event.key!=Key.Enter&&event.key!=Key.NumPadEnter)return@onPreviewKeyEvent false
+            when(event.type){
+                KeyEventType.KeyDown->{remote.down(number);true}
+                KeyEventType.KeyUp->{if(remote.up(number,event.nativeKeyEvent.isCanceled))latestClick.value();true}
+                else->false
+            }
+        }else Modifier
     val watch=if(onVisualInteraction==null)Modifier else Modifier.onFocusChanged{if(it.isFocused)visualInteraction.value?.invoke()}.pointerInput(Unit){
         awaitEachGesture{
             awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
@@ -63,7 +95,7 @@ internal fun TvTowerRow(
         else Modifier.clickable(interactionSource=interaction,indication=null,onClick=onClick)
     // Keep the same semantic, focus and clickable node when the raw plane
     // gives way to Compose, including during the first DOWN event.
-    Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).tvFocusRing().then(click)
+    Box(Modifier.fillMaxWidth().height(rowHeight).then(watch).then(remoteKeys).tvFocusRing().then(click)
         .bakedFeedback("tower-row:$number:feedback",interaction)
         .semantics { contentDescription = summary }.clipToBounds()) {
         if(renderContent) {

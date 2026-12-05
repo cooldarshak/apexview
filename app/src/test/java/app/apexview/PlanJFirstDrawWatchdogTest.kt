@@ -54,4 +54,16 @@ class PlanJFirstDrawWatchdogTest{
         press.reset()
         assertFalse(press.up(false))
     }
+
+    @Test fun towerRemoteSelectionRejectsReorderedRankSlotAndCancelledPress(){
+        val input=TowerRemoteSelection()
+        input.down("81");input.down("81")
+        assertTrue(input.up("81",false))
+        assertFalse(input.up("81",false))
+        input.down("81");input.down("1")
+        assertFalse(input.up("1",false))
+        input.down("6");assertFalse(input.up("6",true))
+        input.down("6");input.reset();assertFalse(input.up("6",false))
+        input.down("1");assertTrue(input.up("1",false))
+    }
 }

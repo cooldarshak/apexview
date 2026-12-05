@@ -1824,8 +1824,13 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     }
     var nativeMarkerFailed by remember(rendererMode, ribbon) { mutableStateOf(false) }
     val bakedOwned=LocalBakedViewerRevisions.current!=null
-    val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap
+    val rawReason=LocalPlanJRawReason.current
+    val requestedRaw=planJ?.vector?.rawFor("map")==true
+    val fullRawRequested=rendererMode==OverlayRendererMode.GLES&&(if(planJ!=null)requestedRaw&&rawReason==null&&planJ.vector?.fullRawMap==true else OverlayAtlasExperiment.rawSurface&&OverlayAtlasExperiment.completeRawMap)
     val rawFits=!LocalHudRawSuppressed.current&&hudMapBackgroundFits(width.roundToInt(),height.roundToInt(),flags.track.ending)&&opacity.isFinite()&&opacity in 0f..1f
+    val rawMarkers=requestedRaw&&rawReason==null&&!fullRawRequested
+    if(requestedRaw&&(rawReason!=null||(fullRawRequested&&!rawFits)))SideEffect{planJ?.unavailable("map",rawReason?:"FULL_RAW_MAP_BUDGET")}
+    val hostedProof=LocalPlanJHostedDrawProof.current
     val retainedEdge=rendererMode==OverlayRendererMode.COMPOSE && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE
     val markerScene = if ((rendererMode != OverlayRendererMode.COMPOSE || retainedEdge || bakedOwned) && !nativeMarkerFailed && (!fullRawRequested||rawFits||bakedOwned)) {
         remember(timing.drivers, timing.showsPushLaps, names, dotSizeDp, density, direction, scLabel, opacity) {
@@ -1858,10 +1863,8 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     val rasterHeight=height.roundToInt()
     // Per-primitive modulation preserves painter order. Oversized panels
     // cannot acquire a raw raster and retain the original painter.
-    val completeRaw=(!bakedOwned && (OverlayAtlasExperiment.completeRawMap && OverlayAtlasExperiment.rawSurface &&
-        rendererMode==OverlayRendererMode.GLES)) && markerScene!=null && opacity.isFinite() && opacity in 0f..1f &&
-        hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
-    var rawPresented by remember(completeRaw,LocalHudCombinedRaw.current){mutableStateOf(false)}
+    val completeRaw=!bakedOwned&&fullRawRequested&&markerScene!=null&&rawFits
+    var rawPresented by remember(completeRaw,rawMarkers,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
     if(bakedOwned&&markerScene==null)BakedUnknownLayer()
     val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending,opacity){
@@ -1947,7 +1950,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     for(sprite in frame.sprites)sprite.draw(canvas,edgeNodes.takeIf{canvas.isHardwareAccelerated})
                     dynamicProbe.record(System.nanoTime()-start,frame.sprites.size,(edgeNodes.recordings-before).toInt(),mediaTimeMs=media)
                     if(frame.sprites.isNotEmpty()){
-                        if(canvas.isHardwareAccelerated)planJ?.activate("map","RETAINED_COMPOSE","edge_rendernode_draw")
+                        if(canvas.isHardwareAccelerated){hostedProof?.drawn("map");planJ?.activate("map","RETAINED_COMPOSE","edge_rendernode_draw")}
                         else planJ?.unavailable("map","EDGE_SOFTWARE_CANVAS")
                     }
                 }
@@ -1957,7 +1960,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     role=if(completeRaw)"edge-full-raw" else "edge",rawRequired=completeRaw,onRawPresented={rawPresented=it}){rawPresented=false;nativeMarkerFailed=true}
             }
         }
-        if(markerScene==null||(completeRaw&&!fullVisible)) Canvas(layer) {
+        if(markerScene==null||((completeRaw||rawMarkers)&&!rawPresented)) Canvas(layer) {
             val start = System.nanoTime()
             val mediaTime = motion?.positionMs?.value ?: now
             val radius = dotSizeDp.dp.toPx()
@@ -1970,6 +1973,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                     alpha = if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) },
                 { point -> drawSafetyCar(point, 7.5.dp.toPx(), scLabel) })
             dynamicProbe.record(System.nanoTime() - start, count, count)
+            if(count>0&&drawContext.canvas.nativeCanvas.isHardwareAccelerated)hostedProof?.drawn("map")
             if(count>0 && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.COMPOSE)planJ.activate("map","COMPOSE","edge_canvas_draw")
         }
     }
