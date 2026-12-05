@@ -474,4 +474,72 @@ class OverlaySpriteRendererAndroidTest {
             }
         }
     }
+    @Test fun glesTextureViewRequalifiesAtSameClockAfterResizeAndRecreation(){
+        val inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val activity=inst.startActivitySync(android.content.Intent(
+            inst.targetContext,app.apexview.scene.SingleDecoderSceneTestActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as app.apexview.scene.SingleDecoderSceneTestActivity
+        val failed=java.util.concurrent.atomic.AtomicBoolean(false)
+        val baseline=HudWorkerAdmission.count()
+        var host:OverlayGlMarkerView?=null
+        var acquired=false
+        var proofs=0
+        var invalidations=0
+        val asset=sprite()
+        val source=OverlaySpriteSource({0L}){_,w,h->
+            OverlaySpriteFrame(w,h,listOf(OverlaySpritePlacement(asset,0f,0f)))
+        }
+        fun await(label:String,predicate:()->Boolean){
+            val until=android.os.SystemClock.elapsedRealtime()+12_000L
+            while(android.os.SystemClock.elapsedRealtime()<until){
+                var ready=false
+                inst.runOnMainSync{ready=predicate()}
+                assertFalse("GLES failed during "+label,failed.get())
+                if(ready)return
+                android.os.SystemClock.sleep(40)
+            }
+            throw AssertionError("GLES texture did not complete "+label)
+        }
+        fun create():OverlayGlMarkerView=OverlayGlMarkerView(activity,"map",
+            atlasRequested=false,instancingRequested=false,damageRequested=false,
+            swappyRequested=false,coordinated=false,recording=true,hintRequested=false,
+            firstEffective={_,_,_,_,_->proofs++},
+            onInvalidated={invalidations++},onTexturePresented={acquired=it},
+            failed={failed.set(true)}).also{it.update(source)}
+        try{
+            inst.runOnMainSync{
+                host=create()
+                activity.root.addView(checkNotNull(host),android.widget.FrameLayout.LayoutParams(0,0))
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync{assertEquals(baseline,HudWorkerAdmission.count());assertFalse(acquired)}
+            inst.runOnMainSync{checkNotNull(host).layoutParams=android.widget.FrameLayout.LayoutParams(64,64)}
+            await("first valid size and acquired frame"){acquired&&proofs>0&&checkNotNull(host).atlasProof().frames>0}
+            var before=0
+            var beforeInvalidations=0
+            inst.runOnMainSync{
+                before=proofs;beforeInvalidations=invalidations
+                checkNotNull(host).layoutParams=android.widget.FrameLayout.LayoutParams(96,48)
+            }
+            await("resized stationary clock proof"){acquired&&proofs>before&&invalidations>beforeInvalidations&&
+                checkNotNull(host).width==96&&checkNotNull(host).height==48}
+            inst.runOnMainSync{activity.root.removeView(checkNotNull(host))}
+            await("EGL retirement"){HudWorkerAdmission.count()==baseline}
+            inst.runOnMainSync{
+                before=proofs
+                activity.root.addView(checkNotNull(host),android.widget.FrameLayout.LayoutParams(64,64))
+            }
+            await("recreated texture proof"){acquired&&proofs>before&&checkNotNull(host).atlasProof().frames>0}
+            inst.runOnMainSync{
+                val v=checkNotNull(host)
+                v.release();activity.root.removeView(v)
+            }
+            await("final retirement"){HudWorkerAdmission.count()==baseline}
+        }finally{
+            inst.runOnMainSync{
+                host?.let{it.release();activity.root.removeView(it)}
+                activity.finish()
+            }
+        }
+    }
 }

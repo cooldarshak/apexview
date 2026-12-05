@@ -12,9 +12,11 @@ internal data class OvertakeLiveRow(
     val gapKnown:Boolean=false,val subscriptionUtc:Long?=null,
     val primaryLapUtc:Long?=null,val primaryPitUtc:Long?=null,
     val primaryStoppedUtc:Long?=null,val primaryRetiredUtc:Long?=null,
+    val primaryRankUtc:Long?=null,
 )
 internal class OvertakeLiveHistory {
     private val rows=HashMap<String,ArrayDeque<OvertakeLiveRow>>()
+    private val driverId=Regex("[0-9]{1,3}")
     private var latest=Long.MIN_VALUE
     private var cached:Map<String,List<OvertakeLiveRow>>?=null
     fun clear(){rows.clear();latest=Long.MIN_VALUE;cached=null}
@@ -25,13 +27,13 @@ internal class OvertakeLiveHistory {
         val lines=data.optJSONObject("Lines")?:return
         val ids=lines.keys()
         while(ids.hasNext()){
-            val id=ids.next();if(!id.matches(Regex("[0-9]{1,3}")))continue
+            val id=ids.next();if(!driverId.matches(id))continue
             val d=lines.optJSONObject(id)?:continue
             val existing=rows[id]
             if(existing==null&&rows.size>=32)continue
             val old=existing?.lastOrNull()
             if(old!=null&&utc<old.utc)continue
-            val rank=d.optString("Position").toIntOrNull()?.takeIf{it in 1..32}
+            val rank=d.optString("Position").toIntOrNull()?.takeIf{it in 1..32 && (primary||old?.primaryRankUtc!=utc)}
             val rawLap=d.optString("NumberOfLaps").toIntOrNull()?.takeIf{it in 0..200}?.plus(1)
             val staleLap=rawLap!=null&&old?.lap?.let{rawLap<it}==true
             if(staleLap)continue
@@ -57,7 +59,8 @@ internal class OvertakeLiveHistory {
                 if(primary&&rawLap!=null)utc else old?.primaryLapUtc,
                 if(primary&&pitPresent)utc else old?.primaryPitUtc,
                 if(primary&&stoppedPresent)utc else old?.primaryStoppedUtc,
-                if(primary&&retiredPresent)utc else old?.primaryRetiredUtc)
+                if(primary&&retiredPresent)utc else old?.primaryRetiredUtc,
+                if(primary&&rank!=null)utc else old?.primaryRankUtc)
             val list=existing?:ArrayDeque<OvertakeLiveRow>().also{rows[id]=it}
             if(list.lastOrNull()?.utc==utc)list.removeLast()
             list.addLast(row)

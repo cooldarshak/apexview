@@ -70,4 +70,15 @@ class OvertakeLiveHistoryTest {
         assertNull(row.gapUtc)
         assertEquals(1200L,row.subscriptionUtc)
     }
+    @Test fun supplementalRankCannotOverwritePrimaryAtSameTimestamp(){
+        val h=OvertakeLiveHistory()
+        h.accept(delta("""{"Position":"4"}"""),1000,false,true)
+        h.accept(delta("""{"Position":"5","TimeDiffToPositionAhead":"+0.100"}"""),1000,false,false)
+        assertEquals(4,OvertakeLiveHistory.at(h.snapshot()["1"],1000)!!.rank)
+        assertEquals(100,OvertakeLiveHistory.at(h.snapshot()["1"],1000)!!.gap)
+        h.accept(delta("""{"Position":"3"}"""),1200,false,false)
+        assertEquals(3,OvertakeLiveHistory.at(h.snapshot()["1"],1200)!!.rank)
+        h.accept(delta("""{"Position":"2"}"""),1200,false,true)
+        assertEquals(2,OvertakeLiveHistory.at(h.snapshot()["1"],1200)!!.rank)
+    }
 }
