@@ -281,7 +281,7 @@ class Settings(context: Context) {
 
     /** The requested mode is retained even when a particular stream needs a safe fallback. */
     var decoderMode by mutableStateOf(
-        DecoderMode.entries.firstOrNull { it.name == prefs.getString("decoderMode", null) } ?: DecoderMode.MULTIPLE
+        DecoderMode.entries.firstOrNull { it.name == prefs.getString("decoderMode", null) } ?: DecoderMode.SINGLE
     )
         private set
 

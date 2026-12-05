@@ -622,6 +622,13 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('putStringSet("onboardMetrics"', contents(base + "Settings.kt"))
         self.assertIn('if (protectedOutput) setSecure(true)', contents(base + "scene/ProtectedDecoderSceneView.kt"))
 
+    def test_fresh_install_playback_defaults(self):
+        settings=contents("app/src/main/java/app/apexview/Settings.kt")
+        self.assertIn('DecoderMode.entries.firstOrNull { it.name == prefs.getString("decoderMode", null) } ?: DecoderMode.SINGLE',settings)
+        self.assertIn('prefs.getBoolean("softwareDrm", true)',settings)
+        self.assertIn('prefs.getBoolean("thermalPlaybackAdaptation", true)',settings)
+        self.assertIn('putString("decoderMode", value.name)',settings)
+
     def test_mobile_production_renderer_and_rust_preference(self):
         base="app/src/main/java/app/apexview/"
         settings=contents(base+"Settings.kt")
