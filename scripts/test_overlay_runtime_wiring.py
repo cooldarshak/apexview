@@ -33,6 +33,15 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("remember(state.sectors, state.lapSectors)", row)
         self.assertNotIn("remember(number, driver?.tla, state, tyre, kmh, gear, speedUnit)", row)
 
+    def test_cast_and_external_display_guard_map_actions(self):
+        external=source("cast/local/ExternalDisplayController.kt")
+        self.assertIn("CastDriverSelectionPolicy.allowed(action,app.settings.mapDriverSelection,app.mapMode)",external)
+        self.assertIn("action==CastDriverSelectionPolicy.PIT",external)
+        self.assertNotIn("{ number, pit ->",external)
+        receiver=source("cast/local/PitwallReceiverActivity.kt")
+        self.assertIn('{ number, action ->',receiver)
+        self.assertIn('put("action",action)',receiver)
+
     def test_tower_anchors_classification_slots_for_every_android_renderer(self):
         tower=source("Laptop.kt")
         self.assertIn("items(count = rows.size, key = { it })",tower)

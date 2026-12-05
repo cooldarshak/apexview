@@ -31,6 +31,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.apexview.*
 import app.apexview.cast.CastTimingLayer
+import app.apexview.cast.CastDriverSelectionPolicy
 import app.apexview.cast.CastTimingPublisher
 import app.apexview.cast.CastTimingReceiver
 import kotlinx.coroutines.Job
@@ -155,8 +156,11 @@ private fun ExternalCanvas(activity: FragmentActivity, app: AppState) {
                         }
                     }
                 }
-                CastTimingLayer(state, width, height, { app.castFramePositionMs }, { number, pit ->
-                    if (pit) app.pitDriver = if (app.pitDriver == number) null else number else app.showOnboard(number)
+                CastTimingLayer(state, width, height, { app.castFramePositionMs }, { number, action ->
+                    if(CastDriverSelectionPolicy.allowed(action,app.settings.mapDriverSelection,app.mapMode)){
+                        if(action==CastDriverSelectionPolicy.PIT)app.pitDriver=if(app.pitDriver==number)null else number
+                        else app.showOnboard(number)
+                    }
                 }, { _, _ -> }, nativeRequested = app.settings.nativeRustStitching)
             }
         }

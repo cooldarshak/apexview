@@ -85,7 +85,7 @@ class PhoneFeedbackTests(unittest.TestCase):
     def test_delayed_commit_remains_valid_for_same_live_epoch(self):
         embedded=(ROOT/"PlanJEmbeddedHwui.kt").read_text()
         legacy=(ROOT/"HudPanelSurface.kt").read_text()
-        self.assertIn('current==epoch&&isAttachedToWindow&&child===v&&viewTreeObserver===tree&&!presented&&proof.ready',embedded)
+        self.assertIn('!released&&current==epoch&&isAttachedToWindow&&width>0&&height>0&&child===v&&viewTreeObserver===tree&&!presented&&proof.ready',embedded)
         self.assertIn('if(onPresented())',embedded)
         self.assertIn('rootView.postInvalidateOnAnimation()',embedded)
         self.assertIn('epoch==generation&&host===actual&&view.viewTreeObserver===observer&&!published',legacy)
