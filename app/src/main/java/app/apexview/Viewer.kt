@@ -593,8 +593,8 @@ internal fun ViewerLayers(
             if(role!="map")true else {
                 val utc=app.mapTimeMs()
                 val panel=app.activeMapPanel
-                timing!=null && utc!=null && panel.w>0f && panel.h>0f &&
-                    timing.tracks.values.any{it.hasPositionAt(utc)}
+                timing!=null && utc!=null && (app.laptopActive||app.mapMode==MapMode.EDGE||(panel.w>0f && panel.h>0f)) &&
+                    timing.tracks.any{(id,track)->id in timing.drivers && track.hasPositionAt(utc)}
             }
         }
     }

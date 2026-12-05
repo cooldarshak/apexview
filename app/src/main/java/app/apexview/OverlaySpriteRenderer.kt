@@ -406,7 +406,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         if(activeSurface!=null){
             texturePresented=false;onTexturePresented?.invoke(false);onInvalidated()
             worker?.requestEffectiveProof();ticker.invalidateScene()
-        }else if(isAvailable){
+        }else if(isAvailable && width>0 && height>0){
             surfaceTexture?.let{onSurfaceTextureAvailable(it,width,height)}
         }
     }
@@ -743,7 +743,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
                     if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                     else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
-                    else scene.activate(panel,"GLES","texture_acquired swap_observed flags=$flags")
+                    else scene.activate(panel,"GLES","swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} texture_acquired=true")
                 }
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
