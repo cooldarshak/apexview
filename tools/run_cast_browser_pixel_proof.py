@@ -16,6 +16,7 @@ FIXTURE_FILES = (
     "web/cast/cast-scene-controller.mjs",
     "web/cast/receiver-model.mjs",
     "web/cast/timing-receiver.mjs",
+    "web/cast/overtake-receiver.mjs",
 )
 PASS = "PITWALL_BROWSER_CANVAS_PASS"
 
