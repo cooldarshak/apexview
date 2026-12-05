@@ -60,8 +60,8 @@ internal class CastOvertakePublication {
         }
         if(batchResult==null){recent.clear();return null}
         recent.removeAll{position-it.utc !in 0..2000L||
-            (it.kind==OvertakeKind.PREDICTION&&!overtakeStillBattling(it,batchResult.frame))}
-        batchResult.events.forEach{event->
+            (it.kind==OvertakeKind.PREDICTION&&!overtakeStillBattling(it,batchResult.frame,options.thresholdMs))}
+        batchResult.events.filter{it.kind==OvertakeKind.CONFIRMED||overtakeStillBattling(it,batchResult.frame,options.thresholdMs)}.forEach{event->
             if(event.kind==OvertakeKind.CONFIRMED)recent.removeAll{
                 it.kind==OvertakeKind.PREDICTION&&it.driver==event.driver&&it.opponent==event.opponent}
             recent+=event.copy(utc=position+(event.utc-utc))

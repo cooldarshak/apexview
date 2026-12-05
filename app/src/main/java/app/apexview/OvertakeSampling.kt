@@ -69,6 +69,7 @@ internal class OvertakeFrameSampler {
     fun through(t:SessionTiming,mediaUtc:Long,nativeRequested:Boolean,engine:OvertakeEngine):Batch?{
         val target=if(t.live)minOf(mediaUtc,t.lastTrackUtc?:return null)else mediaUtc
         if(target<=0||mediaUtc-target>2500L){reset();engine.reset();return null}
+        if(geometry!=null&&(geometry!==t.geometry||native!=nativeRequested)){reset();engine.reset()}
         val prior=sampledUtc
         if(prior==null||target<prior||target-prior>2500L){
             reset();engine.reset()
@@ -106,12 +107,14 @@ internal class OvertakeFrameSampler {
         }
         val restrictions=t.overtakeRestrictions.filter{abs(it.utc-utc)<=2500L}
         val ids=(t.laps.keys+t.overtakeLiveRows.keys)
+        var subscriptionUtc:Long?=null
         val rows=ids.mapNotNull{id->
             val h=t.laps[id]
             val idx=h?.snapshotTimeline?.floorIndex(utc)?:-1
             val at=h?.snapshotTimeline?.getOrNull(idx)
             val state=h?.atSnapshot(idx,utc)
             val raw=OvertakeLiveHistory.at(t.overtakeLiveRows[id],utc)
+            raw?.subscriptionUtc?.let{subscriptionUtc=maxOf(subscriptionUtc?:it,it)}
             val rank=raw?.rank?:state?.position?:return@mapNotNull null
             val lap=raw?.lap?:h?.lapAt(utc)?:return@mapNotNull null
             val track=t.tracks[id]?:return@mapNotNull null
@@ -145,6 +148,6 @@ internal class OvertakeFrameSampler {
             val d=distance.at(car.number,utc,row.lap,progress.toDouble())?:return@mapIndexedNotNull null
             OvertakeCar(car.number,row.rank,d,row.gap,row.utc,row.active,row.gapUtc)
         }
-        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{abs(it.utc-utc)<=5000})
+        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{abs(it.utc-utc)<=5000},subscriptionUtc)
     }
 }

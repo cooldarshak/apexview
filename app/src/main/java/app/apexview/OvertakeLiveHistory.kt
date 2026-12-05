@@ -9,7 +9,9 @@ internal data class OvertakeLiveRow(
     val utc:Long,val rank:Int?=null,val lap:Int?=null,val gap:Int?=null,
     val gapUtc:Long?=null,val inPit:Boolean?=null,val stopped:Boolean?=null,
     val retired:Boolean?=null,val pitChangedUtc:Long?=null,val primaryUtc:Long?=null,
-    val gapKnown:Boolean=false,
+    val gapKnown:Boolean=false,val subscriptionUtc:Long?=null,
+    val primaryLapUtc:Long?=null,val primaryPitUtc:Long?=null,
+    val primaryStoppedUtc:Long?=null,val primaryRetiredUtc:Long?=null,
 )
 internal class OvertakeLiveHistory {
     private val rows=HashMap<String,ArrayDeque<OvertakeLiveRow>>()
@@ -28,25 +30,34 @@ internal class OvertakeLiveHistory {
             val existing=rows[id]
             if(existing==null&&rows.size>=32)continue
             val old=existing?.lastOrNull()
-            if(old!=null&&(utc<old.utc||utc==old.utc&&!primary&&old.primaryUtc==utc))continue
+            if(old!=null&&utc<old.utc)continue
             val rank=d.optString("Position").toIntOrNull()?.takeIf{it in 1..32}
-            val lap=d.optString("NumberOfLaps").toIntOrNull()?.takeIf{it in 0..200}?.plus(1)
-            if(lap!=null&&old?.lap?.let{lap<it}==true)continue
+            val rawLap=d.optString("NumberOfLaps").toIntOrNull()?.takeIf{it in 0..200}?.plus(1)
+            val staleLap=rawLap!=null&&old?.lap?.let{rawLap<it}==true
+            if(staleLap)continue
+            val lap=rawLap.takeIf{primary||old?.primaryLapUtc!=utc}
             val interval=d.optJSONObject("IntervalToPositionAhead")
             val gapPresent=interval?.has("Value")==true||d.has("TimeDiffToPositionAhead")
             val rawGap=if(d.has("TimeDiffToPositionAhead"))d.optString("TimeDiffToPositionAhead")else interval?.optString("Value")
-            val pitPresent=d.has("InPit")||d.optBoolean("PitOut")
-            val stoppedPresent=d.has("Stopped")
-            val retiredPresent=d.has("Retired")
-            if(rank==null&&lap==null&&!gapPresent&&!pitPresent&&!stoppedPresent&&!retiredPresent)continue
-            val pit=if(d.optBoolean("PitOut"))false else if(d.has("InPit"))d.optBoolean("InPit")else old?.inPit
+            val pitPresent=(d.has("InPit")||d.has("PitOut"))&&(primary||old?.primaryPitUtc!=utc)
+            val stoppedPresent=d.has("Stopped")&&(primary||old?.primaryStoppedUtc!=utc)
+            val retiredPresent=d.has("Retired")&&(primary||old?.primaryRetiredUtc!=utc)
+            if(!opening&&rank==null&&lap==null&&!gapPresent&&!pitPresent&&!stoppedPresent&&!retiredPresent)continue
+            val pit=if(pitPresent&&d.optBoolean("PitOut"))false else if(pitPresent&&d.has("InPit"))d.optBoolean("InPit")else old?.inPit
+            val crossing=lap!=null&&old?.lap?.let{lap>it}==true
+            val stopped=if(stoppedPresent)d.optBoolean("Stopped")else if((crossing||pitPresent&&d.optBoolean("PitOut"))&&(primary||old?.primaryStoppedUtc!=utc))false else old?.stopped
             val row=OvertakeLiveRow(utc,rank?:old?.rank,lap?:old?.lap,
                 if(gapPresent)OvertakeGap.feed(rawGap)else old?.gap,
-                if(gapPresent&&!opening)utc else if(gapPresent)null else old?.gapUtc,
-                pit,if(stoppedPresent)d.optBoolean("Stopped")else old?.stopped,
+                if(opening)null else if(gapPresent)utc else old?.gapUtc,
+                pit,stopped,
                 if(retiredPresent)d.optBoolean("Retired")else old?.retired,
                 if(pitPresent&&old?.inPit!=pit)utc else old?.pitChangedUtc,
-                if(primary)utc else old?.primaryUtc,gapPresent||old?.gapKnown==true)
+                if(primary)utc else old?.primaryUtc,gapPresent||old?.gapKnown==true,
+                if(opening)utc else old?.subscriptionUtc,
+                if(primary&&rawLap!=null)utc else old?.primaryLapUtc,
+                if(primary&&pitPresent)utc else old?.primaryPitUtc,
+                if(primary&&stoppedPresent)utc else old?.primaryStoppedUtc,
+                if(primary&&retiredPresent)utc else old?.primaryRetiredUtc)
             val list=existing?:ArrayDeque<OvertakeLiveRow>().also{rows[id]=it}
             if(list.lastOrNull()?.utc==utc)list.removeLast()
             list.addLast(row)

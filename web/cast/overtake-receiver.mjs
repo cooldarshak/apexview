@@ -19,20 +19,27 @@ export function decodeOvertakes(p){
 
 export class OvertakePresentation {
   constructor(){this.reset();}
-  reset(){this.epoch=null;this.seen=new Set();this.pending=[];this.visible=[];this.primed=false;}
-  suspend(){this.pending=[];this.visible=[];this.primed=false;}
+  reset(){this.epoch=null;this.seen=new Set();this.pending=[];this.visible=[];this.primed=false;this.lastPosition=null;}
+  suspend(){this.pending=[];this.visible=[];this.primed=false;this.lastPosition=null;}
   update(payload,position,now,epoch,ready,capacity){
     if(epoch!==this.epoch){this.reset();this.epoch=epoch;}
     if(!payload||!ready||!Number.isFinite(position)||!Number.isFinite(now)){this.suspend();return [];}
+    if(this.lastPosition!==null&&(position<this.lastPosition-100||position-this.lastPosition>2500)){
+      this.suspend();this.seen.clear();
+    }
+    this.lastPosition=position;
     if(!this.primed){
       // Initial/seek/reconnect and resume snapshots are not new events.
       for(const e of payload.events)if(e.position<=position)this.seen.add(e.id);
       this.primed=true;
     }
     this.visible=this.visible.filter(e=>now-e.since<1000);
+    const eligible=new Set(payload.events.map(e=>e.id));
+    this.pending=this.pending.filter(e=>e.kind===1||eligible.has(e.id));
     for(const e of payload.events){
       if(this.seen.has(e.id)||position-e.position>2000||e.position-position>2000)continue;
       if(this.pending.some(x=>x.id===e.id))continue;
+      if(e.kind===1)this.pending=this.pending.filter(x=>!(x.kind===0&&x.driver===e.driver&&x.opponent===e.opponent));
       this.pending.push(e);
     }
     this.pending=this.pending.filter(e=>position-e.position<=2000);

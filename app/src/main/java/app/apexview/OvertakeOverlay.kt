@@ -103,7 +103,7 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
         var visible by remember(owner,o,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
         val currentOptions by rememberUpdatedState(o)
         LaunchedEffect(owner,o,capacity,baked){
-            val engine=OvertakeEngine(o);val queue=OvertakeQueue(capacity);val sampler=OvertakeFrameSampler()
+            val engine=OvertakeEngine(o);val queue=OvertakeQueue(capacity,o.thresholdMs);val sampler=OvertakeFrameSampler()
             var epoch:Long?=null
             var lastSound:Long?=null
             var tone:ToneGenerator?=null

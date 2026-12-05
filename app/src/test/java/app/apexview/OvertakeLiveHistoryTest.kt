@@ -52,4 +52,22 @@ class OvertakeLiveHistoryTest {
         assertNull(d.at("1",1500,9,.4))
         assertNull(d.at("2",1000,5,.99))
     }
+    @Test fun sameTimestampSupplementFillsMissingGapButNotLifecycle(){
+        val h=OvertakeLiveHistory()
+        h.accept(delta("""{"Position":"4","InPit":true,"NumberOfLaps":5}"""),1000,false,true)
+        h.accept(delta("""{"InPit":false,"NumberOfLaps":6,"TimeDiffToPositionAhead":"+0.200"}"""),1000,false,false)
+        val row=OvertakeLiveHistory.at(h.snapshot()["1"],1000)!!
+        assertEquals(true,row.inPit)
+        assertEquals(6,row.lap)
+        assertEquals(200,row.gap)
+        assertEquals(1000L,row.gapUtc)
+    }
+    @Test fun reconnectInvalidatesRetainedGapEvenIfSnapshotOmitsIt(){
+        val h=OvertakeLiveHistory()
+        h.accept(delta("""{"IntervalToPositionAhead":{"Value":"+0.200"}}"""),1000,false,true)
+        h.accept(delta("""{"Position":"4"}"""),1200,true,true)
+        val row=OvertakeLiveHistory.at(h.snapshot()["1"],1200)!!
+        assertNull(row.gapUtc)
+        assertEquals(1200L,row.subscriptionUtc)
+    }
 }

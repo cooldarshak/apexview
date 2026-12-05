@@ -121,4 +121,20 @@ class OvertakeEngineTest {
         assertTrue(e.advance(frame(1200,199).copy(cars=emptyList())).isEmpty())
         assertTrue(e.advance(frame(1300,199)).isEmpty())
     }
+    @Test fun queuedPredictionRespectsConfiguredThreshold(){
+        val event=OvertakeEvent(OvertakeKind.PREDICTION,"VER","HAM",1000,gap=10)
+        assertTrue(overtakeStillBattling(event,frame(1100,190),200))
+        assertFalse(overtakeStillBattling(event,frame(1100,201),200))
+        val queue=OvertakeQueue(1,300)
+        queue.offer(listOf(event))
+        assertEquals(1,queue.advance(1100,0,frame(1100,250)).size)
+    }
+    @Test fun reconnectCannotConfirmSnapshotRankSwap(){
+        val e=OvertakeEngine(OvertakeOptions(predictor=false))
+        e.advance(frame(1000,300).copy(subscriptionUtc=500))
+        val swap=OvertakeFrame(1100,listOf(car("VER",3,4.107,1100),car("HAM",4,4.105,1100)),
+            OvertakeCondition.CLEAR,subscriptionUtc=1100)
+        assertTrue(e.advance(swap).isEmpty())
+        assertTrue(e.advance(swap.copy(utc=1200)).isEmpty())
+    }
 }

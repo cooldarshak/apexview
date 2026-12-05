@@ -23,3 +23,13 @@ const future=decodeOvertakes(wire([pass('1','44',1200)]));
 assert.equal(m.update(future,1150,1450,'b',true,3).length,0);
 assert.equal(m.update(future,1200,1500,'b',true,3).length,1);
 console.log('PLAN_O_WEB_RECEIVER_PASS: optional schema, multiple events, priority, one-second lifetime, pause, seek, future event');
+
+const withdraw=new OvertakePresentation();
+withdraw.update(decodeOvertakes(wire([])),1000,0,'a',true,1);
+const one=decodeOvertakes(wire([pred('1','44',1100)]));
+assert.equal(withdraw.update(one,1100,100,'a',true,1).length,1);
+const two=decodeOvertakes(wire([pred('1','44',1100),pred('16','63',1200)]));
+assert.equal(withdraw.update(two,1200,200,'a',true,1).length,1);
+assert.equal(withdraw.update(decodeOvertakes(wire([])),2100,1100,'a',true,1).length,0);
+assert.equal(withdraw.update(decodeOvertakes(wire([pass('1','44',800)])),800,1200,'a',true,1).length,0);
+console.log('PLAN_O_WEB_WITHDRAWAL_PASS');

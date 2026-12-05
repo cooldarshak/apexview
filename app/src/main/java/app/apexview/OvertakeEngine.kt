@@ -31,7 +31,7 @@ internal data class OvertakeCar(val id: String, val rank: Int, val distance: Dou
     val gap: Int?, val timingUtc: Long, val active: Boolean,
     val gapUtc: Long? = timingUtc)
 internal data class OvertakeFrame(val utc: Long, val cars: List<OvertakeCar>, val condition: OvertakeCondition,
-    val hints: List<OvertakeHint> = emptyList())
+    val hints: List<OvertakeHint> = emptyList(), val subscriptionUtc: Long? = null)
 internal data class OvertakeEvent(val kind: OvertakeKind, val driver: String, val opponent: String,
     val utc: Long, val gap: Int? = null, val fromRank: Int? = null, val toRank: Int? = null,
     val condition: OvertakeCondition = OvertakeCondition.CLEAR, val provider: Boolean = false)
@@ -47,11 +47,12 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
     private val battles = HashMap<Pair<String,String>,Battle>()
     private val evidence = HashMap<Pair<String,String>,Evidence>()
     private var previous: OvertakeFrame? = null
+    private var subscriptionUtc: Long? = null
     var predictions = 0; private set
     var confirmations = 0; private set
     var providerMatches = 0; private set
     var suppressed = 0; private set
-    fun reset() { previous = null; battles.clear(); evidence.clear() }
+    fun reset() { previous = null; subscriptionUtc = null; battles.clear(); evidence.clear() }
     fun allowed(c: OvertakeCondition) = when(c) {
         OvertakeCondition.RED -> false
         OvertakeCondition.SC -> options.sc
@@ -64,9 +65,14 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
     private fun sign(d: Double) = when { d > .00035 -> 1; d < -.00035 -> -1; else -> 0 }
     fun advance(frame: OvertakeFrame): List<OvertakeEvent> {
         if (!options.enabled || !allowed(frame.condition)) { reset(); return emptyList() }
+        val baseline=frame.subscriptionUtc
+        if(baseline!=null&&(subscriptionUtc==null||baseline>requireNotNull(subscriptionUtc))){
+            reset();subscriptionUtc=baseline
+        }
         if (previous?.utc == frame.utc) return emptyList()
         if (previous?.let { frame.utc < it.utc || frame.utc-it.utc > 1500 } == true) reset()
         val before = previous
+        if(baseline!=null)subscriptionUtc=maxOf(subscriptionUtc?:baseline,baseline)
         previous = frame
         val old = before?.cars?.associateBy { it.id }.orEmpty()
         val validCars = frame.cars.filter { valid(it,frame.utc) }
@@ -155,7 +161,7 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
     }
 }
 
-internal class OvertakeQueue(private val capacity: Int) {
+internal class OvertakeQueue(private val capacity: Int, private val thresholdMs: Int = 200) {
     data class Visible(val id: Long,val event: OvertakeEvent,val since: Long)
     private val pending=ArrayList<OvertakeEvent>()
     private val active=ArrayList<Visible>()
@@ -183,7 +189,7 @@ internal class OvertakeQueue(private val capacity: Int) {
         val n=pending.size
         pending.removeAll{e->
             media-e.utc !in 0..2000 || (e.kind==OvertakeKind.PREDICTION && frame!=null &&
-                !overtakeStillBattling(e,frame))
+                !overtakeStillBattling(e,frame,thresholdMs))
         }
         expired+=n-pending.size
         while(active.size<capacity.coerceIn(1,3)&&pending.isNotEmpty())
@@ -192,9 +198,9 @@ internal class OvertakeQueue(private val capacity: Int) {
     }
 }
 
-internal fun overtakeStillBattling(e:OvertakeEvent,frame:OvertakeFrame):Boolean{
+internal fun overtakeStillBattling(e:OvertakeEvent,frame:OvertakeFrame,thresholdMs:Int):Boolean{
     val a=frame.cars.firstOrNull{it.id==e.driver&&it.active}?:return false
     val b=frame.cars.firstOrNull{it.id==e.opponent&&it.active}?:return false
-    return a.rank==b.rank+1&&a.gapUtc?.let{frame.utc-it in 0..2500L}==true&&a.gap?.let{it<=(e.gap?:0)+50}==true&&
+    return a.rank==b.rank+1&&a.gapUtc?.let{frame.utc-it in 0..2500L}==true&&a.gap?.let{it<=thresholdMs}==true&&
         abs(a.distance-b.distance)<=.045&&a.distance<=b.distance+.001
 }
