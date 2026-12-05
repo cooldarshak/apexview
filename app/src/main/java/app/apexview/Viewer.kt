@@ -550,10 +550,23 @@ internal fun ViewerLayers(
     val localEligible=!app.isTv && !controllerOnly && captureOverlay==null && captureOwnership==null && !app.castingActive && !app.externalDisplayActive && !app.castPlaybackHandedOff && app.bakedCastSession==null
     val mount=if(localEligible)rememberPlanJMount(app.settings,true)else null
     val localScene=if(mount!=null && (mount.selection.vector!=null || app.settings.diagnosticLogging || mount.transitional)){
-        val scene=remember(app,mount){PlanJScene(mount.selection,app.settings,mount.transitional,mount.attempt)}
+        var retry by remember(app,mount){mutableStateOf(0)}
+        val scene=remember(app,mount,retry){PlanJScene(mount.selection,app.settings,mount.transitional,mount.attempt)}
         androidx.compose.runtime.DisposableEffect(scene){scene.attach();onDispose{scene.close()}}
         LaunchedEffect(scene,scene.rollback){
-            if(scene.rollback!=null)scene.restoreAfterRetirement(awaitPlanJHudRetirement())
+            val failure=scene.rollback
+            if(failure!=null){
+                val retired=awaitPlanJHudRetirement()
+                scene.restoreAfterRetirement(retired)
+                if(retired && !mount.transitional && mount.selection.id==PlanJDevicePolicy.MOBILE_DEFAULT &&
+                    retry<2 && (failure.endsWith("FIRST_DRAW_TIMEOUT")||failure.endsWith("GL_WORKER_FAILURE"))){
+                    delay(250L)
+                    if(app.settings.planJRequestEpoch==mount.attempt&&app.settings.planJSelection==mount.selection){
+                        android.util.Log.w("PitwallPlanJ","PLAN_J_RETRY generation=${scene.generation} attempt=${retry+1} reason=$failure")
+                        retry++
+                    }
+                }
+            }
         }
         scene
     }else null
@@ -574,7 +587,17 @@ internal fun ViewerLayers(
     }
     val profile=localScene?.vector
     val workload=if(localScene==null)"" else "feeds=${app.tiles.size} visibleTiles=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
-    androidx.compose.runtime.SideEffect{localScene?.configure(activeRoles,workload,requestedRoles,excludedRoles)}
+    androidx.compose.runtime.SideEffect{
+        localScene?.configure(activeRoles,workload,requestedRoles,excludedRoles){role->
+            val timing=app.timing
+            if(role!="map")true else {
+                val utc=app.mapTimeMs()
+                val panel=app.activeMapPanel
+                timing!=null && utc!=null && panel.w>0f && panel.h>0f &&
+                    timing.tracks.values.any{it.hasPositionAt(utc)}
+            }
+        }
+    }
     // A platform surface cannot follow an arbitrary Compose transform or
     // remain above fading controls. Only mount once the actual animation ends.
     val wantsIndependent=profile?.let{it.raw||it.panel!=PlanJProfileRegistry.PanelStrategy.INLINE}==true

@@ -16,7 +16,9 @@ internal object OvertakeProvider {
         val out=ArrayList<OvertakeHint>()
         for((driver,rows) in entries(json.opt("Overtakes"))){
             if((driver.toIntOrNull() ?: 0) !in 1..999)continue
-            for((_,raw) in entries(rows)){
+            val direct=rows as? JSONObject
+            val candidates=if(direct?.has("Timestamp")==true)sequenceOf("0" to direct)else entries(rows)
+            for((_,raw) in candidates){
                 val row=raw as? JSONObject ?: continue
                 val stamp=row.optString("Timestamp")
                 val utc=runCatching{Instant.parse(if(stamp.endsWith("Z")||stamp.contains('+'))stamp else stamp+"Z").toEpochMilli()}.getOrNull()?:continue
@@ -44,19 +46,32 @@ internal object OvertakeProvider {
         ?.takeIf{it=="OvertakeSeries.jsonStream"}
     fun archive(text:String):List<OvertakeHint>{
         val log=OvertakeHintLog()
+        var records=0;var invalid=0;var unrecognized=0
+        val shapes=LinkedHashSet<String>()
         text.lineSequence().forEach{line->
             val start=streamPrefixLength(line)
-            if(start<line.length)runCatching{JSONObject(line.substring(start))}.getOrNull()?.let(log::add)
+            if(start<line.length){
+                records++
+                val json=runCatching{JSONObject(line.substring(start))}.getOrNull()
+                if(json==null)invalid++ else {
+                    if(shapes.size<8)shapes.add(json.keys().asSequence().take(8).sorted().joinToString(","))
+                    val rows=read(json)
+                    if(rows.isEmpty())unrecognized++ else log.addHints(rows)
+                }
+            }
         }
-        return log.snapshot()
+        return log.snapshot().also{hints->
+            android.util.Log.i("PitwallOvertake","PLAN_O_PROVIDER records=$records invalid=$invalid unrecognized=$unrecognized hints=${hints.size} drivers=${hints.map{it.driver}.distinct().size} topLevelKeys=$shapes")
+        }
     }
 }
 internal class OvertakeHintLog{
     private val hints=LinkedHashSet<OvertakeHint>()
     private var cached:List<OvertakeHint>?=null
     fun clear(){hints.clear();cached=null}
-    fun add(json:JSONObject){
-        OvertakeProvider.read(json).forEach{
+    fun add(json:JSONObject)=addHints(OvertakeProvider.read(json))
+    fun addHints(rows:List<OvertakeHint>){
+        rows.forEach{
             if(hints.add(it)){cached=null;if(hints.size>2048)hints.remove(hints.first())}
         }
     }

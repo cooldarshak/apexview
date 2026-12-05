@@ -449,4 +449,13 @@ class ReplayCoreCacheTest {
         assertEquals(LapState.UNKNOWN, states.at(499))
         assertEquals(LapState.OUT_LAP, states.at(500))
     }
+    @Test fun positionOnlyTransponderDoesNotPoisonMapCache(){
+        val cache=ReplayCoreCache(temporary.root,77)
+        val driver=mapOf("16" to DriverInfo("16","LEC",42))
+        val track=DriverTrack(longArrayOf(1000,2000),floatArrayOf(0f,10f),floatArrayOf(0f,5f),2)
+        val core=ReplayCore("2026/Race/","Race",driver,mapOf("16" to track,"0" to track),emptyMap(),
+            floatArrayOf(0f,0f,0f,5f,5f,5f,5f,0f),false,1000L,emptyMap(),emptyList())
+        assertTrue(cache.writeMap(core){})
+        assertEquals(setOf("16"),requireNotNull(cache.readMap{}).tracks.keys)
+    }
 }

@@ -47,6 +47,17 @@ export class OvertakePresentation {
     this.pending.sort((a,b)=>b.kind-a.kind||a.position-b.position);
     while(this.pending.length>16){const e=this.pending.pop();this.seen.add(e.id);}
     const limit=Math.max(1,Math.min(3,capacity|0));
+    for(;;){
+      const i=this.pending.findIndex(e=>e.kind===1&&e.position<=position);
+      if(i<0)break;
+      const e=this.pending[i];
+      const match=this.visible.findIndex(x=>x.kind===0&&x.driver===e.driver&&x.opponent===e.opponent);
+      const replace=match>=0?match:this.visible.length>=limit?this.visible.findIndex(x=>x.kind===0):-1;
+      if(replace<0&&this.visible.length>=limit)break;
+      this.pending.splice(i,1);this.seen.add(e.id);
+      const next={...e,since:now,durationMs:duration(payload.durationMs)};
+      if(replace>=0)this.visible[replace]=next;else this.visible.push(next);
+    }
     while(this.visible.length<limit){
       const i=this.pending.findIndex(e=>e.position<=position);
       if(i<0)break;

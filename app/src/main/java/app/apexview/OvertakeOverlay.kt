@@ -119,14 +119,21 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
             var lastSound:Long?=null
             var tone:ToneGenerator?=null
             var last=emptyList<OvertakeQueue.Visible>()
+            var lastDiagnostic=0L
+            var lastProcessedUtc=Long.MIN_VALUE
+            var lastTiming:SessionTiming?=null
             try{
                 snapshotFlow{OvertakeTick(app.timing,clock.value,app.hudClockEpoch,app.overtakePlaybackReady())}.collect{tick->
                     if(!tick.ready||tick.timing==null||tick.utc<=0||epoch!=tick.epoch){
                         engine.reset();sampler.reset();queue.reset();visible=emptyList();last=emptyList();epoch=tick.epoch
+                        lastProcessedUtc=Long.MIN_VALUE;lastTiming=null
                         if(!tick.ready||tick.timing==null||tick.utc<=0)return@collect
                     }
                     val t=tick.timing?:return@collect
                     val native=app.settings.nativeRustStitching
+                    val sampleDue=lastTiming!==t||lastProcessedUtc==Long.MIN_VALUE||tick.utc<lastProcessedUtc||tick.utc/100L!=lastProcessedUtc/100L
+                    if(!sampleDue)return@collect
+                    lastProcessedUtc=tick.utc;lastTiming=t
                     val batch=withContext(Dispatchers.Default){sampler.through(t,tick.utc,native,engine)}
                     if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=detectorOptions)return@collect
                     if(batch==null||!engine.allowed(batch.frame.condition)){
@@ -136,13 +143,17 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
                     queue.offer(batch.events)
                     val now=SystemClock.elapsedRealtime()
                     val next=queue.advance(tick.utc,now,frame,currentDuration)
+                    if(DiagnosticLogs.recording&&now-lastDiagnostic>=5000L){
+                        lastDiagnostic=now
+                        android.util.Log.i("PitwallOvertake","PLAN_O_PROOF predictor=${o.predictor} confirmedEnabled=${o.confirmed} hints=${t.overtakeHints.size} cars=${frame.cars.size} physical=${engine.physicalReversals} ranks=${engine.rankReversals} expiredEvidence=${engine.evidenceExpired} blockedEvidence=${engine.evidenceBlocked} pairChecks=${engine.pairChecks} confirmed=${engine.confirmations}")
+                    }
                     val newly=next.filter{v->last.none{it.id==v.id}}
                     if(next!=last){visible=next;last=next}
                     if(newly.isNotEmpty()){
                         android.util.Log.i("PitwallOvertake","PLAN_O shown="+newly.size+" predicted="+engine.predictions+
                             " confirmed="+engine.confirmations+" provider="+engine.providerMatches+
                             " suppressed="+engine.suppressed+" expired="+queue.expired+" overflow="+queue.overflow+
-                            " mediaUtc="+tick.utc+" eventAgeMs="+newly.maxOf{tick.utc-it.event.utc}+" renderer=HWUI")
+                            " mediaUtc="+tick.utc+" eventAgeMs="+newly.maxOf{tick.utc-it.event.utc}+" physicalToPopupMs="+newly.mapNotNull{it.event.physicalUtc?.let{p->tick.utc-p}}.maxOrNull()+" renderer=HWUI")
                         if(o.sound&&!baked&&(lastSound?.let{now-it>=250}!=false)){
                             lastSound=now
                             runCatching{val generator=tone?:ToneGenerator(AudioManager.STREAM_MUSIC,20).also{tone=it}

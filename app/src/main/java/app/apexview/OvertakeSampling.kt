@@ -106,7 +106,7 @@ internal class OvertakeFrameSampler {
             distance.clear()
         }
         val restrictions=t.overtakeRestrictions.filter{abs(it.utc-utc)<=2500L}
-        val ids=(t.laps.keys+t.overtakeLiveRows.keys)
+        val ids=if(t.overtakeLiveRows.isEmpty())t.laps.keys else (t.laps.keys+t.overtakeLiveRows.keys)
         var subscriptionUtc:Long?=null
         val rows=ids.mapNotNull{id->
             val h=t.laps[id]
@@ -142,12 +142,12 @@ internal class OvertakeFrameSampler {
             val car=row.car
             val progress=if(nativeProjected)requireNotNull(projector).fractions[i]else t.geometry.progress(car.x,car.y)
             if(!progress.isFinite())return@mapIndexedNotNull null
-            val centre=t.geometry.pointAt(progress)
+            val centre=if(nativeProjected)projector?.pointAt(progress)?:t.geometry.pointAt(progress) else t.geometry.pointAt(progress)
             val dx=car.x-centre[0];val dy=car.y-centre[1]
             if(!dx.isFinite()||!dy.isFinite()||dx*dx+dy*dy>400f*400f)return@mapIndexedNotNull null
             val d=distance.at(car.number,utc,row.lap,progress.toDouble())?:return@mapIndexedNotNull null
             OvertakeCar(car.number,row.rank,d,row.gap,row.utc,row.active,row.gapUtc)
         }
-        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{abs(it.utc-utc)<=5000},subscriptionUtc)
+        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{abs(it.utc-utc)<=12_500L},subscriptionUtc)
     }
 }

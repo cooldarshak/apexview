@@ -19,4 +19,8 @@ class OvertakeProviderTest {
         assertEquals("OvertakeSeries.jsonStream",OvertakeProvider.archivePath(JSONObject("""{"Feeds":{"OvertakeSeries":{"StreamPath":"OvertakeSeries.jsonStream"}}}""")))
         assertNull(OvertakeProvider.archivePath(JSONObject("""{"Feeds":{"OvertakeSeries":{"StreamPath":"../other.jsonStream"}}}""")))
     }
+    @Test fun directDriverDeltaIsAcceptedWithoutInventingAnOpponent(){
+        val row=JSONObject("""{"Overtakes":{"1":{"Timestamp":"2026-12-05T10:00:00Z","Count":2}}}""")
+        assertEquals(2,OvertakeProvider.read(row).single().count)
+    }
 }

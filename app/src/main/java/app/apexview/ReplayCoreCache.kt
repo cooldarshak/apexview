@@ -264,9 +264,11 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 // Cross-reference driver identity before publishing any
                 // derived topic. Corrupt or foreign driver rows are a miss.
                 if (drivers.any { (number, driver) -> number != driver.number } ||
-                    !drivers.keys.containsAll(tracks.keys) ||
                     !drivers.keys.containsAll(states.keys) ||
-                    !drivers.keys.containsAll(laps.keys)) return miss("invalid-driver-reference")
+                    !drivers.keys.containsAll(laps.keys)) return miss("invalid-driver-reference states=${states.keys-drivers.keys} laps=${laps.keys-drivers.keys}")
+                // Do not promote an unregistered coordinate-only stream to a participant.
+                val participantTracks=tracks.filterKeys{it in drivers}
+                if(participantTracks.size!=tracks.size)diagnostic("Replay $kind cache content=$contentId ignored-position-only=${tracks.keys-drivers.keys}")
                 checkActive()
                 val withRankBaseline = if (version == PREVIEW_VERSION) {
                     val originalRanks = input.readByDriver {
@@ -278,15 +280,15 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     laps.mapValues { (number, history) -> history.withInitialPosition(originalRanks.getValue(number)) }
                 } else laps
                 if (towerFrom != null && (towerThrough == null || towerFrom > towerThrough)) return miss("invalid-coverage")
-                val validMap = outline.size >= 8 && outline.size % 2 == 0 && tracks.isNotEmpty()
+                val validMap = outline.size >= 8 && outline.size % 2 == 0 && participantTracks.isNotEmpty()
                 val independent = previewPositionMs != null && version == PREVIEW_VERSION
                 val validTopics = if (mapOnly) validMap && laps.isEmpty() && states.isEmpty() && parts.isEmpty()
                 else if (independent) (validMap || laps.isNotEmpty()) &&
-                    (tracks.isEmpty() || validMap) else validMap && laps.isNotEmpty()
+                    (participantTracks.isEmpty() || validMap) else validMap && laps.isNotEmpty()
                 if (outline.size % 2 != 0 || drivers.isEmpty() || !validTopics ||
                     input.read() != -1) return miss("invalid-payload")
                 diagnostic("Replay $kind cache content=$contentId result=hit bytes=${file.length()}")
-                ReplayCore(path, type, drivers, tracks, states, outline, hasStartFinish, startUtc, withRankBaseline, parts, towerFrom, towerThrough)
+                ReplayCore(path, type, drivers, participantTracks, states, outline, hasStartFinish, startUtc, withRankBaseline, parts, towerFrom, towerThrough)
             }
         } catch (_: IOException) {
             miss("truncated-or-invalid")
@@ -379,10 +381,15 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     private fun writeReserved(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit,
                               mapOnly: Boolean): Boolean {
-        val validMap = core.outline.size >= 8 && core.outline.size % 2 == 0 && core.tracks.isNotEmpty()
+        if(core.drivers.any{(id,driver)->id!=driver.number}||!core.drivers.keys.containsAll(core.states.keys)||!core.drivers.keys.containsAll(core.laps.keys)){
+            diagnostic("Replay cache content=$contentId write=invalid-driver-reference states=${core.states.keys-core.drivers.keys} laps=${core.laps.keys-core.drivers.keys}");return false
+        }
+        val participantTracks=core.tracks.filterKeys{it in core.drivers}
+        if(participantTracks.size!=core.tracks.size)diagnostic("Replay cache content=$contentId write=ignored-position-only ${core.tracks.keys-core.drivers.keys}")
+        val validMap = core.outline.size >= 8 && core.outline.size % 2 == 0 && participantTracks.isNotEmpty()
         val validTopics = if (mapOnly) validMap && core.laps.isEmpty() && core.states.isEmpty() && core.parts.isEmpty()
             else if (previewPositionMs == null) validMap && core.laps.isNotEmpty()
-            else (validMap || core.laps.isNotEmpty()) && (core.tracks.isEmpty() || validMap)
+            else (validMap || core.laps.isNotEmpty()) && (participantTracks.isEmpty() || validMap)
         if (core.drivers.isEmpty() || !validTopics) return false
         val destination = file.parentFile ?: return false
         destination.mkdirs()
@@ -433,7 +440,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     writeUTF(driver.team)
                 }
                 val samples = ByteBuffer.allocate(TRACK_BLOCK_SAMPLES * TRACK_SAMPLE_BYTES)
-                output.writeByDriver(core.tracks) { track ->
+                output.writeByDriver(participantTracks) { track ->
                     writeInt(track.n)
                     for (first in 0 until track.n step TRACK_BLOCK_SAMPLES) {
                         checkActive()

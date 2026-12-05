@@ -159,4 +159,20 @@ class OvertakeEngineTest {
             assertTrue(q.advance(1200,ms.toLong()).isEmpty())
         }
     }
+    @Test fun delayedClassificationStillConfirmsPhysicalPass(){
+        val e=OvertakeEngine(OvertakeOptions(predictor=false))
+        e.advance(frame(1000,300))
+        e.advance(frame(1100,100,a=4.107))
+        for(utc in 1200L..6000L step 100L)e.advance(frame(utc,100,a=4.107+(utc-1100)*.000014,b=4.105+(utc-1100)*.000002))
+        val events=e.advance(OvertakeFrame(6100,listOf(car("VER",3,4.177,6100),car("HAM",4,4.115,6100)),OvertakeCondition.CLEAR))
+        assertEquals(1,events.size);assertEquals(1100L,events.single().physicalUtc)
+    }
+    @Test fun confirmedPreemptsPredictionEvenAtFullCapacity(){
+        val q=OvertakeQueue(1)
+        q.offer(listOf(OvertakeEvent(OvertakeKind.PREDICTION,"VER","HAM",1000,gap=100)))
+        q.advance(1000,0,durationMs=3000)
+        val pass=OvertakeEvent(OvertakeKind.CONFIRMED,"VER","HAM",1100,fromRank=4,toRank=3)
+        q.offer(listOf(pass))
+        assertEquals(pass,q.advance(1100,100,durationMs=3000).single().event)
+    }
 }

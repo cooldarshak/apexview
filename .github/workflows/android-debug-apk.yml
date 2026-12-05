@@ -295,6 +295,7 @@ jobs:
             --tests app.apexview.scene.ProducerRetirementTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest \
             --tests app.apexview.OvertakeEngineTest \
+            --tests app.apexview.PlanJFirstDrawWatchdogTest \
             --tests app.apexview.OvertakeLiveHistoryTest \
             --tests app.apexview.OvertakeReceiverPresentationTest \
             --tests app.apexview.OvertakeProviderTest \

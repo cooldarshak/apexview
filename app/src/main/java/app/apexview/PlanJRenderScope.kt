@@ -38,16 +38,20 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private var published=""
     private val leases=HashMap<String,Long>()
     private var leaseSequence=0L
+    private val watchdog=PlanJFirstDrawWatchdog()
+    private var proofReady:(String)->Boolean={true}
     private val timeout=Runnable {
-        if(active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence}){
-            // A role may have offered actual proof just before the deadline.
-            // Drain that proof through the normal path before deciding failure.
-            if(expected.all{it in evidence||it in pending}&&pendingFailure==null){
-                timeoutArmed=false
-                scheduleProof()
+        timeoutArmed=false
+        if(active && !transition && rollback==null && selection.vector!=null){
+            val missing=expected.filterTo(mutableSetOf()){it !in evidence&&it !in pending}
+            val ready=missing.filterTo(mutableSetOf()){proofReady(it)}
+            val overdue=watchdog.check(missing,ready,SystemClock.elapsedRealtime())
+            if(overdue!=null){
+                Log.w("PitwallOverlayPerf","PLAN_J_FIRST_DRAW_TIMEOUT generation=$generation profile=${selection.id} role=$overdue expected=$expected evidence=$evidence pending=$pending leases=$leases ready=$ready")
+                fail(overdue,"FIRST_DRAW_TIMEOUT",leases[overdue])
             }else{
-                Log.w("PitwallOverlayPerf","PLAN_J_FIRST_DRAW_TIMEOUT generation=$generation profile=${selection.id} expected=$expected evidence=$evidence pending=$pending leases=$leases")
-                fail("scene","FIRST_DRAW_TIMEOUT")
+                if(pending.isNotEmpty())scheduleProof()
+                armTimeout()
             }
         }
     }
@@ -55,18 +59,18 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private var timeoutArmed=false
     private fun armTimeout(){
         val waiting=active && !transition && rollback==null && selection.vector!=null && expected.any{it !in evidence}
-        if(!waiting){main.removeCallbacks(timeout);timeoutArmed=false}
-        else if(!timeoutArmed){timeoutArmed=true;main.postDelayed(timeout,15_000L)}
+        if(!waiting){main.removeCallbacks(timeout);timeoutArmed=false;watchdog.clear()}
+        else if(!timeoutArmed){timeoutArmed=true;main.postDelayed(timeout,500L)}
     }
     fun attachPanel(role:String):Long {
         val id=++leaseSequence;leases[role]=id
-        evidence.remove(role);pending.remove(role);publish();armTimeout()
+        watchdog.reset(role);evidence.remove(role);pending.remove(role);publish();armTimeout()
         return id
     }
     fun ownsPanel(role:String,id:Long)=active && leases[role]==id
     fun retirePanel(role:String,id:Long){
         if(leases[role]!=id)return
-        leases.remove(role);evidence.remove(role);pending.remove(role)
+        leases.remove(role);watchdog.reset(role);evidence.remove(role);pending.remove(role)
         publish();armTimeout()
     }
     var rollback by mutableStateOf<String?>(null)
@@ -82,8 +86,9 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
     fun close(){active=false;main.removeCallbacksAndMessages(null);timeoutArmed=false;pending.clear();pendingFailure=null;failureLease=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
-    fun configure(roles:Set<String>, workload:String,requested:Set<String> = roles,excluded:Set<String> = emptySet()){
+    fun configure(roles:Set<String>, workload:String,requested:Set<String> = roles,excluded:Set<String> = emptySet(),ready:(String)->Boolean={true}){
         if(!active)return
+        proofReady=ready
         val key=roles.sorted().joinToString(",")+" requestedScope="+requested.sorted().joinToString("+").ifEmpty{"OFF"}+" excludedScope="+excluded.sorted().joinToString("+").ifEmpty{"NONE"}+" "+workload
         if(configured&&key==stateKey)return
         configured=true
@@ -139,7 +144,8 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     fun invalidatePanel(role:String,id:Long){
         if(!ownsPanel(role,id)||rollback!=null)return
-        evidence.remove(role);pending.remove(role);publish();armTimeout()
+        if(evidence.remove(role)!=null)watchdog.reset(role)
+        pending.remove(role);publish();armTimeout()
     }
     fun unavailable(role:String,reason:String){
         if(!active || rollback!=null || (configured&&role !in expected))return

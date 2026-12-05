@@ -29,7 +29,8 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
             var last=emptyList<OvertakeQueue.Visible>()
             var tone:ToneGenerator?=null
             try{
-                snapshotFlow{Triple(state.frame?.overtakes,state.clockEpoch,currentReady())}.collectLatest{(data,epoch,readyNow)->
+                snapshotFlow{Triple(state.frame,state.clockEpoch,currentReady())}.collectLatest{(frame,epoch,readyNow)->
+                    val data=frame?.overtakes
                     do {
                         val elapsed=SystemClock.elapsedRealtime()
                         val next=model.update(data?.events,currentPosition(),elapsed,epoch,readyNow&&currentReady(),data?.durationMs?:OvertakeDuration.DEFAULT)

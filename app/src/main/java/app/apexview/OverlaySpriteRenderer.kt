@@ -401,7 +401,15 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     // The framework destruction callback, not onRelease, transfers SurfaceTexture
     // ownership to EGL retirement. Release only the source closure here.
     fun release(){ticker.release()}
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); ticker.attach() }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow();ticker.attach()
+        if(activeSurface!=null){
+            texturePresented=false;onTexturePresented?.invoke(false);onInvalidated()
+            worker?.requestEffectiveProof();ticker.invalidateScene()
+        }else if(isAvailable){
+            surfaceTexture?.let{onSurfaceTextureAvailable(it,width,height)}
+        }
+    }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         if (activeSurface === surface) return
@@ -420,6 +428,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
                 }},
                 failed={ if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
             activeSurface = surface
+            if(recording)Log.i("PitwallOverlayPerf","PLAN_J_GL_SURFACE role=$role epoch=$epoch size=${width}x$height")
             ticker.invalidateScene()
         } catch (error: RuntimeException) {
             window?.release()
@@ -428,7 +437,9 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         if(activeSurface===surface){
-            texturePresented=false;onTexturePresented?.invoke(false)
+            texturePresented=false;onTexturePresented?.invoke(false);onInvalidated()
+            worker?.requestEffectiveProof()
+            if(recording)Log.i("PitwallOverlayPerf","PLAN_J_GL_RESIZE role=$role epoch=$surfaceEpoch size=${width}x$height")
             ticker.invalidateScene()
         }
     }
@@ -436,7 +447,10 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     fun atlasProof(): OverlayAtlasProof = (worker?.atlasProof() ?: OverlayAtlasProof()).copy(
         coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture){
-        if(activeSurface===surface&&!texturePresented){texturePresented=true;onTexturePresented?.invoke(true)}
+        if(activeSurface===surface&&!texturePresented){
+            texturePresented=true;onTexturePresented?.invoke(true)
+            if(recording)Log.i("PitwallOverlayPerf","PLAN_J_GL_TEXTURE_ACQUIRED role=$role epoch=$surfaceEpoch")
+        }
     }
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         if (activeSurface !== surface) return true
@@ -493,6 +507,9 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     @Volatile private var retiredSuccessfully=false
     private var presented=false
     private var observedOptions=-1
+    private val proofRevision=java.util.concurrent.atomic.AtomicLong()
+    private var reportedRevision=-1L
+    fun requestEffectiveProof(){proofRevision.incrementAndGet()}
     private val pollPresentation=object:Runnable {
         override fun run(){
             if(closed.get()||failureReported.get())return
@@ -525,6 +542,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                 if (!closed.get()) mailbox.take()?.use { retained ->
                     val frame=retained.frame
                     val start = System.nanoTime()
+                    val revision=proofRevision.get()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
                         presentationEligible=surfaceOwnerThread!=null,recording=recording).also { gl = it }
                     val before = renderer.uploads
@@ -561,9 +579,9 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                                 (if(renderer.lastUsedSwappy)8 else 0) or
                                 (if(hint.active)16 else 0)
                             val next=flags or observedOptions.coerceAtLeast(0)
-                            if(next!=observedOptions){
-                                observedOptions=next
-                                main.post{if(!closed.get()&&!failureReported.get())
+                            if(next!=observedOptions||reportedRevision!=revision){
+                                observedOptions=next;reportedRevision=revision
+                                main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision)
                                     notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0)}
                             }
                         }
@@ -716,17 +734,29 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }else if(mode==OverlayRendererMode.GLES){
                 if(rawRequested)androidx.compose.runtime.SideEffect{scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")}
+                val effective=remember{intArrayOf(-1)}
+                val acquired=remember{booleanArrayOf(false)}
+                fun qualify(){
+                    if(!acquired[0]||effective[0]<0||!scene.ownsPanel(panel,lease[0]))return
+                    val flags=effective[0]
+                    val required=(if(vector.atlas)1 else 0) or (if(vector.instancing)2 else 0) or
+                        (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
+                    if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
+                    else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
+                    else scene.activate(panel,"GLES","texture_acquired swap_observed flags=$flags")
+                }
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
                     hintRequested=vector.adpf,firstEffective={a,i,d,s,h->
-                        if(!scene.ownsPanel(panel,lease[0]))Unit
-                        else if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
-                        else if((vector.atlas&&!a)||(vector.instancing&&!i)||(vector.damage&&!d)||(vector.swappy&&!s)||(vector.adpf&&!h))
-                            scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
-                        else scene.activate(panel,"GLES","swap_observed atlas=$a instancing=$i damage=$d swappy=$s adpf=$h")
-                    },onInvalidated={scene.invalidatePanel(panel,lease[0])},failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE",lease[0])})},
+                        effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
+                        qualify()
+                    },onTexturePresented={shown->
+                        acquired[0]=shown
+                        if(shown)qualify()else scene.invalidatePanel(panel,lease[0])
+                    },onInvalidated={effective[0]=-1;acquired[0]=false;scene.invalidatePanel(panel,lease[0])},
+                    failed={if(scene.ownsPanel(panel,lease[0]))scene.fail(panel,"GL_WORKER_FAILURE",lease[0])})},
                     modifier=modifier,onRelease={it.release()},update={it.update(source)})
             }else{
                 AndroidView(factory={ctx->OverlayNativeMarkerView(ctx,role,!plain,

@@ -47,3 +47,9 @@ for(const ms of Array.from({length:21},(_,i)=>1000+100*i)){
 for(const invalid of [undefined,2550,900,3100,-1,1500.5,'3000',null])
   assert.equal(decodeOvertakes({...wire([]),durationMs:invalid}).durationMs,1000);
 console.log('PLAN_O_DURATION_PASS');
+
+const priority=new OvertakePresentation();
+priority.update(decodeOvertakes(wire([])),1000,0,'priority',true,1);
+priority.update(decodeOvertakes({...wire([pred('1','44',1100)]),durationMs:3000}),1100,100,'priority',true,1);
+assert.equal(priority.update(decodeOvertakes({...wire([pass('1','44',1200)]),durationMs:3000}),1200,200,'priority',true,1)[0].kind,1);
+console.log('PLAN_O_CONFIRMATION_PRIORITY_PASS');
