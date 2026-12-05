@@ -78,7 +78,7 @@ case "$*" in
       *",$name,"*) echo 'FAILURES!!!'; exit 1 ;;
     esac
     case "$name" in
-      OverlaySpriteRendererAndroidTest) echo 'OK (11 tests)' ;;
+      OverlaySpriteRendererAndroidTest) echo 'OK (12 tests)' ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
       PlanJProductionAndroidTest) echo 'OK (7 tests)' ;;

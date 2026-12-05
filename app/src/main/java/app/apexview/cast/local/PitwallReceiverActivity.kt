@@ -1206,8 +1206,8 @@ class PitwallReceiverActivity : ComponentActivity() {
                                 ComposedCaptionOverlay(current, captionsOn && receiverCaptionReady, captionAppearance, Modifier.fillMaxSize())
                             }
                             if (playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optBoolean("pitwallBaked") != true)
-                            CastTimingLayer(timingState, model.width, model.height, remember { { controllerPosition() } }, { number, pit ->
-                                connection?.send(FcastProtocol.UI_CONTROL, JSONObject().put("action", if (pit) "pitDriver" else "driver").put("number", number))
+                            CastTimingLayer(timingState, model.width, model.height, remember { { controllerPosition() } }, { number, action ->
+                                connection?.send(FcastProtocol.UI_CONTROL, JSONObject().put("action",action).put("number", number).put("playbackId",playbackId()))
                             }, { rows, cars ->
                                 if (player === current && generation == viewGeneration && !timingReported && (rows > 0 || cars > 0)) {
                                     timingReported = true

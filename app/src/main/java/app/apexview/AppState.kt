@@ -739,9 +739,11 @@ class AppState(
                     } else {
                         val number = body.optString("number")
                         require(number.matches(Regex("[0-9]{1,3}")))
-                        when (body.optString("action")) {
-                            "driver" -> showOnboard(number)
-                            "pitDriver" -> pitDriver = if (pitDriver == number) null else number
+                        val policy=app.apexview.cast.CastDriverSelectionPolicy
+                        if(!policy.allowed(action,settings.mapDriverSelection,mapMode))return
+                        when(action){
+                            policy.MAP,policy.TOWER,policy.LEGACY -> showOnboard(number)
+                            policy.PIT -> pitDriver = if (pitDriver == number) null else number
                         }
                     }
                 }

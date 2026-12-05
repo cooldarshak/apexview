@@ -368,4 +368,29 @@ class CastTableFingerprintTest {
         org.junit.Assert.assertEquals(second, cache.text(equivalentRows, stopped))
         org.junit.Assert.assertEquals("[][]", cache.text(org.json.JSONArray(), org.json.JSONArray()))
     }
+
+    @Test fun mapSelectionIsExplicitAndFailClosedAcrossPeers(){
+        val id=CastTimingProtocol.geometry(timing()).getString("id")
+        val policy=app.apexview.cast.CastDriverSelectionPolicy
+        for(mode in listOf(MapMode.TRACK,MapMode.EDGE,MapMode.PIT)){
+            for(sender in listOf(null,false,true)){
+                val packet=frame(id,mode)
+                if(sender!=null)packet.put("mapDriverSelection",sender)
+                val decoded=CastTimingProtocol.decodeFrame(packet)
+                assertEquals(sender,decoded.mapDriverSelection)
+                for(receiver in listOf(false,true)){
+                    val enabled=policy.mapEnabled(decoded.mapDriverSelection,receiver)
+                    assertEquals(sender==true&&receiver,enabled)
+                    assertEquals(enabled,policy.allowed(policy.MAP,enabled,mode))
+                    assertEquals(enabled,policy.allowed(policy.PIT,enabled,mode))
+                    assertTrue(policy.allowed(policy.TOWER,enabled,mode))
+                    assertEquals(enabled,policy.allowed(policy.LEGACY,enabled,mode))
+                }
+            }
+        }
+        assertFalse(policy.allowed(policy.MAP,true,MapMode.OFF))
+        assertFalse(policy.allowed(policy.PIT,true,MapMode.OFF))
+        assertFalse(policy.allowed("unknown",true,MapMode.TRACK))
+        assertNull(CastTimingProtocol.decodeFrame(frame(id).put("mapDriverSelection","true")).mapDriverSelection)
+    }
 }

@@ -10,6 +10,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
+/** Sender is authoritative, receiver may additionally disable map input.
+ * Legacy ambiguous driver actions are gated too; a current receiver explicitly
+ * distinguishes map dots from tower rows. Missing capability is fail-closed. */
+internal object CastDriverSelectionPolicy {
+    const val MAP="mapDriver"
+    const val PIT="pitDriver"
+    const val TOWER="towerDriver"
+    const val LEGACY="driver"
+    fun mapEnabled(sender:Boolean?,receiver:Boolean)=sender==true&&receiver
+    fun allowed(action:String,enabled:Boolean,mapMode:MapMode):Boolean=when(action){
+        TOWER->true
+        MAP,PIT->enabled&&mapMode!=MapMode.OFF
+        LEGACY->enabled // old peers cannot distinguish tower and map
+        else->false
+    }
+}
+
 /** Only current display state crosses the LAN. No archive histories, tokens, URLs or radio paths. */
 internal object CastTimingProtocol {
     const val VERSION = 1
@@ -89,7 +106,8 @@ internal object CastTimingProtocol {
         val flags: FlagPicture, val stop: PitStopNow?, val circle: PitCircleData?, val table: Table,
         val header: TowerSessionHeaderData, val message: String?,
         val nativeOverlayRequested: Boolean? = null,
-        val overtakes: CastOvertakeWire.Payload? = null) {
+        val overtakes: CastOvertakeWire.Payload? = null,
+        val mapDriverSelection:Boolean?=null) {
         fun carsAt(position: Long): List<Car> {
             // Hold the last measured endpoint between packets. Seeks invalidate frames at the receiver.
             val steps = (position - positionMs).toFloat() / POSITION_STEP_MS
@@ -229,6 +247,7 @@ internal object CastTimingProtocol {
         return JSONObject().put("version", VERSION).put("kind", "frame").put("geometry", geometryId)
             .put("position", positionMs).put("utc", now).put("density", density).put("fontScale", fontScale)
             .put("nativeOverlayRequested", app.settings.nativeRustStitching)
+            .put("mapDriverSelection",app.settings.mapDriverSelection)
             .put("mapMode", app.mapMode.name).put("map", encodePanel(mapPanel)).put("tower", encodePanel(towerPanel))
             .put("rotation", panel.rotation).put("mapOpacity", app.mapOpacity).put("dot", app.mapDotSizeDp).put("label", app.mapLabelSizeSp)
             .put("towerOpacity", app.towerOpacity).put("towerFont", app.towerFontScale)
@@ -299,7 +318,8 @@ internal object CastTimingProtocol {
             stop, decodeCircle(j.optJSONObject("circle")), table, header, if (j.isNull("message")) null else j.getString("message").safe(220),
             if (j.has("nativeOverlayRequested") && !j.isNull("nativeOverlayRequested"))
                 j.getBoolean("nativeOverlayRequested") else null,
-            CastOvertakeWire.decode(j.optJSONObject("overtakes")))
+            CastOvertakeWire.decode(j.optJSONObject("overtakes")),
+            j.opt("mapDriverSelection") as? Boolean)
     }
     private fun encodeCircle(c: PitCircleData?): Any = c?.let {
         JSONObject().put("reference", it.referenceMs).put("ring", JSONArray().apply { it.ring.take(MAX_DRIVERS).forEach { r -> put(JSONArray(listOf(r.car.number, r.car.state.ordinal, r.at, r.distance))) } })

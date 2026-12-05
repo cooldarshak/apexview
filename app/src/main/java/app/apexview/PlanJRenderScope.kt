@@ -138,8 +138,10 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         scheduleProof()
     }
     fun activate(role:String,backend:String,detail:String=""){
-        if(role=="map" && selection.vector?.mapHosted==true && backend!="HWUI_MAP")return
-        if(selection.vector?.rawFor(role)==true && backend!="RAW_GLES")return
+        // Interim inline painters cannot satisfy a different requested backend.
+        // A mismatch remains unqualified and keeps the watchdog armed rather
+        // than leaving a permanently pending activation with wrong evidence.
+        if(selection.vector!=null&&expectedBackend(role)!=backend)return
         offer(role,"$backend:$detail")
     }
     fun invalidatePanel(role:String,id:Long){

@@ -18,7 +18,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
             "internal fun TimingTowerContents(", 1)[0]
         self.assertIn("timingOverlayKey(app.timingOverlayOwner, timing", tower)
         self.assertIn("remember(app, sessionOwner)", tower)
-        self.assertIn("LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock)", tower)
+        self.assertIn("LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock,app.settings.speedUnit)", tower)
         self.assertIn("currentTiming === source", tower)
         self.assertNotIn("if (timing.live || timing.radioBase.isEmpty()) timing", tower)
         self.assertNotIn("LaunchedEffect(app, sessionOwner, timing.laps", tower)
@@ -28,8 +28,8 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertRegex(laptop, r"TimingTowerContents\(timing, visible\.rows")
         self.assertIn("TvTowerRow(timing.drivers[number]", laptop)
         row = source("TvTowerRow.kt")
-        self.assertIn("remember(number, driver?.tla, state.position, state.retired, state.stopped,", row)
-        self.assertIn("kmh, gear, speedUnit, sectorsForDraw)", row)
+        self.assertIn("remember(number, driver?.tla, state.position, state.positionChange, state.retired, state.stopped,", row)
+        self.assertIn("kmh, gear, speedUnit, sectorsForDraw, showPitInLast, preparedText)", row)
         self.assertIn("remember(state.sectors, state.lapSectors)", row)
         self.assertNotIn("remember(number, driver?.tla, state, tyre, kmh, gear, speedUnit)", row)
 

@@ -559,7 +559,7 @@ internal fun ViewerLayers(
                 val retired=awaitPlanJHudRetirement()
                 scene.restoreAfterRetirement(retired)
                 if(retired && !mount.transitional && (mount.selection.vector?.map==PlanJProfileRegistry.MapBackend.GLES || mount.selection.vector?.tower==PlanJProfileRegistry.TowerBackend.GLES) &&
-                    retry<2 && (failure.endsWith("FIRST_DRAW_TIMEOUT")||failure.endsWith("GL_WORKER_FAILURE"))){
+                    retry<2 && (failure.endsWith("FIRST_DRAW_TIMEOUT")||failure.endsWith("GL_WORKER_FAILURE")||failure.endsWith("RAW_TEXTURE_FAILURE"))){
                     delay(250L)
                     if(app.settings.planJRequestEpoch==mount.attempt&&app.settings.planJSelection==mount.selection){
                         android.util.Log.w("PitwallPlanJ","PLAN_J_RETRY generation=${scene.generation} attempt=${retry+1} reason=$failure")
