@@ -547,7 +547,11 @@ object LiveConnection {
         fun keptSnapshot(out:Writer){
             state.keys().forEach{topic->
                 state.opt(topic)?.let{value->
-                    if(topic!="CarData.z"&&topic!="Heartbeat")
+                    if(topic=="OvertakeSeries"){
+                        (value as? JSONObject)?.let(OvertakeProvider::normalized)?.let{
+                            writeRecord(out,Message(topic,it,now,opening))
+                        }
+                    }else if(topic!="CarData.z"&&topic!="Heartbeat")
                         writeRecord(out,Message(topic,value,now,opening))
                 }
             }
@@ -622,7 +626,12 @@ object LiveConnection {
     private fun deliver(message: Message, owner: Long) {
         if (recordingOwner != owner) return
         if (recordingBroken) throw IOException("Live recording invalidated")
-        if (message.topic != "CarData.z" && message.topic != "Heartbeat") {
+        if (message.topic == "OvertakeSeries") {
+            (message.data as? JSONObject)?.let(OvertakeProvider::normalized)?.let{
+                val out=writer?:throw IOException("Live recording writer unavailable")
+                writeRecord(out,Message(message.topic,it,message.utc,message.opening))
+            }
+        }else if (message.topic != "CarData.z" && message.topic != "Heartbeat") {
             val out = writer ?: throw IOException("Live recording writer unavailable")
             writeRecord(out,message)
         }
@@ -674,7 +683,7 @@ object LiveConnection {
     private const val HEADER = "#session\t"
     private val TOPICS = listOf(
         "Heartbeat", "Position.z", "CarData.z", "TimingData", "TimingDataF1", "DriverList", "SessionInfo", "SessionStatus", "RaceControlMessages",
-        "TeamRadio", "TimingAppData", "WeatherData", "TrackStatus", "LapCount", "ExtrapolatedClock",
+        "TeamRadio", "TimingAppData", "WeatherData", "TrackStatus", "LapCount", "ExtrapolatedClock", "OvertakeSeries",
     )
     private const val RECONNECT_MS = 5_000L
     private const val FLUSH_MS = 2_000L

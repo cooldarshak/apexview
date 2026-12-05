@@ -1,0 +1,7 @@
+# Plan O implementation checkpoint
+
+Implemented source paths: persisted options and fifth in-player tab, Option B HWUI strip, conservative rank/physical detector, bounded queue, clock and seek gating, provider-hint parser and live/archive wiring, focused unit tests and diagnostic counters. Existing GLES map/HWUI tower and TV choices unchanged. No extra decoder or GL context. No Android build, instrumented test or physical acceptance claimed.
+
+Provider reference: https://github.com/bfoley12/timingtower/blob/main/src/timingtower/api_handler/models/overtake_series.py. Published model is driver-keyed timestamp/count; count meaning and real authenticated payload remain unverified. Only corroborates locally validated pairs. Archive Index.json may advertise an unavailable stream. Fail closed if track/lap evidence missing.
+
+Remaining work: provider real fixtures and availability, dynamic subscription without reconnect (currently shared topic always subscribed), exact per-field gap freshness and live publication latency (existing live timing histories publish at 2s / parse at 10s), penalty/timing correction and pit-boundary validation, robust simultaneous slots, complete event/queue/DPAD/preference/instrumented tests, direct/Google/Pitwall Cast event protocol and compatibility, baked route evidence, 1/4/8-feed performance and physical verification. No claim of 100% or green build. No build automatically dispatched. Default design assumptions match approved Plan O: both enabled, 200ms, SC/VSC enabled, size 100%, opacity 90%, favourites and sound off. 

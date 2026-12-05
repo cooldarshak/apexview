@@ -62,6 +62,7 @@ class LiveTimingFeed(
     private val tracks = mutableMapOf<String, TrackBuilder>()
     private val speeds = mutableMapOf<String, SpeedBuilder>()
     private val driverList = JSONObject()
+    private val overtakeHints = OvertakeHintLog()
     private val timingLines = StreamText()
     private val timingF1Lines = StreamText()
     private val tyreLines = StreamText()
@@ -185,6 +186,7 @@ class LiveTimingFeed(
                 if (count.has("CurrentLap")) currentLap = count.optInt("CurrentLap")
                 if (count.has("TotalLaps")) totalLaps = count.optInt("TotalLaps")
             }
+            "OvertakeSeries" -> if (data is JSONObject) overtakeHints.add(data)
             "TimingData" -> append(timingLines, start, utc, data, opening)
             "TimingDataF1" -> append(timingF1Lines, start, utc, data, opening)
             "TimingAppData" -> append(tyreLines, start, utc, data, opening)
@@ -370,6 +372,7 @@ class LiveTimingFeed(
             weather = weather,
             geometry = geometry,
         ).also {
+            it.overtakeHints = synchronized(this) { overtakeHints.snapshot() }
             it.speeds = builtSpeeds
             it.positionsFromUtc = built.values.filter { track -> track.endMs > 0 }.minOfOrNull { track -> track.startMs }
         }

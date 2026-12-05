@@ -597,6 +597,7 @@ class SessionTiming(
     val weather: WeatherLog = WeatherLog.NONE,
     val geometry: TrackGeometry = TrackGeometry(outline),
 ) {
+    internal var overtakeHints: List<OvertakeHint> = emptyList()
     internal var publicationStage = ReplayTimingStage.CORE
     internal var towerThroughUtc = Long.MAX_VALUE
     internal var previewTowerFromUtc: Long? = null
@@ -1813,6 +1814,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         val radioTask = topic("TeamRadio.jsonStream")
         val lapCountTask = if (isRace) topic("LapCount.jsonStream") else null
         val clockTask = topic("ExtrapolatedClock.jsonStream")
+        val overtakeTask = if (isRace || type.equals("Sprint", true)) async(metadataIo) {
+            val index = fetchOptionalStage(path + "Index.json")
+            val stream = index?.let { runCatching { OvertakeProvider.archivePath(JSONObject(it)) }.getOrNull() }
+            stream?.let { fetchOptionalStage(path + it) }?.let(OvertakeProvider::archive).orEmpty()
+        } else null
 
         progress("Loading circuit outline and corner metadata…")
         val circuitStarted = android.os.SystemClock.elapsedRealtime()
@@ -1899,7 +1905,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             geometry = finalGeometry,
             clock = SessionClock(clock, core.parts),
             weather = weather,
-        ).also { it.startLine = grid?.startLine }
+        ).also { it.startLine = grid?.startLine; it.overtakeHints = overtakeTask?.await().orEmpty() }
     }
 
     /** LapCount.jsonStream: the race distance, as last given (it can change when a race is shortened). */

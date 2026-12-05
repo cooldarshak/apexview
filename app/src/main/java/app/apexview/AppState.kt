@@ -5553,6 +5553,13 @@ class AppState(
         offlineHudProofClock=clock
         replayPreviewGeneration.incrementAndGet()
     }
+    internal fun overtakePlaybackReady(): Boolean {
+        if (!playing || inPip || benchmarkSeekPending || mapClockEstimated) return false
+        if (castPlaybackHandedOff || bakedCastSession != null) return !castRemoteBuffering
+        val feed = leaderTile()?.feed ?: return false
+        return !feed.buffering && !composedArchiveFillingBuffer && feed.player.playbackState == Player.STATE_READY
+    }
+
     fun mapTimeMs(): Long? = if(BuildConfig.DEBUG)offlineHudProofClock?.let{if(offlinePlanJArchiveProof)it+castFramePositionMs else it} ?: mapTimeAt(castFramePositionMs)
         else mapTimeAt(castFramePositionMs)
 

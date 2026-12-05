@@ -1,0 +1,192 @@
+package app.apexview
+
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.apexview.scene.BakedLiveLayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun OvertakeSettingsPanel(app:AppState){
+    val o=app.settings.overtakeOptions
+    fun update(v:OvertakeOptions)=app.settings.updateOvertakeOptions(v)
+    Text("Overtakes",style=Type.headline,modifier=Modifier.padding(top=18.dp))
+    PlayerSwitchRow("Overtake predictor",o.predictor){update(o.copy(predictor=it))}
+    if(o.predictor){
+        var input by remember{mutableStateOf(OvertakeGap.format(o.thresholdMs))}
+        val value=OvertakeGap.setting(input)
+        OutlinedTextField(value=input,onValueChange={input=it},label={Text("Prediction interval (seconds)")},
+            singleLine=true,isError=value==null,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),
+            supportingText={Text("0.001–5.000 seconds. Current: "+OvertakeGap.format(o.thresholdMs)+"s")})
+        TextButton(onClick={value?.let{update(o.copy(thresholdMs=it));input=OvertakeGap.format(it)}},
+            enabled=value!=null){Text("Apply interval")}
+    }
+    PlayerSwitchRow("Confirmed overtakes",o.confirmed){update(o.copy(confirmed=it))}
+    PlayerSwitchRow("Include safety car",o.sc){update(o.copy(sc=it))}
+    PlayerSwitchRow("Include virtual safety car",o.vsc){update(o.copy(vsc=it))}
+    PlayerSwitchRow("Favourite drivers only",o.favouriteOnly){update(o.copy(favouriteOnly=it))}
+    if(o.favouriteOnly){
+        val drivers=app.timing?.drivers.orEmpty()
+        if(drivers.isEmpty())Text("Driver selection becomes available when timing loads.",style=Type.footnote)
+        if(o.favourites.isEmpty())Text("Select at least one driver to receive alerts.",style=Type.footnote)
+        drivers.values.sortedBy{it.tla}.forEach{d->
+            PlayerSwitchRow(d.tla+" · "+d.number,d.number in o.favourites){
+                update(o.copy(favourites=if(it)o.favourites+d.number else o.favourites-d.number))}
+        }
+    }
+    PlayerSwitchRow("Notification sound",o.sound){update(o.copy(sound=it))}
+    Text("Size: "+o.size+"%",style=Type.subhead,modifier=Modifier.padding(top=10.dp))
+    AppleSlider(o.size.toFloat(),{update(o.copy(size=it.toInt()))},valueRange=60f..150f)
+    Text("Opacity: "+o.opacity+"%",style=Type.subhead)
+    AppleSlider(o.opacity.toFloat(),{update(o.copy(opacity=it.toInt()))},valueRange=30f..100f)
+    Text("One second · Top centre · Backmarker passes always excluded",style=Type.footnote,
+        modifier=Modifier.padding(vertical=8.dp))
+    if(o.enabled){
+        val example=OvertakeEvent(if(o.predictor)OvertakeKind.PREDICTION else OvertakeKind.CONFIRMED,
+            "VER","HAM",0,gap=o.thresholdMs,fromRank=4,toRank=3)
+        Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+            OvertakeStrip(listOf(OvertakeQueue.Visible(0,example,0)),emptyMap(),o,true)
+        }
+        Text("Appearance preview",style=Type.caption)
+    }
+}
+private data class OvertakeTick(val timing:SessionTiming?,val utc:Long,val epoch:Long,val ready:Boolean)
+
+/** Compose hardware layers in the existing HWUI viewer. No GL context, decoder,
+ * or map/tower invalidation is created. Only active cells animate. */
+@Composable
+internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boolean=false){
+    val o=app.settings.overtakeOptions
+    if(!o.enabled||app.inPip||app.timing==null||!LocalView.current.isHardwareAccelerated)return
+    BoxWithConstraints(modifier,contentAlignment=Alignment.TopCenter){
+        val effective=o.copy(size=minOf(o.size,(maxWidth.value/1.5f).toInt().coerceAtLeast(60)))
+        val capacity=(maxWidth.value/(145f*effective.size/100f).coerceAtLeast(110f)).toInt().coerceIn(1,3)
+        val clock=rememberMapTimeState(app)
+        val owner=app.timing?.let{timingOverlayKey(app.timingOverlayOwner,it,it.radioBase,it.live,it.startUtcMs)}
+        var visible by remember(owner,o,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
+        val currentOptions by rememberUpdatedState(o)
+        LaunchedEffect(owner,o,capacity,baked){
+            val engine=OvertakeEngine(o);val queue=OvertakeQueue(capacity)
+            var epoch:Long?=null
+            var lastSound:Long?=null
+            var tone:ToneGenerator?=null
+            var last=emptyList<OvertakeQueue.Visible>()
+            try{
+                snapshotFlow{OvertakeTick(app.timing,clock.value,app.hudClockEpoch,app.overtakePlaybackReady())}.collect{tick->
+                    if(!tick.ready||tick.timing==null||tick.utc<=0||epoch!=tick.epoch){
+                        engine.reset();queue.reset();visible=emptyList();last=emptyList();epoch=tick.epoch
+                        if(!tick.ready||tick.timing==null||tick.utc<=0)return@collect
+                    }
+                    val t=tick.timing?:return@collect
+                    val native=app.settings.nativeRustStitching
+                    val frame=withContext(Dispatchers.Default){sampleOvertakeFrame(t,tick.utc,native)}
+                    if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=o)return@collect
+                    if(frame==null||!engine.allowed(frame.condition)){engine.reset();queue.reset();visible=emptyList();last=emptyList();return@collect}
+                    val events=withContext(Dispatchers.Default){engine.advance(frame)}
+                    if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=o)return@collect
+                    queue.offer(events)
+                    val now=SystemClock.elapsedRealtime()
+                    val next=queue.advance(tick.utc,now,frame)
+                    val newly=next.filter{v->last.none{it.id==v.id}}
+                    if(next!=last){visible=next;last=next}
+                    if(newly.isNotEmpty()){
+                        android.util.Log.i("PitwallOvertake","PLAN_O shown="+newly.size+" predicted="+engine.predictions+
+                            " confirmed="+engine.confirmations+" provider="+engine.providerMatches+
+                            " suppressed="+engine.suppressed+" expired="+queue.expired+" overflow="+queue.overflow+
+                            " mediaUtc="+tick.utc+" renderer=HWUI")
+                        if(o.sound&&!baked&&(lastSound?.let{now-it>=250}!=false)){
+                            lastSound=now
+                            runCatching{val generator=tone?:ToneGenerator(AudioManager.STREAM_MUSIC,20).also{tone=it}
+                                generator.startTone(ToneGenerator.TONE_PROP_BEEP,70)}
+                        }
+                    }
+                }
+            }finally{
+                tone?.release();visible=emptyList()
+                android.util.Log.i("PitwallOvertake","PLAN_O retire predicted="+engine.predictions+
+                    " confirmed="+engine.confirmations+" provider="+engine.providerMatches+
+                    " expired="+queue.expired+" overflow="+queue.overflow)
+            }
+        }
+        visible.forEach{item->key(item.id){
+            LaunchedEffect(item.id,item.since){
+                delay((1000-(SystemClock.elapsedRealtime()-item.since)).coerceAtLeast(0))
+                visible=visible.filterNot{it.id==item.id}
+            }
+        }}
+        if(visible.isNotEmpty()){
+            if(baked)BakedLiveLayer("overtake-strip")
+            OvertakeStrip(visible,app.timing?.drivers.orEmpty(),effective,false)
+        }
+    }
+}
+@Composable
+private fun OvertakeStrip(items:List<OvertakeQueue.Visible>,drivers:Map<String,DriverInfo>,
+    o:OvertakeOptions,preview:Boolean){
+    val f=o.size/100f
+    val heading=when{
+        items.all{it.event.kind==OvertakeKind.PREDICTION}->"OVERTAKE PREDICTOR"
+        items.all{it.event.kind==OvertakeKind.CONFIRMED}->"OVERTAKE CONFIRMED"
+        else->"OVERTAKES & BATTLES"
+    }
+    Column(Modifier.background(Color(0xff16191f).copy(alpha=o.opacity/100f),RoundedCornerShape(8.dp))
+        .padding(horizontal=7.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Text(heading,fontSize=(9f*f).sp,color=Color(0xffc6cbd4),fontWeight=FontWeight.SemiBold,maxLines=1)
+        Row(verticalAlignment=Alignment.CenterVertically){
+            items.forEachIndexed{i,item->
+                if(i>0)Box(Modifier.padding(horizontal=3.dp).width(1.dp).height((30f*f).dp)
+                    .background(Color.White.copy(alpha=.2f)))
+                key(item.id){
+                    val alpha=remember{Animatable(if(preview)1f else 0f)}
+                    LaunchedEffect(item.id,preview){
+                        if(!preview){alpha.animateTo(1f,tween(120));delay(700);alpha.animateTo(0f,tween(180))}
+                    }
+                    val e=item.event;val confirmed=e.kind==OvertakeKind.CONFIRMED
+                    val accent=if(confirmed)Color(0xff80dda2)else Color(0xfff5c16a)
+                    val first=drivers[e.driver];val second=drivers[e.opponent]
+                    val a=first?.tla?:e.driver;val b=second?.tla?:e.opponent
+                    val detail=if(confirmed){if(e.fromRank!=null&&e.toRank!=null)"P"+e.fromRank+" → P"+e.toRank else "Pass"}
+                        else e.gap?.let{OvertakeGap.format(it)+"s"}.orEmpty()
+                    val status=when(e.condition){OvertakeCondition.SC->" · SC";OvertakeCondition.VSC->" · VSC";else->""}
+                    val description=(if(confirmed)"Overtake confirmed" else "Overtake predictor")+" "+a+" to "+b+" "+detail+status
+                    Column(Modifier.graphicsLayer{this.alpha=alpha.value;translationY=(1-alpha.value)*-4.dp.toPx()}
+                        .padding(horizontal=(5*f).dp).semantics{contentDescription=description},
+                        horizontalAlignment=Alignment.CenterHorizontally){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.width(2.dp).height((12*f).dp).background(first?.let{Color(it.color)}?:Color(0xff7295ef)))
+                            Text(a,color=Color.White,fontWeight=FontWeight.Bold,fontSize=(14*f).sp,modifier=Modifier.padding(horizontal=3.dp),maxLines=1)
+                            Text("→",color=accent,fontSize=(13*f).sp)
+                            Text(b,color=Color.White,fontWeight=FontWeight.Bold,fontSize=(14*f).sp,modifier=Modifier.padding(horizontal=3.dp),maxLines=1)
+                            Box(Modifier.width(2.dp).height((12*f).dp).background(second?.let{Color(it.color)}?:Color(0xffe87177)))
+                        }
+                        Text((if(items.size>1)if(confirmed)"PASS · "else"GAP · "else"")+detail+status,color=accent,fontSize=(10*f).sp,maxLines=1)
+                    }
+                }
+            }
+        }
+    }
+}

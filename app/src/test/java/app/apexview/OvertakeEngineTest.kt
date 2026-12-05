@@ -1,0 +1,104 @@
+package app.apexview
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class OvertakeEngineTest {
+    private fun car(id:String,rank:Int,d:Double,t:Long,gap:Int?=null,active:Boolean=true)=OvertakeCar(id,rank,d,gap,t,active)
+    private fun frame(t:Long,gap:Int,a:Double=4.101,b:Double=4.105,c:OvertakeCondition=OvertakeCondition.CLEAR,active:Boolean=true)=
+        OvertakeFrame(t,listOf(car("VER",4,a,t,gap,active),car("HAM",3,b,t)),c)
+    @Test fun threshold(){
+        assertEquals(200,OvertakeGap.setting("0.200"));assertEquals(200,OvertakeGap.setting("0,200"))
+        assertEquals(199,OvertakeGap.feed("+0.199"));assertEquals(201,OvertakeGap.feed("0.201"))
+        listOf("0","-1","0.2001","NaN","5.001","1e-3").forEach{assertNull(OvertakeGap.setting(it))}
+        listOf("+1 LAP","PIT","","NaN").forEach{assertNull(OvertakeGap.feed(it))}
+    }
+    @Test fun boundaryRearm(){
+        val e=OvertakeEngine(OvertakeOptions())
+        assertTrue(e.advance(frame(1000,300)).isEmpty());assertTrue(e.advance(frame(1100,201)).isEmpty())
+        assertEquals(OvertakeKind.PREDICTION,e.advance(frame(1200,200)).single().kind)
+        assertTrue(e.advance(frame(1300,199)).isEmpty())
+        e.advance(frame(1400,260));e.advance(frame(2400,260))
+        assertEquals(OvertakeKind.PREDICTION,e.advance(frame(2500,199)).single().kind)
+    }
+    @Test fun suppressBackmarkersPitAndInitial(){
+        val e=OvertakeEngine(OvertakeOptions())
+        assertTrue(e.advance(frame(1000,199)).isEmpty());assertTrue(e.advance(frame(1100,199)).isEmpty())
+        e.reset();e.advance(frame(1200,300))
+        assertTrue(e.advance(frame(1300,199,a=3.101)).isEmpty())
+        assertTrue(e.advance(frame(1400,199,active=false)).isEmpty())
+        assertTrue(e.advance(frame(1500,199,c=OvertakeCondition.RED)).isEmpty())
+    }
+    @Test fun flags(){
+        for(c in listOf(OvertakeCondition.SC,OvertakeCondition.VSC)){
+            val e=OvertakeEngine(OvertakeOptions());e.advance(frame(1000,300,c=c))
+            assertEquals(OvertakeKind.PREDICTION,e.advance(frame(1100,199,c=c)).single().kind)
+            val off=OvertakeEngine(OvertakeOptions(sc=false,vsc=false));off.advance(frame(1000,300,c=c))
+            assertTrue(off.advance(frame(1100,199,c=c)).isEmpty())
+        }
+    }
+    @Test fun confirmedRequiresPhysicalOrder(){
+        val e=OvertakeEngine(OvertakeOptions(predictor=false))
+        e.advance(frame(1000,300));e.advance(frame(1100,199))
+        val swap=OvertakeFrame(1200,listOf(car("VER",3,4.107,1200),car("HAM",4,4.105,1200)),
+            OvertakeCondition.CLEAR,listOf(OvertakeHint("VER",1200,1)))
+        val v=e.advance(swap).single()
+        assertEquals(OvertakeKind.CONFIRMED,v.kind);assertEquals("HAM",v.opponent)
+        assertEquals(4,v.fromRank);assertEquals(3,v.toRank);assertTrue(v.provider)
+        assertTrue(e.advance(swap.copy(utc=1300)).isEmpty())
+        val other=OvertakeEngine(OvertakeOptions(predictor=false));other.advance(frame(1000,300))
+        assertTrue(other.advance(swap.copy(cars=listOf(car("VER",3,4.101,1200),car("HAM",4,4.105,1200)))).isEmpty())
+    }
+    @Test fun favouritesSeek(){
+        val e=OvertakeEngine(OvertakeOptions(favouriteOnly=true,favourites=setOf("LEC")))
+        e.advance(frame(1000,300));assertTrue(e.advance(frame(1100,199)).isEmpty())
+        val x=OvertakeEngine(OvertakeOptions());x.advance(frame(1000,300))
+        assertTrue(x.advance(frame(5000,199)).isEmpty())
+    }
+    @Test fun queueIndependentLifetimes(){
+        val q=OvertakeQueue(2)
+        fun event(id:String,t:Long,k:OvertakeKind=OvertakeKind.PREDICTION)=OvertakeEvent(k,id,"HAM",t)
+        q.offer(listOf(event("VER",1000)));val first=q.advance(1000,0).single()
+        q.offer(listOf(event("LEC",1300),event("ALO",1300,OvertakeKind.CONFIRMED)))
+        val pair=q.advance(1300,300);assertEquals(first,pair.first());assertEquals("ALO",pair[1].event.driver)
+        assertEquals(listOf("ALO","LEC"),q.advance(2000,1000).map{it.event.driver})
+        assertEquals(listOf("LEC"),q.advance(2300,1300).map{it.event.driver})
+        assertTrue(q.advance(3000,2000).isEmpty())
+    }
+
+    @Test fun rankBeforePhysicalAndDuplicateRanks(){
+        val e=OvertakeEngine(OvertakeOptions(predictor=false))
+        e.advance(frame(1000,300))
+        assertTrue(e.advance(OvertakeFrame(1100,listOf(car("VER",3,4.102,1100),car("HAM",3,4.105,1100)),OvertakeCondition.CLEAR)).isEmpty())
+        assertTrue(e.advance(OvertakeFrame(1200,listOf(car("VER",3,4.103,1200),car("HAM",4,4.105,1200)),OvertakeCondition.CLEAR)).isEmpty())
+        val events=e.advance(OvertakeFrame(1300,listOf(car("VER",3,4.107,1300),car("HAM",4,4.105,1300)),OvertakeCondition.CLEAR))
+        assertEquals("VER",events.single().driver)
+        assertEquals("HAM",events.single().opponent)
+    }
+    @Test fun physicalBeforeRank(){
+        val e=OvertakeEngine(OvertakeOptions(predictor=false))
+        e.advance(frame(1000,300))
+        assertTrue(e.advance(frame(1100,199,a=4.107)).isEmpty())
+        val v=e.advance(OvertakeFrame(1200,listOf(car("VER",3,4.109,1200),car("HAM",4,4.105,1200)),OvertakeCondition.CLEAR)).single()
+        assertEquals(OvertakeKind.CONFIRMED,v.kind)
+    }
+    @Test fun freshPositionOnlyCannotTriggerStaleGap(){
+        val e=OvertakeEngine(OvertakeOptions())
+        e.advance(frame(1000,300))
+        val stale=frame(1100,199).copy(cars=listOf(car("VER",4,4.101,1000,199),car("HAM",3,4.105,1100)))
+        assertTrue(e.advance(stale).isEmpty())
+    }
+    @Test fun threeSimultaneousPredictions(){
+        val e=OvertakeEngine(OvertakeOptions())
+        fun input(t:Long,gap:Int)=OvertakeFrame(t,listOf(
+            car("HAM",1,5.20,t),car("VER",2,5.196,t,gap),
+            car("RUS",3,5.10,t),car("LEC",4,5.096,t,gap),
+            car("SAI",5,5.00,t),car("ALO",6,4.996,t,gap)),OvertakeCondition.CLEAR)
+        e.advance(input(1000,300))
+        val events=e.advance(input(1100,199))
+        assertEquals(3,events.size)
+        val queue=OvertakeQueue(3);queue.offer(events)
+        assertEquals(3,queue.advance(1100,0).size)
+        assertTrue(queue.advance(2100,1000).isEmpty())
+    }
+}

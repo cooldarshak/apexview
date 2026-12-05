@@ -810,6 +810,13 @@ internal fun ViewerLayers(
             )
         }
 
+        if (!app.arranging && (!controllerOnly || captureOverlay != null)) {
+            val topClear = cutouts.filter { it.top <= 0 && it.bottom > 0 }.maxOfOrNull { it.bottom } ?: 0
+            val safeTop = with(density) { topClear.toDp() } + if (app.chromeVisible) 70.dp else 12.dp
+            OvertakeOverlay(app, Modifier.align(Alignment.TopCenter).zIndex(CHROME_Z)
+                .padding(top = safeTop, start = 8.dp, end = 8.dp).fillMaxWidth(), baked = captureOverlay != null)
+        }
+
         val fade = tween<Float>(chromeMotionMs, easing = EaseOut)
         val topBand = with(density) { 64.dp.toPx() }
         val bottomBand = with(density) { 150.dp.toPx() }
@@ -2846,7 +2853,7 @@ private fun MapSheet(app: AppState) {
                 .padding(horizontal = 20.dp).padding(bottom = 24.dp)
         ) {
             Text("Live timing overlays", style = Type.title2)
-            PlayerSheetTabs(listOf("Track map", "Timing tower", "Onboard badge", "Team radio"),
+            PlayerSheetTabs(listOf("Track map", "Timing tower", "Onboard badge", "Team radio", "Overtakes"),
                 overlayTab, { overlayTab = it })
             if (overlayTab == "Track map") {
             Text("Track map", style = Type.headline, modifier = Modifier.padding(top = 18.dp))
@@ -3139,6 +3146,7 @@ private fun MapSheet(app: AppState) {
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
             }
+            if (overlayTab == "Overtakes") OvertakeSettingsPanel(app)
             if (overlayTab == "Team radio") {
                 Text("Team radio", style = Type.headline)
                 PlayerSwitchRow("Show team radio", app.radioOpen) { if (it != app.radioOpen) app.toggleRadio() }

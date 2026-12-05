@@ -320,6 +320,29 @@ class Settings(context: Context) {
         prefs.edit().putStringSet("onboardMetrics", onboardMetrics.map { it.name }.toSet()).apply()
     }
 
+    internal var overtakeOptions by mutableStateOf(OvertakeOptions(
+        predictor=prefs.getBoolean("overtakePredictor",true),
+        confirmed=prefs.getBoolean("overtakeConfirmed",true),
+        thresholdMs=prefs.getInt("overtakeThresholdMs",200).takeIf{it in 1..5000}?:200,
+        sc=prefs.getBoolean("overtakeSc",true),vsc=prefs.getBoolean("overtakeVsc",true),
+        favouriteOnly=prefs.getBoolean("overtakeFavouriteOnly",false),
+        favourites=prefs.getStringSet("overtakeFavourites",emptySet()).orEmpty().toSet(),
+        sound=prefs.getBoolean("overtakeSound",false),
+        size=prefs.getInt("overtakeSize",100).coerceIn(60,150),
+        opacity=prefs.getInt("overtakeOpacity",90).coerceIn(30,100),
+    ))
+        private set
+
+    internal fun updateOvertakeOptions(v:OvertakeOptions){
+        if(v.thresholdMs !in 1..5000||v.size !in 60..150||v.opacity !in 30..100||v==overtakeOptions)return
+        overtakeOptions=v
+        prefs.edit().putBoolean("overtakePredictor",v.predictor).putBoolean("overtakeConfirmed",v.confirmed)
+            .putInt("overtakeThresholdMs",v.thresholdMs).putBoolean("overtakeSc",v.sc)
+            .putBoolean("overtakeVsc",v.vsc).putBoolean("overtakeFavouriteOnly",v.favouriteOnly)
+            .putStringSet("overtakeFavourites",v.favourites.toSet()).putBoolean("overtakeSound",v.sound)
+            .putInt("overtakeSize",v.size).putInt("overtakeOpacity",v.opacity).apply()
+    }
+
     companion object {
         private const val FEED_QUALITY_PREFIX = "feedVideoQuality/"
         const val MPH = "mph"
