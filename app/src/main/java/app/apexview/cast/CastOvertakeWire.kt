@@ -9,9 +9,9 @@ import org.json.JSONObject
 /** Optional v1 extension to an already negotiated timing frame. No media,
  * URLs, credentials, timing histories or sender wall-clock values cross it. */
 internal object CastOvertakeWire {
-    data class Payload(val size:Int,val opacity:Int,val sound:Boolean,val events:List<OvertakeEvent>)
+    data class Payload(val size:Int,val opacity:Int,val sound:Boolean,val events:List<OvertakeEvent>,val durationMs:Int=OvertakeDuration.DEFAULT)
     fun encode(p:Payload):JSONObject=JSONObject().put("version",1).put("size",p.size)
-        .put("opacity",p.opacity).put("sound",p.sound).put("events",JSONArray().apply{
+        .put("opacity",p.opacity).put("sound",p.sound).put("durationMs",OvertakeDuration.normalize(p.durationMs)).put("events",JSONArray().apply{
             p.events.take(16).forEach{e->put(JSONArray(listOf(e.kind.ordinal,e.driver,e.opponent,e.utc,
                 e.gap?:JSONObject.NULL,e.fromRank?:JSONObject.NULL,e.toRank?:JSONObject.NULL,e.condition.ordinal)))}
         })
@@ -33,7 +33,9 @@ internal object CastOvertakeWire {
             require(if(kind==OvertakeKind.PREDICTION)gap!=null else from!=null&&to!=null&&to<from)
             OvertakeEvent(kind,driver,opponent,position,gap,from,to,OvertakeCondition.entries[r.getInt(7)])
         }
-        Payload(size,opacity,j.getBoolean("sound"),events)
+        val rawDuration=if(j.has("durationMs"))j.get("durationMs") else OvertakeDuration.DEFAULT
+        val duration=(rawDuration as? Number)?.toDouble()?.takeIf{it in OvertakeDuration.choices.map(Int::toDouble)}?.toInt()?:OvertakeDuration.DEFAULT
+        Payload(size,opacity,j.getBoolean("sound"),events,duration)
     }.getOrNull()
 }
 
@@ -49,8 +51,9 @@ internal class CastOvertakePublication {
     suspend fun sample(owner:Any,options:OvertakeOptions,timing:SessionTiming,utc:Long,
         position:Long,native:Boolean,ready:Boolean):CastOvertakeWire.Payload?{
         if(!options.enabled||!ready||utc<=0){clear();return null}
-        if(key!=owner||this.options!=options){
-            clear();key=owner;this.options=options;engine=OvertakeEngine(options);sampler=OvertakeFrameSampler()
+        val detectorOptions=options.copy(durationMs=OvertakeDuration.DEFAULT)
+        if(key!=owner||this.options!=detectorOptions){
+            clear();key=owner;this.options=detectorOptions;engine=OvertakeEngine(detectorOptions);sampler=OvertakeFrameSampler()
         }
         val localEngine=requireNotNull(engine);val localSampler=requireNotNull(sampler)
         val batchResult=withContext(Dispatchers.Default){
@@ -68,6 +71,6 @@ internal class CastOvertakePublication {
         }
         recent.sortWith(compareByDescending<OvertakeEvent>{it.kind==OvertakeKind.CONFIRMED}.thenByDescending{it.utc})
         while(recent.size>16)recent.removeAt(recent.lastIndex)
-        return CastOvertakeWire.Payload(options.size,options.opacity,options.sound,recent.toList())
+        return CastOvertakeWire.Payload(options.size,options.opacity,options.sound,recent.toList(),options.durationMs)
     }
 }

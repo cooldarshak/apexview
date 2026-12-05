@@ -1,5 +1,6 @@
 // Optional event-only extension. A malformed payload cannot invalidate map/tower frames.
 const integer=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+const duration=v=>[1000,1500,2000,3000].includes(v)?v:1000;
 const driver=v=>typeof v==='string'&&/^[0-9]{1,3}$/.test(v);
 export function decodeOvertakes(p){
   if(!p||p.version!==1||!integer(p.size,60,150)||!integer(p.opacity,30,100)||
@@ -14,7 +15,7 @@ export function decodeOvertakes(p){
     events.push({kind:e[0],driver:e[1],opponent:e[2],position:e[3],gap:e[4],
       from:e[5],to:e[6],condition:e[7],id:e.slice(0,4).join(':')});
   }
-  return {size:p.size,opacity:p.opacity,sound:p.sound,events};
+  return {size:p.size,opacity:p.opacity,sound:p.sound,events,durationMs:duration(p.durationMs)};
 }
 
 export class OvertakePresentation {
@@ -33,7 +34,7 @@ export class OvertakePresentation {
       for(const e of payload.events)if(e.position<=position)this.seen.add(e.id);
       this.primed=true;
     }
-    this.visible=this.visible.filter(e=>now-e.since<1000);
+    this.visible=this.visible.filter(e=>now-e.since<e.durationMs);
     const eligible=new Set(payload.events.map(e=>e.id));
     this.pending=this.pending.filter(e=>e.kind===1||eligible.has(e.id));
     for(const e of payload.events){
@@ -52,7 +53,7 @@ export class OvertakePresentation {
       const e=this.pending.splice(i,1)[0];
       this.seen.add(e.id);
       if(e.kind===1)this.pending=this.pending.filter(x=>!(x.kind===0&&x.driver===e.driver&&x.opponent===e.opponent));
-      this.visible.push({...e,since:now});
+      this.visible.push({...e,since:now,durationMs:duration(payload.durationMs)});
     }
     while(this.seen.size>128)this.seen.delete(this.seen.values().next().value);
     return this.visible.slice();

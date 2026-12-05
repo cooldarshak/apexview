@@ -330,17 +330,19 @@ class Settings(context: Context) {
         sound=prefs.getBoolean("overtakeSound",false),
         size=prefs.getInt("overtakeSize",100).coerceIn(60,150),
         opacity=prefs.getInt("overtakeOpacity",90).coerceIn(30,100),
+        durationMs=OvertakeDuration.normalize(prefs.getInt("overtakeDurationMs",OvertakeDuration.DEFAULT)),
     ))
         private set
 
     internal fun updateOvertakeOptions(v:OvertakeOptions){
-        if(v.thresholdMs !in 1..5000||v.size !in 60..150||v.opacity !in 30..100||v==overtakeOptions)return
+        if(v.thresholdMs !in 1..5000||v.size !in 60..150||v.opacity !in 30..100||!OvertakeDuration.valid(v.durationMs)||v==overtakeOptions)return
         overtakeOptions=v
         prefs.edit().putBoolean("overtakePredictor",v.predictor).putBoolean("overtakeConfirmed",v.confirmed)
             .putInt("overtakeThresholdMs",v.thresholdMs).putBoolean("overtakeSc",v.sc)
             .putBoolean("overtakeVsc",v.vsc).putBoolean("overtakeFavouriteOnly",v.favouriteOnly)
             .putStringSet("overtakeFavourites",v.favourites.toSet()).putBoolean("overtakeSound",v.sound)
-            .putInt("overtakeSize",v.size).putInt("overtakeOpacity",v.opacity).apply()
+            .putInt("overtakeSize",v.size).putInt("overtakeOpacity",v.opacity)
+            .putInt("overtakeDurationMs",v.durationMs).apply()
     }
 
     companion object {

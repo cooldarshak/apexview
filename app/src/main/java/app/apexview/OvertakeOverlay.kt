@@ -58,6 +58,10 @@ internal fun OvertakeSettingsPanel(app:AppState){
         }
     }
     PlayerSwitchRow("Confirmed overtakes",o.confirmed){update(o.copy(confirmed=it))}
+    Text("Popup duration",style=Type.subhead,modifier=Modifier.padding(top=10.dp))
+    PlayerSheetTabs(OvertakeDuration.choices.map(OvertakeDuration::label),OvertakeDuration.label(o.durationMs),{ label ->
+        OvertakeDuration.choices.firstOrNull{OvertakeDuration.label(it)==label}?.let{update(o.copy(durationMs=it))}
+    })
     PlayerSwitchRow("Include safety car",o.sc){update(o.copy(sc=it))}
     PlayerSwitchRow("Include virtual safety car",o.vsc){update(o.copy(vsc=it))}
     PlayerSwitchRow("Favourite drivers only",o.favouriteOnly){update(o.copy(favouriteOnly=it))}
@@ -75,13 +79,13 @@ internal fun OvertakeSettingsPanel(app:AppState){
     AppleSlider(o.size.toFloat(),{update(o.copy(size=it.toInt()))},valueRange=60f..150f)
     Text("Opacity: "+o.opacity+"%",style=Type.subhead)
     AppleSlider(o.opacity.toFloat(),{update(o.copy(opacity=it.toInt()))},valueRange=30f..100f)
-    Text("One second · Top centre · Backmarker passes always excluded",style=Type.footnote,
+    Text(OvertakeDuration.label(o.durationMs)+" · Top centre · Backmarker passes always excluded",style=Type.footnote,
         modifier=Modifier.padding(vertical=8.dp))
     if(o.enabled){
         val example=OvertakeEvent(if(o.predictor)OvertakeKind.PREDICTION else OvertakeKind.CONFIRMED,
             "VER","HAM",0,gap=o.thresholdMs,fromRank=4,toRank=3)
         Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
-            OvertakeStrip(listOf(OvertakeQueue.Visible(0,example,0)),emptyMap(),o,true)
+            OvertakeStrip(listOf(OvertakeQueue.Visible(0,example,0,o.durationMs)),emptyMap(),o,true)
         }
         Text("Appearance preview",style=Type.caption)
     }
@@ -100,10 +104,12 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
         val capacity=fit.capacity
         val clock=rememberMapTimeState(app)
         val owner=app.timing?.let{timingOverlayKey(app.timingOverlayOwner,it,it.radioBase,it.live,it.startUtcMs)}
-        var visible by remember(owner,o,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
-        val currentOptions by rememberUpdatedState(o)
-        LaunchedEffect(owner,o,capacity,baked){
-            val engine=OvertakeEngine(o);val queue=OvertakeQueue(capacity,o.thresholdMs);val sampler=OvertakeFrameSampler()
+        var visible by remember(owner,o.copy(durationMs=OvertakeDuration.DEFAULT),capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
+        val detectorOptions=o.copy(durationMs=OvertakeDuration.DEFAULT)
+        val currentOptions by rememberUpdatedState(detectorOptions)
+        val currentDuration by rememberUpdatedState(o.durationMs)
+        LaunchedEffect(owner,detectorOptions,capacity,baked){
+            val engine=OvertakeEngine(detectorOptions);val queue=OvertakeQueue(capacity,o.thresholdMs);val sampler=OvertakeFrameSampler()
             var epoch:Long?=null
             var lastSound:Long?=null
             var tone:ToneGenerator?=null
@@ -117,14 +123,14 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
                     val t=tick.timing?:return@collect
                     val native=app.settings.nativeRustStitching
                     val batch=withContext(Dispatchers.Default){sampler.through(t,tick.utc,native,engine)}
-                    if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=o)return@collect
+                    if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=detectorOptions)return@collect
                     if(batch==null||!engine.allowed(batch.frame.condition)){
                         engine.reset();sampler.reset();queue.reset();visible=emptyList();last=emptyList();return@collect
                     }
                     val frame=batch.frame
                     queue.offer(batch.events)
                     val now=SystemClock.elapsedRealtime()
-                    val next=queue.advance(tick.utc,now,frame)
+                    val next=queue.advance(tick.utc,now,frame,currentDuration)
                     val newly=next.filter{v->last.none{it.id==v.id}}
                     if(next!=last){visible=next;last=next}
                     if(newly.isNotEmpty()){
@@ -148,10 +154,10 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
         }
         visible.forEach{item->key(item.id){
             LaunchedEffect(item.id,item.since){
-                delay((1000-(SystemClock.elapsedRealtime()-item.since)).coerceAtLeast(0))
+                delay((item.durationMs-(SystemClock.elapsedRealtime()-item.since)).coerceAtLeast(0))
                 val lifetime=SystemClock.elapsedRealtime()-item.since
                 visible=visible.filterNot{it.id==item.id}
-                android.util.Log.i("PitwallOvertake","PLAN_O expiry id="+item.id+" lifetimeMs="+lifetime)
+                android.util.Log.i("PitwallOvertake","PLAN_O expiry id="+item.id+" lifetimeMs="+lifetime+" durationMs="+item.durationMs)
             }
         }}
         if(visible.isNotEmpty()&&app.overtakePlaybackReady()){
@@ -178,8 +184,8 @@ internal fun OvertakeStrip(items:List<OvertakeQueue.Visible>,drivers:Map<String,
                     if(i>0)Box(Modifier.padding(horizontal=3.dp).width(1.dp).height((30f*f).dp)
                         .background(Color.White.copy(alpha=.2f)))
                     val alpha=remember{Animatable(if(preview)1f else 0f)}
-                    LaunchedEffect(item.id,preview){
-                        if(!preview){alpha.animateTo(1f,tween(120));delay(700);alpha.animateTo(0f,tween(180))}
+                    LaunchedEffect(item.id,preview,item.durationMs){
+                        if(!preview){alpha.animateTo(1f,tween(OvertakeDuration.ENTER));delay(OvertakeDuration.hold(item.durationMs).toLong());alpha.animateTo(0f,tween(OvertakeDuration.EXIT))}
                     }
                     val e=item.event;val confirmed=e.kind==OvertakeKind.CONFIRMED
                     val accent=if(confirmed)Color(0xff80dda2)else Color(0xfff5c16a)

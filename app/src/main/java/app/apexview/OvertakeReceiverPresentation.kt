@@ -15,7 +15,7 @@ internal class OvertakeReceiverPresentation(capacity:Int) {
     private fun suspendPresentation(){
         queue.reset();future.clear();active=emptyList();primed=false;lastMedia=null
     }
-    fun update(events:List<OvertakeEvent>?,media:Long,now:Long,owner:Long,ready:Boolean):List<OvertakeQueue.Visible>{
+    fun update(events:List<OvertakeEvent>?,media:Long,now:Long,owner:Long,ready:Boolean,durationMs:Int=OvertakeDuration.DEFAULT):List<OvertakeQueue.Visible>{
         if(epoch!=owner){suspendPresentation();seen.clear();epoch=owner}
         if(events==null||!ready){suspendPresentation();return emptyList()}
         val previous=lastMedia
@@ -48,7 +48,7 @@ internal class OvertakeReceiverPresentation(capacity:Int) {
             future.remove(drop);seen.add(drop)
         }
         queue.offer(due)
-        active=queue.advance(media,now)
+        active=queue.advance(media,now,durationMs=durationMs)
         return active
     }
 }

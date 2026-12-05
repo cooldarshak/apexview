@@ -33,3 +33,10 @@ Remaining validation gates are not source-level completion percentages: Android 
 ## Build 1054 release recovery
 
 Build 1053 Android JVM verification passed. Build 1054 failed before APK publication at the consolidated change ledger and the offline browser fixture module allowlist (HTTP 404 for overtake-receiver.mjs). Both are repaired together with a host dependency closure regression and Chromium optional-event integration assertions. No runtime renderer or detector change; no release gate disabled. Fresh release CI must verify these fixes.
+
+
+## Configurable notification duration (owner-approved)
+
+Added the four persisted duration choices (1, 1.5, 2, 3 seconds) in the in-player Overtakes submenu. Default/migration value is 1000 ms; invalid values fall back to 1000 ms on read. Both prediction and confirmed event cells capture the selected duration at presentation and keep their independent deadlines. The 120 ms entry and 180 ms exit are unchanged; only the hold varies. Duration-only edits do not reset the detector or restart an active cell. Native and web receivers use optional durationMs in the existing v1 payload; older receivers keep their one-second behavior. Two-second stale-event eligibility is separate from popup duration. Existing renderer, decoder, DRM, playback and cast admission remain unchanged.
+
+Exact candidate web module and test blob hashes were verified (2f92845d438543671bd1999a01d336d598a53c63 and e9dbf38799c4a96ee61ff27e95fd1453649e4b6e). All three Node groups passed: PLAN_O_WEB_RECEIVER_PASS, PLAN_O_WEB_WITHDRAWAL_PASS, PLAN_O_DURATION_PASS. Added Kotlin queue, receiver scheduling and optional wire duration regressions; the remote verification environment lacks Kotlin/Java and these new tests have not yet been executed there. Full Android release CI remains required. The parent includes the Build 1055 relay retirement test race correction; prior Build 1055's native/browser, M75/M66 and admission gates passed. No regression gate removed.

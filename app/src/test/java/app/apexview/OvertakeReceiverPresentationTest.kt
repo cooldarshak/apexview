@@ -56,4 +56,15 @@ class OvertakeReceiverPresentationTest {
         assertEquals(a,p.update(listOf(a,b),1200,200,1,true).single().event)
         assertTrue(p.update(emptyList(),2100,1100,1,true).isEmpty())
     }
+    @Test fun receiverUsesSelectedDurationWithoutRestartingActiveEvent(){
+        for(ms in OvertakeDuration.choices){
+            val p=OvertakeReceiverPresentation(2)
+            p.update(emptyList(),1000,0,1,true,ms)
+            val e=event(1100)
+            val first=p.update(listOf(e),1100,100,1,true,ms).single()
+            assertEquals(ms,first.durationMs)
+            assertEquals(first,p.update(emptyList(),1200,99L+ms,1,true,1000).single())
+            assertTrue(p.update(emptyList(),1300,100L+ms,1,true,1000).isEmpty())
+        }
+    }
 }

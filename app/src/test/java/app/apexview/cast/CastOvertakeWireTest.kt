@@ -13,4 +13,16 @@ class CastOvertakeWireTest {
         assertNull(CastOvertakeWire.decode(JSONObject("""{"version":2}""")))
         assertNull(CastOvertakeWire.decode(JSONObject("""{"version":1,"size":100,"opacity":90,"sound":false,"events":[[1,"1","1",1000,null,4,3,0]]}""")))
     }
+    @Test fun durationIsOptionalAndBackwardCompatible(){
+        val base=CastOvertakeWire.Payload(100,90,false,emptyList())
+        for(ms in OvertakeDuration.choices){
+            val expected=base.copy(durationMs=ms)
+            assertEquals(expected,CastOvertakeWire.decode(CastOvertakeWire.encode(expected)))
+        }
+        val legacy=CastOvertakeWire.encode(base).apply{remove("durationMs")}
+        assertEquals(base,CastOvertakeWire.decode(legacy))
+        for(invalid in listOf(2500,-1,1500.5,"3000")){
+            assertEquals(base,CastOvertakeWire.decode(CastOvertakeWire.encode(base).put("durationMs",invalid)))
+        }
+    }
 }

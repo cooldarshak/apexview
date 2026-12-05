@@ -8,9 +8,20 @@ internal data class OvertakeOptions(
     val sc: Boolean = true, val vsc: Boolean = true, val favouriteOnly: Boolean = false,
     val favourites: Set<String> = emptySet(), val sound: Boolean = false,
     val size: Int = 100, val opacity: Int = 90,
+    val durationMs: Int = OvertakeDuration.DEFAULT,
 ) {
     val enabled get() = predictor || confirmed
     fun permits(a: String, b: String) = !favouriteOnly || a in favourites || b in favourites
+}
+internal object OvertakeDuration {
+    const val DEFAULT=1000
+    const val ENTER=120
+    const val EXIT=180
+    val choices=listOf(1000,1500,2000,3000)
+    fun valid(ms:Int)=ms in choices
+    fun normalize(ms:Int)=if(valid(ms))ms else DEFAULT
+    fun label(ms:Int)=when(normalize(ms)){1500->"1.5 sec";2000->"2 sec";3000->"3 sec";else->"1 sec"}
+    fun hold(ms:Int)=normalize(ms)-ENTER-EXIT
 }
 internal object OvertakeGap {
     private val setting = Regex("[0-9]+(?:[.,][0-9]{1,3})?")
@@ -162,7 +173,7 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
 }
 
 internal class OvertakeQueue(private val capacity: Int, private val thresholdMs: Int = 200) {
-    data class Visible(val id: Long,val event: OvertakeEvent,val since: Long)
+    data class Visible(val id: Long,val event: OvertakeEvent,val since: Long,val durationMs:Int=OvertakeDuration.DEFAULT)
     private val pending=ArrayList<OvertakeEvent>()
     private val active=ArrayList<Visible>()
     private var serial=0L
@@ -184,8 +195,8 @@ internal class OvertakeQueue(private val capacity: Int, private val thresholdMs:
         pending.removeAll{it.kind==OvertakeKind.PREDICTION&&it !in eligible}
         expired+=count-pending.size
     }
-    fun advance(media:Long,now:Long,frame:OvertakeFrame?=null):List<Visible>{
-        active.removeAll{now-it.since>=1000}
+    fun advance(media:Long,now:Long,frame:OvertakeFrame?=null,durationMs:Int=OvertakeDuration.DEFAULT):List<Visible>{
+        active.removeAll{now-it.since>=it.durationMs}
         val n=pending.size
         pending.removeAll{e->
             media-e.utc !in 0..2000 || (e.kind==OvertakeKind.PREDICTION && frame!=null &&
@@ -193,7 +204,7 @@ internal class OvertakeQueue(private val capacity: Int, private val thresholdMs:
         }
         expired+=n-pending.size
         while(active.size<capacity.coerceIn(1,3)&&pending.isNotEmpty())
-            active+=Visible(++serial,pending.removeAt(0),now)
+            active+=Visible(++serial,pending.removeAt(0),now,OvertakeDuration.normalize(durationMs))
         return active.toList()
     }
 }

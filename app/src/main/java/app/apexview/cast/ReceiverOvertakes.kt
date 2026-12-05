@@ -32,7 +32,7 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
                 snapshotFlow{Triple(state.frame?.overtakes,state.clockEpoch,currentReady())}.collectLatest{(data,epoch,readyNow)->
                     do {
                         val elapsed=SystemClock.elapsedRealtime()
-                        val next=model.update(data?.events,currentPosition(),elapsed,epoch,readyNow&&currentReady())
+                        val next=model.update(data?.events,currentPosition(),elapsed,epoch,readyNow&&currentReady(),data?.durationMs?:OvertakeDuration.DEFAULT)
                         if(next!=last){
                             val play=data?.sound==true&&next.any{v->last.none{it.id==v.id}}
                             last=next;visible=next
@@ -45,7 +45,7 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
                         if(!model.needsTick||!currentReady())break
                         // Wake only for in-flight events, on the receiver's own
                         // playhead; do not need another network packet to fire.
-                        val untilExpiry=next.minOfOrNull{it.since+1000L-elapsed}?:100L
+                        val untilExpiry=next.minOfOrNull{it.since+it.durationMs-elapsed}?:100L
                         delay(untilExpiry.coerceIn(1L,100L))
                     }while(true)
                 }
@@ -53,7 +53,7 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
         }
         if(payload!=null&&visible.isNotEmpty()&&currentReady()){
             OvertakeStrip(visible,state.geometry?.timing?.drivers.orEmpty(),
-                OvertakeOptions(size=fit.size,opacity=payload.opacity,sound=payload.sound),false)
+                OvertakeOptions(size=fit.size,opacity=payload.opacity,sound=payload.sound,durationMs=payload.durationMs),false)
         }
     }
 }

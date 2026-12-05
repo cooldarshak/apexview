@@ -66,6 +66,7 @@ function renderOvertakes(snapshot,now){
     arrow.style.color=accent;detail.style.color=accent;
     detail.textContent=(e.kind===1?'PASS · P'+e.from+' → P'+e.to:'GAP · '+(e.gap/1000).toFixed(3)+'s')+
       (e.condition===1?' · SC':e.condition===2?' · VSC':'');
+    node.style.setProperty('--overtake-exit-delay',(e.durationMs-180)+'ms');
     node.append(pair,detail);overtakeCells.append(node);eventNodes.set(e.id,node);
     if(p.sound)eventTone(now);
   }

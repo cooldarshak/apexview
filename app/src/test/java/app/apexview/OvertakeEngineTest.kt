@@ -137,4 +137,18 @@ class OvertakeEngineTest {
         assertTrue(e.advance(swap).isEmpty())
         assertTrue(e.advance(swap.copy(utc=1200)).isEmpty())
     }
+    @Test fun selectablePopupDurationsPreserveIndependentExpiry(){
+        assertEquals(1000,OvertakeOptions().durationMs)
+        assertEquals(1000,OvertakeDuration.normalize(2500))
+        for(ms in OvertakeDuration.choices){
+            assertEquals(ms,OvertakeDuration.ENTER+OvertakeDuration.hold(ms)+OvertakeDuration.EXIT)
+            val q=OvertakeQueue(2)
+            val a=OvertakeEvent(OvertakeKind.PREDICTION,"VER","HAM",1000,gap=100)
+            q.offer(listOf(a))
+            val first=q.advance(1000,0,durationMs=ms).single()
+            assertEquals(ms,first.durationMs)
+            assertEquals(first,q.advance(1100,ms.toLong()-1,durationMs=1000).single())
+            assertTrue(q.advance(1200,ms.toLong()).isEmpty())
+        }
+    }
 }
