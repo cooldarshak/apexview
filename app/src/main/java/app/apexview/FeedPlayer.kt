@@ -186,7 +186,8 @@ class FeedPlayer(
     private fun checkDirectPresentation() {
         val view = directView ?: return
         if (memoryOwnerRetired || outputCadence.composedSingle || !directPresentation.owns(view)) return
-        val eligible = directLifecycle.surface != null && view.isShown && player.playWhenReady &&
+        val eligible = directLifecycle.surface != null && view.isAttachedToWindow && view.isShown &&
+            view.windowVisibility==android.view.View.VISIBLE && player.playWhenReady &&
             player.playbackState == Player.STATE_READY && selectedVideoTrackCount > 0
         val now=android.os.SystemClock.elapsedRealtime()
         val recovery=directLifecycle.recovery

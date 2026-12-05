@@ -57,4 +57,18 @@ class DiagnosticHistoryTest {
         assertTrue(history.context().last().contains("stage 129"))
         assertEquals(97, history.context().size)
     }
+    @Test fun zeroWaitAndTimedDequeuesRemainSeparateForSameProducer() {
+        val h=DiagnosticHistory()
+        val poll="12-05 E BufferQueueProducer: [SurfaceView](id:1,api:3) dequeueBuffer: waitForFreeSlotThenRelock: timeout. dequeuedCount: 20, acquiredCount: 4, mDequeueTimeout: 0"
+        val timed=poll.replace("mDequeueTimeout: 0","mDequeueTimeout: 1000000")
+        assertEquals(poll,h.accept(poll))
+        assertNull(h.accept(poll))
+        assertEquals(timed,h.accept(timed))
+        assertNull(h.accept(timed))
+        assertNull(h.accept(timed))
+        assertEquals(listOf(
+            "BUFFER_QUEUE_TIMEOUT repeats=1 kind=NONBLOCKING_REFUSAL physicalPresentation=NOT_MEASURED last=$poll",
+            "BUFFER_QUEUE_TIMEOUT repeats=2 kind=TIMED_DEQUEUE physicalPresentation=NOT_MEASURED last=$timed"
+        ),h.drain())
+    }
 }

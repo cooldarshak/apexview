@@ -53,6 +53,7 @@ internal class DirectSurfaceRecovery {
     fun observeProgress(nowMs:Long, eligible:Boolean, rendered:Int, positionMs:Long):Action {
         if (!acknowledged || terminal || !eligible || rendered<0 || positionMs<0L) {
             resetProgress()
+            if(acknowledged&&!terminal)stage=if(!eligible)"NOT_ELIGIBLE" else "COUNTERS_UNAVAILABLE"
             return Action.NONE
         }
         val oldRendered=previousRendered

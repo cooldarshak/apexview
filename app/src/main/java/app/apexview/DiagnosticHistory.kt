@@ -1,7 +1,7 @@
 package app.apexview
 
 internal class DiagnosticHistory {
-    private data class Burst(var repeats: Int = 0, var last: String = "")
+    private data class Burst(val waitKind:String, var repeats: Int = 0, var last: String = "")
     private val bursts = LinkedHashMap<String, Burst>()
     private val milestones = ArrayDeque<String>()
     private var replayStart: String? = null
@@ -22,10 +22,24 @@ internal class DiagnosticHistory {
         val tag = line.indexOf("BufferQueueProducer:")
         val timeout = line.indexOf("dequeueBuffer: waitForFreeSlotThenRelock: timeout")
         if (tag < 0 || timeout <= tag) return line
-        val surface = line.substring(tag, timeout)
+        // The same producer can change from an immediate poll to a timed
+        // dequeue. Never merge those modes into a single misleading count.
+        val valueAt=line.indexOf("mDequeueTimeout:",timeout).takeIf{it>=0}
+            ?:line.indexOf("mDequeueTimeout=",timeout).takeIf{it>=0}
+        val wait=valueAt?.let{at->
+            val start=at+"mDequeueTimeout:".length
+            val tail=line.substring(start).trimStart()
+            tail.takeWhile{it=='-'||it in '0'..'9'}.toLongOrNull()
+        }
+        val kind=when{
+            wait==0L->"NONBLOCKING_REFUSAL"
+            wait!=null&&wait>0L->"TIMED_DEQUEUE"
+            else->"UNKNOWN"
+        }
+        val surface = line.substring(tag, timeout)+"|"+kind
         val burst = bursts[surface]
         if (burst == null) {
-            if (bursts.size < 32) bursts[surface] = Burst()
+            if (bursts.size < 32) bursts[surface] = Burst(kind)
             return line
         }
         burst.repeats++
@@ -35,7 +49,8 @@ internal class DiagnosticHistory {
 
     fun drain(): List<String> {
         val summaries = bursts.values.mapNotNull {
-            if (it.repeats == 0) null else "BUFFER_QUEUE_TIMEOUT repeats=${it.repeats} last=${it.last}"
+            if (it.repeats == 0) null else "BUFFER_QUEUE_TIMEOUT repeats=${it.repeats} " +
+                (if(it.waitKind=="UNKNOWN") "" else "kind=${it.waitKind} physicalPresentation=NOT_MEASURED ")+"last=${it.last}"
         }.toMutableList()
         bursts.clear()
         if (repeatedFrameworkRateHints > 1) {
