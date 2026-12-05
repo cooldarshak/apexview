@@ -99,7 +99,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
         }
         requestedRoles=requested;excludedRoles=excluded
         stateKey=key
-        if(pending.isNotEmpty())scheduleProof()
+        if(pending.isNotEmpty()||pendingFailure!=null)scheduleProof()
         publish();armTimeout()
     }
     // UI-thread callbacks are coalesced per role before posting. Never
@@ -144,7 +144,9 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     }
     fun invalidatePanel(role:String,id:Long){
         if(!ownsPanel(role,id)||rollback!=null)return
-        if(evidence.remove(role)!=null)watchdog.reset(role)
+        // A new surface/size generation must receive its own complete proof window,
+        // even when the previous generation had not produced its first frame.
+        evidence.remove(role);watchdog.reset(role)
         pending.remove(role);publish();armTimeout()
     }
     fun unavailable(role:String,reason:String){

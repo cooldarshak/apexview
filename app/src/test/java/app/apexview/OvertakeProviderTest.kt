@@ -23,4 +23,10 @@ class OvertakeProviderTest {
         val row=JSONObject("""{"Overtakes":{"1":{"Timestamp":"2026-12-05T10:00:00Z","Count":2}}}""")
         assertEquals(2,OvertakeProvider.read(row).single().count)
     }
+    @Test fun timestampOffsetsAndUtcWithoutSuffix(){
+        val row=JSONObject("""{"Overtakes":{"1":[{"Timestamp":"2026-12-05T10:00:00Z","count":1},{"Timestamp":"2026-12-05T05:00:00-05:00","count":1},{"Timestamp":"2026-12-05T10:00:00","count":1}]}}""")
+        val hints=OvertakeProvider.read(row)
+        assertEquals(3,hints.size)
+        assertEquals(1,hints.map{it.utc}.distinct().size)
+    }
 }

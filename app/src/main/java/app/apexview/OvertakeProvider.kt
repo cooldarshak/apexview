@@ -21,7 +21,8 @@ internal object OvertakeProvider {
             for((_,raw) in candidates){
                 val row=raw as? JSONObject ?: continue
                 val stamp=row.optString("Timestamp")
-                val utc=runCatching{Instant.parse(if(stamp.endsWith("Z")||stamp.contains('+'))stamp else stamp+"Z").toEpochMilli()}.getOrNull()?:continue
+                val utc=runCatching{Instant.parse(stamp).toEpochMilli()}.getOrNull()
+                    ?:runCatching{java.time.LocalDateTime.parse(stamp).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()}.getOrNull()?:continue
                 val count=row.optString("count",row.optString("Count")).toIntOrNull()?:continue
                 if(count<0)continue
                 out+=OvertakeHint(driver,utc,count)

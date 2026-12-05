@@ -388,6 +388,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private var activeSurface: SurfaceTexture? = null
     private var surfaceEpoch = 0L
     private var texturePresented=false
+    private var released=false
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)
     }, "$role-gl-sample-submit", failed,coordinated,recording)
@@ -400,10 +401,16 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     fun update(source: OverlaySpriteSource) = ticker.update(source)
     // The framework destruction callback, not onRelease, transfers SurfaceTexture
     // ownership to EGL retirement. Release only the source closure here.
-    fun release(){ticker.release()}
+    fun release(){released=true;ticker.release()}
     override fun onAttachedToWindow() {
-        super.onAttachedToWindow();ticker.attach()
+        super.onAttachedToWindow()
+        if(released)return
+        ticker.attach()
         if(activeSurface!=null){
+            if(worker?.hasFailed()==true){
+                Log.w("PitwallOverlayPerf","PLAN_J_GL_REATTACH_FAILED role=$role epoch=$surfaceEpoch")
+                failed();return
+            }
             texturePresented=false;onTexturePresented?.invoke(false);onInvalidated()
             worker?.requestEffectiveProof();ticker.invalidateScene()
         }else if(isAvailable && width>0 && height>0){
@@ -412,7 +419,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     }
     override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        if (activeSurface === surface) return
+        if (released || width<=0 || height<=0 || activeSurface === surface) return
         // Do not overwrite an owner whose SurfaceTexture has not reached
         // its destruction callback. An unexpected overlap falls back.
         if (activeSurface != null) { failed(); return }
@@ -424,18 +431,21 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
                 recording=recording,hintRequested=hintRequested,
                 firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean->
-                    if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h)
+                    if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h)
                 }},
-                failed={ if(surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
+                failed={ if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
             activeSurface = surface
             if(recording)Log.i("PitwallOverlayPerf","PLAN_J_GL_SURFACE role=$role epoch=$epoch size=${width}x$height")
             ticker.invalidateScene()
         } catch (error: RuntimeException) {
             window?.release()
-            if (surfaceEpoch == epoch) failed()
+            Log.w("PitwallOverlayPerf","PLAN_J_GL_WORKER_START_FAILED role=$role epoch=$epoch",error)
+            if (surfaceEpoch == epoch && !released) failed()
         }
     }
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        if(released || width<=0 || height<=0)return
+        if(activeSurface==null){onSurfaceTextureAvailable(surface,width,height);return}
         if(activeSurface===surface){
             texturePresented=false;onTexturePresented?.invoke(false);onInvalidated()
             worker?.requestEffectiveProof()
@@ -447,7 +457,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     fun atlasProof(): OverlayAtlasProof = (worker?.atlasProof() ?: OverlayAtlasProof()).copy(
         coordinatedTicks=ticker.coordinatedTicks,sharedTicks=ticker.sharedTicks)
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture){
-        if(activeSurface===surface&&!texturePresented){
+        if(!released&&isAttachedToWindow&&activeSurface===surface&&!texturePresented){
             texturePresented=true;onTexturePresented?.invoke(true)
             if(recording)Log.i("PitwallOverlayPerf","PLAN_J_GL_TEXTURE_ACQUIRED role=$role epoch=$surfaceEpoch")
         }
@@ -510,6 +520,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val proofRevision=java.util.concurrent.atomic.AtomicLong()
     private var reportedRevision=-1L
     fun requestEffectiveProof(){proofRevision.incrementAndGet()}
+    fun hasFailed():Boolean=failureReported.get()
     private val pollPresentation=object:Runnable {
         override fun run(){
             if(closed.get()||failureReported.get())return
@@ -609,7 +620,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                 }
             } catch (error: Exception) {
                 if(error is HudEglInitializationRetirementFailure) initializationRetirementFailed=true
-                Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK " + error.javaClass.simpleName)
+                Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK role=$role " + error.javaClass.simpleName,error)
                 failureReported.set(true); mailbox.close()
                 main.post { if (!closed.get()) failed() }
             } finally {

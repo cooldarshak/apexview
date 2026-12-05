@@ -19,4 +19,12 @@ class PlanJFirstDrawWatchdogTest{
         assertNull(w.check(setOf("map"),emptySet(),16000))
         assertNull(w.check(setOf("map"),setOf("map"),30000))
     }
+    @Test fun unqualifiedSurfaceReplacementGetsFullWindow(){
+        val w=PlanJFirstDrawWatchdog(15000)
+        assertNull(w.check(setOf("map"),setOf("map"),0))
+        w.reset("map")
+        assertNull(w.check(setOf("map"),setOf("map"),14999))
+        assertNull(w.check(setOf("map"),setOf("map"),29998))
+        assertEquals("map",w.check(setOf("map"),setOf("map"),29999))
+    }
 }
