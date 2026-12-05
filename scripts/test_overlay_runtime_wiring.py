@@ -48,7 +48,23 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertNotIn("items(rows, key = { it.first })",tower)
         self.assertIn("if (item.key != item.index) continue",tower)
         self.assertIn("if(item.key!=item.index)continue",tower)
-        self.assertIn("TimingTowerContents(timing, f.table.rows",source("cast/CastTimingLayer.kt"))
+        self.assertIn("TimingTowerContents(timing, visibleTable.rows",source("cast/CastTimingLayer.kt"))
+
+    def test_receiver_raw_roles_and_tower_worker_are_bound_to_actual_painters(self):
+        receiver=source("cast/CastTimingLayer.kt")
+        track=source("TrackMap.kt")
+        row=source("TvTowerRow.kt")
+        self.assertNotIn("CAST_RAW_NOT_ADMITTED",receiver)
+        self.assertIn('receiverRawReason(vector,"tower")',receiver)
+        self.assertEqual(receiver.count('receiverRawReason(vector,"map")'),2)
+        self.assertIn("snapshotFlow{latest.value}.conflate().collect",receiver)
+        self.assertIn("val result=withContext(Dispatchers.Default)",receiver)
+        self.assertIn("PreparedReceiverTower(next,text)",receiver)
+        self.assertIn("preparedText=prepared?.text.orEmpty()",receiver)
+        self.assertIn("visibleTable.rows, f.header, visibleTable.tyres, visibleTable.speeds",receiver)
+        self.assertNotIn("EDGE_HOST_NOT_ADMITTED",track)
+        self.assertIn('PlanJEmbeddedHwui("map",planJ,"HWUI_MAP","edge painter=',track)
+        self.assertIn("remote.up(number,event.nativeKeyEvent.isCanceled)",row)
 
     def test_tv_hit_sampling_is_worker_owned_and_remote_keys_are_not_compose_state(self):
         track=source("TrackMap.kt")

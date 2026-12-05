@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -1642,15 +1643,21 @@ private fun EdgeMapContents(app:AppState,timing:SessionTiming,width:Float,height
     }
     val planJ=LocalPlanJScene.current
     val vector=planJ?.vector
-    if(vector?.mapHosted==true)androidx.compose.runtime.SideEffect{planJ.unavailable("map","EDGE_HOST_NOT_ADMITTED")}
     val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=app.isTv&&app.settings.mapDriverSelection)
-    EdgeDrawingContent(timing, width, height, inset, screenCornerRadius, app.mapOpacity, now,
-        cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), dotSizeDp = app.mapDotSizeDp, labelSizeSp = app.mapLabelSizeSp,
-        targets = if (app.settings.mapDriverSelection) {
-            { targets -> CarTargets(app, targets) }
-        } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
-        rendererMode = rawMode)
+    val content:@Composable ()->Unit={
+        EdgeDrawingContent(timing, width, height, inset, screenCornerRadius, app.mapOpacity, now,
+            cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), dotSizeDp = app.mapDotSizeDp, labelSizeSp = app.mapLabelSizeSp,
+            targets = if (app.settings.mapDriverSelection) {
+                { targets -> CarTargets(app, targets) }
+            } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
+            rendererMode = rawMode)
+    }
+    CompositionLocalProvider(LocalPlanJRawReason provides if(vector?.rawFor("map")==true)null else "RAW_NOT_REQUESTED"){
+        if(planJ!=null&&vector?.mapHosted==true)
+            PlanJEmbeddedHwui("map",planJ,"HWUI_MAP","edge painter=${vector.map}",content=content)
+        else content()
+    }
 }
 
 @Composable

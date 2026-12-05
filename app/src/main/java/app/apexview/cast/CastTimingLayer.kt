@@ -20,6 +20,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.apexview.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collect
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -137,6 +141,35 @@ private data class TowerFrame(
     val headerPx: Float, val onTop: String?, val speedUnit: String, val tvLayout: Boolean, val emptyMessage: String?, val explicitMapPolicy:Boolean,
 )
 
+private data class PreparedReceiverTower(val table:CastTimingProtocol.Table,val text:Map<String,TowerRowText>)
+
+/** Conflate tables on a single worker-owned cache. A seek/geometry change
+ * retires its owner. Publish text and table together; never mix driver text
+ * from an old table with classification slots from a new one. */
+@Composable
+private fun rememberPreparedReceiverTower(timing:SessionTiming,table:CastTimingProtocol.Table,
+    speedUnit:String,epoch:Long):PreparedReceiverTower? {
+    val latest=rememberUpdatedState(table)
+    var prepared by remember(timing,speedUnit,epoch){mutableStateOf<PreparedReceiverTower?>(null)}
+    LaunchedEffect(timing,speedUnit,epoch){
+        val cache=TowerVisibleTextCache(showPitInLast=timing.isRace)
+        snapshotFlow{latest.value}.conflate().collect{next->
+            val result=withContext(Dispatchers.Default){
+                cache.beginFrame()
+                try{
+                    val text=next.rows.associate{(number,row)->
+                        number to cache.prepare(number,timing.drivers[number]?.tla?:number,row,
+                            next.speeds[number]?.first,next.speeds[number]?.second,speedUnit,null)
+                    }
+                    PreparedReceiverTower(next,text)
+                }finally{cache.endFrame()}
+            }
+            prepared=result
+        }
+    }
+    return prepared
+}
+
 /** Car motion packets update the map independently of table publication. */
 @Composable
 private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (String, String) -> Unit) {
@@ -151,6 +184,8 @@ private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (St
     }
     val f = tower ?: return
     val timing = state.towerGeometry?.takeIf { it.id == f.geometryId }?.timing ?: return
+    val prepared=rememberPreparedReceiverTower(timing,f.table,f.speedUnit,state.clockEpoch)
+    val visibleTable=prepared?.table?:f.table
     val density = Density(f.density * scale, f.fontScale * f.towerFontScale)
     CompositionLocalProvider(LocalDensity provides density) {
         Box(Modifier.offset { IntOffset((f.panel.x * scale).roundToInt(), (f.panel.y * scale).roundToInt()) }
@@ -168,9 +203,9 @@ private fun ReceiverTower(state: CastTimingReceiver, scale: Float, onDriver: (St
                 val backend=vector?.tower
                 val legacy=OverlayRendererMode.fromPreference(receiverRendererPreference(LocalContext.current))
                 val content:@Composable ()->Unit={
-                    TimingTowerContents(timing, f.table.rows, f.header, f.table.tyres, f.table.speeds,
+                    TimingTowerContents(timing, visibleTable.rows, f.header, visibleTable.tyres, visibleTable.speeds,
                         f.onTop, f.speedUnit, f.tvLayout, rendererMode=backend?.rendererMode()?:legacy,
-                        rowOffscreen=vector?.rowOffscreen?:true) { onDriver(it, if(f.explicitMapPolicy)CastDriverSelectionPolicy.TOWER else CastDriverSelectionPolicy.LEGACY) }
+                        preparedText=prepared?.text.orEmpty(),rowOffscreen=vector?.rowOffscreen?:true) { onDriver(it, if(f.explicitMapPolicy)CastDriverSelectionPolicy.TOWER else CastDriverSelectionPolicy.LEGACY) }
                 }
                 CompositionLocalProvider(LocalPlanJRawReason provides receiverRawReason(vector,"tower")){
                     if(scene!=null&&backend==PlanJProfileRegistry.TowerBackend.HWUI){
