@@ -385,7 +385,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
 
     fun append(out: MutableList<OverlaySpritePlacement>, width: Int, height: Int, top: Int,
         driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
-        speedUnit: String, highlight: Boolean, normalizedSectors: List<SectorCell?>?) {
+        speedUnit: String, highlight: Boolean, normalizedSectors: List<SectorCell?>?, preparedText:TowerRowText?=null) {
         if (width <= 0 || height <= 0) return
         val unit = minOf(density.density, width / 361f)
         val towerFontScale = density.fontScale
@@ -393,7 +393,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         val tracing=PlanIHudTrace.enabled()
         val startedNs=if(tracing)System.nanoTime() else 0L
         var newAssets=0; var assetsUsed=0
-        val content = textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
+        val content = preparedText ?: textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
         val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
         fun appendRegion(region:Int,part:Int,visual:Any,left:Int,right:Int,paintPart:Int=part) {
             val boundedRight=right.coerceAtMost(width)

@@ -358,12 +358,7 @@ class PlanJProductionAndroidTest {
                 activity.root.addView(v,FrameLayout.LayoutParams(640,400))
             }
             val a=checkNotNull(state)
-            if(a.isTv){
-                // TV activation intentionally remains outside the mobile implementation.
-                inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
-                return
-            }
-            fun await(label:String,predicate:(String)->Boolean):String{
+             fun await(label:String,predicate:(String)->Boolean):String{
                 val until=SystemClock.elapsedRealtime()+20_000L
                 var status=""
                 while(SystemClock.elapsedRealtime()<until){
@@ -379,6 +374,38 @@ class PlanJProductionAndroidTest {
                 .filter{it.kind==PlanJProfileRegistry.Kind.FIXED}.distinctBy{it.canonical}
                 .map{PlanJSelection(it.id)}+
                 registry.representativeCustom.map{(_,vector)->PlanJSelection("J-MOB-07",vector)}
+            // TV runs the production viewer and all fixed vectors, not a separate
+            // fixture renderer. Keep phone's exhaustive custom/input coverage below.
+            if(a.isTv){
+                val fixture=offlineHudTiming(sessionName="Race")
+                val fallback=listOf("GL_FLAG_NOT_OBSERVED","RAW_GL_FLAGS_NOT_OBSERVED",
+                    "RETAINED_COMPOSE_SOFTWARE_CANVAS","NATIVE_RENDER_NODE_UNAVAILABLE")
+                for(profile in PlanJAutoSchedule.profilesFor(true)){
+                    val selection=PlanJSelection(profile.id)
+                    for((map,tower) in listOf(false to false,true to false,false to true,true to true)){
+                        val scopeName=when{map&&tower->"map+tower";map->"map";tower->"tower";else->"OFF"}
+                        inst.runOnMainSync{
+                            a.installOfflineHudProof(fixture,8_000L,640f,400f,opacity=1f,towerAlpha=1f,
+                                withTower=tower,mode=if(map)MapMode.TRACK else MapMode.OFF,mapFraction=.5f)
+                            assertTrue(a.settings.applyPlanJSelection(selection))
+                            a.settings.reopenPlanJHud()
+                        }
+                        val status=await("TV "+profile.id+" "+scopeName){
+                            if(selection.vector==null)it.startsWith("ORIGINAL") else {
+                                val line=PlanJRuntimeSnapshot.line
+                                line.contains(" requested="+profile.id+" ")&&line.contains(" scope="+scopeName+" ")&&
+                                    (if(scopeName=="OFF")it.startsWith("NO_ACTIVE_HUD") else it.startsWith("ACTIVATED")||
+                                        it.startsWith("FALLBACK_OR_INCONCLUSIVE")&&fallback.any{reason->it.contains(reason)})
+                            }
+                        }
+                        android.util.Log.i("PitwallPlanJ","PLAN_T_TV_VIEWER profile="+profile.id+" scope="+scopeName+
+                            " outcome="+status+" qualification=CLEAR_TIMING_EMULATOR_NOT_PHYSICAL")
+                    }
+                }
+                inst.runOnMainSync{assertTrue(a.settings.applyPlanJSelection(PlanJSelection()))}
+                await("TV original restored"){it.startsWith("ORIGINAL")}
+                return
+            }
             // Countdown chrome and an undocked radio are not part of the disjoint HUD workload.
             // Preserve the real admission guard; exercise it separately on API 36+.
             inst.runOnMainSync{

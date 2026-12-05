@@ -272,6 +272,9 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
         var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
         val tvText=TowerVisibleTextCache(showPitInLast=currentTiming.isRace)
         val unit=app.settings.speedUnit
+        var previousRaw:TowerSample?=null
+        var previousPrepared:TowerSample?=null
+        var previousDrivers:Map<String,DriverInfo>?=null
         while (true) {
             val sampleEpoch=app.hudClockEpoch
             if(sharedHudClock!=null && sharedHudClock.epoch.value!=sampleEpoch){delay(16L);continue}
@@ -285,11 +288,11 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
                 try {
                     if (!sampler.updateSource(source)) sampler = OverlayTowerSampler(source, probe, nativeRequested)
                     val raw=sampler.sample(now, speeds)
-                    if(!app.isTv)raw else {
+                    if(!app.isTv)raw else if(raw===previousRaw && source.drivers===previousDrivers) checkNotNull(previousPrepared) else {
                         tvText.beginFrame()
                         val prepared=raw.rows.associate{(number,state)->number to tvText.prepare(number,source.drivers[number]?.tla?:number,state,raw.speeds[number]?.first,raw.speeds[number]?.second,unit,raw.normalizedSectors[number])}
                         tvText.endFrame()
-                        raw.copy(preparedText=prepared)
+                        raw.copy(preparedText=prepared).also{previousRaw=raw;previousPrepared=it;previousDrivers=source.drivers}
                     }
                 }
                 finally { android.os.Trace.endSection() }
@@ -444,7 +447,7 @@ internal fun TimingTowerContents(
                     if (alternate && !rawComplete && cache!=null) {
                         // Header-only and unrelated recompositions must not dirty all rows.
                         val source = remember(cache, listState, timing.drivers, rows, tyres, speeds,
-                            speedUnit, onTop, normalizedSectors, rowHeight, sampleMediaTimeMs) {
+                            speedUnit, onTop, normalizedSectors, preparedText, rowHeight, sampleMediaTimeMs) {
                             val layout = OverlayLayoutRevision()
                             OverlaySpriteSource({ layout.observe(listState.layoutInfo) }) { _, width, height ->
                             val out = ArrayList<OverlaySpritePlacement>()
@@ -454,7 +457,7 @@ internal fun TimingTowerContents(
                                 if (item.key != number) continue
                                 cache.append(out, width, item.size, item.offset, timing.drivers[number], number,
                                     state, tyres[number], speeds[number]?.first, speeds[number]?.second,
-                                    speedUnit, number == onTop, normalizedSectors[number])
+                                    speedUnit, number == onTop, normalizedSectors[number], preparedText[number])
                             }
                             cache.endFrame()
                                 OverlaySpriteFrame(width, height, out)
@@ -491,7 +494,7 @@ internal fun TimingTowerContents(
                 val keys=listOf("session","track","counter")+header.weather.indices.map{"weather-$it"}+
                     (0..7).map{"heading-$it"}+(if(rows.isNotEmpty())listOf("scroll")else emptyList())
                 val source=remember(cache,capture,listState,timing.drivers,rows,tyres,speeds,speedUnit,onTop,
-                    normalizedSectors,rowHeight,keys,sampleMediaTimeMs) {
+                    normalizedSectors,preparedText,rowHeight,keys,sampleMediaTimeMs) {
                     val layout=OverlayLayoutRevision()
                     var lastLayout=-1L;var lastText=-1L;var revision=0L
                     OverlaySpriteSource({
@@ -512,7 +515,7 @@ internal fun TimingTowerContents(
                                 cache.append(rowSprites,(bounds.right-bounds.left).toInt().coerceAtLeast(1),
                                     item.size,item.offset,timing.drivers[number],number,state,tyres[number],
                                     speeds[number]?.first,speeds[number]?.second,speedUnit,number==onTop,
-                                    normalizedSectors[number])
+                                    normalizedSectors[number],preparedText[number])
                             }
                             cache.endFrame()
                             rowSprites.forEach{out+=it.copy(x=it.x+bounds.left,y=it.y+bounds.top,clip=bounds)}
@@ -745,8 +748,8 @@ fun TowerRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("LAST", style = cell.copy(fontSize = 6.sp, color = Ink.secondary), modifier = Modifier.width(19.dp))
                 Text(
-                    when { state.retired -> "OUT"; state.stopped -> "STOP"; state.inPit -> "PIT"; else -> last?.time?.ifBlank { "–" } ?: "–" },
-                    style = cell.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (state.inPit) Color(0xFFFF453A) else lapColor(last?.pace)),
+                    when { state.retired -> "OUT"; state.stopped -> "STOP"; state.inPit && timing.isRace -> "PIT"; else -> last?.time?.ifBlank { "–" } ?: "–" },
+                    style = cell.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (state.inPit && timing.isRace) Color(0xFFFF453A) else lapColor(last?.pace)),
                     maxLines = 1,
                 )
             }

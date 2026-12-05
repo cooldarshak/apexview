@@ -21,4 +21,15 @@ class PlanJAutoScheduleTest {
         assertEquals(3_600_000L,PlanJAutoSchedule.ANCHOR_MS)
         assertEquals(3_990_000L,PlanJAutoSchedule.minimumReplayMs)
     }
+    @Test fun tvSchedulesEveryDistinctFixedMenuVectorWithoutChangingPhone(){
+        val registry=PlanJProfileRegistry
+        val expected=(registry.tv+registry.mobile).filter{it.kind==PlanJProfileRegistry.Kind.LEGACY||it.kind==PlanJProfileRegistry.Kind.FIXED}.map{it.canonical}.toSet()
+        val tv=PlanJAutoSchedule.profilesFor(true)
+        assertEquals(expected,tv.map{it.canonical}.toSet())
+        assertEquals(9,tv.size)
+        assertEquals(tv.size,tv.map{it.id}.distinct().size)
+        assertTrue(tv.all{PlanJSelection(it.id).canonicalized().id==it.id})
+        assertEquals(63,tv.size*PlanJAutoSchedule.steps.size)
+        assertEquals(PlanJAutoSchedule.profiles,PlanJAutoSchedule.profilesFor(false))
+    }
 }

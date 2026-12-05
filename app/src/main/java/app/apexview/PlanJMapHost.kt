@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
  * The ordinary gesture/callout painter remains the inline fallback. */
 internal fun planJMapHostReason(app:AppState,controlsVisible:Boolean):String? {
     if(Build.VERSION.SDK_INT<34)return "MAP_HOST_REQUIRES_ATOMIC_SURFACE_PACKAGE"
-    if(app.isTv||app.laptopActive||app.mapMode!=MapMode.TRACK||app.castingActive||app.externalDisplayActive||
+    if(app.laptopActive||app.mapMode!=MapMode.TRACK||app.castingActive||app.externalDisplayActive||
         app.castPlaybackHandedOff||app.bakedCastSession!=null)return "MAP_HOST_ROUTE_UNAVAILABLE"
     // Locked maps still support onboard selection and pit-marker toggles.
     // HWUI hosts own the actual Compose hit targets; API34 raw hosts have

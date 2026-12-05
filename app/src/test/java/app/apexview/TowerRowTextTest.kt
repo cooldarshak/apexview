@@ -47,4 +47,16 @@ class TowerRowTextTest {
         assertTrue(accessible.contains("In pit"))
         assertTrue(!accessible.contains("200"))
     }
+    @Test fun qualifyingAndPracticeKeepLastLapWhilePitStatusRemainsAvailable(){
+        val state=CardState(1,listOf(null,null,null),listOf(null,null,null),null,
+            SectorCell("1:24.544",Pace.GREEN),null,true)
+        assertEquals("PIT",TowerRowText.prepare("VER",state,0,0,Settings.KMH).lastLap)
+        assertEquals("1:24.544",TowerRowText.prepare("VER",state,0,0,Settings.KMH,showPitInLast=false).lastLap)
+        assertEquals("–",TowerRowText.prepare("VER",state.copy(lastLap=null),0,0,Settings.KMH,showPitInLast=false).lastLap)
+        val cache=TowerVisibleTextCache(showPitInLast=false)
+        cache.beginFrame()
+        assertEquals("1:24.544",cache.prepare("1","VER",state,0,0,Settings.KMH,null).lastLap)
+        cache.endFrame()
+        assertTrue(TowerAccessibilitySummary.prepare("VER",state,null).contains("In pit"))
+    }
 }
