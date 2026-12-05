@@ -90,7 +90,8 @@ internal class ReplayPrefixInputStream(input: InputStream, private var remaining
  */
 object LiveConnection {
     /** One topic's change, or its whole state on subscribing ([opening]). */
-    class Message(val topic: String, val data: Any, val utc: Long, val opening: Boolean) {
+    class Message(val topic: String, val data: Any, val utc: Long, val opening: Boolean,
+        internal val subscriptionSnapshot:Boolean=opening) {
         // Serialized size is a bounded admission proxy, not a claim about JVM object overhead.
         internal val catchupChars: Long by lazy(LazyThreadSafetyMode.PUBLICATION) {
             topic.length.toLong() + data.toString().length + 32L
@@ -586,10 +587,10 @@ object LiveConnection {
                 state.opt(topic)?.let{value->
                     if(topic=="OvertakeSeries"){
                         (value as? JSONObject)?.let(OvertakeProvider::normalized)?.let{
-                            writeRecord(out,Message(topic,it,now,opening))
+                            writeRecord(out,Message(topic,it,now,opening,true))
                         }
                     }else if(topic!="CarData.z"&&topic!="Heartbeat")
-                        writeRecord(out,Message(topic,value,now,opening))
+                        writeRecord(out,Message(topic,value,now,opening,true))
                 }
             }
         }
@@ -616,14 +617,14 @@ object LiveConnection {
         // No prefix registration or delta can interleave with this command.
         if(owner==generation&&recordingOwner==owner){
             state.keys().forEach{topic->state.opt(topic)?.let{value->
-                val message=Message(topic,value,now,opening)
+                val message=Message(topic,value,now,opening,true)
                 activeSubscribers(owner).forEach{it.message(message)}
             }}
             ready=true
         }
     }
     private fun writeRecord(out:Writer,message:Message){
-        out.write(message.topic+'\t'+message.utc+'\t'+(if(message.opening)'1' else '0')+'\t'+message.data+'\n')
+        out.write(message.topic+'\t'+message.utc+'\t'+(if(message.opening)'1' else if(message.subscriptionSnapshot)'2' else '0')+'\t'+message.data+'\n')
     }
 
     /**
@@ -689,7 +690,7 @@ object LiveConnection {
             }
         }.getOrNull() ?: return null
         val utc = parts[1].toLongOrNull() ?: return null
-        return Message(parts[0], data, utc, parts[2] == "1")
+        return Message(parts[0], data, utc, parts[2] == "1",parts[2] == "1"||parts[2] == "2")
     }
 
     /** POST /negotiate: the connection token to open the socket with, and any sticky-session cookie. */

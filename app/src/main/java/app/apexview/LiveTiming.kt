@@ -598,6 +598,8 @@ class SessionTiming(
     val geometry: TrackGeometry = TrackGeometry(outline),
 ) {
     internal var overtakeHints: List<OvertakeHint> = emptyList()
+    internal var overtakeLiveRows: Map<String,List<OvertakeLiveRow>> = emptyMap()
+    internal var overtakeRestrictions: List<OvertakeRestriction> = emptyList()
     internal var publicationStage = ReplayTimingStage.CORE
     internal var towerThroughUtc = Long.MAX_VALUE
     internal var previewTowerFromUtc: Long? = null
@@ -1906,7 +1908,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             geometry = finalGeometry,
             clock = SessionClock(clock, core.parts),
             weather = weather,
-        ).also { it.startLine = grid?.startLine; it.overtakeHints = overtakeTask?.await().orEmpty() }
+        ).also {
+            it.startLine = grid?.startLine; it.overtakeHints = overtakeTask?.await().orEmpty()
+            it.overtakeRestrictions = control?.let { c -> runCatching { parseOvertakeRestrictions(c,streamStart) }.getOrNull() }.orEmpty()
+        }
     }
 
     /** LapCount.jsonStream: the race distance, as last given (it can change when a race is shortened). */
@@ -1970,6 +1975,18 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         }
         return out
     }
+
+    /** Explicit position-related rulings are a conservative veto, not proof
+     * of a pass. Ordinary time penalties are not automatically passes either. */
+    internal fun parseOvertakeRestrictions(stream:String,streamStart:Long):List<OvertakeRestriction> =
+        controlMessages(stream,streamStart).mapNotNull{(m,utc)->
+            val message=m.optString("Message").uppercase(java.util.Locale.ROOT)
+            if(listOf("GIVE BACK","GIVE THE POSITION","RETURN THE POSITION","POSITION PENALTY",
+                "DROP OF","DISQUALIFIED","TIMING CORRECTION","CLASSIFICATION CORRECTION").none{message.contains(it)})return@mapNotNull null
+            val explicit=m.optString("RacingNumber").takeIf{it.matches(Regex("[0-9]{1,3}"))}
+            val car=explicit?:Regex("""\bCAR\s+([0-9]{1,3})\b""").find(message)?.groupValues?.get(1)
+            OvertakeRestriction(utc,car)
+        }.distinct().sortedBy{it.utc}
 
     /** The last chequered flag in race control's messages. */
     internal fun parseChequered(stream: String, streamStart: Long): Long? =

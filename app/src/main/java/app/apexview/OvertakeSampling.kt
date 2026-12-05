@@ -1,12 +1,94 @@
 package app.apexview
 
-/** Immutable timing lookup on the existing media clock. A batched Rust
- * projection shares the circuit packet already owned by the map/Cast. */
+import kotlin.math.abs
+
+internal data class OvertakeRestriction(val utc:Long,val driver:String?)
+
+/** Preserve continuous race distance across the asynchronous lap counter
+ * and the physical finish-line crossing. Never infer a whole lap away from
+ * the boundary or from another driver's lap count. */
+internal class OvertakeDistance {
+    private data class Previous(val utc:Long,val distance:Double)
+    private val previous=HashMap<String,Previous>()
+    fun clear(){previous.clear()}
+    fun at(id:String,utc:Long,lap:Int,progress:Double):Double?{
+        if(lap<1||!progress.isFinite()||progress !in 0.0..1.0)return null
+        val raw=lap-1+progress
+        val p=previous[id]
+        if(p==null||utc<=p.utc||utc-p.utc>1500){
+            if(progress<.025||progress>.975){previous.remove(id);return null}
+            previous[id]=Previous(utc,raw)
+            return raw
+        }
+        val nearLine=progress<.075||progress>.925
+        val d=if(nearLine)listOf(raw-1,raw,raw+1).minBy{abs(it-p.distance)}else raw
+        if(d<0||abs(d-p.distance)>.060001){
+            previous.remove(id);return null
+        }
+        previous[id]=Previous(utc,d)
+        return d
+    }
+}
+
+/** A separate, bounded clock cursor; process only newly available media-time
+ * samples, including a short live publication catch-up. No permanent event
+ * thread, independent timer, or extrapolation beyond received positions. */
 internal class OvertakeFrameSampler {
     private var geometry:TrackGeometry?=null
     private var projection:NativeCircuitProjection?=null
     private var native=false
-    private data class Row(val car:Car,val rank:Int,val lap:Int,val gap:Int?,val utc:Long,val active:Boolean)
+    private val distance=OvertakeDistance()
+    private var last:OvertakeFrame?=null
+    private var sampledUtc:Long?=null
+    private data class Row(val car:Car,val rank:Int,val lap:Int,val gap:Int?,val utc:Long,
+        val active:Boolean,val gapUtc:Long?)
+    data class Batch(val frame:OvertakeFrame,val events:List<OvertakeEvent>)
+    fun reset(){last=null;sampledUtc=null;distance.clear()}
+    /** Historical snapshots only retain changed values. A subsequent sector,
+     * lap or rank change is not a new gap measurement. Fail closed if the
+     * last observed gap change is not recent or cannot be recovered. */
+    private fun historicalGapUtc(h:DriverLaps,index:Int,utc:Long):Long?{
+        val gap=h.states.getOrNull(index)?.ahead?:return null
+        var i=index
+        while(i>=0&&utc-h.snapshotTimeline[i]<=2500L){
+            if(i>0&&h.states[i-1].ahead!=gap)return h.snapshotTimeline[i]
+            i--
+        }
+        return null
+    }
+    private fun recentlyInPit(h:DriverLaps,index:Int,utc:Long):Boolean{
+        var i=index
+        while(i>=0){
+            val at=h.snapshotTimeline[i]
+            if(utc-at>2500L)return h.states[i].inPit
+            if(h.states[i].inPit)return true
+            i--
+        }
+        return false
+    }
+    fun through(t:SessionTiming,mediaUtc:Long,nativeRequested:Boolean,engine:OvertakeEngine):Batch?{
+        val target=if(t.live)minOf(mediaUtc,t.lastTrackUtc?:return null)else mediaUtc
+        if(target<=0||mediaUtc-target>2500L){reset();engine.reset();return null}
+        val prior=sampledUtc
+        if(prior==null||target<prior||target-prior>2500L){
+            reset();engine.reset()
+            val frame=sample(t,target,nativeRequested)?:return null
+            sampledUtc=target;last=frame;engine.advance(frame)
+            return Batch(frame,emptyList())
+        }
+        if(target-prior<100L)return last?.let{Batch(it,emptyList())}
+        var cursor=prior
+        val events=ArrayList<OvertakeEvent>()
+        while(target-cursor>=100L){
+            cursor+=100L
+            val frame=sample(t,cursor,nativeRequested)
+            if(frame==null){reset();engine.reset();return null}
+            if(!engine.allowed(frame.condition))events.clear()
+            events+=engine.advance(frame)
+            last=frame;sampledUtc=cursor
+        }
+        return last?.let{Batch(it,events.filter{e->mediaUtc-e.utc in 0..2000L})}
+    }
     fun sample(t:SessionTiming,utc:Long,nativeRequested:Boolean):OvertakeFrame?{
         if ((!t.isRace && !t.type.equals("Sprint",true)) || t.name.contains("Qualifying",true) ||
             t.archivePartial || !t.hasStartFinish || t.outline.size<8 || t.beforePositions(utc) ||
@@ -20,21 +102,36 @@ internal class OvertakeFrameSampler {
         if(geometry!==t.geometry||native!=nativeRequested){
             geometry=t.geometry;native=nativeRequested
             projection=if(native)NativeCircuitProjection(t.geometry)else null
+            distance.clear()
         }
-        val rows=t.laps.mapNotNull{(id,h)->
-            val idx=h.snapshotTimeline.floorIndex(utc)
-            val at=h.snapshotTimeline.getOrNull(idx)?:return@mapNotNull null
-            val state=h.atSnapshot(idx,utc)?:return@mapNotNull null
-            val rank=state.position?:return@mapNotNull null
-            val lap=h.lapAt(utc)?:return@mapNotNull null
+        val restrictions=t.overtakeRestrictions.filter{abs(it.utc-utc)<=2500L}
+        val ids=(t.laps.keys+t.overtakeLiveRows.keys)
+        val rows=ids.mapNotNull{id->
+            val h=t.laps[id]
+            val idx=h?.snapshotTimeline?.floorIndex(utc)?:-1
+            val at=h?.snapshotTimeline?.getOrNull(idx)
+            val state=h?.atSnapshot(idx,utc)
+            val raw=OvertakeLiveHistory.at(t.overtakeLiveRows[id],utc)
+            val rank=raw?.rank?:state?.position?:return@mapNotNull null
+            val lap=raw?.lap?:h?.lapAt(utc)?:return@mapNotNull null
             val track=t.tracks[id]?:return@mapNotNull null
             val pi=track.timeline.floorIndex(utc)
             val left=track.timeline.getOrNull(pi)?:return@mapNotNull null
             val right=track.timeline.getOrNull(pi+1)?:left
-            if(utc-left>1000||right-utc>1500)return@mapNotNull null
+            if(utc-left>1000||right-utc>1500||utc>track.endMs)return@mapNotNull null
             val point=track.at(utc)?:return@mapNotNull null
-            Row(Car(id,point.first,point.second,LapState.UNKNOWN),rank,lap,OvertakeGap.feed(state.ahead),at,
-                !state.inPit&&!state.retired&&!state.stopped)
+            val gap=if(raw?.gapKnown==true)raw.gap else OvertakeGap.feed(state?.ahead)
+            val gapUtc=if(raw?.gapKnown==true)raw.gapUtc else h?.let{historicalGapUtc(it,idx,utc)}
+            val pit=raw?.inPit?:state?.inPit
+            val stopped=raw?.stopped?:state?.stopped
+            val retired=raw?.retired?:state?.retired
+            val active=pit==false&&stopped!=true&&retired!=true&&
+                t.states[id]?.at(utc)!=LapState.PIT&&
+                raw?.pitChangedUtc?.let{utc-it in 0..2500L}!=true&&
+                h?.let{recentlyInPit(it,idx,utc)}!=true&&
+                restrictions.none{it.driver==null||it.driver==id}
+            Row(Car(id,point.first,point.second,LapState.UNKNOWN),rank,lap,gap,
+                maxOf(raw?.utc?:0L,at?:0L),active,gapUtc)
         }
         val projector=projection
         val nativeProjected=projector?.project(rows.map{it.car})==true
@@ -45,8 +142,9 @@ internal class OvertakeFrameSampler {
             val centre=t.geometry.pointAt(progress)
             val dx=car.x-centre[0];val dy=car.y-centre[1]
             if(!dx.isFinite()||!dy.isFinite()||dx*dx+dy*dy>400f*400f)return@mapIndexedNotNull null
-            OvertakeCar(car.number,row.rank,(row.lap-1)+progress.toDouble(),row.gap,row.utc,row.active)
+            val d=distance.at(car.number,utc,row.lap,progress.toDouble())?:return@mapIndexedNotNull null
+            OvertakeCar(car.number,row.rank,d,row.gap,row.utc,row.active,row.gapUtc)
         }
-        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{kotlin.math.abs(it.utc-utc)<=5000})
+        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{abs(it.utc-utc)<=5000})
     }
 }

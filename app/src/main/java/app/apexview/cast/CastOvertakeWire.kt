@@ -54,13 +54,14 @@ internal class CastOvertakePublication {
         }
         val localEngine=requireNotNull(engine);val localSampler=requireNotNull(sampler)
         val next=withContext(Dispatchers.Default){
-            val frame=localSampler.sample(timing,utc,native)
-            if(frame==null||!localEngine.allowed(frame.condition)){localEngine.reset();null}
-            else localEngine.advance(frame)
+            val batch=localSampler.through(timing,utc,native,localEngine)
+            if(batch==null||!localEngine.allowed(batch.frame.condition)){localEngine.reset();localSampler.reset();null}
+            else batch.events
         }
         if(next==null){recent.clear();return null}
         recent.removeAll{position-it.utc !in 0..2000L}
         next.forEach{event->recent+=event.copy(utc=position+(event.utc-utc))}
+        recent.sortWith(compareByDescending<OvertakeEvent>{it.kind==OvertakeKind.CONFIRMED}.thenByDescending{it.utc})
         while(recent.size>16)recent.removeAt(recent.lastIndex)
         return CastOvertakeWire.Payload(options.size,options.opacity,options.sound,recent.toList())
     }

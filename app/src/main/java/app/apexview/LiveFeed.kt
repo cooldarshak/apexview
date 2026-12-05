@@ -63,6 +63,9 @@ class LiveTimingFeed(
     private val speeds = mutableMapOf<String, SpeedBuilder>()
     private val driverList = JSONObject()
     private val overtakeHints = OvertakeHintLog()
+    private val overtakeHistory = OvertakeLiveHistory()
+    private val overtakePrefs = context.getSharedPreferences("f1mv",android.content.Context.MODE_PRIVATE)
+    private fun overtakesEnabled() = overtakePrefs.getBoolean("overtakePredictor",true)||overtakePrefs.getBoolean("overtakeConfirmed",true)
     private val timingLines = StreamText()
     private val timingF1Lines = StreamText()
     private val tyreLines = StreamText()
@@ -115,7 +118,7 @@ class LiveTimingFeed(
         val moved = kotlinx.coroutines.CompletableDeferred<Unit>()
         val listener = object : LiveConnection.Listener {
             override fun onMessage(message: LiveConnection.Message) =
-                receive(message.topic, message.data, message.utc, message.opening)
+                receive(message.topic, message.data, message.utc, message.opening,message.subscriptionSnapshot)
             override fun onStatus(status: String?) = onStatus(status)
             override fun onSessionChanged() {
                 moved.complete(Unit)
@@ -163,7 +166,7 @@ class LiveTimingFeed(
 
     /** One topic's change (or its state on subscribing). */
     @Synchronized
-    private fun receive(topic: String, data: Any?, utc: Long, opening: Boolean = false) {
+    private fun receive(topic: String, data: Any?, utc: Long, opening: Boolean = false,subscriptionSnapshot:Boolean=opening) {
         if (data == null) return
         val seen = (topicCounts[topic] ?: 0) + 1
         topicCounts[topic] = seen
@@ -187,8 +190,14 @@ class LiveTimingFeed(
                 if (count.has("TotalLaps")) totalLaps = count.optInt("TotalLaps")
             }
             "OvertakeSeries" -> if (data is JSONObject) overtakeHints.add(data)
-            "TimingData" -> append(timingLines, start, utc, data, opening)
-            "TimingDataF1" -> append(timingF1Lines, start, utc, data, opening)
+            "TimingData" -> {
+                append(timingLines, start, utc, data, opening)
+                if(overtakesEnabled()&&data is JSONObject)overtakeHistory.accept(data,utc,subscriptionSnapshot,true)
+            }
+            "TimingDataF1" -> {
+                append(timingF1Lines, start, utc, data, opening)
+                if(overtakesEnabled()&&data is JSONObject)overtakeHistory.accept(data,utc,subscriptionSnapshot,false)
+            }
             "TimingAppData" -> append(tyreLines, start, utc, data, opening)
             "WeatherData" -> append(weatherLines, start, utc, data, opening)
             "SessionStatus" -> append(statusLines, start, utc, data, opening)
@@ -372,7 +381,15 @@ class LiveTimingFeed(
             weather = weather,
             geometry = geometry,
         ).also {
-            it.overtakeHints = synchronized(this) { overtakeHints.snapshot() }
+            synchronized(this) {
+                if(overtakesEnabled()){
+                    it.overtakeHints=overtakeHints.snapshot()
+                    it.overtakeLiveRows=overtakeHistory.snapshot()
+                }else overtakeHistory.clear()
+            }
+            if(overtakesEnabled())it.overtakeRestrictions=runCatching{
+                archive.parseOvertakeRestrictions(meta.control,start)
+            }.getOrDefault(emptyList())
             it.speeds = builtSpeeds
             it.positionsFromUtc = built.values.filter { track -> track.endMs > 0 }.minOfOrNull { track -> track.startMs }
         }

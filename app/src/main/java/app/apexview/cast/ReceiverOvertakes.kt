@@ -32,12 +32,12 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
             var last=emptyList<OvertakeQueue.Visible>()
             var tone:ToneGenerator?=null
             try{
-                snapshotFlow{state.frame}.collect{frame->
+                snapshotFlow{state.frame to currentReady()}.collect{(frame,readyNow)->
                     val data=frame?.overtakes
-                    if(frame==null||data==null||!currentReady()||epoch!=state.clockEpoch){
+                    if(frame==null||data==null||!readyNow||epoch!=state.clockEpoch){
                         queue.reset();visible=emptyList();last=emptyList();primed=false
                         if(epoch!=state.clockEpoch){seen.clear();epoch=state.clockEpoch}
-                        if(frame==null||data==null||!currentReady())return@collect
+                        if(frame==null||data==null||!readyNow)return@collect
                     }
                     val now=currentPosition();val elapsed=SystemClock.elapsedRealtime()
                     if(!primed){
@@ -65,7 +65,7 @@ internal fun ReceiverOvertakes(state:CastTimingReceiver,position:()->Long,ready:
                 visible=visible.filterNot{it.id==item.id}
             }
         }}
-        if(payload!=null&&visible.isNotEmpty()){
+        if(payload!=null&&visible.isNotEmpty()&&currentReady()){
             OvertakeStrip(visible,state.geometry?.timing?.drivers.orEmpty(),
                 OvertakeOptions(size=payload.size,opacity=payload.opacity,sound=payload.sound),false)
         }

@@ -28,7 +28,8 @@ internal enum class OvertakeCondition { CLEAR, SC, VSC, RED }
 internal enum class OvertakeKind { PREDICTION, CONFIRMED }
 internal data class OvertakeHint(val driver: String, val utc: Long, val count: Int)
 internal data class OvertakeCar(val id: String, val rank: Int, val distance: Double,
-    val gap: Int?, val timingUtc: Long, val active: Boolean)
+    val gap: Int?, val timingUtc: Long, val active: Boolean,
+    val gapUtc: Long? = timingUtc)
 internal data class OvertakeFrame(val utc: Long, val cars: List<OvertakeCar>, val condition: OvertakeCondition,
     val hints: List<OvertakeHint> = emptyList())
 internal data class OvertakeEvent(val kind: OvertakeKind, val driver: String, val opponent: String,
@@ -72,29 +73,35 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
         val rankGroups = validCars.groupBy { it.rank }
         val ranked = rankGroups.values.filter { it.size == 1 }.map { it.single() }.sortedBy { it.rank }
         val events = ArrayList<OvertakeEvent>()
-        val eligible = HashSet<Pair<String,String>>()
         if (options.predictor) for (i in 1 until ranked.size) {
             val a=ranked[i]; val b=ranked[i-1]; val pair=a.id to b.id; val gap=a.gap
             if (a.rank != b.rank+1 || gap == null || !near(a,b) || a.distance > b.distance+.001 ||
                 !options.permits(a.id,b.id)) { suppressed++; continue }
-            eligible += pair
             val close=gap<=options.thresholdMs
             val state=battles[pair]
-            val changed=old[a.id]?.gap != gap
-            val fresh=before != null && changed && old[a.id]?.timingUtc != a.timingUtc
+            val gapAt=a.gapUtc
+            val fresh=before!=null&&gapAt!=null&&frame.utc-gapAt in 0..2500L&&
+                gapAt> (old[a.id]?.gapUtc?:Long.MIN_VALUE)&&gapAt>before.utc-200L
             fun emit() {
                 events += OvertakeEvent(OvertakeKind.PREDICTION,a.id,b.id,frame.utc,gap=gap,condition=frame.condition)
                 predictions++
             }
-            if (state == null) { battles[pair]=Battle(close); if(close && fresh) emit() }
+            if (state == null) {
+                battles[pair]=Battle(close&&(before==null||fresh||gapAt==null)); if(close && fresh) emit()
+            }
             else if (state.latched) {
-                if (gap > options.thresholdMs+max(50,options.thresholdMs/4)) {
+                if (gap > options.thresholdMs+max(50,options.thresholdMs/4) && gapAt?.let{frame.utc-it in 0..2500L}==true) {
                     val since=state.apart ?: frame.utc.also { state.apart=it }
                     if (frame.utc-since>=1000) { state.latched=false; state.apart=null }
                 } else state.apart=null
             } else if (close && fresh) { state.latched=true; emit() }
         }
-        battles.keys.retainAll(eligible)
+        // A short missing/stale timing row must not re-arm a close battle.
+        val knownRanks=ranked.associate{it.id to it.rank}
+        battles.keys.removeAll{pair->
+            val a=knownRanks[pair.first];val b=knownRanks[pair.second]
+            a!=null&&b!=null&&a!=b+1
+        }
         if (!options.confirmed) return events
         val observed=HashSet<Pair<String,String>>()
         for (a in validCars) for (b in validCars) {
@@ -169,7 +176,7 @@ internal class OvertakeQueue(private val capacity: Int) {
     private fun stillBattling(e:OvertakeEvent,frame:OvertakeFrame):Boolean{
         val a=frame.cars.firstOrNull{it.id==e.driver&&it.active}?:return false
         val b=frame.cars.firstOrNull{it.id==e.opponent&&it.active}?:return false
-        return a.rank==b.rank+1&&a.gap?.let{it<=(e.gap?:0)+50}==true&&
+        return a.rank==b.rank+1&&a.gapUtc?.let{frame.utc-it in 0..2500L}==true&&a.gap?.let{it<=(e.gap?:0)+50}==true&&
             abs(a.distance-b.distance)<=.045&&a.distance<=b.distance+.001
     }
     fun advance(media:Long,now:Long,frame:OvertakeFrame?=null):List<Visible>{

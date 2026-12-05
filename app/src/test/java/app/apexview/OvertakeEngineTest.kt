@@ -101,4 +101,24 @@ class OvertakeEngineTest {
         assertEquals(3,queue.advance(1100,0).size)
         assertTrue(queue.advance(2100,1000).isEmpty())
     }
+
+    @Test fun gapFreshnessAndReconnectBaseline(){
+        val e=OvertakeEngine(OvertakeOptions())
+        e.advance(frame(1000,300))
+        val stale=frame(1100,199).copy(cars=listOf(car("VER",4,4.101,1100,199).copy(gapUtc=1000),car("HAM",3,4.105,1100)))
+        assertTrue(e.advance(stale).isEmpty())
+        val fresh=frame(1200,199)
+        assertEquals(OvertakeKind.PREDICTION,e.advance(fresh).single().kind)
+        e.reset()
+        val opening=frame(2000,199).copy(cars=listOf(car("VER",4,4.101,2000,199).copy(gapUtc=null),car("HAM",3,4.105,2000)))
+        assertTrue(e.advance(opening).isEmpty())
+        assertTrue(e.advance(frame(2100,199)).isEmpty())
+    }
+    @Test fun missingSampleDoesNotRearm(){
+        val e=OvertakeEngine(OvertakeOptions())
+        e.advance(frame(1000,300))
+        assertEquals(1,e.advance(frame(1100,199)).size)
+        assertTrue(e.advance(frame(1200,199).copy(cars=emptyList())).isEmpty())
+        assertTrue(e.advance(frame(1300,199)).isEmpty())
+    }
 }

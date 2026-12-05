@@ -84,7 +84,7 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
     if(!o.enabled||app.inPip||app.timing==null||!LocalView.current.isHardwareAccelerated)return
     BoxWithConstraints(modifier,contentAlignment=Alignment.TopCenter){
         val effective=o.copy(size=minOf(o.size,(maxWidth.value/1.5f).toInt().coerceAtLeast(60)))
-        val capacity=(maxWidth.value/(145f*effective.size/100f).coerceAtLeast(110f)).toInt().coerceIn(1,3)
+        val capacity=((maxWidth.value-14f)/(155f*effective.size/100f).coerceAtLeast(105f)).toInt().coerceIn(1,3)
         val clock=rememberMapTimeState(app)
         val owner=app.timing?.let{timingOverlayKey(app.timingOverlayOwner,it,it.radioBase,it.live,it.startUtcMs)}
         var visible by remember(owner,o,capacity){mutableStateOf(emptyList<OvertakeQueue.Visible>())}
@@ -98,17 +98,18 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
             try{
                 snapshotFlow{OvertakeTick(app.timing,clock.value,app.hudClockEpoch,app.overtakePlaybackReady())}.collect{tick->
                     if(!tick.ready||tick.timing==null||tick.utc<=0||epoch!=tick.epoch){
-                        engine.reset();queue.reset();visible=emptyList();last=emptyList();epoch=tick.epoch
+                        engine.reset();sampler.reset();queue.reset();visible=emptyList();last=emptyList();epoch=tick.epoch
                         if(!tick.ready||tick.timing==null||tick.utc<=0)return@collect
                     }
                     val t=tick.timing?:return@collect
                     val native=app.settings.nativeRustStitching
-                    val frame=withContext(Dispatchers.Default){sampler.sample(t,tick.utc,native)}
+                    val batch=withContext(Dispatchers.Default){sampler.through(t,tick.utc,native,engine)}
                     if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=o)return@collect
-                    if(frame==null||!engine.allowed(frame.condition)){engine.reset();queue.reset();visible=emptyList();last=emptyList();return@collect}
-                    val events=withContext(Dispatchers.Default){engine.advance(frame)}
-                    if(app.hudClockEpoch!=tick.epoch||!app.overtakePlaybackReady()||currentOptions!=o)return@collect
-                    queue.offer(events)
+                    if(batch==null||!engine.allowed(batch.frame.condition)){
+                        engine.reset();sampler.reset();queue.reset();visible=emptyList();last=emptyList();return@collect
+                    }
+                    val frame=batch.frame
+                    queue.offer(batch.events)
                     val now=SystemClock.elapsedRealtime()
                     val next=queue.advance(tick.utc,now,frame)
                     val newly=next.filter{v->last.none{it.id==v.id}}
@@ -135,10 +136,12 @@ internal fun OvertakeOverlay(app:AppState,modifier:Modifier=Modifier,baked:Boole
         visible.forEach{item->key(item.id){
             LaunchedEffect(item.id,item.since){
                 delay((1000-(SystemClock.elapsedRealtime()-item.since)).coerceAtLeast(0))
+                val lifetime=SystemClock.elapsedRealtime()-item.since
                 visible=visible.filterNot{it.id==item.id}
+                android.util.Log.i("PitwallOvertake","PLAN_O expiry id="+item.id+" lifetimeMs="+lifetime)
             }
         }}
-        if(visible.isNotEmpty()){
+        if(visible.isNotEmpty()&&app.overtakePlaybackReady()){
             if(baked)BakedLiveLayer("overtake-strip")
             OvertakeStrip(visible,app.timing?.drivers.orEmpty(),effective,false)
         }
