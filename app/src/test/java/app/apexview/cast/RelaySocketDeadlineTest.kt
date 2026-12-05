@@ -62,7 +62,16 @@ class RelaySocketDeadlineTest {
             assertThrows(IllegalStateException::class.java){relay.publishResources(mapOf("view-1.ts" to byteArrayOf(1)))}
             assertEquals(7.toByte(),old[0])
         }finally{relay.close();relay.close()}
-        assertTrue(old.all{it==0.toByte()})
+        // close() revokes serving immediately, but reader retirement is
+        // deliberately asynchronous. Even after readBytes() returns, a
+        // worker can still be releasing its lease. Require actual retirement
+        // within the same deadline as the concurrent-retirement tests.
+        val retiredBy=System.nanoTime()+5_000_000_000L
+        while(!relay.retirementVerified()&&System.nanoTime()<retiredBy)Thread.sleep(10)
+        assertTrue("Relay did not retire all sockets, executors and resource leases within 5s",relay.retirementVerified())
+        assertEquals(0,relay.resourceSnapshot().readers)
+        assertEquals(0L,relay.resourceSnapshot().retiredPinnedBytes)
+        assertTrue("Retired media backing was not erased",old.all{it==0.toByte()})
     }
 
     @Test fun actualRelayRetirementIsAcknowledgedOnlyAfterServingAndReaderExit() {
