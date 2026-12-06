@@ -312,6 +312,7 @@ jobs:
             --tests app.apexview.DirectSurfaceRecoveryTest \
             --tests app.apexview.AdaptivePlaybackCadenceTest \
             --tests app.apexview.scene.SceneFrameCadenceGateTest \
+            --tests app.apexview.scene.SceneOutputReadinessTest \
             --tests app.apexview.OriginRecoveryGateTest \
             --tests app.apexview.OriginRecoveryDataSourceTest \
             --tests app.apexview.tiled.CmafHttpReaderTest \
