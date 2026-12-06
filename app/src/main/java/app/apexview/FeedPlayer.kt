@@ -1446,6 +1446,7 @@ class FeedPlayer(
         firstFrameRendered = false; error = null; problem = null
         archiveForwardBuffers.reset(false)
         val previousArchive = archiveVodSession
+        val previousProtected = protectedLiveDashSource
         val previousBufferSourceToken = archiveBufferSourceToken
         val previousBufferScheduler = archiveBufferScheduler
         val previousAudio = archiveSelectedAudioUri
@@ -1454,6 +1455,7 @@ class FeedPlayer(
         val previousCaptionChildren = archiveCaptionChildren
         val previousSelection = player.trackSelectionParameters
         archiveVodSession = session
+        protectedLiveDashSource = null
         archiveAudioChildren = emptyList() // Old-source track events cannot select a new child.
         archiveCaptionChildren = emptyMap()
         archiveProgrammeLabel = programme
@@ -1501,6 +1503,7 @@ class FeedPlayer(
             archiveStartupAtMs = null
             if (archiveVodSession === session) {
                 archiveVodSession = previousArchive
+                protectedLiveDashSource = previousProtected
                 archiveBufferSourceToken = previousBufferSourceToken
                 archiveBufferScheduler = previousBufferScheduler
                 if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction,previousBufferScheduler)
@@ -1517,7 +1520,9 @@ class FeedPlayer(
             throw failure
         }
         // Media3's loader/source replacement must precede retiring old CMAF bytes.
-        if (previousArchive !== session) previousArchive?.close()
+        try {
+            if (previousArchive !== session) previousArchive?.close()
+        } finally { previousProtected?.release() }
     }
 
     /** Select a merged child using Media3's documented index-prefixed TrackGroup IDs. */

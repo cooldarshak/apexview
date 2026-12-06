@@ -515,7 +515,7 @@ internal object ProtectedHevcLiveComposition {
                 session.feeds.getValue(session.labels[i]).sourceRevision == revisions[i]
             }
 
-        override fun prepare(item: AlignedMedia) = synchronized(ProtectedHevcLiveComposition) {
+        override fun prepare(item: AlignedMedia): Unit = synchronized(ProtectedHevcLiveComposition) {
             requireCaptureCurrent(::current)
             try {
                 val state = session.feeds.getValue(item.label)
@@ -541,7 +541,7 @@ internal object ProtectedHevcLiveComposition {
             }
         }
 
-        override fun commit(media: List<AlignedMedia>) = synchronized(ProtectedHevcLiveComposition) {
+        override fun commit(media: List<AlignedMedia>): Unit = synchronized(ProtectedHevcLiveComposition) {
             requireCaptureCurrent(::current)
             try {
                 require(media.size == session.labels.size &&
@@ -570,7 +570,7 @@ internal object ProtectedHevcLiveComposition {
             } finally { close() }
         }
 
-        override fun close() = synchronized(ProtectedHevcLiveComposition) {
+        override fun close(): Unit = synchronized(ProtectedHevcLiveComposition) {
             if (!closed) {
                 closed = true
                 prepared.values.forEach { it.window.close() }

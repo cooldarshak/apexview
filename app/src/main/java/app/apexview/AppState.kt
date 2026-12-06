@@ -3977,8 +3977,11 @@ class AppState(
                 android.os.SystemClock.elapsedRealtime())
         // A known actual rolling route may retain its exact host and audio
         // master even if its original offer also contains an HLS candidate.
+        val retainForFiniteProbe = sourcePlan.mayContainClearArchive && !knownRolling &&
+            !bakedQualityReplacement &&
+            protectedRollingScene?.sourceLabels == selected.map { it.feed.sourceStream.profileLabel }
         val keepRolling=canRetainRollingHost(contentId,selected.map{it.feed.sourceStream},
-            backendConfirmed = knownRolling)
+            backendConfirmed = knownRolling || retainForFiniteProbe)
         if(protectedCompositionHost!=null&&!singleDecoderSceneActive&&!keepRolling)stopProtectedCompositionPresentation()
         // HLS is only a candidate. A fresh actual finite rejection may avoid
         // repeating discovery for the same owners, never bypass media proof.
@@ -4000,6 +4003,18 @@ class AppState(
         singleDecoderFailure = null
         val host = protectedCompositionHost?.takeIf { it in selected } ?: selected.firstOrNull { it.audible } ?: selected.first()
         val replacingActiveScene = singleDecoderSceneActive && singleDecoderScenePlayer === host.feed
+        val retainingRollingForClear = keepRolling && retainForFiniteProbe
+        val retainedRollingScene = protectedRollingScene.takeIf { retainingRollingForClear }
+        val retainedRollingAudio = protectedCompositionAudioMaster.takeIf { retainingRollingForClear }
+        val programmeClockTile = retainedRollingAudio ?: host
+        val programmeClockFeed = programmeClockTile.feed
+        val retainingPreviousScene = replacingActiveScene || retainingRollingForClear
+        fun ownsRetainedRolling(): Boolean = retainingRollingForClear &&
+            protectedCompositionHost === host && protectedRollingScene === retainedRollingScene &&
+            protectedCompositionAudioMaster === retainedRollingAudio && retainedRollingAudio?.audible == true &&
+            programmeClockTile.feed === programmeClockFeed &&
+            !castingActive && !castBusy && !castPlaybackHandedOff &&
+            !externalDisplayActive && !externalDisplayRequested && !replayClipRunning && !replayClipRequested
         // Only an already rendered, identical local clear scene supplies the
         // baseline decoder identity. No arbitrary codec list selection.
         val compactTrialBaseline = if (settings.compactClearAtlasTrial && !suppressCompactTrial &&
@@ -4025,6 +4040,8 @@ class AppState(
                 tiles.map { it.id to it.feed } != sourceIdentity ||
                 selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != desired)
                 throw kotlinx.coroutines.CancellationException("Archive selection superseded")
+            if (retainingRollingForClear && !ownsRetainedRolling())
+                throw kotlinx.coroutines.CancellationException("Retained rolling programme changed")
             if (compactTrialBaseline != null && (!settings.compactClearAtlasTrial ||
                     castingActive || castPlaybackHandedOff || castBusy ||
                     externalDisplayActive || externalDisplayRequested || replayClipRunning || replayClipRequested))
@@ -4091,11 +4108,22 @@ class AppState(
                         host.feed.player.playWhenReady=playing
                     return
                 }
+                if (ownsRetainedRolling()) {
+                    if (clearHandoff.clockFrozen && !browsing) {
+                        applyVideoBudget()
+                        programmeClockFeed.player.playWhenReady=ArchiveBufferPolicy.audioMayPlay(playing,
+                            host.feed.player.playbackState==Player.STATE_READY,composedArchiveFillingBuffer)
+                        host.feed.player.playWhenReady=playing&&pressurePausedFeed!==host.feed&&
+                            !composedArchiveFillingBuffer&&programmeClockFeed.player.playbackState==Player.STATE_READY
+                    }
+                    return
+                }
                 resumeNativeFallback()
                 return
             }
-            if(nativeArchiveTiles.isNotEmpty())
-                stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE)
+            if(nativeArchiveTiles.isNotEmpty() || retainingRollingForClear)
+                stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE,
+                    restorePositionOverride=preparedHandoffPosition.takeIf { retainingRollingForClear })
             else {
                 selected.forEach { it.feed.clearProtectedCompositionVideoRole() }
                 applyVideoBudget()
@@ -4107,21 +4135,21 @@ class AppState(
         fun recoverAfterRollback(): Long? =
             if (playbackWork.capture !== capture) null
             else compositionDiagnosticOwner.recoverAfterRollback(diagnosticGeneration, ::restore)
-        val probePositionMs = host.feed.player.currentPosition.coerceAtLeast(0)
+        val probePositionMs = programmeClockFeed.player.currentPosition.coerceAtLeast(0)
         selected.forEach { android.util.Log.i("ApexviewPlaybackOffer", it.feed.sourceStream.offerDiagnostic) }
         // Build 910: 136 provisional decoder timeouts before the first
         // composed input attached on the phone. Cold proof on either form
         // factor must not compete with an unrendered fallback. A visible
         // picture, Cast route and active composition remain untouched.
         val deferredColdFallback = app.apexview.tiled.deferColdArchiveFallback(
-            settings.nativeRustStitching, replacingActiveScene,
+            settings.nativeRustStitching, retainingPreviousScene,
             castingActive || castPlaybackHandedOff, host.feed.hasRenderedFirstFrame)
         if (deferredColdFallback) {
             singleDecoderFallbackTileId = null
             selected.forEach { it.feed.player.playWhenReady = false }
             applyVideoBudget()
             android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_COLD_PROOF sourceVideoDeferred=true tv=$isTv")
-        } else if (!replacingActiveScene) resumeNativeFallback() else applyVideoBudget()
+        } else if (!retainingPreviousScene) resumeNativeFallback() else applyVideoBudget()
         archiveCompositionStarting = true
         message = SINGLE_DECODER_ACTIVATING
         diagnostic()
@@ -4143,11 +4171,11 @@ class AppState(
                             ?: autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline) ?: autoBaseline
                         val minimumHeight = if (composedQuality == VideoQuality.P1080) 1080 else 0
                         val session = try {
-                            capture.prepareVod(sourcePlan.feeds, probePositionMs, host.feed.sourceStream.profileLabel,
+                            capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel,
                                 preferredHeight, settings.commentary, minimumHeight, desired,
                                 autoBandwidthBps = compositionBandwidthBudget(selected.map(::qualityFor)),
                                 coldNativeProbe = context.takeIf { settings.nativeRustStitching &&
-                                    !replacingActiveScene && !castingActive && !castPlaybackHandedOff },
+                                    !retainingPreviousScene && !castingActive && !castPlaybackHandedOff },
                                 primaryProgramme = selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
                                     ?: host.feed.sourceStream.profileLabel,
                                 compactTrialBaseline = compactTrialBaseline,
@@ -4156,9 +4184,9 @@ class AppState(
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                         validateSelection()
                                         app.apexview.tiled.ArchiveStartupClock(
-                                            host.feed.player.currentPosition.coerceAtLeast(0L),
+                                            programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
                                             playbackSpeed, host.feed.hasRenderedFirstFrame &&
-                                                host.feed.player.isPlaying && playing)
+                                                programmeClockFeed.player.isPlaying && playing)
                                     }
                                 }) else null)
                         } finally {
@@ -4214,17 +4242,18 @@ class AppState(
                             // Freeze only at the actual ownership transition, so the
                             // prepared fragment and the first decoder request agree.
                             val boundaryWait=session.readyHandoffBoundaryWaitMs(
-                                app.apexview.tiled.ArchiveStartupClock(host.feed.player.currentPosition.coerceAtLeast(0L),
-                                    playbackSpeed,playing&&host.feed.player.isPlaying))
+                                app.apexview.tiled.ArchiveStartupClock(programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
+                                    playbackSpeed,playing&&programmeClockFeed.player.isPlaying))
                             if(boundaryWait>0){
                                 kotlinx.coroutines.delay(boundaryWait)
                                 validateSelection()
                             }
                             // The actual observed position remains authoritative, even
                             // if a pause/buffer happened during the single boundary wait.
-                            val target = host.feed.player.currentPosition.coerceAtLeast(0L)
+                            val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
                             val freezeStarted = android.os.SystemClock.elapsedRealtime()
                             clearHandoff.freezeClock()
+                            programmeClockFeed.player.playWhenReady = false
                             host.feed.player.playWhenReady = false
                             try {
                                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
@@ -4255,7 +4284,7 @@ class AppState(
                         validateSelection()
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
-                        val handoffPositionMs = preparedHandoffPosition ?: host.feed.player.currentPosition.coerceAtLeast(0)
+                        val handoffPositionMs = preparedHandoffPosition ?: programmeClockFeed.player.currentPosition.coerceAtLeast(0)
                         sceneOutputSize = 0 to 0
                         // Register the observable host before advertising the
                         // clear HEVC atlas. Otherwise Compose can see a scene
@@ -4264,6 +4293,19 @@ class AppState(
                         showProtectedCompositionPresentation(host, selected, sceneLayout = true)
                         check(protectedCompositionHost === host) {
                             "Clear composition host was not registered before atlas activation"
+                        }
+                        // The previous rolling atlas must never be described
+                        // as a finite scene, even if Media3 installation fails.
+                        // Its independently owned DASH bytes are retired by
+                        // FeedPlayer only after the replacement media is installed.
+                        if (retainingRollingForClear) {
+                            protectedRollingScene = null
+                            protectedCompositionAudioMaster = null
+                            composedArchiveOriginMs = null
+                            composedArchiveFillingBuffer = false
+                            protectedActualRenditions = emptyMap()
+                            protectedReportedGeometry = null
+                            protectedReportedLabels = emptyList()
                         }
                         nativeArchiveTiles = selected
                         android.util.Log.i("ApexviewSingleDecoder",
@@ -4299,7 +4341,11 @@ class AppState(
                     validatePrepared = ::validateSelection,
                     beforeRelease = { session ->
                         // Mandatory audio readiness must not retire a working scene on failure.
-                        val programme=selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel
+                        val requestedProgramme=selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?:session.clockLabel
+                        if(retainingRollingForClear&&requestedProgramme !in session.audioUris &&
+                            (requestedProgramme!=session.clockLabel||session.audioUri==null))
+                            throw IOException("Selected programme unavailable for finite handoff; previous rolling scene retained")
+                        val programme=requestedProgramme.takeIf{it in session.audioUris}?:session.clockLabel
                         session.awaitProgramme(programme)
                         validateSelection()
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
@@ -4418,7 +4464,7 @@ class AppState(
                 if(clearHandoff.decoderReleaseStarted&&!clearRestored)
                     startupRollbackGeneration=recoverAfterRollback()
                 else if(startup.sourceDecodersTouched&&!clearRestored)restore()
-                if (!clearHandoff.decoderReleaseStarted&&replacingActiveScene) {
+                if (!clearHandoff.decoderReleaseStarted&&retainingPreviousScene) {
                     // A failed quality preflight must not tear down an already working
                     // one-decoder scene. Its existing atlas and media session remain live.
                     android.util.Log.i("ApexviewSingleDecoder", "QUALITY_PREFLIGHT_FAILED_PREVIOUS_SCENE_RETAINED")
@@ -5321,7 +5367,8 @@ class AppState(
 
     /** Stop protected capture and restore the original tile arrangement and feed player. */
     fun stopProtectedCompositionPresentation(restorePlayer: Boolean = true, keepSourceVideoDisabled: Boolean = false,
-                                                restoreOnly:Set<Tile>?=null) {
+                                                restoreOnly:Set<Tile>?=null,
+                                                restorePositionOverride:Long?=null) {
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
         cancelQualityRestart()
@@ -5339,7 +5386,7 @@ class AppState(
         protectedActualRenditions = emptyMap()
         protectedReportedGeometry = null
         protectedReportedLabels = emptyList()
-        val resumePositionMs = if (native.isNotEmpty()) protectedCompositionHost?.feed?.player?.currentPosition
+        val resumePositionMs = restorePositionOverride ?: if (native.isNotEmpty()) protectedCompositionHost?.feed?.player?.currentPosition
             else protectedCompositionAudioMaster?.feed?.player?.currentPosition
         if (restorePlayer) {
             if (native.isNotEmpty()) native.filter{restoreOnly==null||it in restoreOnly}.forEach {

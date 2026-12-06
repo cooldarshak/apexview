@@ -767,6 +767,22 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_rolling_to_finite_preflight_retains_exact_programme(self):
+        app=contents("app/src/main/java/app/apexview/AppState.kt")
+        finite=app.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
+        self.assertIn("backendConfirmed = knownRolling || retainForFiniteProbe",finite)
+        self.assertIn("protectedRollingScene?.sourceLabels == selected.map",finite)
+        self.assertIn("val programmeClockFeed = programmeClockTile.feed",finite)
+        self.assertIn("capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel",finite)
+        self.assertIn("val target = programmeClockFeed.player.currentPosition",finite)
+        self.assertIn("restorePositionOverride=preparedHandoffPosition.takeIf { retainingRollingForClear }",finite)
+        self.assertLess(finite.index("clearHandoff.beginDecoderRelease()"),finite.index("protectedRollingScene = null"))
+        self.assertIn("previous rolling scene retained",finite)
+        player=contents("app/src/main/java/app/apexview/FeedPlayer.kt")
+        install=player.split("internal fun startArchiveVodPlayback(",1)[1].split("private fun applyArchiveAudioTrack(",1)[0]
+        self.assertIn("protectedLiveDashSource = previousProtected",install)
+        self.assertLess(install.index("player.prepare()"),install.index("previousProtected?.release()"))
+
     def test_plan_r_early_protected_feed_preparation_is_transactional(self):
         prefix="app/src/main/java/app/apexview/tiled/"
         protected=contents(prefix+"ProtectedHevcLiveComposition.kt")
