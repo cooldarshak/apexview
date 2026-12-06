@@ -235,6 +235,13 @@ class ProtectedHevcCmafInitSegmentWriterTest {
     }
 
 
+    @Test fun cancelledProtectedWriteDoesNotInspectOrAllocateAnInvalidFragment() {
+        val request = ProtectedHevcCmafFragmentWriter.Request(7L, 0L, 1L, 16, emptyList())
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            ProtectedHevcCmafFragmentWriter.writeOwned(ByteArray(0), request, isCurrent = { false })
+        }
+    }
+
     @Test fun protectedFragmentCopiesThreeSamplesOnlyOnceIntoExactMdatOrder() {
         val directory = System.getenv("APEXVIEW_HEVC_TILE_FIXTURE_DIR")
         assumeTrue("CI must generate real HEVC fixtures", !directory.isNullOrBlank())
@@ -274,13 +281,16 @@ class ProtectedHevcCmafInitSegmentWriterTest {
             )
         }
         val styp = box("styp", ascii("msdh") + u32(0))
-        val fragment = ProtectedHevcCmafFragmentWriter.write(
-            init, ProtectedHevcCmafFragmentWriter.Request(
-                trackId = 7L, baseDecodeTimeTicks = 900_000L,
-                sequenceNumber = 1L, perSampleIvSize = 16,
-                samples = samples, stypBox = styp,
-            )
+        val request = ProtectedHevcCmafFragmentWriter.Request(
+            trackId = 7L, baseDecodeTimeTicks = 900_000L,
+            sequenceNumber = 1L, perSampleIvSize = 16,
+            samples = samples, stypBox = styp,
         )
+        var checks = 0
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            ProtectedHevcCmafFragmentWriter.writeOwned(init, request, isCurrent = { ++checks < 8 })
+        }
+        val fragment = ProtectedHevcCmafFragmentWriter.write(init, request)
         val expectedPayload = samples.fold(ByteArray(0)) { bytes, sample ->
             bytes + sample.sampleBytes
         }

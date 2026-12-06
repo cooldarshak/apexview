@@ -326,6 +326,8 @@ jobs:
             --tests app.apexview.tiled.FiniteArchiveMetadataReuseTest \
             --tests app.apexview.tiled.DirectFiniteArchiveTapTest \
             --tests app.apexview.tiled.RollingStartupLeadTest \
+            --tests app.apexview.tiled.RollingPublicationVersionTest \
+            --tests app.apexview.tiled.ProtectedHevcCmafInitSegmentWriterTest.cancelledProtectedWriteDoesNotInspectOrAllocateAnInvalidFragment \
             --tests app.apexview.tiled.ClearCompositionCertificatesTest \
             --tests app.apexview.tiled.ArchiveSegmentDeliveryTest \
             --tests app.apexview.scene.ProducerRetirementTest \

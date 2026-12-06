@@ -1336,7 +1336,8 @@ internal object ProtectedHevcLiveComposition {
                 },
                 directNativeHeader = directNative,
                 preferNativeStorage = directNative && nativeEnabled() && (session.localNativeHeader || session.castNativeHeader),
-                nativeContext = session.nativeContext
+                nativeContext = session.nativeContext,
+                isCurrent = { !session.retired && isCurrent() }
             )
             unpublished = ownedFragment
             check(!session.retired){"Protected composition selection retired"}

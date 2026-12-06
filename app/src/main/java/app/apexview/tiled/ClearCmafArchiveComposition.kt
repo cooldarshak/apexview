@@ -32,7 +32,12 @@ internal class ClearCmafArchiveComposition(
 
     /** transferSource is only used by the HLS capture owner, which relinquishes
      * each exact source array before its cancellation/finally cleanup. */
-    fun compose(feeds: List<HevcClearCmafGridComposer.Feed>, transferSource: ((Int) -> Unit)? = null) {
+    fun compose(feeds: List<HevcClearCmafGridComposer.Feed>,
+                isCurrent: () -> Boolean = { true }, transferSource: ((Int) -> Unit)? = null) {
+        fun checkCurrent() {
+            if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Clear rolling capture superseded")
+        }
+        checkCurrent()
         require(transferSource == null || feeds.all { it.mediaFragments.size == 1 })
         val source = CmafBoxInspector.inspect(feeds.first().initializationSegment)
         val track = source.tracks.single { it.handler == "vide" }
@@ -56,7 +61,7 @@ internal class ClearCmafArchiveComposition(
         val sourceRows = if (pps.tilesEnabled) pps.numTileRows else 1
         val columns = atlas?.columns ?: if (feeds.size == 4 && sourceCellHeight % sps.ctbSize == 0) 2 else feeds.size
         val rows = atlas?.rows ?: feeds.size / columns
-        geometry = if (fullPictures) ProtectedHevcLiveComposition.SourceGeometry(sps.width, sps.height,
+        val nextGeometry = if (fullPictures) ProtectedHevcLiveComposition.SourceGeometry(sps.width, sps.height,
             sps.displayWidth, sps.displayHeight, columns, rows) else null
         val independentlyDecodable = fragment.sampleTimings.first().sampleFlags?.let { (it and 0x00010000L) == 0L } == true
         val previous = if (independentlyDecodable) 0 else sourceHistory[feeds.first().label]?.size ?: 0
@@ -114,11 +119,13 @@ internal class ClearCmafArchiveComposition(
         var published = false
         val newOwned = mutableListOf<HeapFragmentLease>()
         try {
+        checkCurrent()
         val initReport = CmafBoxInspector.inspect(output.initializationSegment)
         require(initReport.errors.isEmpty())
         val outputTrack = initReport.tracks.single()
         output.mediaFragments.take(previous).forEach { it.fill(0) }
         val newFragments = output.mediaFragments.drop(previous).mapIndexed { index, bytes ->
+            checkCurrent()
             val inspected = CmafBoxInspector.inspect(bytes, initReport)
             require(inspected.errors.isEmpty())
             val metadata = inspected.fragments.single()
@@ -136,7 +143,9 @@ internal class ClearCmafArchiveComposition(
             }
             val evictions = ProtectedOutputHistoryPolicy.evictions(history.map { it.size } + newFragments.map { it.size })
             nativeClear.publish(produced.nativeEpoch) {
+                checkCurrent()
                 if (initialization == null) initialization = output.initializationSegment.copyOf()
+                geometry = nextGeometry
                 history += newFragments
                 feeds.forEachIndexed { index, feed ->
                     val stored = sourceHistory.getOrPut(feed.label) { mutableListOf() }
@@ -167,6 +176,8 @@ internal class ClearCmafArchiveComposition(
     fun outputTiming(): CmafWindowTiming? = CmafWindowTiming.from(history)
 
     fun hasOutput(): Boolean = initialization != null && history.isNotEmpty()
+
+    fun latestOutputVersion(): Long? = if (hasOutput()) sequence - 1L else null
 
     fun outputWindow(shareNative: Boolean = false): ProtectedHevcLiveComposition.OutputWindow? = initialization?.let {
         val init = it.copyOf()

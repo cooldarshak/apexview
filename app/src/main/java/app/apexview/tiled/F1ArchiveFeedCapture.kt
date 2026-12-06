@@ -105,6 +105,10 @@ internal class F1ArchiveFeedCapture(
     fun stitchingRoute(group: String): String = if (usingHls) hls.stitchingRoute(group)
         else ProtectedHevcLiveComposition.stitchingRoute(group)
 
+    fun latestOutputVersion(group: String): Long? =
+        if (usingHls) hls.latestOutputVersion(group)
+        else ProtectedHevcLiveComposition.latestOutputVersion(group)
+
     fun outputWindow(group: String, shareNative: Boolean = false) =
         if (usingHls) hls.outputWindow(group, shareNative)
         else ProtectedHevcLiveComposition.outputWindow(group, shareNative)

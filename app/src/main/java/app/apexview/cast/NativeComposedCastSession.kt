@@ -67,6 +67,7 @@ internal class NativeComposedCastSession(
     private var pto = 0L
     private val ast = System.currentTimeMillis() - 60_000L
     private var captured = false
+    private val videoPublication = app.apexview.tiled.RollingPublicationVersion()
     private val gate = Mutex()
     private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var closed = false
@@ -113,6 +114,8 @@ internal class NativeComposedCastSession(
         snapshot.failure?.takeUnless { it.retryable }?.let { throw PermanentCaptureException(it.reason) }
         ProtectedHevcLiveComposition.rejectionReason(group)?.let { throw PermanentCaptureException(it) }
         if (snapshot.capturedFeeds == 0) return@withContext snapshot
+        val outputVersion = capture.latestOutputVersion(group)
+        if (!videoPublication.shouldPublish(outputVersion)) return@withContext snapshot
         val sourceUs = requireNotNull(snapshot.alignedSegmentTimeUs)
         val window = capture.outputWindow(group, shareNative = true) ?: return@withContext snapshot
         val pssh = capture.widevinePssh()
@@ -210,6 +213,7 @@ internal class NativeComposedCastSession(
             textTracks.values.forEach { it.appendTo(publication) }
             check(!closed); coroutineContext.ensureActive()
             publication.publish(relay); packaged = null
+            videoPublication.published(requireNotNull(outputVersion))
             selectableAudioIndices = audioTracks.filterValues { it.latestSourceUs == sourceUs }.keys.toSet()
             replayCoverage=nextCoverage
             geometry = shape; width = video.width; height = video.height

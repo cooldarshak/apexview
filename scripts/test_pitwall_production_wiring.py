@@ -767,6 +767,35 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_cancelled_writers_and_versioned_rolling_publication(self):
+        prefix="app/src/main/java/app/apexview/"
+        writer=contents(prefix+"tiled/ProtectedHevcCmafFragmentWriter.kt")
+        self.assertIn("if (failure is kotlinx.coroutines.CancellationException) throw failure",writer)
+        self.assertGreaterEqual(writer.count("checkCurrent()"),8)
+        self.assertLess(writer.index("if (!transferred) { heap?.fill(0); native?.close() }"),
+                        writer.index("return writeInternal(outputInitializationSegment, request, context, false"))
+        protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
+        self.assertIn("isCurrent = { !session.retired && isCurrent() }",protected)
+        clear=contents(prefix+"tiled/ClearCmafArchiveComposition.kt")
+        self.assertIn("nativeClear.publish(produced.nativeEpoch) {\n                checkCurrent()",clear)
+        self.assertLess(clear.index("checkCurrent()",clear.index("nativeClear.publish(")),clear.index("geometry = nextGeometry"))
+        hls=contents(prefix+"tiled/F1HlsFeedCapture.kt")
+        self.assertIn("clearComposition.latestOutputVersion()",hls)
+        self.assertIn("isCurrent = { owner[kotlinx.coroutines.Job]?.isActive!=false }",hls)
+        archive=contents(prefix+"tiled/F1ArchiveFeedCapture.kt")
+        self.assertIn("hls.latestOutputVersion(group)",archive)
+        state=contents(prefix+"AppState.kt")
+        self.assertIn("rollingPublication.shouldPublish(outputVersion)",state)
+        self.assertLess(state.index("if(!host.feed.publishProtectedComposedOutput(updated, pssh))"),
+                        state.index("rollingPublication.published(requireNotNull(outputVersion))"))
+        live=state.split("private fun startTvLiveCompositionIfEligible(",1)[1].split("private suspend fun acquireLocalCompositionWindow(",1)[0]
+        self.assertLess(live.index("if (labels.distinct().size != labels.size) return"),
+                        live.index("stopProtectedCompositionPresentation()"))
+        self.assertIn("return protectedLiveDashSource === source",contents(prefix+"FeedPlayer.kt"))
+        cast=contents(prefix+"cast/NativeComposedCastSession.kt")
+        self.assertLess(cast.index("videoPublication.shouldPublish(outputVersion)"),cast.index("capture.outputWindow(group"))
+        self.assertLess(cast.index("publication.publish(relay)"),cast.index("videoPublication.published("))
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

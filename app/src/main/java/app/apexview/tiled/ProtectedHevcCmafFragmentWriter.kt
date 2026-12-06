@@ -83,8 +83,9 @@ internal object ProtectedHevcCmafFragmentWriter {
         directNativeHeader: Boolean = false,
         preferNativeStorage: Boolean = false,
         nativeContext: android.content.Context? = null,
+        isCurrent: () -> Boolean = { true },
     ): Owned = writeInternal(outputInitializationSegment, request, context, preferNativeHeader,
-        onNativeHeaderResult, directNativeHeader, preferNativeStorage, nativeContext)
+        onNativeHeaderResult, directNativeHeader, preferNativeStorage, nativeContext, isCurrent)
 
     private fun writeInternal(
         outputInitializationSegment: ByteArray,
@@ -95,7 +96,12 @@ internal object ProtectedHevcCmafFragmentWriter {
         directNativeHeader: Boolean,
         preferNativeStorage: Boolean,
         nativeContext: android.content.Context? = null,
+        isCurrent: () -> Boolean = { true },
     ): Owned {
+        fun checkCurrent() {
+            if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected fragment write superseded")
+        }
+        checkCurrent()
         require(request.trackId in 1..UINT32_MAX &&
             request.baseDecodeTimeTicks >= 0L &&
             request.sequenceNumber in 1..UINT32_MAX) {
@@ -140,6 +146,7 @@ internal object ProtectedHevcCmafFragmentWriter {
         var mdatBytes = 0L
         val auxiliarySizes = ArrayList<Int>(request.samples.size)
         request.samples.forEachIndexed { index, sample ->
+            checkCurrent()
             require(sample.size > 0 && sample.size <= MAX_SAMPLE_BYTES) {
                 "$context: output sample " + index + " is empty or too large"
             }
@@ -250,11 +257,13 @@ internal object ProtectedHevcCmafFragmentWriter {
             "$context: generated fragment exceeds the output size bound"
         }
         fun writeBytes(output: ByteBuffer, result: ByteArray?) {
+            checkCurrent()
             output.put(styp).put(selectedMoof)
             output.putInt(Math.addExact(mdatBytes, 8L).toInt())
             output.put('m'.code.toByte()).put('d'.code.toByte())
                 .put('a'.code.toByte()).put('t'.code.toByte())
             request.samples.forEach { sample ->
+                checkCurrent()
                 val cursor = output.position()
                 if (result != null) {
                     sample.copyInto(result, cursor)
@@ -268,6 +277,7 @@ internal object ProtectedHevcCmafFragmentWriter {
         }
 
         fun validate(output: ByteBuffer) {
+        checkCurrent()
         val validation = CmafBoxInspector.inspect(
             output, priorInitialization = initReport
         )
@@ -295,6 +305,7 @@ internal object ProtectedHevcCmafFragmentWriter {
             "$context: generated fragment sample tables are incomplete"
         }
         request.samples.forEachIndexed { index, sample ->
+            checkCurrent()
             val timing = fragment.sampleTimings[index]
             require(timing.durationTicks == sample.durationTicks &&
                 timing.compositionOffsetTicks == sample.compositionOffsetTicks &&
@@ -317,6 +328,7 @@ internal object ProtectedHevcCmafFragmentWriter {
         var native: NativeFragmentLease? = null
         var transferred = false
         try {
+            checkCurrent()
             if (preferNativeStorage && direct && nativeAccepted) {
                 native = NativeFragmentLease.build(totalFragmentBytes.toInt(), nativeContext) { output ->
                     writeBytes(output, null)
@@ -332,6 +344,7 @@ internal object ProtectedHevcCmafFragmentWriter {
                 output.flip()
                 validate(output)
             }
+            checkCurrent()
             if (preferNativeHeader) {
                 onNativeHeaderResult(nativeAccepted)
                 android.util.Log.i("ApexviewSingleDecoder",
@@ -342,15 +355,19 @@ internal object ProtectedHevcCmafFragmentWriter {
             transferred = true
             return owned
         } catch (failure: Throwable) {
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
             if (direct && nativeAccepted && failure is RuntimeException) {
+                checkCurrent()
                 onNativeHeaderResult(false)
-                return writeInternal(outputInitializationSegment, request, context, false, {}, false, false)
-            }
-            throw failure
+            } else throw failure
         } finally {
             if (!transferred) { heap?.fill(0); native?.close() }
             if (nativeAccepted) selectedMoof.fill(0)
         }
+        // Release the failed allocation before admitting the reference output.
+        // The cancellation predicate must also govern the reference attempt.
+        return writeInternal(outputInitializationSegment, request, context, false, {}, false, false,
+            nativeContext, isCurrent)
     }
 
     private fun validateSubsamples(sample: Sample, index: Int, context: String) {

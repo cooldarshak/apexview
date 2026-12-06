@@ -1716,12 +1716,12 @@ class FeedPlayer(
     internal suspend fun publishProtectedComposedOutput(
         window: ProtectedHevcLiveComposition.OutputWindow,
         widevinePssh: ByteArray?
-    ) {
+    ): Boolean {
         val source = protectedLiveDashSource
         if (source == null) {
             window.zero()
             widevinePssh?.fill(0)
-            return
+            return false
         }
         var publisherStarted = false
         try {
@@ -1729,6 +1729,7 @@ class FeedPlayer(
                 publisherStarted = true
                 source.publish(window, widevinePssh)
             }
+            return protectedLiveDashSource === source
         } finally {
             if (!publisherStarted) window.zero()
             widevinePssh?.fill(0)

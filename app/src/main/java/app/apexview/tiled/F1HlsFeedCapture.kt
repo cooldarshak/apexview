@@ -691,9 +691,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 val capturedSourceBytes = media.sumOf { it.size.toLong() }
                 withContext(compositionDispatcher) {
                     if (clear) {
+                        val owner=coroutineContext
                         clearComposition.compose(selected.mapIndexed { index, offer ->
                             HevcClearCmafGridComposer.Feed(inits[index].bytes, listOf(media[index]), offer.feed.label)
-                        }) { index -> media[index] = ByteArray(0) }
+                        }, isCurrent = { owner[kotlinx.coroutines.Job]?.isActive!=false }) { index -> media[index] = ByteArray(0) }
                     } else {
                         val owner=coroutineContext
                         val alignedMedia=selected.mapIndexed { index, offer ->
@@ -772,6 +773,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val route = clearComposition.lastRoute
         "${route.actual}:${route.reason}"
     } else ProtectedHevcLiveComposition.stitchingRoute(group)
+
+    fun latestOutputVersion(group: String): Long? =
+        if (clearOutput == true) clearComposition.latestOutputVersion()
+        else ProtectedHevcLiveComposition.latestOutputVersion(group)
 
     fun outputWindow(group: String, shareNative: Boolean = false): ProtectedHevcLiveComposition.OutputWindow? =
         if (clearOutput == true) clearComposition.outputWindow(shareNative)

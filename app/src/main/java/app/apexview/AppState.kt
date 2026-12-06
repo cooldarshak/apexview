@@ -4529,6 +4529,7 @@ class AppState(
                 throw kotlinx.coroutines.CancellationException("Rolling selection superseded")
         }
         val measuredStartupLead=app.apexview.tiled.RollingStartupLead()
+        val rollingPublication=app.apexview.tiled.RollingPublicationVersion()
         val keepRenderedRollingFallback=settings.decoderMode==DecoderMode.SINGLE&&
             protectedCompositionHost==null&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
             audioMaster.audible&&audioMaster.feed.hasRenderedFirstFrame&&
@@ -4812,6 +4813,7 @@ class AppState(
                         host.feed.installPreparedProtectedPlayback(requireNotNull(preparedProtected),
                             startPositionMs=startPosition,playWhenReady=false,validatePrepared=::validateSelection)
                         preparedProtected=null
+                        capture.latestOutputVersion(group)?.let(rollingPublication::published)
                         planRHostInstalledAtMs=planRInstalledAt;planRHostGeneration++
                         archiveCompositionStarting = false
                         showProtectedCompositionPresentation(host, selectedTiles,
@@ -4890,13 +4892,17 @@ class AppState(
                         recordQualityOffers(selectedTiles, capture.offeredSourceDimensions)
                     lastSnapshot = snapshot
                     snapshot.failure?.takeUnless { it.retryable }?.let { throw IOException(it.reason) }
-                    val updatedWindow = if (snapshot.capturedFeeds > 0)
+                    val outputVersion = capture.latestOutputVersion(group)
+                    val updatedWindow = if (rollingPublication.shouldPublish(outputVersion))
                         acquireLocalCompositionWindow {
                             capture.outputWindow(group, shareNative = true)
                         } else null
                     updatedWindow?.let { updated ->
                         var handedOff = false
                         try {
+                        coroutineContext.ensureActive()
+                        if(playbackWork.capture!==capture || protectedCompositionHost!==host)
+                            throw kotlinx.coroutines.CancellationException("Rolling publication superseded")
                         // A rolling adaptive rendition can change atlas geometry.
                         // Capture source rectangles before publishing zeroes the window;
                         // refresh only scene metadata, never add another decoder.
@@ -4912,7 +4918,12 @@ class AppState(
                         }
                         val pssh = capture.widevinePssh()
                         handedOff = true
-                        host.feed.publishProtectedComposedOutput(updated, pssh)
+                        if(!host.feed.publishProtectedComposedOutput(updated, pssh))
+                            throw kotlinx.coroutines.CancellationException("Rolling source owner replaced")
+                        coroutineContext.ensureActive()
+                        if(playbackWork.capture!==capture || protectedCompositionHost!==host)
+                            throw kotlinx.coroutines.CancellationException("Rolling publication superseded")
+                        rollingPublication.published(requireNotNull(outputVersion))
                         recordProtectedRenditions(labels, updated.sourceGeometry)
                         if (protectedRollingScene?.layout != nextLayout) {
                             protectedRollingScene = ProtectedRollingScene(labels.toList(), nextLayout)
@@ -4994,9 +5005,7 @@ class AppState(
     /** Start the protected one-decoder path for a normal Android TV live multiview session. */
     private fun startTvLiveCompositionIfEligible(contentId: Long) {
         if (decoderMode == DecoderMode.MULTIPLE || !isTv || layoutMode == LayoutMode.TILE_TEST || layoutMode == LayoutMode.SINGLE_DECODER_TEST) return
-        // A feed was added to an already composed session. Restore the source players and layout
-        // before rebuilding the selected-feed set, otherwise the old grid host remains detached.
-        if (protectedCompositionHost != null) stopProtectedCompositionPresentation()
+        // Do not retire the existing decoder for a non-live or invalid request.
         val isKnownLive = contentId in knownLiveContentIds || liveNow.any { it.contentId == contentId }
         if (!isKnownLive) return
         val sessionTiles = tiles.filter { it.contentId == contentId }
@@ -5012,6 +5021,8 @@ class AppState(
             tile.channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }
         if (labels.distinct().size != labels.size) return
+        // The replacement route is known to be applicable before retiring its predecessor.
+        if (protectedCompositionHost != null) stopProtectedCompositionPresentation()
         logStitchingEngine(NativeStitchingSelection.Path.LIVE)
         startRealF1DashCapture(contentId, labels)
     }
@@ -5174,8 +5185,11 @@ class AppState(
                         } else {
                             val layout = expandedLayout ?: app.apexview.tiled.ProtectedHevcSceneGeometry.fromWindow(
                                 outputWindow, labels.size, clearOutput = false)
-                            host.feed.publishProtectedComposedOutput(outputWindow, pssh)
+                            validateLiveSelection()
                             published = true
+                            if(!host.feed.publishProtectedComposedOutput(outputWindow, pssh))
+                                throw kotlinx.coroutines.CancellationException("Live source owner replaced")
+                            validateLiveSelection()
                             publication.published(requireNotNull(latestOutputVersion))
                             recordProtectedRenditions(labels, outputWindow.sourceGeometry)
                             if (protectedRollingScene?.layout != layout) {
