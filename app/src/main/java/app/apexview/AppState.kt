@@ -3033,6 +3033,7 @@ class AppState(
     }
 
     private fun signIn(token: String) {
+        rollingRouteHint.clear()
         scope.launch {
             busy = true
             try {
@@ -3943,6 +3944,8 @@ class AppState(
     }
 
     /** Replay composition is a finite on-demand source, not a moving live capture window. */
+    private val rollingRouteHint = ArchiveRollingRouteHint<FeedPlayer>()
+
     private fun startArchiveSingleDecoderComposition(
         contentId: Long, attempt: Int = 0, bakedQualityReplacement: Boolean = false,
         suppressCompactTrial: Boolean = false,
@@ -3964,20 +3967,29 @@ class AppState(
         }
         logStitchingEngine(NativeStitchingSelection.Path.CLEAR_CANDIDATE)
         val sourcePlan = ArchiveCompositionSourcePolicy.select(selected.map { it.feed.sourceStream })
-        // A previously validated protected rolling scene can retain its exact
-        // host and audio master during replacement on the same protected route.
-        val keepRolling=canRetainRollingHost(contentId,selected.map{it.feed.sourceStream})
+        val sourceOwners = selected.map { it.feed }
+        val requestedHeights = selected.map { qualityFor(it).targetHeight }
+        val allowRouteHint = PlanRProduction.reuse && !bakedQualityReplacement &&
+            !castingActive && !castBusy && !castPlaybackHandedOff
+        if (!allowRouteHint) rollingRouteHint.clear()
+        val knownRolling = allowRouteHint && sourcePlan.mayContainClearArchive &&
+            rollingRouteHint.matches(contentId, sourceOwners, requestedHeights,
+                android.os.SystemClock.elapsedRealtime())
+        // A known actual rolling route may retain its exact host and audio
+        // master even if its original offer also contains an HLS candidate.
+        val keepRolling=canRetainRollingHost(contentId,selected.map{it.feed.sourceStream},
+            backendConfirmed = knownRolling)
         if(protectedCompositionHost!=null&&!singleDecoderSceneActive&&!keepRolling)stopProtectedCompositionPresentation()
-        // Check the same-channel authorized HLS alternative before handing a replay to
-        // the DASH/CBCS backend. Only its actual CMAF initialization may establish clear.
-        if (!sourcePlan.mayContainClearArchive) {
+        // HLS is only a candidate. A fresh actual finite rejection may avoid
+        // repeating discovery for the same owners, never bypass media proof.
+        if (!sourcePlan.mayContainClearArchive || knownRolling) {
             if (bakedQualityReplacement) {
                 singleDecoderFailure = "The selected quality has no authorized clear archive for baked Cast."
                 message = singleDecoderFailure
                 return
             }
             android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_SOURCE_ROUTE=PROTECTED_CMAF " +
-                "reason=NO_AUTHORIZED_HLS_CANDIDATE feeds=${selected.size}")
+                "reason=${if(knownRolling) "EXACT_RECENT_BACKEND_HINT" else "NO_AUTHORIZED_HLS_CANDIDATE"} feeds=${selected.size}")
             startRollingArchiveSingleDecoderComposition(contentId, attempt)
             return
         }
@@ -4346,7 +4358,18 @@ class AppState(
                         "The selected feed is still live or finalizing; the existing Cast stream is unchanged."
                     else "The selected quality cannot use the authorized clear baked Cast route."
                     message = singleDecoderFailure
-                } else useExistingBackend = true
+                } else {
+                    useExistingBackend = true
+                    if (allowRouteHint && PlanRProduction.reuse &&
+                        playbackWork.capture === capture &&
+                        tiles.map { it.id to it.feed } == sourceIdentity &&
+                        selected.map { qualityFor(it).targetHeight } == requestedHeights &&
+                        (backend is app.apexview.tiled.ProtectedArchiveBackendRequired ||
+                            backend is app.apexview.tiled.GrowingArchiveBackendRequired)) {
+                        rollingRouteHint.remember(contentId, sourceOwners, requestedHeights,
+                            android.os.SystemClock.elapsedRealtime())
+                    }
+                }
                 android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_BACKEND_HANDOFF reason=${backend.message ?: "DASH_OR_PROTECTED"} " +
                     "requested=${PerFeedQualityPolicy.description(selected.map { it.feed.sourceStream.profileLabel }, selected.map(::qualityFor))} " +
                     "sourceDecodersTouched=${startup.sourceDecodersTouched}")
@@ -4425,7 +4448,10 @@ class AppState(
             if (useExistingBackend && compositionDiagnosticOwner.isOwner(diagnosticGeneration)){
                 // A real protected/growing offer cannot inherit a clear atlas
                 // owner or its immutable source mapping.
-                if(singleDecoderSceneActive)stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
+                // An unsupported rolling feed count must not first destroy
+                // a working finite host; the rolling admission reports it.
+                if(singleDecoderSceneActive && selected.size in 2..8)
+                    stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
                 startRollingArchiveSingleDecoderComposition(contentId, attempt)
             }else if (retryableFailure && compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
@@ -4454,8 +4480,11 @@ class AppState(
             singleDecoderFailure = "This protected archive backend supports up to eight compatible feeds behind a hardware gate. Clear archives can use up to 24 when their picture fits the decoder."
             message = singleDecoderFailure
             decoderMode = settings.decoderMode
-            tiles.forEach { it.feed.player.playWhenReady = false }
-            applyVideoBudget()
+            if (protectedCompositionHost == null &&
+                !resumeLocalSingleFallback(tiles.toList(), tiles.firstOrNull { it.audible })) {
+                tiles.forEach { it.feed.player.playWhenReady = false }
+                applyVideoBudget()
+            }
             return
         }
         val labels = selectedTiles.map { it.feed.sourceStream.profileLabel }
@@ -4477,7 +4506,8 @@ class AppState(
             F1DashFeedCapture.Feed(label, tile.feed.sourceStream.url,
                 qualityFor(tile).targetHeight.takeIf { height -> height > 0 })
         }
-        val retainedRolling=canRetainRollingHost(contentId,selectedTiles.map{it.feed.sourceStream})
+        val retainedRolling=canRetainRollingHost(contentId,selectedTiles.map{it.feed.sourceStream},
+            backendConfirmed = true)
         val host = protectedCompositionHost?.takeIf{retainedRolling&&it in selectedTiles}?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioMaster = protectedCompositionAudioMaster?.takeIf{retainedRolling&&it in selectedTiles}?:selectedTiles.firstOrNull { it !== host && it.audible }
             ?: selectedTiles.first { it !== host }
@@ -5371,7 +5401,8 @@ class AppState(
     private fun feedLimitNote(limit: Int) = "Up to $limit feeds can be selected in this mode. Unpick one to make room."
     val roomForFeeds get() = (feedSelectionLimit - tiles.size).coerceAtLeast(0)
 
-    private fun canRetainRollingHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null):Boolean{
+    private fun canRetainRollingHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null,
+                                     backendConfirmed:Boolean=false):Boolean{
         val host=protectedCompositionHost?:return false
         val audio=protectedCompositionAudioMaster?:return false
         return settings.decoderMode==DecoderMode.SINGLE&&protectedRollingSceneActive&&composedArchiveOriginMs!=null&&
@@ -5381,7 +5412,7 @@ class AppState(
             !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested&&
             (changedTile==null||changedTile!==host&&changedTile!==audio&&!changedTile.audible)&&
             streams.size in 2..8&&streams.map{it.profileLabel}.distinct().size==streams.size&&
-            !ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive
+            (backendConfirmed || !ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive)
     }
 
     private fun canRetainFiniteHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null):Boolean{
@@ -5446,8 +5477,10 @@ class AppState(
 
             // New feeds join at the moment already playing, rather than starting at zero and
             // waiting for the sync loop to jump them forward.
-            val joinAt = leaderTile()?.takeIf { it.contentId == contentId && !it.feed.player.isCurrentMediaItemLive }
-                ?.feed?.player?.currentPosition
+            val joinAt = if (castPlaybackHandedOff && !isLive &&
+                leaderTile()?.contentId == contentId) castFramePositionMs.coerceAtLeast(0L)
+                else leaderTile()?.takeIf { it.contentId == contentId && !it.feed.player.isCurrentMediaItemLive }
+                    ?.feed?.player?.currentPosition
             // A rejected offer leaves the working composition untouched. Change ownership only
             // after the service has supplied an actual replacement source and its join clock.
             val keepFiniteHost=canRetainFiniteHost(contentId,tiles.map{it.feed.sourceStream}+streams.map{it.second})&&
@@ -5639,7 +5672,11 @@ class AppState(
 
     private fun replaceTvFeed(tile: Tile, stream: PlayInfo) {
         val previous = tile.feed
-        val startMs = if (previous.player.isCurrentMediaItemLive) C.TIME_UNSET else previous.player.currentPosition
+        val clock = if (singleDecoderSceneActive || protectedRollingSceneActive)
+            leaderTile()?.feed?.player ?: previous.player else previous.player
+        val startMs = if (castPlaybackHandedOff) {
+            if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
+        } else if (clock.isCurrentMediaItemLive) C.TIME_UNSET else clock.currentPosition.coerceAtLeast(0L)
         val next = newFeed(stream, startMs, startWithVideo = false)
         previous.release()
         tile.feed = next
@@ -6315,7 +6352,9 @@ class AppState(
             // must use the authoritative programme clock, not either of those.
             val clock = if (singleDecoderSceneActive || protectedRollingSceneActive)
                 leaderTile()?.feed?.player ?: old.player else old.player
-            val start = if (clock.isCurrentMediaItemLive) C.TIME_UNSET else {
+            val start = if (castPlaybackHandedOff) {
+                if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
+            } else if (clock.isCurrentMediaItemLive) C.TIME_UNSET else {
                 val position=clock.currentPosition.coerceAtLeast(0L)
                 if(settings.decoderMode==DecoderMode.SINGLE)position else{
                     val target=position+if(playing)FeedPlayer.typicalStartMs else 0L
@@ -8714,6 +8753,7 @@ class AppState(
 
     private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
     fun stopAll() {
+        rollingRouteHint.clear()
         finiteArchiveMetadataReuse.clear()
         playbackWork.cancelOffer()
         cancelControlSeek()

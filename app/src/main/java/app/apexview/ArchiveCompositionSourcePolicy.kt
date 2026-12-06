@@ -38,3 +38,36 @@ internal object ArchiveCompositionSourcePolicy {
         })
     }
 }
+
+
+/** One short-lived hint from an actual inspected finite HLS rejection.
+ * No manifests, payloads, credentials or authorization grants are cached.
+ * The rolling capture still independently resolves and validates all media.
+ * Identity (not equals) and exact manual rendition choices fence reuse. */
+internal class ArchiveRollingRouteHint<T : Any>(private val ttlMs: Long = 20_000L) {
+    init { require(ttlMs > 0L) }
+    private data class Entry<T>(val contentId: Long, val owners: List<T>,
+        val heights: List<Int>, val observedMs: Long)
+    private var entry: Entry<T>? = null
+
+    fun remember(contentId: Long, owners: List<T>, heights: List<Int>, nowMs: Long) {
+        clear()
+        // AUTO can change the selected representation with viewport/headroom.
+        // Do not use an old encrypted-rendition observation for a new AUTO pick.
+        if (owners.size !in 2..8 || owners.size != heights.size ||
+            heights.any { it <= 0 } || nowMs < 0L) return
+        entry = Entry(contentId, owners.toList(), heights.toList(), nowMs)
+    }
+
+    fun matches(contentId: Long, owners: List<T>, heights: List<Int>, nowMs: Long): Boolean {
+        val previous = entry ?: return false
+        val matches = previous.contentId == contentId &&
+            nowMs >= previous.observedMs && nowMs - previous.observedMs < ttlMs &&
+            previous.heights == heights && previous.owners.size == owners.size &&
+            previous.owners.indices.all { previous.owners[it] === owners[it] }
+        if (!matches) clear()
+        return matches
+    }
+
+    fun clear() { entry = null }
+}

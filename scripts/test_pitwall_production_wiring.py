@@ -767,6 +767,21 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_exact_rolling_route_hint_and_remote_replay_clock(self):
+        state=contents("app/src/main/java/app/apexview/AppState.kt")
+        policy=contents("app/src/main/java/app/apexview/ArchiveCompositionSourcePolicy.kt")
+        self.assertIn("previous.owners[it] === owners[it]",policy)
+        self.assertIn("heights.any { it <= 0 }",policy)
+        self.assertIn("nowMs - previous.observedMs < ttlMs",policy)
+        self.assertIn("val allowRouteHint = PlanRProduction.reuse",state)
+        self.assertIn("backend is app.apexview.tiled.ProtectedArchiveBackendRequired",state)
+        self.assertIn("backendConfirmed = knownRolling",state)
+        self.assertIn("if(singleDecoderSceneActive && selected.size in 2..8)",state)
+        self.assertIn("private fun signIn(token: String) {\n        rollingRouteHint.clear()",state)
+        self.assertIn("fun stopAll() {\n        rollingRouteHint.clear()",state)
+        self.assertIn("val joinAt = if (castPlaybackHandedOff && !isLive",state)
+        self.assertGreaterEqual(state.count("if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)"),2)
+
     def test_plan_r_exact_cast_load_admission_and_extraction_cancellation(self):
         prefix="app/src/main/java/app/apexview/"
         state=contents(prefix+"AppState.kt")
