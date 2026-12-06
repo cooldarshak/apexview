@@ -120,6 +120,9 @@ internal object ProtectedHevcLiveComposition {
         var initializationReport: CmafBoxInspector.Report? = null
         var track: CmafBoxInspector.TrackMetadata? = null
         var representationSignature: String? = null
+        // A prepared source window belongs to this exact init and POC cursor.
+        // A response observer, reset or competing transaction invalidates it.
+        var sourceRevision = 0L
         val pocTracker = HevcPocTracker()
         var nextSequenceOrdinal: Long = 0L
         var sawCodedPicture: Boolean = false
@@ -133,6 +136,7 @@ internal object ProtectedHevcLiveComposition {
                 it.sampleBytes.size.toLong() + (it.perSampleIvBytes?.size ?: 0)
             })
         fun clearWindow() {
+            sourceRevision++
             picturesByOrdinal.values.forEach(BufferedPicture::zero)
             picturesByOrdinal.clear()
             window = emptyList()
@@ -467,6 +471,114 @@ internal object ProtectedHevcLiveComposition {
         }
     }
 
+    /** Complete feed-local picture preparation overlaps the other network
+     * workers. This is not permission to parse an incomplete encrypted sample.
+     * All prepared windows are private until the exact aligned group commits.
+     * Use only previously installed initialization objects; changed or unresolved
+     * HEV1 configurations use the original complete-input transaction. */
+    internal interface AlignedPreparation : AutoCloseable {
+        fun prepare(item: AlignedMedia)
+        fun commit(media: List<AlignedMedia>)
+    }
+
+    @Synchronized
+    fun beginAlignedPreparation(group: String, labels: List<String>,
+                                initializations: List<CmafBoxInspector.Report>,
+                                isCurrent: () -> Boolean): AlignedPreparation? {
+        val session = sessions[group]?.takeUnless { it.retired } ?: return null
+        if (!isCurrent() || labels != session.labels ||
+            initializations.size != labels.size) return null
+        val states = labels.map { session.feeds.getValue(it) }
+        if (states.indices.any { i ->
+                val state = states[i]
+                state.initializationSegment == null ||
+                    state.initializationReport !== initializations[i] ||
+                    state.track == null
+            }) return null
+        // Published output owns its own bytes. Only obsolete input windows
+        // are discarded, avoiding two retained ciphertext sets.
+        states.forEach(FeedState::clearWindow)
+        return EarlyAlignedPreparation(session, states.map { it.sourceRevision }, isCurrent)
+    }
+
+    private class EarlyAlignedPreparation(
+        private val session: Session,
+        private val revisions: List<Long>,
+        private val isCurrent: () -> Boolean
+    ) : AlignedPreparation {
+        private data class Candidate(val item: AlignedMedia, val window: PreparedWindow)
+        private val prepared = linkedMapOf<String, Candidate>()
+        private var closed = false
+        private fun current(): Boolean = !closed && !session.retired &&
+            sessions[session.group] === session && isCurrent() &&
+            session.labels.indices.all { i ->
+                session.feeds.getValue(session.labels[i]).sourceRevision == revisions[i]
+            }
+
+        override fun prepare(item: AlignedMedia) = synchronized(ProtectedHevcLiveComposition) {
+            requireCaptureCurrent(::current)
+            try {
+                val state = session.feeds.getValue(item.label)
+                require(item.label !in prepared &&
+                    !item.report.initializationSegmentPresent && item.report.errors.isEmpty() &&
+                    item.report.fragments.singleOrNull()?.trackId == state.track?.trackId) {
+                    "Early aligned media does not match its selected protected track"
+                }
+                val window = prepareMediaFragment(state, item.bytes, item.report, ::current)
+                try {
+                    requireCaptureCurrent(::current)
+                    prepared[item.label] = Candidate(item, window)
+                } catch (error: Throwable) {
+                    window.close()
+                    throw error
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (current()) stateFailure(session, (error.message ?: error.javaClass.simpleName)
+                    .filter { it.isLetterOrDigit() || it in " .,:;_-/()" }.take(450))
+                throw error
+            }
+        }
+
+        override fun commit(media: List<AlignedMedia>) = synchronized(ProtectedHevcLiveComposition) {
+            requireCaptureCurrent(::current)
+            try {
+                require(media.size == session.labels.size &&
+                    media.map { it.label }.toSet() == session.labels.toSet() &&
+                    prepared.keys == session.labels.toSet()) {
+                    "Incomplete early protected alignment"
+                }
+                require(media.all { item ->
+                    val candidate = prepared[item.label]?.item
+                    candidate != null && candidate.bytes === item.bytes && candidate.report === item.report
+                }) { "Early prepared media identity changed" }
+                requireCaptureCurrent(::current)
+                // No POC cursor advances until every selected source has
+                // passed the strict extractor and the final identity check.
+                session.labels.forEach { prepared.getValue(it).window.commit(session) }
+                tryCompose(session) { !session.retired && isCurrent() }
+                session.lastFailure?.let { throw PermanentCaptureException("Protected composition rejected: $it") }
+                Unit
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!session.retired && sessions[session.group] === session && isCurrent())
+                    stateFailure(session, (error.message ?: error.javaClass.simpleName)
+                        .filter { it.isLetterOrDigit() || it in " .,:;_-/()" }.take(450))
+                throw error
+            } finally { close() }
+        }
+
+        override fun close() = synchronized(ProtectedHevcLiveComposition) {
+            if (!closed) {
+                closed = true
+                prepared.values.forEach { it.window.close() }
+                prepared.clear()
+            }
+        }
+    }
+
     fun status(group: String): String = sessionIndex[group]?.takeUnless{it.retired}?.let { session ->
         buildString {
             append(session.status)
@@ -643,6 +755,7 @@ internal object ProtectedHevcLiveComposition {
         state.initializationReport = report
         state.track = track
         state.representationSignature = signature
+        state.sourceRevision++
         session.status = "ACTIVE_PROTECTED_CBCS_HEVC_INIT_CAPTURED"
         session.lastFailure = null
     }
@@ -657,6 +770,13 @@ internal object ProtectedHevcLiveComposition {
         val buffers:Map<Long,BufferedPicture>
     ):AutoCloseable {
         private var transferred=false
+        init {
+            app.apexview.MediaMemoryAccounting.process.record(this,
+                app.apexview.MediaMemoryAccounting.Kind.PROTECTED_SOURCE,
+                buffers.values.sumOf { it.sampleBytes.size.toLong() + (it.perSampleIvBytes?.size ?: 0) })
+        }
+        private fun uncharge() = app.apexview.MediaMemoryAccounting.process.record(this,
+            app.apexview.MediaMemoryAccounting.Kind.PROTECTED_SOURCE, 0L)
         fun commit(session:Session){
             check(!transferred)
             state.clearWindow()
@@ -667,11 +787,15 @@ internal object ProtectedHevcLiveComposition {
             state.sawCodedPicture=sawCodedPicture
             state.afterEndOfSequence=afterEndOfSequence
             transferred=true
+            uncharge()
             state.recordMemory()
             session.status="PROTECTED_F1_SAMPLE_WINDOW_CAPTURED"
             session.lastFailure=null
         }
-        override fun close(){if(!transferred)buffers.values.forEach(BufferedPicture::zero)}
+        override fun close(){
+            if(!transferred)buffers.values.forEach(BufferedPicture::zero)
+            uncharge()
+        }
     }
 
     private fun captureMediaFragment(

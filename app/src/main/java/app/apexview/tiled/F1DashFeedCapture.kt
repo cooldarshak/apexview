@@ -430,7 +430,15 @@ internal class F1DashFeedCapture(
         val started = android.os.SystemClock.elapsedRealtime()
         val forecast = SpeculativeMemoryAdmission.process.beginForeground(
             SpeculativeMemoryAdmission.sourceForecast(feeds.size, MAX_MEDIA_FRAGMENT_BYTES))
+        var earlyGroup: ProtectedHevcLiveComposition.AlignedPreparation? = null
         try {
+            val captureOwner = kotlinx.coroutines.currentCoroutineContext()
+            val transaction = if (early) withContext(compositionDispatcher) {
+                ProtectedHevcLiveComposition.beginAlignedPreparation(group, feeds.map { it.feed.label },
+                    feeds.map { requireNotNull(initializationByLabel[it.feed.label]).report }) {
+                    captureOwner[kotlinx.coroutines.Job]?.isActive != false
+                }.also { earlyGroup = it }
+            } else null
             // Network requests run concurrently without blocking the global
             // encrypted-composition critical section or video display thread.
             coroutineScope {
@@ -453,6 +461,10 @@ internal class F1DashFeedCapture(
                                 val init=initializationByLabel[feed.feed.label]
                                     ?: throw PermanentCaptureException("Source initialization was not captured")
                                 reports[index]=CmafBoxInspector.inspect(requireNotNull(owned[index]),init.report)
+                            }
+                            if (transaction != null) withContext(compositionDispatcher) {
+                                transaction.prepare(ProtectedHevcLiveComposition.AlignedMedia(
+                                    feed.feed.label, requireNotNull(owned[index]), requireNotNull(reports[index])))
                             }
                         }
                     }
@@ -481,7 +493,8 @@ internal class F1DashFeedCapture(
                             report.errors.joinToString("; ").take(180))
                     ProtectedHevcLiveComposition.AlignedMedia(feed.feed.label,bytes,report)
                 }
-                ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
+                if (transaction != null) transaction.commit(alignedMedia)
+                else ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
                     owner[kotlinx.coroutines.Job]?.isActive!=false
                 }
                 alignedMedia.map{it.label}
@@ -495,8 +508,11 @@ internal class F1DashFeedCapture(
                 "sourceBytes=${owned.sumOf { it?.size?.toLong() ?: 0L }}")
             return labels
         } finally {
-            owned.forEach { it?.fill(0) }
-            forecast.close()
+            try { earlyGroup?.close() }
+            finally {
+                owned.forEach { it?.fill(0) }
+                forecast.close()
+            }
         }
     }
 

@@ -767,6 +767,26 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_early_protected_feed_preparation_is_transactional(self):
+        prefix="app/src/main/java/app/apexview/tiled/"
+        protected=contents(prefix+"ProtectedHevcLiveComposition.kt")
+        early=protected.split("fun beginAlignedPreparation(",1)[1].split("fun status(",1)[0]
+        self.assertIn("state.initializationReport !== initializations[i]",early)
+        self.assertIn("sourceRevision == revisions[i]",early)
+        self.assertIn("candidate.bytes === item.bytes && candidate.report === item.report",early)
+        self.assertLess(early.index("prepareMediaFragment(state, item.bytes, item.report, ::current)"),early.index("prepared.getValue(it).window.commit(session)"))
+        self.assertLess(early.index("prepared.keys == session.labels.toSet()"),early.index("tryCompose(session)"))
+        self.assertIn("prepared.values.forEach { it.window.close() }",early)
+        for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
+            capture=contents(prefix+name)
+            self.assertIn("ProtectedHevcLiveComposition.beginAlignedPreparation(group",capture)
+            self.assertIn("transaction.prepare(ProtectedHevcLiveComposition.AlignedMedia(",capture)
+            self.assertIn("if (transaction != null) transaction.commit(alignedMedia)",capture)
+            self.assertIn("try { earlyGroup?.close() }",capture)
+        hls=contents(prefix+"F1HlsFeedCapture.kt")
+        self.assertIn("if (early && clearOutput == false)",hls)
+        self.assertIn("if (!clear && transaction == null)",hls)
+
     def test_plan_r_exact_rolling_route_hint_and_remote_replay_clock(self):
         state=contents("app/src/main/java/app/apexview/AppState.kt")
         policy=contents("app/src/main/java/app/apexview/ArchiveCompositionSourcePolicy.kt")

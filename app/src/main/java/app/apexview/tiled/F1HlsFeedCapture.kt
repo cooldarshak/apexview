@@ -534,7 +534,15 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             var composeMs = 0L
             val forecast = SpeculativeMemoryAdmission.process.beginForeground(
                 SpeculativeMemoryAdmission.sourceForecast(selected.size, MAX_MEDIA_BYTES))
+            var earlyGroup: ProtectedHevcLiveComposition.AlignedPreparation? = null
             try {
+                val captureOwner = coroutineContext
+                val transaction = if (early && clearOutput == false) withContext(compositionDispatcher) {
+                    ProtectedHevcLiveComposition.beginAlignedPreparation(group, labels,
+                        inits.map { it.report }) {
+                        captureOwner[kotlinx.coroutines.Job]?.isActive != false
+                    }.also { earlyGroup = it }
+                } else null
                 stage = "cmaf-fragment-download"
                 mapArchiveFeedsBounded(selected.indices.toList(), concurrency = 4) { index ->
                     coroutineContext.ensureActive()
@@ -549,6 +557,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     if(early)inspectors.withPermit {
                         runInterruptible {
                             reports[index]=CmafBoxInspector.inspect(media[index],inits[index].report)
+                        }
+                        if (transaction != null) withContext(compositionDispatcher) {
+                            transaction.prepare(ProtectedHevcLiveComposition.AlignedMedia(
+                                selected[index].feed.label, media[index], requireNotNull(reports[index])))
                         }
                     }
                 }
@@ -654,7 +666,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
                 segments.forEach { rememberPssh(it.drmInitData) }
                 selected.forEach { it.master?.sessionKeyDrmInitData?.forEach(::rememberPssh) }
-                if (!clear) selected.indices.forEach { index ->
+                if (!clear && transaction == null) selected.indices.forEach { index ->
                     ProtectedHevcLiveComposition.recordCmafResponse(
                         group, selected[index].feed.label, inits[index].bytes, resolvedReports[index]
                     )
@@ -708,7 +720,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                             if (report.errors.isNotEmpty()) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF fragment")
                             ProtectedHevcLiveComposition.AlignedMedia(offer.feed.label,media[index],report)
                         }
-                        ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
+                        if (transaction != null) transaction.commit(alignedMedia)
+                        else ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
                             owner[kotlinx.coroutines.Job]?.isActive!=false
                         }
                         ProtectedHevcLiveComposition.rejectionReason(group)?.let { throw PermanentCaptureException("HLS HEVC/CMAF composition rejected: $it") }
@@ -747,7 +760,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     "processAllocBytesDuringSegment=${allocated ?: -1L} processGcDuringSegment=${collections ?: -1L} " +
                     "sourceBytes=$capturedSourceBytes sourceHistoryTransferBytes=${if (clear) capturedSourceBytes else 0L} ioConcurrency=4 compositionWorker=BELOW_UI_PRIORITY")
                 snapshot(group, format, aligned.first().absoluteStartUs, feeds.size)
-            } finally { media.forEach { it.fill(0) }; forecast.close() }
+            } finally {
+                try { earlyGroup?.close() }
+                finally { media.forEach { it.fill(0) }; forecast.close() }
+            }
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (error: Exception) {
             // Real F1 troubleshooting needs the failing production location, not
