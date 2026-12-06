@@ -28,6 +28,18 @@ class PlanRBenchmarkQualificationTest {
         assertEquals("MEASURED_COMPLETE_INPUT_STARTUP_ONLY",
             classify(emptyMap(),mapOf("progressiveExactProofs" to 1L)))
     }
+    @Test fun protocolAndNativeUseOnlyCompletedWindowEvidence(){
+        val q=PlanRBenchmarkQualification
+        assertEquals("MEASURED",q.protocolStatus(3,2,0,0,0,0))
+        assertEquals("MEASURED_STARTUP_ONLY",q.protocolStatus(3,2,1,0,0,0))
+        assertEquals("MEASURED_STARTUP_ONLY",q.protocolStatus(0,2,0,1,0,0))
+        assertEquals("INCONCLUSIVE_PROTOCOL",q.protocolStatus(3,2,1,1,1,1))
+        assertEquals("INCONCLUSIVE_PROTOCOL",q.protocolStatus(0,0,0,0,0,0))
+        assertEquals("MEASURED",q.nativeStatus(2,1,0))
+        assertEquals("MEASURED_STARTUP_ONLY",q.nativeStatus(0,1,0))
+        assertEquals("INCONCLUSIVE_NATIVE",q.nativeStatus(2,1,1))
+        assertEquals("INCONCLUSIVE_NATIVE",q.nativeStatus(0,0,0))
+    }
     @Test fun evidenceCannotComeFromLaterSeek(){
         assertEquals("MEASURED",PlanRBenchmarkQualification.evidenceStatus(1,0,"ABSENT"))
         assertEquals("MEASURED_STARTUP_ONLY",PlanRBenchmarkQualification.evidenceStatus(0,1,"ABSENT"))

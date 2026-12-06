@@ -381,26 +381,6 @@ internal object PlanRProductionBenchmark {
                     guard()
                     if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
                         throw Stopped("Playback changed during endpoint inventory")
-                    // A separate same-replay seek and buffered pause/resume
-                    // are reported as readiness, not physical screen scanout.
-                    val seekStart=SystemClock.elapsedRealtime()
-                    val seekDispatch=app.benchmarkSeekDispatch
-                    val seekTarget=(anchor+15_000L).coerceAtMost(app.durationMs-1_000L)
-                    app.seekTo(seekTarget);app.chromeVisible=false
-                    awaitReady(45_000L,"Replay seek did not become ready"){
-                        val active=app.benchmarkPlaybackOwner
-                        app.benchmarkSeekDispatch>seekDispatch&&!app.benchmarkSeekPending&&!app.planRPreparationActive&&
-                            active?.player?.isPlaying==true&&app.castFramePositionMs in (seekTarget-1_000L)..(seekTarget+10_000L)
-                    }
-                    val seekReady=SystemClock.elapsedRealtime()-seekStart
-                    app.togglePlay();pausedByRunner=true
-                    delay(300);guard(allowPaused=true)
-                    val resumeStart=SystemClock.elapsedRealtime()
-                    app.togglePlay();pausedByRunner=false
-                    awaitReady(15_000L,"Buffered resume did not become ready"){
-                        app.benchmarkPlaybackOwner?.player?.isPlaying==true
-                    }
-                    val resumeReady=SystemClock.elapsedRealtime()-resumeStart
                     // Trial snapshots are cumulative, not disjoint windows.
                     // Record the boundary so startup and steady completions
                     // cannot be mistakenly pooled as independent evidence.
@@ -417,11 +397,14 @@ internal object PlanRProductionBenchmark {
                     }
                     steadyDelta.put("inFlightAtStart", startupNetwork.optLong("inFlight"))
                         .put("inFlightAtEnd", steady.optLong("inFlight"))
-                    row=trial.snapshot().put("startupNetwork",startupNetwork)
+                    // Keep the top-level profile counters at the sealed
+                    // end of steady playback. Subsequent actions are a
+                    // separate evidence phase and cannot qualify this window.
+                    row=JSONObject(steady.toString()).put("startupNetwork",startupNetwork)
                         .put("steadyNetwork",steady).put("steadyNetworkIsCumulative",true)
                         .put("startupToSteadyCompletionDelta",steadyDelta)
                         .put("startupCodecFrameMs",startupMs)
-                        .put("seekReadyMs",seekReady).put("resumeReadyMs",resumeReady).put("route",route)
+                        .put("route",route)
                         .put("width",format?.width?:-1).put("height",format?.height?:-1)
                         .put("frameRate",format?.frameRate?:-1f)
                         .put("renderedBuffers",counterDelta(startCounters.first,finalCounters.first))
@@ -447,17 +430,17 @@ internal object PlanRProductionBenchmark {
                         else when(mode){
                         PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3,
                         PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->
-                            if(steadyDelta.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L&&row.optLong("failed")==0L)
-                                "MEASURED" else if(startupNetwork.optLong("protocolMatchedRequests")>0&&
-                                    startupNetwork.optLong("protocolFallbackOrUnknown")==0L&&startupNetwork.optLong("failed")==0L)
-                                    "MEASURED_STARTUP_ONLY" else "INCONCLUSIVE_PROTOCOL"
+                            PlanRBenchmarkQualification.protocolStatus(
+                                steadyDelta.optLong("protocolMatchedRequests"),startupNetwork.optLong("protocolMatchedRequests"),
+                                steady.optLong("protocolFallbackOrUnknown"),steady.optLong("failed"),
+                                startupNetwork.optLong("protocolFallbackOrUnknown"),startupNetwork.optLong("failed"))
                         PlanRProductionProfile.FULL_RUST_PROOF->
-                            if(steadyDelta.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
-                                "MEASURED" else if(startupNetwork.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
-                                    "MEASURED_STARTUP_ONLY" else "INCONCLUSIVE_NATIVE"
+                            PlanRBenchmarkQualification.nativeStatus(
+                                steadyDelta.optLong("nativeExactProofs"),startupNetwork.optLong("nativeExactProofs"),
+                                steady.optLong("nativeFallbacks"))
                         PlanRProductionProfile.PROGRESSIVE_NATIVE->PlanRBenchmarkQualification.progressiveStatus(
                             {key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)},
-                            row.optLong("nativeFallbacks"))
+                            steady.optLong("nativeFallbacks"))
                         PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4->
                             if(steadyDelta.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES"
                             else if(startupNetwork.optLong("rangeAssemblies")>0)"MEASURED_STARTUP_ONLY"
@@ -470,15 +453,55 @@ internal object PlanRProductionBenchmark {
                         else->PlanRBenchmarkQualification.evidenceStatus(
                             steadyDelta.optLong("fetchGroups"),startupNetwork.optLong("fetchGroups"),"INCONCLUSIVE_CACHE")
                     }
+                    row.put("playbackComparisonResult",result)
+                    // Seal the playback result before running independent
+                    // readiness actions. Retain it even if those actions fail.
+                    // A separate same-replay seek and buffered pause/resume
+                    // are reported as readiness, not physical screen scanout.
+                    row.put("transitionStatus","SEEK_PENDING")
+                    val seekStart=SystemClock.elapsedRealtime()
+                    val seekDispatch=app.benchmarkSeekDispatch
+                    val seekTarget=(anchor+15_000L).coerceAtMost(app.durationMs-1_000L)
+                    app.seekTo(seekTarget);app.chromeVisible=false
+                    awaitReady(45_000L,"Replay seek did not become ready"){
+                        val active=app.benchmarkPlaybackOwner
+                        app.benchmarkSeekDispatch>seekDispatch&&!app.benchmarkSeekPending&&!app.planRPreparationActive&&
+                            active?.player?.isPlaying==true&&app.castFramePositionMs in (seekTarget-1_000L)..(seekTarget+10_000L)
+                    }
+                    val seekReady=SystemClock.elapsedRealtime()-seekStart
+                    row.put("seekReadyMs",seekReady)
+                    row.put("transitionStatus","RESUME_PENDING")
+                    app.togglePlay();pausedByRunner=true
+                    delay(300);guard(allowPaused=true)
+                    val resumeStart=SystemClock.elapsedRealtime()
+                    app.togglePlay();pausedByRunner=false
+                    awaitReady(15_000L,"Buffered resume did not become ready"){
+                        app.benchmarkPlaybackOwner?.player?.isPlaying==true
+                    }
+                    val resumeReady=SystemClock.elapsedRealtime()-resumeStart
+                    row.put("resumeReadyMs",resumeReady)
+                    row.put("transitionStatus","COMPLETED")
+                        .put("afterSeekResumeNetwork",trial.snapshot())
                     if(mode==PlanRProductionProfile.STANDARD)
                         baselineQualified=result=="MEASURED"
                     publish(row.put("result",result))
                 }catch(error:Exception){
                     val incompleteOverlays=overlayWindow?.let{PlanROverlayEvidence.end(it)}
                     overlayWindow=null
-                    publish(trial.snapshot().put("result","INCOMPLETE")
+                    val reason=if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName
+                    if(row.has("playbackComparisonResult")){
+                        val phase=row.optString("transitionStatus","NOT_STARTED")
+                        // Keep the completed playback comparison visible, but
+                        // never report the full trial as successful when a
+                        // later action failed or was superseded.
+                        publish(row.put("result","INCOMPLETE")
+                            .put("transitionStatus",if(error is CancellationException||error is Stopped)"CANCELLED" else "FAILED")
+                            .put("incompleteTransitionPhase",phase)
+                            .put("afterSeekResumeNetwork",trial.snapshot())
+                            .put("reason",reason))
+                    }else publish(trial.snapshot().put("result","INCOMPLETE")
                         .put("partialOverlayWork",incompleteOverlays?:JSONObject.NULL)
-                        .put("reason",if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName))
+                        .put("reason",reason))
                     if(error is CancellationException||error is Stopped)throw error
                     // A failed protocol/route is a result, not a reason to
                     // discard all later profiles. Restore normal playback,

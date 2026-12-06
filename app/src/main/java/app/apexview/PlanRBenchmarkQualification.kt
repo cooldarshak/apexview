@@ -9,6 +9,23 @@ internal object PlanRBenchmarkQualification {
         rendered==0||advancedMs<=0L -> "STALL_OBSERVED"
         else -> null
     }
+    /** Inputs must be from the sealed startup/steady windows, never from
+     * the later seek or resume. Startup-only evidence does not qualify a
+     * steady window with protocol fallback or failed requests. */
+    fun protocolStatus(steadyMatches:Long,startupMatches:Long,
+                       throughSteadyFallbacks:Long,throughSteadyFailures:Long,
+                       startupFallbacks:Long,startupFailures:Long):String = when {
+        steadyMatches>0L&&throughSteadyFallbacks==0L&&throughSteadyFailures==0L -> "MEASURED"
+        startupMatches>0L&&startupFallbacks==0L&&startupFailures==0L -> "MEASURED_STARTUP_ONLY"
+        else -> "INCONCLUSIVE_PROTOCOL"
+    }
+    fun nativeStatus(steadyProofs:Long,startupProofs:Long,throughSteadyFallbacks:Long):String = when {
+        throughSteadyFallbacks!=0L -> "INCONCLUSIVE_NATIVE"
+        steadyProofs>0L -> "MEASURED"
+        startupProofs>0L -> "MEASURED_STARTUP_ONLY"
+        else -> "INCONCLUSIVE_NATIVE"
+    }
+
     /** Keep cold differential proof distinct from certified direct native
      * publications. Only the two captured window boundaries qualify a
      * trial; later seek/resume cannot supply missing progressive evidence. */
