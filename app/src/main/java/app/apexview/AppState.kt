@@ -3864,6 +3864,56 @@ class AppState(
                     canRetainFiniteHost(contentId, finalStreams) &&
                     changed.all { canRetainFiniteHost(contentId,finalStreams,it) }
                 val priorAudio = tiles.firstOrNull { it.audible }
+                // Batch changes need the same non-destructive timeline gate
+                // as individual replacements, including when reducing to a
+                // single feed. All candidates are silent, video-disabled.
+                val candidates=staged.values.map{it.second}+stagedAdds.map{it.second}
+                if(single&&!keepHost&&candidates.isNotEmpty()&&
+                    (singleDecoderSceneActive||protectedRollingSceneActive)&&
+                    protectedCompositionHost?.feed?.hasRenderedFirstFrame==true&&
+                    observedActiveVideoDecoders==1&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                    !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested){
+                    val previousHost=protectedCompositionHost
+                    val previousHostFeed=previousHost?.feed
+                    val programme=leaderTile()?.feed
+                    val qualities=candidates.map{settings.videoQualityForFeed(it.sourceStream.profileLabel)}
+                    fun currentBatch()=currentSelection()&&protectedCompositionHost===previousHost&&
+                        previousHost?.feed===previousHostFeed&&leaderTile()?.feed===programme&&
+                        candidates.map{settings.videoQualityForFeed(it.sourceStream.profileLabel)}==qualities&&
+                        !castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                        !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested
+                    val window=Timeline.Window()
+                    val ready=kotlinx.coroutines.withTimeoutOrNull(FeedPlayer.typicalStartMs.coerceIn(500L,2000L)){
+                        while(true){
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if(!currentBatch())throw kotlinx.coroutines.CancellationException("Batch replacement superseded")
+                            candidates.forEach{candidate->
+                                candidate.player.playerError?.let{throw IOException("Replacement programme could not be prepared",it)}
+                            }
+                            if(candidates.all{candidate->
+                                val timeline=candidate.player.currentTimeline
+                                val index=candidate.player.currentMediaItemIndex
+                                !timeline.isEmpty&&index in 0 until timeline.windowCount&&
+                                    !timeline.getWindow(index,window).isPlaceholder
+                            })break
+                            kotlinx.coroutines.delay(25)
+                        }
+                        true
+                    }==true
+                    if(!currentBatch())throw kotlinx.coroutines.CancellationException("Batch replacement superseded")
+                    candidates.forEach{candidate->
+                        candidate.player.playerError?.let{throw IOException("Replacement programme could not be prepared",it)}
+                    }
+                    if(!ready)throw IOException("Replacement timelines are not ready; previous playback retained")
+                    if(programme!=null&&!programme.player.isCurrentMediaItemLive){
+                        val origin=programme.windowStartMs()
+                        val target=programme.player.currentPosition.coerceAtLeast(0L)
+                        candidates.forEach{candidate->
+                            if(!candidate.player.isCurrentMediaItemLive&&origin!=null&&origin>0L&&
+                                origin==candidate.windowStartMs())candidate.player.seekTo(target)
+                        }
+                    }
+                }
                 // All staged feeds have video disabled. Only now retire
                 // obsolete capture ownership and the changed source players.
                 endArrange()
@@ -6684,7 +6734,8 @@ class AppState(
                     }==true
                     if(!currentReplacement())throw kotlinx.coroutines.CancellationException("Replacement source superseded")
                     feed.player.playerError?.let{throw IOException("Replacement programme could not be prepared",it)}
-                    if(ready&&previousProgramme!=null&&!previousProgramme.player.isCurrentMediaItemLive&&
+                    if(!ready)throw IOException("Replacement timeline is not ready; previous playback retained")
+                    if(previousProgramme!=null&&!previousProgramme.player.isCurrentMediaItemLive&&
                         !feed.player.isCurrentMediaItemLive){
                         // Refresh the candidate target only for an attested
                         // common position-zero clock. An incompatible/missing

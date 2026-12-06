@@ -47,7 +47,24 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null) {
     private data class Offer(val feed: F1DashFeedCapture.Feed, val uri: Uri, val format: Format?, val master: HlsMultivariantPlaylist?, val audioGroupId: String? = null, val subtitleGroupId: String? = null)
     private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report,
-                       val reuseExpiresMs:Long=0L)
+                       val reuseExpiresMs:Long=0L){
+        // Local to this exact init object; never persisted across authorization
+        // or an EXT-X-MAP replacement. A new media fragment must re-prove it.
+        var verifiedInband:CmafBoxInspector.Report?=null
+    }
+    private fun exactRecoveredConfiguration(a:CmafBoxInspector.Report,b:CmafBoxInspector.Report):Boolean{
+        val left=a.tracks.singleOrNull{it.handler=="vide"}?:return false
+        val right=b.tracks.singleOrNull{it.handler=="vide"}?:return false
+        if(left.trackId!=right.trackId||left.trackEncryption!=right.trackEncryption||
+            left.protectionScheme!=right.protectionScheme)return false
+        val x=left.hevcConfiguration?:return false
+        val y=right.hevcConfiguration?:return false
+        if(x.nalLengthSize!=y.nalLengthSize||x.parameterSetFingerprints!=y.parameterSetFingerprints||
+            x.parameterSetErrors.isNotEmpty()||y.parameterSetErrors.isNotEmpty())return false
+        val xs=x.rawVpsNals+x.rawSpsNals+x.rawPpsNals
+        val ys=y.rawVpsNals+y.rawSpsNals+y.rawPpsNals
+        return xs.size==3&&ys.size==3&&xs.indices.all{xs[it].contentEquals(ys[it])}
+    }
     private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long)
     private val pendingFiniteMetadata=LinkedHashMap<FiniteArchiveMetadataReuse.PlaylistKey,PendingPlaylist>()
     private fun publishFiniteMetadata(){
@@ -527,6 +544,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val media = MutableList(selected.size) { ByteArray(0) }
             val reports=arrayOfNulls<CmafBoxInspector.Report>(selected.size)
             val resolvedDuringFetch=arrayOfNulls<CmafBoxInspector.Report>(selected.size)
+            val preparedReports=arrayOfNulls<CmafBoxInspector.Report>(selected.size)
+            val transactionInits=inits.map{it.verifiedInband?:it.report}
             val discoveries=arrayOfNulls<Hev1InbandParameterSetRecovery.PrefixDiscovery>(selected.size)
             val trial=app.apexview.PlanRProduction.current
             fun needsInband(index:Int):Boolean{
@@ -561,7 +580,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         ProtectedHevcLiveComposition.recordCmafResponse(group,labels[index],inits[index].bytes,inits[index].report)
                     }
                     ProtectedHevcLiveComposition.beginAlignedPreparation(group, labels,
-                        inits.map { it.report }) {
+                        transactionInits) {
                         captureOwner[kotlinx.coroutines.Job]?.isActive != false
                     }.also { earlyGroup = it }
                 } else null
@@ -569,7 +588,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 mapArchiveFeedsBounded(selected.indices.toList(), concurrency = 4) { index ->
                     coroutineContext.ensureActive()
                     val segment = segments[index]
-                    val discovery=if(transaction==null&&early&&needsInband(index)&&
+                    val discovery=if(early&&needsInband(index)&&
                         trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE){
                         Hev1InbandParameterSetRecovery.PrefixDiscovery(labels[index],inits[index].bytes,
                             inits[index].report){captureOwner[kotlinx.coroutines.Job]?.isActive!=false}
@@ -580,23 +599,40 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                             UriUtil.resolveToUri(playlists[index].baseUri, segment.url),
                             MAX_MEDIA_BYTES, segment.byteRangeOffset, segment.byteRangeLength,
                             validateContainerFraming=true,
-                            protectedPrefix=transaction?.takeIf{it.acceptsPrefixes}?.let{tx->{bytes:ByteArray,committed:Int->
-                                tx.prefix(selected[index].feed.label,bytes,committed)
-                            }}?:discovery?.let{owner->{bytes:ByteArray,committed:Int->owner.prefix(bytes,committed)}}
+                            protectedPrefix=if(transaction?.acceptsPrefixes==true||discovery!=null){
+                                {bytes:ByteArray,committed:Int->
+                                    discovery?.prefix(bytes,committed)
+                                    transaction?.takeIf{it.acceptsPrefixes}?.let{tx->
+                                        tx.prefix(selected[index].feed.label,bytes,committed)
+                                    }
+                                }
+                            }else null
                         ).bytes
                     }
                     if(early)inspectors.withPermit {
                         runInterruptible {
                             reports[index]=CmafBoxInspector.inspect(media[index],inits[index].report)
-                            if(transaction==null&&needsInband(index)){
-                                resolvedDuringFetch[index]=discovery?.complete(media[index],requireNotNull(reports[index]))
+                            if(needsInband(index)){
+                                val resolved=discovery?.complete(media[index],requireNotNull(reports[index]))
                                     ?:Hev1InbandParameterSetRecovery.resolve(labels[index],inits[index].bytes,
                                         media[index],inits[index].report)
+                                // Prior geometry is speculative until the
+                                // entire current fragment re-proves its exact
+                                // in-band bytes. Changed geometry falls back
+                                // for the whole aligned transaction.
+                                resolvedDuringFetch[index]=transactionInits[index].takeIf{
+                                    exactRecoveredConfiguration(it,resolved)
+                                }?:resolved
                             }
                         }
-                        if (transaction != null) withContext(compositionDispatcher) {
+                        if (transaction != null && (!needsInband(index)||
+                                resolvedDuringFetch[index]===transactionInits[index])) withContext(compositionDispatcher) {
+                            val report=if(needsInband(index))
+                                CmafBoxInspector.inspect(media[index],transactionInits[index])
+                                else requireNotNull(reports[index])
                             transaction.prepare(ProtectedHevcLiveComposition.AlignedMedia(
-                                selected[index].feed.label, media[index], requireNotNull(reports[index])))
+                                selected[index].feed.label, media[index], report))
+                            preparedReports[index]=report
                         }
                     }
                 }
@@ -703,7 +739,15 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
                 segments.forEach { rememberPssh(it.drmInitData) }
                 selected.forEach { it.master?.sessionKeyDrmInitData?.forEach(::rememberPssh) }
-                if (!clear && transaction == null) selected.indices.forEach { index ->
+                val commitTransaction=transaction?.takeIf{preparedReports.all{it!=null}&&
+                    selected.indices.all{resolvedReports[it]===transactionInits[it]}}
+                // No cursor or borrowed native plan from a previous
+                // configuration may survive a changed in-band triplet.
+                if(transaction!=null&&commitTransaction==null){
+                    withContext(compositionDispatcher){transaction.close()}
+                    earlyGroup=null
+                }
+                if (!clear && commitTransaction == null) selected.indices.forEach { index ->
                     ProtectedHevcLiveComposition.recordCmafResponse(
                         group, selected[index].feed.label, inits[index].bytes, resolvedReports[index]
                     )
@@ -751,17 +795,23 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                             // The already-validated real CMAF report is reused
                             // unless in-band HEV1 resolution changed the init's
                             // codec configuration; that case demands reinspection.
-                            val report = if (resolvedReports[index] === inits[index].report)
+                            val report = if(commitTransaction!=null)requireNotNull(preparedReports[index])
+                            else if (resolvedReports[index] === inits[index].report)
                                 fragmentProfiles[index]
                             else CmafBoxInspector.inspect(media[index], resolvedReports[index])
                             if (report.errors.isNotEmpty()) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF fragment")
                             ProtectedHevcLiveComposition.AlignedMedia(offer.feed.label,media[index],report)
                         }
-                        if (transaction != null) transaction.commit(alignedMedia)
+                        if (commitTransaction != null) commitTransaction.commit(alignedMedia)
                         else ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
                             owner[kotlinx.coroutines.Job]?.isActive!=false
                         }
                         ProtectedHevcLiveComposition.rejectionReason(group)?.let { throw PermanentCaptureException("HLS HEVC/CMAF composition rejected: $it") }
+                        // Cache only after complete aligned input and composer
+                        // admission, never from an unverified prefix.
+                        selected.indices.forEach{index->
+                            if(needsInband(index))inits[index].verifiedInband=resolvedReports[index]
+                        }
                     }
                 }
                 composeMs = android.os.SystemClock.elapsedRealtime() - composeStartedMs
