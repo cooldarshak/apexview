@@ -35,6 +35,26 @@ class SceneOutputReadinessTest {
         assertTrue(gate.acknowledgeSubmittedFrame(newLayout))
     }
 
+    @Test fun replacementCannotAttachBeforeConsumerInvalidationCompletes() {
+        val gate=SceneOutputReadiness()
+        assertFalse(gate.canAttachInput())
+        val first=gate.invalidate()
+        assertTrue(gate.prepareInput(first))
+        assertTrue(gate.canAttachInput())
+        val replacement=gate.invalidate()
+        assertFalse(gate.canAttachInput())
+        assertFalse(gate.prepareInput(first))
+        assertFalse(gate.canAttachInput())
+        val newest=gate.invalidate()
+        assertFalse(gate.prepareInput(replacement))
+        assertFalse(gate.canAttachInput())
+        assertTrue(gate.prepareInput(newest))
+        assertTrue(gate.canAttachInput())
+        // Consumer preparation isn't a submitted video frame.
+        assertFalse(gate.isReady())
+        assertTrue(gate.acknowledgeSubmittedFrame(newest))
+    }
+
     @Test fun noArbitraryTimeoutCanMarkSceneReady() {
         val gate = SceneOutputReadiness()
         gate.invalidate()

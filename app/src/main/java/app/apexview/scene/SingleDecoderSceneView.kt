@@ -164,7 +164,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
 
     private fun attachDecoderInput(surface: Surface, epoch: Long) {
         if (released || failed || input !== surface || inputGeneration != epoch ||
-            !surfaceLifetime.matches(epoch) || !surface.isValid) return
+            !surfaceLifetime.matches(epoch) || !surface.isValid ||
+            !outputReadiness.canAttachInput()) return
         val owner = player ?: return
         if (attachedCodecPlayer === owner && attachedCodecSurface === surface) return
         detachDecoderInput("owner-or-surface-changed")
@@ -592,7 +593,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (player !== nextPlayer) {
             detachDecoderInput("player-replaced")
             player = nextPlayer
-            input?.let { attachDecoderInput(it, inputGeneration) }
+            // A replacement must not produce its first (possibly only paused)
+            // image until GL has installed the new atlas epoch and cutoff.
+            if (invalidatedEpoch == null) input?.let { attachDecoderInput(it, inputGeneration) }
         }
         if (changed || speedChanged || bindingChanged) {
             main.post { if (!released) logDisplayMode(if (speedChanged) "speed-changed" else "source-changed") }
@@ -611,9 +614,17 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     cadenceGate.reset()
                 }
                 if (speedChanged) cadenceGate.reset()
-                if (firstBinding || atlasChanged) {
+                if (firstBinding || bindingChanged) {
                     decoderTexture?.let {
                         applyDecoderBufferSize(it, nextScene.atlasWidth, nextScene.atlasHeight)
+                    }
+                }
+                if (invalidatedEpoch != null && outputReadiness.prepareInput(bindingEpoch)) {
+                    // Attach on Media3's application looper, after the consumer
+                    // invalidation. A newer bind/surface cancels this admission.
+                    post {
+                        if (outputReadiness.matches(bindingEpoch))
+                            input?.let { attachDecoderInput(it, inputGeneration) }
                     }
                 }
                 recordGraphicsOwner()
@@ -858,7 +869,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         // with the newer UI epoch, even if EGL initialization was slow.
         inputGeneration = lifetime
         recordGraphicsOwner()
-        post { attachDecoderInput(surface, lifetime) }
+        if (outputReadiness.prepareInput(readinessEpoch))
+            post { attachDecoderInput(surface, lifetime) }
     }
 
     // The opaque controller surface is already black during baked Cast.
