@@ -1,5 +1,7 @@
 package app.apexview
 
+import kotlinx.coroutines.flow.first
+
 import android.content.Context
 import android.net.Uri
 import android.media.MediaCodecInfo as PlatformMediaCodecInfo
@@ -486,6 +488,7 @@ class FeedPlayer(
             "media3InUseBytes=${playbackAllocator.totalBytesAllocated} parkedForArchive=$parkedForArchive mediaItems=${player.mediaItemCount} " +
             "videoDecoders=$activeVideoDecoderCount audioDecoders=$activeAudioDecoders audioHardwareClock=NOT_MEASURED")
     }
+    private val decoderReleaseRevision=kotlinx.coroutines.flow.MutableStateFlow(0L)
     var activeVideoDecoderCount by mutableStateOf(0)
         private set
     val activeVideoDecoderName: String? get() = decoder.takeIf { activeVideoDecoderCount > 0 && it.isNotBlank() }
@@ -959,6 +962,7 @@ class FeedPlayer(
                     archiveVodSession?.startupStage("DECODER_INITIALIZED")
                 }
                 activeVideoDecoderCount++
+                decoderReleaseRevision.value++
                 playbackEvent("codec-owner-init", "decoder=$decoderName count=$activeVideoDecoderCount actualCodecBytes=NOT_MEASURED")
                 updateMemoryOwner()
                 if (stream.allowHevcProfileProbe) {
@@ -975,6 +979,7 @@ class FeedPlayer(
                 directLifecycle.recovery.resetProgress()
                 lastSampleRendered=-1;lastSampleDropped=-1
                 activeVideoDecoderCount = (activeVideoDecoderCount - 1).coerceAtLeast(0)
+                decoderReleaseRevision.value++
                 playbackEvent("codec-owner-release", "decoder=$decoderName count=$activeVideoDecoderCount actualCodecBytes=NOT_MEASURED")
                 if (activeVideoDecoderCount == 0) { decoder = ""; nativeSourceRendition = null }
                 trimInactivePool()
@@ -1702,12 +1707,15 @@ class FeedPlayer(
     suspend fun awaitVideoDecoderRelease(timeoutMs: Long): Boolean =
         kotlinx.coroutines.withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
             while (true) {
+                val revision=decoderReleaseRevision.value
                 val counters = player.videoDecoderCounters
                 counters?.ensureUpdated()
                 if (activeVideoDecoderCount == 0 && (counters == null || counters.decoderReleaseCount >= counters.decoderInitCount)) {
                     return@withTimeoutOrNull true
                 }
-                kotlinx.coroutines.delay(25L)
+                // Actual codec release callback wakes the handoff immediately.
+                // Bounded polling remains only for delayed counter publication.
+                kotlinx.coroutines.withTimeoutOrNull(100L){decoderReleaseRevision.first{it!=revision}}
             }
             @Suppress("UNREACHABLE_CODE")
             false

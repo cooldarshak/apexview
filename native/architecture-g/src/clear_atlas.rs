@@ -479,15 +479,16 @@ impl Atlas {
         ProgressiveAtlas::from_owner(AtlasOwner::Borrowed(self),lengths,sequence,limit)
     }
 
+    #[cfg(any(target_os="android",test))]
     pub(crate) fn into_progressive(self,lengths:&[usize],sequence:u32,limit:usize)->Result<ProgressiveAtlas<'static>,Error>{
         ProgressiveAtlas::from_owner(AtlasOwner::Owned(Box::new(self)),lengths,sequence,limit)
     }
 }
 
-enum AtlasOwner<'a>{Borrowed(&'a Atlas),Owned(Box<Atlas>)}
+enum AtlasOwner<'a>{Borrowed(&'a Atlas),#[cfg(any(target_os="android",test))] Owned(Box<Atlas>)}
 impl std::ops::Deref for AtlasOwner<'_>{
     type Target=Atlas;
-    fn deref(&self)->&Atlas{match self{Self::Borrowed(a)=>a,Self::Owned(a)=>a.as_ref()}}
+    fn deref(&self)->&Atlas{match self{Self::Borrowed(a)=>a,#[cfg(any(target_os="android",test))] Self::Owned(a)=>a.as_ref()}}
 }
 
 impl<'a> ProgressiveAtlas<'a>{

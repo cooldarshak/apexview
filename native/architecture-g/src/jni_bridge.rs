@@ -1583,3 +1583,67 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_close(
         Some(())
     })){Ok(Some(()))=>1,_=>0}
 }
+
+// Rust reqwest transport is restricted to explicit authorized media trials.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_NativePlanRHttp_prepare(
+    env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,roots:jni::objects::JByteArray<'_>)->jboolean{
+    let result=guarded(||{
+        let Ok(n)=env.get_array_length(&roots)else{return -1;};
+        if n<=0||n>1024*1024{return -1;}
+        let Ok(packet)=env.convert_byte_array(&roots)else{return -1;};
+        crate::media_http::prepare(mode,&packet).map(|_|1).unwrap_or_else(|e|e)
+    });
+    if result==1{1}else{0}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_NativePlanRHttp_retire(_env:JNIEnv<'_>,_class:JClass<'_>){
+    guarded(||{crate::media_http::retire();1});
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_NativePlanRHttp_open(
+    env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong)->jlong{
+    guarded(||{
+        let Ok(n)=env.get_array_length(&request)else{return -1;};
+        if n<=0||n>128*1024{return -1;}
+        let Ok(mut packet)=env.convert_byte_array(&request)else{return -1;};
+        let result=crate::media_http::open(mode,&packet,head!=0,start,length);
+        packet.fill(0);
+        result.unwrap_or_else(|e|e)
+    })
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_NativePlanRHttp_metadata(
+    env:JNIEnv<'_>,_class:JClass<'_>,id:jlong)->jni::sys::jbyteArray{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
+        let mut metadata=crate::media_http::metadata(id).ok()?;
+        let output=env.byte_array_from_slice(&metadata);
+        metadata.fill(0);Some(output.ok()?.into_raw())
+    }));
+    match result{Ok(Some(bytes))=>bytes,_=>std::ptr::null_mut()}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_NativePlanRHttp_read(
+    env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,data:jni::objects::JByteArray<'_>,offset:jint,count:jint)->jint{
+    let result=guarded(||{
+        let Ok(n)=env.get_array_length(&data)else{return -1;};
+        if offset<0||!(1..=65536).contains(&count)||offset.checked_add(count).is_none_or(|end|end>n){return -1;}
+        let mut bytes=vec![0u8;count as usize];
+        let result=crate::media_http::read(id,&mut bytes);
+        let value=match result{
+            Ok(n)=>{
+                // SAFETY: exclusive scratch, same byte alignment and layout.
+                let src=unsafe{slice::from_raw_parts(bytes.as_ptr().cast::<i8>(),n)};
+                if env.set_byte_array_region(&data,offset,src).is_ok(){n as i64}else{-1}
+            }
+            Err(e)=>e
+        };
+        bytes.fill(0);value
+    });
+    result as jint
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_NativePlanRHttp_close(
+    _env:JNIEnv<'_>,_class:JClass<'_>,id:jlong)->jboolean{
+    if guarded(||if crate::media_http::close(id){1}else{0})==1{1}else{0}
+}

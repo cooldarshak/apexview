@@ -6,6 +6,8 @@ mod annex_b;
 mod atlas_job;
 #[cfg(any(target_os="android",test))]
 mod progressive_network;
+#[cfg(target_os = "android")]
+mod media_http;
 mod bmff;
 pub mod clear_atlas;
 pub mod cbcs_metadata;

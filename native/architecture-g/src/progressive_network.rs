@@ -3,10 +3,13 @@
 use crate::bmff::{Error,Reader,MAX_ATLAS_BYTES};
 use crate::clear_atlas::{Atlas,Cell,Grid,MAX_FEEDS,ProgressiveAtlas,FragmentOutput};
 
+#[cfg_attr(not(target_os="android"),allow(dead_code))]
 pub(crate) struct NetworkProgressive {
     stream:ProgressiveAtlas<'static>,
     output_limit:usize,
+    initialization:Vec<u8>,
 }
+#[cfg_attr(not(target_os="android"),allow(dead_code))]
 impl NetworkProgressive {
     pub(crate) fn open(packet:&[u8],input_limit:usize,output_limit:usize)->Result<Self,Error>{
         if packet.len()>MAX_ATLAS_BYTES||input_limit==0||input_limit>MAX_ATLAS_BYTES||
@@ -32,7 +35,8 @@ impl NetworkProgressive {
         for item in &mut cells[..cols*rows]{item.feed=usize::from(reader.u16()?);item.tile=usize::from(reader.u16()?);}
         let init_len=reader.u32()? as usize;
         let expected=reader.take(init_len)?;
-        if expected.is_empty(){return Err(Error::Metadata);}
+        // Empty expected init is only a speculative cold candidate. The JNI
+        // caller must match both init and media to the independent reference.
         let mut inits=[&[][..];MAX_FEEDS];
         let mut lengths=[0usize;MAX_FEEDS];
         let mut total=0usize;
@@ -50,9 +54,10 @@ impl NetworkProgressive {
             width,height,columns:&columns[..cols],rows:&row_sizes[..rows],
             cells:&cells[..cols*rows],frame_rate:rate,
         },track,flag!=0)?;
-        if atlas.initialization()!=expected{return Err(Error::Metadata);}
+        if !expected.is_empty()&&atlas.initialization()!=expected{return Err(Error::Metadata);}
+        let initialization=atlas.initialization().to_vec();
         let stream=atlas.into_progressive(&lengths[..feeds],sequence,output_limit)?;
-        Ok(Self{stream,output_limit})
+        Ok(Self{stream,output_limit,initialization})
     }
     pub(crate) fn push(&mut self,feed:usize,bytes:&[u8])->Result<usize,Error>{
         if bytes.is_empty()||bytes.len()>64*1024{return Err(Error::Limit);}
@@ -63,7 +68,12 @@ impl NetworkProgressive {
         let mut result=Vec::new();
         let n=self.stream.finish_to(FragmentOutput::Owned{packet:&mut result,start:0,ceiling:self.output_limit})?;
         if n!=result.len(){return Err(Error::Extent);}
-        Ok(result)
+        let len=4usize.checked_add(self.initialization.len()).and_then(|x|x.checked_add(result.len())).ok_or(Error::Limit)?;
+        if len>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+        let mut packet=Vec::new();packet.try_reserve_exact(len).map_err(|_|Error::Limit)?;
+        packet.extend_from_slice(&(self.initialization.len() as u32).to_be_bytes());
+        packet.extend_from_slice(&self.initialization);packet.extend_from_slice(&result);
+        result.fill(0);Ok(packet)
     }
 }
 

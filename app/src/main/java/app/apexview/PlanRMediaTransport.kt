@@ -80,6 +80,13 @@ internal object PlanRMediaTransport {
             finally{value.callbacks.shutdown()}
         },"PitwallPlanRQuicRetire").apply{isDaemon=true;start()}
     }
+    fun retireNative(){NativePlanRMediaSource.retire()}
+    fun prepareNative(profile:PlanRProductionProfile):Boolean{
+        if(profile.rustProtocol==0||PlanRProduction.mode!=profile)return false
+        val ready=NativePlanRMediaSource.prepare(profile.rustProtocol)
+        if(PlanRProduction.mode!=profile){NativePlanRMediaSource.retire();return false}
+        return ready
+    }
     fun retireHttp3(){
         val disposeNow=synchronized(lock){
             val old=provider?:return
@@ -134,6 +141,14 @@ internal object PlanRMediaTransport {
                         val calls=Call.Factory{request->selectedClient.newCall(request.newBuilder().tag(Marker::class.java,requestMarker).build())}
                         OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()
                     }
+                    PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->{
+                        if(!NativePlanRMediaSource.eligible(dataSpec,profile.rustProtocol)){
+                            marker.protocol="fallback";baseline.createDataSource()
+                        }else{
+                            val requestMarker=marker
+                            NativePlanRMediaSource(profile.rustProtocol,userAgent,headers){actual->requestMarker.protocol=actual}
+                        }
+                    }
                     PlanRProductionProfile.HTTP3->{
                         val owner=acquire()
                         if(owner==null){marker.protocol="fallback";baseline.createDataSource()}else{
@@ -146,7 +161,7 @@ internal object PlanRMediaTransport {
                     }
                     else->baseline.createDataSource()
                 }else{
-                    if(profile in listOf(PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3))marker.protocol="fallback"
+                    if(profile.transportTrial)marker.protocol="fallback"
                     baseline.createDataSource()
                 }
                 source=selected

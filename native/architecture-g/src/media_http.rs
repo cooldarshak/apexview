@@ -1,0 +1,222 @@
+//! Android-only authorized media transport. No license/login requests enter this module.
+use crate::bmff::Reader;
+use reqwest::{Client,Response,Version,Url,Certificate};
+use reqwest::header::{HeaderMap,HeaderName,HeaderValue,ACCEPT_ENCODING,RANGE,CONTENT_LENGTH,CONTENT_RANGE,CONTENT_ENCODING};
+use std::{collections::HashMap,sync::{Arc,Mutex,OnceLock},time::Duration};
+use sha2::{Digest,Sha256};
+
+const MAX_CONFIG:usize=1024*1024;
+const MAX_REQUEST:usize=128*1024;
+const MAX_SESSIONS:usize=12;
+const MAX_READ:usize=64*1024;
+const INVALID:i64=-1;
+const TIMEOUT:i64=-2;
+const IO:i64=-3;
+const BUSY:i64=-4;
+const EOF:i64=-5;
+type Result<T>=std::result::Result<T,i64>;
+
+struct State{
+    serial:i64,
+    client:Option<(i32,[u8;32],Client)>,
+    active:HashMap<i64,Option<Arc<Mutex<Body>>>>,
+}
+struct Body{
+    response:Response,
+    metadata:Vec<u8>,
+    pending:Vec<u8>,
+    offset:usize,
+    remaining:Option<u64>,
+}
+static STATE:OnceLock<Mutex<State>>=OnceLock::new();
+static RUNTIME:OnceLock<Option<tokio::runtime::Runtime>>=OnceLock::new();
+fn state()->&'static Mutex<State>{
+    STATE.get_or_init(||Mutex::new(State{serial:0,client:None,active:HashMap::new()}))
+}
+fn runtime()->Result<&'static tokio::runtime::Runtime>{
+    RUNTIME.get_or_init(||tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2).enable_all().build().ok()).as_ref().ok_or(IO)
+}
+fn request_error(e:reqwest::Error)->i64{if e.is_timeout(){TIMEOUT}else{IO}}
+fn protocol(mode:i32)->Result<Version>{
+    match mode{1=>Ok(Version::HTTP_11),2=>Ok(Version::HTTP_2),3=>Ok(Version::HTTP_3),_=>Err(INVALID)}
+}
+fn origin(a:&Url,b:&Url)->bool{
+    a.scheme()=="https"&&b.scheme()=="https"&&a.host_str()==b.host_str()&&
+        a.port_or_known_default()==b.port_or_known_default()&&b.username().is_empty()&&b.password().is_none()
+}
+fn field<'a>(reader:&mut Reader<'a>,limit:usize)->Result<&'a [u8]>{
+    let n=reader.u32().map_err(|_|INVALID)? as usize;
+    if n>limit{return Err(INVALID);}
+    reader.take(n).map_err(|_|INVALID)
+}
+fn append(out:&mut Vec<u8>,bytes:&[u8])->Result<()>{
+    if bytes.len()>MAX_REQUEST||out.len().checked_add(4+bytes.len()).ok_or(INVALID)?>MAX_REQUEST{return Err(INVALID);}
+    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());out.extend_from_slice(bytes);Ok(())
+}
+pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
+    let version=protocol(mode)?;
+    if roots.len()>MAX_CONFIG{return Err(INVALID);}
+    let hash:[u8;32]=Sha256::digest(roots).into();
+    {
+        let lock=state().lock().map_err(|_|IO)?;
+        if lock.client.as_ref().is_some_and(|(m,h,_)|*m==mode&&*h==hash){return Ok(());}
+    }
+    let mut reader=Reader::new(roots);
+    let count=reader.u32().map_err(|_|INVALID)?;
+    if !(1..=512).contains(&count){return Err(INVALID);}
+    let mut builder=Client::builder().https_only(true).no_proxy()
+        .tls_built_in_root_certs(false)
+        .redirect(reqwest::redirect::Policy::custom(|attempt|{
+            if attempt.previous().len()>=5||attempt.previous().first().is_none_or(|first|!origin(first,attempt.url())){
+                attempt.stop()
+            }else{attempt.follow()}
+        }))
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(8))
+        .pool_idle_timeout(Duration::from_secs(30)).pool_max_idle_per_host(3);
+    for _ in 0..count{
+        let der=field(&mut reader,16384)?;
+        builder=builder.add_root_certificate(Certificate::from_der(der).map_err(|_|INVALID)?);
+    }
+    reader.finish().map_err(|_|INVALID)?;
+    builder=match version{
+        Version::HTTP_11=>builder.http1_only(),
+        Version::HTTP_2=>builder.http2_prior_knowledge(),
+        Version::HTTP_3=>builder.http3_prior_knowledge(),
+        _=>return Err(INVALID),
+    };
+    let rt=runtime()?;
+    let _guard=rt.enter();
+    let client=builder.build().map_err(request_error)?;
+    state().lock().map_err(|_|IO)?.client=Some((mode,hash,client));Ok(())
+}
+pub(crate) fn retire(){if let Ok(mut s)=state().lock(){s.client=None;}}
+fn decode_request(packet:&[u8])->Result<(Url,HeaderMap)>{
+    if packet.len()>MAX_REQUEST{return Err(INVALID);}
+    let mut reader=Reader::new(packet);
+    let url=Url::parse(std::str::from_utf8(field(&mut reader,32768)?).map_err(|_|INVALID)?).map_err(|_|INVALID)?;
+    if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.fragment().is_some(){return Err(INVALID);}
+    let count=reader.u32().map_err(|_|INVALID)?;
+    if count>128{return Err(INVALID);}
+    let mut headers=HeaderMap::new();
+    for _ in 0..count{
+        let name=HeaderName::from_bytes(field(&mut reader,256)?).map_err(|_|INVALID)?;
+        let value=HeaderValue::from_bytes(field(&mut reader,32768)?).map_err(|_|INVALID)?;
+        if matches!(name.as_str(),"host"|"range"|"accept-encoding"|"content-length"|"transfer-encoding"|"connection"|"proxy-authorization"|"upgrade"){return Err(INVALID);}
+        if headers.insert(name,value).is_some(){return Err(INVALID);}
+    }
+    reader.finish().map_err(|_|INVALID)?;
+    Ok((url,headers))
+}
+fn strict_range(response:&Response,start:u64,length:Option<u64>)->Result<Option<u64>>{
+    let status=response.status().as_u16();
+    if status!=200&&status!=206{return Ok(None);}
+    let headers=response.headers();
+    if headers.get_all(CONTENT_ENCODING).iter().any(|v|v!="identity"){return Err(INVALID);}
+    let declared_values=headers.get_all(CONTENT_LENGTH);
+    let mut declared=declared_values.iter();
+    let size=declared.next().map(|v|v.to_str().ok().and_then(|s|s.parse::<u64>().ok()).ok_or(INVALID)).transpose()?;
+    if declared.next().is_some(){return Err(INVALID);}
+    if status==200{
+        // A nonzero range cannot be satisfied by silently skipping bytes.
+        if start!=0||length.is_some(){return Err(INVALID);}
+        return Ok(size);
+    }
+    let range_values=headers.get_all(CONTENT_RANGE);
+    let mut ranges=range_values.iter();
+    let value=ranges.next().ok_or(INVALID)?.to_str().map_err(|_|INVALID)?;
+    if ranges.next().is_some(){return Err(INVALID);}
+    let (extent,total)=value.strip_prefix("bytes ").and_then(|v|v.split_once('/')).ok_or(INVALID)?;
+    let (first,last)=extent.split_once('-').ok_or(INVALID)?;
+    let first=first.parse::<u64>().map_err(|_|INVALID)?;
+    let last=last.parse::<u64>().map_err(|_|INVALID)?;
+    let total=total.parse::<u64>().map_err(|_|INVALID)?;
+    let span=last.checked_sub(first).and_then(|x|x.checked_add(1)).ok_or(INVALID)?;
+    if first!=start||last>=total||size.is_some_and(|n|n!=span)||length.is_some_and(|n|n!=span)||
+        length.is_none()&&last.checked_add(1)!=Some(total){return Err(INVALID);}
+    Ok(Some(span))
+}
+fn version_name(version:Version)->&'static str{
+    match version{Version::HTTP_11=>"http/1.1",Version::HTTP_2=>"h2",Version::HTTP_3=>"h3",_=>"unknown"}
+}
+fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Option<u64>)->Result<Body>{
+    let (url,headers)=decode_request(packet)?;
+    let requested=protocol(mode)?;
+    let mut request=if head{client.head(url)}else{client.get(url)}
+        .version(requested).headers(headers).header(ACCEPT_ENCODING,"identity");
+    if start>0||length.is_some(){
+        let range=match length{
+            Some(n) if n>0=>format!("bytes={start}-{}",start.checked_add(n-1).ok_or(INVALID)?),
+            Some(_)=>return Err(INVALID),None=>format!("bytes={start}-")
+        };
+        request=request.header(RANGE,range);
+    }
+    let response=runtime()?.block_on(request.send()).map_err(request_error)?;
+    let status=response.status().as_u16();
+    let remaining=if head{Some(0)}else{strict_range(&response,start,length)?};
+    let mut metadata=Vec::new();
+    metadata.extend_from_slice(&(status as u32).to_be_bytes());
+    metadata.extend_from_slice(&(remaining.and_then(|n|i64::try_from(n).ok()).unwrap_or(-1)).to_be_bytes());
+    append(&mut metadata,version_name(response.version()).as_bytes())?;
+    append(&mut metadata,response.url().as_str().as_bytes())?;
+    let count=response.headers().len();
+    if count>256{return Err(INVALID);}
+    metadata.extend_from_slice(&(count as u32).to_be_bytes());
+    for (name,value) in response.headers(){append(&mut metadata,name.as_str().as_bytes())?;append(&mut metadata,value.as_bytes())?;}
+    Ok(Body{response,metadata,pending:Vec::new(),offset:0,remaining})
+}
+pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64)->Result<i64>{
+    if start<0||length==0||length< -1{return Err(INVALID);}
+    let (id,client)={
+        let mut s=state().lock().map_err(|_|IO)?;
+        if s.active.len()>=MAX_SESSIONS{return Err(BUSY);}
+        let client=s.client.as_ref().filter(|(m,_,_)|*m==mode).ok_or(BUSY)?.2.clone();
+        let id=s.serial.checked_add(1).ok_or(INVALID)?;
+        s.serial=id;s.active.insert(id,None);(id,client)
+    };
+    let result=make_body(client,mode,packet,head,start as u64,u64::try_from(length).ok());
+    let mut s=state().lock().map_err(|_|IO)?;
+    match result{
+        Ok(body)=>{let slot=s.active.get_mut(&id).ok_or(INVALID)?;*slot=Some(Arc::new(Mutex::new(body)));Ok(id)}
+        Err(e)=>{s.active.remove(&id);Err(e)}
+    }
+}
+fn body(id:i64)->Result<Arc<Mutex<Body>>>{
+    state().lock().map_err(|_|IO)?.active.get(&id).and_then(|x|x.clone()).ok_or(INVALID)
+}
+pub(crate) fn metadata(id:i64)->Result<Vec<u8>>{
+    let owner=body(id)?;
+    let b=owner.lock().map_err(|_|IO)?;
+    Ok(b.metadata.clone())
+}
+pub(crate) fn read(id:i64,out:&mut [u8])->Result<usize>{
+    if out.is_empty()||out.len()>MAX_READ{return Err(INVALID);}
+    let owner=body(id)?;
+    let mut b=owner.lock().map_err(|_|IO)?;
+    if b.remaining==Some(0){return Err(EOF);}
+    while b.offset==b.pending.len(){
+        b.pending.fill(0);b.pending.clear();b.offset=0;
+        let chunk=runtime()?.block_on(b.response.chunk()).map_err(request_error)?;
+        match chunk{
+            Some(bytes) if bytes.is_empty()=>continue,
+            Some(bytes)=>{
+                if bytes.len()>1024*1024||b.remaining.is_some_and(|n|bytes.len() as u64>n){return Err(INVALID);}
+                b.pending.extend_from_slice(&bytes);
+            }
+            None=>return if b.remaining.is_none(){Err(EOF)}else{Err(INVALID)},
+        }
+    }
+    let count=out.len().min(b.pending.len()-b.offset);
+    out[..count].copy_from_slice(&b.pending[b.offset..b.offset+count]);
+    b.offset+=count;
+    if let Some(n)=b.remaining.as_mut(){*n-=count as u64;}
+    Ok(count)
+}
+pub(crate) fn close(id:i64)->bool{
+    let owned=match state().lock(){Ok(mut s)=>s.active.remove(&id),Err(_)=>return false};
+    if let Some(Some(owner))=owned{
+        match owner.lock(){Ok(mut b)=>{b.pending.fill(0);b.metadata.fill(0);},Err(_)=>return false}
+    }
+    true
+}

@@ -427,6 +427,55 @@ internal class HevcArchiveVodSession(
     private val fetchers = boundedFetchPool("ApexviewVodFetch")
     private val prefetchFetchers = boundedFetchPool("ApexviewVodPrefetchNet")
     private val fetchOrder=ArchiveFetchOrder(sourceInputs.size)
+
+    // The offer is a speculative hint only. It cannot become the actual
+    // published rate or geometry until the existing full sample proof agrees.
+    private fun coldProgressiveCandidate(number:Int):ProgressiveNetworkCapture?{
+        if(compactTrialBaseline!=null||!nativeClear.candidate||sourceInputs.size<2)return null
+        val context=nativeBudgetContext?:return null
+        val h=NativeStitchingDeviceBudget.sample(context)?:return null
+        if(h.lowMemory||h.lowRam||NativeStitchingDeviceBudget.observePressure(h))return null
+        val offered=sourceInputs.map{it.format?.frameRate?:return null}
+        val rate=offered.first().toDouble()
+        if(!rate.isFinite()||rate<=0.0||offered.any{kotlin.math.abs(it.toDouble()-rate)>0.0001})return null
+        val tracks=validatedInitializations.map{it.tracks.single()}
+        if(tracks.any{it.encrypted})return null
+        val scale=tracks.first().timescale?:return null
+        if(scale<=0||tracks.any{it.timescale!=scale})return null
+        val step=kotlin.math.round(scale.toDouble()/rate).toLong()
+        if(step<=0||kotlin.math.abs(scale.toDouble()/step-rate)>0.001)return null
+        val rational=reducePositiveHevcFrameRate(scale,step)
+        val sources=sourceTiles
+        val first=sources.first()
+        val mixed=sources.any{it.sps.width!=first.sps.width||it.sps.height!=first.sps.height}
+        val candidate=if(mixed)HevcMixedArchiveAtlasPlan.choose(sources,maximumOutputWidth,
+            HevcArchiveAtlasPlan.MAX_CODED_HEIGHT){w,hg->HevcArchiveDecoderCapability.supportsClearAtlas(w,hg,rate)}?:return null else null
+        val atlas=if(candidate==null)uniformAtlasPlan?:return null else null
+        val cells=candidate?.cells?:uniformCells
+        val width=candidate?.codedWidth?:Math.multiplyExact(first.sps.width,requireNotNull(atlas).columns)
+        val height=candidate?.codedHeight?:Math.multiplyExact(first.sps.height,requireNotNull(atlas).rows)
+        if(!HevcArchiveDecoderCapability.supportsClearAtlas(width,height,rate))return null
+        val colCount=candidate?.grid?.columns?:((if(first.pps.tilesEnabled)first.pps.numTileColumns else 1)*requireNotNull(atlas).columns)
+        val rowCount=candidate?.grid?.rows?:((if(first.pps.tilesEnabled)first.pps.numTileRows else 1)*requireNotNull(atlas).rows)
+        if(colCount !in 1..20||rowCount !in 1..22)return null
+        val columns=IntArray(colCount);val rows=IntArray(rowCount)
+        for(cell in cells){
+            val source=sources[cell.feedIndex]
+            val cw=source.pps.tileColumnWidthsInCtbs?:return null
+            val rh=source.pps.tileRowHeightsInCtbs?:return null
+            val w=cw.getOrNull(cell.sourceTileIndex%cw.size)?:return null
+            val hh=rh.getOrNull(cell.sourceTileIndex/cw.size)?:return null
+            if(columns[cell.outputColumn]!=0&&columns[cell.outputColumn]!=w||rows[cell.outputRow]!=0&&rows[cell.outputRow]!=hh)return null
+            columns[cell.outputColumn]=w;rows[cell.outputRow]=hh
+        }
+        if(columns.any{it<=0}||rows.any{it<=0})return null
+        val geometry=NativeClearArchiveJob.Geometry(width,height,columns.toList(),rows.toList(),cells,false)
+        // The additional progressive arena is separately admitted when the
+        // response lengths become known, not by trusting this size forecast.
+        val limit=minOf(NativeClearArchiveJob.MAX_PACKET.toLong(),(h.available-h.threshold)/64,h.jvmHeadroom/16).toInt()
+        if(limit<512*1024)return null
+        return sourceInitialization.read{inits->nativeClear.beginColdNetworkProgressive(inits,number+1L,rational,geometry,limit)}
+    }
     private val warmer = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue<Runnable>(1), java.util.concurrent.ThreadFactory { r -> Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -851,6 +900,7 @@ internal class HevcArchiveVodSession(
                     val prior=synchronized(cacheLock){checkOpen();initialization?.retain()}
                     try{
                         networkCapture=prior?.withReadOnlyBytes{nativeClear.beginNetworkProgressive(it,number+1L)}
+                        if(prior==null)networkCapture=runCatching{coldProgressiveCandidate(number)}.getOrNull()
                     }finally{prior?.close()}
                 }
                 fetch(number,requestedAt,sourceOwner,prepareReference=preparse,networkCapture=networkCapture)
@@ -1348,7 +1398,7 @@ internal class HevcArchiveVodSession(
                 }
                 FetchedFeed(bytes,inspected,inspectMs,proof)
             }finally{
-                if(!published){proof?.close();bytes.fill(0)}
+                if(!published){progressiveFeed?.decline();proof?.close();bytes.fill(0)}
                 app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
                     app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
             }
@@ -1375,6 +1425,7 @@ internal class HevcArchiveVodSession(
             if (error is InterruptedException) Thread.currentThread().interrupt()
             aborted.set(true)
             batch.cancel()
+            networkCapture?.close()
             synchronized(retained) {
                 retainedProofs.forEach{it.close()}
                 retainedProofs.clear()

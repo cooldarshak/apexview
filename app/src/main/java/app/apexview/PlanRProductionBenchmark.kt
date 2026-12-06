@@ -47,16 +47,25 @@ internal object PlanRProductionBenchmark {
         if(value==PlanRProductionProfile.STANDARD){
             PlanRProduction.reset()
             PlanRMediaTransport.retireHttp3()
+            PlanRMediaTransport.retireNative()
         }else{
             PlanRProduction.select(value)
             if(value!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+            if(value.rustProtocol==0)PlanRMediaTransport.retireNative()
         }
         status="Selected: ${value.title}. Applies to new eligible media work; restart replay for a matched startup."
     }
     suspend fun prepareManualHttp3(context:Context){
-        if(running||profile!=PlanRProductionProfile.HTTP3)return
+        val selected=profile
+        if(running)return
+        if(selected.rustProtocol>0){
+            val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareNative(selected)}
+            if(!running&&profile==selected)status=if(ready)"Native Rust transport ready; actual protocol is recorded" else "Native Rust provider unavailable; fallback is not evidence"
+            return
+        }
+        if(selected!=PlanRProductionProfile.HTTP3)return
         val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
-        if(!running&&profile==PlanRProductionProfile.HTTP3)
+        if(!running&&profile==selected)
             status=if(ready)"HTTP/3 candidate ready; actual negotiated protocol is recorded" else
                 "HTTP/3 provider unavailable; standard transport fallback is not HTTP/3 evidence"
     }
@@ -64,6 +73,7 @@ internal object PlanRProductionBenchmark {
         if(running)stopRequested=true
         PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD
         PlanRMediaTransport.retireHttp3()
+        PlanRMediaTransport.retireNative()
     }
     fun stop(){if(running){stopRequested=true;status="Stopping after current safe playback action"}}
     fun start(app:AppState){
@@ -87,6 +97,7 @@ internal object PlanRProductionBenchmark {
     }
 
     private class Stopped(message:String):Exception(message)
+    private class StageTimeout(message:String):Exception(message)
     private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
                                     val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int){
         fun json()=JSONObject().put("elapsedMs",elapsed).put("processCpuMs",cpu).put("pssKiB",pss)
@@ -140,7 +151,7 @@ internal object PlanRProductionBenchmark {
             while(true){
                 guard()
                 if(predicate())return
-                if(SystemClock.elapsedRealtime()>=end)throw Stopped(description)
+                if(SystemClock.elapsedRealtime()>=end)throw StageTimeout(description)
                 app.chromeVisible=false
                 delay(40)
             }
@@ -157,13 +168,12 @@ internal object PlanRProductionBenchmark {
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
             val modes=if(initialFeeds==1)PlanRProductionProfile.entries.filter{
-                it in listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3)
+                it==PlanRProductionProfile.STANDARD||it.transportTrial
             }else PlanRProductionProfile.entries
             for((index,mode) in modes.withIndex()){
                 guard()
                 status="${index+1}/${modes.size}: ${mode.title}"
-                if(initialFeeds>1&&mode !in listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.HTTP1,
-                        PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3)&&
+                if(initialFeeds>1&&mode!=PlanRProductionProfile.STANDARD&&!mode.transportTrial&&
                     app.benchmarkPlaybackOwner?.archiveSceneSession==null){
                     publish(JSONObject().put("profile",mode.name).put("result","INAPPLICABLE")
                         .put("reason","Requires the verified finite clear archive compositor"))
@@ -171,6 +181,17 @@ internal object PlanRProductionBenchmark {
                 }
                 val trial=PlanRProduction.select(mode);profile=mode
                 if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+                if(mode.rustProtocol==0)PlanRMediaTransport.retireNative()
+                if(mode.rustProtocol>0){
+                    val providerStart=SystemClock.elapsedRealtime()
+                    val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareNative(mode)}
+                    guard()
+                    if(!ready){
+                        publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","Native Rust transport unavailable")
+                            .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
+                        continue
+                    }
+                }
                 if(mode==PlanRProductionProfile.HTTP3){
                     val providerStart=SystemClock.elapsedRealtime()
                     val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
@@ -262,7 +283,8 @@ internal object PlanRProductionBenchmark {
                             (first.energyNwh-lastSample.energyNwh)/1_000_000.0 else JSONObject.NULL)
                         .put("physicalPresentation","NOT_MEASURED")
                     val result=when(mode){
-                        PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3->
+                        PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3,
+                        PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->
                             if(steady.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L&&row.optLong("failed")==0L)
                                 "MEASURED" else "INCONCLUSIVE_PROTOCOL"
                         PlanRProductionProfile.FULL_RUST_PROOF->
@@ -282,15 +304,29 @@ internal object PlanRProductionBenchmark {
                     publish(row.put("result",result))
                 }catch(error:Exception){
                     publish(trial.snapshot().put("result","INCOMPLETE")
-                        .put("reason",if(error is Stopped)error.message.orEmpty() else error.javaClass.simpleName))
-                    throw error
+                        .put("reason",if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName))
+                    if(error is CancellationException||error is Stopped)throw error
+                    // A failed protocol/route is a result, not a reason to
+                    // discard all later profiles. Restore normal playback,
+                    // without continuing if the user changed the workload.
+                    guard(allowPaused=pausedByRunner)
+                    PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD
+                    PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
+                    if(pausedByRunner&&!app.playing){app.togglePlay();pausedByRunner=false}
+                    awaitReady(60_000L,"Previous stage did not retire safely"){!app.planRPreparationActive}
+                    check(app.restartPlanRPlayback(anchor)){"Standard recovery restart not admitted"}
+                    awaitReady(60_000L,"Standard playback recovery failed"){
+                        val owner=app.benchmarkPlaybackOwner
+                        owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
+                            app.observedActiveVideoDecoders==1&&app.castFramePositionMs in (anchor-1000L)..(anchor+60_000L)
+                    }
                 }
             }
             completedNormally=true
         }catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
         catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
-            PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3()
+            PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
             if(pausedByRunner&&signature(app)==identity&&!app.playing)runCatching{app.togglePlay()}
             if(completedNormally&&signature(app)==identity&&!stopRequested)runCatching{app.seekTo(original)}
             running=false;stopRequested=false

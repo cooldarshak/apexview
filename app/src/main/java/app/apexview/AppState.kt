@@ -4866,7 +4866,8 @@ class AppState(
     }
 
     /** Stop protected capture and restore the original tile arrangement and feed player. */
-    fun stopProtectedCompositionPresentation(restorePlayer: Boolean = true, keepSourceVideoDisabled: Boolean = false) {
+    fun stopProtectedCompositionPresentation(restorePlayer: Boolean = true, keepSourceVideoDisabled: Boolean = false,
+                                                restoreOnly:Set<Tile>?=null) {
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
         cancelQualityRestart()
@@ -4886,11 +4887,11 @@ class AppState(
         val resumePositionMs = if (native.isNotEmpty()) protectedCompositionHost?.feed?.player?.currentPosition
             else protectedCompositionAudioMaster?.feed?.player?.currentPosition
         if (restorePlayer) {
-            if (native.isNotEmpty()) native.forEach {
+            if (native.isNotEmpty()) native.filter{restoreOnly==null||it in restoreOnly}.forEach {
                 it.feed.stopProtectedComposedPlayback(resumePositionMs, playing, enableVideo = false)
                 it.feed.setAudible(it.audible && !mutedAll && !castingActive)
             }
-            else protectedCompositionHost?.feed?.stopProtectedComposedPlayback(resumePositionMs)
+            else protectedCompositionHost?.takeIf{restoreOnly==null||it in restoreOnly}?.feed?.stopProtectedComposedPlayback(resumePositionMs)
         }
         nativeArchiveTiles = emptyList()
         protectedCompositionAudioMaster = null
@@ -5844,7 +5845,8 @@ class AppState(
             if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             val keepFiniteHost=restartComposition&&canRetainFiniteHost(tile.contentId,
                 tiles.map{if(it===tile)stream else it.feed.sourceStream},tile)
-            if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE)
+            if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
+                restoreOnly=tiles.filter{it!==tile}.toSet())
             val feed = newFeed(stream, start, startWithVideo = decoderMode != DecoderMode.SINGLE && !isTv)
             if (decoderMode == DecoderMode.SINGLE && tiles.size > 1) feed.setProtectedCompositionVideoRole(false, 1, 1)
             feed.setAudible(!keepFiniteHost&&tile.audible && !mutedAll && !castingActive)
@@ -8162,7 +8164,8 @@ class AppState(
             playbackWork.cancelCapture()
             nativeArchiveTiles=nativeArchiveTiles.filter{it!==tile}
         }else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null)
-            stopProtectedCompositionPresentation(keepSourceVideoDisabled = settings.decoderMode == DecoderMode.SINGLE)
+            stopProtectedCompositionPresentation(keepSourceVideoDisabled = settings.decoderMode == DecoderMode.SINGLE,
+                restoreOnly=tiles.filter{it!==tile}.toSet())
         if (audioHint === tile) audioHint = null
         if (targetTile === tile) targetTile = null
         tileMenu = null

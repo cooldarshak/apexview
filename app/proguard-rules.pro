@@ -12,3 +12,10 @@
     native <methods>;
 }
 # NativeHotPath and HudSwappy carry @Keep in source.
+
+-keepclasseswithmembers,includedescriptorclasses class app.apexview.tiled.NativeProgressiveDownload {
+    native <methods>;
+}
+-keepclasseswithmembers,includedescriptorclasses class app.apexview.NativePlanRHttp {
+    native <methods>;
+}

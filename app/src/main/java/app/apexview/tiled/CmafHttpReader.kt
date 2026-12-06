@@ -106,6 +106,9 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 } catch (error: Exception) {
                     // Zero partly received CBCS ciphertext on I/O cancellation,
                     // transport failure, or invalid byte-range metadata.
+                    // Stop any native reader borrowing an already committed
+                    // prefix before the caller's array can be zeroed.
+                    progressive?.decline()
                     exact.fill(0)
                     throw error
                 }

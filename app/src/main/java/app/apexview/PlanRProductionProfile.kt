@@ -11,6 +11,9 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     HTTP1("HTTP/1.1","OkHttp, HTTP/1.1 only"),
     HTTP2("HTTP/2","OkHttp, TLS negotiation; HTTP/1.1 fallback is not HTTP/2 evidence"),
     HTTP3("HTTP/3","Cronet QUIC; only negotiated h3 counts"),
+    RUST_HTTP1("Rust HTTP/1.1","Native reqwest / Tokio, Android system trust roots"),
+    RUST_HTTP2("Rust HTTP/2","Native reqwest / Tokio, negotiated HTTP/2"),
+    RUST_HTTP3("Rust HTTP/3","Native reqwest / Tokio QUIC, negotiated HTTP/3"),
     NO_PREFETCH("No speculative prefetch","Compare against bounded startup and subsequent-group prefetch"),
     NO_REUSE("No optional source reuse","Disable cross-session clear replay fragment and metadata reuse"),
     SOURCE_ORDER("Source-order scheduling","Compare measured slow-source-first submission with source order"),
@@ -18,7 +21,10 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     PROGRESSIVE_NATIVE("Progressive Rust worker","Use real network prefixes when exact clear geometry and memory permit; independently verify every published result"),
     RANGE_2("Two parallel HTTP ranges","Discovery probe plus two simultaneous strong-ETag clear CMAF ranges"),
     RANGE_4("Four parallel HTTP ranges","Discovery probe plus four simultaneous strong-ETag clear CMAF ranges"),
-    NO_EARLY_INSPECTION("No early CMAF inspection","Compare download-time framing and feed-local proof overlap")
+    NO_EARLY_INSPECTION("No early CMAF inspection","Compare download-time framing and feed-local proof overlap");
+
+    val rustProtocol:Int get()=when(this){RUST_HTTP1->1;RUST_HTTP2->2;RUST_HTTP3->3;else->0}
+    val transportTrial:Boolean get()=this==HTTP1||this==HTTP2||this==HTTP3||rustProtocol>0
 }
 
 internal object PlanRProduction {
@@ -68,9 +74,9 @@ internal object PlanRProduction {
             }
             protocols[actual]=(protocols[actual]?:0L)+1
             val expected=when(profile){
-                PlanRProductionProfile.HTTP1->"http/1.1"
-                PlanRProductionProfile.HTTP2->"h2"
-                PlanRProductionProfile.HTTP3->"h3"
+                PlanRProductionProfile.HTTP1,PlanRProductionProfile.RUST_HTTP1->"http/1.1"
+                PlanRProductionProfile.HTTP2,PlanRProductionProfile.RUST_HTTP2->"h2"
+                PlanRProductionProfile.HTTP3,PlanRProductionProfile.RUST_HTTP3->"h3"
                 else->null
             }
             if(expected!=null&&actual!=expected)fallback++

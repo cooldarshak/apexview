@@ -40,11 +40,15 @@ internal class ProgressiveNetworkCapture(
     internal class Result(
         val epoch:Long,val sequence:Long,val track:Long,val rate:Pair<Int,Int>,
         val geometry:NativeClearArchiveJob.Geometry,val trial:PlanRProduction.Trial,
-        val earlyPictures:Int,val overlapMs:Long, private var bytes:ByteArray?
+        val earlyPictures:Int,val overlapMs:Long,private var initialization:ByteArray?,private var bytes:ByteArray?,
+        private var reservation:AutoCloseable?
     ):AutoCloseable {
-        fun matches(value:ByteArray)=bytes?.contentEquals(value)==true
+        fun matches(init:ByteArray,value:ByteArray)=initialization?.contentEquals(init)==true&&bytes?.contentEquals(value)==true
         fun take():ByteArray=checkNotNull(bytes).also{bytes=null}
-        override fun close(){bytes?.fill(0);bytes=null}
+        override fun close(){
+            try{initialization?.fill(0);initialization=null;bytes?.fill(0);bytes=null}
+            finally{reservation?.close();reservation=null}
+        }
     }
     internal inner class Feed(private val index:Int) {
         fun buffer(bytes:ByteArray)=register(index,bytes)
@@ -118,10 +122,18 @@ internal class ProgressiveNetworkCapture(
         }
         val owned=handle
         try{
-            val media=NativeProgressiveDownload.finish(owned)?:return null
-            if(!isCurrent()){media.fill(0);return null}
-            val overlap=if(firstPictureNs>0L&&lastArrivalNs>firstPictureNs)(lastArrivalNs-firstPictureNs)/1_000_000L else 0L
-            return Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,media)
+            val packet=NativeProgressiveDownload.finish(owned)?:return null
+            // A successful finish consumes the native handle. Keep the byte
+            // reservation with the returned result until publication or wipe.
+            handle=0L
+            try{
+                if(!isCurrent()||packet.size<5)return null
+                val initSize=ByteBuffer.wrap(packet).int
+                if(initSize<=0||initSize>=packet.size-4)return null
+                val overlap=if(firstPictureNs>0L&&lastArrivalNs>firstPictureNs)(lastArrivalNs-firstPictureNs)/1_000_000L else 0L
+                return Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,
+                    packet.copyOfRange(4,4+initSize),packet.copyOfRange(4+initSize,packet.size),reservation).also{reservation=null}
+            }finally{packet.fill(0)}
         }catch(error:RuntimeException){return null}
         catch(error:LinkageError){return null}
         finally{close()}
