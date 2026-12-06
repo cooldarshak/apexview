@@ -5,7 +5,7 @@ use crate::bmff::{Error, MAX_ATLAS_BYTES};
 use crate::clear_cmaf::{self, SlabNalSample};
 use crate::clear_slice::SlabPart;
 use crate::cmaf_init;
-use crate::cmaf_input::{Fragment, HevcConfiguration, Initialization, Sample, TrackContext};
+use crate::cmaf_input::{Fragment, FragmentLayout, HevcConfiguration, Initialization, Sample, TrackContext, prefix_layout};
 use crate::hevc_nal::NalUnits;
 use crate::hevc_output;
 use crate::hevc_parameters::Parameters;
@@ -345,71 +345,14 @@ impl Atlas {
         let mut output_bytes = 0usize;
         let mut can_gate_filter = self.own_seams;
         let rewrite_trace = crate::engine::NativeTrace::begin(c"PitwallNativePictures");
+        let mut incoming=Vec::new();
+        incoming.try_reserve_exact(self.sources.len()).map_err(|_|Error::Limit)?;
         for (index, source_sample) in reference.samples.iter().enumerate() {
-            let mut order: Option<Identity> = None;
-            for (feed, (source, fragment)) in self.sources.iter().zip(&fragments).enumerate() {
-                let incoming = &fragment.samples[index];
-                match_timing(source_sample, self.sources[0].timescale, incoming, source.timescale)?;
-                // Split before the mutable borrow: only earlier feeds contain
-                // this picture, and the first feed is the comparison reference.
-                let (earlier, current) = feed_slices.split_at_mut(feed);
-                let slices = &mut current[0];
-                let (leading_eos, trailing_eos) = source.slices_into(incoming, slices)?;
-                let first_slice = slices.first().ok_or(Error::Metadata)?;
-                let picture = first_slice.1.prefix.picture.ok_or(Error::Metadata)?;
-                if previous_end.is_none() && index == 0
-                    && (!(16..=21).contains(&picture.nal_type) || incoming.flags & 0x1_0000 != 0)
-                {
-                    return Err(Error::Unsupported);
-                }
-                if slices.iter().any(|(_, slice)| {
-                    slice.prefix.picture != Some(picture)
-                        || slice.references != first_slice.1.references
-                        || slice.prediction != first_slice.1.prediction
-                        || slice.prefix.no_output_of_prior != first_slice.1.prefix.no_output_of_prior
-                }) || earlier.first().is_some_and(|first| {
-                    first[0].1.prefix.picture != Some(picture)
-                        || first[0].1.references != first_slice.1.references
-                        || first[0].1.prediction != first_slice.1.prediction
-                        || first[0].1.prefix.no_output_of_prior != first_slice.1.prefix.no_output_of_prior
-                }) {
-                    return Err(Error::Metadata);
-                }
-                let eos = trackers[feed].take_end_of_sequence();
-                let position = trackers[feed].advance(
-                    picture,
-                    source.parameters.prefix.poc_lsb_bits,
-                    previous_end.is_none() && index == 0 || eos || leading_eos,
-                )?;
-                if trailing_eos { trackers[feed].end_of_sequence(); }
-                if order.is_some_and(|previous| previous != position) {
-                    return Err(Error::Timing);
-                }
-                order = Some(position);
-            }
-            for placement in &self.placements {
-                let Cell { feed, tile } = placement.cell;
-                let slices = &feed_slices[feed];
-                let index = slices.binary_search_by_key(&tile, |(index, _)| *index)
-                    .map_err(|_| Error::Metadata)?;
-                let slice = &slices[index].1;
-                let pps = &self.sources[feed].parameters.pps;
-                let gate = pps.tiles && pps.loop_across_tiles && pps.loop_across_slices &&
-                    slice.loop_filter_bit.is_some();
-                can_gate_filter &= gate;
-                let filter = if self.output.pps.loop_across_tiles {
-                    if !gate { return Err(Error::Metadata); }
-                    Some(slice.loop_filter_across_slices == Some(true))
-                } else { None };
-                let nal = self.output.rewrite_tile_into_slab(slice, placement.address, filter,
-                    header_slab, header_ceiling)?;
-                output_bytes = output_bytes
-                    .checked_add(nal.header.len() + nal.tail.len() + self.output_nal_prefix)
-                    .ok_or(Error::Limit)?;
-                if output_bytes > MAX_ATLAS_BYTES { return Err(Error::Limit); }
-                if output_bytes > output.len() { return Err(Error::Capacity); }
-                picture_parts.push(nal);
-            }
+            incoming.clear();
+            incoming.extend(fragments.iter().map(|f|f.samples[index]));
+            self.rewrite_picture(&incoming,*source_sample,previous_end.is_none()&&index==0,
+                trackers,&mut feed_slices,header_slab,header_ceiling,&mut can_gate_filter,
+                &mut output_bytes,output.len(),&mut picture_parts)?;
         }
         drop(rewrite_trace);
         if (standalone || self.output.pps.loop_across_tiles)
@@ -451,6 +394,199 @@ impl Atlas {
         )
         .ok_or(Error::Limit)?;
         Ok((size, end, can_gate_filter))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rewrite_picture<'b>(&self,incoming:&[Sample<'b>],incoming_reference:Sample<'b>,
+        first_picture:bool,trackers:&mut [Tracker;MAX_FEEDS],
+        feed_slices:&mut [Vec<(usize,Slice<'b>)>],header_slab:&mut Vec<u8>,
+        header_ceiling:usize,can_gate_filter:&mut bool,output_bytes:&mut usize,
+        output_limit:usize,picture_parts:&mut Vec<SlabPart<'b>>)->Result<(),Error>{
+        if incoming.len()!=self.sources.len(){return Err(Error::Metadata);}
+            let mut order: Option<Identity> = None;
+            for (feed, (source, incoming)) in self.sources.iter().zip(incoming.iter()).enumerate() {
+                match_timing(&incoming_reference, self.sources[0].timescale, incoming, source.timescale)?;
+                // Split before the mutable borrow: only earlier feeds contain
+                // this picture, and the first feed is the comparison reference.
+                let (earlier, current) = feed_slices.split_at_mut(feed);
+                let slices = &mut current[0];
+                let (leading_eos, trailing_eos) = source.slices_into(incoming, slices)?;
+                let first_slice = slices.first().ok_or(Error::Metadata)?;
+                let picture = first_slice.1.prefix.picture.ok_or(Error::Metadata)?;
+                if first_picture
+                    && (!(16..=21).contains(&picture.nal_type) || incoming.flags & 0x1_0000 != 0)
+                {
+                    return Err(Error::Unsupported);
+                }
+                if slices.iter().any(|(_, slice)| {
+                    slice.prefix.picture != Some(picture)
+                        || slice.references != first_slice.1.references
+                        || slice.prediction != first_slice.1.prediction
+                        || slice.prefix.no_output_of_prior != first_slice.1.prefix.no_output_of_prior
+                }) || earlier.first().is_some_and(|first| {
+                    first[0].1.prefix.picture != Some(picture)
+                        || first[0].1.references != first_slice.1.references
+                        || first[0].1.prediction != first_slice.1.prediction
+                        || first[0].1.prefix.no_output_of_prior != first_slice.1.prefix.no_output_of_prior
+                }) {
+                    return Err(Error::Metadata);
+                }
+                let eos = trackers[feed].take_end_of_sequence();
+                let position = trackers[feed].advance(
+                    picture,
+                    source.parameters.prefix.poc_lsb_bits,
+                    first_picture || eos || leading_eos,
+                )?;
+                if trailing_eos { trackers[feed].end_of_sequence(); }
+                if order.is_some_and(|previous| previous != position) {
+                    return Err(Error::Timing);
+                }
+                order = Some(position);
+            }
+            for placement in &self.placements {
+                let Cell { feed, tile } = placement.cell;
+                let slices = &feed_slices[feed];
+                let index = slices.binary_search_by_key(&tile, |(index, _)| *index)
+                    .map_err(|_| Error::Metadata)?;
+                let slice = &slices[index].1;
+                let pps = &self.sources[feed].parameters.pps;
+                let gate = pps.tiles && pps.loop_across_tiles && pps.loop_across_slices &&
+                    slice.loop_filter_bit.is_some();
+                *can_gate_filter &= gate;
+                let filter = if self.output.pps.loop_across_tiles {
+                    if !gate { return Err(Error::Metadata); }
+                    Some(slice.loop_filter_across_slices == Some(true))
+                } else { None };
+                let nal = self.output.rewrite_tile_into_slab(slice, placement.address, filter,
+                    header_slab, header_ceiling)?;
+                *output_bytes = output_bytes
+                    .checked_add(nal.header.len() + nal.tail.len() + self.output_nal_prefix)
+                    .ok_or(Error::Limit)?;
+                if *output_bytes > MAX_ATLAS_BYTES { return Err(Error::Limit); }
+                if *output_bytes > output_limit { return Err(Error::Capacity); }
+                picture_parts.push(nal);
+            }
+        Ok(())
+    }
+
+    /// Experimental, bounded append-only compositor. It does not publish a
+    /// fragment until every source completes and full container proof passes.
+    /// No JNI/decoder/DRM route is changed by this host experiment.
+    pub fn progressive(&self,lengths:&[usize],sequence:u32)->Result<ProgressiveAtlas<'_>,Error>{
+        if sequence==0||lengths.len()!=self.sources.len(){return Err(Error::Metadata);}
+        let sum=lengths.iter().try_fold(0usize,|sum,&n|{
+            if n==0||n>crate::bmff::MAX_BYTES{return Err(Error::Limit);}
+            sum.checked_add(n).ok_or(Error::Limit)
+        })?;
+        if sum>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+        let mut feeds=Vec::new();
+        feeds.try_reserve_exact(lengths.len()).map_err(|_|Error::Limit)?;
+        for &total in lengths{
+            let mut bytes=Vec::new();
+            bytes.try_reserve_exact(total).map_err(|_|Error::Limit)?;
+            feeds.push(ProgressiveFeed{bytes,total,layout:None});
+        }
+        Ok(ProgressiveAtlas{atlas:self,feeds,sequence,trackers:[Tracker::default();MAX_FEEDS],
+            samples:Vec::new(),payload:Vec::new(),can_gate_filter:self.own_seams,failed:false})
+    }
+}
+
+struct ProgressiveFeed{
+    bytes:Vec<u8>,total:usize,layout:Option<FragmentLayout>,
+}
+struct StagedSample{
+    range:std::ops::Range<usize>,duration:u32,flags:u32,cto:i32,
+}
+pub struct ProgressiveAtlas<'a>{
+    atlas:&'a Atlas,feeds:Vec<ProgressiveFeed>,sequence:u32,trackers:[Tracker;MAX_FEEDS],
+    samples:Vec<StagedSample>,payload:Vec<u8>,can_gate_filter:bool,failed:bool,
+}
+impl ProgressiveAtlas<'_>{
+    pub fn pictures_prepared(&self)->usize{self.samples.len()}
+
+    /// One feed's next bytes. Source bytes are append-only; never allow a
+    /// caller to replace already inspected samples or append beyond the entity.
+    pub fn push(&mut self,feed:usize,bytes:&[u8])->Result<(),Error>{
+        if self.failed{return Err(Error::Metadata);}
+        let result=self.push_inner(feed,bytes);
+        if result.is_err(){self.failed=true;}
+        result
+    }
+    fn push_inner(&mut self,feed:usize,bytes:&[u8])->Result<(),Error>{
+        let input=self.feeds.get_mut(feed).ok_or(Error::Metadata)?;
+        if bytes.len()>input.total-input.bytes.len(){return Err(Error::Extent);}
+        input.bytes.extend_from_slice(bytes);
+        if input.layout.is_none(){
+            input.layout=prefix_layout(&input.bytes,input.total,self.atlas.sources[feed].context)?;
+        }
+        if self.feeds.iter().any(|f|f.layout.is_none()){return Ok(());}
+        let reference=self.feeds[0].layout.as_ref().ok_or(Error::Metadata)?;
+        let count=reference.samples.len();
+        if self.feeds.iter().any(|f|f.layout.as_ref().unwrap().samples.len()!=count){
+            return Err(Error::Timing);
+        }
+        let work=self.atlas.sources.iter().map(|s|s.tiles.len()).sum::<usize>()+self.atlas.placements.len();
+        if count.saturating_mul(work)>MAX_SEGMENT_SLICES{return Err(Error::Limit);}
+        while self.samples.len()<count{
+            let index=self.samples.len();
+            if self.feeds.iter().any(|f|f.layout.as_ref().unwrap().samples[index].range.end>f.bytes.len()){
+                break;
+            }
+            let incoming=self.feeds.iter().map(|f|f.layout.as_ref().unwrap().samples[index].borrow(&f.bytes))
+                .collect::<Result<Vec<_>,_>>()?;
+            let mut slices=self.atlas.sources.iter().map(|_|Vec::new()).collect::<Vec<_>>();
+            let mut parts=Vec::new();
+            let mut headers=Vec::new();
+            let mut total=self.payload.len();
+            self.atlas.rewrite_picture(&incoming,incoming[0],index==0,&mut self.trackers,
+                &mut slices,&mut headers,MAX_ATLAS_BYTES,&mut self.can_gate_filter,
+                &mut total,MAX_ATLAS_BYTES,&mut parts)?;
+            let metadata_bytes=100usize.checked_add(count.checked_mul(16).ok_or(Error::Limit)?).ok_or(Error::Limit)?;
+            if total.checked_add(metadata_bytes).ok_or(Error::Limit)?>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+            // Experimental staging copies only the finished rewritten sample;
+            // no invalid or incomplete sample is ever exposed to a decoder.
+            let start=self.payload.len();
+            self.payload.try_reserve_exact(total-start).map_err(|_|Error::Limit)?;
+            if self.payload.capacity()>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+            let prefix=self.atlas.output_nal_prefix;
+            for part in parts{
+                let header=headers.get(part.header).ok_or(Error::Extent)?;
+                let n=header.len().checked_add(part.tail.len()).ok_or(Error::Limit)?;
+                if prefix<4&&n>=1usize<<(8*prefix){return Err(Error::Limit);}
+                let length=u32::try_from(n).map_err(|_|Error::Limit)?.to_be_bytes();
+                self.payload.extend_from_slice(&length[4-prefix..]);
+                self.payload.extend_from_slice(header);
+                self.payload.extend_from_slice(part.tail);
+            }
+            if self.payload.len()!=total{return Err(Error::Metadata);}
+            self.samples.try_reserve(1).map_err(|_|Error::Limit)?;
+            self.samples.push(StagedSample{range:start..total,duration:incoming[0].duration,
+                flags:incoming[0].flags,cto:i32::try_from(incoming[0].composition_offset).map_err(|_|Error::Timing)?});
+        }
+        Ok(())
+    }
+
+    /// Full input proof remains mandatory, even though picture work happened
+    /// earlier. Invalid/truncated input leaves the caller output untouched.
+    pub fn finish(self,output:&mut [u8])->Result<usize,Error>{
+        if self.failed||self.feeds.iter().any(|f|f.bytes.len()!=f.total){return Err(Error::Extent);}
+        if self.atlas.output.pps.loop_across_tiles!=self.can_gate_filter{return Err(Error::Metadata);}
+        for (source,feed) in self.atlas.sources.iter().zip(&self.feeds){
+            let proof=Fragment::parse_with_context(&feed.bytes,source.context)?;
+            let layout=feed.layout.as_ref().ok_or(Error::Metadata)?;
+            if proof.decode_time!=layout.decode_time||proof.samples.len()!=self.samples.len()||
+                proof.samples.len()!=layout.samples.len(){return Err(Error::Timing);}
+            for (sample,extent) in proof.samples.iter().zip(&layout.samples){
+                if *sample!=extent.borrow(&feed.bytes)?{return Err(Error::Metadata);}
+            }
+        }
+        let decode_time=self.feeds[0].layout.as_ref().ok_or(Error::Metadata)?.decode_time;
+        let samples=self.samples.iter().map(|s|clear_cmaf::Sample{
+            data:&self.payload[s.range.clone()],duration:s.duration,flags:s.flags,cto:s.cto,
+        }).collect::<Vec<_>>();
+        let required=clear_cmaf::size(&samples).ok_or(Error::Limit)?;
+        if output.len()<required{return Err(Error::Capacity);}
+        clear_cmaf::write(self.atlas.track,self.sequence,decode_time as u64,&samples,output).ok_or(Error::Limit)
     }
 }
 

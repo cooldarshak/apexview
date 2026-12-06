@@ -4209,6 +4209,21 @@ class AppState(
                 throw kotlinx.coroutines.CancellationException("Rolling selection superseded")
         }
         val measuredStartupLead=app.apexview.tiled.RollingStartupLead()
+        val keepRenderedRollingFallback=settings.decoderMode==DecoderMode.SINGLE&&
+            protectedCompositionHost==null&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
+            audioMaster.audible&&audioMaster.feed.hasRenderedFirstFrame&&
+            audioMaster.feed.activeVideoDecoderCount==1&&observedActiveVideoDecoders==1
+        fun retainRollingFallback():Boolean{
+            if(!keepRenderedRollingFallback||settings.decoderMode!=DecoderMode.SINGLE||
+                protectedCompositionHost!=null||castingActive||castPlaybackHandedOff||
+                audioMaster !in tiles||!audioMaster.audible)return false
+            singleDecoderFallbackTileId=audioMaster.id
+            applyVideoBudget()
+            selectedTiles.filter{it in tiles}.forEach{
+                it.feed.player.playWhenReady=playing&&it===audioMaster
+            }
+            return true
+        }
         var lastSnapshot: F1DashFeedCapture.Snapshot? = null
         var releasedCount = 0
         var playback = "PREFLIGHT"
@@ -4265,7 +4280,10 @@ class AppState(
             layoutRequest++
         }
         selectedTiles.forEach { android.util.Log.i("ApexviewPlaybackOffer", it.feed.sourceStream.offerDiagnostic) }
-        selectedTiles.forEach { it.feed.player.playWhenReady = false }
+        if(!retainRollingFallback()){
+            selectedTiles.forEach { it.feed.player.playWhenReady = false }
+        }else android.util.Log.i("ApexviewSingleDecoder",
+            "ROLLING_PREFLIGHT_RENDERED_FALLBACK retained=true activeVideoDecoders=1")
         archiveCompositionStarting = true
         diagnostics()
         message = SINGLE_DECODER_ACTIVATING
@@ -4376,6 +4394,19 @@ class AppState(
                     },
                     releaseSources = {
                         validateSelection()
+                        // Freeze at the real ownership boundary, not at the
+                        // start of a potentially slow network/validation phase.
+                        // Never hand off if the advancing source has outrun
+                        // the validated protected window during final proof.
+                        if(keepRenderedRollingFallback){
+                            audioMaster.feed.player.playWhenReady=false
+                            val clockUs=Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L),1000L)
+                            val durationUs=audioMaster.feed.player.duration.takeIf{it>0L}
+                                ?.let{Math.multiplyExact(it,1000L)}
+                            if(!ArchiveBufferPolicy.ready(lastSnapshot?.outputTiming,clockUs,durationUs,
+                                    minimumLeadUs=measuredStartupLead.minimumUs(playbackSpeed)))
+                                throw IOException("Prepared rolling window no longer covers the handoff clock")
+                        }
                         compositionHandoffOwner = capture
                         val decodersBefore = selectedTiles.sumOf { it.feed.activeVideoDecoderCount }
                         selectedTiles.forEach { tile ->
@@ -4449,6 +4480,7 @@ class AppState(
                         // after orientation changes and repeated seek/restarts.
                         recordProtectedRenditions(labels, window.sourceGeometry)
                         protectedRollingScene = ProtectedRollingScene(labels.toList(), scene)
+                        singleDecoderFallbackTileId=null
                         android.util.Log.i("ApexviewSingleDecoder",
                             "F1_SCENE_UI_ACTIVATED path=PROTECTED_ARCHIVE sources=${labels.size} atlas=${scene.atlasWidth}x${scene.atlasHeight} " +
                                 "hostRegistered=true view=FULL_CANVAS windowMapping=SOURCE_RECTS")
@@ -4568,8 +4600,10 @@ class AppState(
                 }
                 decoderMode = settings.decoderMode
                 singleDecoderFailure = terminalReason
-                selectedTiles.forEach { it.feed.player.playWhenReady = false }
-                applyVideoBudget()
+                if(!retainRollingFallback()){
+                    selectedTiles.forEach { it.feed.player.playWhenReady = false }
+                    applyVideoBudget()
+                }
                 playback = "FAILED"
                 diagnostics()
                 android.util.Log.w("ApexviewSingleDecoder", "F1_COMPOSITION_FAILED $evidence activeVideoDecoders=$observedActiveVideoDecoders reason=${DiagnosticRedaction.redact(terminalReason.orEmpty())}")

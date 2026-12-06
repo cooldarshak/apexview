@@ -41,12 +41,16 @@ async fn fetch(client:Client,url:Url,protocol:Version,etag:String,
                start:usize,end:usize,ranged:bool)->Result<Part>{
     let expected=end-start+1;
     let now=Instant::now();
-    let mut request=client.get(url).header(ACCEPT_ENCODING,"identity");
+    let mut request=client.get(url).version(protocol).header(ACCEPT_ENCODING,"identity");
     if ranged {
         request=request.header(RANGE,format!("bytes={start}-{end}")).header(IF_MATCH,etag.as_str());
     }
     let mut response=request.send().await?;
-    require(response.version()==protocol,"negotiated protocol differs from requested protocol")?;
+    if response.version()!=protocol {
+        return Err(io::Error::other(format!("requested {:?}, actual {:?}",protocol,response.version())).into());
+    }
+    require(response.headers().get("x-pitwall-fixture-http").and_then(|h|h.to_str().ok())
+        ==Some(protocol_name(protocol)),"server-observed protocol differs")?;
     require(response.status()==if ranged{StatusCode::PARTIAL_CONTENT}else{StatusCode::OK},
         "unexpected HTTP status")?;
     require(response.headers().get(ETAG).and_then(|h|h.to_str().ok())==Some(etag.as_str()),

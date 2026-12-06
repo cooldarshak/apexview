@@ -51,7 +51,8 @@ async def app(scope, receive, send):
     await send({"type": "http.response.start", "status": status,
                 "headers": [(b"content-length", str(end-start+1).encode()),
                             (b"etag", ETAG), (b"accept-ranges", b"bytes"),
-                            (b"cache-control", b"no-store")] + extra})
+                            (b"cache-control", b"no-store"),
+                            (b"x-pitwall-fixture-http", scope["http_version"].encode())] + extra})
     for at in range(start, end + 1, CHUNK):
         stop = min(end + 1, at + CHUNK)
         event = {"type": "http.response.body", "body": PAYLOAD[at:stop],

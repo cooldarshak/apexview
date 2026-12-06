@@ -302,6 +302,31 @@ fn compose(
             fragment, expected,
             "native fragment {index} differs from JVM in {input:?}"
         );
+        let lengths=fragments.each_ref().map(Vec::len);
+        let mut progressive=atlas.progressive(&lengths,sequence).unwrap();
+        let mut offsets=[0usize;2];
+        let mut before_eof=0usize;
+        while offsets!=lengths{
+            for feed in 0..2{
+                let stop=(offsets[feed]+if feed==0{8191}else{4093}).min(lengths[feed]);
+                if stop>offsets[feed]{
+                    progressive.push(feed,&fragments[feed][offsets[feed]..stop]).unwrap();
+                    offsets[feed]=stop;
+                    if offsets!=lengths{before_eof=before_eof.max(progressive.pictures_prepared());}
+                }
+            }
+        }
+        assert!(before_eof>0,"progressive proof must perform picture work before complete input");
+        let mut staged=vec![0;expected.len()];
+        assert_eq!(progressive.finish(&mut staged).unwrap(),expected.len());
+        assert_eq!(staged,expected,"progressive native output differs from JVM");
+        let mut truncated=atlas.progressive(&lengths,sequence).unwrap();
+        truncated.push(0,&fragments[0]).unwrap();
+        truncated.push(1,&fragments[1][..lengths[1]-1]).unwrap();
+        staged.fill(0xaa);
+        assert!(truncated.finish(&mut staged).is_err());
+        assert!(staged.iter().all(|&b|b==0xaa));
+        println!("PLAN_R_PROGRESSIVE_NATIVE beforeEofPictures={before_eof} totalPictures={samples_per_fragment} parity=EXACT");
         // Independent encoded cases (single slice, 2x2, mixed resolutions).
         // Check repeated protected clear-prefix batches with exact-key cache
         // reuse and explicit invalidation; inputs here are entirely clear.

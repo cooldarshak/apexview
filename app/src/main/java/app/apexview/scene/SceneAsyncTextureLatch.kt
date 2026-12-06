@@ -66,6 +66,7 @@ internal class SceneAsyncTextureLatch private constructor(
     private var last = 0L
     private var retryPosted = false
     private var retrySince = 0L
+    private val drainPolicy=SceneFenceDrainPolicy()
     private var notifications = 0L
     private var latches = 0L
     private var coalesced = 0L
@@ -122,20 +123,26 @@ internal class SceneAsyncTextureLatch private constructor(
         try {
             val event = access.worker {
                 if (closed || faulted) return@worker null
-                if (last <= discardedAtNs) { pending = 0L; retrySince = 0L; return@worker null }
+                if (last <= discardedAtNs) {
+                    pending=0L;retrySince=0L;drainPolicy.complete()
+                    return@worker null
+                }
                 sampled?.let { fence ->
                     when (EGL15.eglClientWaitSync(display, fence, 0, 0L)) {
                         EGL15.EGL_TIMEOUT_EXPIRED -> {
                             val now = System.nanoTime()
                             if (retrySince == 0L) { retrySince = now; fenceWaits++ }
                             check(now - retrySince < 1_000_000_000L) { "GPU sampling fence did not complete" }
-                            retryPosted = worker.postDelayed(retry, 1L)
+                            // A local redraw must not replace the sampled
+                            // fence while this newer decoder image is waiting.
+                            retryPosted = worker.postDelayed(retry,drainPolicy.onFencePending(now))
                             check(retryPosted)
                             return@worker null
                         }
                         EGL15.EGL_CONDITION_SATISFIED -> {
                             check(EGL15.eglDestroySync(display, fence))
                             sampled = null
+                            drainPolicy.complete()
                         }
                         else -> error("GPU sampling fence wait failed")
                     }
@@ -183,7 +190,9 @@ internal class SceneAsyncTextureLatch private constructor(
 
     /** Local display only. Null is contention, not an absent/new image. */
     fun trySample(transform:FloatArray,draw:()->Unit):Long?=
-        access.render(0L){sampleLocked(transform,draw)}
+        access.render(0L){
+            if(!drainPolicy.localMaySample())null else sampleLocked(transform,draw)
+        }
 
     private fun sampleLocked(transform:FloatArray,draw:()->Unit):Long {
         if (closed || faulted) throw Fault(IllegalStateException("Independent decoder texture is unavailable"))
@@ -218,7 +227,10 @@ internal class SceneAsyncTextureLatch private constructor(
     /** Preserve fences when invalidating a source epoch. A newly latched
      * image is required before the next output-ready acknowledgement. */
     fun discard() {
-        renderAccess { image = false; discardedAtNs = System.nanoTime() }
+        renderAccess {
+            image=false;discardedAtNs=System.nanoTime()
+            drainPolicy.complete()
+        }
     }
 
     override fun close() {

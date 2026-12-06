@@ -233,6 +233,21 @@ jobs:
           path: ${{ runner.temp }}/m66-evidence
           if-no-files-found: warn
 
+  plan_r_progressive_native_proof:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && inputs.rust_feed_matrix_proof == false && inputs.rust_adaptive_proof == false && (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && !inputs.resume_run_id }}
+    name: Native progressive clear-CMAF unit proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify shared Rust parser and compile all fixture binaries
+        run: |
+          set -euo pipefail
+          cd native/architecture-g
+          rustup toolchain install 1.91.0 --profile minimal
+          cargo +1.91.0 test --locked
+          cargo +1.91.0 check --locked --bins
+
   plan_r_transport_proof:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && inputs.rust_feed_matrix_proof == false && inputs.rust_adaptive_proof == false && (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && !inputs.resume_run_id }}
     name: Native Rust HTTP 1.1 / 2 / 3 and exact range comparison
@@ -359,6 +374,7 @@ jobs:
             --tests app.apexview.tiled.ArchiveAheadFetchTest \
             --tests app.apexview.tiled.CmafStreamingFramingTest \
             --tests app.apexview.scene.SceneAcquireFenceOrderTest \
+            --tests app.apexview.scene.SceneFenceDrainPolicyTest \
             --tests app.apexview.scene.SceneFrameDemandTest \
             --tests app.apexview.tiled.HevcClearCmafGridComposerTest \
             --tests app.apexview.tiled.FiniteArchiveMetadataReuseTest \

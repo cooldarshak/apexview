@@ -283,13 +283,50 @@ fn parse_tfdt(view: BoxView<'_>) -> Result<i64, Error> {
     Ok(time)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SampleExtent {
+    pub range: std::ops::Range<usize>,
+    pub duration: u32,
+    pub flags: u32,
+    pub composition_offset: i64,
+    pub decode_time: i64,
+    pub presentation_time: i64,
+}
+impl SampleExtent {
+    pub fn borrow<'a>(&self, bytes: &'a [u8]) -> Result<Sample<'a>,Error> {
+        Ok(Sample {
+            bytes: bytes.get(self.range.clone()).ok_or(Error::Extent)?,
+            duration:self.duration,flags:self.flags,composition_offset:self.composition_offset,
+            decode_time:self.decode_time,presentation_time:self.presentation_time,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FragmentLayout {
+    pub decode_time:i64,
+    pub samples:Vec<SampleExtent>,
+}
+
 fn parse_trun<'a>(
     view: BoxView<'_>,
     moof_offset: usize,
     mdat: BoxView<'a>,
-    mut decode_time: i64,
+    decode_time: i64,
     defaults: Defaults,
 ) -> Result<Vec<Sample<'a>>, Error> {
+    let end=mdat.payload_offset.checked_add(mdat.payload.len()).ok_or(Error::Extent)?;
+    parse_trun_mapped(view,moof_offset,mdat.payload_offset,end,decode_time,defaults,|mut sample|{
+        sample.range.start-=mdat.payload_offset;
+        sample.range.end-=mdat.payload_offset;
+        sample.borrow(mdat.payload)
+    })
+}
+
+fn parse_trun_mapped<T>(
+    view: BoxView<'_>, moof_offset:usize, mdat_start:usize, mdat_end:usize,
+    mut decode_time:i64, defaults:Defaults, mut map:impl FnMut(SampleExtent)->Result<T,Error>,
+)->Result<Vec<T>,Error>{
     const DATA_OFFSET: u32 = 1;
     const FIRST_FLAGS: u32 = 4;
     const DURATION: u32 = 0x100;
@@ -313,13 +350,9 @@ fn parse_trun<'a>(
     let offset = moof_offset
         .checked_add_signed(run.i32()? as isize)
         .ok_or(Error::Extent)?;
-    let start = offset
-        .checked_sub(mdat.payload_offset)
-        .ok_or(Error::Extent)?;
-    // One traf, one trun, no explicit base-data-offset: the source
-    // run resolves against its moof. A leading unreferenced mdat range is
-    // allowed by the reference; trailing bytes and out-of-range samples are not.
-    let mut payload = Reader::new(mdat.payload.get(start..).ok_or(Error::Extent)?);
+    if offset<mdat_start||offset>mdat_end{return Err(Error::Extent);}
+    // Exact run extent. Allow leading padding, never trailing or out-of-range data.
+    let mut cursor=offset;
     let first_flags = if flags & FIRST_FLAGS != 0 {
         Some(run.u32()?)
     } else {
@@ -348,25 +381,88 @@ fn parse_trun<'a>(
         if size == 0 || duration == 0 {
             return Err(Error::Metadata);
         }
-        let bytes = payload.take(size as usize)?;
+        let end=cursor.checked_add(size as usize).ok_or(Error::Extent)?;
+        if end>mdat_end{return Err(Error::Extent);}
+        let range=cursor..end;
+        cursor=end;
         let presentation_time = decode_time
             .checked_add(composition_offset)
             .ok_or(Error::Timing)?;
-        samples.push(Sample {
-            bytes,
+        samples.push(map(SampleExtent {
+            range,
             duration,
             flags: sample_flags,
             composition_offset,
             decode_time,
             presentation_time,
-        });
+        })?);
         decode_time = decode_time
             .checked_add(i64::from(duration))
             .ok_or(Error::Timing)?;
     }
     run.finish()?;
-    payload.finish()?;
+    if cursor!=mdat_end{return Err(Error::Extent);}
     Ok(samples)
+}
+
+/// Progressive experiment admits only a bounded complete moof followed by
+/// one final, explicitly sized mdat. No size-zero, trailing boxes, encryption
+/// metadata or speculative sample extents. The caller retains exact input.
+pub(crate) fn prefix_layout(bytes:&[u8],total:usize,track:TrackContext)
+    ->Result<Option<FragmentLayout>,Error>{
+    if total==0||total>MAX_BYTES||bytes.len()>total{return Err(Error::Limit);}
+    let mut at=0usize;
+    let mut moof=None;
+    let mut count=0usize;
+    loop{
+        if at==total{return Err(Error::Metadata);}
+        let remaining=&bytes[at..];
+        if remaining.len()<8{return Ok(None);}
+        count+=1;
+        if count>20_000{return Err(Error::Limit);}
+        let short=u32::from_be_bytes(remaining[..4].try_into().unwrap());
+        let kind:[u8;4]=remaining[4..8].try_into().unwrap();
+        let (size,header)=match short{
+            0=>return Err(Error::Unsupported),
+            1=>{
+                if remaining.len()<16{return Ok(None);}
+                (usize::try_from(u64::from_be_bytes(remaining[8..16].try_into().unwrap()))
+                    .map_err(|_|Error::Extent)?,16)
+            }
+            _=>(short as usize,8)
+        };
+        let end=at.checked_add(size).ok_or(Error::Extent)?;
+        if size<header||end>total{return Err(Error::Extent);}
+        let payload_at=at+header;
+        if &kind==b"mdat"{
+            let moof:BoxView<'_>=moof.ok_or(Error::Metadata)?;
+            if end!=total{return Err(Error::Unsupported);}
+            let traf=moof.children().require(b"traf")?;
+            // Validate optional source sequence as in the full parser.
+            if let Some(mfhd)=moof.children().optional(b"mfhd")?{
+                let mut movie=Reader::new(mfhd.payload);
+                if movie.full()? != (0,0){return Err(Error::Unsupported);}
+                movie.u32()?;movie.finish()?;
+            }
+            let children=traf.children();
+            let defaults=parse_tfhd(children.clone().require(b"tfhd")?,track)?;
+            let decode_time=parse_tfdt(children.clone().require(b"tfdt")?)?;
+            let trun=children.require(b"trun")?;
+            let samples=parse_trun_mapped(trun,moof.offset,payload_at,end,decode_time,defaults,Ok)?;
+            return Ok(Some(FragmentLayout{decode_time,samples}));
+        }
+        match &kind{
+            b"moof" if moof.is_none()=>(),
+            b"styp"|b"sidx"|b"emsg"|b"prft"|b"free"=>(),
+            b"senc"|b"saiz"|b"saio"|b"sbgp"|b"sgpd"|b"pssh"|b"uuid"=>return Err(Error::Protected),
+            _=>return Err(Error::Unsupported),
+        }
+        if end>bytes.len(){return Ok(None);}
+        if &kind==b"moof"{
+            moof=Some(BoxView{kind,offset:at,payload_offset:payload_at,payload:&bytes[payload_at..end]});
+        }
+        at=end;
+    }
 }
 
 fn sample_field(
@@ -490,6 +586,31 @@ mod tests {
             parsed.samples[0].bytes.as_ptr(),
             data[data.len() - 9..].as_ptr()
         );
+    }
+
+    #[test]
+    fn progressive_layout_exposes_only_complete_samples_and_matches_full_parser(){
+        let initialization=initialization();
+        let init=Initialization::parse(&initialization).unwrap();
+        let data=fragment(90_000);
+        let full=Fragment::parse(&data,&init).unwrap();
+        let mut found=false;
+        for end in 0..=data.len(){
+            if let Some(layout)=prefix_layout(&data[..end],data.len(),init.fragment_context()).unwrap(){
+                found=true;
+                assert_eq!(layout.decode_time,full.decode_time);
+                assert_eq!(layout.samples.len(),full.samples.len());
+                for (extent,sample) in layout.samples.iter().zip(&full.samples){
+                    if extent.range.end<=end{
+                        assert_eq!(extent.borrow(&data[..end]).unwrap(),*sample);
+                    }else{assert_eq!(extent.borrow(&data[..end]),Err(Error::Extent));}
+                }
+                if end<data.len(){assert!(layout.samples.last().unwrap().range.end>end);}
+            }
+        }
+        assert!(found);
+        assert!(prefix_layout(&data[..data.len()-1],data.len()-1,init.fragment_context()).is_err());
+        assert!(prefix_layout(&data,data.len()+1,init.fragment_context()).is_err());
     }
 
     #[test]
