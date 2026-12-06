@@ -1623,6 +1623,23 @@ class FeedPlayer(
     internal fun prioritizeArchiveSeek(positionMs: Long) { archiveVodSession?.prioritizeSeek(positionMs) }
     internal fun updateArchiveThermalStatus(status: Int) { archiveVodSession?.updateThermalStatus(status) }
 
+    internal val isParkedArchiveProgramme get() = parkedForArchive && player.mediaItemCount == 0
+
+    /** Fetch the ordinary playlist/timeline while the finite atlas still owns
+     * presentation. No ordinary video, audio or captions may become selected.
+     * The caller owns this preparation until a validated handoff or re-parking. */
+    internal fun warmParkedArchiveProgramme(positionMs:Long) {
+        check(isParkedArchiveProgramme && archiveVodSession==null &&
+            protectedLiveDashSource==null && !remotePlaybackSuspended &&
+            activeVideoDecoderCount==0)
+        player.playWhenReady=false
+        setAudible(false)
+        player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).build()
+        stopProtectedComposedPlayback(positionMs,playWhenReady=false,enableVideo=false)
+        setProtectedCompositionVideoRole(false,1,1)
+    }
+
     /** Drop the original loaders/audio as well as video once all source decoders are released. */
     internal fun suspendForArchiveComposition() {
         archiveForwardBuffers.reset(false)
@@ -1894,9 +1911,9 @@ class FeedPlayer(
     fun windowStartMs(): Long? {
         archiveVodSession?.let { return it.archiveStartTimeMs }
         val timeline = player.currentTimeline
-        if (timeline.isEmpty) return null
+        if (timeline.isEmpty || player.currentMediaItemIndex !in 0 until timeline.windowCount) return null
         val window = timeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-        if (window.windowStartTimeMs == C.TIME_UNSET) return null
+        if (window.isPlaceholder || window.windowStartTimeMs == C.TIME_UNSET) return null
         return window.windowStartTimeMs
     }
 

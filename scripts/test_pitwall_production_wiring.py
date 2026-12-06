@@ -767,11 +767,34 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_receiver_authorizes_before_retiring_existing_decoder(self):
+        prefix="app/src/main/java/app/apexview/"
+        receiver=contents(prefix+"cast/local/PitwallReceiverActivity.kt")
+        play=receiver.split("private fun play(body: JSONObject)",1)[1].split("private fun selectNativeAudio(",1)[0]
+        self.assertIn("val retainPrevious=active&&player!=null&&renderingReported",play)
+        self.assertIn("pendingAuthorization!==candidate",play)
+        self.assertLess(play.index("owned=ReceiverWidevine.authorize"),play.index("loadingJob=null // Do not cancel"))
+        self.assertLess(play.index("loadingJob=null // Do not cancel"),play.index("beginRequestedLoad(nextBody"))
+        self.assertIn("player?.pause()",play)
+        self.assertIn("pendingLoad.seek(target)",receiver)
+        self.assertIn("if(previous!=null&&!playerReleased)receiverRetirementUnverified=true",receiver)
+        self.assertIn("check(player==null&&!receiverRetirementUnverified)",receiver)
+        status=receiver.split("private fun sendPlayback()",1)[1].split("private fun stopPlayback()",1)[0]
+        self.assertLess(status.index("pendingAuthorization?.let"),status.index("val current = player"))
+        self.assertIn('.put("playbackId",pendingLoad.id)',status)
+        self.assertIn('.put("buffering",true)',status)
+
     def test_plan_r_finite_to_rolling_preflight_keeps_exact_fixed_clock(self):
         app=contents("app/src/main/java/app/apexview/AppState.kt")
         rolling=app.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
         self.assertIn("candidate.feed.archiveSceneSession?.sourceLabels == labels",rolling)
         self.assertIn("feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.DASH }",rolling)
+        self.assertIn("previousProgramme.feed.isParkedArchiveProgramme",rolling)
+        self.assertIn("audioMaster.feed.warmParkedArchiveProgramme(preflightClock().currentPosition",rolling)
+        self.assertIn("GrowingHlsHandoffClock.reference(",rolling)
+        self.assertIn("validateGrowingClock()",rolling)
+        self.assertIn("if(retainGrowingFinite&&warmedProgramme&&tile===audioMaster)",rolling)
+        self.assertIn("audioMaster.feed.suspendForArchiveComposition()",rolling)
         self.assertIn("previousFiniteFeed?.archiveSceneSession === previousFiniteSession",rolling)
         self.assertIn("val captureClockMs = preflightClock().currentPosition",rolling)
         self.assertIn("val observedClockMs = preflightClock().currentPosition",rolling)

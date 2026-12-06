@@ -959,6 +959,7 @@ class AppState(
     private fun returnCastPlayback() {
         if (!castPlaybackHandedOff) return
         val target = remoteCastClock.positionMs()
+        val receiverOrigin=remoteWallClockBaseMs ?: castSourceWallClockBaseMs
         val returning=tiles.toList()
         val finiteHost=protectedCompositionHost?.takeIf{singleDecoderSceneActive}
         val single=settings.decoderMode==DecoderMode.SINGLE
@@ -977,7 +978,7 @@ class AppState(
             if(single&&returning.size>=2)it.feed.setProtectedCompositionVideoRole(false,1,1)
             else it.feed.clearProtectedCompositionVideoRole()
             val localTarget=app.apexview.cast.local.ReceiverTimeline.restorePosition(
-                remoteWallClockBaseMs,target,it.feed.windowStartMs())
+                receiverOrigin,target,it.feed.windowStartMs())
             if(finiteHost==null||it===finiteHost)it.feed.seekFromControls(localTarget)
         }
         if(single&&finiteHost==null)singleDecoderFallbackTileId=fallback
@@ -1953,10 +1954,12 @@ class AppState(
         val socket = localConnection?.socket ?: return
         val clock = leaderTile()?.feed ?: selected.first().feed
         val live = selected.any { it.contentId in knownLiveContentIds || it.feed.player.isCurrentMediaItemLive }
-        val windowOffset = if (clock.player.currentTimeline.isEmpty) 0L else clock.player.currentTimeline
-            .getWindow(clock.player.currentMediaItemIndex, androidx.media3.common.Timeline.Window()).positionInFirstPeriodMs
+        val sourceTimeline=clock.player.currentTimeline
+        val sourceIndex=clock.player.currentMediaItemIndex
+        val windowOffset = if (sourceTimeline.isEmpty || sourceIndex !in 0 until sourceTimeline.windowCount) 0L
+            else sourceTimeline.getWindow(sourceIndex, Timeline.Window()).takeUnless{it.isPlaceholder}?.positionInFirstPeriodMs?:0L
         val localWindowUtc = clock.windowStartMs()
-        val windowUtc = (if (castPlaybackHandedOff) remoteWallClockBaseMs else null) ?: localWindowUtc
+        val windowUtc = (if (castPlaybackHandedOff) remoteWallClockBaseMs ?: castSourceWallClockBaseMs else null) ?: localWindowUtc
         val dashOffset = if (live && localWindowUtc != null && windowUtc != null) localWindowUtc - windowOffset - windowUtc else -windowOffset
         val hlsOffset = windowUtc?.let { -it } ?: clock.wallClockMs()?.let { clock.player.currentPosition - it } ?: 0L
         val audio = selected.firstOrNull { it.audible } ?: selected.first()
@@ -4550,17 +4553,21 @@ class AppState(
             F1DashFeedCapture.Feed(label, tile.feed.sourceStream.url,
                 qualityFor(tile).targetHeight.takeIf { height -> height > 0 })
         }
-        // A finite replay host may continue to render during preparation of
-        // the exact fixed-clock DASH replacement. Growing HLS still needs an
-        // independently admitted ordinary programme timeline; do not infer it
-        // from a finite atlas or open a second video decoder.
+        // Retain the existing finite decoder while preparing either the exact
+        // fixed-clock DASH replacement or a real ordinary HLS programme timeline.
+        // HLS cannot borrow the finite atlas's clock without independent PDT proof.
+        val fixedDash = feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.DASH }
+        val growingHlsCandidate = feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.HLS }
+        val previousProgramme = selectedTiles.singleOrNull { it.audible }
         val previousFiniteHost = protectedCompositionHost?.takeIf { candidate ->
             singleDecoderSceneActive && settings.decoderMode == DecoderMode.SINGLE &&
                 candidate in selectedTiles && candidate.feed.hasRenderedFirstFrame &&
                 candidate.feed.activeVideoDecoderCount == 1 && observedActiveVideoDecoders == 1 &&
                 candidate.feed.archiveSceneSession?.sourceLabels == labels &&
-                selectedTiles.count { it.audible } == 1 &&
-                feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.DASH } &&
+                previousProgramme != null &&
+                (fixedDash || growingHlsCandidate && previousProgramme !== candidate &&
+                    previousProgramme.feed.isParkedArchiveProgramme &&
+                    candidate.feed.archiveSceneSession?.archiveStartTimeMs?.let { it > 0L } == true) &&
                 !archiveCompositionStarting && compositionHandoffOwner == null &&
                 !castingActive && !castBusy && !castPlaybackHandedOff &&
                 !externalDisplayActive && !externalDisplayRequested &&
@@ -4568,14 +4575,17 @@ class AppState(
         }
         val previousFiniteFeed = previousFiniteHost?.feed
         val previousFiniteSession = previousFiniteFeed?.archiveSceneSession
-        val previousProgramme = selectedTiles.firstOrNull { it.audible }
+        val previousProgrammeFeed = previousProgramme?.feed
+        val retainGrowingFinite = previousFiniteHost != null && growingHlsCandidate && !fixedDash
+        var warmedProgramme = false
         var finiteTransitionRetired = false
         var frozenFinitePosition: Long? = null
         fun ownsFiniteFallback(): Boolean = previousFiniteHost != null &&
             !finiteTransitionRetired && protectedCompositionHost === previousFiniteHost &&
             singleDecoderSceneActive && previousFiniteHost.feed === previousFiniteFeed &&
             previousFiniteFeed?.archiveSceneSession === previousFiniteSession &&
-            previousProgramme?.audible == true && !castingActive && !castBusy &&
+            previousProgramme?.audible == true && previousProgramme.feed === previousProgrammeFeed &&
+            !castingActive && !castBusy &&
             !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
             !replayClipRunning && !replayClipRequested
         if (singleDecoderSceneActive && previousFiniteHost == null)
@@ -4591,6 +4601,12 @@ class AppState(
         // player's timeline, not an inferred session start or the wall clock.
         // The capture rejects missing or shifted origins without publishing video.
         fun growingReference(): app.apexview.tiled.GrowingHlsClock.Reference? {
+            if(retainGrowingFinite && !finiteTransitionRetired) {
+                if(!warmedProgramme)return null
+                return app.apexview.tiled.GrowingHlsHandoffClock.reference(
+                    audioMaster.feed.sourceStream.profileLabel,
+                    previousFiniteSession?.archiveStartTimeMs,audioMaster.feed.windowStartMs())
+            }
             val player = audioMaster.feed.player
             val timeline = player.currentTimeline
             val index = player.currentMediaItemIndex
@@ -4645,6 +4661,10 @@ class AppState(
                 throw kotlinx.coroutines.CancellationException("Rolling selection superseded")
             if (previousFiniteHost != null && !finiteTransitionRetired && !ownsFiniteFallback())
                 throw kotlinx.coroutines.CancellationException("Retained finite programme superseded")
+        }
+        fun validateGrowingClock() {
+            if(retainGrowingFinite&&!finiteTransitionRetired&&growingReference()==null)
+                throw IOException("Ordinary HLS programme clock differs from the retained finite scene")
         }
         val measuredStartupLead=app.apexview.tiled.RollingStartupLead()
         val rollingPublication=app.apexview.tiled.RollingPublicationVersion()
@@ -4774,6 +4794,25 @@ class AppState(
                 startup.start(
                     preflight = {
                         validateSelection()
+                        if(retainGrowingFinite){
+                            check(ownsFiniteFallback() && audioMaster===previousProgramme &&
+                                audioMaster.feed===previousProgrammeFeed)
+                            warmedProgramme=true
+                            audioMaster.feed.warmParkedArchiveProgramme(preflightClock().currentPosition.coerceAtLeast(0L))
+                            // Wait on actual Media3 timeline availability, not a fabricated
+                            // manifest origin or a new video decoder. Previous scene plays.
+                            val originReady=kotlinx.coroutines.withTimeoutOrNull(8_000L){
+                                while(audioMaster.feed.windowStartMs()==null){
+                                    validateSelection()
+                                    audioMaster.feed.problem?.let{throw IOException("HLS programme timeline unavailable: $it")}
+                                    kotlinx.coroutines.delay(25L)
+                                }
+                                true
+                            }==true
+                            if(!originReady)throw IOException("HLS programme timeline not ready; previous finite scene retained")
+                            validateSelection()
+                            validateGrowingClock()
+                        }
                         // Registration shares the protected composition monitor.
                         // It must occur after the previous capture drains, off UI.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
@@ -4785,6 +4824,7 @@ class AppState(
                         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
                         var prepared: ProtectedHevcLiveComposition.OutputWindow? = null
                         while (prepared == null) {
+                            validateGrowingClock()
                             val captureClockMs = preflightClock().currentPosition.coerceAtLeast(0L)
                             val captureStarted = android.os.SystemClock.elapsedRealtime()
                             val clockWasPlaying = preflightClock().isPlaying
@@ -4880,6 +4920,7 @@ class AppState(
                     },
                     releaseSources = {
                         validateSelection()
+                        validateGrowingClock()
                         // Freeze at the real ownership boundary, not at the
                         // start of a potentially slow network/validation phase.
                         // Never hand off if the advancing source has outrun
@@ -4923,8 +4964,15 @@ class AppState(
                             // path: it would cancel this capture and retire it.
                             // Restore original players at the frozen programme
                             // clock with all video roles disabled.
+                            validateGrowingClock()
                             selectedTiles.forEach { tile ->
-                                tile.feed.stopProtectedComposedPlayback(target, playWhenReady=false, enableVideo=false)
+                                if(retainGrowingFinite&&warmedProgramme&&tile===audioMaster){
+                                    // Reuse the actual prepared programme timeline; never
+                                    // discard it and re-open HLS after decoder release.
+                                    tile.feed.seekFromControls(target)
+                                    tile.feed.player.playWhenReady=false
+                                    tile.feed.setProtectedCompositionVideoRole(false,1,1)
+                                }else tile.feed.stopProtectedComposedPlayback(target, playWhenReady=false, enableVideo=false)
                                 tile.feed.setAudible(tile === audioMaster && !mutedAll)
                             }
                             nativeArchiveTiles = emptyList()
@@ -5146,6 +5194,14 @@ class AppState(
             } finally {
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                // A newer capture waits for this worker's retirement. Park only
+                // the exact original programme we warmed if the finite owner
+                // still holds the scene. Never stop a replacement's audio.
+                if(warmedProgramme&&!finiteTransitionRetired&&ownsFiniteFallback()&&
+                    audioMaster.feed===previousProgrammeFeed){
+                    audioMaster.feed.setAudible(false)
+                    audioMaster.feed.suspendForArchiveComposition()
+                }
                 if (playbackWork.capture === capture) {
                     archiveCompositionStarting = false
                     if (!startup.sourceDecodersTouched && settings.decoderMode == DecoderMode.MULTIPLE)

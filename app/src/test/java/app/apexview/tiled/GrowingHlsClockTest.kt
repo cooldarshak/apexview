@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GrowingHlsClockTest {
+    @Test fun retainedFiniteHandoffRequiresActualExactOrdinaryOrigin() {
+        val origin=1_765_000_000_000L
+        org.junit.Assert.assertNull(GrowingHlsHandoffClock.reference("main",origin,null))
+        org.junit.Assert.assertNull(GrowingHlsHandoffClock.reference("main",origin,origin+1))
+        org.junit.Assert.assertNull(GrowingHlsHandoffClock.reference("main",null,origin))
+        org.junit.Assert.assertNull(GrowingHlsHandoffClock.reference("main",0L,0L))
+        org.junit.Assert.assertNull(GrowingHlsHandoffClock.reference("main",Long.MAX_VALUE,Long.MAX_VALUE))
+        org.junit.Assert.assertEquals(GrowingHlsClock.Reference("main",origin*1000L),
+            GrowingHlsHandoffClock.reference("main",origin,origin))
+    }
+
     private val start = 1_700_000_000_000_000L
     private val reference = GrowingHlsClock.Reference("main", start)
     private fun playlist(label: String, ended: Boolean = false) =

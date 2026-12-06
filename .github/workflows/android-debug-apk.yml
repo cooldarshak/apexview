@@ -330,6 +330,7 @@ jobs:
             --tests app.apexview.tiled.ProtectedHevcCmafInitSegmentWriterTest.cancelledProtectedWriteDoesNotInspectOrAllocateAnInvalidFragment \
             --tests app.apexview.tiled.ProtectedHevcCmafInitSegmentWriterTest.progressiveNativeCandidateCacheRequiresExactSampleAndGeometry \
             --tests app.apexview.tiled.HevcPictureSequenceAlignerTest.progressivePictureCacheRequiresExactCompleteProofAndSourceOwners \
+            --tests app.apexview.tiled.GrowingHlsClockTest \
             --tests app.apexview.tiled.ClearCompositionCertificatesTest \
             --tests app.apexview.tiled.ArchiveSegmentDeliveryTest \
             --tests app.apexview.scene.ProducerRetirementTest \

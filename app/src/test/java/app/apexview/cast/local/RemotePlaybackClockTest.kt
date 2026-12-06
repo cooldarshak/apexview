@@ -4,6 +4,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RemotePlaybackClockTest {
+    @org.junit.Test fun pendingReceiverControlsDoNotMutatePreviousLoad() {
+        val old=PendingReceiverLoad("old",42_000L,true,1f,1f)
+        val next=PendingReceiverLoad("new",50_000L,true,1f,1f)
+        next.seek(60_000L)
+        next.playing=false
+        next.speed=1.25f
+        next.volume=0f
+        org.junit.Assert.assertEquals(PendingReceiverLoad.Snapshot(42_000L,true,1f,1f),old.snapshot())
+        org.junit.Assert.assertEquals(PendingReceiverLoad.Snapshot(60_000L,false,1.25f,0f),next.snapshot())
+        next.seek(Long.MAX_VALUE)
+        org.junit.Assert.assertEquals(604_800_000L,next.snapshot().positionMs)
+    }
+
     @Test fun controllerClockAdvancesWithoutAnyPhonePlayerAndCorrectsForPauseSeekSpeedAndBuffering() {
         var now = 100L
         val clock = RemotePlaybackClock { now }

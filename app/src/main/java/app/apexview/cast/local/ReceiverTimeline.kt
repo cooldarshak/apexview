@@ -14,3 +14,14 @@ internal object ReceiverTimeline {
         else remotePositionMs
     fun seek(targetMs: Long, durationMs: Long): Long = if (durationMs > 0) targetMs.coerceIn(0, durationMs) else targetMs.coerceAtLeast(0)
 }
+
+
+/** Controls for one exact, not-yet-authorized receiver LOAD. No active
+ * player or credential references; a later LOAD gets a different owner. */
+internal class PendingReceiverLoad(val id:String,positionMs:Long,
+    var playing:Boolean,var speed:Float,var volume:Float){
+    private var position=positionMs.coerceIn(0L,604_800_000L)
+    data class Snapshot(val positionMs:Long,val playing:Boolean,val speed:Float,val volume:Float)
+    fun seek(targetMs:Long){position=targetMs.coerceIn(0L,604_800_000L)}
+    fun snapshot()=Snapshot(position,playing,speed,volume)
+}

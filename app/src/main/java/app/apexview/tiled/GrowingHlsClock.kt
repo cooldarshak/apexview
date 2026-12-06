@@ -43,3 +43,19 @@ internal class GrowingHlsClock {
 
     fun reset() { origin = null; previous = null }
 }
+
+
+/** Retain a finite picture during growing-HLS preparation only when the
+ * real ordinary programme has the same position-zero clock. A different
+ * origin requires a separate explicit timeline transition, not a rewind or
+ * a clamped guess while the old scene remains active. */
+internal object GrowingHlsHandoffClock {
+    fun sameOrigin(finiteOriginMs:Long?,ordinaryOriginMs:Long?):Boolean =
+        finiteOriginMs!=null&&finiteOriginMs>0L&&ordinaryOriginMs==finiteOriginMs
+    fun reference(label:String,finiteOriginMs:Long?,ordinaryOriginMs:Long?):GrowingHlsClock.Reference? {
+        if(label.isBlank()||!sameOrigin(finiteOriginMs,ordinaryOriginMs))return null
+        val origin=requireNotNull(ordinaryOriginMs)
+        if(origin>Long.MAX_VALUE/1000L)return null
+        return GrowingHlsClock.Reference(label,origin*1000L)
+    }
+}

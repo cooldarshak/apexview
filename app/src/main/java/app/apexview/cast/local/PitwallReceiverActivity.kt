@@ -179,6 +179,11 @@ class PitwallReceiverActivity : ComponentActivity() {
     private var loadingJob: kotlinx.coroutines.Job? = null
     private var loadEpoch = 0L
     private var loadingRequested = false
+    // LOAD may be pending TV-owned subscription authorization. Keep its
+    // metadata separate from the old player and never acknowledge old frames
+    // under the incoming playback ID.
+    private var pendingAuthorization: PendingReceiverLoad? = null
+    private var receiverRetirementUnverified = false
     private var desiredPlaying = true
     private var desiredSpeed by mutableFloatStateOf(1f)
     private var desiredVolume = 1f
@@ -535,16 +540,36 @@ class PitwallReceiverActivity : ComponentActivity() {
                 else -> {
                     if (!approved) return
                     when (packet.opcode) {
-                        FcastProtocol.PAUSE -> { desiredPlaying = false; player?.pause() }
-                        FcastProtocol.RESUME -> { desiredPlaying = true; player?.play() }
-                        FcastProtocol.STOP -> stopPlayback()
-                        FcastProtocol.SEEK -> player?.let { current ->
-                            val target = (number(body, "time", 0.0, 604800.0) * 1000).toLong()
-                            val origin = streamMetadata()?.getLong("originMs")
-                            current.seekTo(ReceiverTimeline.windowSeek(target, origin, windowOffsetMs(current), current.duration))
+                        FcastProtocol.PAUSE -> {
+                            desiredPlaying = false
+                            pendingAuthorization?.playing=false
+                            player?.pause()
                         }
-                        FcastProtocol.SET_SPEED -> { desiredSpeed = number(body, "speed", 0.25, 4.0).toFloat(); player?.setPlaybackSpeed(desiredSpeed) }
-                        FcastProtocol.SET_VOLUME -> { desiredVolume = number(body, "volume", 0.0, 1.0).toFloat(); player?.volume = desiredVolume }
+                        FcastProtocol.RESUME -> {
+                            desiredPlaying = true
+                            val pendingLoad=pendingAuthorization
+                            if(pendingLoad!=null)pendingLoad.playing=true else player?.play()
+                        }
+                        FcastProtocol.STOP -> stopPlayback()
+                        FcastProtocol.SEEK -> {
+                            val target = (number(body, "time", 0.0, 604800.0) * 1000).toLong()
+                            val pendingLoad=pendingAuthorization
+                            if(pendingLoad!=null)pendingLoad.seek(target)
+                            else player?.let { current ->
+                                val origin = streamMetadata()?.getLong("originMs")
+                                current.seekTo(ReceiverTimeline.windowSeek(target, origin, windowOffsetMs(current), current.duration))
+                            }
+                        }
+                        FcastProtocol.SET_SPEED -> {
+                            desiredSpeed = number(body, "speed", 0.25, 4.0).toFloat()
+                            val pendingLoad=pendingAuthorization
+                            if(pendingLoad!=null)pendingLoad.speed=desiredSpeed else player?.setPlaybackSpeed(desiredSpeed)
+                        }
+                        FcastProtocol.SET_VOLUME -> {
+                            desiredVolume = number(body, "volume", 0.0, 1.0).toFloat()
+                            val pendingLoad=pendingAuthorization
+                            if(pendingLoad!=null)pendingLoad.volume=desiredVolume else player?.volume = desiredVolume
+                        }
                         FcastProtocol.UI_CONTROL -> when (body?.optString("action")) {
                             "captions" -> {
                                 if (!CaptionControlProtocol.matchesLoad(requireNotNull(body), playbackId(), captionOwnerControl)) return
@@ -653,31 +678,74 @@ class PitwallReceiverActivity : ComponentActivity() {
         if (body.has("volume")) number(body, "volume", 0.0, 1.0)
     }
 
-    private fun play(body: JSONObject) {
-        validatePlay(body)
-        stopPlayback()
-        val epoch = loadEpoch
+    private fun beginRequestedLoad(body: JSONObject, playing:Boolean=true,
+                                   speed:Float=body.optDouble("speed",1.0).toFloat(),
+                                   volume:Float=body.optDouble("volume",1.0).toFloat()) {
+        check(!receiverRetirementUnverified) { "Previous video decoder release was not confirmed; restart the TV receiver." }
         playData = body; loadingRequested = true
         directQuality = body.optJSONObject("metadata")?.optJSONObject("custom")?.let {
             if (it.has("pitwallQualityHeight")) DirectQualityProtocol.parseHeight(it.get("pitwallQualityHeight")) else null
         } ?: VideoQuality.AUTO
-        desiredPlaying = true; desiredSpeed = body.optDouble("speed", 1.0).toFloat(); desiredVolume = body.optDouble("volume", 1.0).toFloat()
-        val license = body.optJSONObject("metadata")?.optJSONObject("custom")?.optJSONObject("pitwallLicense")
-        if (license == null) { startPlayer(body); return }
+        desiredPlaying=playing;desiredSpeed=speed;desiredVolume=volume
+    }
+
+    private fun play(body: JSONObject) {
+        validatePlay(body)
+        check(!receiverRetirementUnverified) { "Previous video decoder release was not confirmed; restart the TV receiver." }
+        val custom=body.optJSONObject("metadata")?.optJSONObject("custom")
+        val license=custom?.optJSONObject("pitwallLicense")
+        if(license==null){
+            stopPlayback()
+            beginRequestedLoad(body)
+            startPlayer(body)
+            return
+        }
         require(pitwallPeer) { "Protected playback needs Pitwall negotiation" }
-        val request = ReceiverLicenseRequest.decode(license)
-        status = "Authorizing protected feeds with this TV's F1 subscription…"
-        loadingJob = lifecycleScope.launch {
-            var owned: ReceiverWidevine? = null
+        // Decode and validate the exact request before disturbing the old graph.
+        val request=ReceiverLicenseRequest.decode(license)
+        val retainPrevious=active&&player!=null&&renderingReported
+        if(retainPrevious){
+            ++loadEpoch
+            loadingJob?.cancel();loadingJob=null
+            // New source clock has not been proven against the existing one.
+            // Keep the previous rendered picture, but freeze its programme
+            // clock and sound until the exact authorized replacement is ready.
+            player?.pause()
+        }else stopPlayback()
+        val epoch=loadEpoch
+        val nextBody=JSONObject(body.toString())
+        val candidate=PendingReceiverLoad(custom.optString("playbackId"),
+            (body.optDouble("time",0.0)*1000).toLong(),
+            true,body.optDouble("speed",1.0).toFloat(),body.optDouble("volume",1.0).toFloat())
+        pendingAuthorization=candidate
+        loadingRequested=true
+        status="Authorizing protected feeds with this TV's F1 subscription…"
+        sendPlayback()
+        loadingJob=lifecycleScope.launch {
+            var owned:ReceiverWidevine?=null
+            var ownedEpoch=epoch
             try {
-                owned = ReceiverWidevine.authorize(this@PitwallReceiverActivity, request)
-                if (epoch != loadEpoch || !approved || destroyed) return@launch
-                widevine = owned; secureOutput = owned.secureOutput; owned = null
-                if (secureOutput) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                startPlayer(body)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) { if (epoch == loadEpoch) fail(error.message ?: "TV Widevine authorization failed") }
-            finally { owned?.close(); if (epoch == loadEpoch) loadingJob = null }
+                owned=ReceiverWidevine.authorize(this@PitwallReceiverActivity,request)
+                if(epoch!=loadEpoch||pendingAuthorization!==candidate||!approved||destroyed)return@launch
+                // The authorization has not opened a playback decoder or
+                // license session. Retire the old graph before installation.
+                val requested=candidate.snapshot()
+                nextBody.put("time",requested.positionMs/1000.0)
+                    .put("speed",requested.speed).put("volume",requested.volume)
+                loadingJob=null // Do not cancel this coroutine inside stopPlayback.
+                stopPlayback()
+                ownedEpoch=loadEpoch
+                beginRequestedLoad(nextBody,requested.playing,requested.speed,requested.volume)
+                widevine=owned;secureOutput=owned.secureOutput;owned=null
+                if(secureOutput)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                startPlayer(nextBody)
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(error:Exception){
+                if(ownedEpoch==loadEpoch)fail(error.message?:"TV Widevine authorization failed",candidate.id)
+            }finally{
+                owned?.close()
+                if(ownedEpoch==loadEpoch)loadingJob=null
+            }
         }
     }
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -748,6 +816,7 @@ class PitwallReceiverActivity : ComponentActivity() {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun startPlayer(body: JSONObject) {
+        check(player==null&&!receiverRetirementUnverified) { "Previous receiver decoder is not safely retired" }
         val custom = body.optJSONObject("metadata")?.optJSONObject("custom")
         val direct = custom?.optBoolean("pitwallDirect") == true
         submittedNativeAudio = null
@@ -1048,6 +1117,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         return ReceiverTimeline.position(origin, windowOffsetMs(current), current.currentPosition)
     }
     private fun controllerSeek(targetMs: Long) {
+        pendingAuthorization?.let{it.seek(targetMs);sendPlayback();return}
         if (streamMetadata() != null) connection?.send(FcastProtocol.UI_CONTROL,
             JSONObject().put("action", "seek").put("time", targetMs / 1000.0).put("playbackId", playbackId()))
         else player?.let { it.seekTo(ReceiverTimeline.seek(targetMs, it.duration)) }
@@ -1055,6 +1125,19 @@ class PitwallReceiverActivity : ComponentActivity() {
     private fun sendPlayback() {
         if (!approved) return
         receiverMemorySnapshot?.invoke()
+        pendingAuthorization?.let{pendingLoad->
+            val requested=pendingLoad.snapshot()
+            // No old-player duration, wall clock, captions, codec metadata,
+            // or rendering acknowledgement may be reported for this load.
+            connection?.send(FcastProtocol.PLAYBACK_UPDATE,JSONObject()
+                .put("generationTime",System.currentTimeMillis())
+                .put("playbackId",pendingLoad.id)
+                .put("state",if(requested.playing)1 else 2)
+                .put("time",requested.positionMs/1000.0)
+                .put("duration",0.0).put("speed",requested.speed)
+                .put("buffering",true).put("finished",false))
+            return
+        }
         val current = player
         connection?.send(FcastProtocol.PLAYBACK_UPDATE, JSONObject().put("generationTime", System.currentTimeMillis())
             .put("playbackId", playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optString("playbackId").orEmpty())
@@ -1075,9 +1158,11 @@ class PitwallReceiverActivity : ComponentActivity() {
                     put("directQualityRequested", directQuality.targetHeight)
                     directActualInput?.let { (w, h) -> put("directQualityActual", org.json.JSONArray().put(w).put(h)) }
                 }
-                if (isDirectPlayback() && current != null && !current.currentTimeline.isEmpty) {
-                    val start = current.currentTimeline.getWindow(current.currentMediaItemIndex, Timeline.Window()).windowStartTimeMs
-                    if (start != C.TIME_UNSET) put("wallClockMs", start + current.currentPosition)
+                if (isDirectPlayback() && current != null && !current.currentTimeline.isEmpty &&
+                    current.currentMediaItemIndex in 0 until current.currentTimeline.windowCount) {
+                    val window=current.currentTimeline.getWindow(current.currentMediaItemIndex, Timeline.Window())
+                    val start=window.windowStartTimeMs
+                    if(!window.isPlaceholder&&start!=C.TIME_UNSET)put("wallClockMs",start+current.currentPosition)
                 }
             })
         connection?.send(FcastProtocol.VOLUME_UPDATE, JSONObject().put("generationTime", System.currentTimeMillis()).put("volume", current?.volume ?: 1f))
@@ -1085,6 +1170,7 @@ class PitwallReceiverActivity : ComponentActivity() {
     private fun stopPlayback() {
         ++loadEpoch
         loadingRequested = false
+        pendingAuthorization=null
         loadingJob?.cancel(); loadingJob = null
         controlsJob?.cancel(); controlsJob = null
         receiverControlsFocused = false; captionSettingsMenu = false
@@ -1121,6 +1207,9 @@ class PitwallReceiverActivity : ComponentActivity() {
         retire("standard-view") { standard?.close() }
         var playerReleased = false
         retire("player") { previous?.release(); playerReleased = true }
+        // A throwing release is not evidence of zero active decoders.
+        // Fail closed instead of opening another codec in this activity.
+        if(previous!=null&&!playerReleased)receiverRetirementUnverified=true
         retire("allocator") { previousAllocator?.let { app.apexview.Media3MemoryOwners.retire(it, playerReleased) } }
         retire("DRM") { previousAuthorization?.close() }
         secureOutput = false
@@ -1128,7 +1217,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         scene = null; playData = null; renderingReported = false
         status = "Ready. Choose this TV from Cast on your phone."
     }
-    private fun fail(reason: String, loadId: String = playbackId()) {
+    private fun fail(reason: String, loadId: String = pendingAuthorization?.id?:playbackId()) {
         val safe = DiagnosticRedaction.redact(reason).take(200)
         connection?.send(FcastProtocol.ERROR, JSONObject().put("message", safe).apply {
             if (loadId.isNotEmpty()) put("playbackId", loadId)
