@@ -989,7 +989,7 @@ class PitwallReceiverActivity : ComponentActivity() {
             override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
                 // For a scene, wait for the GLES output swap, not merely codec output to its texture.
                 val view = standardView
-                if (player === next && view != null && standardOwner?.owns(view) == true &&
+                if (player === next && pendingAuthorization==null && view != null && standardOwner?.owns(view) == true &&
                     (scene == null || surfacePlayback(scene, direct)) &&
                     standardLifecycle.acknowledge(output, renderTimeMs)) {
                     reportRendering()
@@ -1000,6 +1000,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         next.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 if (player !== next) return
+                if(pendingAuthorization!=null){updateReceiverMemoryOwner();return}
                 if (direct) applyDirectQuality(next, tracks)
                 selectNativeAudio(next, tracks)
                 updateReceiverCaptions(next, tracks)
@@ -1008,7 +1009,8 @@ class PitwallReceiverActivity : ComponentActivity() {
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (player !== next || reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
+                if (player !== next || pendingAuthorization!=null ||
+                    reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
                 val target = controllerPosition()
                 timingState.onSeek(target + oldPosition.positionMs - newPosition.positionMs, target)
                 correlation.reset()
@@ -1026,6 +1028,14 @@ class PitwallReceiverActivity : ComponentActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== next) return
+                // The retained picture is a previous load, not the incoming
+                // authorization owner. Never recover, fail or cancel the new
+                // request in response to an obsolete player's network error.
+                // Its decoder remains subject to normal confirmed retirement.
+                if(pendingAuthorization!=null){
+                    Log.w("PitwallReceiver","RETAINED_LOAD_ERROR code=${error.errorCodeName}")
+                    return
+                }
                 if (liveWindowRecovery.tryRecover(error.errorCode, isBakedPlayback(), android.os.SystemClock.elapsedRealtime())) {
                     Log.w("PitwallReceiver", "BAKED_LIVE_WINDOW_RECOVERY generation=$generation")
                     next.seekToDefaultPosition()
@@ -1034,7 +1044,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 } else fail("TV playback failed: ${error.errorCodeName}")
             }
             override fun onVideoSizeChanged(size: VideoSize) {
-                if (player !== next || size.width <= 0 || size.height <= 0) return
+                if (player !== next || pendingAuthorization!=null || size.width <= 0 || size.height <= 0) return
                 val model = scene ?: return
                 if (direct) {
                     scene = model.copy(atlasWidth = size.width, atlasHeight = size.height, atlasColumns = 1,
@@ -1048,11 +1058,12 @@ class PitwallReceiverActivity : ComponentActivity() {
                 Log.i("PitwallReceiver", "GC_RECEIVER_ALLOCATOR generation=$generation state=$state " +
                     "media3InUseBytes=${receiverAllocator.totalBytesAllocated} media3FreePoolBytes=${receiverAllocator.unusedBytesAllocated}")
                 sendPlayback()
+                if(pendingAuthorization!=null)return
                 if (state == Player.STATE_READY) liveWindowRecovery.ready() else liveWindowRecovery.notReady()
                 if (state == Player.STATE_ENDED) stopPlayback()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (player === next) { overtakePlaying=isPlaying; sendPlayback() }
+                if (player === next && pendingAuthorization==null) { overtakePlaying=isPlaying; sendPlayback() }
             }
         })
         next.trackSelectionParameters = next.trackSelectionParameters.buildUpon()
@@ -1081,7 +1092,7 @@ class PitwallReceiverActivity : ComponentActivity() {
     }
 
     private fun reportRendering() {
-        if (!active || renderingReported) return
+        if (!active || renderingReported || pendingAuthorization!=null) return
         renderingReported = true
         showReceiverControls()
         status = if (scene == null) "Playing on this TV" else "Playing ${scene!!.sources} feeds in the phone layout"

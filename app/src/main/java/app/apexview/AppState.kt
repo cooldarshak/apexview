@@ -6651,6 +6651,49 @@ class AppState(
                 feed.setAudible(false)
                 if (decoderMode == DecoderMode.SINGLE && tiles.size > 1)
                     feed.setProtectedCompositionVideoRole(false, 1, 1)
+                if(restartComposition&&!keepFiniteHost&&settings.decoderMode==DecoderMode.SINGLE&&
+                    (singleDecoderSceneActive||protectedRollingSceneActive)&&
+                    protectedCompositionHost?.feed?.hasRenderedFirstFrame==true&&
+                    observedActiveVideoDecoders==1&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                    !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested){
+                    val previousSelection=tiles.map{it.id to it.feed}
+                    val previousHost=protectedCompositionHost
+                    val previousHostFeed=previousHost?.feed
+                    val previousProgramme=leaderTile()?.feed
+                    val quality=settings.videoQualityForFeed(stream.profileLabel)
+                    fun currentReplacement()=tile in tiles&&tile.feed===old&&
+                        tile.channel==requestedChannel&&tiles.map{it.id to it.feed}==previousSelection&&
+                        protectedCompositionHost===previousHost&&previousHost?.feed===previousHostFeed&&
+                        leaderTile()?.feed===previousProgramme&&settings.decoderMode==DecoderMode.SINGLE&&
+                        settings.videoQualityForFeed(stream.profileLabel)==quality&&
+                        !castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                        !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested
+                    val candidateWindow=Timeline.Window()
+                    val ready=kotlinx.coroutines.withTimeoutOrNull(FeedPlayer.typicalStartMs.coerceIn(500L,2000L)){
+                        while(true){
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if(!currentReplacement())throw kotlinx.coroutines.CancellationException("Replacement source superseded")
+                            feed.player.playerError?.let{throw IOException("Replacement programme could not be prepared",it)}
+                            val timeline=feed.player.currentTimeline
+                            val index=feed.player.currentMediaItemIndex
+                            if(!timeline.isEmpty&&index in 0 until timeline.windowCount&&
+                                !timeline.getWindow(index,candidateWindow).isPlaceholder)break
+                            kotlinx.coroutines.delay(25)
+                        }
+                        true
+                    }==true
+                    if(!currentReplacement())throw kotlinx.coroutines.CancellationException("Replacement source superseded")
+                    feed.player.playerError?.let{throw IOException("Replacement programme could not be prepared",it)}
+                    if(ready&&previousProgramme!=null&&!previousProgramme.player.isCurrentMediaItemLive&&
+                        !feed.player.isCurrentMediaItemLive){
+                        // Refresh the candidate target only for an attested
+                        // common position-zero clock. An incompatible/missing
+                        // clock must use the explicit existing handover.
+                        val origin=previousProgramme.windowStartMs()
+                        if(origin!=null&&origin>0L&&origin==feed.windowStartMs())
+                            feed.player.seekTo(previousProgramme.player.currentPosition.coerceAtLeast(0L))
+                    }
+                }
                 if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(
                     keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
                     restoreOnly=tiles.filter{it!==tile}.toSet())

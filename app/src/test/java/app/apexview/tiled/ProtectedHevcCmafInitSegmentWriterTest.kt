@@ -284,6 +284,20 @@ class ProtectedHevcCmafInitSegmentWriterTest {
             assertArrayEquals(byteArrayOf(0x26,1),accepted.first().prefix)
             accepted.first().prefix.fill(0)
             assertTrue(cache.take(source,sets,listOf(input))==null)
+            // Cold first-fragment differential proof must identify the same
+            // source parameter sets, sample object, range, address and splice.
+            cache.prefetch(listOf(input)){true}
+            assertEquals(2,calls)
+            assertTrue(cache.takeReference(sets,sets,sample.copyOf(),mapped,3,0,true,null)==null)
+            assertTrue(cache.takeReference(sets,sets,sample,mapped,3,1,true,null)==null)
+            assertTrue(cache.takeReference(sets,sets,sample,mapped,3,0,true,true)==null)
+            assertTrue(cache.takeReference(sets,listOf(byteArrayOf(1,2,3))+sets.drop(1),
+                sample,mapped,3,0,true,null)==null)
+            val cold=checkNotNull(cache.takeReference(sets,sets,sample,mapped,3,0,true,null))
+            assertEquals(input,cold.input)
+            assertArrayEquals(byteArrayOf(0x26,1),cold.prefix)
+            cold.prefix.fill(0)
+            assertTrue(cache.takeReference(sets,sets,sample,mapped,3,0,true,null)==null)
         }finally{cache.clear()}
     }
 

@@ -521,6 +521,196 @@ internal object ProtectedHevcLiveComposition {
                 outputTileStarts==starts&&fullColumns==columns&&mixedCells==cells
     }
 
+    private data class ProtectedOutputLayout(
+        val geometry:ProgressiveGeometry,
+        val sourceGeometry:SourceGeometry?,
+        val request:HevcOutputParameterSetWriter.Request,
+        val parameters:HevcOutputParameterSetWriter.Output,
+        val width:Int,val height:Int,val columns:Int
+    )
+
+    /** Shared clear-parameter geometry computation. No media publication or
+     * native epoch certification occurs here; the final aligned proof remains
+     * authoritative. Cold candidates may only be reused by differential proof. */
+    private fun outputLayout(session:Session,configs:List<CmafBoxInspector.HevcConfiguration>,
+                             mixedPlan:HevcMixedArchiveAtlasPlan.Plan?,
+                             mixedSizes:Boolean,codingParametersCompatible:Boolean):ProtectedOutputLayout{
+        val firstHevc=configs.first()
+        val profileKey=configs.map{it.parameterSetFingerprints}
+        val stableProfile=profileKey.all{it.isNotEmpty()}
+        val sourceVps = firstHevc.rawVpsNals.single()
+        val sourceSps = firstHevc.rawSpsNals.single()
+        val sourcePps = firstHevc.rawPpsNals.single()
+        val spsMetadata = firstHevc.sps.single()
+        val ppsMetadata = firstHevc.pps.single()
+        require(ppsMetadata.tilesEnabled &&
+            ppsMetadata.tileColumnWidthsInCtbs != null &&
+            ppsMetadata.tileRowHeightsInCtbs != null) {
+            "active F1 source PPS does not expose an explicit tile grid"
+        }
+        val tileWidthInCtbs = ppsMetadata.tileColumnWidthsInCtbs.first()
+        val tileHeightInCtbs = ppsMetadata.tileRowHeightsInCtbs.first()
+        val ctbSize = spsMetadata.ctbSize
+        require(tileWidthInCtbs > 0 && tileHeightInCtbs > 0 && ctbSize > 0) {
+            "active F1 source tile geometry is invalid"
+        }
+
+        require(!mixedSizes || session.fullPictures) {
+            "Protected mixed-resolution composition requires complete source pictures"
+        }
+        require(!mixedSizes || mixedPlan != null) {
+            "Protected source tiles cannot form a conforming mixed-resolution HEVC atlas"
+        }
+        require(codingParametersCompatible) {
+            "Protected source feeds have incompatible HEVC coding tools; lossless tile stitching is not possible"
+        }
+        val atlas = if (session.fullPictures && mixedPlan == null) requireNotNull(HevcArchiveAtlasPlan.choose(session.labels.size,
+            spsMetadata.picWidthInCtbs * ctbSize, spsMetadata.picHeightInCtbs * ctbSize, 4096, 2160)) {
+            "Complete source pictures exceed the supported TV atlas dimensions; choose a lower HD rendition or fewer feeds"
+        } else null
+        val gridColumns = mixedPlan?.grid?.columns ?: atlas?.columns ?: when (session.labels.size) {
+            2 -> 2; 3 -> 3; 4 -> 2; 5 -> 5; 6 -> 3; 7 -> 7; 8 -> 4
+            else -> throw IllegalArgumentException("unsupported live composition feed count")
+        }
+        val gridRows = mixedPlan?.grid?.rows ?: atlas?.rows ?: (session.labels.size + gridColumns - 1) / gridColumns
+        val sourceColumns = ppsMetadata.tileColumnWidthsInCtbs
+        val sourceRows = ppsMetadata.tileRowHeightsInCtbs
+        // Each mixed output cell inherits CTB width and height from its own independent
+        // source tile. The existing source-cell planner validates cross-feed geometry.
+        fun widthOf(cell: HevcTizenGridComposer.CellSelection): Int {
+            val cols = requireNotNull(configs[cell.feedIndex].pps.single().tileColumnWidthsInCtbs)
+            return cols[cell.sourceTileIndex % cols.size]
+        }
+        fun heightOf(cell: HevcTizenGridComposer.CellSelection): Int {
+            val pps = configs[cell.feedIndex].pps.single()
+            val cols = requireNotNull(pps.tileColumnWidthsInCtbs)
+            val rows = requireNotNull(pps.tileRowHeightsInCtbs)
+            return rows[cell.sourceTileIndex / cols.size]
+        }
+        val outputColumns = if (mixedPlan != null) (0 until gridColumns).map { column ->
+            mixedPlan.cells.filter { it.outputColumn == column }.map(::widthOf).distinct().single()
+        } else if (session.fullPictures) List(gridColumns) { sourceColumns }.flatten() else List(gridColumns) { tileWidthInCtbs }
+        val outputRows = if (mixedPlan != null) (0 until gridRows).map { row ->
+            mixedPlan.cells.filter { it.outputRow == row }.map(::heightOf).distinct().single()
+        } else if (session.fullPictures) List(gridRows) { sourceRows }.flatten() else List(gridRows) { tileHeightInCtbs }
+        val cellWidthInCtbs = if (session.fullPictures) spsMetadata.picWidthInCtbs else tileWidthInCtbs
+        val cellHeightInCtbs = if (session.fullPictures) spsMetadata.picHeightInCtbs else tileHeightInCtbs
+        val outputWidth = mixedPlan?.codedWidth ?:
+            Math.multiplyExact(Math.multiplyExact(gridColumns, cellWidthInCtbs), ctbSize)
+        val outputHeight = mixedPlan?.codedHeight ?:
+            Math.multiplyExact(Math.multiplyExact(gridRows, cellHeightInCtbs), ctbSize)
+        if (session.labels.size > 6) require(outputWidth in 1..4096 &&
+            outputHeight in 1..HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) {
+            "Extended protected atlas exceeds the 4096x2176 coded-picture budget"
+        }
+        require(outputColumns.sum() * ctbSize == outputWidth &&
+            outputRows.sum() * ctbSize == outputHeight) {
+            "Protected mixed atlas coded dimensions differ from its tile grid"
+        }
+        val sourceGeometry = if (session.fullPictures) SourceGeometry(cellWidthInCtbs * ctbSize,
+            cellHeightInCtbs * ctbSize, spsMetadata.displayWidth, spsMetadata.displayHeight, gridColumns, gridRows,
+            mixedPlan?.sourceRects.orEmpty()) else null
+        val frameRate = deriveFrameRate(firstHevc, spsMetadata)
+        val outputRequest = HevcOutputParameterSetWriter.Request(
+                vpsId = firstHevc.vps.single().vpsId,
+                spsId = spsMetadata.spsId,
+                ppsId = ppsMetadata.ppsId,
+                codedWidth = outputWidth,
+                codedHeight = outputHeight,
+                tileColumnWidthsInCtbs = outputColumns,
+                tileRowHeightsInCtbs = outputRows,
+                loopFilterAcrossTilesEnabled =
+                    requireNotNull(ppsMetadata.loopFilterAcrossTiles),
+                frameRateNumerator = frameRate.first,
+                frameRateDenominator = frameRate.second,
+                uncroppedOutputPicture = mixedPlan != null
+        )
+        val outputParameters = if (stableProfile &&
+            session.outputParametersKey == (profileKey to outputRequest)) {
+            requireNotNull(session.outputParameters)
+        } else {
+            HevcOutputParameterSetWriter.generate(
+                sourceVpsNal = sourceVps,
+                sourceSpsNal = sourceSps,
+                sourcePpsNal = sourcePps,
+                request = outputRequest
+            ).also { output ->
+                if (stableProfile) {
+                    session.outputParametersKey = profileKey to outputRequest
+                    session.outputParameters = output
+                }
+            }
+        }
+        val outputSps = HevcParameterSets.parseSps(outputParameters.sps)
+        val outputPps = HevcParameterSets.parsePps(outputParameters.pps, outputSps)
+        val outputTileStarts = if (mixedPlan != null) mixedPlan.cells.map { cell ->
+            outputRows.take(cell.outputRow).sum() * outputSps.picWidthInCtbs +
+                outputColumns.take(cell.outputColumn).sum()
+        } else buildList {
+            repeat(gridRows) { row ->
+                repeat(gridColumns) { column ->
+                    add(row * cellHeightInCtbs * outputSps.picWidthInCtbs + column * cellWidthInCtbs)
+                }
+            }
+        }
+        require(outputTileStarts.size >= session.labels.size) {
+            "output grid does not contain one tile per selected F1 feed"
+        }
+
+        val destinations=List(session.labels.size){mutableListOf<Pair<Int,Int>>()}
+        if(mixedPlan!=null){
+            mixedPlan.cells.forEachIndexed{index,cell->
+                destinations[cell.feedIndex]+=cell.sourceTileIndex to outputTileStarts[index]
+            }
+        }else if(session.fullPictures){
+            repeat(gridColumns*gridRows){slot->
+                val feedIndex=minOf(slot,session.labels.lastIndex)
+                sourceRows.indices.forEach{row->
+                    sourceColumns.indices.forEach{col->
+                        val x=(slot%gridColumns)*cellWidthInCtbs+sourceColumns.take(col).sum()
+                        val y=(slot/gridColumns)*cellHeightInCtbs+sourceRows.take(row).sum()
+                        destinations[feedIndex]+=(row*sourceColumns.size+col) to (y*outputSps.picWidthInCtbs+x)
+                    }
+                }
+            }
+        }else session.labels.indices.forEach{index->
+            destinations[index]+=session.sourceTileIndices[index] to outputTileStarts[index]
+        }
+
+        val geometry=ProgressiveGeometry(session.nativeEpoch.get(),
+            configs.map{it.rawVpsNals+it.rawSpsNals+it.rawPpsNals},
+            listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
+            destinations.map{it.sortedBy{entry->entry.second}},
+            outputSps,outputPps,outputTileStarts.toList(),
+            if(session.fullPictures&&mixedPlan==null)gridColumns else null,mixedPlan?.cells?.toList())
+        return ProtectedOutputLayout(geometry,sourceGeometry,outputRequest,outputParameters,
+            outputWidth,outputHeight,gridColumns)
+    }
+
+    private fun coldProgressiveGeometry(session:Session):ProgressiveGeometry? {
+        // Source initializations have already been validated and belong to
+        // the exact current selection. Never infer absent in-band parameters.
+        val configs=session.labels.map{label->
+            session.feeds.getValue(label).track?.hevcConfiguration?:return null
+        }
+        val protection=session.labels.map{label->
+            session.feeds.getValue(label).track?.trackEncryption?:return null
+        }
+        if(protection.any{it!=protection.first()})return null
+        val first=configs.first()
+        val compatible=configs.drop(1).all{candidate->
+            HevcParameterSetCompatibility.compare(first.vps.single(),first.sps.single(),first.pps.single(),
+                candidate.vps.single(),candidate.sps.single(),candidate.pps.single()).compatible
+        }
+        if(!compatible)return null
+        val mixed=configs.map{it.sps.single().width to it.sps.single().height}.distinct().size>1
+        val plan=if(mixed&&session.fullPictures) HevcMixedArchiveAtlasPlan.choose(
+            configs.map{HevcMixedArchiveAtlasPlan.Source(it.vps.single(),it.sps.single(),it.pps.single())},
+            maximumWidth=4096,maximumHeight=HevcArchiveAtlasPlan.MAX_CODED_HEIGHT)else null
+        if(mixed&&plan==null)return null
+        return outputLayout(session,configs,plan,mixed,compatible).geometry
+    }
+
     private class EarlyAlignedPreparation(
         private val session: Session,
         private val revisions: List<Long>,
@@ -540,16 +730,20 @@ internal object ProtectedHevcLiveComposition {
         // monitor. A waiting last-feed callback must not look like pending I/O.
         private val arrivedByLabel=java.util.concurrent.ConcurrentHashMap<String,Pair<Int,Int>>()
         private val trial=app.apexview.PlanRProduction.current
-        private val geometry=session.progressiveGeometry?.takeIf{
-            trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
-                session.nativeHeaderRequested&&!session.nativeHeaderRejected&&session.nativeVerifiedEpoch==it.epoch&&
-                session.nativeEpoch.get()==it.epoch
-        }
-        private val reservation=geometry?.let{
+        private val prefixRequested=trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
+            session.nativeHeaderRequested&&!session.nativeHeaderRejected
+        private val reservation=if(prefixRequested)
             session.nativeContext?.let{context->NativeStitchingDeviceBudget.sample(context)}
                 ?.takeUnless{it.lowRam||it.lowMemory||NativeStitchingDeviceBudget.observePressure(it)}
                 ?.let{SpeculativeMemoryAdmission.process.tryReserve(24L*1024*1024,SpeculativeMemoryAdmission.limit(it))}
-        }
+            else null
+        private val geometry=if(reservation!=null){
+            session.progressiveGeometry?.takeIf{
+                session.nativeVerifiedEpoch==it.epoch&&session.nativeEpoch.get()==it.epoch
+            }?:try{coldProgressiveGeometry(session)}
+            catch(_:RuntimeException){null}
+            catch(_:LinkageError){null}
+        }else null
         private val earlyNative=if(reservation!=null&&geometry!=null)
             NativeProtectedPlan.EarlySlices(geometry.sourceSets,geometry.outputSets) else null
         private val earlyPictures=ProtectedProgressivePictureCache<BufferedPicture,ProtectedHevcPictureComposer.PlannedPicture>()
@@ -631,8 +825,8 @@ internal object ProtectedHevcLiveComposition {
         private fun stageAlignedPictures(){
             val g=geometry?:return
             if(!earlyPictures.hasCapacity||!acceptsPrefixes||!current()||
-                session.nativeEpoch.get()!=g.epoch||session.nativeHeaderRejected||
-                !session.nativeHeaderRequested||!networkPending())return
+                session.nativeEpoch.get()!=g.epoch||session.nativeVerifiedEpoch!=g.epoch||
+                session.nativeHeaderRejected||!session.nativeHeaderRequested||!networkPending())return
             try{
             val windows=session.labels.map{label->
                 val pictures=prepared[label]?.window?.pictures?:prefixes[label]?.builder?.picturesForAlignment()
@@ -1389,111 +1583,18 @@ internal object ProtectedHevcLiveComposition {
         val firstState = session.feeds.getValue(masterFeedId)
         val firstTrack = requireNotNull(firstState.track)
         val firstHevc = requireNotNull(firstTrack.hevcConfiguration)
-        val sourceVps = firstHevc.rawVpsNals.single()
-        val sourceSps = firstHevc.rawSpsNals.single()
-        val sourcePps = firstHevc.rawPpsNals.single()
-        val spsMetadata = firstHevc.sps.single()
-        val ppsMetadata = firstHevc.pps.single()
-        require(ppsMetadata.tilesEnabled &&
-            ppsMetadata.tileColumnWidthsInCtbs != null &&
-            ppsMetadata.tileRowHeightsInCtbs != null) {
-            "active F1 source PPS does not expose an explicit tile grid"
-        }
-        val tileWidthInCtbs = ppsMetadata.tileColumnWidthsInCtbs.first()
-        val tileHeightInCtbs = ppsMetadata.tileRowHeightsInCtbs.first()
-        val ctbSize = spsMetadata.ctbSize
-        require(tileWidthInCtbs > 0 && tileHeightInCtbs > 0 && ctbSize > 0) {
-            "active F1 source tile geometry is invalid"
-        }
-
-        require(!mixedSizes || session.fullPictures) {
-            "Protected mixed-resolution composition requires complete source pictures"
-        }
-        require(!mixedSizes || mixedPlan != null) {
-            "Protected source tiles cannot form a conforming mixed-resolution HEVC atlas"
-        }
-        require(codingParametersCompatible) {
-            "Protected source feeds have incompatible HEVC coding tools; lossless tile stitching is not possible"
-        }
-        val atlas = if (session.fullPictures && mixedPlan == null) requireNotNull(HevcArchiveAtlasPlan.choose(session.labels.size,
-            spsMetadata.picWidthInCtbs * ctbSize, spsMetadata.picHeightInCtbs * ctbSize, 4096, 2160)) {
-            "Complete source pictures exceed the supported TV atlas dimensions; choose a lower HD rendition or fewer feeds"
-        } else null
-        val gridColumns = mixedPlan?.grid?.columns ?: atlas?.columns ?: when (session.labels.size) {
-            2 -> 2; 3 -> 3; 4 -> 2; 5 -> 5; 6 -> 3; 7 -> 7; 8 -> 4
-            else -> throw IllegalArgumentException("unsupported live composition feed count")
-        }
-        val gridRows = mixedPlan?.grid?.rows ?: atlas?.rows ?: (session.labels.size + gridColumns - 1) / gridColumns
-        val sourceColumns = ppsMetadata.tileColumnWidthsInCtbs
-        val sourceRows = ppsMetadata.tileRowHeightsInCtbs
-        // Each mixed output cell inherits CTB width and height from its own independent
-        // source tile. The existing source-cell planner validates cross-feed geometry.
-        fun widthOf(cell: HevcTizenGridComposer.CellSelection): Int {
-            val cols = requireNotNull(configs[cell.feedIndex].pps.single().tileColumnWidthsInCtbs)
-            return cols[cell.sourceTileIndex % cols.size]
-        }
-        fun heightOf(cell: HevcTizenGridComposer.CellSelection): Int {
-            val pps = configs[cell.feedIndex].pps.single()
-            val cols = requireNotNull(pps.tileColumnWidthsInCtbs)
-            val rows = requireNotNull(pps.tileRowHeightsInCtbs)
-            return rows[cell.sourceTileIndex / cols.size]
-        }
-        val outputColumns = if (mixedPlan != null) (0 until gridColumns).map { column ->
-            mixedPlan.cells.filter { it.outputColumn == column }.map(::widthOf).distinct().single()
-        } else if (session.fullPictures) List(gridColumns) { sourceColumns }.flatten() else List(gridColumns) { tileWidthInCtbs }
-        val outputRows = if (mixedPlan != null) (0 until gridRows).map { row ->
-            mixedPlan.cells.filter { it.outputRow == row }.map(::heightOf).distinct().single()
-        } else if (session.fullPictures) List(gridRows) { sourceRows }.flatten() else List(gridRows) { tileHeightInCtbs }
-        val cellWidthInCtbs = if (session.fullPictures) spsMetadata.picWidthInCtbs else tileWidthInCtbs
-        val cellHeightInCtbs = if (session.fullPictures) spsMetadata.picHeightInCtbs else tileHeightInCtbs
-        val outputWidth = mixedPlan?.codedWidth ?:
-            Math.multiplyExact(Math.multiplyExact(gridColumns, cellWidthInCtbs), ctbSize)
-        val outputHeight = mixedPlan?.codedHeight ?:
-            Math.multiplyExact(Math.multiplyExact(gridRows, cellHeightInCtbs), ctbSize)
-        if (session.labels.size > 6) require(outputWidth in 1..4096 &&
-            outputHeight in 1..HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) {
-            "Extended protected atlas exceeds the 4096x2176 coded-picture budget"
-        }
-        require(outputColumns.sum() * ctbSize == outputWidth &&
-            outputRows.sum() * ctbSize == outputHeight) {
-            "Protected mixed atlas coded dimensions differ from its tile grid"
-        }
-        session.sourceGeometry = if (session.fullPictures) SourceGeometry(cellWidthInCtbs * ctbSize,
-            cellHeightInCtbs * ctbSize, spsMetadata.displayWidth, spsMetadata.displayHeight, gridColumns, gridRows,
-            mixedPlan?.sourceRects.orEmpty()) else null
-        val frameRate = deriveFrameRate(firstHevc, spsMetadata)
-        val outputRequest = HevcOutputParameterSetWriter.Request(
-                vpsId = firstHevc.vps.single().vpsId,
-                spsId = spsMetadata.spsId,
-                ppsId = ppsMetadata.ppsId,
-                codedWidth = outputWidth,
-                codedHeight = outputHeight,
-                tileColumnWidthsInCtbs = outputColumns,
-                tileRowHeightsInCtbs = outputRows,
-                loopFilterAcrossTilesEnabled =
-                    requireNotNull(ppsMetadata.loopFilterAcrossTiles),
-                frameRateNumerator = frameRate.first,
-                frameRateDenominator = frameRate.second,
-                uncroppedOutputPicture = mixedPlan != null
-        )
-        val outputParameters = if (stableProfile &&
-            session.outputParametersKey == (profileKey to outputRequest)) {
-            requireNotNull(session.outputParameters)
-        } else {
-            HevcOutputParameterSetWriter.generate(
-                sourceVpsNal = sourceVps,
-                sourceSpsNal = sourceSps,
-                sourcePpsNal = sourcePps,
-                request = outputRequest
-            ).also { output ->
-                if (stableProfile) {
-                    session.outputParametersKey = profileKey to outputRequest
-                    session.outputParameters = output
-                }
-            }
-        }
-        val outputSps = HevcParameterSets.parseSps(outputParameters.sps)
-        val outputPps = HevcParameterSets.parsePps(outputParameters.pps, outputSps)
+        val layout=outputLayout(session,configs,mixedPlan,mixedSizes,codingParametersCompatible)
+        val sourceVps=firstHevc.rawVpsNals.single()
+        val sourceSps=firstHevc.rawSpsNals.single()
+        val sourcePps=firstHevc.rawPpsNals.single()
+        val outputRequest=layout.request
+        val outputParameters=layout.parameters
+        val outputSps=layout.geometry.outputSps
+        val outputPps=layout.geometry.outputPps
+        val outputWidth=layout.width
+        val outputHeight=layout.height
+        val gridColumns=layout.columns
+        session.sourceGeometry=layout.sourceGeometry
         val outputSignature = listOf(
             session.labels.map { session.feeds.getValue(it).representationSignature },
             session.labels.size,
@@ -1520,19 +1621,7 @@ internal object ProtectedHevcLiveComposition {
             session.lastComposedMasterSequenceOrdinal = -1L
         }
 
-        val outputTileStarts = if (mixedPlan != null) mixedPlan.cells.map { cell ->
-            outputRows.take(cell.outputRow).sum() * outputSps.picWidthInCtbs +
-                outputColumns.take(cell.outputColumn).sum()
-        } else buildList {
-            repeat(gridRows) { row ->
-                repeat(gridColumns) { column ->
-                    add(row * cellHeightInCtbs * outputSps.picWidthInCtbs + column * cellWidthInCtbs)
-                }
-            }
-        }
-        require(outputTileStarts.size >= session.labels.size) {
-            "output grid does not contain one tile per selected F1 feed"
-        }
+        val outputTileStarts=layout.geometry.outputTileStarts
 
         val composedSamples = mutableListOf<ProtectedHevcCmafFragmentWriter.Sample>()
         val outputBytesToClear = mutableListOf<ByteArray>()
@@ -1760,36 +1849,18 @@ internal object ProtectedHevcLiveComposition {
                 session.nativeVerifiedEpoch = nativeEpoch
                 // Keep the exact placement used by the successfully published
                 // picture. Final cache admission rechecks epoch and geometry.
-                val destinations=List(session.labels.size){mutableListOf<Pair<Int,Int>>()}
-                if(mixedPlan!=null){
-                    mixedPlan.cells.forEachIndexed{index,cell->
-                        destinations[cell.feedIndex]+=cell.sourceTileIndex to outputTileStarts[index]
-                    }
-                }else if(session.fullPictures){
-                    repeat(gridColumns*gridRows){slot->
-                        val feedIndex=minOf(slot,session.labels.lastIndex)
-                        sourceRows.indices.forEach{row->
-                            sourceColumns.indices.forEach{col->
-                                val x=(slot%gridColumns)*cellWidthInCtbs+sourceColumns.take(col).sum()
-                                val y=(slot/gridColumns)*cellHeightInCtbs+sourceRows.take(row).sum()
-                                destinations[feedIndex]+=(row*sourceColumns.size+col) to (y*outputSps.picWidthInCtbs+x)
-                            }
-                        }
-                    }
-                }else session.labels.indices.forEach{index->
-                    destinations[index]+=session.sourceTileIndices[index] to outputTileStarts[index]
-                }
-                session.progressiveGeometry=ProgressiveGeometry(nativeEpoch,
-                    configs.map{it.rawVpsNals+it.rawSpsNals+it.rawPpsNals},
-                    listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
-                    destinations.map{it.sortedBy{entry->entry.second}},
-                    outputSps,outputPps,outputTileStarts.toList(),fullColumns,mixedPlan?.cells?.toList())
+                session.progressiveGeometry=layout.geometry.copy(epoch=nativeEpoch)
             }
             session.lastNativePublication = nativeComplete && nativeEnabled() && directNative
             if(session.lastNativePublication && nativePlan!=null &&
                 nativePlan.earlyMatchedSlices+earlyPictureSlices>0 &&
                 app.apexview.PlanRProduction.current===earlyTrial)
                 earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)
+            // First-fragment differential results are not direct Rust
+            // publications. Report cold overlap separately, after full proof.
+            if(nativeComplete&&!directNative&&nativePlan!=null&&nativePlan.earlyMatchedSlices>0&&
+                app.apexview.PlanRProduction.current===earlyTrial)
+                earlyTrial?.protectedColdProgressive(nativePlan.earlyMatchedSlices)
             android.util.Log.i("ApexviewSingleDecoder",
                 "GB_PROTECTED_PUBLICATION requested=${if (session.nativeHeaderRequested) "RUST" else "JVM"} " +
                     "actualComputation=${if (nativeComplete && nativeEnabled() && directNative) "RUST" else "JVM"} " +

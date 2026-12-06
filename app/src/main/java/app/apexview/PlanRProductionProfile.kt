@@ -56,6 +56,8 @@ internal object PlanRProduction {
         private var protectedProgressiveFragments=0L
         private var protectedProgressiveSlices=0L
         private var protectedProgressivePictures=0L
+        private var protectedColdProgressiveFragments=0L
+        private var protectedColdProgressiveSlices=0L
         private var nativeFallbacks=0L
         private var rangeProofs=0L
         private var rangeDeclined=0L
@@ -102,6 +104,9 @@ internal object PlanRProduction {
                 protectedProgressivePictures+=pictures
             }
         }
+        @Synchronized fun protectedColdProgressive(slices:Int){
+            if(slices>0){protectedColdProgressiveFragments++;protectedColdProgressiveSlices+=slices}
+        }
         @Synchronized fun nativeFallback(){nativeFallbacks++}
         @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
         @Synchronized fun group(hits:Int){fetchGroups++;sourceCacheHits+=hits}
@@ -126,6 +131,8 @@ internal object PlanRProduction {
             .put("protectedProgressiveFragments",protectedProgressiveFragments)
             .put("protectedProgressiveSlices",protectedProgressiveSlices)
             .put("protectedProgressivePictures",protectedProgressivePictures)
+            .put("protectedColdProgressiveFragments",protectedColdProgressiveFragments)
+            .put("protectedColdProgressiveSlices",protectedColdProgressiveSlices)
             .put("nativeFallbacks",nativeFallbacks)
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)

@@ -74,6 +74,19 @@ internal class NativeProtectedPlan(
             }
             return result
         }
+        fun takeReference(source:List<ByteArray>,output:List<ByteArray>,sample:ByteArray,
+                          mapped:ProtectedHevcSampleLayout.NalUnit,tail:Int,destination:Int,
+                          opaque:Boolean,filter:Boolean?):BatchResult?{
+            if(disabled||!sameSets(this.output,output))return null
+            for(index in sources.indices){
+                if(!sameSets(sources[index],source))continue
+                val input=BatchInput(index,sample,mapped,tail,destination,opaque,filter)
+                val prefix=pending.remove(input)?:continue
+                bytes-=prefix.size
+                return BatchResult(input,prefix)
+            }
+            return null
+        }
         fun clear(){
             pending.values.forEach{it.fill(0)}
             pending.clear()
@@ -180,6 +193,19 @@ internal class NativeProtectedPlan(
         filterOverride: Boolean? = null,
     ) {
         val opaque = rewritten.parts.reencodedClearPayloadBytes == 0
+        if(!failed&&enabled()){
+            val staged=earlySlices?.takeReference(sourceSets,outputSets,sample,mapped,
+                rewritten.sourceTailOffset,rewritten.destinationAddress,opaque,filterOverride)
+            if(staged!=null){
+                // A cold candidate may never establish direct admission.
+                // Require the byte-identical reference prefix and splice.
+                var adopted=false
+                try{
+                    adopted=enabled()&&rewritten.parts.adoptVerifiedNativePrefix(staged.prefix,staged.input.tail)
+                    if(adopted){matchedSlices++;earlyMatchedSlices++;return}
+                }finally{if(!adopted)staged.prefix.fill(0)}
+            }
+        }
         val end = rewritten.sourceTailOffset + if (opaque) 0 else 1
         val matched = candidate(1, {
             require(end in 3..mapped.clearNalPrefixBytes && end <= 16*1024 &&

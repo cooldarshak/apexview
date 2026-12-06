@@ -537,7 +537,21 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             var earlyGroup: ProtectedHevcLiveComposition.AlignedPreparation? = null
             try {
                 val captureOwner = coroutineContext
-                val transaction = if (early && clearOutput == false) withContext(compositionDispatcher) {
+                val coldProtectedInit = early && clearOutput==null &&
+                    trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE &&
+                    inits.all{init->
+                        val track=init.report.tracks.singleOrNull{it.handler=="vide"}
+                        val config=track?.hevcConfiguration
+                        init.report.initializationSegmentPresent&&init.report.errors.isEmpty()&&
+                            track?.encrypted==true&&track.protectionScheme=="cbcs"&&
+                            config!=null&&config.vps.size==1&&config.sps.size==1&&config.pps.size==1&&
+                            config.parameterSetErrors.isEmpty()&&config.sps.single().displayHeight>=minimumCaptureHeight
+                    }
+                val transaction = if (early && (clearOutput == false || coldProtectedInit)) withContext(compositionDispatcher) {
+                    if(coldProtectedInit)selected.indices.forEach{index->
+                        coroutineContext.ensureActive()
+                        ProtectedHevcLiveComposition.recordCmafResponse(group,labels[index],inits[index].bytes,inits[index].report)
+                    }
                     ProtectedHevcLiveComposition.beginAlignedPreparation(group, labels,
                         inits.map { it.report }) {
                         captureOwner[kotlinx.coroutines.Job]?.isActive != false
