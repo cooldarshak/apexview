@@ -288,6 +288,8 @@ jobs:
           name: android12-source-audit-unit
           path: ${{ runner.temp }}/pitwall-android12-audit.json
           if-no-files-found: error
+      - name: Verify complete production source and instrumentation inventory
+        run: python3 scripts/test_pitwall_production_wiring.py
       - name: Run exact app Media3, preview state and UI layout tests
         run: |
           set -euo pipefail

@@ -992,7 +992,7 @@ class AppState(
             // Ordinary sources retain their existing future track-switch
             // readiness even when currently video/audio disabled.
             if(finiteHost==null||it===finiteHost)it.feed.prepareAfterRemoteHandback()
-            it.feed.player.playWhenReady=playing&&(ownsProgramme||ownsVideo)
+            it.feed.player.playWhenReady=playing&&(!single||ownsProgramme||ownsVideo)
         }
         if (singleDecoderSceneActive) {
             if (settings.nativeRustStitching && !castingActive)
