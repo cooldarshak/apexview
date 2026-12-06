@@ -17,6 +17,16 @@ class ArchiveCompositionStartupTest {
         assertFalse(shouldWarmArchiveHandoff(true, true, false, true, 0, 1))
         assertFalse(shouldWarmArchiveHandoff(true, true, false, false, -1, 1))
     }
+    @Test fun optionalWarmupCannotChaseAnExpiringSegment() {
+        assertFalse(archiveWarmupFits(2600,5328,1f,false))
+        assertFalse(archiveWarmupFits(1700,4188,1f,false))
+        assertTrue(archiveWarmupFits(5000,1000,1f,false))
+        assertFalse(archiveWarmupFits(1600,1000,1.5f,false))
+        assertTrue(archiveWarmupFits(0,0,1f,true))
+        assertFalse(archiveWarmupFits(5000,0,1f,false))
+        assertFalse(archiveWarmupFits(5000,1000,Float.NaN,false))
+    }
+
     @Test fun coldNativeProofDoesNotCompeteWithAnUnrenderedFallbackOnAnyDevice() {
         assertTrue(deferColdArchiveFallback(true, false, false, false))
         assertFalse(deferColdArchiveFallback(false, false, false, false))

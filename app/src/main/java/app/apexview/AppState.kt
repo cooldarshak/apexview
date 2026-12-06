@@ -3860,7 +3860,8 @@ class AppState(
                                     host.feed.player.isPlaying && playing,
                                     replacingActiveScene, castingActive || castPlaybackHandedOff,
                                     session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(probePositionMs)),
-                                    session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(warmPosition)))) {
+                                    session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(warmPosition))) &&
+                                session.optionalHandoffWarmupFits(warmPosition, playbackSpeed)) {
                                 val started = android.os.SystemClock.elapsedRealtime()
                                 try {
                                     kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {

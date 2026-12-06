@@ -18,6 +18,14 @@ class AdaptivePlaybackCadenceTest {
         assertEquals(50f, output(144f, 2, true), 0f)
     }
 
+    @Test fun ordinaryCadenceDoesNotNeedDeviceState() {
+        assertEquals(false, AdaptivePlaybackCadence.needsDeviceState(1f, true))
+        assertEquals(false, AdaptivePlaybackCadence.needsDeviceState(1f, false))
+        assertEquals(false, AdaptivePlaybackCadence.needsDeviceState(1.5f, false))
+        assertEquals(false, AdaptivePlaybackCadence.needsDeviceState(Float.NaN, true))
+        assertEquals(true, AdaptivePlaybackCadence.needsDeviceState(1.5f, true))
+    }
+
     @Test fun alwaysPreservesNativeSourceCadenceAtNormalSpeed() {
         assertEquals(50f, output(30f, 3, true, 1f), 0f)
         assertEquals(50f, output(60f, 0, false, 1f), 0f)

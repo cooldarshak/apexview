@@ -162,6 +162,16 @@ internal class HevcArchiveVodSession(
     private val cacheLock = Any()
     private val preparedHandoff = ArchivePreparedHandoff(android.os.SystemClock::elapsedRealtime)
     private val startupCreatedMs = android.os.SystemClock.elapsedRealtime()
+    @Volatile private var startupProbeProducerMs = 0L
+
+    internal fun optionalHandoffWarmupFits(positionMs: Long, speed: Float): Boolean {
+        val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
+        val number = segmentAt(positionUs)
+        val group = groups[number]
+        val remainingMs = ((group.startUs + group.durationUs - positionUs) / 1000L).coerceAtLeast(0L)
+        val cached = synchronized(cacheLock) { !closed && cache.contains(number) }
+        return archiveWarmupFits(remainingMs, startupProbeProducerMs, speed, cached)
+    }
     internal fun startupStage(stage: String) {
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
     }
@@ -385,6 +395,7 @@ internal class HevcArchiveVodSession(
             delivery.obtain(probe, copyForCaller = false)
         }
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
+        startupProbeProducerMs = mediaReadyMs
         // Validate the complete finite manifest with Media3 before any decoder is released.
         val parsed = synchronized(cacheLock) { checkOpen(); manifestOwner().retain() }.use { manifest ->
             manifest.readStream { stream ->

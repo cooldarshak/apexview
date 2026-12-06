@@ -15,18 +15,29 @@ internal class DirectSurfaceRecovery {
     private var previousSample = -1L
     private var stalledSince = -1L
     private var stalledPosition = -1L
+    private var samplePeriodMs = 1_000L
+    private var firstSampleMs = -1L
+    private var stalledSamples = 0
+    private fun updateCadence(intervalMs: Long) {
+        if (intervalMs in 500L..3_000L)
+            samplePeriodMs = (samplePeriodMs * 3 + intervalMs) / 4
+    }
+    // Three observation intervals are required; bounds protect against bursts of
+    // player events and against a sluggish main looper delaying recovery forever.
+    internal fun observationBudgetMs(): Long = (samplePeriodMs * 3).coerceIn(1_500L, 6_000L)
     var stage = "AWAITING_FIRST_FRAME"
         private set
     fun newTarget() {
         since = -1L; attempted = false; acknowledged = false; terminal = false
+        firstSampleMs = -1L; samplePeriodMs = 1_000L
         resetProgress(); stage = "AWAITING_FIRST_FRAME"
     }
     fun resetProgress() {
         previousRendered = -1; previousPosition = -1L; previousSample = -1L
-        stalledSince = -1L; stalledPosition = -1L
+        stalledSince = -1L; stalledPosition = -1L; stalledSamples = 0
     }
     fun acknowledge() {
-        acknowledged = true; since = -1L; terminal = false; resetProgress()
+        acknowledged = true; since = -1L; firstSampleMs = -1L; terminal = false; resetProgress()
         stage = "FIRST_FRAME_ACKNOWLEDGED"
     }
     private fun recover(nowMs:Long):Action {
@@ -39,17 +50,24 @@ internal class DirectSurfaceRecovery {
         attempted = true
         acknowledged = false
         since = nowMs
+        firstSampleMs = nowMs
         return Action.REBIND
     }
     fun observe(nowMs: Long, eligible: Boolean): Action {
-        if (acknowledged || terminal || !eligible) { since = -1L; return Action.NONE }
-        if (since < 0L || nowMs < since) { since = nowMs; return Action.NONE }
-        if (nowMs - since < 8_000L) return Action.NONE
+        if (acknowledged || terminal || !eligible) { since = -1L; firstSampleMs = -1L; return Action.NONE }
+        val last = firstSampleMs
+        if (since < 0L || last < 0L || nowMs < last || nowMs - last > 3_000L) {
+            since = nowMs; firstSampleMs = nowMs; return Action.NONE
+        }
+        if (nowMs - last < 500L) return Action.NONE
+        updateCadence(nowMs - last)
+        firstSampleMs = nowMs
+        if (nowMs - since < observationBudgetMs()) return Action.NONE
         stage = "FIRST_FRAME_STALLED"
         return recover(nowMs)
     }
-    /** Require continuous ready/playing/buffered samples, advancing media
-     * clock and zero output counter progression for eight seconds. */
+    /** Require continuous ready/playing/buffered samples, an advancing media
+     * clock and a sustained gap relative to the observed sampling cadence. */
     fun observeProgress(nowMs:Long, eligible:Boolean, rendered:Int, positionMs:Long):Action {
         if (!acknowledged || terminal || !eligible || rendered<0 || positionMs<0L) {
             resetProgress()
@@ -64,17 +82,20 @@ internal class DirectSurfaceRecovery {
         previousRendered=rendered; previousPosition=positionMs; previousSample=nowMs
         if (oldSample<0L || nowMs<oldSample || nowMs-oldSample>3_000L ||
             rendered<oldRendered || positionMs<oldPosition) {
-            stalledSince=-1L; stalledPosition=-1L; stage="BASELINE"; return Action.NONE
+            stalledSince=-1L; stalledPosition=-1L; stalledSamples=0; stage="BASELINE"; return Action.NONE
         }
+        updateCadence(nowMs-oldSample)
         if (rendered>oldRendered) {
-            stalledSince=-1L; stalledPosition=-1L; stage="CODEC_OUTPUT_PROGRESSING"; return Action.NONE
+            stalledSince=-1L; stalledPosition=-1L; stalledSamples=0; stage="CODEC_OUTPUT_PROGRESSING"; return Action.NONE
         }
         if (positionMs==oldPosition) {
-            stalledSince=-1L; stalledPosition=-1L; stage="CLOCK_NOT_ADVANCING"; return Action.NONE
+            stalledSince=-1L; stalledPosition=-1L; stalledSamples=0; stage="CLOCK_NOT_ADVANCING"; return Action.NONE
         }
         if (stalledSince<0L) { stalledSince=oldSample; stalledPosition=oldPosition }
+        stalledSamples++
         stage="CODEC_OUTPUT_GAP"
-        if (nowMs-stalledSince<8_000L || positionMs-stalledPosition<4_000L) return Action.NONE
+        val budget=observationBudgetMs()
+        if (stalledSamples<3 || nowMs-stalledSince<budget || positionMs-stalledPosition<budget/2) return Action.NONE
         stage="SUSTAINED_CODEC_OUTPUT_STALL"
         return recover(nowMs)
     }

@@ -37,6 +37,14 @@ class OvertakeEngineTest {
             assertTrue(off.advance(frame(1100,199,c=c)).isEmpty())
         }
     }
+    @Test fun duplicatePredictionRankRemainsAmbiguousAfterThirdCar(){
+        val e=OvertakeEngine(OvertakeOptions(confirmed=false))
+        e.advance(frame(1000,300))
+        val ambiguous=OvertakeFrame(1100,listOf(car("VER",4,4.101,1100,199),
+            car("HAM",3,4.105,1100),car("LEC",3,4.106,1100),car("RUS",3,4.107,1100)),
+            OvertakeCondition.CLEAR)
+        assertTrue(e.advance(ambiguous).isEmpty())
+    }
     @Test fun confirmedRequiresPhysicalOrder(){
         val e=OvertakeEngine(OvertakeOptions(predictor=false))
         e.advance(frame(1000,300));e.advance(frame(1100,199))

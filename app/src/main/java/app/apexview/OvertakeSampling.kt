@@ -21,7 +21,11 @@ internal class OvertakeDistance {
             return raw
         }
         val nearLine=progress<.075||progress>.925
-        val d=if(nearLine)listOf(raw-1,raw,raw+1).minBy{abs(it-p.distance)}else raw
+        val d=if(nearLine){
+            val low=raw-1; val high=raw+1
+            val lowGap=abs(low-p.distance); val rawGap=abs(raw-p.distance); val highGap=abs(high-p.distance)
+            if(lowGap<=rawGap&&lowGap<=highGap)low else if(rawGap<=highGap)raw else high
+        }else raw
         if(d<0||abs(d-p.distance)>.060001){
             previous.remove(id);return null
         }

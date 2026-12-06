@@ -103,10 +103,16 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
         val before = previous
         if(baseline!=null)subscriptionUtc=maxOf(subscriptionUtc?:baseline,baseline)
         previous = frame
-        val old = before?.cars?.associateBy { it.id }.orEmpty()
-        val validCars = frame.cars.filter { valid(it,frame.utc) }
-        val rankGroups = validCars.groupBy { it.rank }
-        val ranked = rankGroups.values.filter { it.size == 1 }.map { it.single() }.sortedBy { it.rank }
+        val old = if (options.predictor) before?.cars?.associateBy { it.id }.orEmpty() else emptyMap()
+        val ranked = if (options.predictor) {
+            // A rank slot becomes ambiguous on the second occurrence and stays
+            // ambiguous. No per-rank lists or intermediate filtered car list.
+            val slots = HashMap<Int, OvertakeCar?>()
+            for (car in frame.cars) if (valid(car,frame.utc)) {
+                if (slots.containsKey(car.rank)) slots[car.rank] = null else slots[car.rank] = car
+            }
+            slots.values.filterNotNull().sortedBy { it.rank }
+        } else emptyList()
         val events = ArrayList<OvertakeEvent>()
         if (options.predictor) for (i in 1 until ranked.size) {
             val a=ranked[i]; val b=ranked[i-1]; val pair=a.id to b.id; val gap=a.gap
@@ -144,7 +150,6 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
         val byId=participants.associateBy{it.id}
         val blocked=frame.cars.filter{!it.active}.mapTo(HashSet()){it.id}
         val confirmationRanks=participants.groupingBy{it.rank}.eachCount()
-        val providerByDriver=frame.hints.groupBy{it.driver}
         val candidates=LinkedHashSet<Pair<String,String>>()
         val ordered=participants.sortedBy{it.distance}
         for(i in ordered.indices){
@@ -204,7 +209,7 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
             }
             val physical=ev.physical?:continue;val rank=ev.rank?:continue
             if(!rankValid||abs(physical-rank)>reconciliationMs||direction<=0||a.rank>=b.rank)continue
-            val provider=providerByDriver[a.id]?.any{abs(it.utc-physical)<=2500}==true
+            val provider=frame.hints.any{it.driver==a.id&&abs(it.utc-physical)<=2500}
             events+=OvertakeEvent(OvertakeKind.CONFIRMED,a.id,b.id,frame.utc,fromRank=ev.from,toRank=ev.to,
                 condition=frame.condition,provider=provider,physicalUtc=physical)
             confirmations++;if(provider)providerMatches++
@@ -213,6 +218,7 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
             ev.physical=null;ev.rank=null
         }
         evidence.entries.removeAll{(pair,ev)->pair !in candidates&&frame.utc-ev.seen>700L}
+        if(events.none{it.kind==OvertakeKind.CONFIRMED}) return events
         val passed=events.filter{it.kind==OvertakeKind.CONFIRMED}.map{it.driver to it.opponent}.toSet()
         return events.filterNot{it.kind==OvertakeKind.PREDICTION && (it.driver to it.opponent) in passed}
             .sortedByDescending{it.kind==OvertakeKind.CONFIRMED}

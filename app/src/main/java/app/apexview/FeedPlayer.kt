@@ -165,8 +165,12 @@ class FeedPlayer(
             // Keep the previous target only when transfer rollback succeeded.
             // Otherwise terminal release retains both uncertain platform views.
             val surviving = directPresentation.current
+            val previousView = directView
             directView = surviving
-            runCatching {
+            // A successfully rolled-back target is still the same SurfaceHolder
+            // generation. Recreating its lifecycle would erase a valid first-frame
+            // acknowledgement and can trigger another avoidable codec rebind.
+            if (surviving !== previousView) runCatching {
                 if (surviving != null) directLifecycle.attach(surviving) else directLifecycle.close()
             }
             problem = "Video surface could not be attached safely"

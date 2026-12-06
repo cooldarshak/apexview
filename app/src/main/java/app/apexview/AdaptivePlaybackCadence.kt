@@ -13,6 +13,9 @@ import android.os.SystemClock
  * decoders do not opt into this extra output demand.
  */
 internal object AdaptivePlaybackCadence {
+    fun needsDeviceState(speed: Float, composedSingle: Boolean): Boolean =
+        composedSingle && speed.isFinite() && speed > 1.15f
+
     fun outputFps(source: Double, speed: Float, displayHz: Float,
                   thermalStatus: Int, composedSingle: Boolean,
                   pipelineHealthy: Boolean = true): Float {
@@ -56,6 +59,11 @@ internal class AdaptivePlaybackCadenceObserver(
     private var thermalStatus = Int.MAX_VALUE
 
     fun outputFps(sourceFps: Double, speed: Float): Float {
+        // Ordinary playback does not depend on refresh rate, thermal status or
+        // composed-scene health. Do not query those services on the codec thread
+        // when their results cannot affect the release cadence.
+        if (!AdaptivePlaybackCadence.needsDeviceState(speed, composedSingle))
+            return AdaptivePlaybackCadence.outputFps(sourceFps, speed, 0f, Int.MAX_VALUE, composedSingle, false)
         val now = SystemClock.elapsedRealtime()
         val requestedDisplay = activeDisplayId
         if (lastReadMs == Long.MIN_VALUE || now < lastReadMs ||

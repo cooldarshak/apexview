@@ -14,6 +14,20 @@ internal fun shouldWarmArchiveHandoff(rendered: Boolean, advancing: Boolean,
     rendered && advancing && !replacing && !casting &&
         initialSegment >= 0 && currentSegment >= 0 && initialSegment != currentSegment
 
+/** An optional synchronous warm-up is worthwhile only when its estimated
+ * completion precedes the next segment boundary. The final frozen lease still
+ * determines the exact handoff position; never skip or rewind source video. */
+internal fun archiveWarmupFits(remainingMediaMs: Long, measuredProducerMs: Long,
+                               speed: Float, alreadyCached: Boolean): Boolean {
+    if (alreadyCached) return true
+    if (remainingMediaMs <= 0L || measuredProducerMs <= 0L ||
+        !speed.isFinite() || speed <= 0f) return false
+    val wallBudget = remainingMediaMs.toDouble() / speed
+    // Reserve 25% of the observed producer time for download variation and
+    // decoder ownership work; derive the budget from real measured work.
+    return measuredProducerMs * 1.25 < wallBudget
+}
+
 /** Keeps validation outside decoder ownership. Also covers cancellation during the handoff. */
 internal class ArchiveCompositionStartup(
     private val stage: (String, Long) -> Unit = { _, _ -> },
