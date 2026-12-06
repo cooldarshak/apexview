@@ -299,6 +299,8 @@ jobs:
             --tests app.apexview.OriginRecoveryDataSourceTest \
             --tests app.apexview.tiled.CmafHttpReaderTest \
             --tests app.apexview.tiled.ArchiveFetchBatchTest \
+            --tests app.apexview.tiled.ArchiveFetchOrderTest \
+            --tests app.apexview.scene.SceneAcquireFenceOrderTest \
             --tests app.apexview.tiled.FiniteArchiveMetadataReuseTest \
             --tests app.apexview.tiled.RollingStartupLeadTest \
             --tests app.apexview.tiled.ClearCompositionCertificatesTest \

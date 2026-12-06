@@ -59,6 +59,12 @@ internal class FrameThinner {
             val gap = ptsUs - last
             if (gap in 1..MAX_INTERVAL_US && (intervalUs == 0L || gap < intervalUs)) intervalUs = gap
         }
+        if(speed<=THIN_ABOVE){
+            // At 1x there is no thinning schedule to calculate or carry.
+            nextDueUs=C.TIME_UNSET
+            previousCapFps=Float.NaN
+            return true
+        }
         // At an adaptive-mode/thermal change, restart the skip schedule at the
         // next real picture. Never carry a stale 50fps skip deadline into 75fps.
         val fallback = if (intervalUs > 0L) 1_000_000f / intervalUs else 0f
@@ -72,7 +78,7 @@ internal class FrameThinner {
             ((1_000_000.0 * speed / cap).toLong()).coerceAtLeast(intervalUs)
         else (intervalUs * speed).toLong()
         val due = nextDueUs
-        if (speed <= THIN_ABOVE || intervalUs == 0L || due == C.TIME_UNSET) {
+        if (intervalUs == 0L || due == C.TIME_UNSET) {
             nextDueUs = ptsUs + step
             return true
         }
@@ -203,7 +209,7 @@ private class ThinningVideoRenderer(
 
     override fun renderOutputBufferV21(codec: MediaCodecAdapter, index: Int, presentationTimeUs: Long, releaseTimeNs: Long) {
         if (thinner.keep(presentationTimeUs, playbackSpeed,
-                outputCadence.outputFps(thinner.estimatedSourceFps(), playbackSpeed)))
+                if(playbackSpeed<=1.15f)Float.NaN else outputCadence.outputFps(thinner.estimatedSourceFps(), playbackSpeed)))
             super.renderOutputBufferV21(codec, index, presentationTimeUs, releaseTimeNs)
         else skipOutputBuffer(codec, index, presentationTimeUs)
     }
@@ -211,7 +217,7 @@ private class ThinningVideoRenderer(
     @Deprecated("Deprecated in Java")
     override fun renderOutputBuffer(codec: MediaCodecAdapter, index: Int, presentationTimeUs: Long) {
         if (thinner.keep(presentationTimeUs, playbackSpeed,
-                outputCadence.outputFps(thinner.estimatedSourceFps(), playbackSpeed)))
+                if(playbackSpeed<=1.15f)Float.NaN else outputCadence.outputFps(thinner.estimatedSourceFps(), playbackSpeed)))
             @Suppress("DEPRECATION") super.renderOutputBuffer(codec, index, presentationTimeUs)
         else skipOutputBuffer(codec, index, presentationTimeUs)
     }

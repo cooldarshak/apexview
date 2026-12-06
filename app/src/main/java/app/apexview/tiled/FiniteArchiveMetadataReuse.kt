@@ -5,16 +5,28 @@ import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import java.security.MessageDigest
 
-/** Short-lived metadata only, owned by the current AppState playback lifetime.
- * Exact request/authentication generation; never store video, keys or PSSH.
- * A reused playlist/init still requires fresh authorized media and full proof. */
+/** Short-lived, authorization-scoped finite replay metadata and bounded clear
+ * fragment copies, owned by the current AppState playback lifetime. No disk,
+ * keys, licenses or protected payloads. Every reuse still requires full proof. */
 internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os.SystemClock.elapsedRealtime()}){
     data class PlaylistKey(val uri:String,val master:HlsMultivariantPlaylist?)
     data class InitKey(val uri:String,val offset:Long,val length:Long)
+    data class FragmentKey(val uri:String,val offset:Long,val length:Long,
+                           val initDigest:String,val startUs:Long,val durationUs:Long,val discontinuity:Int)
     private data class PlaylistEntry(val value:HlsPlaylist,val expires:Long,val weight:Int)
     private data class InitEntry(val bytes:ByteArray,val expires:Long)
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
+    private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
+    private var fragmentBytes=0L
+    private fun accountFragments(){
+        app.apexview.MediaMemoryAccounting.process.record(this,
+            app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,fragmentBytes)
+    }
+    private fun clearFragmentsLocked(){
+        fragments.values.forEach{it.bytes.fill(0)}
+        fragments.clear();fragmentBytes=0L;accountFragments()
+    }
     private var auth:ByteArray?=null
     private var generation=0L
     private fun clearLocked(){
@@ -22,6 +34,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         auth?.fill(0);auth=null
         playlists.clear()
         inits.values.forEach{it.bytes.fill(0)};inits.clear()
+        clearFragmentsLocked()
     }
     @Synchronized fun clear(){clearLocked()}
     @Synchronized fun scope(userAgent:String,ascendon:String,entitlement:String):Scope{
@@ -40,6 +53,10 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         fun rememberPlaylist(key:PlaylistKey,playlist:HlsPlaylist,ttl:Long)=owner.rememberPlaylist(epoch,key,playlist,ttl)
         fun initialization(key:InitKey):ByteArray?=owner.initialization(epoch,key)
         fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long)=owner.rememberInit(epoch,key,bytes,ttl)
+        fun fragment(key:FragmentKey):ByteArray?=owner.fragment(epoch,key)
+        fun rememberFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long)=
+            owner.rememberFragment(epoch,key,bytes,ttl,budget)
+        fun trimFragments()=owner.trimFragments(epoch)
     }
     @Synchronized private fun playlist(epoch:Long,key:PlaylistKey):HlsPlaylist?{
         if(epoch!=generation)return null
@@ -51,8 +68,40 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         prune()
         return inits[key]?.bytes?.copyOf()
     }
+    @Synchronized private fun fragment(epoch:Long,key:FragmentKey):ByteArray?{
+        if(epoch!=generation)return null
+        prune()
+        return fragments[key]?.bytes?.copyOf()
+    }
+    @Synchronized private fun trimFragments(epoch:Long){
+        if(epoch==generation)clearFragmentsLocked()
+    }
+    @Synchronized private fun rememberFragment(epoch:Long,key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long){
+        if(epoch!=generation||ttl<=0||bytes.isEmpty())return
+        val cap=budget.coerceIn(0L,MAX_FRAGMENT_BYTES)
+        if(bytes.size.toLong()>cap)return
+        prune()
+        // Replace the same response; never renew its lifetime on a cache hit.
+        fragments.remove(key)?.let{fragmentBytes-=it.bytes.size;it.bytes.fill(0)}
+        while(fragments.isNotEmpty()&&(fragmentBytes+bytes.size>cap||fragments.size>=8)){
+            val it=fragments.entries.iterator();val old=it.next().value
+            fragmentBytes-=old.bytes.size;old.bytes.fill(0);it.remove()
+        }
+        fragments[key]=InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL))
+        fragmentBytes+=bytes.size
+        accountFragments()
+    }
     private fun prune(){
         val now=nowMs()
+        val expired=fragments.entries.iterator()
+        var changed=false
+        while(expired.hasNext()){
+            val e=expired.next()
+            if(e.value.expires<=now){
+                fragmentBytes-=e.value.bytes.size;e.value.bytes.fill(0);expired.remove();changed=true
+            }
+        }
+        if(changed)accountFragments()
         playlists.entries.removeAll{it.value.expires<=now}
         val iterator=inits.entries.iterator()
         while(iterator.hasNext()){
@@ -96,6 +145,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     companion object {
         private const val MAX_PLAYLIST_WEIGHT=12_000
         const val MAX_TTL=30_000L
+        const val MAX_FRAGMENT_BYTES=8L*1024*1024
         /** Only explicitly cacheable metadata; no-store/no-cache and absent
          * freshness stay on the original network path. Respect Age. */
         fun freshness(headers:Map<String,List<String>>):Long{
@@ -103,6 +153,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             if(header("Vary").flatMap{it.split(',')}.any{it.trim().lowercase(java.util.Locale.ROOT) !in
                 setOf("accept-encoding","user-agent","ascendontoken","entitlementtoken")})return 0L
             val directives=header("Cache-Control").flatMap{it.split(',')}.map{it.trim()}
+            if(header("Set-Cookie").isNotEmpty())return 0L
             if(directives.any{it.substringBefore('=').equals("no-cache",true)||it.substringBefore('=').equals("no-store",true)})return 0L
             if(header("Pragma").any{it.contains("no-cache",true)})return 0L
             val maxAge=directives.firstOrNull{it.substringBefore('=').trim().equals("max-age",true)}

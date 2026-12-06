@@ -54,7 +54,7 @@ class CmafHttpReaderTest {
         val source=object:DataSource {
             override fun open(dataSpec:DataSpec)=2L
             override fun read(buffer:ByteArray,offset:Int,length:Int):Int{reads++;return C.RESULT_END_OF_INPUT}
-            override fun getUri()=uri
+            override fun getUri(): Uri? = this@CmafHttpReaderTest.uri
             override fun addTransferListener(transferListener:TransferListener)=Unit
             override fun close(){closed=true}
         }

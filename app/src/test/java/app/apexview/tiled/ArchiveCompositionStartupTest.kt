@@ -17,6 +17,14 @@ class ArchiveCompositionStartupTest {
         assertFalse(shouldWarmArchiveHandoff(true, true, false, true, 0, 1))
         assertFalse(shouldWarmArchiveHandoff(true, true, false, false, -1, 1))
     }
+    @Test fun onlyReadyNearBoundaryCanAvoidFrozenCatchup(){
+        assertEquals(200L,archiveHandoffBoundaryWaitMs(200,1f,true,false,true,1000))
+        assertEquals(0L,archiveHandoffBoundaryWaitMs(351,1f,true,false,true,1000))
+        assertEquals(0L,archiveHandoffBoundaryWaitMs(200,1f,true,false,false,1000))
+        assertEquals(0L,archiveHandoffBoundaryWaitMs(200,1f,false,false,true,1000))
+        assertEquals(0L,archiveHandoffBoundaryWaitMs(200,1f,true,true,true,1000))
+        assertEquals(0L,archiveHandoffBoundaryWaitMs(200,1f,true,false,true,100))
+    }
     @Test fun startupWarmupTargetsUsefulGroupWithoutSkippingPlayback() {
         assertEquals(132, archiveStartupWarmCandidate(132, 500, 5000, 5760, 1000, 1f, false))
         assertEquals(133, archiveStartupWarmCandidate(132, 500, 1500, 5760, 4500, 1f, false))

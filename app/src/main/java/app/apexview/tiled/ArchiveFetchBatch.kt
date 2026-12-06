@@ -13,8 +13,10 @@ internal class ArchiveFetchBatch<T:Any>(private val lane:ThreadPoolExecutor, pri
     init { require(count>0) }
     private val finished=ArrayBlockingQueue<FutureTask<Pair<Int,T>>>(count)
     private val tasks=ArrayList<FutureTask<Pair<Int,T>>>(count)
+    private val submitted=BooleanArray(count)
     fun submit(index:Int, load:()->T){
-        require(index==tasks.size && index<count)
+        require(index in 0 until count && !submitted[index])
+        submitted[index]=true
         val task=object:FutureTask<Pair<Int,T>>(Callable{index to load()}){
             override fun done(){ check(finished.offer(this)) }
         }

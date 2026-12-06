@@ -46,6 +46,7 @@ internal class HevcArchiveVodSession(
     captionSources: Map<String, ArchiveCaptionSource> = emptyMap(),
     val offeredSourceDimensions: Map<String, List<Pair<Int, Int>>> = emptyMap(),
     private val compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
+    private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null,
 ) : AutoCloseable {
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
@@ -158,6 +159,18 @@ internal class HevcArchiveVodSession(
     }
 
     private val cache = BoundedArchiveFragmentCache()
+    private val sourceInitDigests by lazy {
+        sourceInitialization.read { inits -> inits.map(ClearCompositionCertificates::digest) }
+    }
+    private fun reuseBudget():Long{
+        if(finiteReuse==null||warmLimit<=0)return 0L
+        val context=nativeBudgetContext?:return 0L
+        val headroom=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return 0L
+        if(headroom.lowRam||headroom.lowMemory||NativeStitchingDeviceBudget.observePressure(headroom))return 0L
+        return minOf(FiniteArchiveMetadataReuse.MAX_FRAGMENT_BYTES,
+            (headroom.available-headroom.threshold).coerceAtLeast(0L)/32,
+            headroom.jvmHeadroom/16)
+    }
     private val compatibleMaps = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val cacheLock = Any()
     private val preparedHandoff = ArchivePreparedHandoff(android.os.SystemClock::elapsedRealtime)
@@ -220,6 +233,16 @@ internal class HevcArchiveVodSession(
                     }
                 }
             }
+        }
+    }
+    internal fun readyHandoffBoundaryWaitMs(clock:ArchiveStartupClock):Long{
+        val positionUs=ArchiveTimelineSearch.msToUs(clock.positionMs)
+        val current=segmentAt(positionUs)
+        val next=groups.getOrNull(current+1)?:return 0L
+        val remaining=(next.startUs-positionUs+999L)/1000L
+        return synchronized(cacheLock){
+            if(closed)0L else archiveHandoffBoundaryWaitMs(remaining,clock.speed,clock.advancing,
+                cache.contains(current),cache.contains(current+1),startupProbeProducerMs)
         }
     }
     internal fun startupStage(stage: String) {
@@ -328,6 +351,7 @@ internal class HevcArchiveVodSession(
     }
     private val fetchers = boundedFetchPool("ApexviewVodFetch")
     private val prefetchFetchers = boundedFetchPool("ApexviewVodPrefetchNet")
+    private val fetchOrder=ArchiveFetchOrder(sourceInputs.size)
     private val warmer = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue<Runnable>(1), java.util.concurrent.ThreadFactory { r -> Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -1069,6 +1093,9 @@ internal class HevcArchiveVodSession(
         val retained = mutableListOf<ByteArray>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
         val batch = ArchiveFetchBatch<FetchedFeed>(lane, sourceInputs.size)
+        val fragmentBudget=if(lane===fetchers)reuseBudget()else 0L
+        if(fragmentBudget==0L&&lane===fetchers)finiteReuse?.trimFragments()
+        val cacheHits=BooleanArray(sourceInputs.size)
         val queueMs = LongArray(sourceInputs.size)
         val readMs = LongArray(sourceInputs.size)
         val readBytes = IntArray(sourceInputs.size)
@@ -1090,7 +1117,11 @@ internal class HevcArchiveVodSession(
         require(sourceInputs.indices.all { i ->
             abs(sourceInputs[i].playlist.segments[groups[number].indexes[i]].durationUs - groups[number].durationUs) <= 1_000L
         }) { "Archive segment $number has incompatible source durations" }
-        sourceInputs.forEachIndexed { i, input ->
+        val order=fetchOrder.order(
+            LongArray(sourceInputs.size){i->sourceInputs[i].playlist.segments[groups[number].indexes[i]].byteRangeLength},
+            IntArray(sourceInputs.size){i->sourceInputs[i].format?.bitrate?:0},groups[number].durationUs)
+        for(i in order){
+            val input=sourceInputs[i]
             val enqueuedNs = System.nanoTime()
             batch.submit(i) {
             queueMs[i] = (System.nanoTime() - enqueuedNs) / 1_000_000L
@@ -1120,13 +1151,25 @@ internal class HevcArchiveVodSession(
                     } finally { alternate.fill(0) }
                 }
             }
+            val uri=UriUtil.resolveToUri(input.playlist.baseUri,segment.url)
+            val reuseKey=if(fragmentBudget>0L&&input.playlist.hasEndTag&&
+                segment.drmInitData==null&&map.drmInitData==null)
+                FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
+                    sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuities[i])else null
             val readStarted = System.nanoTime()
-            val response = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, segment.url), 8 * 1024 * 1024,
-                segment.byteRangeOffset, segment.byteRangeLength, speculative = lane === prefetchFetchers)
+            val cachedSource=reuseKey?.let{finiteReuse?.fragment(it)}
+            val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
+                segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
+                cacheMetadata=reuseKey!=null)else null
+            val bytes=cachedSource?:requireNotNull(response).bytes
+            val freshUntil=android.os.SystemClock.elapsedRealtime()+(response?.metadataTtlMs?:0L)
+            cacheHits[i]=cachedSource!=null
             readMs[i] = (System.nanoTime() - readStarted) / 1_000_000L
-            readBytes[i] = response.bytes.size
-            httpCoalescedBytes.addAndGet(response.coalescedCopyBytes)
-            val bytes = response.bytes
+            readBytes[i] = bytes.size
+            if(response!=null){
+                httpCoalescedBytes.addAndGet(response.coalescedCopyBytes)
+                fetchOrder.observe(i,bytes.size,readMs[i])
+            }
             // The worker owns these bytes until inspection and admission
             // finish. Cancellation may wipe retained peers but never this
             // worker's still-inspected array.
@@ -1140,6 +1183,16 @@ internal class HevcArchiveVodSession(
                 val inspected=HevcClearCmafGridComposer.InspectedMedia.inspect(bytes,validatedInitializations[i])
                 val report=inspected.reportFor(bytes,validatedInitializations[i])
                 require(report.errors.isEmpty()&&report.fragments.size==1){"Invalid source CMAF fragment"}
+                val f=report.fragments.single()
+                if(reuseKey!=null&&response!=null&&response.metadataTtlMs>0L&&
+                    report.tracks.none{it.encrypted}&&!f.sampleEncryptionBoxPresent&&
+                    !f.sampleAuxiliarySizesPresent&&!f.sampleAuxiliaryOffsetsPresent&&
+                    !f.sampleGroupEncryptionPresent&&f.timingComplete&&
+                    f.sampleTimings.firstOrNull()?.sampleFlags?.let{it and 0x10000L==0L}==true&&
+                    !aborted.get()&&!closed&&!Thread.currentThread().isInterrupted){
+                    finiteReuse?.rememberFragment(reuseKey,bytes,
+                        freshUntil-android.os.SystemClock.elapsedRealtime(),fragmentBudget)
+                }
                 val inspectMs=(System.nanoTime()-inspectStart)/1_000_000L
                 synchronized(retained) {
                     if (aborted.get() || closed || Thread.currentThread().isInterrupted)
@@ -1170,7 +1223,7 @@ internal class HevcArchiveVodSession(
             if (app.apexview.DiagnosticLogs.recording) android.util.Log.i("ApexviewSingleDecoder",
                 "ARCHIVE_VOD_FETCH_DETAIL segment=$number worker=${if (lane === prefetchFetchers) "PREFETCH" else "PLAYBACK"} " +
                     "feedQueueMs=${queueMs.joinToString(",")} feedReadMs=${readMs.joinToString(",")} " +
-                    "feedBytes=${readBytes.joinToString(",")} feedOrder=SOURCE_INDEX " +
+                    "feedBytes=${readBytes.joinToString(",")} sourceCacheHits=${cacheHits.count{it}} submitOrder=${order.joinToString(",")} feedOrder=SOURCE_INDEX " +
                     "groupElapsedMs=${(System.nanoTime() - fetchStartedNs) / 1_000_000L}")
             return result
         } catch (error: Exception) {

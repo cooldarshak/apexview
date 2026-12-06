@@ -55,6 +55,7 @@ internal class SceneAsyncTextureLatch private constructor(
         access.render(1_000L, block) ?: throw Fault(IllegalStateException("Decoder latch owner did not respond"))
     private var discardedAtNs = Long.MIN_VALUE
     private var acquired: EGLSync? = null
+    private val acquireOrder=SceneAcquireFenceOrder()
     private var sampled: EGLSync? = null
     private val matrix = FloatArray(16)
     private var latchedAt = 0L
@@ -152,6 +153,7 @@ internal class SceneAsyncTextureLatch private constructor(
                 val replacement = newFence()
                 val old = acquired
                 acquired = replacement
+                acquireOrder.newImage()
                 old?.let { check(EGL15.eglDestroySync(display, it)) }
                 latchedAt = System.nanoTime()
                 image = true
@@ -181,7 +183,11 @@ internal class SceneAsyncTextureLatch private constructor(
         if (closed || faulted) throw Fault(IllegalStateException("Independent decoder texture is unavailable"))
         if (!image) return@renderAccess 0L
         try {
-            acquired?.let { check(EGL15.eglWaitSync(display, it, 0)) { "GPU acquire wait failed" } }
+            acquired?.let { fence ->
+                acquireOrder.ensureOrdered {
+                    check(EGL15.eglWaitSync(display,fence,0)){"GPU acquire wait failed"}
+                }
+            }
         } catch (error: Exception) {
             faulted = true
             throw Fault(error)

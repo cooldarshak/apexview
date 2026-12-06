@@ -30,6 +30,32 @@ class FiniteArchiveMetadataReuseTest{
         changed.rememberInit(key,byteArrayOf(1,2,3),5000)
         assertNull(cache.scope("ua","token-b","entitlement").initialization(key))
     }
+    @Test fun clearFragmentsAreExactBoundedAndGenerationScoped(){
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse{now}
+        val scope=cache.scope("ua","auth","entitlement")
+        val key=FiniteArchiveMetadataReuse.FragmentKey("https://fixture/one",0,4,"init-a",0,1000,0)
+        val bytes=byteArrayOf(1,2,3,4)
+        scope.rememberFragment(key,bytes,1000,8)
+        bytes.fill(0)
+        val borrowed=scope.fragment(key)!!
+        borrowed.fill(0)
+        assertArrayEquals(byteArrayOf(1,2,3,4),scope.fragment(key))
+        assertNull(scope.fragment(key.copy(initDigest="init-b")))
+        scope.rememberFragment(key.copy(uri="two"),byteArrayOf(5,6,7,8,9),1000,8)
+        assertNull(scope.fragment(key))
+        now=1100
+        assertNull(scope.fragment(key.copy(uri="two")))
+        scope.rememberFragment(key,byteArrayOf(1,2,3,4),1000,8)
+        val changed=cache.scope("ua","other","entitlement")
+        assertNull(changed.fragment(key))
+        scope.rememberFragment(key,byteArrayOf(1,2,3,4),1000,8)
+        assertNull(changed.fragment(key))
+        changed.rememberFragment(key,byteArrayOf(1,2,3,4),1000,8)
+        changed.trimFragments()
+        assertNull(changed.fragment(key))
+        cache.clear()
+    }
     @Test fun serverFreshnessIsBoundedAndNeverOverridesNoStore(){
         fun ttl(vararg controls:String)=FiniteArchiveMetadataReuse.freshness(mapOf("Cache-Control" to controls.toList()))
         assertEquals(0L,ttl("no-store, max-age=600"))

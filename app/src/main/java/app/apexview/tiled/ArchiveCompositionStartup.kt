@@ -46,6 +46,17 @@ internal fun archiveStartupWarmCandidate(current: Int, last: Int, remainingMedia
     return current + 1
 }
 
+/** A ready following fragment can avoid a much longer frozen fetch if the
+ * real playing clock will reach its boundary almost immediately. Never seek,
+ * never wait for an unproved fragment, and never loop across boundaries. */
+internal fun archiveHandoffBoundaryWaitMs(remainingMediaMs:Long,speed:Float,
+    advancing:Boolean,currentCached:Boolean,nextCached:Boolean,producerMs:Long):Long{
+    if(!advancing||currentCached||!nextCached||!speed.isFinite()||speed<=0||
+        remainingMediaMs<=0||producerMs<=0)return 0L
+    val wait=kotlin.math.ceil(remainingMediaMs/speed.toDouble()).toLong()
+    return if(wait in 1..350L&&producerMs>=2*wait)wait else 0L
+}
+
 /** Keeps validation outside decoder ownership. Also covers cancellation during the handoff. */
 internal class ArchiveCompositionStartup(
     private val stage: (String, Long) -> Unit = { _, _ -> },

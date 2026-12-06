@@ -1263,6 +1263,7 @@ class AppState(
                             preferredHeights = requestedHeights,
                             autoBandwidthBps = compositionBandwidthBudget(selectedQualities),
                             primaryProgramme = requestedProgramme ?: clockTile.feed.sourceStream.profileLabel,
+                            startupContext = context,
                         ).also {
                             ownedSession = it
                             it.configureNativeBudget(context)
@@ -3891,6 +3892,15 @@ class AppState(
                             // remains visible during all offer/proof work.
                             // Freeze only at the actual ownership transition, so the
                             // prepared fragment and the first decoder request agree.
+                            val boundaryWait=session.readyHandoffBoundaryWaitMs(
+                                app.apexview.tiled.ArchiveStartupClock(host.feed.player.currentPosition.coerceAtLeast(0L),
+                                    playbackSpeed,playing&&host.feed.player.isPlaying))
+                            if(boundaryWait>0){
+                                kotlinx.coroutines.delay(boundaryWait)
+                                validateSelection()
+                            }
+                            // The actual observed position remains authoritative, even
+                            // if a pause/buffer happened during the single boundary wait.
                             val target = host.feed.player.currentPosition.coerceAtLeast(0L)
                             val freezeStarted = android.os.SystemClock.elapsedRealtime()
                             host.feed.player.playWhenReady = false

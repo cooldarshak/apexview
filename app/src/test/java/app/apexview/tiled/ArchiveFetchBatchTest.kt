@@ -22,6 +22,17 @@ class ArchiveFetchBatchTest {
             assertEquals(1L,release.count)
         }finally{batch.cancel();release.countDown();pool.shutdownNow()}
     }
+    @Test fun prioritizedSubmissionKeepsOriginalIndexes(){
+        val pool=lane()
+        val batch=ArchiveFetchBatch<String>(pool,3)
+        try{
+            batch.submit(2){"two"}
+            batch.submit(0){"zero"}
+            assertThrows(IllegalArgumentException::class.java){batch.submit(0){"duplicate"}}
+            batch.submit(1){"one"}
+            assertEquals(listOf("zero","one","two"),batch.awaitAll{TimeUnit.SECONDS.toNanos(2)})
+        }finally{batch.cancel();pool.shutdownNow()}
+    }
     @Test fun outputKeepsSourceOrderRatherThanCompletionOrder(){
         val pool=lane()
         val release=CountDownLatch(1)

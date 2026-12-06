@@ -33,6 +33,9 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         try {
             val size = source.open(spec)
             val metadataTtl = if(cacheMetadata)FiniteArchiveMetadataReuse.freshness(source.responseHeaders)else 0L
+            val freshnessStart=if(metadataTtl>0)android.os.SystemClock.elapsedRealtime()else 0L
+            fun remainingFreshness():Long=if(metadataTtl<=0)0L else
+                (metadataTtl-(android.os.SystemClock.elapsedRealtime()-freshnessStart).coerceAtLeast(0L)).coerceAtLeast(0L)
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")
             if(length!=C.LENGTH_UNSET.toLong()&&size>=0L&&size!=length)
                 throw PermanentCaptureException("CMAF response does not match the requested byte range")
@@ -72,7 +75,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                                 throw PermanentCaptureException("Known-length CMAF response did not end at its declared size")
                         } finally { probe.fill(0) }
                     }
-                    return Response(source.uri ?: uri, exact, metadataTtlMs = metadataTtl)
+                    return Response(source.uri ?: uri, exact, metadataTtlMs = remainingFreshness())
                 } catch (error: Exception) {
                     // Zero partly received CBCS ciphertext on I/O cancellation,
                     // transport failure, or invalid byte-range metadata.
@@ -121,7 +124,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 // Transfer ownership directly if the only chunk is already exact.
                 // Removing it from the cleanup list prevents wiping the caller's data.
                 if (chunks.size == 1 && chunks[0].size == total) {
-                    return Response(source.uri ?: uri, chunks.removeAt(0), metadataTtlMs = metadataTtl)
+                    return Response(source.uri ?: uri, chunks.removeAt(0), metadataTtlMs = remainingFreshness())
                 }
                 val complete = ByteArray(total)
                 var copied = 0
@@ -130,7 +133,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     chunk.copyInto(complete, destinationOffset = copied, endIndex = amount)
                     copied += amount
                 }
-                return Response(source.uri ?: uri, complete, copied.toLong(), metadataTtl)
+                return Response(source.uri ?: uri, complete, copied.toLong(), remainingFreshness())
             } finally {
                 // Clear transient ciphertext after both successful handoff and
                 // exceptions. Never clear the final caller-owned response.

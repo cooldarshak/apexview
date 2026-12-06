@@ -217,7 +217,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             try {
                 session = HevcArchiveVodSession(reader, owned, clockLabel, maximumOutputWidth = maximumOutputWidth,
                     audioUri = audio, audioUris = selectableAudioUris,
-                    offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline)
+                    offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
+                    finiteReuse=finiteReuse)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
