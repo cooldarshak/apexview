@@ -1575,6 +1575,10 @@ class FeedPlayer(
         outputCadence.composedSingle = protectedLiveDashSource != null
     }
 
+    internal fun canSeekPreparedArchive(positionMs:Long):Boolean=
+        pendingSeekAtMs==null&&player.playbackState==Player.STATE_READY&&
+            archiveVodSession?.hasPreparedSeek(positionMs)==true
+
     internal fun hintArchiveSeek(positionMs: Long) { archiveVodSession?.hintSeek(positionMs) }
     internal fun prioritizeArchiveSeek(positionMs: Long) { archiveVodSession?.prioritizeSeek(positionMs) }
     internal fun updateArchiveThermalStatus(status: Int) { archiveVodSession?.updateThermalStatus(status) }

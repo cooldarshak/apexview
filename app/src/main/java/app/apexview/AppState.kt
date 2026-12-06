@@ -2353,6 +2353,8 @@ class AppState(
 
     fun setThermalPlaybackAdaptation(enabled: Boolean) {
         settings.updateThermalPlaybackAdaptation(enabled)
+        val constrained=playbackThermalStatus>=android.os.PowerManager.THERMAL_STATUS_SEVERE
+        scope.launch(kotlinx.coroutines.Dispatchers.IO){finiteArchiveMetadataReuse.constrainMedia(constrained)}
         android.util.Log.i("PitwallThermal", "THERMAL_PLAYBACK_ADAPTATION enabled=$enabled actualStatus=$thermal effectiveStatus=$playbackThermalStatus")
         applyVideoBudget()
     }
@@ -2360,6 +2362,8 @@ class AppState(
     private val thermalListener = android.os.PowerManager.OnThermalStatusChangedListener { status ->
         val before = thermal
         thermal = status
+        val constrained=playbackThermalStatus>=android.os.PowerManager.THERMAL_STATUS_SEVERE
+        scope.launch(kotlinx.coroutines.Dispatchers.IO){finiteArchiveMetadataReuse.constrainMedia(constrained)}
         if (settings.thermalPlaybackAdaptation) VideoThermalBudget.transitionNotice(status, before)?.let { message = it }
         android.util.Log.i("PitwallThermal", "THERMAL_STATUS_CHANGE from=$before to=$status " +
             "multipleDecoderScale=${VideoThermalBudget.multipleDecoderScale(playbackThermalStatus)} " +
@@ -5767,9 +5771,12 @@ class AppState(
             // start. The sync loop then brings it level in one short skip.
             val start = if (old.player.isCurrentMediaItemLive) C.TIME_UNSET else {
                 val clock = if (singleDecoderSceneActive) leaderTile()?.feed?.player ?: old.player else old.player
-                val target = clock.currentPosition + if (playing) FeedPlayer.typicalStartMs else 0L
-                val chunk = FeedPlayer.chunkMs
-                if (chunk > 0) target / chunk * chunk else target
+                val position=clock.currentPosition.coerceAtLeast(0L)
+                if(settings.decoderMode==DecoderMode.SINGLE)position else{
+                    val target=position+if(playing)FeedPlayer.typicalStartMs else 0L
+                    val chunk=FeedPlayer.chunkMs
+                    if(chunk>0)target/chunk*chunk else target
+                }
             }
             if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             if (restartComposition) stopProtectedCompositionPresentation(keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE)
@@ -8696,7 +8703,11 @@ class AppState(
             playbackWork.castRestartJob?.isActive == true || composedArchiveOriginMs != null ||
             singleDecoderScenePlayer?.isArchiveVodPlayback == true ||
             (archiveCompositionStarting && playbackWork.captureJob?.isActive == true)
-        if (!expensive && playbackWork.pendingSeek.targetMs == null) {
+        val cachedLocalSeek=!castingActive&&!castBusy&&!castPlaybackHandedOff&&!archiveCompositionStarting&&
+            nativeComposedCast==null&&bakedCastSession==null&&composedArchiveOriginMs==null&&
+            playbackWork.castRestartJob?.isActive!=true&&
+            singleDecoderScenePlayer?.canSeekPreparedArchive(targetMs)==true
+        if ((!expensive||cachedLocalSeek) && playbackWork.pendingSeek.targetMs == null) {
             seekToNow(targetMs)
             return
         }

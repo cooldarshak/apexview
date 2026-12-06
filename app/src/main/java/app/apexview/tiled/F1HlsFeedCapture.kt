@@ -264,9 +264,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     // Manifests, init segments and required-sidecar discovery can take
                     // seconds. Read the still-playing owner's clock only now, before
                     // selecting the first media group, not at the UI request.
-                    val probePosition = startupClock?.invoke()?.positionMs ?: positionMs
+                    val observedClock=startupClock?.invoke()
+                    val probePosition=observedClock?.positionMs?:positionMs
                     val probeStartedMs = android.os.SystemClock.elapsedRealtime()
-                    runInterruptible(Dispatchers.IO) { preparedSession.prepare(probePosition) }
+                    runInterruptible(Dispatchers.IO) { preparedSession.prepare(probePosition,observedClock) }
                     val probeReadyMs = android.os.SystemClock.elapsedRealtime()
                     // Optional catch-up shares the existing bounded prefetch lane
                     // and overlaps remaining sidecar work; it never blocks preflight.

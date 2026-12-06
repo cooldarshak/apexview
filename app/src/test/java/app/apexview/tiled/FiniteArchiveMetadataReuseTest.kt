@@ -56,6 +56,23 @@ class FiniteArchiveMetadataReuseTest{
         assertNull(changed.fragment(key))
         cache.clear()
     }
+    @Test fun pressureInvalidatesInFlightPublicationAndShrinksReadBudget(){
+        val cache=FiniteArchiveMetadataReuse{100L}
+        val scope=cache.scope("ua","auth","entitlement")
+        val key=FiniteArchiveMetadataReuse.FragmentKey("fixture",0,4,"init",0,1000,0)
+        val ticket=scope.fragmentTicket()
+        scope.rememberFragment(key,byteArrayOf(1,2,3,4),1000,8,ticket)
+        assertNotNull(scope.fragment(key))
+        cache.constrainMedia(true)
+        assertNull(scope.fragment(key))
+        assertNull(scope.fragmentTicket())
+        cache.constrainMedia(false)
+        scope.rememberFragment(key,byteArrayOf(1,2,3,4),1000,8,ticket)
+        assertNull(scope.fragment(key))
+        scope.rememberFragment(key,byteArrayOf(1,2,3,4),1000,8)
+        assertNull(scope.fragment(key,2))
+        cache.clear()
+    }
     @Test fun serverFreshnessIsBoundedAndNeverOverridesNoStore(){
         fun ttl(vararg controls:String)=FiniteArchiveMetadataReuse.freshness(mapOf("Cache-Control" to controls.toList()))
         assertEquals(0L,ttl("no-store, max-age=600"))

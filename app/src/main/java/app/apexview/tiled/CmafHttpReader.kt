@@ -11,17 +11,19 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                    val metadataTtlMs: Long = 0)
 
     fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
-             speculative: Boolean = false, cacheMetadata: Boolean = false): Response {
+             speculative: Boolean = false, cacheMetadata: Boolean = false,
+             validateClearFraming:Boolean=false): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
-            speculative = speculative, cacheMetadata = cacheMetadata)
+            speculative = speculative, cacheMetadata = cacheMetadata,
+            validateClearFraming=validateClearFraming)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
     fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false,
-             cacheMetadata: Boolean = false): Response {
+             cacheMetadata: Boolean = false,validateClearFraming:Boolean=false): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -31,6 +33,15 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
             else factory.createDataSource()
         try {
+            val framing=if(validateClearFraming)CmafStreamingFraming(limit)else null
+            fun observe(buffer:ByteArray,offset:Int,count:Int){
+                try{framing?.accept(buffer,offset,count)}
+                catch(error:IllegalArgumentException){throw PermanentCaptureException("Invalid clear CMAF framing")}
+            }
+            fun finishFraming(){
+                try{framing?.finish()}
+                catch(error:IllegalArgumentException){throw PermanentCaptureException("Truncated clear CMAF framing")}
+            }
             val size = source.open(spec)
             val metadataTtl = if(cacheMetadata)FiniteArchiveMetadataReuse.freshness(source.responseHeaders)else 0L
             val freshnessStart=if(metadataTtl>0)android.os.SystemClock.elapsedRealtime()else 0L
@@ -61,8 +72,10 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                                 "Known-length CMAF response was truncated or made no progress"
                             )
                         }
+                        observe(exact,readAt,count)
                         readAt += count
                     }
+                    finishFraming()
                     if (length != C.LENGTH_UNSET.toLong() && exact.size.toLong() != length) {
                         throw PermanentCaptureException("HLS byte-range response was truncated")
                     }
@@ -112,12 +125,14 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         if (count > limit - total) {
                             throw PermanentCaptureException("CMAF response exceeds its capture limit")
                         }
+                        observe(block,used,count)
                         used += count
                         total += count
                     }
                     if (used > 0) chunks.add(block) else block.fill(0)
                     active = null
                 }
+                finishFraming()
                 if (length != C.LENGTH_UNSET.toLong() && total.toLong() != length) {
                     throw PermanentCaptureException("HLS byte-range response was truncated")
                 }

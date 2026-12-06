@@ -300,6 +300,8 @@ jobs:
             --tests app.apexview.tiled.CmafHttpReaderTest \
             --tests app.apexview.tiled.ArchiveFetchBatchTest \
             --tests app.apexview.tiled.ArchiveFetchOrderTest \
+            --tests app.apexview.tiled.ArchiveAheadFetchTest \
+            --tests app.apexview.tiled.CmafStreamingFramingTest \
             --tests app.apexview.scene.SceneAcquireFenceOrderTest \
             --tests app.apexview.tiled.FiniteArchiveMetadataReuseTest \
             --tests app.apexview.tiled.RollingStartupLeadTest \

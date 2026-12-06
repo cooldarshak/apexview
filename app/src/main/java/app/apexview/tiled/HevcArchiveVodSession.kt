@@ -176,12 +176,85 @@ internal class HevcArchiveVodSession(
     private val preparedHandoff = ArchivePreparedHandoff(android.os.SystemClock::elapsedRealtime)
     private val startupCreatedMs = android.os.SystemClock.elapsedRealtime()
     @Volatile private var startupProbeProducerMs = 0L
+    private val ahead=ArchiveAheadFetch<StartupSources>()
+    @Volatile private var startupSourceClock:Pair<ArchiveStartupClock,Long>?=null
+
+    private class StartupSources(val feeds:List<FetchedFeed>,val owner:Any,
+                                 private val reservation:AutoCloseable):AutoCloseable{
+        private var moved=false
+        fun transfer(target:Any):List<FetchedFeed>{
+            check(!moved)
+            app.apexview.MediaMemoryAccounting.process.record(owner,
+                app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
+            app.apexview.MediaMemoryAccounting.process.record(target,
+                app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,feeds.sumOf{it.bytes.size.toLong()})
+            moved=true
+            reservation.close()
+            return feeds
+        }
+        override fun close(){
+            if(!moved){
+                moved=true
+                feeds.forEach{it.bytes.fill(0)}
+                app.apexview.MediaMemoryAccounting.process.record(owner,
+                    app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
+                reservation.close()
+            }
+        }
+    }
+
+    /** Once the first group's input bytes are complete, use the observed
+     * transfer cost and advancing source clock to start at most one useful
+     * next-group download while initial Rust/JVM proof runs. Full composition
+     * still starts only when that exact group is actually requested. */
+    private fun startAheadDuringProof(number:Int,epoch:Long,fetched:List<FetchedFeed>){
+        val (clock,observedNs)=startupSourceClock?:return
+        if(!clock.advancing||!clock.speed.isFinite()||clock.speed<=0||closed||warmLimit<=0||
+            Thread.currentThread().name=="ApexviewVodWarm"||ahead.hasWork())return
+        if(segmentAt(ArchiveTimelineSearch.msToUs(clock.positionMs))!=number)return
+        val elapsed=(System.nanoTime()-observedNs)/1_000_000L
+        if(elapsed<=0)return
+        val estimatedPosition=(clock.positionMs+elapsed*clock.speed.toDouble()).toLong().coerceAtLeast(0L)
+        val positionUs=ArchiveTimelineSearch.msToUs(estimatedPosition)
+        val current=segmentAt(positionUs)
+        val remaining=((groups[current].startUs+groups[current].durationUs-positionUs)/1000L).coerceAtLeast(0L)
+        val nextDuration=groups.getOrNull(current+1)?.durationUs?.div(1000L)?:0L
+        val candidate=archiveStartupWarmCandidate(current,groups.lastIndex,remaining,nextDuration,
+            elapsed,clock.speed,current==number)?:return
+        if(candidate<=number||candidate-number>ArchiveBufferPolicy.RETAINED_SEGMENTS-1)return
+        val context=nativeBudgetContext?:return
+        val input=fetched.sumOf{it.bytes.size.toLong()}
+        val output=maxOf(nativeBudgetObservation.sizes().output,input*2L)
+        val charge=SpeculativeMemoryAdmission.charge(input,output)?:return
+        val headroom=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return
+        if(headroom.lowRam||NativeStitchingDeviceBudget.observePressure(headroom)||
+            !cache.canSpeculate(candidate,output))return
+        synchronized(warmLock){
+            if(closed||epoch!=productionEpoch||warmTask?.isDone==false||ahead.hasWork())return
+            if(ahead.start(candidate,epoch,warmer){
+                val fresh=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()
+                    ?:return@start null
+                if(closed||productionEpoch!=epoch||warmLimit<=0||fresh.lowRam||
+                    NativeStitchingDeviceBudget.observePressure(fresh))return@start null
+                val reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,
+                    SpeculativeMemoryAdmission.limit(fresh))?:return@start null
+                val owner=Any()
+                try{
+                    StartupSources(fetch(candidate,System.nanoTime(),owner),owner,reservation)
+                }catch(error:Throwable){
+                    reservation.close()
+                    throw error
+                }
+            }) android.util.Log.i("ApexviewSingleDecoder",
+                "ARCHIVE_STARTUP_AHEAD_FETCH first=$number target=$candidate epoch=$epoch forecastBytes=$charge")
+        }
+    }
 
     /** Exactly one non-blocking startup hint, with real observed bytes and
      * process-wide speculative admission. No extra thread, decoder or cache.
      * The foreground handoff joins only its actual target or cancels this work. */
     internal fun startStartupWarmup(clock: ArchiveStartupClock) {
-        if (!clock.advancing || closed || warmLimit <= 0) return
+        if (!clock.advancing || closed || warmLimit <= 0 || ahead.hasWork()) return
         val positionUs = ArchiveTimelineSearch.msToUs(clock.positionMs)
         val current = segmentAt(positionUs)
         val group = groups[current]
@@ -367,6 +440,7 @@ internal class HevcArchiveVodSession(
         val next = ArchiveBufferPolicy.speculativeWarmLimit(status)
         if (warmLimit == next) return
         warmLimit = next
+        if(next==0)ahead.cancel()
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_PREFETCH_THERMAL status=$status maxFollowing=$next foregroundUnchanged=true")
     }
     @Volatile private var closed = false
@@ -442,7 +516,12 @@ internal class HevcArchiveVodSession(
     }
 
     /** A fixed probe proves composition. It is never required to catch another player's clock. */
-    fun prepare(positionMs: Long) {
+    fun prepare(positionMs: Long,clock:ArchiveStartupClock?=null) {
+        startupSourceClock=clock?.let{it to System.nanoTime()}
+        try{prepareInternal(positionMs)}finally{startupSourceClock=null}
+    }
+
+    private fun prepareInternal(positionMs: Long) {
         val started = System.nanoTime()
         require(sourceInputs.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS)
         validatedInitializations.forEach { report ->
@@ -527,6 +606,10 @@ internal class HevcArchiveVodSession(
     fun dataSourceFactory(): DataSource.Factory = DataSource.Factory { ResourceDataSource(this) }
 
     fun segmentAt(positionUs: Long): Int = ArchiveTimelineSearch.floorIndex(groups.size, positionUs) { groups[it].startUs }
+
+    internal fun hasPreparedSeek(positionMs:Long):Boolean=synchronized(cacheLock){
+        !closed&&positionMs>=0L&&cache.contains(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)))
+    }
 
     /** A scrub preview is not a committed seek. Cancel/promote speculative
      * work early but keep the current loader generation valid until commit. */
@@ -674,6 +757,7 @@ internal class HevcArchiveVodSession(
     }
 
     private fun preemptUnrelatedWarmup(number: Int, seek: Boolean = false) {
+        ahead.cancelUnless(number,productionEpoch)
         val cached = synchronized(cacheLock) {
             // A UI prefetch-priority hint can race normal session retirement.
             // Foreground DataSource requests still fail closed as before.
@@ -737,8 +821,16 @@ internal class HevcArchiveVodSession(
         val sourceOwner = Any()
         try {
             val anchor = number
-            val fetched = fetch(number, requestedAt, sourceOwner)
+            ahead.cancelUnless(number,epoch)
+            val prefetched=ahead.take(number,epoch,ArchiveFetchDeadline.remainingNs(requestedAt,System.nanoTime()))
+            val fetched=if(prefetched!=null){
+                prefetched.use{it.transfer(sourceOwner)}.also{
+                    android.util.Log.i("ApexviewSingleDecoder",
+                        "ARCHIVE_STARTUP_AHEAD_JOIN segment=$number epoch=$epoch")
+                }
+            }else fetch(number,requestedAt,sourceOwner)
             batches += fetched.map { it.bytes }
+            startAheadDuringProof(number,epoch,fetched)
             // Each finished feed is inspected while slower feeds are still
             // downloading. Whole-fragment validation remains mandatory.
             val inspectedMedia = fetched.map { it.inspected }
@@ -1095,6 +1187,7 @@ internal class HevcArchiveVodSession(
         val batch = ArchiveFetchBatch<FetchedFeed>(lane, sourceInputs.size)
         val fragmentBudget=if(lane===fetchers)reuseBudget()else 0L
         if(fragmentBudget==0L&&lane===fetchers)finiteReuse?.trimFragments()
+        val cacheTicket=if(fragmentBudget>0L)finiteReuse?.fragmentTicket()else null
         val cacheHits=BooleanArray(sourceInputs.size)
         val queueMs = LongArray(sourceInputs.size)
         val readMs = LongArray(sourceInputs.size)
@@ -1157,10 +1250,10 @@ internal class HevcArchiveVodSession(
                 FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
                     sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuities[i])else null
             val readStarted = System.nanoTime()
-            val cachedSource=reuseKey?.let{finiteReuse?.fragment(it)}
+            val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget)}
             val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
                 segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
-                cacheMetadata=reuseKey!=null)else null
+                cacheMetadata=reuseKey!=null,validateClearFraming=true)else null
             val bytes=cachedSource?:requireNotNull(response).bytes
             val freshUntil=android.os.SystemClock.elapsedRealtime()+(response?.metadataTtlMs?:0L)
             cacheHits[i]=cachedSource!=null
@@ -1191,7 +1284,7 @@ internal class HevcArchiveVodSession(
                     f.sampleTimings.firstOrNull()?.sampleFlags?.let{it and 0x10000L==0L}==true&&
                     !aborted.get()&&!closed&&!Thread.currentThread().isInterrupted){
                     finiteReuse?.rememberFragment(reuseKey,bytes,
-                        freshUntil-android.os.SystemClock.elapsedRealtime(),fragmentBudget)
+                        freshUntil-android.os.SystemClock.elapsedRealtime(),fragmentBudget,cacheTicket)
                 }
                 val inspectMs=(System.nanoTime()-inspectStart)/1_000_000L
                 synchronized(retained) {
@@ -1326,6 +1419,7 @@ internal class HevcArchiveVodSession(
         retirement.run { production.close() }
         retirement.run { foregroundAdmission.close() }
         retirement.run { prefetchAdmission.close() }
+        retirement.run { ahead.cancel() }
         retirement.run { synchronized(warmLock) { warmTask?.cancel(true) } }
         retirement.run { warmer.shutdownNow() }
         retirement.run { fetchers.shutdownNow() }

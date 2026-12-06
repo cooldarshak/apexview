@@ -895,7 +895,13 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         Trace.beginSection("PitwallGlDraw")
         GLES20.glViewport(0, 0, outputWidth, outputHeight)
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val sampledAt = try { if (hasFrame && !producerOnly) drawVideo(model) else 0L } finally { Trace.endSection() }
+        val sampledAt = try {
+            if(!hasFrame||producerOnly)0L else {
+                val independent=asyncInput
+                if(independent!=null)independent.trySample(transform){drawVideoGl(model)}?:return null
+                else{drawVideoGl(model);0L}
+            }
+        } finally { Trace.endSection() }
         val swapStarted = System.nanoTime()
         Trace.beginSection("PitwallEglSwap")
         try { check(EGL14.eglSwapBuffers(display, window)) { "Scene output swap failed" } }

@@ -687,7 +687,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val independent = asyncInput
         val sampledAt = if (!hasFrame) 0L else if (independent != null) {
-            independent.sample(transform) { drawVideoGl(model) }
+            independent.trySample(transform) { drawVideoGl(model) }?:return null
         } else {
             drawVideoGl(model)
             0L

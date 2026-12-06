@@ -1,0 +1,73 @@
+# Plan R: implementation and acceptance inventory
+
+Baseline: Build 1071 (selected Android JVM proof passed), commit af7907ae47b8c2de09b27267716ca89d5132d3b4. The complete scope is R-01 through R-09 and every R-10A through R-10W. Near-instant means only when the actual authorized bytes, media timeline, decoder and output are ready. Never trade away playback correctness, DRM, captions, selected quality, one-decoder ownership, receiver authentication or thermal safety.
+
+## Original requirements
+
+| ID | Source change / remaining acceptance |
+|---|---|
+| R-01 | Normal-speed decoder and GPU fence fast paths, nonblocking local latch sampling, exact surface rollback, adaptive recovery. Vendor zero-timeout polling is not yet established as dropped physical pictures. Compare matched direct, scene and teardown pressure with Perfetto and actual screen presentation. No forced hidden queue counts. |
+| R-02 | Event-driven live rank/hint wake and conservative evidence proof; measure physical-to-popup latency. |
+| R-03 | Reduced pair/rank/evidence work; compare matched race CPU. |
+| R-04 | Reduced immutable timing and temporary collections; measure native and Java allocations. |
+| R-05 | Existing graphics owner lifetime and cache pressure controls retained; measure actual graphics/DMA-BUF peak, retired owners, and native heap. |
+| R-06 | Avoid redundant acquire waits and local GL blocking; measure actual 60/120 Hz scanout and no intentional decoder thinning at 1x. |
+| R-07 | Lazy tooltip construction removes identified eager UI work; verify cold launch and TV DPAD. |
+| R-08 | Opening snapshots do not emit confirmation; actual authorized live SignalR race required. |
+| R-09 | Independent TV renderer controls retained; verify every selected backend on physical TCL, single/multi, map/tower, cast. |
+
+## All startup subrequirements
+
+| ID | Implementation and remaining proof |
+|---|---|
+| R-10A | Rolling measured lead, original protected safety floor until qualified. Measure buffering and startup. |
+| R-10B | Completion-order per-feed scheduling, slow-source-first ordering, one ahead group during initial proof, existing bounded ongoing prefetch. Verify actual overlapping groups and exact target ownership. |
+| R-10C | Exact authorization-scoped finite replay source copies; direct Media3-to-capture source sharing is still unimplemented. |
+| R-10D | Measured advancing-clock prefetch and stale-work cancellation; prove real cache hit rate. |
+| R-10E | Incremental clear CMAF framing and per-feed complete inspection overlapping other downloads. True progressive native sample composition before full validated fragment is still unimplemented. |
+| R-10F | Exact input proof reuse, no weakened verification. |
+| R-10G | Exact retained handoff, no synchronous obsolete warmup, near-boundary wait and single decoder release gate. Existing decoder reuse decisions remain. |
+| R-10H | Server-freshness and entitlement-scoped finite metadata, never growing live or protected payload. |
+| R-10I | Estimated source transfer order and foreground demand ahead of speculation. |
+| R-10J | Adaptive byte, thermal and memory pressure; physical energy/temperature/RAM evidence outstanding. |
+| R-10K | Selected JVM proof plus existing Android playback/ownership suites; physical phone/TV matrix outstanding. |
+| R-10L | Process-wide speculative reservation and shrinking optional cache; actual in-flight memory and allocator peaks must be measured. |
+| R-10M | CDN 429/503 optional suppression, foreground unaffected. |
+| R-10N | Exact task cancellation, generation and ownership fencing. |
+| R-10O | Isolated native Rust reqwest TLS client experiment. Host evidence is not Android integration or production approval. |
+| R-10P | Real negotiated HTTP 1.1/2/3 on same local TLS fixture; no fallback counted as HTTP/3. CDN/mobile device comparison outstanding. |
+| R-10Q | Exact strong-ETag, Content-Range, bounded one/two/four-range retrieval and byte digest proof. Never split an authorized media response without a verified compatible server/entity and measured benefit. |
+| R-10R | Exact single-decoder replacement clock and cache reuse. Complete uninterrupted composed-to-composed add/remove/replace is still unimplemented. |
+| R-10S | Cached finite local seek can bypass the expensive 80 ms coalescer if no existing seek or transition. Other seeks remain exact. |
+| R-10T | Reuse of active clear relay and bounded preparation; receiver-controlled startup and protected Cast remain device acceptance. |
+| R-10U | Measured probe selection, bounded ahead fetch and exact handoff; prove total and frozen waits separately. |
+| R-10V | Physical presentation must come from an actual matched compositor/scanout trace; codec callbacks are not accepted as physical evidence. |
+| R-10W | Host latency analyzer reports exact linked codec samples, incomplete generations and percentiles; full physical cross-route regression campaign remains outstanding. |
+
+## Required physical scenario matrix
+
+Run each applicable scenario at 1x on S22 Ultra and TCL 55C655, with the selected mobile/TV renderers, clear finite replay and protected replay/live as supported. Use one/four/eight feeds where applicable, map+tower, map only, tower only, neither. Record exact build SHA, device, renderer, DRM/decoder route, requested and actual quality, network, cache state, feed identity, temperature, refresh and brightness. No protected pixel capture or licence inspection.
+
+| Scenario | Target under healthy conditions |
+|---|---|
+| Cold launch / warm resume app | Usable UI <1 s |
+| Single clear/protected replay and live start | First actual picture <1 s when playable bytes available |
+| Cold composed startup, one to four / eight | <2 s where bytes available |
+| Add/remove/replace and quality switch | <1 s where compatible; exact playhead |
+| Saved layout, map/tower geometry | <200 / <100 ms without source change |
+| Cached / uncached exact seek | <500 ms / <2 s |
+| Buffered pause/resume | <200 ms |
+| Composed to single | <500 ms |
+| Pitwall Cast / Google Cast | <2 s where possible / fastest receiver-supported |
+| Network disconnect/reconnect and rebuffer recovery | Immediate when valid playable bytes return |
+| Repeated/rapid transitions | Latest intent wins; no stale output, decoder overlap or resource growth |
+
+For each matched workload retain all completed, failed, cancelled and incomplete trials; report p50/p95/p99 without pooling unlike devices/routes/cache states. At least 100 observations per cell for an empirical p99, and substantially more for a stable tail estimate. One successful start does not close a requirement. Include startup-to-codec versus startup-to-physical presentation, frozen wait, rebuffer count/duration, rendered/dropped frames, actual overlay FPS, CPU/GPU, graphics PSS/DMA-BUF, Java/native memory, thermal/current/power/energy and resource retirement. Verify audio, subtitles, secure playback, remote DPAD, no autoplay/seek clock changes, no quality downgrade and no entitlement bypass.
+
+## Experiments
+
+`plan-r-transport-proof.yml` uses reqwest 0.12.28's explicitly experimental HTTP/3, Hypercorn 0.17.3 local TCP/QUIC server, a generated trusted test CA and identical 4 MiB payload. No F1 credentials or production network change. All HTTP versions are checked, range responses must have strong entity identity and exact bounds, and assembled digest must match. Both shared and per-stream bandwidth fixtures, cold and warm client, rotating range order, raw timing and generated dependency lock are retained. Results are host synthetic only, not device/production throughput or battery claims. Run the existing Android proof separately. Do not certify an unexecuted protocol or an unimplemented feature.
+
+References: https://docs.rs/crate/reqwest/0.12.28/features and https://hypercorn.readthedocs.io/en/latest/how_to_guides/configuring.html.
+
+No GPL source or dependency from Maglev is integrated. The plan remains open until all implementation gaps and required physical/CI gates are closed.

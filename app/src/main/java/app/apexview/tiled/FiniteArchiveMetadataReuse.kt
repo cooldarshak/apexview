@@ -19,11 +19,14 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
     private var fragmentBytes=0L
+    private var mediaEpoch=0L
+    private var mediaAllowed=true
     private fun accountFragments(){
         app.apexview.MediaMemoryAccounting.process.record(this,
             app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,fragmentBytes)
     }
     private fun clearFragmentsLocked(){
+        mediaEpoch++
         fragments.values.forEach{it.bytes.fill(0)}
         fragments.clear();fragmentBytes=0L;accountFragments()
     }
@@ -37,6 +40,11 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         clearFragmentsLocked()
     }
     @Synchronized fun clear(){clearLocked()}
+    @Synchronized fun constrainMedia(constrained:Boolean){
+        if(constrained==!mediaAllowed)return
+        mediaAllowed=!constrained
+        if(constrained)clearFragmentsLocked()
+    }
     @Synchronized fun scope(userAgent:String,ascendon:String,entitlement:String):Scope{
         val digest=MessageDigest.getInstance("SHA-256")
         for(value in listOf(userAgent,ascendon,entitlement)){
@@ -53,9 +61,10 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         fun rememberPlaylist(key:PlaylistKey,playlist:HlsPlaylist,ttl:Long)=owner.rememberPlaylist(epoch,key,playlist,ttl)
         fun initialization(key:InitKey):ByteArray?=owner.initialization(epoch,key)
         fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long)=owner.rememberInit(epoch,key,bytes,ttl)
-        fun fragment(key:FragmentKey):ByteArray?=owner.fragment(epoch,key)
-        fun rememberFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long)=
-            owner.rememberFragment(epoch,key,bytes,ttl,budget)
+        fun fragmentTicket():Long?=owner.fragmentTicket(epoch)
+        fun fragment(key:FragmentKey,budget:Long=MAX_FRAGMENT_BYTES):ByteArray?=owner.fragment(epoch,key,budget)
+        fun rememberFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?=fragmentTicket())=
+            owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket)
         fun trimFragments()=owner.trimFragments(epoch)
     }
     @Synchronized private fun playlist(epoch:Long,key:PlaylistKey):HlsPlaylist?{
@@ -68,16 +77,27 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         prune()
         return inits[key]?.bytes?.copyOf()
     }
-    @Synchronized private fun fragment(epoch:Long,key:FragmentKey):ByteArray?{
-        if(epoch!=generation)return null
+    @Synchronized private fun fragmentTicket(epoch:Long):Long?=
+        mediaEpoch.takeIf{epoch==generation&&mediaAllowed}
+    @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long):ByteArray?{
+        if(epoch!=generation||!mediaAllowed)return null
         prune()
+        val cap=budget.coerceIn(0L,MAX_FRAGMENT_BYTES)
+        if(fragmentBytes>cap){
+            val iterator=fragments.entries.iterator()
+            while(fragmentBytes>cap&&iterator.hasNext()){
+                val value=iterator.next().value
+                fragmentBytes-=value.bytes.size;value.bytes.fill(0);iterator.remove()
+            }
+            accountFragments()
+        }
         return fragments[key]?.bytes?.copyOf()
     }
     @Synchronized private fun trimFragments(epoch:Long){
         if(epoch==generation)clearFragmentsLocked()
     }
-    @Synchronized private fun rememberFragment(epoch:Long,key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long){
-        if(epoch!=generation||ttl<=0||bytes.isEmpty())return
+    @Synchronized private fun rememberFragment(epoch:Long,key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?){
+        if(epoch!=generation||!mediaAllowed||ticket!=mediaEpoch||ttl<=0||bytes.isEmpty())return
         val cap=budget.coerceIn(0L,MAX_FRAGMENT_BYTES)
         if(bytes.size.toLong()>cap)return
         prune()

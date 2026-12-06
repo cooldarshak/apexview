@@ -179,9 +179,15 @@ internal class SceneAsyncTextureLatch private constructor(
     }
 
     /** Render context only; never include eglSwapBuffers in draw. */
-    fun sample(transform: FloatArray, draw: () -> Unit): Long = renderAccess {
+    fun sample(transform: FloatArray, draw: () -> Unit): Long = renderAccess { sampleLocked(transform,draw) }
+
+    /** Local display only. Null is contention, not an absent/new image. */
+    fun trySample(transform:FloatArray,draw:()->Unit):Long?=
+        access.render(0L){sampleLocked(transform,draw)}
+
+    private fun sampleLocked(transform:FloatArray,draw:()->Unit):Long {
         if (closed || faulted) throw Fault(IllegalStateException("Independent decoder texture is unavailable"))
-        if (!image) return@renderAccess 0L
+        if (!image) return 0L
         try {
             acquired?.let { fence ->
                 acquireOrder.ensureOrdered {
@@ -206,7 +212,7 @@ internal class SceneAsyncTextureLatch private constructor(
                 throw Fault(error)
             }
         }
-        latchedAt
+        return latchedAt
     }
 
     /** Preserve fences when invalidating a source epoch. A newly latched
