@@ -344,6 +344,7 @@ jobs:
             --tests app.apexview.PlanRBenchmarkQualificationTest \
             --tests app.apexview.PlanRScenarioScheduleTest \
             --tests app.apexview.PlanRQualityScenarioTest \
+            --tests app.apexview.PlanRNativeFallbackPolicyTest \
             --tests app.apexview.PlanRProductionProfileTest \
             --tests app.apexview.cast.PreparedCastClockTest \
             --tests app.apexview.NamedLayoutPresetsTest \

@@ -3983,10 +3983,8 @@ class AppState(
         var startupRollbackGeneration: Long? = null
         fun resumeNativeFallback() {
             if (singleDecoderSceneActive || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
-            singleDecoderFallbackTileId = host.id
-            applyVideoBudget()
-            selected.forEach { it.feed.player.playWhenReady = playing && it === host }
-            android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_NATIVE_FALLBACK feed=${host.feed.sourceStream.profileLabel} " +
+            if(!resumeLocalSingleFallback(selected,host))return
+            android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_NATIVE_FALLBACK feed=${selected.firstOrNull{it.id==singleDecoderFallbackTileId}?.feed?.sourceStream?.profileLabel} " +
                 "activeSourceVideos=1 reason=COMPOSITION_NOT_READY")
         }
         fun diagnostic() {
@@ -4493,6 +4491,8 @@ class AppState(
         var terminalReason: String? = null
         var retryableFailure = false
         var restored = false
+        var rollingReleaseStarted=false
+        var rollingRollbackGeneration:Long?=null
         var preflightPassed = false
         var expandedVerifiedGeometry: Triple<Int, Int, Double>? = null
         var preparedProtected:FeedPlayer.PreparedProtectedPlayback?=null
@@ -4500,7 +4500,8 @@ class AppState(
         var composedCodec: String? = null
 
         fun diagnostics() {
-            if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) return
+            val rolledBack=rollingRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)
+            if(rolledBack==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return
             val snapshot = lastSnapshot
             singleDecoderDiagnostic = buildString {
                 append("Source: F1 Archive · Composition feeds: ${selectedTiles.size}\n")
@@ -4529,21 +4530,37 @@ class AppState(
             if (restored || playbackWork.capture !== capture) return
             restored = true
             if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+            // The coordinator invokes rollback even if the final advancing
+            // clock check failed before the decoder release actually began.
+            if(!rollingReleaseStarted&&!replacedHost){
+                retainRollingFallback()
+                return
+            }
+            val fallbackPosition=audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
             if (protectedCompositionHost != null) {
-                stopProtectedCompositionPresentation()
+                stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE)
             } else if (startup.sourceDecodersTouched) {
-                if (replacedHost) host.feed.stopProtectedComposedPlayback(audioMaster.feed.player.currentPosition)
+                if (replacedHost) host.feed.stopProtectedComposedPlayback(fallbackPosition,playing,enableVideo=false)
                 selectedTiles.forEach { it.feed.clearProtectedCompositionVideoRole() }
-                applyVideoBudget()
             }
             composedArchiveOriginMs = null
             composedArchiveFillingBuffer = false
-            selectedTiles.filter { it in tiles }.forEach {
-                it.feed.player.playWhenReady = settings.decoderMode == DecoderMode.MULTIPLE && playing
+            if(!resumeLocalSingleFallback(selectedTiles,audioMaster)){
+                selectedTiles.filter { it in tiles }.forEach {
+                    it.feed.player.playWhenReady = settings.decoderMode == DecoderMode.MULTIPLE && playing
+                }
+                applyVideoBudget()
             }
             // Preparation never owns the visual preset. In particular a
             // failed media handoff must not undo a layout chosen meanwhile.
             layoutRequest++
+        }
+        fun restoreRollingAttempt(replacedHost:Boolean){
+            if(rollingReleaseStarted||replacedHost){
+                rollingRollbackGeneration=compositionDiagnosticOwner.recoverAfterRollback(diagnosticGeneration){
+                    restore(replacedHost)
+                }
+            }else restore(replacedHost)
         }
         selectedTiles.forEach { android.util.Log.i("ApexviewPlaybackOffer", it.feed.sourceStream.offerDiagnostic) }
         if(!retainRollingFallback()){
@@ -4676,6 +4693,7 @@ class AppState(
                         }
                         compositionHandoffOwner = capture
                         compositionReleaseGateOwner=capture
+                        rollingReleaseStarted=true
                         val decodersBefore = selectedTiles.sumOf { it.feed.activeVideoDecoderCount }
                         selectedTiles.forEach { tile ->
                             tile.feed.setProtectedCompositionVideoRole(false,
@@ -4739,7 +4757,7 @@ class AppState(
                             "F1_SCENE_UI_ACTIVATED path=PROTECTED_ARCHIVE sources=${labels.size} atlas=${scene.atlasWidth}x${scene.atlasHeight} " +
                                 "hostRegistered=true view=FULL_CANVAS windowMapping=SOURCE_RECTS")
                     },
-                    restoreSources = ::restore,
+                    restoreSources = ::restoreRollingAttempt,
                     dispose = { window ->
                         try{preparedProtected?.close();preparedProtected=null}finally{window.zero()}
                     },
@@ -4855,20 +4873,18 @@ class AppState(
                 diagnostics()
                 throw cancelled
             } catch (error: Exception) {
-                if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) {
+                if (rollingRollbackGeneration?.let(compositionDiagnosticOwner::isOwner)!=true&&
+                    (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture)) {
                     android.util.Log.i("ApexviewSingleDecoder", "F1_COMPOSITION_IGNORED_OBSOLETE_ERROR path=PROTECTED class=${error.javaClass.simpleName}")
                     return@launchCapture
                 }
                 // Do not log raw network exceptions or their signed URLs.
                 terminalReason = DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(400)
                 retryableFailure = app.apexview.tiled.CaptureFailure.from(error).retryable
-                if (startup.sourceDecodersTouched) restore(startup.hostReplaced) else {
-                    selectedTiles.forEach { it.feed.clearProtectedCompositionVideoRole() }
-                    applyVideoBudget()
-                }
+                if (startup.sourceDecodersTouched&&!restored)restoreRollingAttempt(startup.hostReplaced)
                 decoderMode = settings.decoderMode
                 singleDecoderFailure = terminalReason
-                if(!retainRollingFallback()){
+                if(!retainRollingFallback()&&!resumeLocalSingleFallback(selectedTiles,audioMaster)){
                     selectedTiles.forEach { it.feed.player.playWhenReady = false }
                     applyVideoBudget()
                 }
@@ -4885,13 +4901,16 @@ class AppState(
                         selectedTiles.filter { it in tiles }.forEach { it.feed.player.playWhenReady = playing }
                 }
             }
-            if (retryableFailure && compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
+            val retryGeneration=rollingRollbackGeneration?:diagnosticGeneration
+            if (retryableFailure && compositionDiagnosticOwner.isOwner(retryGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
-                val originalIds = selectedTiles.map { it.id }
+                val originalIds = selectedTiles.map { it.id to it.feed }
                 android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_RETRY requested=AUTO attempt=${attempt + 1} delayMs=${500L * (attempt + 1)} backend=PROTECTED")
                 playbackWork.scheduleRetry(scope, 500L * (attempt + 1)) {
-                    if (compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
-                        settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id } == originalIds && protectedCompositionHost == null) {
+                    if (compositionDiagnosticOwner.isOwner(retryGeneration) &&
+                        settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id to it.feed } == originalIds &&
+                        selectedTiles.map(::qualityFor)==selectedQualities &&
+                        (protectedCompositionHost == null||!rollingReleaseStarted&&retainedRolling)) {
                         startArchiveSingleDecoderComposition(contentId, attempt + 1)
                     }
                 }
@@ -5217,6 +5236,26 @@ class AppState(
             tiles.forEach { it.feed.player.playWhenReady = playing }
         }
         layoutRequest++
+    }
+
+    /** Keep ordinary authorized video and the selected programme available
+     * when composition fails or needs a genuine incompatible host handoff.
+     * Only the actual outstanding decoder (if any) may keep the video role. */
+    private fun resumeLocalSingleFallback(selected:List<Tile>,preferred:Tile?=null):Boolean {
+        if(settings.decoderMode!=DecoderMode.SINGLE||protectedCompositionHost!=null||
+            castingActive||castBusy||castPlaybackHandedOff||externalDisplayActive||externalDisplayRequested||
+            selected.isEmpty()||selected.map{it.id}.toSet()!=tiles.map{it.id}.toSet()||
+            compositionReleaseGateOwner!=null)return false
+        val id=PlanRNativeFallbackPolicy.choose(selected.map{
+            PlanRNativeFallbackPolicy.Candidate(it.id,it.feed.activeVideoDecoderCount,it.audible)
+        },preferred?.id)?:return false
+        singleDecoderFallbackTileId=id
+        applyVideoBudget()
+        selected.forEach{
+            it.feed.setAudible(it.audible&&!mutedAll)
+            it.feed.player.playWhenReady=playing&&(it.id==id||it.audible)
+        }
+        return true
     }
 
     /** Single-decoder selections are still checked against actual renditions and decoder capacity. */
@@ -8137,6 +8176,20 @@ class AppState(
             }
             return
         }
+        // A protected video-only atlas cannot supply the commentary of
+        // the tile whose original source it replaced. Restore that authorized
+        // programme and choose a different video host; never select silence.
+        if(protectedRollingSceneActive&&tile===protectedCompositionHost&&!castingActive&&!castBusy){
+            val selected=tiles.toList()
+            stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
+            tiles.forEach {
+                it.audible=it===tile
+                it.feed.setAudible(it.audible&&!mutedAll)
+            }
+            resumeLocalSingleFallback(selected,tile)
+            startArchiveSingleDecoderComposition(tile.contentId)
+            return
+        }
         if (byUser) mutedAll = false
         tiles.forEach {
             it.audible = it === tile
@@ -9357,8 +9410,18 @@ class AppState(
         // a stale selected tile. Only the committed seek advances its epoch.
         if (singleDecoderSceneActive) singleDecoderScenePlayer?.prioritizeArchiveSeek(target)
         val shift = target - leader.feed.player.currentPosition
-        // Every tile moves by the same amount, so their offsets from each other survive the seek.
-        tiles.filter { nativeArchiveTiles.isEmpty() || it === protectedCompositionHost }.forEach { it.feed.seekFromControls((it.feed.player.currentPosition + shift).coerceAtLeast(0L)) }
+        // A restored rolling host has a different timeline from the parked
+        // sources. Do not preserve stale window-relative offsets on a replay
+        // rebuild; every authorized source must seek to the exact programme
+        // target before capture. Ordinary live offsets still use their
+        // established timeline-relative synchronization.
+        tiles.filter { nativeArchiveTiles.isEmpty() || it === protectedCompositionHost }.forEach {
+            val position=if(!isLive&&(restartRollingComposition||restartPreflightComposition))target
+                else (it.feed.player.currentPosition+shift).coerceAtLeast(0L)
+            it.feed.seekFromControls(position)
+        }
+        if(restartRollingComposition||restartPreflightComposition)
+            resumeLocalSingleFallback(tiles.toList(),tiles.firstOrNull{it.audible})
         positionMs = target
         benchmarkSeekDispatch++
         if (restartPreflightComposition) android.util.Log.i("ApexviewSingleDecoder",

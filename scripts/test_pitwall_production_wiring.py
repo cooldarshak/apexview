@@ -686,6 +686,25 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("app.actualSourceRendition(label)?.second==choice.targetHeight",runner)
         self.assertIn("transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}",runner)
 
+    def test_plan_r_rolling_rollback_and_programme_fallback(self):
+        prefix="app/src/main/java/app/apexview/"
+        state=contents(prefix+"AppState.kt")
+        rolling=state.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
+        self.assertIn("if(!rollingReleaseStarted&&!replacedHost)",rolling)
+        self.assertIn("restoreSources = ::restoreRollingAttempt",rolling)
+        self.assertIn("rollingRollbackGeneration=compositionDiagnosticOwner.recoverAfterRollback",rolling)
+        self.assertIn("resumeLocalSingleFallback(selectedTiles,audioMaster)",rolling)
+        self.assertIn("selectedTiles.map(::qualityFor)==selectedQualities",rolling)
+        fallback=state.split("private fun resumeLocalSingleFallback(",1)[1].split("val feedSelectionLimit",1)[0]
+        self.assertIn("PlanRNativeFallbackPolicy.choose",fallback)
+        self.assertIn("it.id==id||it.audible",fallback)
+        self.assertIn("compositionReleaseGateOwner!=null",fallback)
+        audio=state.split("fun setAudio(",1)[1].split("private fun deferArchiveAudioSelection(",1)[0]
+        self.assertIn("protectedRollingSceneActive&&tile===protectedCompositionHost",audio)
+        self.assertIn("resumeLocalSingleFallback(selected,tile)",audio)
+        self.assertIn("if(!isLive&&(restartRollingComposition||restartPreflightComposition))target",state)
+        self.assertIn("--tests app.apexview.PlanRNativeFallbackPolicyTest",contents(".github/workflows/android-debug-apk.yml"))
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
