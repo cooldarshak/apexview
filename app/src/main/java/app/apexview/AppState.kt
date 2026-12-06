@@ -4451,9 +4451,7 @@ class AppState(
         playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
-        ProtectedHevcLiveComposition.selectFeeds(group, labels, fullPictures = mixedRequested,
-            localNativeHeader = true, nativeHeaderRequested = settings.nativeRustStitching && !castingActive,
-            nativeContext = context)
+        val nativeRequestedAtStart=settings.nativeRustStitching&&!castingActive
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
             android.util.Log.i("ApexviewSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
         })
@@ -4579,6 +4577,15 @@ class AppState(
             try {
                 startup.start(
                     preflight = {
+                        validateSelection()
+                        // Registration shares the protected composition monitor.
+                        // It must occur after the previous capture drains, off UI.
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                            ProtectedHevcLiveComposition.selectFeeds(group, labels, fullPictures = mixedRequested,
+                                localNativeHeader = true, nativeHeaderRequested = nativeRequestedAtStart,
+                                nativeContext = context)
+                        }
+                        validateSelection()
                         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
                         var prepared: ProtectedHevcLiveComposition.OutputWindow? = null
                         while (prepared == null) {
@@ -4989,8 +4996,7 @@ class AppState(
         playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
-        ProtectedHevcLiveComposition.selectFeeds(group, labels, localNativeHeader = true,
-            nativeHeaderRequested = settings.nativeRustStitching && !castingActive, nativeContext = context)
+        val nativeRequestedAtStart=settings.nativeRustStitching&&!castingActive
         val selectedTiles = labels.mapNotNull { byLabel[it] }
         val host = selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioTile = selectedTiles.firstOrNull { it !== host && it.audible }
@@ -5017,7 +5023,13 @@ class AppState(
             var composedPlaybackStarted = false
             var expandedVerifiedGeometry: Triple<Int, Int, Double>? = null
             val publication = app.apexview.tiled.RollingPublicationVersion()
-            try{while (true) {
+            try{
+                validateLiveSelection()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                    ProtectedHevcLiveComposition.selectFeeds(group, labels, localNativeHeader = true,
+                        nativeHeaderRequested = nativeRequestedAtStart, nativeContext = context)
+                }
+                while (true) {
                 validateLiveSelection()
                 val snapshot = capture.captureNext(group, feeds)
                 validateLiveSelection()
@@ -5178,7 +5190,8 @@ class AppState(
     }
 
     private fun clearLocalHevcComposition() {
-        ProtectedHevcLiveComposition.clearAll(retainGroups = castResources.retainedCompositionGroups())
+        val retire=ProtectedHevcLiveComposition.retireExcept(castResources.retainedCompositionGroups())
+        playbackWork.retireDetached(retire)
     }
 
     /** Stop protected capture and restore the original tile arrangement and feed player. */
@@ -8620,7 +8633,8 @@ class AppState(
         votePromptOpen = false
         nextLive = null
         liveAtStart = null
-        ProtectedHevcLiveComposition.clearAll()
+        // stopProtectedCompositionPresentation already revoked exact local
+        // composition owners and queued their drain. Never wait on HEVC here.
         HevcFeedProfileCapture.clearTileTestSelection()
         // Invalidate the timing generation before potentially slow platform retirement.
         timingWork.close()

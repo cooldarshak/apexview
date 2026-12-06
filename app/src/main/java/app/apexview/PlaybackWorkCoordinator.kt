@@ -66,6 +66,19 @@ internal class PlaybackWorkCoordinator(
         job.start()
     }
 
+    /** Append an already-revoked exact-owner retirement to the same drain
+     * chain. It survives Activity cancellation; future captures await it. */
+    fun retireDetached(retirement:()->Unit){
+        val previous=latestCleanup
+        val completed=CompletableDeferred<Boolean>()
+        latestCleanup=completed
+        cleanupScope.launch {
+            val prior=previous?.await()!=false
+            val released=runCatching{retirement()}.isSuccess
+            completed.complete(prior&&released)
+        }.invokeOnCompletion{completed.complete(false)}
+    }
+
     fun cancelCapture() {
         val old = currentCapture ?: return
         currentCapture = null

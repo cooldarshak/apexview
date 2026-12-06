@@ -705,6 +705,24 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if(!isLive&&(restartRollingComposition||restartPreflightComposition))target",state)
         self.assertIn("--tests app.apexview.PlanRNativeFallbackPolicyTest",contents(".github/workflows/android-debug-apk.yml"))
 
+    def test_plan_r_detached_protected_retirement_and_surface_watchdog(self):
+        prefix="app/src/main/java/app/apexview/"
+        protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
+        retire=protected.split("fun retireExcept(",1)[1].split("fun selectFeeds(",1)[0]
+        self.assertIn("it.retired=true",retire)
+        self.assertIn("sessions[group]===old",retire)
+        self.assertIn("current[label]===old",retire)
+        self.assertIn("!session.retired&&isCurrent()",protected)
+        state=contents(prefix+"AppState.kt")
+        clear=state.split("private fun clearLocalHevcComposition()",1)[1].split("fun stopProtectedCompositionPresentation",1)[0]
+        self.assertIn("playbackWork.retireDetached(retire)",clear)
+        self.assertNotIn("clearAll(",clear)
+        work=contents(prefix+"PlaybackWorkCoordinator.kt")
+        self.assertIn("fun retireDetached(retirement:()->Unit)",work)
+        self.assertIn("latestCleanup=completed",work)
+        self.assertIn("val prior=previous?.await()!=false",work)
+        self.assertIn("firstIntervals<3",contents(prefix+"DirectSurfaceRecovery.kt"))
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

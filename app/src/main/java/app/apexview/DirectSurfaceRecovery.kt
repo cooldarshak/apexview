@@ -17,6 +17,7 @@ internal class DirectSurfaceRecovery {
     private var stalledPosition = -1L
     private var samplePeriodMs = 1_000L
     private var firstSampleMs = -1L
+    private var firstIntervals=0
     private var stalledSamples = 0
     private fun updateCadence(intervalMs: Long) {
         if (intervalMs in 500L..3_000L)
@@ -29,7 +30,7 @@ internal class DirectSurfaceRecovery {
         private set
     fun newTarget() {
         since = -1L; attempted = false; acknowledged = false; terminal = false
-        firstSampleMs = -1L; samplePeriodMs = 1_000L
+        firstSampleMs = -1L; firstIntervals=0; samplePeriodMs = 1_000L
         resetProgress(); stage = "AWAITING_FIRST_FRAME"
     }
     fun resetProgress() {
@@ -37,7 +38,7 @@ internal class DirectSurfaceRecovery {
         stalledSince = -1L; stalledPosition = -1L; stalledSamples = 0
     }
     fun acknowledge() {
-        acknowledged = true; since = -1L; firstSampleMs = -1L; terminal = false; resetProgress()
+        acknowledged = true; since = -1L; firstSampleMs = -1L; firstIntervals=0; terminal = false; resetProgress()
         stage = "FIRST_FRAME_ACKNOWLEDGED"
     }
     private fun recover(nowMs:Long):Action {
@@ -51,18 +52,20 @@ internal class DirectSurfaceRecovery {
         acknowledged = false
         since = nowMs
         firstSampleMs = nowMs
+        firstIntervals=0
         return Action.REBIND
     }
     fun observe(nowMs: Long, eligible: Boolean): Action {
-        if (acknowledged || terminal || !eligible) { since = -1L; firstSampleMs = -1L; return Action.NONE }
+        if (acknowledged || terminal || !eligible) { since = -1L; firstSampleMs = -1L; firstIntervals=0; return Action.NONE }
         val last = firstSampleMs
         if (since < 0L || last < 0L || nowMs < last || nowMs - last > 3_000L) {
-            since = nowMs; firstSampleMs = nowMs; return Action.NONE
+            since = nowMs; firstSampleMs = nowMs; firstIntervals=0; return Action.NONE
         }
         if (nowMs - last < 500L) return Action.NONE
         updateCadence(nowMs - last)
         firstSampleMs = nowMs
-        if (nowMs - since < observationBudgetMs()) return Action.NONE
+        firstIntervals++
+        if (firstIntervals<3||nowMs - since < observationBudgetMs()) return Action.NONE
         stage = "FIRST_FRAME_STALLED"
         return recover(nowMs)
     }

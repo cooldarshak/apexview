@@ -50,6 +50,13 @@ class DirectSurfaceRecoveryTest {
         for (i in 0..2) assertEquals(DirectSurfaceRecovery.Action.NONE, r.observe(101_000+i*1000L, true))
         assertEquals(DirectSurfaceRecovery.Action.REBIND, r.observe(104_000, true))
     }
+    @Test fun sparseFirstFrameSamplesCannotSpendRecoveryBudgetEarly(){
+        val r=DirectSurfaceRecovery()
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observe(0,true))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observe(2800,true))
+        assertEquals(DirectSurfaceRecovery.Action.NONE,r.observe(5600,true))
+        assertEquals(DirectSurfaceRecovery.Action.REBIND,r.observe(8400,true))
+    }
     @Test fun healthyOutputNeverRebinds() {
         val r=DirectSurfaceRecovery()
         r.acknowledge()

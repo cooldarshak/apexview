@@ -164,6 +164,7 @@ internal object ProtectedHevcLiveComposition {
         val nativeContext: android.content.Context?,
         nativeHeaderRequested: Boolean,
     ) {
+        @Volatile var retired=false
         @Volatile var nativeHeaderRequested = nativeHeaderRequested
         @Volatile var nativeHeaderRejected = false
         // Runtime parity belongs to one representation/preference generation.
@@ -230,6 +231,38 @@ internal object ProtectedHevcLiveComposition {
     // the mutable HEVC sample/fragment maps. This prevents multi-second composition from
     // blocking the main thread when it asks for status or first-output readiness.
     @Volatile private var sessionIndex: Map<String, Session> = emptyMap()
+    @Volatile private var pendingIndex:Map<String,Map<String,PendingInitialization>> = emptyMap()
+
+    private fun publishPendingIndex(){
+        pendingIndex=pendingInitializations.mapValues{it.value.toMap()}
+    }
+
+    /** Capture exact old owners without waiting for a long HEVC composition.
+     * The returned retirement runs on the existing cleanup dispatcher.
+     * A later group or a replacement init under the same name is untouched. */
+    fun retireExcept(retainGroups:Set<String>):()->Unit {
+        val oldSessions=sessionIndex.filterKeys{it !in retainGroups}
+        val oldPending=pendingIndex.filterKeys{it !in retainGroups}
+        oldSessions.values.forEach{it.retired=true;it.invalidateNativeProof()}
+        return { retireSnapshot(oldSessions,oldPending) }
+    }
+
+    @Synchronized
+    private fun retireSnapshot(oldSessions:Map<String,Session>,
+                               oldPending:Map<String,Map<String,PendingInitialization>>){
+        oldSessions.forEach{(group,old)->
+            if(sessions[group]===old)sessions.remove(group)?.clear()
+        }
+        oldPending.forEach{(group,entries)->
+            val current=pendingInitializations[group]?:return@forEach
+            entries.forEach{(label,old)->
+                if(current[label]===old)current.remove(label)?.zero()
+            }
+            if(current.isEmpty())pendingInitializations.remove(group)
+        }
+        sessionIndex=sessions.toMap()
+        publishPendingIndex()
+    }
 
     @Synchronized
     fun selectFeeds(
@@ -312,6 +345,7 @@ internal object ProtectedHevcLiveComposition {
         sessions.remove(group)?.clear()
         sessionIndex = sessions.toMap()
         if (discardInitialization) pendingInitializations.remove(group)?.values?.forEach(PendingInitialization::zero)
+        publishPendingIndex()
     }
 
     @Synchronized
@@ -321,6 +355,7 @@ internal object ProtectedHevcLiveComposition {
         pendingInitializations.keys.filter { it !in retainGroups }.forEach { group ->
             pendingInitializations.remove(group)?.values?.forEach(PendingInitialization::zero)
         }
+        publishPendingIndex()
     }
 
     /**
@@ -335,6 +370,7 @@ internal object ProtectedHevcLiveComposition {
         report: CmafBoxInspector.Report
     ) {
         val session = sessions[group]
+        if(session?.retired==true)return
         try {
             if (report.initializationSegmentPresent) {
                 // DASH audio and video commonly use separate init segments. Only retain the
@@ -385,7 +421,7 @@ internal object ProtectedHevcLiveComposition {
 
     @Synchronized
     fun recordAlignedMediaGroup(group:String,media:List<AlignedMedia>,isCurrent:()->Boolean={true}) {
-        val session=sessions[group] ?: throw java.io.IOException("Protected composition selection retired")
+        val session=sessions[group]?.takeUnless{it.retired} ?: throw java.io.IOException("Protected composition selection retired")
         val prepared=ArrayList<PreparedWindow>(media.size)
         try {
             check(isCurrent()) { "Protected capture cancelled" }
@@ -406,9 +442,12 @@ internal object ProtectedHevcLiveComposition {
             for(label in session.labels){
                 check(isCurrent()) { "Protected capture cancelled" }
                 val item=byLabel.getValue(label)
-                prepared+=prepareMediaFragment(session.feeds.getValue(label),item.bytes,item.report,isCurrent)
+                prepared+=prepareMediaFragment(session.feeds.getValue(label),item.bytes,item.report){
+                    !session.retired&&isCurrent()
+                }
             }
             check(isCurrent()) { "Protected capture cancelled" }
+            check(!session.retired){"Protected composition selection retired"}
             prepared.forEach{it.commit(session)}
             tryCompose(session)
             session.lastFailure?.let{throw PermanentCaptureException("Protected composition rejected: $it")}
@@ -421,7 +460,7 @@ internal object ProtectedHevcLiveComposition {
         }
     }
 
-    fun status(group: String): String = sessionIndex[group]?.let { session ->
+    fun status(group: String): String = sessionIndex[group]?.takeUnless{it.retired}?.let { session ->
         buildString {
             append(session.status)
             append("; feeds=")
@@ -436,12 +475,12 @@ internal object ProtectedHevcLiveComposition {
     } ?: "PROTECTED_COMPOSITION_NOT_SELECTED"
 
     /** Typed access for preflight, so callers do not parse the diagnostic status string. */
-    fun rejectionReason(group: String): String? = sessionIndex[group]?.lastFailure
+    fun rejectionReason(group: String): String? = sessionIndex[group]?.takeUnless{it.retired}?.lastFailure
 
     /** Returns the latest output for diagnostics and one-fragment playback. */
     @Synchronized
     fun latestOutput(group: String): OutputSegment? {
-        val session = sessions[group] ?: return null
+        val session = sessions[group]?.takeUnless{it.retired} ?: return null
         val init = session.outputInitializationSegment ?: return null
         val output = session.outputHistory.lastOrNull() ?: return null
         return OutputSegment(
@@ -459,7 +498,7 @@ internal object ProtectedHevcLiveComposition {
     /** A bounded rolling output window for the live DASH representation. */
     @Synchronized
     fun outputWindow(group: String, shareNative: Boolean = false): OutputWindow? {
-        val session = sessions[group] ?: return null
+        val session = sessions[group]?.takeUnless{it.retired} ?: return null
         val init = session.outputInitializationSegment ?: return null
         if (session.outputHistory.isEmpty()) return null
         val initialization = init.copyOf()
@@ -478,21 +517,21 @@ internal object ProtectedHevcLiveComposition {
     }
 
     @Synchronized
-    fun latestOutputStartUs(group: String): Long? = sessions[group]?.outputHistory?.lastOrNull()?.let {
+    fun latestOutputStartUs(group: String): Long? = sessions[group]?.takeUnless{it.retired}?.outputHistory?.lastOrNull()?.let {
         CmafWindowTiming.ticksToUs(it.baseDecodeTimeTicks, it.timescale)
     }
 
     @Synchronized
-    fun outputTiming(group: String): CmafWindowTiming? = sessions[group]?.let { CmafWindowTiming.from(it.outputHistory) }
+    fun outputTiming(group: String): CmafWindowTiming? = sessions[group]?.takeUnless{it.retired}?.let { CmafWindowTiming.from(it.outputHistory) }
 
-    fun hasOutput(group: String): Boolean = sessionIndex[group]?.hasPublishedOutput == true
+    fun hasOutput(group: String): Boolean = sessionIndex[group]?.takeUnless{it.retired}?.hasPublishedOutput == true
 
     /**
      * Monotonically increasing output publication count. Unlike decode
      * timestamps, this cannot repeat on discontinuity or POC epoch changes.
      * It is volatile metadata, never a protected sample or key.
      */
-    fun latestOutputVersion(group: String): Long? = sessionIndex[group]?.let {
+    fun latestOutputVersion(group: String): Long? = sessionIndex[group]?.takeUnless{it.retired}?.let {
         if (it.hasPublishedOutput) it.composedFragments else null
     }
 
@@ -519,6 +558,7 @@ internal object ProtectedHevcLiveComposition {
             val oldestGroup = pendingInitializations.keys.first()
             pendingInitializations.remove(oldestGroup)?.values?.forEach(PendingInitialization::zero)
         }
+        publishPendingIndex()
     }
 
     private fun captureInitialization(
@@ -826,6 +866,7 @@ internal object ProtectedHevcLiveComposition {
     }
 
     private fun tryCompose(session: Session) {
+        if(session.retired)return
         android.os.Trace.beginSection("PitwallProtectedCmafCompose")
         try {
         val composeStartedNs = System.nanoTime()

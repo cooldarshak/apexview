@@ -83,16 +83,21 @@ internal object ProtectedHevcCmafSampleExtractor {
         context: String = "Protected F1 CMAF extraction"
     ): ExtractedFragment {
         val retained = ArrayList<ExtractedSample>(sampleIndices.size)
-        val info = visitSamples(initializationSegment, mediaFragment, sampleIndices, context) { _, sample ->
-            retained += ExtractedSample(
-                sample.sampleIndex,
-                sample.sampleBytes.copyOf(),
-                sample.perSampleIvBytes?.copyOf()
+        try{
+            val info = visitSamples(initializationSegment, mediaFragment, sampleIndices, context) { _, sample ->
+                retained += ExtractedSample(
+                    sample.sampleIndex,
+                    sample.sampleBytes.copyOf(),
+                    sample.perSampleIvBytes?.copyOf()
+                )
+            }
+            return ExtractedFragment(
+                info.track, info.fragment, info.timescale, info.baseDecodeTimeTicks, retained
             )
+        }catch(error:Throwable){
+            retained.forEach(ExtractedSample::close)
+            throw error
         }
-        return ExtractedFragment(
-            info.track, info.fragment, info.timescale, info.baseDecodeTimeTicks, retained
-        )
     }
 
     /**
