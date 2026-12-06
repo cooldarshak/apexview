@@ -7,19 +7,21 @@ import androidx.media3.datasource.DataSpec
 
 /** Bounded authorised reads only. Does not request keys or interpret licence endpoints. */
 internal class CmafHttpReader(private val factory: DataSource.Factory) {
-    class Response(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long = 0)
+    class Response(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long = 0,
+                   val metadataTtlMs: Long = 0)
 
     fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
-             speculative: Boolean = false): Response {
+             speculative: Boolean = false, cacheMetadata: Boolean = false): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
-            speculative = speculative)
+            speculative = speculative, cacheMetadata = cacheMetadata)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
-    fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false): Response {
+    fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false,
+             cacheMetadata: Boolean = false): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -30,6 +32,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             else factory.createDataSource()
         try {
             val size = source.open(spec)
+            val metadataTtl = if(cacheMetadata)FiniteArchiveMetadataReuse.freshness(source.responseHeaders)else 0L
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")
             if(length!=C.LENGTH_UNSET.toLong()&&size>=0L&&size!=length)
                 throw PermanentCaptureException("CMAF response does not match the requested byte range")
@@ -69,7 +72,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                                 throw PermanentCaptureException("Known-length CMAF response did not end at its declared size")
                         } finally { probe.fill(0) }
                     }
-                    return Response(source.uri ?: uri, exact)
+                    return Response(source.uri ?: uri, exact, metadataTtlMs = metadataTtl)
                 } catch (error: Exception) {
                     // Zero partly received CBCS ciphertext on I/O cancellation,
                     // transport failure, or invalid byte-range metadata.
@@ -118,7 +121,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 // Transfer ownership directly if the only chunk is already exact.
                 // Removing it from the cleanup list prevents wiping the caller's data.
                 if (chunks.size == 1 && chunks[0].size == total) {
-                    return Response(source.uri ?: uri, chunks.removeAt(0))
+                    return Response(source.uri ?: uri, chunks.removeAt(0), metadataTtlMs = metadataTtl)
                 }
                 val complete = ByteArray(total)
                 var copied = 0
@@ -127,7 +130,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     chunk.copyInto(complete, destinationOffset = copied, endIndex = amount)
                     copied += amount
                 }
-                return Response(source.uri ?: uri, complete, copied.toLong())
+                return Response(source.uri ?: uri, complete, copied.toLong(), metadataTtl)
             } finally {
                 // Clear transient ciphertext after both successful handoff and
                 // exceptions. Never clear the final caller-owned response.

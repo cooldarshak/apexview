@@ -1250,7 +1250,8 @@ class AppState(
                         QualityDisclosurePolicy.canReuseCastComposition(requestedHeights,
                             it.actualSourceDimensions, it.offeredSourceDimensions, qualityReplacement) }
                 val session = activeComposition ?: run {
-                    val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty())
+                    val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty(),
+                            finiteMetadataReuse = finiteArchiveMetadataReuse)
                     try {
                         capture.prepareVod(
                             sourcePlan.feeds,
@@ -3702,7 +3703,8 @@ class AppState(
             host.feed.activeVideoDecoderName?.let { host.feed.archiveSceneSession?.compactBaseline(it,playbackSpeed) }
         } else null
         val previousLayout = layoutMode
-        val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty())
+        val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty(),
+                            finiteMetadataReuse = finiteArchiveMetadataReuse)
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
         singleDecoderDiagnostic = null
         playbackWork.prepareCapture(capture)
@@ -4189,6 +4191,7 @@ class AppState(
                 selectedTiles.map(::qualityFor) != selectedQualities)
                 throw kotlinx.coroutines.CancellationException("Rolling selection superseded")
         }
+        val measuredStartupLead=app.apexview.tiled.RollingStartupLead()
         var lastSnapshot: F1DashFeedCapture.Snapshot? = null
         var releasedCount = 0
         var playback = "PREFLIGHT"
@@ -4281,12 +4284,15 @@ class AppState(
                                 throw IOException("Archive preflight invalidated by playback seek")
                             }
                             lastSnapshot = snapshot
+                            measuredStartupLead.observe(snapshot.outputTiming?.endUs,
+                                (android.os.SystemClock.elapsedRealtime()-captureStarted).coerceAtLeast(1L),
+                                playbackSpeed,snapshot.failure==null&&snapshot.capturedFeeds==feeds.size)
                             diagnostics()
                             snapshot.failure?.takeUnless { it.retryable }?.let { throw app.apexview.tiled.PermanentCaptureException(it.reason) }
                             val clockUs = Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L), 1000L)
                             val durationUs = audioMaster.feed.player.duration.takeIf { it > 0L }?.let { Math.multiplyExact(it, 1000L) }
                             if (ArchiveBufferPolicy.ready(snapshot.outputTiming, clockUs, durationUs,
-                                    minimumLeadUs = ArchiveBufferPolicy.protectedLeadUs(playbackSpeed))) {
+                                    minimumLeadUs = measuredStartupLead.minimumUs(playbackSpeed))) {
                                 prepared = acquireLocalCompositionWindow {
                                     capture.outputWindow(group, shareNative = true)
                                 }
@@ -4466,8 +4472,12 @@ class AppState(
                         throw IOException("Composed playback selected a software video decoder")
                     }
                     if (playback == "ACTIVE" && message == SINGLE_DECODER_ACTIVATING) message = null
+                    val captureStarted=android.os.SystemClock.elapsedRealtime()
                     val snapshot = capture.captureAtPosition(group, feeds, audioMaster.feed.player.currentPosition.coerceAtLeast(0L),
                         growingReference = growingReference(), allowGrowing = true)
+                    measuredStartupLead.observe(snapshot.outputTiming?.endUs,
+                        (android.os.SystemClock.elapsedRealtime()-captureStarted).coerceAtLeast(1L),
+                        playbackSpeed,snapshot.failure==null&&snapshot.capturedFeeds==feeds.size)
                     if (playbackWork.capture === capture)
                         recordQualityOffers(selectedTiles, capture.offeredSourceDimensions)
                     lastSnapshot = snapshot
@@ -4510,7 +4520,7 @@ class AppState(
                     if (composedArchiveFillingBuffer && ArchiveBufferPolicy.ready(snapshot.outputTiming,
                             Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L), 1000L),
                             audioMaster.feed.player.duration.takeIf { it > 0 }?.let { Math.multiplyExact(it, 1000L) },
-                            minimumLeadUs = ArchiveBufferPolicy.protectedLeadUs(playbackSpeed))) {
+                            minimumLeadUs = measuredStartupLead.minimumUs(playbackSpeed))) {
                         composedArchiveFillingBuffer = false
                     }
                     diagnostics()
@@ -8114,7 +8124,9 @@ class AppState(
         }
     }
 
+    private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
     fun stopAll() {
+        finiteArchiveMetadataReuse.clear()
         playbackWork.cancelOffer()
         cancelControlSeek()
         stopExternalDisplay()

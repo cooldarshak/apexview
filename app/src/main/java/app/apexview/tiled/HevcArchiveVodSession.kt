@@ -713,20 +713,17 @@ internal class HevcArchiveVodSession(
         val sourceOwner = Any()
         try {
             val anchor = number
-            batches += fetch(number, requestedAt, sourceOwner)
-            // A finite DASH index may seek directly to any advertised chunk. A continuation
-            // fragment cannot be advertised as an independent seek point merely because an
-            // earlier GOP was inspected. Never feed a decoder a missing-reference picture.
-            val inspectionStarted = System.nanoTime()
-            val inspectedMedia = sourceInputs.indices.map { i ->
-                HevcClearCmafGridComposer.InspectedMedia.inspect(batches.single()[i], validatedInitializations[i])
-            }
+            val fetched = fetch(number, requestedAt, sourceOwner)
+            batches += fetched.map { it.bytes }
+            // Each finished feed is inspected while slower feeds are still
+            // downloading. Whole-fragment validation remains mandatory.
+            val inspectedMedia = fetched.map { it.inspected }
             val inspected = inspectedMedia.mapIndexed { i, media ->
                 val report = media.reportFor(batches.single()[i], validatedInitializations[i])
                 require(report.errors.isEmpty()) { "Invalid source CMAF fragment" }
                 report.fragments.single()
             }
-            val preflightInspectMs = (System.nanoTime() - inspectionStarted) / 1_000_000L
+            val preflightInspectMs = fetched.sumOf { it.inspectMs }
             require(inspected.all { fragment ->
                 fragment.sampleTimings.first().sampleFlags?.let { (it and 0x00010000L) == 0L } == true
             }) {
@@ -1020,7 +1017,7 @@ internal class HevcArchiveVodSession(
                     "parseMs=${composed.parseMs} rewriteMs=${composed.rewriteMs} packageMs=${composed.packageMs} " +
                     "parseCpuMs=${composed.parseCpuMs} rewriteCpuMs=${composed.rewriteCpuMs} " +
                     "packageCpuMs=${composed.packageCpuMs} " +
-                    "cmafInspectorMs=${composed.cmafInspectorMs + preflightInspectMs} reusedCmafReports=${inspectedMedia.size} nalInspectorMs=${composed.nalInspectorMs} " +
+                    "cmafInspectorMs=${composed.cmafInspectorMs + preflightInspectMs} cmafParallelInspectionMs=$preflightInspectMs inspectionScope=AGGREGATE_WORKER_TIME reusedCmafReports=${inspectedMedia.size} nalInspectorMs=${composed.nalInspectorMs} " +
                     "producerCpuMs=${((android.os.Debug.threadCpuTimeNanos() - cpuAtStart) / 1_000_000L).coerceAtLeast(0)} " +
                     "processAllocBytesDuringSegment=${allocatedDuringProduction ?: -1L} " +
                     "processGcDuringSegment=${gcDuringProduction ?: -1L} " +
@@ -1066,11 +1063,12 @@ internal class HevcArchiveVodSession(
         }
     }
 
-    private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any): List<ByteArray> {
+    private data class FetchedFeed(val bytes:ByteArray,val inspected:HevcClearCmafGridComposer.InspectedMedia,val inspectMs:Long)
+    private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any): List<FetchedFeed> {
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
-        val batch = ArchiveFetchBatch<ByteArray>(lane, sourceInputs.size)
+        val batch = ArchiveFetchBatch<FetchedFeed>(lane, sourceInputs.size)
         val queueMs = LongArray(sourceInputs.size)
         val readMs = LongArray(sourceInputs.size)
         val readBytes = IntArray(sourceInputs.size)
@@ -1129,18 +1127,29 @@ internal class HevcArchiveVodSession(
             readBytes[i] = response.bytes.size
             httpCoalescedBytes.addAndGet(response.coalescedCopyBytes)
             val bytes = response.bytes
-            synchronized(retained) {
-                if (aborted.get() || closed || Thread.currentThread().isInterrupted) {
-                    bytes.fill(0); throw IOException("Archive session closed")
+            // The worker owns these bytes until inspection and admission
+            // finish. Cancellation may wipe retained peers but never this
+            // worker's still-inspected array.
+            var published=false
+            try{
+                if(aborted.get()||closed||Thread.currentThread().isInterrupted)throw IOException("Archive session closed")
+                val inspectStart=System.nanoTime()
+                val inspected=HevcClearCmafGridComposer.InspectedMedia.inspect(bytes,validatedInitializations[i])
+                val report=inspected.reportFor(bytes,validatedInitializations[i])
+                require(report.errors.isEmpty()&&report.fragments.size==1){"Invalid source CMAF fragment"}
+                val inspectMs=(System.nanoTime()-inspectStart)/1_000_000L
+                synchronized(retained) {
+                    if (aborted.get() || closed || Thread.currentThread().isInterrupted)
+                        throw IOException("Archive session closed")
+                    retained += bytes
+                    // Charge actual fetched arrays until compose consumes or transfers them.
+                    app.apexview.MediaMemoryAccounting.process.record(sourceOwner,
+                        app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,
+                        retained.sumOf { it.size.toLong() })
+                    published=true
                 }
-                retained += bytes
-                // Charge actual fetched arrays, including simultaneous foreground
-                // and prefetch groups, until compose consumes or transfers them.
-                app.apexview.MediaMemoryAccounting.process.record(sourceOwner,
-                    app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,
-                    retained.sumOf { it.size.toLong() })
-            }
-            bytes
+                FetchedFeed(bytes,inspected,inspectMs)
+            }finally{if(!published)bytes.fill(0)}
         } }
             val result = try {
                 batch.awaitAll { ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime()) }

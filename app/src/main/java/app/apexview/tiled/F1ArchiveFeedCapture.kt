@@ -15,7 +15,11 @@ internal class F1ArchiveFeedCapture(
     nativeRequested: () -> Boolean = { false },
     autoPreferredHeight: Int? = null,
     autoBandwidthBps: Long? = null,
+    finiteMetadataReuse: FiniteArchiveMetadataReuse? = null,
 ) : CmafCaptureLifecycle {
+    // Establish the generation when capture is created, not after a delayed
+    // coroutine starts. A stop/sign-out invalidates all late publications.
+    private val finiteReuseScope=finiteMetadataReuse?.scope(userAgent,ascendon,entitlement)
     init { app.apexview.MediaOriginRecovery.configure(nativeContext) }
     private val factory = dataSourceFactory ?: app.apexview.MediaOriginRecovery.Factory(
         DefaultHttpDataSource.Factory().setUserAgent(userAgent)
@@ -42,7 +46,8 @@ internal class F1ArchiveFeedCapture(
                            startupClock: (suspend () -> ArchiveStartupClock)? = null,
                            startupContext: android.content.Context? = null): HevcArchiveVodSession {
         // A cancellation/reset of an older capture cannot zero an in-flight preparation's maps.
-        val worker = F1HlsFeedCapture(factory, autoBandwidthBps = autoBandwidthBps)
+        val worker = F1HlsFeedCapture(factory, autoBandwidthBps = autoBandwidthBps,
+            finiteReuse = finiteReuseScope)
         return try { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight, preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, startupContext) }
         finally { finiteOffers = worker.offeredSourceDimensions; worker.reset() }
     }

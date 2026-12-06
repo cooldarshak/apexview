@@ -43,9 +43,28 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 nativeContext: android.content.Context? = null,
                                 nativeRequested: () -> Boolean = { false },
                                 private val autoPreferredHeight: Int? = null,
-                                private val autoBandwidthBps: Long? = null) {
+                                private val autoBandwidthBps: Long? = null,
+                                private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null) {
     private data class Offer(val feed: F1DashFeedCapture.Feed, val uri: Uri, val format: Format?, val master: HlsMultivariantPlaylist?, val audioGroupId: String? = null, val subtitleGroupId: String? = null)
-    private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report)
+    private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report,
+                       val reuseTtlMs:Long=0L)
+    private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long)
+    private val pendingFiniteMetadata=LinkedHashMap<FiniteArchiveMetadataReuse.PlaylistKey,PendingPlaylist>()
+    private fun publishFiniteMetadata(){
+        val reuse=finiteReuse?:return
+        val now=android.os.SystemClock.elapsedRealtime()
+        synchronized(pendingFiniteMetadata){
+            pendingFiniteMetadata.forEach{(key,pending)->
+                reuse.rememberPlaylist(key,pending.playlist,pending.expires-now)
+            }
+            pendingFiniteMetadata.clear()
+        }
+        initializations.values.forEach{init->
+            if(init.report.tracks.isNotEmpty()&&init.report.tracks.none{it.encrypted})
+                reuse.rememberInit(FiniteArchiveMetadataReuse.InitKey(init.uri.toString(),init.offset,init.length),
+                    init.bytes,init.reuseTtlMs)
+        }
+    }
     private val reader = CmafHttpReader(factory)
     private val offers = java.util.concurrent.ConcurrentHashMap<String, List<Offer>>()
     private val advertised = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Int, Int>>>()
@@ -261,6 +280,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         "audioMs=${audioReadyMs - sidecarsStartedMs} captionsMs=${captionReadyMs - sidecarsStartedMs} " +
                         "probeMs=${probeReadyMs - probeStartedMs} totalMs=${preparedMs - prepareStartedMs} overlap=true optionalPending=${optionalOffers.keys.count(preparedSession::programmePending)}")
                 }
+                coroutineContext.ensureActive()
+                // Only a fully validated finite video session may promote the
+                // masters/initializations observed during this preparation.
+                publishFiniteMetadata()
                 acquired = session
                 session
             } catch (error: Throwable) {
@@ -740,6 +763,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     fun reset() {
         programmes = emptyMap()
         initializations.values.forEach { it.bytes.fill(0) }; initializations.clear()
+        synchronized(pendingFiniteMetadata){pendingFiniteMetadata.clear()}
         offers.clear(); advertised.clear(); vodPlaylists.clear(); actual.clear(); previousStartUs = null; discontinuityGate.reset(); growingClock.reset(); mediaToArchiveOffsetUs = null
         pssh?.fill(0); pssh = null; clearOutput = null; clearComposition.reset()
         compositionDispatcher.close()
@@ -798,12 +822,22 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     }
 
     private fun parse(uri: Uri, master: HlsMultivariantPlaylist? = null): HlsPlaylist {
-        val response = reader.read(uri, MAX_MANIFEST_BYTES)
+        val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),master)
+        finiteReuse?.playlist(key)?.let{return it}
+        val response = reader.read(uri, MAX_MANIFEST_BYTES, cacheMetadata = finiteReuse!=null)
         try {
             if (ManifestProtocol.fromBody(response.bytes) == ManifestProtocol.DASH) throw ArchiveVodBackendRequired("DASH offer uses the existing CMAF/Widevine backend")
             if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.HLS) throw PermanentCaptureException("Expected a real HLS playlist response")
-            return (if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null))
+            val parsed=(if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null))
                 .parse(response.uri, ByteArrayInputStream(response.bytes))
+            if(finiteReuse!=null&&response.metadataTtlMs>0&&
+                (parsed is HlsMultivariantPlaylist||parsed is HlsMediaPlaylist&&parsed.hasEndTag)){
+                synchronized(pendingFiniteMetadata){
+                    if(pendingFiniteMetadata.size<24)pendingFiniteMetadata[key]=PendingPlaylist(parsed,
+                        android.os.SystemClock.elapsedRealtime()+response.metadataTtlMs)
+                }
+            }
+            return parsed
         } finally { response.bytes.fill(0) }
     }
 
@@ -888,11 +922,16 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val map = segment.initializationSegment ?: throw PermanentCaptureException("${offer.feed.label}: HLS has no EXT-X-MAP; MPEG-TS is not HEVC CMAF")
         val uri = UriUtil.resolveToUri(playlist.baseUri, map.url)
         initializations[offer.feed.label]?.let { if (it.uri == uri && it.offset == map.byteRangeOffset && it.length == map.byteRangeLength) return it }
-        val bytes = reader.read(uri, MAX_INIT_BYTES, map.byteRangeOffset, map.byteRangeLength).bytes
+        val key=FiniteArchiveMetadataReuse.InitKey(uri.toString(),map.byteRangeOffset,map.byteRangeLength)
+        val reused=if(playlist.hasEndTag)finiteReuse?.initialization(key)else null
+        val response=if(reused==null)reader.read(uri,MAX_INIT_BYTES,map.byteRangeOffset,map.byteRangeLength,
+            cacheMetadata=finiteReuse!=null&&playlist.hasEndTag)else null
+        val bytes=reused?:requireNotNull(response).bytes
         try {
             val report = CmafBoxInspector.inspect(bytes)
             if (report.errors.isNotEmpty() || !report.initializationSegmentPresent) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF initialization")
-            initializations.put(offer.feed.label, Init(uri, map.byteRangeOffset, map.byteRangeLength, bytes, report))?.bytes?.fill(0)
+            initializations.put(offer.feed.label, Init(uri, map.byteRangeOffset, map.byteRangeLength, bytes, report,
+                response?.metadataTtlMs?:0L))?.bytes?.fill(0)
             return initializations.getValue(offer.feed.label)
         } catch (error: Throwable) { bytes.fill(0); throw error }
     }
