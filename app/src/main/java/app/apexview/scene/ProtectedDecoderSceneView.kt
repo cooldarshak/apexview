@@ -611,7 +611,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     // Release the queued producer image even when its
                     // notification belongs to an obsolete atlas. Do not
                     // report it as a frame from the current mapping.
-                    if(lastNs<=syncDiscardedAtNs)return@guarded
+                    if(lastNs<=syncDiscardedAtNs)return@withOutput
                     val latchedAtNs = System.nanoTime()
                     val timestamp = frames.timestamp
                     pacing.onTextureLatched(latchedAtNs, latchedAtNs - latchStartNs,

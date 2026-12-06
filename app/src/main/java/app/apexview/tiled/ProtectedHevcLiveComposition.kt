@@ -886,8 +886,11 @@ internal object ProtectedHevcLiveComposition {
         private fun stageAlignedPictures(){
             val g=geometry?:return
             if(!earlyPictures.hasCapacity||!acceptsPrefixes||!current()||
-                session.nativeEpoch.get()!=g.epoch||session.nativeVerifiedEpoch!=g.epoch||
+                session.nativeEpoch.get()!=g.epoch||
                 session.nativeHeaderRejected||!session.nativeHeaderRequested||!networkPending())return
+            // First-fragment work uses exact reference comparison, never
+            // direct native admission before the epoch has been certified.
+            val direct=session.nativeVerifiedEpoch==g.epoch
             try{
             val windows=session.labels.map{label->
                 val pictures=prepared[label]?.window?.pictures?:prefixes[label]?.builder?.picturesForAlignment()
@@ -900,6 +903,7 @@ internal object ProtectedHevcLiveComposition {
             if(available<MIN_ALIGN_PICTURES||available<lastAlignedCount+MIN_ALIGN_PICTURES)return
             lastAlignedCount=available
             fun active()=current()&&acceptsPrefixes&&session.nativeEpoch.get()==g.epoch&&
+                (session.nativeVerifiedEpoch==g.epoch)==direct&&
                 session.nativeHeaderRequested&&!session.nativeHeaderRejected
                 val proof=HevcPictureSequenceAligner.align(windows,MIN_ALIGN_PICTURES,"Protected prefix alignment")
                 if(!proof.compatible||!HevcPictureSequenceAligner.isAuthentic(proof))return
@@ -922,16 +926,17 @@ internal object ProtectedHevcLiveComposition {
                     }
                     attempted++
                     var rejected=false
-                    val native=NativeProtectedPlan(g.outputSets,::active,{rejected=true},direct=true,earlySlices=earlyNative)
+                    val native=NativeProtectedPlan(g.outputSets,::active,{rejected=true},direct=direct,earlySlices=earlyNative)
                     val picture=ProtectedHevcPictureComposer.plan(inputs,g.outputSps,g.outputPps,
                         context="Protected progressive aligned picture",alignmentProof=proof,
                         fullPictureColumns=g.fullColumns,mixedCells=g.mixedCells,nativePlan=native)
                     var admitted=false
                     try{
-                        if(active()&&networkPending()&&!rejected&&native.matchedMaps==1&&native.matchedBatches==1&&
+                        if(active()&&networkPending()&&!rejected&&native.matchedMaps==1&&
+                            (!direct||native.matchedBatches==1)&&
                             native.matchedSlices==picture.contributions.size&&native.matchedSlices>0){
                             admitted=earlyPictures.add(ordinal,match,proof,buffers,g.epoch,
-                                picture.payload.size.toLong(),picture,native.matchedSlices)
+                                picture.payload.size.toLong(),picture,native.matchedSlices,direct=direct)
                         }
                     }finally{if(!admitted)picture.close()}
                 }
@@ -1745,7 +1750,7 @@ internal object ProtectedHevcLiveComposition {
             }
             else null
         val fullColumns=if(session.fullPictures&&mixedPlan==null)gridColumns else null
-        val earlyGeometryMatches=directNative&&earlyGeometry?.matches(nativeEpoch,
+        val earlyGeometryMatches=nativePlan!=null&&earlyGeometry?.matches(nativeEpoch,
             listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
             outputTileStarts,fullColumns,mixedPlan?.cells)==true
         var earlyPictureCount=0
@@ -1779,7 +1784,7 @@ internal object ProtectedHevcLiveComposition {
                 }
                 val staged=if(earlyGeometryMatches&&nativeEnabled()&&
                     app.apexview.PlanRProduction.current===earlyTrial)
-                    earlyPictures?.take(buffers.first().picture.sequenceSampleOrdinal,match,proof,buffers,nativeEpoch)
+                    earlyPictures?.take(buffers.first().picture.sequenceSampleOrdinal,match,proof,buffers,nativeEpoch,direct=directNative)
                     else null
                 val composed=if(staged!=null){
                     earlyPictureCount++
@@ -1936,9 +1941,9 @@ internal object ProtectedHevcLiveComposition {
                 earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)
             // First-fragment differential results are not direct Rust
             // publications. Report cold overlap separately, after full proof.
-            if(nativeComplete&&!directNative&&nativePlan!=null&&nativePlan.earlyMatchedSlices>0&&
+            if(nativeComplete&&!directNative&&nativePlan!=null&&nativePlan.earlyMatchedSlices+earlyPictureSlices>0&&
                 app.apexview.PlanRProduction.current===earlyTrial)
-                earlyTrial?.protectedColdProgressive(nativePlan.earlyMatchedSlices)
+                earlyTrial?.protectedColdProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)
             android.util.Log.i("ApexviewSingleDecoder",
                 "GB_PROTECTED_PUBLICATION requested=${if (session.nativeHeaderRequested) "RUST" else "JVM"} " +
                     "actualComputation=${if (nativeComplete && nativeEnabled() && directNative) "RUST" else "JVM"} " +

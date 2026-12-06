@@ -13,7 +13,7 @@ internal class ProtectedProgressivePictureCache<T:Any,V:AutoCloseable>(
     private data class Entry<T:Any,V:AutoCloseable>(
         val match:HevcPictureSequenceAligner.PictureMatch,
         val offsets:Map<String,HevcPictureSequenceAligner.ExactOffset>,
-        val owners:List<T>,val epoch:Long,val bytes:Long,val value:V,val slices:Int)
+        val owners:List<T>,val epoch:Long,val bytes:Long,val value:V,val slices:Int,val direct:Boolean)
     data class Taken<V:AutoCloseable>(val value:V,val slices:Int)
     private val entries=linkedMapOf<Long,Entry<T,V>>()
     private var used=0L
@@ -23,23 +23,23 @@ internal class ProtectedProgressivePictureCache<T:Any,V:AutoCloseable>(
     /** Caller retains the value on rejection; successful admission transfers it. */
     fun add(ordinal:Long,match:HevcPictureSequenceAligner.PictureMatch,
             proof:HevcPictureSequenceAligner.Result,owners:List<T>,epoch:Long,
-            bytes:Long,value:V,slices:Int):Boolean{
+            bytes:Long,value:V,slices:Int,direct:Boolean=true):Boolean{
         val master=proof.masterFeedId?:return false
         if(!hasCapacity||ordinal in entries||bytes !in 1..(maxBytes-used)||slices<=0||
             !proof.compatible||!HevcPictureSequenceAligner.isAuthentic(proof)||
             proof.reasons.isNotEmpty()||match !in proof.matches||
             owners.size!=match.sampleEvidenceByFeed.size||
             match.sampleEvidenceByFeed[master]?.sequenceSampleOrdinal!=ordinal)return false
-        entries[ordinal]=Entry(match,proof.offsetsByFeed.toMap(),owners.toList(),epoch,bytes,value,slices)
+        entries[ordinal]=Entry(match,proof.offsetsByFeed.toMap(),owners.toList(),epoch,bytes,value,slices,direct)
         used+=bytes
         return true
     }
     fun take(ordinal:Long,match:HevcPictureSequenceAligner.PictureMatch,
-             proof:HevcPictureSequenceAligner.Result,owners:List<T>,epoch:Long):Taken<V>?{
+             proof:HevcPictureSequenceAligner.Result,owners:List<T>,epoch:Long,direct:Boolean=true):Taken<V>?{
         if(closed||!proof.compatible||!HevcPictureSequenceAligner.isAuthentic(proof)||
             proof.reasons.isNotEmpty()||match !in proof.matches)return null
         val entry=entries[ordinal]?:return null
-        if(entry.epoch!=epoch||entry.match!=match||entry.offsets!=proof.offsetsByFeed||
+        if(entry.epoch!=epoch||entry.direct!=direct||entry.match!=match||entry.offsets!=proof.offsetsByFeed||
             owners.size!=entry.owners.size||
             owners.indices.any{owners[it]!==entry.owners[it]})return null
         entries.remove(ordinal)

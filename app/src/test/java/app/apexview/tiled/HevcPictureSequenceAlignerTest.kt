@@ -43,6 +43,7 @@ class HevcPictureSequenceAlignerTest {
             assertFalse(cache.add(1L,prefix.matches[1],prefix,owners,7L,60L,AutoCloseable{},2))
             assertNull(cache.take(0L,complete.matches.first(),complete,listOf(owners.first(),Any()),7L))
             assertNull(cache.take(0L,complete.matches.first(),complete,owners,8L))
+            assertNull(cache.take(0L,complete.matches.first(),complete,owners,7L,direct=false))
             val changed=HevcPictureSequenceAligner.align(listOf(windows.first(),
                 window("driver",50_000L,12,577_000L)))
             assertTrue(changed.compatible)
@@ -54,7 +55,14 @@ class HevcPictureSequenceAlignerTest {
             taken.value.close()
             assertEquals(1,retired)
             assertNull(cache.take(0L,match,prefix,owners,7L))
-            assertTrue(cache.add(1L,prefix.matches[1],prefix,owners,7L,60L,AutoCloseable{retired++},2))
+            val cold=AutoCloseable{retired++}
+            assertTrue(cache.add(1L,prefix.matches[1],prefix,owners,7L,60L,cold,2,direct=false))
+            assertNull(cache.take(1L,complete.matches[1],complete,owners,7L,direct=true))
+            assertNull(cache.take(1L,complete.matches[1],complete,owners,8L,direct=false))
+            val coldTaken=checkNotNull(cache.take(1L,complete.matches[1],complete,owners,7L,direct=false))
+            assertTrue(coldTaken.value===cold)
+            coldTaken.value.close()
+            assertEquals(2,retired)
         } finally {cache.close()}
         assertEquals(2,retired)
         assertFalse(cache.hasCapacity)
