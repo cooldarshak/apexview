@@ -53,7 +53,9 @@ internal class SceneAsyncTextureLatch private constructor(
     @Volatile private var image = false
     private fun <T : Any> renderAccess(block: () -> T): T =
         access.render(1_000L, block) ?: throw Fault(IllegalStateException("Decoder latch owner did not respond"))
-    private var discardedAtNs = Long.MIN_VALUE
+    @Volatile private var discardedAtNs = Long.MIN_VALUE
+    @Volatile private var imageNotificationNs=Long.MIN_VALUE
+    private fun imageCurrent()=image&&imageNotificationNs>discardedAtNs
     private var acquired: EGLSync? = null
     private val acquireOrder=SceneAcquireFenceOrder()
     private var sampled: EGLSync? = null
@@ -93,7 +95,7 @@ internal class SceneAsyncTextureLatch private constructor(
     @Volatile private var failure: ((Exception) -> Unit)? = null
     private val notifyRender = Runnable {
         notificationPosted.set(false)
-        if (!closed && !faulted && image) signal?.invoke()
+        if (!closed && !faulted && imageCurrent()) signal?.invoke()
     }
     private val retry = Runnable { retryPosted = false; latch() }
 
@@ -163,6 +165,7 @@ internal class SceneAsyncTextureLatch private constructor(
                 acquireOrder.newImage()
                 old?.let { check(EGL15.eglDestroySync(display, it)) }
                 latchedAt = System.nanoTime()
+                imageNotificationNs=last
                 image = true
                 val timestamp = frames.timestamp
                 notifications += pending
@@ -175,8 +178,8 @@ internal class SceneAsyncTextureLatch private constructor(
                 }
                 Event(pending, first, last, timestamp, started, latchedAt).also { pending = 0L }
             } ?: return
-            if (!closed) report?.invoke(event)
-            if (!closed && !faulted && notificationPosted.compareAndSet(false, true)) {
+            if (!closed && event.lastNs>discardedAtNs) report?.invoke(event)
+            if (!closed && !faulted && imageCurrent() && notificationPosted.compareAndSet(false, true)) {
                 if (!render.post(notifyRender)) notificationPosted.set(false)
             }
         } catch (error: Exception) {
@@ -200,7 +203,7 @@ internal class SceneAsyncTextureLatch private constructor(
 
     private fun sampleLocked(transform:FloatArray,draw:()->Unit):Long {
         if (closed || faulted) throw Fault(IllegalStateException("Independent decoder texture is unavailable"))
-        if (!image) return 0L
+        if (!imageCurrent()) return 0L
         try {
             acquired?.let { fence ->
                 acquireOrder.ensureOrdered {
@@ -231,10 +234,12 @@ internal class SceneAsyncTextureLatch private constructor(
     /** Preserve fences when invalidating a source epoch. A newly latched
      * image is required before the next output-ready acknowledgement. */
     fun discard() {
-        renderAccess {
-            image=false;discardedAtNs=System.nanoTime()
-            drainPolicy.complete()
-        }
+        // This is a render-looper epoch invalidation, not GPU retirement.
+        // Publish the cutoff immediately even if the driver currently holds
+        // the latch lock. A subsequent latch is eligible only if its ingress
+        // notification is newer. Existing acquire/sampling fences stay owned
+        // by the worker and are still respected before replacing the image.
+        discardedAtNs=System.nanoTime()
     }
 
     override fun close() {

@@ -36,8 +36,64 @@ internal object Hev1InbandParameterSetRecovery {
             "$label: HEV1 parameter-set recovery has an invalid sample count"
         }
 
-        val captured = linkedMapOf<Int, ByteArray>()
-        fun accept(type: Int, bytes: ByteArray) {
+        return Collector(label,report,video,base).use { collector ->
+            val sampleCount = minOf(track.sampleCount, MAX_DISCOVERY_SAMPLES)
+            ProtectedHevcCmafSampleExtractor.forEachSample(
+                initializationSegment = initialization,
+                mediaFragment = mediaFragment,
+                sampleIndices = (0 until sampleCount).toSet(),
+                context = "$label: HEV1 in-band parameter recovery",
+                discoverHev1ParameterSets = true,
+            ) { info, sample ->
+                collector.accept(info,sample)
+            }
+            collector.finish(sampleCount)
+        }
+    }
+
+    /** The prefix path owns only the small clear parameter-set triplet.
+     * No provisional report escapes before exact EOF and full metadata proof. */
+    internal class PrefixDiscovery(private val label:String,private val initialization:ByteArray,
+                                   private val report:CmafBoxInspector.Report,
+                                   private val isCurrent:()->Boolean):AutoCloseable{
+        private var cursor:ProtectedHevcCmafSampleExtractor.PrefixExtraction?=null
+        private var collector:Collector?=null
+        private var declined=false
+        private var attemptedAt=-16384
+        fun prefix(bytes:ByteArray,committed:Int){
+            if(declined||!isCurrent())return
+            try{
+                var active=cursor
+                if(active==null){
+                    if(committed<bytes.size&&committed-attemptedAt<16384)return
+                    attemptedAt=committed
+                    active=ProtectedHevcCmafSampleExtractor.openDiscoveryPrefix(
+                        initialization,bytes,committed,MAX_DISCOVERY_SAMPLES,isCurrent)?:return
+                    cursor=active
+                    val video=report.tracks.single{it.handler=="vide"}
+                    collector=Collector(label,report,video,requireNotNull(video.hevcConfiguration))
+                }
+                active.advance(committed,requireNotNull(collector)::accept)
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Exception){declined=true;close()}
+        }
+        fun complete(bytes:ByteArray,fragment:CmafBoxInspector.Report):CmafBoxInspector.Report?{
+            val active=cursor?:return null
+            if(declined||!active.matchesComplete(bytes,fragment))return null
+            return try{requireNotNull(collector).finish(minOf(active.info.fragment.sampleCount,MAX_DISCOVERY_SAMPLES))}
+            catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Exception){null}
+        }
+        override fun close(){
+            try{cursor?.close()}finally{cursor=null;collector?.close();collector=null;declined=true}
+        }
+    }
+
+    private class Collector(private val label:String,private val report:CmafBoxInspector.Report,
+                            private val video:CmafBoxInspector.TrackMetadata,
+                            private val base:CmafBoxInspector.HevcConfiguration):AutoCloseable{
+        private val captured = linkedMapOf<Int, ByteArray>()
+        private fun accept(type: Int, bytes: ByteArray) {
             require(bytes.size in 2..MAX_PARAMETER_NAL_BYTES) {
                 "$label: in-band HEVC parameter NAL size is unsupported"
             }
@@ -47,24 +103,20 @@ internal object Hev1InbandParameterSetRecovery {
             }
             if (previous == null) captured[type] = bytes.copyOf()
         }
-        // Never silently replace existing hvcC parameters. A present base NAL must
-        // match any in-band parameter of that type bit-for-bit.
-        base.rawVpsNals.forEach { accept(32, it) }
-        base.rawSpsNals.forEach { accept(33, it) }
-        base.rawPpsNals.forEach { accept(34, it) }
-        require(base.rawVpsNals.size <= 1 && base.rawSpsNals.size <= 1 &&
-            base.rawPpsNals.size <= 1) {
-            "$label: ambiguous hvcC parameter-set multiplicity"
-        }
+        init {
+            // Never silently replace existing hvcC parameters. A present base NAL must
+            // match any in-band parameter of that type bit-for-bit.
+            base.rawVpsNals.forEach { accept(32, it) }
+            base.rawSpsNals.forEach { accept(33, it) }
+            base.rawPpsNals.forEach { accept(34, it) }
+            require(base.rawVpsNals.size <= 1 && base.rawSpsNals.size <= 1 &&
+                base.rawPpsNals.size <= 1) {
+                "$label: ambiguous hvcC parameter-set multiplicity"
+            }
 
-        val sampleCount = minOf(track.sampleCount, MAX_DISCOVERY_SAMPLES)
-        ProtectedHevcCmafSampleExtractor.forEachSample(
-            initializationSegment = initialization,
-            mediaFragment = mediaFragment,
-            sampleIndices = (0 until sampleCount).toSet(),
-            context = "$label: HEV1 in-band parameter recovery",
-            discoverHev1ParameterSets = true,
-        ) { info, sample ->
+        }
+        fun accept(info:ProtectedHevcCmafSampleExtractor.ExtractedFragmentInfo,
+                   sample:ProtectedHevcCmafSampleExtractor.ExtractedSample){
             val encryption = info.fragment.sampleEncryptionMetadata.getOrNull(sample.sampleIndex)
                 ?: throw PermanentCaptureException("$label: HEV1 sample has no verified CBCS metadata")
             val ranges = encryption.subsampleRanges
@@ -80,47 +132,50 @@ internal object Hev1InbandParameterSetRecovery {
                 try { accept(nal.nalType, clearNal) } finally { clearNal.fill(0) }
             }
         }
-        val vpsNal = captured[32]
-        val spsNal = captured[33]
-        val ppsNal = captured[34]
-        if (vpsNal == null || spsNal == null || ppsNal == null) {
-            throw PermanentCaptureException(
-                "$label: HEV1 init has incomplete VPS/SPS/PPS and the first $sampleCount " +
-                    "real media samples contain no complete clear triplet (VPS=${vpsNal != null}, " +
-                    "SPS=${spsNal != null}, PPS=${ppsNal != null})"
-            )
-        }
-        val vps = HevcParameterSets.parseVps(vpsNal)
-        val sps = HevcParameterSets.parseSps(spsNal)
-        val pps = HevcParameterSets.parsePps(ppsNal, sps)
-        require(sps.vpsId == vps.vpsId && pps.spsId == sps.spsId) {
-            "$label: recovered HEV1 parameter IDs are inconsistent"
-        }
-        fun fingerprint(type: String, bytes: ByteArray): String = buildString {
-            append(type).append(':')
-            MessageDigest.getInstance("SHA-256").digest(bytes).forEach {
-                append("%02x".format(it.toInt() and 0xff))
+        fun finish(sampleCount:Int):CmafBoxInspector.Report{
+            val vpsNal = captured[32]
+            val spsNal = captured[33]
+            val ppsNal = captured[34]
+            if (vpsNal == null || spsNal == null || ppsNal == null) {
+                throw PermanentCaptureException(
+                    "$label: HEV1 init has incomplete VPS/SPS/PPS and the first $sampleCount " +
+                        "real media samples contain no complete clear triplet (VPS=${vpsNal != null}, " +
+                        "SPS=${spsNal != null}, PPS=${ppsNal != null})"
+                )
             }
+            val vps = HevcParameterSets.parseVps(vpsNal)
+            val sps = HevcParameterSets.parseSps(spsNal)
+            val pps = HevcParameterSets.parsePps(ppsNal, sps)
+            require(sps.vpsId == vps.vpsId && pps.spsId == sps.spsId) {
+                "$label: recovered HEV1 parameter IDs are inconsistent"
+            }
+            fun fingerprint(type: String, bytes: ByteArray): String = buildString {
+                append(type).append(':')
+                MessageDigest.getInstance("SHA-256").digest(bytes).forEach {
+                    append("%02x".format(it.toInt() and 0xff))
+                }
+            }
+            val resolved = base.copy(
+                vpsCount = 1, spsCount = 1, ppsCount = 1,
+                vps = listOf(vps), sps = listOf(sps), pps = listOf(pps),
+                parameterSetErrors = emptyList(),
+                parameterSetFingerprints = listOf(
+                    fingerprint("vps", vpsNal), fingerprint("sps", spsNal), fingerprint("pps", ppsNal)
+                ).sorted(),
+                rawVpsNals = listOf(vpsNal.copyOf()),
+                rawSpsNals = listOf(spsNal.copyOf()),
+                rawPpsNals = listOf(ppsNal.copyOf()),
+            )
+            android.util.Log.i("ApexviewSingleDecoder",
+                "REAL_HEV1_INBAND_PARAMETER_RECOVERY feed=$label parsed=VPS_SPS_PPS " +
+                    "coded=${sps.width}x${sps.height} displayed=${sps.displayWidth}x${sps.displayHeight} " +
+                    "sampleCount=$sampleCount protection=UNCHANGED decoderCount=ONE")
+            return report.copy(tracks = report.tracks.map { trackMetadata ->
+                if (trackMetadata === video) trackMetadata.copy(hevcConfiguration = resolved)
+                else trackMetadata
+            })
         }
-        val resolved = base.copy(
-            vpsCount = 1, spsCount = 1, ppsCount = 1,
-            vps = listOf(vps), sps = listOf(sps), pps = listOf(pps),
-            parameterSetErrors = emptyList(),
-            parameterSetFingerprints = listOf(
-                fingerprint("vps", vpsNal), fingerprint("sps", spsNal), fingerprint("pps", ppsNal)
-            ).sorted(),
-            rawVpsNals = listOf(vpsNal.copyOf()),
-            rawSpsNals = listOf(spsNal.copyOf()),
-            rawPpsNals = listOf(ppsNal.copyOf()),
-        )
-        android.util.Log.i("ApexviewSingleDecoder",
-            "REAL_HEV1_INBAND_PARAMETER_RECOVERY feed=$label parsed=VPS_SPS_PPS " +
-                "coded=${sps.width}x${sps.height} displayed=${sps.displayWidth}x${sps.displayHeight} " +
-                "sampleCount=$sampleCount protection=UNCHANGED decoderCount=ONE")
-        return report.copy(tracks = report.tracks.map { trackMetadata ->
-            if (trackMetadata === video) trackMetadata.copy(hevcConfiguration = resolved)
-            else trackMetadata
-        })
+        override fun close(){captured.values.forEach{it.fill(0)};captured.clear()}
     }
 
     private const val MAX_PARAMETER_NAL_BYTES = 64 * 1024

@@ -526,7 +526,15 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             // fetched fragments when a different feed fails. Avoid serial I/O.
             val media = MutableList(selected.size) { ByteArray(0) }
             val reports=arrayOfNulls<CmafBoxInspector.Report>(selected.size)
+            val resolvedDuringFetch=arrayOfNulls<CmafBoxInspector.Report>(selected.size)
+            val discoveries=arrayOfNulls<Hev1InbandParameterSetRecovery.PrefixDiscovery>(selected.size)
             val trial=app.apexview.PlanRProduction.current
+            fun needsInband(index:Int):Boolean{
+                val video=inits[index].report.tracks.singleOrNull{it.handler=="vide"}?:return false
+                val hevc=video.hevcConfiguration?:return false
+                return video.encrypted&&video.originalFormat=="hev1"&&
+                    (hevc.vps.size!=1||hevc.sps.size!=1||hevc.pps.size!=1)
+            }
             val early=app.apexview.PlanRProduction.earlyInspection
             val inspectors=Semaphore(2)
             val fetchStartedMs = android.os.SystemClock.elapsedRealtime()
@@ -561,6 +569,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 mapArchiveFeedsBounded(selected.indices.toList(), concurrency = 4) { index ->
                     coroutineContext.ensureActive()
                     val segment = segments[index]
+                    val discovery=if(transaction==null&&early&&needsInband(index)&&
+                        trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE){
+                        Hev1InbandParameterSetRecovery.PrefixDiscovery(labels[index],inits[index].bytes,
+                            inits[index].report){captureOwner[kotlinx.coroutines.Job]?.isActive!=false}
+                            .also{discoveries[index]=it}
+                    }else null
                     runInterruptible {
                         media[index] = reader.read(
                             UriUtil.resolveToUri(playlists[index].baseUri, segment.url),
@@ -568,12 +582,17 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                             validateContainerFraming=true,
                             protectedPrefix=transaction?.takeIf{it.acceptsPrefixes}?.let{tx->{bytes:ByteArray,committed:Int->
                                 tx.prefix(selected[index].feed.label,bytes,committed)
-                            }}
+                            }}?:discovery?.let{owner->{bytes:ByteArray,committed:Int->owner.prefix(bytes,committed)}}
                         ).bytes
                     }
                     if(early)inspectors.withPermit {
                         runInterruptible {
                             reports[index]=CmafBoxInspector.inspect(media[index],inits[index].report)
+                            if(transaction==null&&needsInband(index)){
+                                resolvedDuringFetch[index]=discovery?.complete(media[index],requireNotNull(reports[index]))
+                                    ?:Hev1InbandParameterSetRecovery.resolve(labels[index],inits[index].bytes,
+                                        media[index],inits[index].report)
+                            }
                         }
                         if (transaction != null) withContext(compositionDispatcher) {
                             transaction.prepare(ProtectedHevcLiveComposition.AlignedMedia(
@@ -618,6 +637,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
                 stage = "real-hev1-parameter-validation"
                 val resolvedReports = selected.indices.map { index ->
+                    resolvedDuringFetch[index]?.let{return@map it}
                     val original = inits[index].report
                     val video = original.tracks.singleOrNull { it.handler == "vide" }
                         ?: throw PermanentCaptureException(
@@ -779,7 +799,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 snapshot(group, format, aligned.first().absoluteStartUs, feeds.size)
             } finally {
                 try { earlyGroup?.close() }
-                finally { media.forEach { it.fill(0) }; forecast.close() }
+                finally {
+                    try { discoveries.forEach{it?.close()} }
+                    finally { media.forEach { it.fill(0) }; forecast.close() }
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (error: Exception) {

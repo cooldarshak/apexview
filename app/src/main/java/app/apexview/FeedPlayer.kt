@@ -375,6 +375,7 @@ class FeedPlayer(
     internal var nativeSourceRendition by mutableStateOf<Pair<Int, Int>?>(null)
         private set
     private val releaseGate = PlaybackReleaseGate()
+    @Volatile private var playerReleaseConfirmed=false
     private val bufferEpisodes = PlaybackBufferEpisodes()
     private var decoder = ""
     private var lastFeedProfileDiagnostic: String? = null
@@ -1973,7 +1974,10 @@ class FeedPlayer(
     fun release() {
         // The owner is terminal; repeated stop/remove/dispose must not release
         // Media3 (and its DRM session manager) a second time.
-        if (!releaseGate.beginRelease()) return
+        if (!releaseGate.beginRelease()) {
+            check(playerReleaseConfirmed){"Previous player release was not confirmed"}
+            return
+        }
         retireMediaObserver?.invoke()
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
@@ -2007,6 +2011,7 @@ class FeedPlayer(
             } finally {
                 player.release()
                 playerReleased = true
+                playerReleaseConfirmed=true
             }
         } finally {
             try {
