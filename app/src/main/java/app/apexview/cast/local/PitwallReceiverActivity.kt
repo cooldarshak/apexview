@@ -714,7 +714,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         }else stopPlayback()
         val epoch=loadEpoch
         val nextBody=JSONObject(body.toString())
-        val candidate=PendingReceiverLoad(custom.optString("playbackId"),
+        val candidate=PendingReceiverLoad(requireNotNull(custom).optString("playbackId"),
             (body.optDouble("time",0.0)*1000).toLong(),
             true,body.optDouble("speed",1.0).toFloat(),body.optDouble("volume",1.0).toFloat())
         pendingAuthorization=candidate
@@ -1017,7 +1017,7 @@ class PitwallReceiverActivity : ComponentActivity() {
             }
 
             override fun onPlaybackParametersChanged(parameters: androidx.media3.common.PlaybackParameters) {
-                if (player === next && desiredSpeed != parameters.speed) {
+                if (player === next && pendingAuthorization==null && desiredSpeed != parameters.speed) {
                     correlation.reset()
                     codecReleaseTiming.resetEpoch()
                     desiredSpeed = parameters.speed
@@ -1112,6 +1112,7 @@ class PitwallReceiverActivity : ComponentActivity() {
             .getWindow(current.currentMediaItemIndex, Timeline.Window()).positionInFirstPeriodMs
 
     private fun controllerPosition(): Long {
+        pendingAuthorization?.let{return it.snapshot().positionMs}
         val current = player ?: return 0
         val origin = streamMetadata()?.getLong("originMs") ?: return current.currentPosition
         return ReceiverTimeline.position(origin, windowOffsetMs(current), current.currentPosition)
@@ -1349,7 +1350,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 }
                 SecondaryButton("Exit receiver") { finish() }
             }
-            if (active && !renderingReported) Text(status, style = Type.subhead, modifier = Modifier.align(Alignment.BottomCenter).background(Ink.surface).padding(12.dp))
+            if (active && (!renderingReported || loadingRequested)) Text(status, style = Type.subhead, modifier = Modifier.align(Alignment.BottomCenter).background(Ink.surface).padding(12.dp))
             if (active && renderingReported && controlsVisible) Row(
                 Modifier.align(Alignment.BottomCenter).padding(8.dp)
                     .background(Ink.surface.copy(alpha = .94f), RoundedCornerShape(18.dp))
@@ -1410,9 +1411,24 @@ class PitwallReceiverActivity : ComponentActivity() {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER))
                 return super.onKeyDown(keyCode, event)
             when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (event.repeatCount == 0) { if (current.playWhenReady) current.pause() else current.play() }; return true }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> { current.play(); return true }
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> { current.pause(); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if(event.repeatCount==0){
+                    val requested=pendingAuthorization
+                    if(requested!=null){requested.playing=!requested.playing;desiredPlaying=requested.playing;sendPlayback()}
+                    else if(current.playWhenReady)current.pause() else current.play()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                val requested=pendingAuthorization
+                if(requested!=null){requested.playing=true;desiredPlaying=true;sendPlayback()}else current.play()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                val requested=pendingAuthorization
+                if(requested!=null){requested.playing=false;desiredPlaying=false;sendPlayback()}else current.pause()
+                return true
+            }
             KeyEvent.KEYCODE_CAPTIONS -> {
                 if (event.repeatCount == 0) requestReceiverCaptions(!captionsOn, captionLanguage)
                 return true

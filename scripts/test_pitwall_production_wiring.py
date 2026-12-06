@@ -777,6 +777,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(play.index("loadingJob=null // Do not cancel"),play.index("beginRequestedLoad(nextBody"))
         self.assertIn("player?.pause()",play)
         self.assertIn("pendingLoad.seek(target)",receiver)
+        self.assertIn("pendingAuthorization?.let{return it.snapshot().positionMs}",receiver)
+        self.assertIn("requested.playing=!requested.playing",receiver)
+        self.assertIn("pendingAuthorization==null && desiredSpeed != parameters.speed",receiver)
         self.assertIn("if(previous!=null&&!playerReleased)receiverRetirementUnverified=true",receiver)
         self.assertIn("check(player==null&&!receiverRetirementUnverified)",receiver)
         status=receiver.split("private fun sendPlayback()",1)[1].split("private fun stopPlayback()",1)[0]
