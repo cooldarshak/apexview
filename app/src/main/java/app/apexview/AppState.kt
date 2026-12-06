@@ -4496,8 +4496,6 @@ class AppState(
                 // owner or its immutable source mapping.
                 // An unsupported rolling feed count must not first destroy
                 // a working finite host; the rolling admission reports it.
-                if(singleDecoderSceneActive && selected.size in 2..8)
-                    stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
                 startRollingArchiveSingleDecoderComposition(contentId, attempt)
             }else if (retryableFailure && compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
@@ -4552,11 +4550,43 @@ class AppState(
             F1DashFeedCapture.Feed(label, tile.feed.sourceStream.url,
                 qualityFor(tile).targetHeight.takeIf { height -> height > 0 })
         }
+        // A finite replay host may continue to render during preparation of
+        // the exact fixed-clock DASH replacement. Growing HLS still needs an
+        // independently admitted ordinary programme timeline; do not infer it
+        // from a finite atlas or open a second video decoder.
+        val previousFiniteHost = protectedCompositionHost?.takeIf { candidate ->
+            singleDecoderSceneActive && settings.decoderMode == DecoderMode.SINGLE &&
+                candidate in selectedTiles && candidate.feed.hasRenderedFirstFrame &&
+                candidate.feed.activeVideoDecoderCount == 1 && observedActiveVideoDecoders == 1 &&
+                candidate.feed.archiveSceneSession?.sourceLabels == labels &&
+                selectedTiles.count { it.audible } == 1 &&
+                feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.DASH } &&
+                !archiveCompositionStarting && compositionHandoffOwner == null &&
+                !castingActive && !castBusy && !castPlaybackHandedOff &&
+                !externalDisplayActive && !externalDisplayRequested &&
+                !replayClipRunning && !replayClipRequested
+        }
+        val previousFiniteFeed = previousFiniteHost?.feed
+        val previousFiniteSession = previousFiniteFeed?.archiveSceneSession
+        val previousProgramme = selectedTiles.firstOrNull { it.audible }
+        var finiteTransitionRetired = false
+        var frozenFinitePosition: Long? = null
+        fun ownsFiniteFallback(): Boolean = previousFiniteHost != null &&
+            !finiteTransitionRetired && protectedCompositionHost === previousFiniteHost &&
+            singleDecoderSceneActive && previousFiniteHost.feed === previousFiniteFeed &&
+            previousFiniteFeed?.archiveSceneSession === previousFiniteSession &&
+            previousProgramme?.audible == true && !castingActive && !castBusy &&
+            !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
+            !replayClipRunning && !replayClipRequested
+        if (singleDecoderSceneActive && previousFiniteHost == null)
+            stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
         val retainedRolling=canRetainRollingHost(contentId,selectedTiles.map{it.feed.sourceStream},
             backendConfirmed = true)
         val host = protectedCompositionHost?.takeIf{retainedRolling&&it in selectedTiles}?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioMaster = protectedCompositionAudioMaster?.takeIf{retainedRolling&&it in selectedTiles}?:selectedTiles.firstOrNull { it !== host && it.audible }
             ?: selectedTiles.first { it !== host }
+        fun preflightClock() = if (!finiteTransitionRetired && previousFiniteFeed != null)
+            previousFiniteFeed.player else audioMaster.feed.player
         // A growing HLS window must be anchored to the actual ordinary audio
         // player's timeline, not an inferred session start or the wall clock.
         // The capture rejects missing or shifted origins without publishing video.
@@ -4613,6 +4643,8 @@ class AppState(
                 tiles.map { it.id to it.feed } != sourceIdentity ||
                 selectedTiles.map(::qualityFor) != selectedQualities)
                 throw kotlinx.coroutines.CancellationException("Rolling selection superseded")
+            if (previousFiniteHost != null && !finiteTransitionRetired && !ownsFiniteFallback())
+                throw kotlinx.coroutines.CancellationException("Retained finite programme superseded")
         }
         val measuredStartupLead=app.apexview.tiled.RollingStartupLead()
         val rollingPublication=app.apexview.tiled.RollingPublicationVersion()
@@ -4621,6 +4653,11 @@ class AppState(
             audioMaster.audible&&audioMaster.feed.hasRenderedFirstFrame&&
             audioMaster.feed.activeVideoDecoderCount==1&&observedActiveVideoDecoders==1
         fun retainRollingFallback():Boolean{
+            if (ownsFiniteFallback()) {
+                applyVideoBudget()
+                previousFiniteFeed?.player?.playWhenReady = playing && !browsing
+                return true
+            }
             if(retainedRolling&&protectedCompositionHost===host&&protectedCompositionAudioMaster===audioMaster&&host in tiles&&audioMaster in tiles){
                 applyVideoBudget()
                 val mayPlay=ArchiveBufferPolicy.audioMayPlay(playing,
@@ -4670,7 +4707,7 @@ class AppState(
                 append("Media protection: ${capture.protection}\n")
                 append("Composition: ${snapshot?.compositionStatus ?: "VALIDATING"}\n")
                 snapshot?.outputTiming?.let { timing ->
-                    val aheadMs = (timing.endUs / 1000L - audioMaster.feed.player.currentPosition).coerceAtLeast(0L)
+                    val aheadMs = (timing.endUs / 1000L - preflightClock().currentPosition).coerceAtLeast(0L)
                     append("Prepared video ahead: ${aheadMs}ms\n")
                 }
                 if (startup.hostReplaced) append("Player buffered: ${host.feed.player.totalBufferedDuration}ms\n")
@@ -4692,9 +4729,10 @@ class AppState(
                 retainRollingFallback()
                 return
             }
-            val fallbackPosition=audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
+            val fallbackPosition=frozenFinitePosition ?: audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
             if (protectedCompositionHost != null) {
-                stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE)
+                stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE,
+                    restorePositionOverride=frozenFinitePosition)
             } else if (startup.sourceDecodersTouched) {
                 if (replacedHost) host.feed.stopProtectedComposedPlayback(fallbackPosition,playing,enableVideo=false)
                 selectedTiles.forEach { it.feed.clearProtectedCompositionVideoRole() }
@@ -4747,9 +4785,9 @@ class AppState(
                         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
                         var prepared: ProtectedHevcLiveComposition.OutputWindow? = null
                         while (prepared == null) {
-                            val captureClockMs = audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
+                            val captureClockMs = preflightClock().currentPosition.coerceAtLeast(0L)
                             val captureStarted = android.os.SystemClock.elapsedRealtime()
-                            val clockWasPlaying = audioMaster.feed.player.isPlaying
+                            val clockWasPlaying = preflightClock().isPlaying
                             val snapshot = capture.captureAtPosition(group, feeds, captureClockMs,
                                 growingReference = growingReference(), allowGrowing = true)
                             validateSelection()
@@ -4757,7 +4795,7 @@ class AppState(
                                 recordQualityOffers(selectedTiles, capture.offeredSourceDimensions)
                             // A resumed archive/remote seek can update Media3 directly.
                             // Never keep following the old HLS segment sequence for 30s.
-                            val observedClockMs = audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
+                            val observedClockMs = preflightClock().currentPosition.coerceAtLeast(0L)
                             if (ArchiveBufferPolicy.preflightClockInvalidated(captureClockMs, observedClockMs,
                                     android.os.SystemClock.elapsedRealtime() - captureStarted,
                                     playbackSpeed, clockWasPlaying)) {
@@ -4772,8 +4810,8 @@ class AppState(
                                 playbackSpeed,snapshot.failure==null&&snapshot.capturedFeeds==feeds.size)
                             diagnostics()
                             snapshot.failure?.takeUnless { it.retryable }?.let { throw app.apexview.tiled.PermanentCaptureException(it.reason) }
-                            val clockUs = Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L), 1000L)
-                            val durationUs = audioMaster.feed.player.duration.takeIf { it > 0L }?.let { Math.multiplyExact(it, 1000L) }
+                            val clockUs = Math.multiplyExact(preflightClock().currentPosition.coerceAtLeast(0L), 1000L)
+                            val durationUs = preflightClock().duration.takeIf { it > 0L }?.let { Math.multiplyExact(it, 1000L) }
                             if (ArchiveBufferPolicy.ready(snapshot.outputTiming, clockUs, durationUs,
                                     minimumLeadUs = measuredStartupLead.minimumUs(playbackSpeed))) {
                                 prepared = acquireLocalCompositionWindow {
@@ -4846,11 +4884,13 @@ class AppState(
                         // start of a potentially slow network/validation phase.
                         // Never hand off if the advancing source has outrun
                         // the validated protected window during final proof.
-                        if(keepRenderedRollingFallback||retainedRolling){
-                            audioMaster.feed.player.playWhenReady=false
+                        if(keepRenderedRollingFallback||retainedRolling||ownsFiniteFallback()){
+                            val clock = preflightClock()
+                            clock.playWhenReady=false
                             if(retainedRolling)host.feed.player.playWhenReady=false
-                            val clockUs=Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L),1000L)
-                            val durationUs=audioMaster.feed.player.duration.takeIf{it>0L}
+                            if (ownsFiniteFallback()) frozenFinitePosition = clock.currentPosition.coerceAtLeast(0L)
+                            val clockUs=Math.multiplyExact(clock.currentPosition.coerceAtLeast(0L),1000L)
+                            val durationUs=clock.duration.takeIf{it>0L}
                                 ?.let{Math.multiplyExact(it,1000L)}
                             if(!ArchiveBufferPolicy.ready(lastSnapshot?.outputTiming,clockUs,durationUs,
                                     minimumLeadUs=measuredStartupLead.minimumUs(playbackSpeed)))
@@ -4874,6 +4914,26 @@ class AppState(
                         if (releaseResults.any { !it } || remaining != 0) throw IOException("Source video decoder release was not confirmed")
                     },
                     replaceHost = { window ->
+                        validateSelection()
+                        if (previousFiniteHost != null) {
+                            check(ownsFiniteFallback() && rollingReleaseStarted && observedActiveVideoDecoders == 0)
+                            val target = requireNotNull(frozenFinitePosition)
+                            // The new group is already validated and owns its
+                            // prepared DASH source. Do NOT call the general stop
+                            // path: it would cancel this capture and retire it.
+                            // Restore original players at the frozen programme
+                            // clock with all video roles disabled.
+                            selectedTiles.forEach { tile ->
+                                tile.feed.stopProtectedComposedPlayback(target, playWhenReady=false, enableVideo=false)
+                                tile.feed.setAudible(tile === audioMaster && !mutedAll)
+                            }
+                            nativeArchiveTiles = emptyList()
+                            protectedCompositionHost = null
+                            protectedCompositionAudioMaster = null
+                            protectedCompositionBounds = emptyMap()
+                            protectedRollingScene = null
+                            finiteTransitionRetired = true
+                        }
                         if (host.audible) setAudio(audioMaster)
                         composedArchiveOriginMs = requireNotNull(lastSnapshot?.outputTiming).startUs / 1000L
                         composedArchiveFillingBuffer = true
@@ -4896,7 +4956,7 @@ class AppState(
                         // Transfer a detached owner into the live DASH source;
                         // otherwise the startup cleanup would zero actively
                         // leased Media3 fragments after our zero-copy publisher.
-                        val startPosition = (audioMaster.feed.player.currentPosition -
+                        val startPosition = ((frozenFinitePosition ?: audioMaster.feed.player.currentPosition) -
                             requireNotNull(composedArchiveOriginMs)).coerceAtLeast(0L)
                         validateSelection()
                         val planRInstalledAt=android.os.SystemClock.elapsedRealtime()
@@ -4919,6 +4979,7 @@ class AppState(
                         recordProtectedRenditions(labels, window.sourceGeometry)
                         protectedRollingScene = ProtectedRollingScene(labels.toList(), scene)
                         singleDecoderFallbackTileId=null
+                        if (finiteTransitionRetired) applyCaptionPreference()
                         android.util.Log.i("ApexviewSingleDecoder",
                             "F1_SCENE_UI_ACTIVATED path=PROTECTED_ARCHIVE sources=${labels.size} atlas=${scene.atlasWidth}x${scene.atlasHeight} " +
                                 "hostRegistered=true view=FULL_CANVAS windowMapping=SOURCE_RECTS")
@@ -5085,7 +5146,7 @@ class AppState(
                     if (compositionDiagnosticOwner.isOwner(retryGeneration) &&
                         settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id to it.feed } == originalIds &&
                         selectedTiles.map(::qualityFor)==selectedQualities &&
-                        (protectedCompositionHost == null||!rollingReleaseStarted&&retainedRolling)) {
+                        (protectedCompositionHost == null||!rollingReleaseStarted&&(retainedRolling||ownsFiniteFallback()))) {
                         startArchiveSingleDecoderComposition(contentId, attempt + 1)
                     }
                 }

@@ -767,6 +767,20 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_finite_to_rolling_preflight_keeps_exact_fixed_clock(self):
+        app=contents("app/src/main/java/app/apexview/AppState.kt")
+        rolling=app.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
+        self.assertIn("candidate.feed.archiveSceneSession?.sourceLabels == labels",rolling)
+        self.assertIn("feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.DASH }",rolling)
+        self.assertIn("previousFiniteFeed?.archiveSceneSession === previousFiniteSession",rolling)
+        self.assertIn("val captureClockMs = preflightClock().currentPosition",rolling)
+        self.assertIn("val observedClockMs = preflightClock().currentPosition",rolling)
+        self.assertIn("if (ownsFiniteFallback()) frozenFinitePosition = clock.currentPosition",rolling)
+        self.assertLess(rolling.index("releaseResults.any { !it } || remaining != 0"),rolling.index("tile.feed.stopProtectedComposedPlayback(target, playWhenReady=false, enableVideo=false)"))
+        self.assertLess(rolling.index("finiteTransitionRetired = true"),rolling.index("host.feed.installPreparedProtectedPlayback"))
+        self.assertIn("restorePositionOverride=frozenFinitePosition",rolling)
+        self.assertIn("((frozenFinitePosition ?: audioMaster.feed.player.currentPosition)",rolling)
+
     def test_plan_r_rolling_to_finite_preflight_retains_exact_programme(self):
         app=contents("app/src/main/java/app/apexview/AppState.kt")
         finite=app.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
@@ -812,7 +826,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("val allowRouteHint = PlanRProduction.reuse",state)
         self.assertIn("backend is app.apexview.tiled.ProtectedArchiveBackendRequired",state)
         self.assertIn("backendConfirmed = knownRolling",state)
-        self.assertIn("if(singleDecoderSceneActive && selected.size in 2..8)",state)
+        self.assertIn("if (singleDecoderSceneActive && previousFiniteHost == null)",state)
         self.assertIn("private fun signIn(token: String) {\n        rollingRouteHint.clear()",state)
         self.assertIn("fun stopAll() {\n        rollingRouteHint.clear()",state)
         self.assertIn("val joinAt = if (castPlaybackHandedOff && !isLive",state)
