@@ -1915,7 +1915,7 @@ class AppState(
         val dashOffset = if (live && localWindowUtc != null && windowUtc != null) localWindowUtc - windowOffset - windowUtc else -windowOffset
         val hlsOffset = windowUtc?.let { -it } ?: clock.wallClockMs()?.let { clock.player.currentPosition - it } ?: 0L
         val audio = selected.firstOrNull { it.audible } ?: selected.first()
-        val selection = selected.map { it.id to it.feed.sourceStream.profileLabel }
+        val selection = selected.map { it.id to it.feed }
         val initialTarget=targetMs?:castFramePositionMs
         var admittedTarget=initialTarget
         fun requestedClock()=targetMs?:castFramePositionMs
@@ -1940,26 +1940,47 @@ class AppState(
                     autoBandwidthBps = compositionBandwidthBudget(selectedQualities))
                 val next = requireNotNull(owned)
                 preparingNativeCast = next
-                kotlinx.coroutines.withTimeout(60_000) {
-                    while (!next.ready||(!live&&!next.coversReplayClock(requestedClock()))) {
-                        admittedTarget=requestedClock()
-                        try { next.update(admittedTarget,preparation=true) } finally {
-                            if (generation == castPreparationGeneration)
-                                recordQualityOffers(selected, next.offeredSourceDimensions)
+                fun validateCastSelection() {
+                    if (localConnection?.socket !== socket || generation != castPreparationGeneration ||
+                        selection != tiles.map { it.id to it.feed } ||
+                        selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != requestedHeights)
+                        throw kotlinx.coroutines.CancellationException("Cast selection, connection or quality changed during preparation")
+                }
+                // Layout readiness can consume part of the captured media
+                // window. Recheck against the real receiver clock and fetch
+                // again within the same deadline, without discarding the
+                // candidate or interrupting the currently loaded relay.
+                val layout = kotlinx.coroutines.withTimeout(60_000L) {
+                    var accepted: JSONObject? = null
+                    while (accepted == null) {
+                        validateCastSelection()
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (!next.ready || (!live && !next.coversReplayClock(requestedClock()))) {
+                            admittedTarget = requestedClock()
+                            try { next.update(admittedTarget, preparation = true) } finally {
+                                if (generation == castPreparationGeneration)
+                                    recordQualityOffers(selected, next.offeredSourceDimensions)
+                            }
+                            validateCastSelection()
                         }
-                        if (!next.ready||(!live&&!next.coversReplayClock(requestedClock()))) kotlinx.coroutines.delay(250)
+                        if (next.ready) {
+                            val candidate = awaitCastLayout { nativeCastScene(next) }
+                            validateCastSelection()
+                            admittedTarget = if (live) initialTarget else requestedClock()
+                            if (live || next.coversReplayClock(admittedTarget)) accepted = candidate
+                        }
+                        if (accepted == null) kotlinx.coroutines.delay(250L)
                     }
+                    requireNotNull(accepted)
                 }
-                val layout = awaitCastLayout { nativeCastScene(next) }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                require(localConnection?.socket === socket && generation == castPreparationGeneration &&
-                    selection == tiles.map { it.id to it.feed.sourceStream.profileLabel }) {
-                    "Cast selection or connection changed during preparation"
-                }
-                if (selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != requestedHeights)
-                    throw kotlinx.coroutines.CancellationException("Cast source quality changed during preparation")
-                admittedTarget=if(live)initialTarget else requestedClock()
-                if(!live&&!next.coversReplayClock(admittedTarget))
+                validateCastSelection()
+                val latestAudio = selected.firstOrNull { it.audible } ?: selected.first()
+                if (next.audioLabel != latestAudio.feed.sourceStream.profileLabel &&
+                    next.selectAudio(latestAudio.feed.sourceStream.profileLabel) == null)
+                    throw IOException("Selected TV commentary is not prepared; existing playback retained")
+                admittedTarget = if (live) initialTarget else requestedClock()
+                if (!live && !next.coversReplayClock(admittedTarget))
                     throw IOException("Prepared Cast media no longer covers the receiver clock; existing playback retained")
                 castResources.ensureReplacementCapacity()
                 loadNativeComposedCast(next, selected, admittedTarget, layout)
@@ -8918,7 +8939,7 @@ class AppState(
         // Coalesce only expensive composition/Cast rebuilds. Native direct
         // playback keeps the immediate exact Media3 seek path. The fixed
         // window is not extended by later requests, so scrubbing cannot starve.
-        val expensive = nativeComposedCast != null || bakedCastSession != null ||
+        val expensive = nativeComposedCast != null || preparingNativeCast != null || bakedCastSession != null ||
             playbackWork.castRestartJob?.isActive == true || composedArchiveOriginMs != null ||
             singleDecoderScenePlayer?.isArchiveVodPlayback == true ||
             (archiveCompositionStarting && playbackWork.captureJob?.isActive == true)
@@ -8993,7 +9014,9 @@ class AppState(
         val pendingBakedRestart = playbackWork.castRestartJob?.isActive == true || bakedQualityRestartPending
         cancelCastQualityRestart()
         playbackWork.cancelCastRestart()
-        nativeComposedCast?.let { session ->
+        // An explicit seek supersedes even the first uninstalled native
+        // Cast candidate. Never apply it only to the unrelated local clock.
+        (nativeComposedCast ?: preparingNativeCast)?.let { session ->
             val target = if (session.durationMs > 0) targetMs.coerceIn(0, session.durationMs) else targetMs.coerceAtLeast(0)
             prepareNativeComposedCast(tiles.toList(), target)
             return
@@ -9070,7 +9093,9 @@ class AppState(
         invalidateReplayPreviewWork()
         cancelCastQualityRestart()
         cancelControlSeek()
-        if (nativeComposedCast != null) { prepareNativeComposedCast(tiles.toList(), liveEdge = true); return }
+        if (nativeComposedCast != null || preparingNativeCast != null) {
+            prepareNativeComposedCast(tiles.toList(), liveEdge = true); return
+        }
         tiles.forEach { it.feed.player.seekToDefaultPosition() }
         showChrome()
     }

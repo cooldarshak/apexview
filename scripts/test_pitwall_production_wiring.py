@@ -550,6 +550,22 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("audioTile?.feed?.player?.playWhenReady = playing", live)
         self.assertLess(live.index("host.feed.installPreparedProtectedPlayback"), live.index("planRHostGeneration++"))
 
+    def test_plan_r_cast_candidate_and_matched_evidence(self):
+        prefix = "app/src/main/java/app/apexview/"
+        state = contents(prefix + "AppState.kt")
+        cast = state.split("private fun prepareNativeComposedCast(", 1)[1].split("private suspend fun awaitCastLayout(", 1)[0]
+        self.assertIn("selection != tiles.map { it.id to it.feed }", cast)
+        self.assertIn("while (accepted == null)", cast)
+        self.assertLess(cast.index("val candidate = awaitCastLayout"), cast.index("if (live || next.coversReplayClock(admittedTarget)) accepted = candidate"))
+        self.assertLess(cast.index("next.selectAudio(latestAudio.feed.sourceStream.profileLabel)"), cast.index("loadNativeComposedCast(next"))
+        self.assertIn("(nativeComposedCast ?: preparingNativeCast)?.let", state)
+        self.assertIn("nativeComposedCast != null || preparingNativeCast != null", state)
+        benchmark = contents(prefix + "PlanRProductionBenchmark.kt")
+        self.assertIn('if(!row.optBoolean("matchedRoute"))"INCONCLUSIVE_ROUTE"', benchmark)
+        self.assertIn('steadyDelta.optLong("protocolMatchedRequests")>0', benchmark)
+        self.assertIn('steadyDelta.optLong("networkProgressiveProofs")>0L', benchmark)
+        self.assertIn("if(start>=0&&end>=start)end-start else -1", benchmark)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

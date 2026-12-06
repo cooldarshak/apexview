@@ -187,8 +187,16 @@ internal object PlanRProductionBenchmark {
         }
         fun counters(owner:FeedPlayer):Pair<Int,Int>{
             val c=owner.player.videoDecoderCounters
-            return (c?.renderedOutputBufferCount?:0) to (c?.droppedBufferCount?:0)
+            return (c?.renderedOutputBufferCount?:-1) to (c?.droppedBufferCount?:-1)
         }
+        fun counterDelta(start:Int,end:Int):Int =
+            if(start>=0&&end>=start)end-start else -1
+        fun routeIdentity(owner:FeedPlayer):String {
+            val format=owner.player.videoFormat
+            val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
+            return "$route|${format?.sampleMimeType}|${format?.width}x${format?.height}|${format?.frameRate}"
+        }
+        var baselineRoute:String?=null
         try{
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
@@ -245,6 +253,8 @@ internal object PlanRProductionBenchmark {
                     val startupNetwork = trial.snapshot()
                     val format=owner.player.videoFormat
                     val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
+                    val routeAtStart=routeIdentity(owner)
+                    if(mode==PlanRProductionProfile.STANDARD)baselineRoute=routeAtStart
                     val first=sample(context)
                     val startCounters=counters(owner)
                     val startPosition=app.castFramePositionMs
@@ -252,8 +262,10 @@ internal object PlanRProductionBenchmark {
                     val samples=JSONArray().put(first.json())
                     var bufferingMs=0L
                     var bufferEpisodes=0
-                    var previousBuffering=false
+                    var previousBuffering=owner.buffering
+                    if(previousBuffering)bufferEpisodes++
                     var last=SystemClock.elapsedRealtime()
+                    var stableRoute=true
                     var nextSample=last+5_000L
                     val end=last+WINDOW_MS
                     while(SystemClock.elapsedRealtime()<end){
@@ -261,6 +273,7 @@ internal object PlanRProductionBenchmark {
                         if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
                             throw Stopped("Playback owner or seek changed during measurement")
                         val now=SystemClock.elapsedRealtime()
+                        if(routeIdentity(owner)!=routeAtStart)stableRoute=false
                         val buffering=owner.buffering
                         if(previousBuffering)bufferingMs+=now-last
                         if(buffering&&!previousBuffering)bufferEpisodes++
@@ -270,6 +283,8 @@ internal object PlanRProductionBenchmark {
                         delay(200)
                     }
                     val lastSample=sample(context);samples.put(lastSample.json())
+                    if(previousBuffering)bufferingMs+=(lastSample.elapsed-last).coerceAtLeast(0L)
+                    if(routeIdentity(owner)!=routeAtStart)stableRoute=false
                     val finalCounters=counters(owner)
                     val finalPosition=app.castFramePositionMs
                     val steady=trial.snapshot()
@@ -313,30 +328,40 @@ internal object PlanRProductionBenchmark {
                         .put("seekReadyMs",seekReady).put("resumeReadyMs",resumeReady).put("route",route)
                         .put("width",format?.width?:-1).put("height",format?.height?:-1)
                         .put("frameRate",format?.frameRate?:-1f)
-                        .put("renderedBuffers",(finalCounters.first-startCounters.first).takeIf{it>=0}?:-1)
-                        .put("droppedBuffers",(finalCounters.second-startCounters.second).takeIf{it>=0}?:-1)
+                        .put("renderedBuffers",counterDelta(startCounters.first,finalCounters.first))
+                        .put("droppedBuffers",counterDelta(startCounters.second,finalCounters.second))
+                        .put("matchedRoute",baselineRoute!=null&&baselineRoute==routeAtStart&&stableRoute)
+                        .put("routeIdentity",routeAtStart).put("routeStable",stableRoute)
+                        .put("steadyObservationMs",(lastSample.elapsed-first.elapsed).coerceAtLeast(0L))
                         .put("advancedMs",finalPosition-startPosition).put("bufferEpisodes",bufferEpisodes)
                         .put("bufferingMs",bufferingMs).put("systemSamples",samples)
                         .put("cpuMs",lastSample.cpu-first.cpu)
                         .put("energyMwh",if(first.energyNwh!=Long.MIN_VALUE&&lastSample.energyNwh!=Long.MIN_VALUE)
                             (first.energyNwh-lastSample.energyNwh)/1_000_000.0 else JSONObject.NULL)
                         .put("physicalPresentation","NOT_MEASURED")
-                    val result=when(mode){
+                    val result=if(!row.optBoolean("matchedRoute"))"INCONCLUSIVE_ROUTE" else when(mode){
                         PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3,
                         PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->
-                            if(steady.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L&&row.optLong("failed")==0L)
-                                "MEASURED" else "INCONCLUSIVE_PROTOCOL"
+                            if(steadyDelta.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L&&row.optLong("failed")==0L)
+                                "MEASURED" else if(startupNetwork.optLong("protocolMatchedRequests")>0&&
+                                    startupNetwork.optLong("protocolFallbackOrUnknown")==0L&&startupNetwork.optLong("failed")==0L)
+                                    "MEASURED_STARTUP_ONLY" else "INCONCLUSIVE_PROTOCOL"
                         PlanRProductionProfile.FULL_RUST_PROOF->
-                            if(steady.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
-                                "MEASURED" else "INCONCLUSIVE_NATIVE"
+                            if(steadyDelta.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
+                                "MEASURED" else if(startupNetwork.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
+                                    "MEASURED_STARTUP_ONLY" else "INCONCLUSIVE_NATIVE"
                         PlanRProductionProfile.PROGRESSIVE_NATIVE->when{
                             row.optLong("nativeFallbacks")>0L->"INCONCLUSIVE_NATIVE_FALLBACK"
-                            steady.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX"
-                            steady.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_ONLY"
+                            steadyDelta.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX"
+                            startupNetwork.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX_STARTUP_ONLY"
+                            steadyDelta.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_ONLY"
+                            startupNetwork.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_STARTUP_ONLY"
                             else->"INCONCLUSIVE_NATIVE"
                         }
                         PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4->
-                            if(steady.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES" else "INCONCLUSIVE_RANGE"
+                            if(steadyDelta.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES"
+                            else if(startupNetwork.optLong("rangeAssemblies")>0)"MEASURED_STARTUP_ONLY"
+                            else "INCONCLUSIVE_RANGE"
                         PlanRProductionProfile.STANDARD->if(row.optLong("bytes")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
                         else->if(row.optLong("fetchGroups")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
                     }
