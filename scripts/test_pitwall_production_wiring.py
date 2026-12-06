@@ -540,7 +540,19 @@ class ProductionWiringTests(unittest.TestCase):
         add = state.split("private fun addFeeds(", 1)[1].split("private fun newFeed(", 1)[0]
         self.assertIn("observedActiveVideoDecoders == 1", add)
         self.assertIn("it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount == 1", add)
-        self.assertLess(add.index("singleDecoderFallbackTileId = directPreview.id"), add.index("streams.forEach"))
+        self.assertLess(add.index("singleDecoderFallbackTileId = directPreview.id"), add.index("streams.forEach { (channel, stream)"))
+        self.assertIn("if(!currentAddition())return@task",add)
+        self.assertIn("if(isLive||leaderTile()?.contentId!=contentId)null",add)
+        self.assertLess(add.index("staged[channel]=feed"),add.index("stopProtectedCompositionPresentation("))
+        self.assertLess(add.index("stagedSurvivors[tile]=feed"),add.index("stopProtectedCompositionPresentation("))
+        self.assertLess(add.index('if(!ready)throw IOException("Added timelines are not ready; previous playback retained")'),add.index("stopProtectedCompositionPresentation("))
+        self.assertIn("origin==candidate.windowStartMs()",add)
+        self.assertLess(add.index("tile.feed.release()"),add.index("tile.feed=replacement"))
+        self.assertIn("ADDITION_STAGED_RELEASE_FAILED",add)
+        remove=state.split("fun remove(tile: Tile)",1)[1].split("fun stopAll()",1)[0]
+        self.assertIn("if(tile !in tiles)return",remove)
+        self.assertIn("remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff",remove)
+        self.assertLess(remove.index("if (stillSingle()) {"),remove.index("sessions.remove(remaining.contentId)"))
         self.assertIn("if (it !== directPreview", add)
         self.assertIn("if (preparingSingle) feed.player.playWhenReady = false", add)
         switch = state.split("fun switchFeed(", 1)[1].split("fun chooseLayout(", 1)[0]

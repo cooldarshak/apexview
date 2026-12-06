@@ -5756,7 +5756,11 @@ class AppState(
         }
         val picks = requested.take(roomForFeeds)
         val dropped = requested.size - picks.size
+        val selection=tiles.map{Triple(it.id,it.feed,it.channel)}
+        val requestedMode=settings.decoderMode
         task("Starting feeds", playbackOffer = true) {
+            fun currentAddition()=selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&
+                requestedMode==settings.decoderMode
             val failures = mutableListOf<String>()
             // The catalog already tells us whether this is live or a replay. Start timing
             // immediately instead of waiting for every CONTENT/PLAY request and video prepare.
@@ -5782,6 +5786,7 @@ class AppState(
                 "event=offers content=$contentId count=${streams.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - offerStartedMs}",
             )
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if(!currentAddition())return@task
             if (streams.isEmpty()) {
                 if (!hasVideoPlan) {
                     planPromptOpen = true
@@ -5792,24 +5797,107 @@ class AppState(
 
             // New feeds join at the moment already playing, rather than starting at zero and
             // waiting for the sync loop to jump them forward.
-            val joinAt = if (castPlaybackHandedOff && !isLive &&
-                leaderTile()?.contentId == contentId) castFramePositionMs.coerceAtLeast(0L)
-                else leaderTile()?.takeIf { it.contentId == contentId && !it.feed.player.isCurrentMediaItemLive }
+            val joinAt = if (castPlaybackHandedOff) {
+                if(isLive||leaderTile()?.contentId!=contentId)null
+                else castFramePositionMs.coerceAtLeast(0L)
+            }else leaderTile()?.takeIf { it.contentId == contentId && !it.feed.player.isCurrentMediaItemLive }
                     ?.feed?.player?.currentPosition
             // A rejected offer leaves the working composition untouched. Change ownership only
             // after the service has supplied an actual replacement source and its join clock.
             val keepFiniteHost=canRetainFiniteHost(contentId,tiles.map{it.feed.sourceStream}+streams.map{it.second})&&
                 !(isTclG09()&&sessions[contentId]!=null&&tiles.any{it.feed.sourceStream.playerType=="player_bm"})
-            if ((singleDecoderSceneActive||protectedRollingSceneActive)&&!keepFiniteHost) stopProtectedCompositionPresentation(keepSourceVideoDisabled = true)
-            if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             val first = tiles.isEmpty()
-            val preparingSingle = decoderMode == DecoderMode.SINGLE && (tiles.isNotEmpty() || streams.size > 1)
-            // Opening a multiview PLAY can supersede the single-channel PLAY. Move the
-            // existing window onto that same authorization before adding the other windows.
+            val preparingSingle = requestedMode == DecoderMode.SINGLE && (!first || streams.size > 1)
+            val resumeAt = pendingResume?.takeIf { it.contentId == contentId && !it.live }?.positionMs
+            val startAt = resumeAt ?: joinAt
             val sharedSession = sessions[contentId]
-            if (isTclG09() && sharedSession != null) {
-                tiles.filter { it.contentId == contentId && it.feed.sourceStream.playerType == "player_bm" }.forEach { tile ->
-                    replaceTvFeed(tile, sharedSession.channelStream(tile.channel, contentId))
+            val tvSurvivors=if(isTclG09()&&sharedSession!=null)
+                tiles.filter{it.contentId==contentId&&it.feed.sourceStream.playerType=="player_bm"}else emptyList()
+            val staged=linkedMapOf<Channel,FeedPlayer>()
+            val stagedSurvivors=linkedMapOf<Tile,FeedPlayer>()
+            try {
+            // Keep the initial single-feed fast path unchanged. On an
+            // existing single-decoder selection, prepare every new owner
+            // before revoking capture or the rendered decoder.
+            if(preparingSingle&&!first){
+                fun stage(stream:PlayInfo):FeedPlayer=newFeed(stream,startAt?:C.TIME_UNSET,
+                    startWithVideo=false,preferFastStart=contentId in knownArchiveContentIds)
+                streams.forEach{(channel,stream)->
+                    val feed=stage(stream)
+                    staged[channel]=feed
+                    feed.player.playWhenReady=false
+                    feed.setAudible(false)
+                    feed.setProtectedCompositionVideoRole(false,1,1)
+                }
+                tvSurvivors.forEach{tile->
+                    val feed=stage(requireNotNull(sharedSession).channelStream(tile.channel,contentId))
+                    stagedSurvivors[tile]=feed
+                    feed.player.playWhenReady=false
+                    feed.setAudible(false)
+                    feed.setProtectedCompositionVideoRole(false,1,1)
+                }
+                val candidates=staged.values+stagedSurvivors.values
+                val previousHost=protectedCompositionHost
+                val previousHostFeed=previousHost?.feed
+                val programme=leaderTile()?.feed
+                val qualities=candidates.map{settings.videoQualityForFeed(it.sourceStream.profileLabel)}
+                val localRendered=(!keepFiniteHost&&previousHostFeed?.hasRenderedFirstFrame==true&&
+                    observedActiveVideoDecoders==1&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                    !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested)
+                if(localRendered){
+                    fun currentPrepared()=currentAddition()&&protectedCompositionHost===previousHost&&
+                        previousHost?.feed===previousHostFeed&&leaderTile()?.feed===programme&&
+                        candidates.map{settings.videoQualityForFeed(it.sourceStream.profileLabel)}==qualities&&
+                        !castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                        !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested
+                    val window=Timeline.Window()
+                    val ready=kotlinx.coroutines.withTimeoutOrNull(FeedPlayer.typicalStartMs.coerceIn(500L,2000L)){
+                        while(true){
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if(!currentPrepared())throw kotlinx.coroutines.CancellationException("Feed addition superseded")
+                            candidates.forEach{candidate->
+                                candidate.player.playerError?.let{throw IOException("Added programme could not be prepared",it)}
+                            }
+                            if(candidates.all{candidate->
+                                val timeline=candidate.player.currentTimeline
+                                val index=candidate.player.currentMediaItemIndex
+                                !timeline.isEmpty&&index in 0 until timeline.windowCount&&
+                                    !timeline.getWindow(index,window).isPlaceholder
+                            })break
+                            kotlinx.coroutines.delay(25)
+                        }
+                        true
+                    }==true
+                    if(!currentPrepared())throw kotlinx.coroutines.CancellationException("Feed addition superseded")
+                    candidates.forEach{candidate->
+                        candidate.player.playerError?.let{throw IOException("Added programme could not be prepared",it)}
+                    }
+                    if(!ready)throw IOException("Added timelines are not ready; previous playback retained")
+                    if(programme!=null&&!programme.player.isCurrentMediaItemLive){
+                        val origin=programme.windowStartMs()
+                        val position=programme.player.currentPosition.coerceAtLeast(0L)
+                        candidates.forEach{candidate->
+                            if(!candidate.player.isCurrentMediaItemLive&&origin!=null&&origin>0L&&
+                                origin==candidate.windowStartMs())candidate.player.seekTo(position)
+                        }
+                    }
+                }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if(!currentAddition())return@task
+            }
+            if ((singleDecoderSceneActive||protectedRollingSceneActive)&&!keepFiniteHost)
+                stopProtectedCompositionPresentation(keepSourceVideoDisabled = true,
+                    restoreOnly=tiles.filter{it !in stagedSurvivors}.toSet())
+            if (requestedMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
+            // A shared TV offer can supersede the standalone authorization.
+            // Transfer only after each staged owner exists, and release before
+            // granting the replacement a video role.
+            tvSurvivors.forEach { tile ->
+                val replacement=stagedSurvivors[tile]
+                if(replacement==null)replaceTvFeed(tile,requireNotNull(sharedSession).channelStream(tile.channel,contentId))
+                else{
+                    tile.feed.release()
+                    tile.feed=replacement
                 }
             }
             // Keep the sole, already-rendered ordinary decoder through feed
@@ -5837,10 +5925,8 @@ class AppState(
             if (first && pendingResume?.contentId != contentId) mapMode = if (contentId in notSessions) MapMode.OFF else savedMapMode()
             // A feed added while one fills the screen brings the whole layout back.
             focusTileId = null
-            val resumeAt = pendingResume?.takeIf { it.contentId == contentId && !it.live }?.positionMs
-            val startAt = resumeAt ?: joinAt
             streams.forEach { (channel, stream) ->
-                val feed = newFeed(
+                val feed = staged[channel]?:newFeed(
                     stream,
                     startMs = startAt ?: C.TIME_UNSET,
                     preferFastStart = contentId in knownArchiveContentIds,
@@ -5898,6 +5984,13 @@ class AppState(
             // not limited to the two-feed diagnostic tile-test workflow.
             if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(contentId)
             else startTvLiveCompositionIfEligible(contentId)
+            }finally{
+                val installed=tiles.map{it.feed}.toSet()
+                retirePlaybackOwners((staged.values+stagedSurvivors.values).filter{it !in installed},
+                    {it.release()}){error->
+                    android.util.Log.w("PitwallPlayback","ADDITION_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                }
+            }
         }
     }
 
@@ -9073,6 +9166,7 @@ class AppState(
     }
 
     fun remove(tile: Tile) {
+        if(tile !in tiles)return
         endArrange()
         playbackWork.cancelOffer()
         // Even a failed/finished preflight with no active job can have a terminal
@@ -9115,14 +9209,17 @@ class AppState(
             val remaining = tiles.singleOrNull()
             if (isTclG09() && remaining != null && remaining.feed.sourceStream.playerType == "player_tm" && !castingActive) {
                 val previous = remaining.feed
+                val channel=remaining.channel
                 scope.launch {
                     try {
                         playOfferMutex.withLock {
-                            fun stillSingle() = tiles.singleOrNull() === remaining && remaining.feed === previous && !castingActive
+                            fun stillSingle() = tiles.singleOrNull() === remaining && remaining.feed === previous &&
+                                remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff
                             if (!stillSingle()) return@withLock
-                            val stream = api.contentPlay(remaining.contentId, remaining.channel.channelId)
-                            sessions.remove(remaining.contentId)
+                            val stream = api.contentPlay(remaining.contentId, channel.channelId)
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             if (stillSingle()) {
+                                sessions.remove(remaining.contentId)
                                 replaceTvFeed(remaining, stream)
                                 applyVideoBudget()
                             }
