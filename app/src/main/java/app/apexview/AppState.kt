@@ -3709,13 +3709,185 @@ class AppState(
         if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) return
         // Silent tiles are swapped first, so the audio stays on the main broadcast.
         val freed = tiles.filter { it.contentId == sheet.contentId && it.channel in sheet.removing }
-            .sortedBy { it.audible }.toMutableList()
-        val adds = sheet.selected.toMutableList()
-        while (freed.isNotEmpty() && adds.isNotEmpty()) switchFeed(freed.removeAt(0), adds.removeAt(0))
-        freed.forEach(::remove)
-        if (adds.isNotEmpty()) addFeeds(sheet.contentId, adds, fromStart)
+            .sortedBy { it.audible }
+        val adds = sheet.selected.toList()
+        // One offer owner and one final composition. launchOffer deliberately
+        // cancels its previous job, so launching switchFeed for each selected
+        // replacement silently discarded all but the last operation.
+        when {
+            freed.isEmpty() -> addFeeds(sheet.contentId, adds, fromStart)
+            freed.size == 1 && adds.isEmpty() -> remove(freed.single())
+            freed.size == 1 && adds.size == 1 -> switchFeed(freed.single(), adds.single())
+            else -> applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)
+        }
         picker = null
         browsing = false
+    }
+
+    /** Resolve every replacement offer before touching the current selection.
+     * The F1 PLAY mutex still owns authorization. Never stage a video decoder;
+     * the final selection is committed without a suspension on the UI owner.
+     * Failed offers leave the selected players and atlas intact. */
+    private fun applyPickedFeedBatch(contentId:Long, freed:List<Tile>, adds:List<Channel>, fromStart:Boolean) {
+        val snapshot = tiles.map { it.id to it.feed }
+        val single = settings.decoderMode == DecoderMode.SINGLE
+        val finalCount = tiles.size - freed.size + adds.size
+        if (finalCount !in 0..feedSelectionLimit ||
+            single && tiles.any { it.contentId != contentId }) {
+            message = "Choose compatible feeds within the current decoder limit."
+            return
+        }
+        if (finalCount == 0) { stopAll(); return }
+        val plan = FeedSelectionBatch.plan(freed, adds)
+        task("Updating selected feeds", playbackOffer = true) {
+            fun currentSelection() = snapshot == tiles.map { it.id to it.feed } &&
+                single == (settings.decoderMode == DecoderMode.SINGLE)
+            val failures = mutableListOf<String>()
+            val offers = linkedMapOf<Channel,PlayInfo>()
+            for (channel in adds) {
+                val stream = streamFor(contentId, channel, failures,
+                    standalone = isTclG09() && finalCount == 1)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!currentSelection()) return@task
+                offers[channel] = stream
+            }
+            val replacementOffers = linkedMapOf<Tile,Pair<Channel,PlayInfo>>()
+            plan.replacements.forEach { (tile, channel) ->
+                replacementOffers[tile] = channel to offers.getValue(channel)
+            }
+            // TCL's shared PLAY may supersede its standalone authorization.
+            // Treat any affected survivor as part of the same replacement,
+            // not as another asynchronous switch.
+            val shared = sessions[contentId]
+            if (isTclG09() && shared != null && finalCount > 1) {
+                tiles.filter { it.contentId == contentId && it !in freed &&
+                    it.feed.sourceStream.playerType == "player_bm" }.forEach { tile ->
+                    replacementOffers[tile] = tile.channel to shared.channelStream(tile.channel, contentId)
+                }
+            }
+            if (isTclG09() && finalCount == 1 && adds.isEmpty() && !castingActive) {
+                val remaining = tiles.singleOrNull { it !in plan.removals }
+                if (remaining != null && remaining.feed.sourceStream.playerType == "player_tm") {
+                    // This is an optional compatibility improvement. Failure
+                    // must not prevent the user from removing other feeds.
+                    val standalone = try {
+                        streamFor(remaining.contentId, remaining.channel, failures, standalone = true)
+                    } catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_:Exception) { null }
+                    if (standalone != null) replacementOffers[remaining] = remaining.channel to standalone
+                }
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!currentSelection()) return@task
+            val clock = leaderTile()?.feed?.player
+            val start = if (castPlaybackHandedOff) castFramePositionMs
+                else if (clock?.isCurrentMediaItemLive == true) C.TIME_UNSET
+                else clock?.currentPosition?.coerceAtLeast(0L) ?: C.TIME_UNSET
+            val staged = linkedMapOf<Tile,Pair<Channel,FeedPlayer>>()
+            val stagedAdds = mutableListOf<Pair<Channel,FeedPlayer>>()
+            fun stage(stream:PlayInfo):FeedPlayer = newFeed(stream,start,startWithVideo=false,
+                preferFastStart=contentId in knownArchiveContentIds).also {
+                it.player.playWhenReady=false
+                it.setAudible(false)
+            }
+            try {
+                replacementOffers.forEach { (tile, offer) ->
+                    staged[tile] = offer.first to stage(offer.second)
+                }
+                plan.additions.forEach { channel ->
+                    val feed = stage(offers.getValue(channel))
+                    stagedAdds += channel to feed
+                    if (fromStart && start == C.TIME_UNSET && tiles.isEmpty()) feed.startFromBeginning()
+                }
+                val changed = (plan.removals + staged.keys).toSet()
+                val finalStreams = tiles.filter { it !in plan.removals }.map {
+                    replacementOffers[it]?.second ?: it.feed.sourceStream
+                } + plan.additions.map { offers.getValue(it) }
+                val keepHost = finalStreams.size >= 2 &&
+                    canRetainFiniteHost(contentId, finalStreams) &&
+                    changed.all { canRetainFiniteHost(contentId,finalStreams,it) }
+                val priorAudio = tiles.firstOrNull { it.audible }
+                // All staged feeds have video disabled. Only now retire
+                // obsolete capture ownership and the changed source players.
+                endArrange()
+                invalidateCompositionDiagnostic()
+                playbackWork.cancelRetry()
+                cancelControlSeek()
+                if (keepHost) {
+                    playbackWork.cancelCapture()
+                    nativeArchiveTiles = nativeArchiveTiles.filter { it !in changed }
+                } else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null) {
+                    stopProtectedCompositionPresentation(keepSourceVideoDisabled=single,
+                        restoreOnly=tiles.filter { it !in changed }.toSet())
+                }
+                if (single) decoderMode = DecoderMode.SINGLE
+                val preview = if (single && !keepHost && finalCount>=2 && !castPlaybackHandedOff &&
+                    !castingActive && !castBusy && protectedCompositionHost==null &&
+                    observedActiveVideoDecoders==1) {
+                    tiles.firstOrNull { it !in changed && it.audible &&
+                        it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount==1 }
+                } else null
+                singleDecoderFallbackTileId = preview?.id
+                if (single && finalCount>=2 && !keepHost) tiles.forEach {
+                    if (it !== preview) {
+                        it.feed.player.playWhenReady=false
+                        it.feed.setProtectedCompositionVideoRole(false,1,1)
+                    }
+                }
+                // Retire the old players before granting their replacements
+                // any video role. Reuse tile identity/geometry for swaps.
+                for ((tile, replacement) in staged) {
+                    tile.feed.release()
+                    tile.feed = replacement.second
+                    tile.channel = replacement.first
+                }
+                for (tile in plan.removals) {
+                    if (audioHint === tile) audioHint=null
+                    if (targetTile === tile) targetTile=null
+                    if (focusTileId==tile.id) focusTileId=null
+                    if (bigTileId==tile.id) bigTileId=null
+                    tile.layoutMotion?.cancel()
+                    tile.feed.release()
+                    tiles.remove(tile)
+                }
+                stagedAdds.forEach { (channel, feed) ->
+                    val tile=Tile(nextTileId++,contentId,channel,feed)
+                    tiles.add(tile);raise(tile)
+                }
+                tileMenu=null
+                if (plan.additions.isNotEmpty() || plan.removals.isNotEmpty()) {
+                    focusTileId=null
+                    handPlaced=false
+                }
+                val audio=priorAudio?.takeIf { it in tiles } ?: tiles.first()
+                if (!keepHost) setAudio(audio)
+                else applyCaptionPreference()
+                leaderTile()?.contentId?.takeIf { it!=timingContentId }?.let(::loadTiming)
+                layoutRequest++
+                if (single && tiles.size>=2) {
+                    if (preview != null) preview.feed.player.playWhenReady=playing
+                    applyVideoBudget()
+                    startArchiveSingleDecoderComposition(contentId)
+                } else {
+                    singleDecoderFailure=null
+                    tiles.forEach {
+                        it.feed.clearProtectedCompositionVideoRole()
+                        it.feed.player.playWhenReady=playing&&!castPlaybackHandedOff
+                    }
+                    applyVideoBudget()
+                }
+                if (failures.isNotEmpty()) message=failures.joinToString("\n")
+                showChrome()
+            } finally {
+                // A constructor or retirement failure cannot leak a staged
+                // player that was never transferred into the selection.
+                val installed=tiles.map { it.feed }.toSet()
+                retirePlaybackOwners((staged.values.map { it.second }+stagedAdds.map { it.second })
+                    .filter { it !in installed }, { it.release() }) { error ->
+                    android.util.Log.w("PitwallPlayback","BATCH_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     /** Replay composition is a finite on-demand source, not a moving live capture window. */
@@ -8542,6 +8714,21 @@ class AppState(
             showChrome()
             return
         }
+        // Rolling video uses a separate programme clock. A user resume
+        // must not defeat a real buffer/producer hold until syncTick runs.
+        val rollingHost=protectedRollingScenePlayer
+        if (rollingHost!=null && composedArchiveOriginMs!=null) {
+            val clock=protectedCompositionAudioMaster?.feed
+            val sourcesMayPlay=ArchiveBufferPolicy.audioMayPlay(playing,
+                rollingHost.player.playbackState==Player.STATE_READY,composedArchiveFillingBuffer)
+            tiles.filter { it.feed!==rollingHost }.forEach {
+                it.feed.player.playWhenReady=sourcesMayPlay
+            }
+            rollingHost.player.playWhenReady=playing&&pressurePausedFeed!==rollingHost&&
+                !composedArchiveFillingBuffer&&clock?.player?.playbackState==Player.STATE_READY
+            showChrome()
+            return
+        }
         // In the pop-out, only the shown feed and the audio keep playing (see setPip).
         val shown = if (inPip) pipTile() else null
         tiles.filter { !singleDecoderSceneActive || it === protectedCompositionHost }.forEach {
@@ -9101,6 +9288,21 @@ class AppState(
         cancelControlSeek()
         if (nativeComposedCast != null || preparingNativeCast != null) {
             prepareNativeComposedCast(tiles.toList(), liveEdge = true); return
+        }
+        if (castPlaybackHandedOff || castingActive) {
+            if (durationMs > 0L) seekTo(durationMs)
+            else message = "The receiver has not reported its live window yet."
+            return
+        }
+        if (composedArchiveOriginMs!=null || archiveCompositionStarting) {
+            val player=leaderTile()?.feed?.player ?: return
+            val timeline=player.currentTimeline
+            val index=player.currentMediaItemIndex
+            val target=if (!timeline.isEmpty&&index in 0 until timeline.windowCount)
+                timeline.getWindow(index,Timeline.Window()).defaultPositionMs else C.TIME_UNSET
+            if (target!=C.TIME_UNSET&&target>=0L) seekTo(target)
+            else message="The live programme window is not ready yet."
+            return
         }
         tiles.forEach { it.feed.player.seekToDefaultPosition() }
         showChrome()

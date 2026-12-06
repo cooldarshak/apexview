@@ -589,6 +589,26 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("PlanROverlayEvidence.end", benchmark)
         self.assertIn('put("overlayWork",overlays)', benchmark)
 
+    def test_plan_r_batch_picker_and_rolling_controls(self):
+        state = contents("app/src/main/java/app/apexview/AppState.kt")
+        picker = state.split("fun watchPicked(",1)[1].split("private fun applyPickedFeedBatch(",1)[0]
+        self.assertNotIn("while (freed.isNotEmpty()", picker)
+        self.assertIn("applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)", picker)
+        batch = state.split("private fun applyPickedFeedBatch(",1)[1].split("private fun startArchiveSingleDecoderComposition(",1)[0]
+        self.assertEqual(batch.count("task("),1)
+        self.assertEqual(batch.count("startArchiveSingleDecoderComposition("),1)
+        self.assertLess(batch.index("offers[channel] = stream"),batch.index("stopProtectedCompositionPresentation("))
+        self.assertIn("startWithVideo=false",batch)
+        self.assertLess(batch.index("tile.feed.release()"),batch.index("tile.feed = replacement.second"))
+        self.assertIn("currentSelection()",batch)
+        self.assertIn("filter { it !in installed }",batch)
+        toggle = state.split("fun togglePlay()",1)[1].split("var playbackSpeed",1)[0]
+        self.assertIn("rollingHost!=null && composedArchiveOriginMs!=null",toggle)
+        self.assertIn("ArchiveBufferPolicy.audioMayPlay",toggle)
+        live = state.split("fun goLive()",1)[1].split("fun syncTick()",1)[0]
+        self.assertIn("defaultPositionMs",live)
+        self.assertIn("seekTo(target)",live)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
