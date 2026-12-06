@@ -1,6 +1,15 @@
 package app.apexview
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -44,27 +53,78 @@ internal fun layoutHint(mode: LayoutMode) = when (mode) {
     else -> mode.label
 }
 
-/** A native tooltip on touch/hover, with focus help for a remote. The popup is not a focus target. */
+/** Keep player controls cheap to mount. A tooltip popup is composed only
+ * after hover, touch long-press or remote focus, not for every idle action.
+ * Short taps remain owned by the original clickable/focusable control. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerHint(message: String, content: @Composable (Modifier) -> Unit) {
     val context = LocalContext.current
     val tv = remember(context) { context.packageManager.hasSystemFeature("android.software.leanback") }
-    val state = rememberTooltipState()
     var focused by remember { mutableStateOf(false) }
-    if (tv) LaunchedEffect(focused, message) {
-        if (focused) {
-            delay(850)
-            state.show()
-        } else state.dismiss()
+    var hovered by remember { mutableStateOf(false) }
+    var passiveVisible by remember(message) { mutableStateOf(false) }
+    var touchVisible by remember(message) { mutableStateOf(false) }
+    var touchGeneration by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focused, hovered, message) {
+        passiveVisible = false
+        if (focused || hovered) {
+            delay(if (focused) 850L else 500L)
+            passiveVisible = true
+        }
     }
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-        tooltip = { PlainTooltip { Text(message, style = Type.footnote) } },
-        state = state,
-        focusable = false,
-    ) {
-        content(if (tv) Modifier.onFocusChanged { focused = it.isFocused || it.hasFocus } else Modifier)
+    LaunchedEffect(touchGeneration, message) {
+        if (touchVisible) {
+            delay(1500)
+            touchVisible = false
+        }
+    }
+    val pointer = Modifier.pointerInput(message) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                when (event.type) {
+                    PointerEventType.Enter -> if (event.changes.any { it.type == PointerType.Mouse || it.type == PointerType.Stylus }) hovered = true
+                    PointerEventType.Exit -> hovered = false
+                }
+            }
+        }
+    }.pointerInput(message) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type != PointerType.Touch && down.type != PointerType.Stylus) return@awaitEachGesture
+            // A completed/cancelled ordinary gesture must never show a hint.
+            val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                waitForUpOrCancellation(PointerEventPass.Initial)
+                true
+            }
+            if (ended == null) {
+                touchVisible = true
+                touchGeneration++
+                // Consume the long-press release, not the ordinary short tap.
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    }
+    Box {
+        content(pointer.then(if (tv) Modifier.onFocusChanged { focused = it.isFocused || it.hasFocus } else Modifier))
+        if (passiveVisible || touchVisible) {
+            Popup(
+                popupPositionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                onDismissRequest = { passiveVisible = false; touchVisible = false },
+                properties = PopupProperties(focusable = false),
+            ) {
+                Surface(color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shape = RoundedCornerShape(4.dp)) {
+                    Text(message, style = Type.footnote,
+                        modifier = Modifier.widthIn(max = 240.dp).padding(horizontal = 8.dp, vertical = 6.dp))
+                }
+            }
+        }
     }
 }
 

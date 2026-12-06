@@ -3823,7 +3823,17 @@ class AppState(
                                     !replacingActiveScene && !castingActive && !castPlaybackHandedOff },
                                 primaryProgramme = selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
                                     ?: host.feed.sourceStream.profileLabel,
-                                compactTrialBaseline = compactTrialBaseline)
+                                compactTrialBaseline = compactTrialBaseline,
+                                startupContext = context,
+                                startupClock = if (!castingActive && !castPlaybackHandedOff) ({
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                        validateSelection()
+                                        app.apexview.tiled.ArchiveStartupClock(
+                                            host.feed.player.currentPosition.coerceAtLeast(0L),
+                                            playbackSpeed, host.feed.hasRenderedFirstFrame &&
+                                                host.feed.player.isPlaying && playing)
+                                    }
+                                }) else null)
                         } finally {
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
@@ -3851,34 +3861,9 @@ class AppState(
                                 if (selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != desired)
                                     throw kotlinx.coroutines.CancellationException("Baked source quality superseded")
                             }
-                            // Preflight may have taken several seconds while a visible
-                            // source continued playing. Warm at most one newly current
-                            // segment before freezing or releasing any source decoder.
-                            val warmPosition = host.feed.player.currentPosition.coerceAtLeast(0L)
-                            if (app.apexview.tiled.shouldWarmArchiveHandoff(
-                                    host.feed.hasRenderedFirstFrame,
-                                    host.feed.player.isPlaying && playing,
-                                    replacingActiveScene, castingActive || castPlaybackHandedOff,
-                                    session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(probePositionMs)),
-                                    session.segmentAt(app.apexview.tiled.ArchiveTimelineSearch.msToUs(warmPosition))) &&
-                                session.optionalHandoffWarmupFits(warmPosition, playbackSpeed)) {
-                                val started = android.os.SystemClock.elapsedRealtime()
-                                try {
-                                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                        session.prepareHandoffAt(warmPosition)
-                                    }
-                                    android.util.Log.i("ApexviewSingleDecoder",
-                                        "ARCHIVE_HANDOFF_WARM elapsedMs=${android.os.SystemClock.elapsedRealtime() - started} result=READY")
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (error: IOException) {
-                                    // Optional warmup must not replace the actual foreground
-                                    // admission decision or the still-playing source.
-                                    android.util.Log.w("ApexviewSingleDecoder",
-                                        "ARCHIVE_HANDOFF_WARM result=DEFERRED type=${error.javaClass.simpleName}")
-                                }
-                                validateSelection()
-                            }
+                            // No synchronous moving-position warmup. Capture's
+                            // bounded optional producer runs independently, and
+                            // the exact frozen target is prepared once below.
                             prepared = session
                             diagnostic()
                             session
@@ -3899,8 +3884,9 @@ class AppState(
                             ?.takeIf { it in session.audioUris } ?: session.clockLabel)
                         validateSelection()
                         compositionHandoffOwner = capture
-                        if (!replacingActiveScene && !castingActive && !castPlaybackHandedOff) {
-                            // The old source remains visible during all offer/proof work.
+                        if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
+                            // The old source (including a replaced composed scene)
+                            // remains visible during all offer/proof work.
                             // Freeze only at the actual ownership transition, so the
                             // prepared fragment and the first decoder request agree.
                             val target = host.feed.player.currentPosition.coerceAtLeast(0L)

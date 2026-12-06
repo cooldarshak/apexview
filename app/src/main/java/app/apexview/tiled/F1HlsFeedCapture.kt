@@ -85,6 +85,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         coldNativeProbe: android.content.Context? = null,
         primaryProgramme: String = clockLabel,
         compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
+        startupClock: (suspend () -> ArchiveStartupClock)? = null,
+        startupContext: android.content.Context? = null,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         try { return withContext(Dispatchers.IO) {
@@ -201,6 +203,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
                 coldNativeProbe?.let(preparedSession::enableColdProbe)
+                startupContext?.let(preparedSession::configureNativeBudget)
                 // Keep all previously selectable programmes, but do not wait
                 // for every optional alternate's playlist before showing video.
                 // Primary audio and primary CC are independently validated so
@@ -238,9 +241,18 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         android.util.Log.i("ApexviewPlaybackOffer", "ARCHIVE_AUDIO_STABLE_ELIGIBLE primary=${stableAudioUris.size} optional=${optionalOffers.size}")
                         audioReadyMs to captionReadyMs
                     }
+                    // Manifests, init segments and required-sidecar discovery can take
+                    // seconds. Read the still-playing owner's clock only now, before
+                    // selecting the first media group, not at the UI request.
+                    val probePosition = startupClock?.invoke()?.positionMs ?: positionMs
                     val probeStartedMs = android.os.SystemClock.elapsedRealtime()
-                    runInterruptible(Dispatchers.IO) { preparedSession.prepare(positionMs) }
+                    runInterruptible(Dispatchers.IO) { preparedSession.prepare(probePosition) }
                     val probeReadyMs = android.os.SystemClock.elapsedRealtime()
+                    // Optional catch-up shares the existing bounded prefetch lane
+                    // and overlaps remaining sidecar work; it never blocks preflight.
+                    startupClock?.invoke()?.let { clock ->
+                        if (clock.advancing) preparedSession.startStartupWarmup(clock)
+                    }
                     val (audioReadyMs, captionReadyMs) = requiredTracks.await()
                     coroutineContext.ensureActive()
                     val preparedMs = android.os.SystemClock.elapsedRealtime()

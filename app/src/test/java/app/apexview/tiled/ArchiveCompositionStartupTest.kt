@@ -17,6 +17,16 @@ class ArchiveCompositionStartupTest {
         assertFalse(shouldWarmArchiveHandoff(true, true, false, true, 0, 1))
         assertFalse(shouldWarmArchiveHandoff(true, true, false, false, -1, 1))
     }
+    @Test fun startupWarmupTargetsUsefulGroupWithoutSkippingPlayback() {
+        assertEquals(132, archiveStartupWarmCandidate(132, 500, 5000, 5760, 1000, 1f, false))
+        assertEquals(133, archiveStartupWarmCandidate(132, 500, 1500, 5760, 4500, 1f, false))
+        assertNull(archiveStartupWarmCandidate(132, 500, 1500, 5760, 7000, 1f, false))
+        assertEquals(133, archiveStartupWarmCandidate(132, 500, 5000, 5760, 1000, 1f, true))
+        assertNull(archiveStartupWarmCandidate(500, 500, 200, 0, 1000, 1f, false))
+        assertNull(archiveStartupWarmCandidate(132, 500, 1000, 5760, 4500, 1.5f, false))
+        assertNull(archiveStartupWarmCandidate(132, 500, 1000, 5760, 0, 1f, false))
+    }
+
     @Test fun optionalWarmupCannotChaseAnExpiringSegment() {
         assertFalse(archiveWarmupFits(2600,5328,1f,false))
         assertFalse(archiveWarmupFits(1700,4188,1f,false))

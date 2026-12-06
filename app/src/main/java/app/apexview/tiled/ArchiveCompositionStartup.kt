@@ -28,6 +28,24 @@ internal fun archiveWarmupFits(remainingMediaMs: Long, measuredProducerMs: Long,
     return measuredProducerMs * 1.25 < wallBudget
 }
 
+/** Immutable main-looper clock observation; no player access from capture I/O. */
+internal data class ArchiveStartupClock(val positionMs: Long, val speed: Float, val advancing: Boolean)
+
+/** Predict at most one following group. This is a prefetch hint, never a seek
+ * or a permission to publish a group at a different media position. */
+internal fun archiveStartupWarmCandidate(current: Int, last: Int, remainingMediaMs: Long,
+    nextDurationMs: Long, producerMs: Long, speed: Float, currentCached: Boolean): Int? {
+    if (current < 0 || last < current || remainingMediaMs < 0 || producerMs <= 0 ||
+        !speed.isFinite() || speed <= 0f) return null
+    if (!currentCached && archiveWarmupFits(remainingMediaMs, producerMs, speed, false)) return current
+    // If the current group is likely to be obsolete, warm its successor only
+    // if it is expected to remain useful when production finishes.
+    if (current == last || nextDurationMs <= 0) return null
+    val projected = producerMs * 1.25 * speed
+    if (projected >= remainingMediaMs.toDouble() + nextDurationMs) return null
+    return current + 1
+}
+
 /** Keeps validation outside decoder ownership. Also covers cancellation during the handoff. */
 internal class ArchiveCompositionStartup(
     private val stage: (String, Long) -> Unit = { _, _ -> },

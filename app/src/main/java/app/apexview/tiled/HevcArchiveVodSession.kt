@@ -164,13 +164,63 @@ internal class HevcArchiveVodSession(
     private val startupCreatedMs = android.os.SystemClock.elapsedRealtime()
     @Volatile private var startupProbeProducerMs = 0L
 
-    internal fun optionalHandoffWarmupFits(positionMs: Long, speed: Float): Boolean {
-        val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
-        val number = segmentAt(positionUs)
-        val group = groups[number]
+    /** Exactly one non-blocking startup hint, with real observed bytes and
+     * process-wide speculative admission. No extra thread, decoder or cache.
+     * The foreground handoff joins only its actual target or cancels this work. */
+    internal fun startStartupWarmup(clock: ArchiveStartupClock) {
+        if (!clock.advancing || closed || warmLimit <= 0) return
+        val positionUs = ArchiveTimelineSearch.msToUs(clock.positionMs)
+        val current = segmentAt(positionUs)
+        val group = groups[current]
         val remainingMs = ((group.startUs + group.durationUs - positionUs) / 1000L).coerceAtLeast(0L)
-        val cached = synchronized(cacheLock) { !closed && cache.contains(number) }
-        return archiveWarmupFits(remainingMs, startupProbeProducerMs, speed, cached)
+        val nextMs = groups.getOrNull(current + 1)?.durationUs?.div(1000L) ?: 0L
+        val currentCached = synchronized(cacheLock) { !closed && cache.contains(current) }
+        val candidate = archiveStartupWarmCandidate(current, groups.lastIndex, remainingMs,
+            nextMs, startupProbeProducerMs, clock.speed, currentCached) ?: return
+        val context = nativeBudgetContext ?: return
+        val headroom = runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull() ?: return
+        val sizes = nativeBudgetObservation.sizes()
+        val charge = SpeculativeMemoryAdmission.charge(sizes.input, sizes.output) ?: return
+        if (NativeStitchingDeviceBudget.observePressure(headroom) ||
+            ArchiveBufferPolicy.memoryWarmLimit(warmLimit, headroom, sizes.input, sizes.output) == 0 ||
+            !cache.canSpeculate(candidate, sizes.output)) return
+        val epoch = productionEpoch
+        synchronized(warmLock) {
+            if (closed || epoch != productionEpoch || warmTask?.isDone == false ||
+                cache.contains(candidate)) return
+            warmer.purge()
+            // Reserve inside the worker so cancellation before execution
+            // cannot leak a reservation. Re-check all mutable admission facts.
+            warmTask = warmer.submit {
+                val fresh = runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
+                    ?: return@submit
+                if (closed || productionEpoch != epoch || warmLimit <= 0 ||
+                    NativeStitchingDeviceBudget.observePressure(fresh) ||
+                    !cache.canSpeculate(candidate, sizes.output)) return@submit
+                val reservation = SpeculativeMemoryAdmission.process.tryReserve(charge,
+                    SpeculativeMemoryAdmission.limit(fresh)) ?: return@submit
+                try {
+                    synchronized(warmLock) {
+                        warmActiveNumber = candidate
+                        warmActiveTid = android.os.Process.myTid()
+                    }
+                    delivery.obtain(candidate, copyForCaller = false) {
+                        !closed && productionEpoch == epoch
+                    }
+                } catch (failure: Exception) {
+                    if (failure is InterruptedException) Thread.currentThread().interrupt()
+                    android.util.Log.i("ApexviewSingleDecoder",
+                        "ARCHIVE_STARTUP_WARM_STOP segment=$candidate type=${failure.javaClass.simpleName}")
+                } finally {
+                    reservation.close()
+                    synchronized(warmLock) {
+                        warmActiveNumber = null
+                        warmActiveTid = null
+                        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                    }
+                }
+            }
+        }
     }
     internal fun startupStage(stage: String) {
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
@@ -425,6 +475,9 @@ internal class HevcArchiveVodSession(
      * chooses the final handoff clock once; this must not chase it in a loop. */
     internal fun prepareHandoffAt(positionMs: Long, retainForDecoder: Boolean = false) {
         val target = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
+        // Actual frozen demand wins over startup speculation. A matching
+        // producer is promoted and joined rather than downloaded twice.
+        preemptUnrelatedWarmup(target)
         val epoch = synchronized(cacheLock) { checkOpen(); productionEpoch }
         val started = System.nanoTime()
         // A contains-only check is not a lease. Verify actual ownership for
