@@ -46,9 +46,10 @@ internal class SceneGraphicsOwners(private val onChange: (Long, Owner?, Owner?) 
         require(owner.virtualDisplays in 0..1 && owner.imageReaders in 0..1)
         val previous = owners[id]
         val current = owner.takeIf { it.active }
+        if (previous == current) return
         if (current == null) owners.remove(id)
         else owners[id] = current
-        if (previous != current) onChange(id, previous, current)
+        onChange(id, previous, current)
         peakOwners = maxOf(peakOwners, owners.size)
         peakContexts = maxOf(peakContexts, owners.values.sumOf { it.contexts })
         peakWindows = maxOf(peakWindows, owners.values.sumOf { it.windows })

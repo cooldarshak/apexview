@@ -6,6 +6,19 @@ import org.junit.Test
 
 class OvertakeLiveHistoryTest {
     private fun delta(s:String)=JSONObject("""{"Lines":{"1":$s}}""")
+    @Test fun classificationWakeAndUnchangedDriverPublication(){
+        val h=OvertakeLiveHistory()
+        assertFalse(h.accept(JSONObject("""{"Lines":{"1":{"Position":"4"},"2":{"Position":"3"}}}"""),1000,true,true))
+        val first=h.snapshot()
+        assertFalse(h.accept(delta("""{"Position":"4"}"""),1100,false,true))
+        val second=h.snapshot()
+        assertSame(first["2"],second["2"])
+        assertNotSame(first["1"],second["1"])
+        assertTrue(h.accept(delta("""{"Position":"2"}"""),1200,false,true))
+        assertFalse(h.accept(delta("""{"Position":"1"}"""),1300,true,true))
+        assertEquals(4,first["1"]!!.last().rank)
+    }
+
     @Test fun rawGapTimestampDoesNotMoveOnUnrelatedUpdate(){
         val h=OvertakeLiveHistory()
         h.accept(delta("""{"Position":"4","NumberOfLaps":5,"InPit":false,"IntervalToPositionAhead":{"Value":"+0.200"}}"""),1000,false,true)

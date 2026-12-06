@@ -25,6 +25,7 @@ internal class OriginRecoveryGate(
         val waiters = ArrayDeque<Long>()
     }
     private val origins = linkedMapOf<String, Outage>()
+    private val overloadUntil = linkedMapOf<String,Long>()
     private val ids = AtomicLong()
     private var generation = 0L
     private var lastObservation = Long.MIN_VALUE
@@ -39,11 +40,13 @@ internal class OriginRecoveryGate(
             networkHandle = observation.handle
             generation++
             origins.clear()
+            overloadUntil.clear()
             overflowUntil = Long.MIN_VALUE
         }
     }
 
     private fun prune(now: Long) {
+        overloadUntil.entries.removeAll { it.value <= now }
         origins.entries.removeAll { (_, state) ->
             state.probe == null && state.waiters.isEmpty() && now - state.lastFailure >= expiryMs
         }
@@ -54,6 +57,8 @@ internal class OriginRecoveryGate(
         observe(observation)
         val now = clockMs()
         prune(now)
+        if (speculative && (overloadUntil[origin] ?: Long.MIN_VALUE) > now)
+            throw InterruptedIOException("Speculative media deferred by CDN overload")
         val state = origins[origin]
         if (state == null) {
             if (now < overflowUntil) throw ConnectException("Media origin recovery inventory is full")
@@ -97,6 +102,18 @@ internal class OriginRecoveryGate(
         } finally {
             synchronized(this) { origins[origin]?.waiters?.remove(id) }
         }
+    }
+
+    /** HTTP response means reachable, but 429/503 is explicit backpressure.
+     * Suppress speculative work only; mandatory Media3 error handling is unchanged. */
+    @Synchronized fun overloaded(permit: Permit, retryAfterMs: Long, observation: Observation) {
+        observe(observation)
+        if(permit.generation!=generation)return
+        val now=clockMs()
+        prune(now)
+        if(permit.origin !in overloadUntil && overloadUntil.size>=maxOrigins)return
+        val until=now+retryAfterMs.coerceIn(1000L,300_000L)
+        overloadUntil[permit.origin]=maxOf(overloadUntil[permit.origin]?:now,until)
     }
 
     @Synchronized fun complete(permit: Permit, outcome: Outcome, observation: Observation) {

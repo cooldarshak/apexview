@@ -19,12 +19,16 @@ internal class OvertakeLiveHistory {
     private val driverId=Regex("[0-9]{1,3}")
     private var latest=Long.MIN_VALUE
     private var cached:Map<String,List<OvertakeLiveRow>>?=null
-    fun clear(){rows.clear();latest=Long.MIN_VALUE;cached=null}
-    fun accept(data:JSONObject,utc:Long,opening:Boolean,primary:Boolean){
-        if(utc<=0)return
-        if(latest!=Long.MIN_VALUE&&utc<latest-WINDOW_MS)return
+    private val publishedRows=HashMap<String,List<OvertakeLiveRow>>()
+    private val dirty=HashSet<String>()
+    fun clear(){rows.clear();publishedRows.clear();dirty.clear();latest=Long.MIN_VALUE;cached=null}
+    /** True only for a real classification change, not an opening snapshot. */
+    fun accept(data:JSONObject,utc:Long,opening:Boolean,primary:Boolean):Boolean{
+        if(utc<=0)return false
+        if(latest!=Long.MIN_VALUE&&utc<latest-WINDOW_MS)return false
         latest=maxOf(latest,utc)
-        val lines=data.optJSONObject("Lines")?:return
+        val lines=data.optJSONObject("Lines")?:return false
+        var classificationChanged=false
         val ids=lines.keys()
         while(ids.hasNext()){
             val id=ids.next();if(!driverId.matches(id))continue
@@ -65,10 +69,18 @@ internal class OvertakeLiveHistory {
             if(list.lastOrNull()?.utc==utc)list.removeLast()
             list.addLast(row)
             while(list.size>MAX_ROWS||list.size>1&&list.first().utc<latest-WINDOW_MS)list.removeFirst()
+            if(!opening&&old?.rank!=null&&row.rank!=old.rank)classificationChanged=true
+            dirty.add(id)
             cached=null
         }
+        return classificationChanged
     }
-    fun snapshot():Map<String,List<OvertakeLiveRow>> = cached ?: rows.mapValues{it.value.toList()}.also{cached=it}
+    fun snapshot():Map<String,List<OvertakeLiveRow>> {
+        cached?.let{return it}
+        for(id in dirty)rows[id]?.let{publishedRows[id]=it.toList()}
+        dirty.clear()
+        return HashMap(publishedRows).also{cached=it}
+    }
     companion object {
         const val WINDOW_MS=180_000L
         const val MAX_ROWS=768

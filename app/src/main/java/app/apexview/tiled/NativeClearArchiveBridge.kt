@@ -76,7 +76,7 @@ internal class NativeClearArchiveBridge(
     private var verifiedRate: Pair<Int, Int>? = null
     private var verifiedTrack: Long = 0L
     // All accesses are fenced by the existing producer work lock.
-    private val certificates = ClearCompositionCertificates()
+    private val certificates = ClearCompositionCertificates.process
     // A single exact initialization certificate avoids reparsing the same
     // output parameter sets for every fragment. Only committed parity and
     // independent validation can publish this entry; the media report is
@@ -557,7 +557,7 @@ internal class NativeClearArchiveBridge(
                 engineEpoch = -1
                 smallerJobs = 0
                 clearProof()
-                certificates.clear()
+                // Process exact-byte certificates have independent ownership.
                 outputInspection.clear()
             }
         } finally { work.unlock() }

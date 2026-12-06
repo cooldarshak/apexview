@@ -31,6 +31,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         try {
             val size = source.open(spec)
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")
+            if(length!=C.LENGTH_UNSET.toLong()&&size>=0L&&size!=length)
+                throw PermanentCaptureException("CMAF response does not match the requested byte range")
             // Media3 DataSource.open() reports the exact transfer length when
             // Content-Length or DataSpec range bounds are known. Avoid the
             // ByteArrayOutputStream growth + toByteArray full copy for every

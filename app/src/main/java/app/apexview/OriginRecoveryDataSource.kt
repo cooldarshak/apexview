@@ -67,6 +67,19 @@ internal class OriginRecoveryDataSource(
 
     private fun failed(error: Exception) {
         val causes = generateSequence(error as Throwable) { it.cause }.take(16).toList()
+        val overload=causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull { it.responseCode == 429 || it.responseCode == 503 }
+        val owned=permit
+        if(overload!=null&&owned!=null){
+            val raw=overload.headerFields.entries.firstOrNull { it.key.equals("Retry-After",ignoreCase=true) }
+                ?.value?.firstOrNull()
+            val delay=raw?.trim()?.toLongOrNull()?.coerceIn(0L,300L)?.times(1000L)
+                ?: raw?.let { runCatching {
+                    java.time.ZonedDateTime.parse(it,java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli()-System.currentTimeMillis()
+                }.getOrNull() } ?: 1000L
+            gate.overloaded(owned,delay,observation())
+        }
         val outcome = when {
             NetworkRetryBudget.isTransient(error) -> OriginRecoveryGate.Outcome.TRANSIENT_FAILURE
             // An explicit HTTP response proves reachability but retains its

@@ -19,6 +19,22 @@ class OriginRecoveryGateTest {
         gate.complete(gate.acquire(origin, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
     }
 
+    @Test fun overloadSuppressesOnlyOptionalWorkAndExpiresOnNetworkReplacement() {
+        val clock=AtomicLong(1000)
+        val gate=OriginRecoveryGate(clockMs=clock::get,cooldownMs=0)
+        val first=gate.acquire(origin,::observe)
+        gate.overloaded(first,4000,observe())
+        gate.complete(first,OriginRecoveryGate.Outcome.REACHABLE,observe())
+        assertThrows(InterruptedIOException::class.java){gate.acquire(origin,::observe,speculative=true)}
+        assertFalse(gate.acquire(origin,::observe).probe)
+        clock.set(5000)
+        assertFalse(gate.acquire(origin,::observe,speculative=true).probe)
+        val second=gate.acquire(origin,::observe)
+        gate.overloaded(second,10000,observe())
+        network.set(2)
+        assertFalse(gate.acquire(origin,::observe,speculative=true).probe)
+    }
+
     @Test fun healthyRequestsAreNotSerialized() {
         val gate = OriginRecoveryGate()
         val first = gate.acquire(origin, ::observe)

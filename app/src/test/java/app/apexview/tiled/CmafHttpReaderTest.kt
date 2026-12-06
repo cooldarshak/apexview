@@ -48,6 +48,23 @@ class CmafHttpReaderTest {
     private fun reader(bytes: ByteArray, reported: Long, noProgress: Boolean = false) =
         CmafHttpReader(DataSource.Factory { BytesSource(bytes, reported, noProgress) })
 
+    @Test fun declaredRangeMismatchFailsBeforeReadingOrAllocatingResponse() {
+        var reads=0
+        var closed=false
+        val source=object:DataSource {
+            override fun open(dataSpec:DataSpec)=2L
+            override fun read(buffer:ByteArray,offset:Int,length:Int):Int{reads++;return C.RESULT_END_OF_INPUT}
+            override fun getUri()=uri
+            override fun addTransferListener(transferListener:TransferListener)=Unit
+            override fun close(){closed=true}
+        }
+        assertThrows(PermanentCaptureException::class.java){
+            CmafHttpReader(DataSource.Factory{source}).read(uri,16,length=4L)
+        }
+        assertEquals(0,reads)
+        assertEquals(true,closed)
+    }
+
     @Test fun exactKnownLengthReadAvoidsSecondFullByteArrayCopyAndReturnsAllBytes() {
         val original = ByteArray(192 * 1024) { i -> (i * 31).toByte() }
         val response = reader(original, original.size.toLong()).read(uri, original.size)

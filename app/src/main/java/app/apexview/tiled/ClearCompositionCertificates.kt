@@ -13,12 +13,13 @@ internal class ClearCompositionCertificates {
         private val init = initialization.copyOf()
         fun initialization() = init.copyOf()
         fun matchesInitialization(bytes: ByteArray) = init.contentEquals(bytes)
+        fun snapshot() = Certificate(init, requiredBytes, mediaDigests.toList())
         fun retire() { init.fill(0) }
     }
 
     private val entries = LinkedHashMap<String, Certificate>(4, 0.75f, true)
-    fun find(key: String): Certificate? = entries[key]
-    fun remember(key: String, init: ByteArray, media: List<ByteArray>) {
+    @Synchronized fun find(key: String): Certificate? = entries[key]?.snapshot()
+    @Synchronized fun remember(key: String, init: ByteArray, media: List<ByteArray>) {
         if (init.size !in 1..64*1024 || media.size !in 1..NativeClearArchiveJob.MAX_WINDOW) return
         val required = 8L + init.size + media.sumOf { it.size.toLong() + if (media.size > 1) 4L else 0L }
         if (required !in 1L..NativeClearArchiveJob.MAX_PACKET.toLong()) return
@@ -31,9 +32,13 @@ internal class ClearCompositionCertificates {
         }
     }
 
-    fun clear() { entries.values.forEach { it.retire() }; entries.clear() }
+    @Synchronized fun clear() { entries.values.forEach { it.retire() }; entries.clear() }
 
     companion object {
+        // Exact byte proof only, bounded to four non-secret initialization
+        // records + hashes. Authorized media is freshly fetched and verified
+        // before each use. Process restart always discards this proof.
+        val process = ClearCompositionCertificates()
         fun digest(bytes: ByteArray): String =
             Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
 

@@ -64,6 +64,7 @@ class LiveTimingFeed(
     private val driverList = JSONObject()
     private val overtakeHints = OvertakeHintLog()
     private val overtakeHistory = OvertakeLiveHistory()
+    private val urgentOvertake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private val overtakePrefs = context.getSharedPreferences("f1mv",android.content.Context.MODE_PRIVATE)
     private fun overtakesEnabled() = overtakePrefs.getBoolean("overtakePredictor",true)||overtakePrefs.getBoolean("overtakeConfirmed",true)
     private val timingLines = StreamText()
@@ -127,9 +128,20 @@ class LiveTimingFeed(
         try {
             launch {
                 var first = true
+                var lastSnapshotFinished = 0L
                 while (true) {
-                    delay(if (first) 250L else REFRESH_MS)
+                    if (first) delay(250L) else {
+                        val urgent = kotlinx.coroutines.withTimeoutOrNull(REFRESH_MS) {
+                            urgentOvertake.receive(); true
+                        } == true
+                        if (urgent) delay((OVERTAKE_MIN_REFRESH_MS -
+                            (android.os.SystemClock.elapsedRealtime() - lastSnapshotFinished)).coerceAtLeast(0L))
+                    }
+                    // All pending rank/hint changes are included in the next
+                    // immutable snapshot; no separate parser or worker.
+                    urgentOvertake.tryReceive()
                     val timing = withContext(Dispatchers.Default) { snapshot() }
+                    lastSnapshotFinished = android.os.SystemClock.elapsedRealtime()
                     first = timing == null
                     if (timing != null) {
                         onTiming(timing)
@@ -189,14 +201,18 @@ class LiveTimingFeed(
                 if (count.has("CurrentLap")) currentLap = count.optInt("CurrentLap")
                 if (count.has("TotalLaps")) totalLaps = count.optInt("TotalLaps")
             }
-            "OvertakeSeries" -> if (overtakesEnabled()&&data is JSONObject) overtakeHints.add(data)
+            "OvertakeSeries" -> if (overtakesEnabled()&&data is JSONObject) {
+                if(overtakeHints.add(data)&&!subscriptionSnapshot)urgentOvertake.trySend(Unit)
+            }
             "TimingData" -> {
                 append(timingLines, start, utc, data, opening)
-                if(overtakesEnabled()&&data is JSONObject)overtakeHistory.accept(data,utc,subscriptionSnapshot,true)
+                if(overtakesEnabled()&&data is JSONObject&&
+                    overtakeHistory.accept(data,utc,subscriptionSnapshot,true))urgentOvertake.trySend(Unit)
             }
             "TimingDataF1" -> {
                 append(timingF1Lines, start, utc, data, opening)
-                if(overtakesEnabled()&&data is JSONObject)overtakeHistory.accept(data,utc,subscriptionSnapshot,false)
+                if(overtakesEnabled()&&data is JSONObject&&
+                    overtakeHistory.accept(data,utc,subscriptionSnapshot,false))urgentOvertake.trySend(Unit)
             }
             "TimingAppData" -> append(tyreLines, start, utc, data, opening)
             "WeatherData" -> append(weatherLines, start, utc, data, opening)
@@ -400,6 +416,8 @@ class LiveTimingFeed(
     companion object {
         private const val TAG = "ApexviewLive"
         private const val REFRESH_MS = 2_000L
+        // Only a real rank/hint change can accelerate the next existing snapshot.
+        private const val OVERTAKE_MIN_REFRESH_MS = 500L
         /**
          * How far before connecting the stream counts from: more than the picture can be behind,
          * and room for the session so far from the archive.

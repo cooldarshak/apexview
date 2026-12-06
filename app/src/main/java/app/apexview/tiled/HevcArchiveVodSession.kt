@@ -1070,7 +1070,7 @@ internal class HevcArchiveVodSession(
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
-        val futures = mutableListOf<Future<ByteArray>>()
+        val batch = ArchiveFetchBatch<ByteArray>(lane, sourceInputs.size)
         val queueMs = LongArray(sourceInputs.size)
         val readMs = LongArray(sourceInputs.size)
         val readBytes = IntArray(sourceInputs.size)
@@ -1094,7 +1094,7 @@ internal class HevcArchiveVodSession(
         }) { "Archive segment $number has incompatible source durations" }
         sourceInputs.forEachIndexed { i, input ->
             val enqueuedNs = System.nanoTime()
-            futures += lane.submit<ByteArray> {
+            batch.submit(i) {
             queueMs[i] = (System.nanoTime() - enqueuedNs) / 1_000_000L
             checkOpen()
             val segment = input.playlist.segments[groups[number].indexes[i]]
@@ -1142,22 +1142,12 @@ internal class HevcArchiveVodSession(
             }
             bytes
         } }
-            val result = futures.mapIndexed { index, future ->
-                try {
-                    // With eight sources and only four bounded HTTP workers, per-future
-                    // 25-second waits could accumulate serially into 50+ seconds.
-                    // Every source instead shares one wall-clock group deadline.
-                    val remaining = ArchiveFetchDeadline.remainingNs(fetchStartedNs, System.nanoTime())
-                    if (remaining == 0L) throw java.util.concurrent.TimeoutException(
-                        "Archive parallel feed capture exceeded its shared deadline")
-                    future.get(remaining, TimeUnit.NANOSECONDS)
-                } catch (timeout: java.util.concurrent.TimeoutException) {
-                    // Never include F1 URL or credential-bearing HTTP headers.
-                    android.util.Log.w("ApexviewSingleDecoder", "ARCHIVE_VOD_FETCH_TIMEOUT " +
-                        "segment=$number feed=${sourceInputs[index].label} groupTimeoutMs=${ArchiveFetchDeadline.GROUP_TIMEOUT_MS} " +
-                        "worker=${if (lane === prefetchFetchers) "PREFETCH" else "PLAYBACK"}")
-                    throw timeout
-                }
+            val result = try {
+                batch.awaitAll { ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime()) }
+            } catch (timeout:java.util.concurrent.TimeoutException) {
+                android.util.Log.w("ApexviewSingleDecoder","ARCHIVE_VOD_FETCH_TIMEOUT segment=$number " +
+                    "groupTimeoutMs=${ArchiveFetchDeadline.GROUP_TIMEOUT_MS} worker=${if(lane===prefetchFetchers)"PREFETCH" else "PLAYBACK"}")
+                throw timeout
             }
             checkOpen()
             // Future.get publishes each worker's scalar timings. No URLs or headers.
@@ -1172,8 +1162,7 @@ internal class HevcArchiveVodSession(
             // Restore it so cancelled warm producers cannot publish stale media.
             if (error is InterruptedException) Thread.currentThread().interrupt()
             aborted.set(true)
-            futures.forEach { it.cancel(true) }
-            lane.purge()
+            batch.cancel()
             synchronized(retained) {
                 retained.forEach { it.fill(0) }
                 retained.clear()

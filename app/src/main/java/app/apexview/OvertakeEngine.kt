@@ -217,7 +217,8 @@ internal class OvertakeEngine(private val options: OvertakeOptions) {
             // samples or repeated provider counts cannot emit another event.
             ev.physical=null;ev.rank=null
         }
-        evidence.entries.removeAll{(pair,ev)->pair !in candidates&&frame.utc-ev.seen>700L}
+        // Expired/blocked evidence was already removed before candidate
+        // evaluation; no second map traversal on every 100 ms sample.
         if(events.none{it.kind==OvertakeKind.CONFIRMED}) return events
         val passed=events.filter{it.kind==OvertakeKind.CONFIRMED}.map{it.driver to it.opponent}.toSet()
         return events.filterNot{it.kind==OvertakeKind.PREDICTION && (it.driver to it.opponent) in passed}

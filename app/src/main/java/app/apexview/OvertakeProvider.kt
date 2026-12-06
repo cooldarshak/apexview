@@ -71,10 +71,12 @@ internal class OvertakeHintLog{
     private var cached:List<OvertakeHint>?=null
     fun clear(){hints.clear();cached=null}
     fun add(json:JSONObject)=addHints(OvertakeProvider.read(json))
-    fun addHints(rows:List<OvertakeHint>){
+    fun addHints(rows:List<OvertakeHint>):Boolean{
+        var changed=false
         rows.forEach{
-            if(hints.add(it)){cached=null;if(hints.size>2048)hints.remove(hints.first())}
+            if(hints.add(it)){changed=true;cached=null;if(hints.size>2048)hints.remove(hints.first())}
         }
+        return changed
     }
     fun snapshot():List<OvertakeHint> = cached ?: hints.sortedBy{it.utc}.also{cached=it}
 }

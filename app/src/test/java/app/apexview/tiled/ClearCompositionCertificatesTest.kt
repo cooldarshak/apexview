@@ -32,6 +32,8 @@ class ClearCompositionCertificatesTest {
         assertNull(cache.find(ClearCompositionCertificates.key(request(byteArrayOf(1,2,4)))))
         repeat(4) { cache.remember("other-$it",byteArrayOf(1),listOf(byteArrayOf(2))) }
         assertNull(cache.find(key))
+        // Eviction wipes owned storage, not another producer's proof snapshot.
+        assertArrayEquals(byteArrayOf(1,2,3),proof.initialization())
         cache.clear()
         assertNull(cache.find("other-3"))
     }
