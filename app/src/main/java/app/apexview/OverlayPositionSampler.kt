@@ -224,7 +224,7 @@ internal class OverlayPositionSampler(
         lastBeforePositions = before
         if (before) {
             previous = emptyList(); lastMs = atMs
-            probe?.record(System.nanoTime() - started, 0, 0)
+            probe?.record(System.nanoTime() - started, 0, 0, mediaTimeMs=atMs)
             return previous
         }
         val next = ArrayList<Car>(entries.size)
@@ -254,7 +254,7 @@ internal class OverlayPositionSampler(
         }
         val currentSeeks = if (sampledNative) native!!.seekCount() else entries.sumOf { it.cursor.seekCount }
         probe?.record(System.nanoTime() - started, next.size, changed,
-            max(0L, currentSeeks - seeks))
+            max(0L, currentSeeks - seeks), mediaTimeMs=atMs)
         seeks = currentSeeks
         previous = next
         lastMs = atMs

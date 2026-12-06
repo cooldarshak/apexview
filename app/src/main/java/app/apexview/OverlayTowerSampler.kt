@@ -128,7 +128,7 @@ internal class OverlayTowerSampler(
             publishedSpeeds === previousSample.speeds && publishedSectors === previousSample.normalizedSectors) {
             lastMs = now
             lastSpeedSource = speedSource
-            probe?.record(System.nanoTime() - started, rows.size, 0)
+            probe?.record(System.nanoTime() - started, rows.size, 0, mediaTimeMs=now)
             return previousSample
         }
         val candidate = TowerSample(publishedRows, publishedHeader, publishedTyres, publishedSpeeds, publishedSectors)
@@ -148,7 +148,7 @@ internal class OverlayTowerSampler(
         last = published
         lastMs = now
         lastSpeedSource = speedSource
-        probe?.record(System.nanoTime() - started, rows.size, changedRows)
+        probe?.record(System.nanoTime() - started, rows.size, changedRows, mediaTimeMs=now)
         return published
     }
 }

@@ -609,6 +609,25 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("defaultPositionMs",live)
         self.assertIn("seekTo(target)",live)
 
+    def test_plan_r_real_window_evidence_and_picker_generation(self):
+        prefix="app/src/main/java/app/apexview/"
+        state=contents(prefix+"AppState.kt")
+        self.assertIn("if (picker !== sheet) return@launch",state)
+        scheduler=contents(prefix+"OverlayHudScheduler.kt")
+        self.assertIn("queue.drainDue(System.nanoTime(),ready)",scheduler)
+        self.assertIn("ticker !in cancelledDuringDispatch",scheduler)
+        frames=contents(prefix+"WindowFrameDiagnostics.kt")
+        self.assertIn("PlanROverlayEvidence.recordWindow(this,role,frameVsyncNs",frames)
+        accumulator=contents(prefix+"PlanRWindowFrameAccumulator.kt")
+        self.assertIn("vsyncNs<startedNs||vsyncNs<=lastVsync",accumulator)
+        self.assertIn("else invalidGpu++",accumulator)
+        benchmark=contents(prefix+"PlanRProductionBenchmark.kt")
+        self.assertLess(benchmark.index("val steady=trial.snapshot()"),benchmark.index("val lastSample=sample(context,true)"))
+        self.assertIn("deviceSampleIntervalMs",benchmark)
+        workflow=contents(".github/workflows/android-debug-apk.yml")
+        self.assertIn("--tests app.apexview.FeedSelectionBatchTest",workflow)
+        self.assertIn("--tests app.apexview.PlanRWindowFrameAccumulatorTest",workflow)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

@@ -81,6 +81,9 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
             }
         }
         val deadline = metrics.getMetric(FrameMetrics.DEADLINE)
+        PlanROverlayEvidence.recordWindow(this,role,frameVsyncNs,duration,
+            metrics.getMetric(FrameMetrics.GPU_DURATION),metrics.getMetric(FrameMetrics.DRAW_DURATION),
+            deadline.takeIf{it>0L}?:fallbackDeadlineNs(),metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME)==1L,dropped)
         frames++
         frameDurations.record(duration)
         layoutDurations.record(metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION))

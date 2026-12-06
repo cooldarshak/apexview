@@ -3438,6 +3438,9 @@ class AppState(
         scope.launch {
             try {
                 val list = channelsOf(contentId)
+                // A slower catalogue request for an abandoned picker must
+                // never apply its auto-start to the newly selected session.
+                if (picker !== sheet) return@launch
                 sheet.channels = list
                 val playingThis = tiles.any { it.contentId == contentId }
                 if (list.size == 1 && !playingThis) {
@@ -3450,8 +3453,10 @@ class AppState(
                     sheet.selected.add(list.firstOrNull { it.isDefault } ?: list.first())
                     if (start) watchPicked()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                sheet.error = "Couldn't load this session's feeds: ${e.message}"
+                if (picker === sheet) sheet.error = "Couldn't load this session's feeds: ${e.message}"
             }
         }
     }

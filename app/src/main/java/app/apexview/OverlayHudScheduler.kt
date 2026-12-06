@@ -10,14 +10,14 @@ internal class HudDeadlineQueue<T:Any> {
     fun schedule(owner:T,at:Long) { deadlines[owner]=at }
     fun cancel(owner:T) { deadlines.remove(owner) }
     fun next():Long?=deadlines.values.minOrNull()
-    fun due(now:Long):List<T> {
-        val ready=ArrayList<T>(deadlines.size)
+    fun due(now:Long):List<T> = ArrayList<T>(deadlines.size).also { drainDue(now,it) }
+    fun drainDue(now:Long,ready:MutableList<T>) {
+        ready.clear()
         val iter=deadlines.entries.iterator()
         while(iter.hasNext()) {
             val entry=iter.next()
             if(entry.value<=now) {ready+=entry.key;iter.remove()}
         }
-        return ready
     }
 }
 
@@ -26,6 +26,10 @@ internal class HudDeadlineQueue<T:Any> {
 internal class OverlayHudScheduler private constructor():Choreographer.FrameCallback {
     private val queue=HudDeadlineQueue<OverlayFrameTicker>()
     private var dispatching=false
+    // Reuse the bounded, per-window dispatch scratch on every active frame.
+    // A ticker can cancel another already-due ticker during its callback.
+    private val ready=ArrayList<OverlayFrameTicker>(4)
+    private val cancelledDuringDispatch=HashSet<OverlayFrameTicker>(4)
     private var armed:Long?=null
     fun schedule(ticker:OverlayFrameTicker,delayMs:Long) {
         queue.schedule(ticker,System.nanoTime()+delayMs*1_000_000L)
@@ -33,7 +37,7 @@ internal class OverlayHudScheduler private constructor():Choreographer.FrameCall
     }
     fun cancel(ticker:OverlayFrameTicker) {
         queue.cancel(ticker)
-        if(!dispatching) arm()
+        if(dispatching) cancelledDuringDispatch.add(ticker) else arm()
     }
     private fun arm() {
         val next=queue.next()
@@ -50,9 +54,14 @@ internal class OverlayHudScheduler private constructor():Choreographer.FrameCall
     override fun doFrame(frameTimeNanos:Long) {
         armed=null; dispatching=true
         try {
-            val ready=queue.due(System.nanoTime())
-            for(ticker in ready) ticker.onCoordinatedFrame(frameTimeNanos,ready.size>1)
-        } finally {dispatching=false;arm()}
+            queue.drainDue(System.nanoTime(),ready)
+            val coordinated=ready.size>1
+            for(ticker in ready) if(ticker !in cancelledDuringDispatch)
+                ticker.onCoordinatedFrame(frameTimeNanos,coordinated)
+        } finally {
+            ready.clear();cancelledDuringDispatch.clear()
+            dispatching=false;arm()
+        }
     }
     companion object {
         private val owners=WeakHashMap<View,OverlayHudScheduler>()

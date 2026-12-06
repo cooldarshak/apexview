@@ -339,6 +339,10 @@ jobs:
             --tests app.apexview.F1StyleLayoutTest \
             --tests app.apexview.ChromeLayoutPolicyTest \
             --tests app.apexview.FeedPickerLayoutPolicyTest \
+            --tests app.apexview.FeedSelectionBatchTest \
+            --tests app.apexview.PlanRWindowFrameAccumulatorTest \
+            --tests app.apexview.PlanRProductionProfileTest \
+            --tests app.apexview.cast.PreparedCastClockTest \
             --tests app.apexview.NamedLayoutPresetsTest \
             --tests app.apexview.ExpressiveUiAccessibilityTest \
             --tests app.apexview.OverlayRendererComparisonTest \

@@ -307,6 +307,9 @@ internal object PlanRProductionBenchmark {
                     val routeAtStart=routeIdentity(owner)
                     if(mode==PlanRProductionProfile.STANDARD)baselineRoute=routeAtStart
                     val first=sample(context,true)
+                    guard()
+                    if(app.benchmarkPlaybackOwner!==owner||app.planRPreparationActive)
+                        throw Stopped("Playback owner changed while collecting baseline")
                     overlayWindow=PlanROverlayEvidence.begin()
                     val startCounters=counters(owner)
                     val startPosition=app.castFramePositionMs
@@ -319,7 +322,8 @@ internal object PlanRProductionBenchmark {
                     var last=SystemClock.elapsedRealtime()
                     var stableRoute=true
                     var nextSample=last+5_000L
-                    val end=last+WINDOW_MS
+                    val steadyStarted=last
+                    val end=steadyStarted+WINDOW_MS
                     while(SystemClock.elapsedRealtime()<end){
                         guard()
                         if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
@@ -334,14 +338,23 @@ internal object PlanRProductionBenchmark {
                         app.chromeVisible=false
                         delay(200)
                     }
+                    // Seal actual playback counters at the same boundary as
+                    // overlay work, before a potentially slow endpoint fd scan.
+                    val steadyEnded=SystemClock.elapsedRealtime()
+                    guard()
+                    if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
+                        throw Stopped("Playback changed at measurement boundary")
                     val overlays=PlanROverlayEvidence.end(checkNotNull(overlayWindow))
                     overlayWindow=null
-                    val lastSample=sample(context,true);samples.put(lastSample.json())
-                    if(previousBuffering)bufferingMs+=(lastSample.elapsed-last).coerceAtLeast(0L)
+                    if(previousBuffering)bufferingMs+=(steadyEnded-last).coerceAtLeast(0L)
                     if(routeIdentity(owner)!=routeAtStart)stableRoute=false
                     val finalCounters=counters(owner)
                     val finalPosition=app.castFramePositionMs
                     val steady=trial.snapshot()
+                    val lastSample=sample(context,true);samples.put(lastSample.json())
+                    guard()
+                    if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
+                        throw Stopped("Playback changed during endpoint inventory")
                     // A separate same-replay seek and buffered pause/resume
                     // are reported as readiness, not physical screen scanout.
                     val seekStart=SystemClock.elapsedRealtime()
@@ -387,7 +400,8 @@ internal object PlanRProductionBenchmark {
                         .put("matchedRoute",baselineRoute!=null&&baselineRoute==routeAtStart&&stableRoute)
                         .put("routeIdentity",routeAtStart?:JSONObject.NULL).put("routeStable",stableRoute)
                         .put("overlayWork",overlays)
-                        .put("steadyObservationMs",(lastSample.elapsed-first.elapsed).coerceAtLeast(0L))
+                        .put("steadyObservationMs",(steadyEnded-steadyStarted).coerceAtLeast(0L))
+                        .put("deviceSampleIntervalMs",(lastSample.elapsed-first.elapsed).coerceAtLeast(0L))
                         .put("advancedMs",finalPosition-startPosition).put("bufferEpisodes",bufferEpisodes)
                         .put("bufferingMs",bufferingMs).put("systemSamples",samples)
                         .put("cpuMs",lastSample.cpu-first.cpu)

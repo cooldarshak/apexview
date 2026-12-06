@@ -13,7 +13,7 @@ internal object PlanROverlayEvidence {
 
     @Synchronized fun begin(): Window {
         check(active == null) { "Previous overlay observation has not retired" }
-        return Window(SystemClock.elapsedRealtime()).also { active = it }
+        return Window(SystemClock.elapsedRealtime(),System.nanoTime()).also { active = it }
     }
 
     @Synchronized fun end(window: Window): JSONObject {
@@ -26,7 +26,24 @@ internal object PlanROverlayEvidence {
         active?.record(identity, owner, durationNs, count, changed, mediaTimeMs, nowMs)
     }
 
-    internal class Window(private val started: Long) {
+    fun recordWindow(identity:Any,role:String,vsyncNs:Long,totalNs:Long,gpuNs:Long,drawNs:Long,
+                     deadlineNs:Long,first:Boolean,dropped:Int) {
+        active?.recordWindow(identity,role,vsyncNs,totalNs,gpuNs,drawNs,deadlineNs,first,dropped)
+    }
+
+    internal class Window(private val started: Long,private val startedNs:Long) {
+        private data class FrameOwner(val role:String,val index:Int,val frames:PlanRWindowFrameAccumulator)
+        private val frameOwners=IdentityHashMap<Any,FrameOwner>()
+        private var omittedFrameReports=0L
+        @Synchronized fun recordWindow(identity:Any,role:String,vsyncNs:Long,totalNs:Long,gpuNs:Long,drawNs:Long,
+                                      deadlineNs:Long,first:Boolean,dropped:Int) {
+            if(closed)return
+            val owner=frameOwners[identity]?:run {
+                if(frameOwners.size>=8){omittedFrameReports++;return}
+                FrameOwner(role,frameOwners.size,PlanRWindowFrameAccumulator(startedNs)).also{frameOwners[identity]=it}
+            }
+            owner.frames.record(vsyncNs,totalNs,gpuNs,drawNs,deadlineNs,first,dropped)
+        }
         private class Entry(val owner: String, val index: Int) {
             var samples = 0L
             var totalNs = 0L
@@ -103,8 +120,26 @@ internal object PlanROverlayEvidence {
                     .put("bins", JSONArray(e.bins.toList())))
             }
             entries.clear()
+            fun distribution(s:TimingBuckets.Snapshot):JSONObject=JSONObject()
+                .put("samples",s.count).put("totalMs",s.totalMs)
+                .put("meanMs",if(s.count>0)s.meanMs else JSONObject.NULL)
+                .put("p95UpperMs",if(s.count>0)s.percentileUpperMs(95) else JSONObject.NULL)
+                .put("maxMs",if(s.count>0)s.maxMs else JSONObject.NULL)
+                .put("bins",JSONArray(s.bins.toList()))
+            val windows=JSONArray()
+            frameOwners.values.sortedBy{it.index}.forEach { owner ->
+                val f=owner.frames.finish()
+                windows.put(JSONObject().put("role",owner.role).put("instance",owner.index)
+                    .put("frameDuration",distribution(f.total)).put("gpuDuration",distribution(f.gpu))
+                    .put("drawDuration",distribution(f.draw)).put("invalidGpu",f.invalidGpu)
+                    .put("rejectedReports",f.rejected).put("missedReports",f.missed)
+                    .put("slowFrames",f.slow).put("firstDraws",f.firstDraws).put("frozen700ms",f.frozen))
+            }
+            frameOwners.clear()
             return JSONObject().put("scope", "ACTUAL_OVERLAY_WORK_NOT_PHYSICAL_FPS")
                 .put("durationMs", elapsed).put("omittedSamples", omittedSamples).put("owners", rows)
+                .put("windowMetricsScope","ANDROID_APP_WINDOW_NOT_VIDEO_LAYER_OR_PHYSICAL_SCANOUT")
+                .put("windowFrameMetrics",windows).put("omittedFrameReports",omittedFrameReports)
         }
     }
 }
