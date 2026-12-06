@@ -22,7 +22,7 @@ def percentile(values, q):
     return sorted(values)[max(0, math.ceil(len(values)*q)-1)]
 
 def analyze(lines):
-    preflight, active, atlas, installs, seeks = {}, {}, {}, {}, {}
+    preflight, active, atlas, installs, seeks, direct = {}, {}, {}, {}, {}, {}
     samples, incomplete = [], []
     def complete(kind, identity, duration, line, extra=None):
         if duration < 0:
@@ -71,7 +71,18 @@ def analyze(lines):
                     if active.get(pid)==current: active.pop(pid,None)
         elif tag=="PitwallPlayback":
             event=fields.get("event")
-            if event=="archive-startup-begin":
+            if event=="startup-created" and fields.get("feed"):
+                key=(pid,fields["feed"])
+                if key in direct:
+                    incomplete.append({"kind":"direct-startup","identity":list(key),"reason":"superseded"})
+                direct[key]=(at,no)
+            elif event=="startup-rendered" and fields.get("feed"):
+                key=(pid,fields["feed"])
+                start=direct.pop(key,None)
+                if start and "elapsedMs" in fields:
+                    complete("player-created-to-codec",key,int(fields["elapsedMs"]),no,
+                             {"startLine":start[1]})
+            elif event=="archive-startup-begin":
                 key=(pid,fields.get("feed"),fields.get("generation"))
                 installs[key]=(at,no)
             elif event=="archive-startup-rendered":
@@ -80,7 +91,7 @@ def analyze(lines):
                 if start and "elapsedMs" in fields:
                     complete("archive-host-install-to-codec",key,int(fields["elapsedMs"]),no,
                              {"startLine":start[1]})
-            elif event=="position-discontinuity" and fields.get("seek") not in (None,"0"):
+            elif event in ("position-discontinuity","discontinuity") and fields.get("seek") not in (None,"0") and fields.get("reason")=="1":
                 key=(pid,fields.get("feed"),fields.get("seek"))
                 seeks[key]=(at,no)
             elif event=="seek-rendered":
@@ -93,6 +104,10 @@ def analyze(lines):
         incomplete.append({"kind":"composition","identity":list(key),"reason":"no unambiguous first-frame acknowledgement"})
     for key in installs:
         incomplete.append({"kind":"archive-host","identity":list(key),"reason":"no matching rendered acknowledgement"})
+    for key in direct:
+        incomplete.append({"kind":"direct-startup","identity":list(key),"reason":"no matching codec acknowledgement"})
+    for key in seeks:
+        incomplete.append({"kind":"seek","identity":list(key),"reason":"no matching seek-rendered acknowledgement"})
     by_kind=defaultdict(list)
     for sample in samples: by_kind[sample["kind"]].append(sample["elapsedMs"])
     return {"scope":"CODEC_ACKNOWLEDGEMENT_ONLY", "samples":samples, "incomplete":incomplete,

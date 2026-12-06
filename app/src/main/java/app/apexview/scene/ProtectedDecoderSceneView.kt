@@ -266,6 +266,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     // as the clear HEVC archive; the independent SurfaceView remains distinct.
     @Volatile private var codecCorrelation: SceneCodecTimestampCorrelation? = null
     private val frameDemand = SceneFrameDemand()
+    private var latchContended=false
     private val cadenceGate = SceneFrameCadenceGate()
     private val pacing = SceneFramePacing()
     private var displayClock: Choreographer? = null
@@ -284,8 +285,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 return@guarded
             }
             val hasNewVideo = frameDemand.beginFrame()
+            latchContended=false
             val measurement = draw()
             if (measurement != null) {
+                frameDemand.onDrawCompleted()
                 val submittedNewVideo = measurement.newAsyncVideo ?: hasNewVideo
                 if (submittedNewVideo) {
                     cadenceGate.onVideoDraw(frameTimeNanos)
@@ -303,6 +306,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             } else {
                 frameDemand.onDrawUnavailable(hasNewVideo)
                 pacing.onDrawUnavailable()
+                if(latchContended&&frameDemand.retryLatchContention())displayClock?.postFrameCallback(this)
                 if(!protectedOutput)onClearVideoFlowForTest?.invoke(HudVideoOutcome.DRAW_UNAVAILABLE,System.nanoTime(),refreshHz)
             }
         }
@@ -687,7 +691,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val independent = asyncInput
         val sampledAt = if (!hasFrame) 0L else if (independent != null) {
-            independent.trySample(transform) { drawVideoGl(model) }?:return null
+            independent.trySample(transform) { drawVideoGl(model) }?:run{latchContended=true;return null}
         } else {
             drawVideoGl(model)
             0L

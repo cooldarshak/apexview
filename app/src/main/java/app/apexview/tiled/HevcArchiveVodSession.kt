@@ -818,6 +818,7 @@ internal class HevcArchiveVodSession(
         val allocatedAtStart = android.os.Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()
         val gcAtStart = android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
         val batches = mutableListOf<List<ByteArray>>()
+        val preparedInputs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed?>()
         val sourceOwner = Any()
         try {
             val anchor = number
@@ -828,8 +829,22 @@ internal class HevcArchiveVodSession(
                     android.util.Log.i("ApexviewSingleDecoder",
                         "ARCHIVE_STARTUP_AHEAD_JOIN segment=$number epoch=$epoch")
                 }
-            }else fetch(number,requestedAt,sourceOwner)
+            }else {
+                // The first independent JVM reference is usually needed for
+                // geometry/certification. Move that feed-local work into
+                // capture workers on sufficiently capable devices only.
+                val firstProof=synchronized(cacheLock){initialization==null}
+                val proofHeadroom=if(firstProof&&sourceInputs.size>1&&
+                    Runtime.getRuntime().availableProcessors()>=4)
+                    nativeBudgetContext?.let{runCatching{NativeStitchingDeviceBudget.sample(it)}.getOrNull()}
+                    else null
+                val preparse=proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
+                    proofHeadroom.jvmHeadroom>=128L*1024*1024&&
+                    proofHeadroom.available-proofHeadroom.threshold>=128L*1024*1024
+                fetch(number,requestedAt,sourceOwner,prepareReference=preparse)
+            }
             batches += fetched.map { it.bytes }
+            preparedInputs.addAll(fetched.map{it.prepared})
             startAheadDuringProof(number,epoch,fetched)
             // Each finished feed is inspected while slower feeds are still
             // downloading. Whole-fragment validation remains mandatory.
@@ -902,7 +917,7 @@ internal class HevcArchiveVodSession(
                         checkOpen(); initialization?.retain()
                     } else null
                     try {
-                        if (!nativeClear.candidate) NativeClearArchiveBridge.Produced(HevcClearCmafGridComposer.compose(request))
+                        if (!nativeClear.candidate) NativeClearArchiveBridge.Produced(HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs))
                         else {
                             val timeout = ArchiveBufferPolicy.nativeJobTimeoutMs(groups[number].startUs / 1_000L,
                                 groups[number].durationUs / 1_000L, nativeDemand, android.os.SystemClock.elapsedRealtime())
@@ -910,7 +925,7 @@ internal class HevcArchiveVodSession(
                                 nativeClear.compose(request, prior,
                                     foreground = Thread.currentThread().name != "ApexviewVodWarm",
                                     timeoutMs = timeout, retainNativeArchiveMedia = true) {
-                                    HevcClearCmafGridComposer.compose(request)
+                                    HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs)
                                 }
                             if (expectedInit == null) compose(null)
                             else expectedInit.withReadOnlyBytes { compose(it) }
@@ -1174,15 +1189,19 @@ internal class HevcArchiveVodSession(
             val retryable = root !is IllegalArgumentException && root !is IllegalStateException && CaptureFailure.from(root).retryable
             throw ArchiveVodMediaException("Archive segment $number: $message", retryable, root)
         } finally {
+            preparedInputs.forEach{it?.close()}
             batches.forEach { batch -> batch.forEach { it.fill(0) } }
             app.apexview.MediaMemoryAccounting.process.record(sourceOwner, app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)
         }
     }
 
-    private data class FetchedFeed(val bytes:ByteArray,val inspected:HevcClearCmafGridComposer.InspectedMedia,val inspectMs:Long)
-    private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any): List<FetchedFeed> {
+    private data class FetchedFeed(val bytes:ByteArray,val inspected:HevcClearCmafGridComposer.InspectedMedia,
+                                   val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null)
+    private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
+                      prepareReference:Boolean=false): List<FetchedFeed> {
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
+        val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
         val batch = ArchiveFetchBatch<FetchedFeed>(lane, sourceInputs.size)
         val fragmentBudget=if(lane===fetchers)reuseBudget()else 0L
@@ -1267,6 +1286,7 @@ internal class HevcArchiveVodSession(
             // finish. Cancellation may wipe retained peers but never this
             // worker's still-inspected array.
             var published=false
+            var proof:HevcClearCmafGridComposer.PreparedFeed?=null
             val inspectionOwner=Any()
             app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
                 app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes.size.toLong())
@@ -1286,20 +1306,27 @@ internal class HevcArchiveVodSession(
                     finiteReuse?.rememberFragment(reuseKey,bytes,
                         freshUntil-android.os.SystemClock.elapsedRealtime(),fragmentBudget,cacheTicket)
                 }
+                if(prepareReference&&lane===fetchers){
+                    proof=sourceInitialization.read{inits->
+                        HevcClearCmafGridComposer.prepareFeed(HevcClearCmafGridComposer.Feed(
+                            inits[i],listOf(bytes),input.label,validatedInitializations[i],listOf(inspected)),i)
+                    }
+                }
                 val inspectMs=(System.nanoTime()-inspectStart)/1_000_000L
                 synchronized(retained) {
                     if (aborted.get() || closed || Thread.currentThread().isInterrupted)
                         throw IOException("Archive session closed")
                     retained += bytes
+                    proof?.let{retainedProofs.add(it)}
                     // Charge actual fetched arrays until compose consumes or transfers them.
                     app.apexview.MediaMemoryAccounting.process.record(sourceOwner,
                         app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,
                         retained.sumOf { it.size.toLong() })
                     published=true
                 }
-                FetchedFeed(bytes,inspected,inspectMs)
+                FetchedFeed(bytes,inspected,inspectMs,proof)
             }finally{
-                if(!published)bytes.fill(0)
+                if(!published){proof?.close();bytes.fill(0)}
                 app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
                     app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
             }
@@ -1326,6 +1353,8 @@ internal class HevcArchiveVodSession(
             aborted.set(true)
             batch.cancel()
             synchronized(retained) {
+                retainedProofs.forEach{it.close()}
+                retainedProofs.clear()
                 retained.forEach { it.fill(0) }
                 retained.clear()
                 app.apexview.MediaMemoryAccounting.process.record(sourceOwner,

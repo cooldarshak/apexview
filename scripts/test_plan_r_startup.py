@@ -18,6 +18,18 @@ class StartupEvidenceTest(unittest.TestCase):
         self.assertTrue(all(x["physicalPresentation"]=="NOT_MEASURED" for x in result["samples"]))
         self.assertFalse(result["statistics"]["archive-host-install-to-codec"]["p99Qualified"])
 
+    def test_direct_and_seek_callbacks_are_not_physical_evidence(self):
+        lines=[
+            "12-06 09:03:18.000 1 1 I PitwallPlayback: feed=5 uptimeMs=100 event=startup-created createdMs=100",
+            "12-06 09:03:18.900 1 1 I PitwallPlayback: feed=5 uptimeMs=1000 event=startup-rendered elapsedMs=900",
+            "12-06 09:03:19.000 1 1 I PitwallPlayback: feed=5 event=discontinuity reason=1 seek=1",
+            "12-06 09:03:19.300 1 1 I PitwallPlayback: feed=5 event=seek-rendered seek=1 elapsedMs=300",
+        ]
+        result=analyze(lines)
+        self.assertEqual(["player-created-to-codec","committed-seek-to-codec"],
+                         [x["kind"] for x in result["samples"]])
+        self.assertEqual([900,300],[x["elapsedMs"] for x in result["samples"]])
+
     def test_superseded_generation_cannot_claim_new_frame(self):
         lines=[
             "12-06 09:03:18.000 1 1 I ApexviewSingleDecoder: F1_STARTUP_STAGE path=CLEAR content=1 generation=1 stage=PREFLIGHT elapsedMs=0",

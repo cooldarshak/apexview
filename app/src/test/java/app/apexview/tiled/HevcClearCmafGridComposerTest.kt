@@ -132,6 +132,25 @@ class HevcClearCmafGridComposerTest {
             assertTrue(actual.contentEquals(cached))
         }
 
+        // Independently prepare each exact feed, then compose in source order.
+        val prepared=feeds.mapIndexed{index,feed->
+            HevcClearCmafGridComposer.prepareFeed(feed,index)
+        }
+        val preparedRequest=HevcClearCmafGridComposer.Request(
+            feeds=feeds,outputGrid=HevcOutputGridDimensions(2,1),
+            cells=listOf(HevcTizenGridComposer.CellSelection(0,0,0,0),
+                HevcTizenGridComposer.CellSelection(1,0,1,0)),outputTrackId=9,frameRateNumerator=25)
+        try{
+            assertTrue(prepared[0].take(feeds[0].copy(mediaFragments=feeds[0].mediaFragments.map{it.copyOf()}),0)==null)
+            assertTrue(prepared[0].take(feeds[0],1)==null)
+            val pipelined=HevcClearCmafGridComposer.compose(preparedRequest,preparedFeeds=prepared)
+            try{
+                assertTrue(output.initializationSegment.contentEquals(pipelined.initializationSegment))
+                assertTrue(output.mediaFragments.zip(pipelined.mediaFragments).all{(left,right)->left.contentEquals(right)})
+                assertTrue(prepared[0].take(feeds[0],0)==null)
+            }finally{pipelined.initializationSegment.fill(0);pipelined.mediaFragments.forEach{it.fill(0)}}
+        }finally{prepared.forEach{it.close()}}
+
         System.getenv("PITWALL_GB_CMAF_INPUT_DIR")?.let { path ->
             exportFixture(File(path), feeds, output)
         }

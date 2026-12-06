@@ -11,11 +11,13 @@ internal class SceneFrameDemand {
     private var coalescedPending = false
     private var consumedSinceNs = 0L
     private var consumedCoalesced = false
+    private var contentionRetries=0
     // Multiple latched images can collapse into one display submission. This
     // measures coalescing, not codec drops or physical SurfaceFlinger loss.
     private var coalescedVideoArrivals = 0L
 
     fun videoArrived(nowNs: Long = 0L): Boolean {
+        contentionRetries=0
         if (videoPending) { coalescedVideoArrivals++; coalescedPending = true } else pendingSinceNs = nowNs
         videoPending = true
         return requestDraw()
@@ -60,6 +62,17 @@ internal class SceneFrameDemand {
         }
     }
 
+    /** A busy independent latch is not a broken EGL surface. Permit two
+     * extra vsync callbacks, preserving picture demand and never spinning
+     * while a platform call remains blocked. The next real latch notification
+     * resets the budget. */
+    fun retryLatchContention():Boolean{
+        if(contentionRetries>=2)return false
+        contentionRetries++
+        return requestDraw()
+    }
+    fun onDrawCompleted(){contentionRetries=0}
+
     /** Old input pixels cannot satisfy a new atlas epoch; preserve the posted callback. */
     fun discardPendingVideo() { videoPending = false; pendingSinceNs = 0L; coalescedPending = false }
 
@@ -72,5 +85,6 @@ internal class SceneFrameDemand {
         discardPendingVideo()
         consumedSinceNs = 0L
         consumedCoalesced = false
+        contentionRetries=0
     }
 }

@@ -4097,9 +4097,12 @@ class AppState(
                         selected.filter { it in tiles }.forEach { it.feed.player.playWhenReady = playing }
                 }
             }
-            if (useExistingBackend && compositionDiagnosticOwner.isOwner(diagnosticGeneration))
+            if (useExistingBackend && compositionDiagnosticOwner.isOwner(diagnosticGeneration)){
+                // A real protected/growing offer cannot inherit a clear atlas
+                // owner or its immutable source mapping.
+                if(singleDecoderSceneActive)stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
                 startRollingArchiveSingleDecoderComposition(contentId, attempt)
-            else if (retryableFailure && compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
+            }else if (retryableFailure && compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
                 val originalIds = selected.map { it.id }
                 android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_RETRY requested=AUTO attempt=${attempt + 1} delayMs=${500L * (attempt + 1)}")
@@ -4887,6 +4890,19 @@ class AppState(
     private fun feedLimitNote(limit: Int) = "Up to $limit feeds can be selected in this mode. Unpick one to make room."
     val roomForFeeds get() = (feedSelectionLimit - tiles.size).coerceAtLeast(0)
 
+    private fun canRetainFiniteHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null):Boolean{
+        val host=protectedCompositionHost?:return false
+        return settings.decoderMode==DecoderMode.SINGLE&&singleDecoderSceneActive&&
+            host.contentId==contentId&&host.feed.archiveSceneSession!=null&&host.feed.hasRenderedFirstFrame&&
+            !archiveCompositionStarting&&compositionHandoffOwner==null&&
+            !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
+            !replayClipRunning&&!replayClipRequested&&
+            (changedTile==null||changedTile!==host&&!changedTile.audible)&&
+            streams.size in 2..MAX_SINGLE_DECODER_FEEDS&&
+            streams.map{it.profileLabel}.distinct().size==streams.size&&
+            ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive
+    }
+
     private fun addFeeds(contentId: Long, requested: List<Channel>, fromStart: Boolean = false, added: (Tile) -> Unit = {}) {
         if (requested.isEmpty()) return
         if (roomForFeeds <= 0) {
@@ -4939,7 +4955,9 @@ class AppState(
                 ?.feed?.player?.currentPosition
             // A rejected offer leaves the working composition untouched. Change ownership only
             // after the service has supplied an actual replacement source and its join clock.
-            if (singleDecoderSceneActive) stopProtectedCompositionPresentation(keepSourceVideoDisabled = true)
+            val keepFiniteHost=canRetainFiniteHost(contentId,tiles.map{it.feed.sourceStream}+streams.map{it.second})&&
+                !(isTclG09()&&sessions[contentId]!=null&&tiles.any{it.feed.sourceStream.playerType=="player_bm"})
+            if (singleDecoderSceneActive&&!keepFiniteHost) stopProtectedCompositionPresentation(keepSourceVideoDisabled = true)
             if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             val first = tiles.isEmpty()
             val preparingSingle = decoderMode == DecoderMode.SINGLE && (tiles.isNotEmpty() || streams.size > 1)
@@ -4951,7 +4969,9 @@ class AppState(
                     replaceTvFeed(tile, sharedSession.channelStream(tile.channel, contentId))
                 }
             }
-            if (preparingSingle) tiles.forEach { it.feed.player.playWhenReady = false }
+            if (preparingSingle) tiles.forEach {
+                if(!keepFiniteHost||it!==protectedCompositionHost)it.feed.player.playWhenReady=false
+            }
             // A press conference or a show has no cars to follow: its map starts off, without
             // touching the style saved for sessions.
             if (first && pendingResume?.contentId != contentId) mapMode = if (contentId in notSessions) MapMode.OFF else savedMapMode()
@@ -5028,7 +5048,12 @@ class AppState(
         preferFastStart: Boolean = false,
     ) = makeFeed(stream, startMs, startWithVideo, preferFastStart).also { it.setBaseSpeed(playbackSpeed) }
 
-    private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false) = FeedPlayer(
+    private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false):FeedPlayer {
+        val tap=if(settings.decoderMode==DecoderMode.SINGLE&&tiles.isEmpty()&&!castPlaybackHandedOff)
+            app.apexview.tiled.DirectFiniteArchiveTap(context.applicationContext,
+                finiteArchiveMetadataReuse.scope(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty()))
+            else null
+        return FeedPlayer(
         context, stream,
         ascendon = api.ascendon.orEmpty(),
         entitlement = api.entitlement.orEmpty(),
@@ -5044,7 +5069,11 @@ class AppState(
         initialDecoderLowLatencyTrial = settings.decoderLowLatencyTrial,
         initialArchiveSoftBudgetMiB = settings.archiveSoftBudgetMiB,
         initialArchiveInFlightGuardTrial = settings.archiveInFlightGuardTrial,
+        mediaSourceDecorator=tap?.let{it::decorate},
+        manifestObserver=tap?.let{it::manifest},
+        retireMediaObserver=tap?.let{it::close},
     ).also { if (castPlaybackHandedOff) it.suspendForRemotePlayback(true) }
+    }
 
     /**
      * A second PLAY request can end the first session, so every feed of a content comes from one
@@ -5779,11 +5808,13 @@ class AppState(
                 }
             }
             if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
-            if (restartComposition) stopProtectedCompositionPresentation(keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE)
+            val keepFiniteHost=restartComposition&&canRetainFiniteHost(tile.contentId,
+                tiles.map{if(it===tile)stream else it.feed.sourceStream},tile)
+            if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE)
             val feed = newFeed(stream, start, startWithVideo = decoderMode != DecoderMode.SINGLE && !isTv)
             if (decoderMode == DecoderMode.SINGLE && tiles.size > 1) feed.setProtectedCompositionVideoRole(false, 1, 1)
-            feed.setAudible(tile.audible && !mutedAll && !castingActive)
-            feed.player.playWhenReady = playing
+            feed.setAudible(!keepFiniteHost&&tile.audible && !mutedAll && !castingActive)
+            feed.player.playWhenReady = playing&&!keepFiniteHost
             tile.feed = feed
             tile.channel = channel
             old.release()
@@ -8091,7 +8122,12 @@ class AppState(
         playbackWork.cancelRetry()
         // A preflight also owns the selected set, before a composed host exists. Cancel it
         // when a feed is removed so it cannot hand off a released player afterwards.
-        if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null)
+        val keepFiniteHost=canRetainFiniteHost(tile.contentId,
+            tiles.filter{it!==tile}.map{it.feed.sourceStream},tile)
+        if(keepFiniteHost){
+            playbackWork.cancelCapture()
+            nativeArchiveTiles=nativeArchiveTiles.filter{it!==tile}
+        }else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null)
             stopProtectedCompositionPresentation(keepSourceVideoDisabled = settings.decoderMode == DecoderMode.SINGLE)
         if (audioHint === tile) audioHint = null
         if (targetTile === tile) targetTile = null

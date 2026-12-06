@@ -103,4 +103,24 @@ class SceneFrameDemandTest {
         assertTrue(demand.beginFrame())
         assertFalse(demand.hasCoalescedPendingVideo())
     }
+    @org.junit.Test fun boundedLatchContentionKeepsPausedLayoutAndPendingPicture(){
+        val demand=SceneFrameDemand()
+        org.junit.Assert.assertTrue(demand.videoArrived(100))
+        repeat(2){
+            org.junit.Assert.assertTrue(demand.beginFrame())
+            demand.onDrawUnavailable(true)
+            org.junit.Assert.assertTrue(demand.retryLatchContention())
+        }
+        org.junit.Assert.assertTrue(demand.beginFrame())
+        demand.onDrawUnavailable(true)
+        org.junit.Assert.assertFalse(demand.retryLatchContention())
+        org.junit.Assert.assertTrue(demand.videoArrived(200))
+        org.junit.Assert.assertTrue(demand.beginFrame())
+        demand.onDrawCompleted()
+        org.junit.Assert.assertTrue(demand.requestDraw())
+        org.junit.Assert.assertFalse(demand.beginFrame())
+        demand.onDrawUnavailable(false)
+        org.junit.Assert.assertTrue(demand.retryLatchContention())
+        org.junit.Assert.assertFalse(demand.beginFrame())
+    }
 }

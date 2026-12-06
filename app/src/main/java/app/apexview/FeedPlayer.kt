@@ -140,6 +140,9 @@ class FeedPlayer(
     initialArchiveSoftBudgetMiB: Int = 55,
     initialArchiveInFlightGuardTrial: Boolean = false,
     private val offlineHudProof: Boolean = false,
+    private val mediaSourceDecorator: ((DataSource.Factory)->DataSource.Factory)? = null,
+    private val manifestObserver: ((Any?)->Unit)? = null,
+    private val retireMediaObserver: (() -> Unit)? = null,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -587,6 +590,7 @@ class FeedPlayer(
 
         MediaOriginRecovery.configure(context.applicationContext)
         val recoveryMedia = MediaOriginRecovery.Factory(http)
+        val directMedia=mediaSourceDecorator?.invoke(recoveryMedia)?:recoveryMedia
         val licenseCallback = HttpMediaDrmCallback(stream.licenseUrl, http).apply {
             setKeyRequestProperty("ascendontoken", ascendon)
             setKeyRequestProperty("entitlementtoken", entitlement)
@@ -631,7 +635,7 @@ class FeedPlayer(
         val mediaDataSourceFactory: DataSource.Factory = if (stream.allowHevcProfileProbe) {
             DataSource.Factory {
                 CmafMetadataInspectingDataSource(
-                    upstream = recoveryMedia.createDataSource(),
+                    upstream = directMedia.createDataSource(),
                     shouldCaptureInit = {
                         HevcFeedProfileCapture.shouldCaptureCmafInit(stream.profileGroup, stream.profileLabel)
                     },
@@ -658,7 +662,7 @@ class FeedPlayer(
                 )
             }
         } else {
-            recoveryMedia
+            directMedia
         }
         val sources = sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext)),
@@ -759,6 +763,7 @@ class FeedPlayer(
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                manifestObserver?.invoke(player.currentManifest)
                 if (DiagnosticLogs.recording && !loggedClock) windowStartMs()?.let { start ->
                     loggedClock = true
                     playbackEvent("clock", "windowStartUtcMs=$start reason=$reason positionMs=${player.currentPosition}")
@@ -1889,6 +1894,7 @@ class FeedPlayer(
         // The owner is terminal; repeated stop/remove/dispose must not release
         // Media3 (and its DRM session manager) a second time.
         if (!releaseGate.beginRelease()) return
+        retireMediaObserver?.invoke()
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null

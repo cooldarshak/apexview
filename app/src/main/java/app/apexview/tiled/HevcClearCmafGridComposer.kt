@@ -77,7 +77,7 @@ internal object HevcClearCmafGridComposer {
         val reusedSourceHeaders: Int = 0,
     )
 
-    private data class SourceSample(
+    internal data class SourceSample(
         val bytes: ByteArray,
         val offset: Int,
         val length: Int,
@@ -86,12 +86,12 @@ internal object HevcClearCmafGridComposer {
         val flags: Long
     )
 
-    private data class SourceFragment(
+    internal data class SourceFragment(
         val baseDecodeTime: Long,
         val samples: List<SourceSample>
     )
 
-    private data class ParsedFeed(
+    internal data class ParsedFeed(
         val track: CmafBoxInspector.TrackMetadata,
         val config: CmafBoxInspector.HevcConfiguration,
         val parameterSets: List<ByteArray>,
@@ -106,6 +106,35 @@ internal object HevcClearCmafGridComposer {
         val cmafInspectorNanos: Long,
         val nalInspectorNanos: Long,
     )
+
+    /** One-use source proof produced on its own feed worker. It is not an
+     * output certificate. The exact immutable backing/report and source index
+     * must match, and all cross-feed picture/timing/geometry checks still run. */
+    internal class PreparedFeed internal constructor(
+        private val label:String,private val index:Int,private val initDigest:String,
+        private var report:CmafBoxInspector.Report?,private var media:List<ByteArray>?,
+        private var parsed:ParsedFeed?,
+    ):AutoCloseable{
+        @Synchronized fun take(feed:Feed,feedIndex:Int):ParsedFeed?{
+            val original=media?:return null
+            val proof=parsed?:return null
+            if(index!=feedIndex||label!=feed.label||
+                initDigest!=ClearCompositionCertificates.digest(feed.initializationSegment)||
+                report!==feed.validatedInitialization||original.size!=feed.mediaFragments.size||
+                original.indices.any{original[it]!==feed.mediaFragments[it]})return null
+            media=null;report=null;parsed=null
+            return proof
+        }
+        @Synchronized override fun close(){
+            parsed?.let{HevcClearCmafGridComposer.releaseNalSpans(it)}
+            parsed=null;media=null;report=null
+        }
+    }
+
+    // Never retain the borrowed initialization backing beyond its read lease.
+    internal fun prepareFeed(feed:Feed,index:Int):PreparedFeed=
+        PreparedFeed(feed.label,index,ClearCompositionCertificates.digest(feed.initializationSegment),
+            feed.validatedInitialization,feed.mediaFragments.toList(),parseFeed(feed,index))
 
     /** A single clear source needs no stitching. Keep its bytes, after the same protection/syntax checks. */
     fun passThrough(feed: Feed, transferMediaOwnership: Boolean = false): Output {
@@ -125,7 +154,8 @@ internal object HevcClearCmafGridComposer {
         }
     }
 
-    fun compose(request: Request, reuseValidatedHeaders: Boolean = true): Output {
+    fun compose(request: Request, reuseValidatedHeaders: Boolean = true,
+                preparedFeeds:List<PreparedFeed?>?=null): Output {
         require(request.feeds.size >= 2) { "At least two clear CMAF feeds are required" }
         require(request.feeds.all { it.mediaFragments.isNotEmpty() }) {
             "Every source feed must contain at least one media fragment"
@@ -138,8 +168,11 @@ internal object HevcClearCmafGridComposer {
         val started = System.nanoTime()
         val startedCpu = android.os.Debug.threadCpuTimeNanos()
         val parsedFeeds = ArrayList<ParsedFeed>(request.feeds.size)
+        require(preparedFeeds==null||preparedFeeds.size==request.feeds.size)
         try {
-            request.feeds.forEachIndexed { index, feed -> parsedFeeds += parseFeed(feed, index) }
+            request.feeds.forEachIndexed { index, feed ->
+                parsedFeeds += preparedFeeds?.get(index)?.take(feed,index)?:parseFeed(feed,index)
+            }
         } catch (error: Throwable) {
             parsedFeeds.forEach(::releaseNalSpans)
             throw error

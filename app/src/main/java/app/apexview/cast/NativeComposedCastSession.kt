@@ -14,6 +14,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.coroutines.coroutineContext
 
 /** Decoder-free protected/live producer. The TV independently obtains its Widevine licence. */
@@ -111,46 +117,69 @@ internal class NativeComposedCastSession(
             val programmes = capture.hlsProgrammes
             val selected = feeds[initialAudioIndex]
             audio.capture(selected.manifestUrl, sourceUs, live, programmes[selected.label])
-            if (!captured) {
-                // Freeze representation identities before the receiver prepares
-                // its dynamic Period. Alternates never appear/disappear mid-load.
-                for (index in feeds.indices) {
-                    if (index == initialAudioIndex) continue
-                    coroutineContext.ensureActive()
-                    val alternate = audioTracks[index] ?: CmafCastAudio(audioReader, language, index, sidecars, { nativeRequested })
-                    try {
-                        alternate.capture(feeds[index].manifestUrl, sourceUs, live, programmes[feeds[index].label])
-                        if (alternate.compatibleWith(audio)) audioTracks[index] = alternate
-                        else { audioTracks.remove(index); alternate.close() }
-                    } catch (failure: Exception) {
-                        audioTracks.remove(index)
-                        alternate.close()
-                        coroutineContext.ensureActive()
-                        android.util.Log.i("PitwallCast", "NATIVE_AUDIO_ALTERNATE_UNAVAILABLE index=$index type=${failure.javaClass.simpleName}")
-                    }
+            // Initial audio is mandatory. Alternate tracks are independent,
+            // but the representation inventory must be frozen before LOAD.
+            // Limit concurrency on low-memory senders and do not change a
+            // current receiver's track identities during rolling publication.
+            val primary=audio
+            val headroom=nativeContext?.let{runCatching{NativeStitchingDeviceBudget.sample(it)}.getOrNull()}
+            val parallelism=if(!captured&&headroom!=null&&!headroom.lowRam&&!headroom.lowMemory&&
+                headroom.available>headroom.threshold&&headroom.jvmHeadroom>=64L*1024*1024)2 else 1
+            val lanes=Semaphore(parallelism)
+            if(!captured){
+                // Construct all owner records on the coordinator before
+                // launching any work. Session retirement still waits for gate.
+                val alternates=feeds.indices.filter{it!=initialAudioIndex}.map{index->
+                    index to (audioTracks[index]?:CmafCastAudio(audioReader,language,index,sidecars,{nativeRequested})
+                        .also{audioTracks[index]=it})
                 }
-            } else {
-                for ((index, alternate) in audioTracks) {
-                    if (index == initialAudioIndex) continue
+                val accepted=coroutineScope{
+                    alternates.map{(index,alternate)->async{
+                        lanes.withPermit{
+                            try{
+                                runInterruptible{alternate.capture(feeds[index].manifestUrl,sourceUs,live,programmes[feeds[index].label])}
+                                alternate.compatibleWith(primary)
+                            }catch(failure:Exception){
+                                coroutineContext.ensureActive()
+                                android.util.Log.i("PitwallCast","NATIVE_AUDIO_ALTERNATE_UNAVAILABLE index=$index type=${failure.javaClass.simpleName}")
+                                false
+                            }
+                        }
+                    }}.awaitAll()
+                }
+                alternates.forEachIndexed{i,(index,alternate)->
+                    if(!accepted[i]){audioTracks.remove(index);alternate.close()}
+                }
+            }else{
+                for ((index,alternate) in audioTracks){
+                    if(index==initialAudioIndex)continue
                     coroutineContext.ensureActive()
-                    try { alternate.capture(feeds[index].manifestUrl, sourceUs, live, programmes[feeds[index].label]) }
-                    catch (failure: Exception) {
+                    try{alternate.capture(feeds[index].manifestUrl,sourceUs,live,programmes[feeds[index].label])}
+                    catch(failure:Exception){
                         coroutineContext.ensureActive()
-                        if (index == selectedAudioIndex) throw failure
-                        android.util.Log.w("PitwallCast", "NATIVE_AUDIO_ALTERNATE_STALE index=$index type=${failure.javaClass.simpleName}")
+                        if(index==selectedAudioIndex)throw failure
+                        android.util.Log.w("PitwallCast","NATIVE_AUDIO_ALTERNATE_STALE index=$index type=${failure.javaClass.simpleName}")
                     }
                 }
             }
-            for (index in audioTracks.keys) {
-                val feed = feeds[index]
-                if (snapshot.actualManifests[feed.label] == ManifestProtocol.HLS && feed.label !in programmes) continue
-                val captions = textTracks.getOrPut(index) { CmafCastText(audioReader, sidecars, index, (8 / feeds.size).coerceIn(1, 4)) }
-                try {
-                    captions.capture(feed.manifestUrl, sourceUs, requireNotNull(sourceStartUs), programmes[feed.label])
-                } catch (failure: Exception) {
-                    coroutineContext.ensureActive()
-                    android.util.Log.w("PitwallCast", "NATIVE_TEXT_MANIFEST_UNAVAILABLE index=$index type=${failure.javaClass.simpleName}")
-                }
+            val captionWork=audioTracks.keys.mapNotNull{index->
+                val feed=feeds[index]
+                if(snapshot.actualManifests[feed.label]==ManifestProtocol.HLS&&feed.label !in programmes)null
+                else index to textTracks.getOrPut(index){CmafCastText(audioReader,sidecars,index,(8/feeds.size).coerceIn(1,4))}
+            }
+            val videoStart=requireNotNull(sourceStartUs)
+            coroutineScope{
+                captionWork.map{(index,captions)->async{
+                    lanes.withPermit{
+                        try{
+                            val feed=feeds[index]
+                            runInterruptible{captions.capture(feed.manifestUrl,sourceUs,videoStart,programmes[feed.label])}
+                        }catch(failure:Exception){
+                            coroutineContext.ensureActive()
+                            android.util.Log.w("PitwallCast","NATIVE_TEXT_MANIFEST_UNAVAILABLE index=$index type=${failure.javaClass.simpleName}")
+                        }
+                    }
+                }}.awaitAll()
             }
             val video = ProtectedHevcComposedDashPackageBuilder.build(window, pssh, pto, ast,
                 clearOutput = capture.clearOutput, takeOwnership = true)

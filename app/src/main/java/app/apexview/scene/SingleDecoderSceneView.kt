@@ -450,6 +450,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         codecCorrelation?.allowsAcceleratedOutput(System.nanoTime()) == true
     @Volatile private var codecCorrelation: SceneCodecTimestampCorrelation? = null
     private val frameDemand = SceneFrameDemand()
+    private var latchContended=false
     private val pacing = SceneFramePacing()
     private val cadenceGate = SceneFrameCadenceGate()
     private var senderBlankSubmitted = false
@@ -473,8 +474,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 return@guarded
             }
             val newVideo = frameDemand.beginFrame()
+            latchContended=false
             val timing = draw()
             if (timing != null) {
+                frameDemand.onDrawCompleted()
                 val videoPresented = timing.newAsyncVideo ?: (newVideo && !suppressLocalPreview())
                 if (videoPresented) cadenceGate.onVideoDraw(frameTimeNs)
                 pacing.onDisplayFrame(frameTimeNs, timing.swapNs, videoPresented, timing.glDrawNs, callbackStarted)
@@ -483,6 +486,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 // Never spin Choreographer while EGL output is unavailable.
                 frameDemand.onDrawUnavailable(newVideo)
                 pacing.onDrawUnavailable()
+                if(latchContended&&frameDemand.retryLatchContention())displayClock?.postFrameCallback(this)
             }
         }
     }
@@ -898,7 +902,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val sampledAt = try {
             if(!hasFrame||producerOnly)0L else {
                 val independent=asyncInput
-                if(independent!=null)independent.trySample(transform){drawVideoGl(model)}?:return null
+                if(independent!=null)independent.trySample(transform){drawVideoGl(model)}?:run{latchContended=true;return null}
                 else{drawVideoGl(model);0L}
             }
         } finally { Trace.endSection() }

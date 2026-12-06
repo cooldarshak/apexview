@@ -22,9 +22,9 @@ Baseline: Build 1071 (selected Android JVM proof passed), commit af7907ae47b8c2d
 |---|---|
 | R-10A | Rolling measured lead, original protected safety floor until qualified. Measure buffering and startup. |
 | R-10B | Completion-order per-feed scheduling, slow-source-first ordering, one ahead group during initial proof, existing bounded ongoing prefetch. Verify actual overlapping groups and exact target ownership. |
-| R-10C | Exact authorization-scoped finite replay source copies; direct Media3-to-capture source sharing is still unimplemented. |
+| R-10C | Exact authorization-scoped finite replay source copies; direct Media3-to-capture sharing now observes eligible finite clear source requests; protected/live or non-cacheable responses remain on the authorized network path. |
 | R-10D | Measured advancing-clock prefetch and stale-work cancellation; prove real cache hit rate. |
-| R-10E | Incremental clear CMAF framing and per-feed complete inspection overlapping other downloads. True progressive native sample composition before full validated fragment is still unimplemented. |
+| R-10E | Incremental clear CMAF framing, per-feed complete inspection and independent sample/NAL proof overlapping other downloads on admitted devices. True progressive native sample composition before full validated fragment is still unimplemented. |
 | R-10F | Exact input proof reuse, no weakened verification. |
 | R-10G | Exact retained handoff, no synchronous obsolete warmup, near-boundary wait and single decoder release gate. Existing decoder reuse decisions remain. |
 | R-10H | Server-freshness and entitlement-scoped finite metadata, never growing live or protected payload. |
@@ -37,7 +37,7 @@ Baseline: Build 1071 (selected Android JVM proof passed), commit af7907ae47b8c2d
 | R-10O | Isolated native Rust reqwest TLS client experiment. Host evidence is not Android integration or production approval. |
 | R-10P | Real negotiated HTTP 1.1/2/3 on same local TLS fixture; no fallback counted as HTTP/3. CDN/mobile device comparison outstanding. |
 | R-10Q | Exact strong-ETag, Content-Range, bounded one/two/four-range retrieval and byte digest proof. Never split an authorized media response without a verified compatible server/entity and measured benefit. |
-| R-10R | Exact single-decoder replacement clock and cache reuse. Complete uninterrupted composed-to-composed add/remove/replace is still unimplemented. |
+| R-10R | Exact single-decoder replacement clock and cache reuse. Compatible finite local add/remove/replace keeps the previous host through proof; other routes still have an explicit ownership transition. |
 | R-10S | Cached finite local seek can bypass the expensive 80 ms coalescer if no existing seek or transition. Other seeks remain exact. |
 | R-10T | Reuse of active clear relay and bounded preparation; receiver-controlled startup and protected Cast remain device acceptance. |
 | R-10U | Measured probe selection, bounded ahead fetch and exact handoff; prove total and frozen waits separately. |
@@ -71,3 +71,12 @@ For each matched workload retain all completed, failed, cancelled and incomplete
 References: https://docs.rs/crate/reqwest/0.12.28/features and https://hypercorn.readthedocs.io/en/latest/how_to_guides/configuring.html.
 
 No GPL source or dependency from Maglev is integrated. The plan remains open until all implementation gaps and required physical/CI gates are closed.
+
+
+### Consolidated follow-through after green Build 1072
+
+R-10C: the ordinary direct Media3 source now optionally captures only exact clear finite HLS initialization/fragment requests from the actual primary playlist. It never substitutes bytes for direct playback. Exact requested URI/range, original response identity and explicit freshness, same authorization scope, clear init and fragment proof, bounded headroom and a single two-entry proof queue are required. Composition still validates all media. Cache reuse may miss when the direct manifest/initialization is not observed or the CDN disallows caching; no speculative extra request is made. R-10R: a rendered finite host is retained during compatible local feed additions and non-host, non-audible removal/replacement. An absent source rectangle is not presented under a new driver label. Host/audible replacement, composed-to-single, protected/live and incompatible routes retain the existing explicit decoder transition. R-10T: independent alternate-audio and caption capture overlap on a two-permit initial protected Cast path when device memory permits; mandatory primary audio and stable receiver inventory remain unchanged. R-10O/P/Q: the registered Android workflow now runs the isolated transport proof in a separate job on the exact selected unit-only Plan R dispatch, avoiding the standalone workflow default-branch registration blocker. No transport is deployed by the benchmark.
+
+Build 1072 proved the previous exact selected JVM suite, not this source change or physical acceptance. Native partial-sample composition, uninterrupted host replacement across every route, real vendor queue causality and physical device/receiver evidence remain open.
+
+Additional implementation: first-group independent sample/NAL prevalidation moves onto bounded feed workers when device headroom permits, with a one-use proof bound to exact immutable media identities, initialization digest and source index. The initialization backing is never retained outside its read lease. Cross-feed timing, geometry, protection and Rust/JVM comparison gates are unchanged. The existing real HEVC fixture test compares pipelined output byte-for-byte. Local EGL contention retries are bounded to two vsyncs and preserve pending image demand without busy-spinning on a broken surface. The startup analyzer now includes exact direct-player created-to-codec and seek-discontinuity acknowledgements. Actual partial-mdat native composition and physical display verification are not established by these changes.
