@@ -139,10 +139,12 @@ class ProductionWiringTests(unittest.TestCase):
         viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
         owner = contents("app/src/main/java/app/apexview/CompositionDiagnosticOwner.kt")
         self.assertIn("private val compositionDiagnosticOwner = CompositionDiagnosticOwner()", app)
-        self.assertEqual(
-            2,
-            app.count("if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) return")
-        )
+        finite = app.split("private fun startArchiveSingleDecoderComposition(", 1)[1].split("private fun startRollingArchiveSingleDecoderComposition(", 1)[0]
+        rolling = app.split("private fun startRollingArchiveSingleDecoderComposition(", 1)[1].split("private fun startTvLiveCompositionIfEligible(", 1)[0]
+        self.assertIn("if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) return", finite)
+        self.assertIn("val rolledBack=rollingRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)", rolling)
+        self.assertIn("if(rolledBack==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return", rolling)
+        self.assertIn("rollingRollbackGeneration=compositionDiagnosticOwner.recoverAfterRollback(diagnosticGeneration)", rolling)
         self.assertIn("compositionDiagnosticOwner.invalidate()", app)
         remove = app.split("    fun remove(tile: Tile) {", 1)[1].split("\n    fun stopAll()", 1)[0]
         self.assertIn("invalidateCompositionDiagnostic()", remove)
