@@ -28,6 +28,38 @@ class HevcPictureSequenceAlignerTest {
         assertEquals(11_520L, result.offsetsByFeed["data"]!!.offsetMillis)
     }
 
+    @Test fun progressivePictureCacheRequiresExactCompleteProofAndSourceOwners() {
+        val windows = listOf(window("main",50_000L,0,0L),window("driver",50_000L,12,576_000L))
+        val prefix = HevcPictureSequenceAligner.align(windows)
+        val complete = HevcPictureSequenceAligner.align(windows)
+        assertTrue(prefix.compatible && complete.compatible)
+        val match = prefix.matches.first()
+        val owners = listOf(Any(),Any())
+        var retired = 0
+        val value=AutoCloseable{retired++}
+        val cache=ProtectedProgressivePictureCache<Any,AutoCloseable>(2,100)
+        try {
+            assertTrue(cache.add(0L,match,prefix,owners,7L,60L,value,2))
+            assertFalse(cache.add(1L,prefix.matches[1],prefix,owners,7L,60L,AutoCloseable{},2))
+            assertNull(cache.take(0L,complete.matches.first(),complete,listOf(owners.first(),Any()),7L))
+            assertNull(cache.take(0L,complete.matches.first(),complete,owners,8L))
+            val changed=HevcPictureSequenceAligner.align(listOf(windows.first(),
+                window("driver",50_000L,12,577_000L)))
+            assertTrue(changed.compatible)
+            assertNull(cache.take(0L,changed.matches.first(),changed,owners,7L))
+            val taken=checkNotNull(cache.take(0L,complete.matches.first(),complete,owners,7L))
+            assertTrue(taken.value===value)
+            assertEquals(2,taken.slices)
+            assertEquals(0,retired)
+            taken.value.close()
+            assertEquals(1,retired)
+            assertNull(cache.take(0L,match,prefix,owners,7L))
+            assertTrue(cache.add(1L,prefix.matches[1],prefix,owners,7L,60L,AutoCloseable{retired++},2))
+        } finally {cache.close()}
+        assertEquals(2,retired)
+        assertFalse(cache.hasCapacity)
+    }
+
     @Test fun rejectsVariableTimestampOffsetAcrossMatchedPictures() {
         val master = window("main", 50_000L, 0, 0L)
         val shifted = window(

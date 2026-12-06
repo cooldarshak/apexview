@@ -55,6 +55,7 @@ internal object PlanRProduction {
         private var networkOverlapMs=0L
         private var protectedProgressiveFragments=0L
         private var protectedProgressiveSlices=0L
+        private var protectedProgressivePictures=0L
         private var nativeFallbacks=0L
         private var rangeProofs=0L
         private var rangeDeclined=0L
@@ -94,8 +95,12 @@ internal object PlanRProduction {
                 networkProgressiveProofs++;networkEarlyPictures+=earlyPictures;networkOverlapMs+=overlapMs
             }
         }
-        @Synchronized fun protectedProgressive(slices:Int){
-            if(slices>0){protectedProgressiveFragments++;protectedProgressiveSlices+=slices}
+        @Synchronized fun protectedProgressive(slices:Int,pictures:Int=0){
+            if(slices>0&&pictures>=0){
+                protectedProgressiveFragments++
+                protectedProgressiveSlices+=slices
+                protectedProgressivePictures+=pictures
+            }
         }
         @Synchronized fun nativeFallback(){nativeFallbacks++}
         @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
@@ -120,6 +125,7 @@ internal object PlanRProduction {
             .put("networkEarlyPictures",networkEarlyPictures).put("networkOverlapMs",networkOverlapMs)
             .put("protectedProgressiveFragments",protectedProgressiveFragments)
             .put("protectedProgressiveSlices",protectedProgressiveSlices)
+            .put("protectedProgressivePictures",protectedProgressivePictures)
             .put("nativeFallbacks",nativeFallbacks)
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)

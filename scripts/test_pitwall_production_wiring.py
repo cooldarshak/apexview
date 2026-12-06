@@ -801,6 +801,23 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("protectedLiveDashSource = previousProtected",install)
         self.assertLess(install.index("player.prepare()"),install.index("previousProtected?.release()"))
 
+    def test_plan_r_progressive_aligned_picture_plans_require_full_proof(self):
+        prefix="app/src/main/java/app/apexview/tiled/"
+        cache=contents(prefix+"ProtectedProgressivePictureCache.kt")
+        self.assertIn("entry.match!=match||entry.offsets!=proof.offsetsByFeed",cache)
+        self.assertIn("owners.indices.any{owners[it]!==entry.owners[it]}",cache)
+        self.assertIn("entry.epoch!=epoch",cache)
+        self.assertIn("HevcPictureSequenceAligner.isAuthentic(proof)",cache)
+        self.assertIn("bytes !in 1..(maxBytes-used)",cache)
+        protected=contents(prefix+"ProtectedHevcLiveComposition.kt")
+        self.assertIn("arrivedByLabel[label]=committed to bytes.size",protected)
+        self.assertIn("if(active()&&networkPending()&&!rejected",protected)
+        self.assertIn("native.matchedSlices==picture.contributions.size",protected)
+        self.assertIn("earlyPictures?.take(buffers.first().picture.sequenceSampleOrdinal,match,proof,buffers,nativeEpoch)",protected)
+        self.assertIn("val earlyGeometryMatches=directNative&&earlyGeometry?.matches",protected)
+        self.assertIn("nativePlan.matchedMaps+earlyPictureCount == composedSamples.size",protected)
+        self.assertIn("earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)",protected)
+
     def test_plan_r_protected_prefix_candidates_require_exact_complete_group(self):
         prefix="app/src/main/java/app/apexview/tiled/"
         extractor=contents(prefix+"ProtectedHevcCmafSampleExtractor.kt")

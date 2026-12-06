@@ -508,7 +508,18 @@ internal object ProtectedHevcLiveComposition {
     /** The last published, verified output placement. No media or DRM bytes. */
     private data class ProgressiveGeometry(val epoch:Long,
         val sourceSets:List<List<ByteArray>>,val outputSets:List<ByteArray>,
-        val destinations:List<List<Pair<Int,Int>>>)
+        val destinations:List<List<Pair<Int,Int>>>,
+        val outputSps:HevcParameterSets.SpsMetadata,
+        val outputPps:HevcParameterSets.PpsMetadata,
+        val outputTileStarts:List<Int>,
+        val fullColumns:Int?,
+        val mixedCells:List<HevcTizenGridComposer.CellSelection>?) {
+        fun matches(epoch:Long,sets:List<ByteArray>,starts:List<Int>,columns:Int?,
+                    cells:List<HevcTizenGridComposer.CellSelection>?):Boolean =
+            this.epoch==epoch&&outputSets.size==sets.size&&
+                outputSets.indices.all{outputSets[it].contentEquals(sets[it])}&&
+                outputTileStarts==starts&&fullColumns==columns&&mixedCells==cells
+    }
 
     private class EarlyAlignedPreparation(
         private val session: Session,
@@ -525,6 +536,9 @@ internal object ProtectedHevcLiveComposition {
         private val declined=mutableSetOf<String>()
         private val attemptedAt=mutableMapOf<String,Int>()
         private val committedByLabel=mutableMapOf<String,Int>()
+        // Publish actual read progress before entering the shared composer
+        // monitor. A waiting last-feed callback must not look like pending I/O.
+        private val arrivedByLabel=java.util.concurrent.ConcurrentHashMap<String,Pair<Int,Int>>()
         private val trial=app.apexview.PlanRProduction.current
         private val geometry=session.progressiveGeometry?.takeIf{
             trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
@@ -534,10 +548,12 @@ internal object ProtectedHevcLiveComposition {
         private val reservation=geometry?.let{
             session.nativeContext?.let{context->NativeStitchingDeviceBudget.sample(context)}
                 ?.takeUnless{it.lowRam||it.lowMemory||NativeStitchingDeviceBudget.observePressure(it)}
-                ?.let{SpeculativeMemoryAdmission.process.tryReserve(16L*1024*1024,SpeculativeMemoryAdmission.limit(it))}
+                ?.let{SpeculativeMemoryAdmission.process.tryReserve(24L*1024*1024,SpeculativeMemoryAdmission.limit(it))}
         }
         private val earlyNative=if(reservation!=null&&geometry!=null)
             NativeProtectedPlan.EarlySlices(geometry.sourceSets,geometry.outputSets) else null
+        private val earlyPictures=ProtectedProgressivePictureCache<BufferedPicture,ProtectedHevcPictureComposer.PlannedPicture>()
+        private var lastAlignedCount=0
         override val acceptsPrefixes get()=earlyNative!=null&&app.apexview.PlanRProduction.current===trial
         private var closed = false
         private fun current(): Boolean = !closed && !session.retired &&
@@ -546,7 +562,9 @@ internal object ProtectedHevcLiveComposition {
                 session.feeds.getValue(session.labels[i]).sourceRevision == revisions[i]
             }
 
-        override fun prefix(label:String,bytes:ByteArray,committed:Int):Unit=synchronized(ProtectedHevcLiveComposition){
+        override fun prefix(label:String,bytes:ByteArray,committed:Int){
+            arrivedByLabel[label]=committed to bytes.size
+            synchronized(ProtectedHevcLiveComposition){
             // Opt-in, steady, already-proven native representation only.
             // Optional failures use the original complete-response proof.
             val g=geometry?:return@synchronized
@@ -588,15 +606,86 @@ internal object ProtectedHevcLiveComposition {
                 }
                 val ready=requireNotNull(prefix)
                 ready.cursor.advance(committed,ready.builder::accept)
+                stageAlignedPictures()
             }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
             catch(error:RuntimeException){
                 prefixes.remove(label)?.close()
                 declined+=label
                 cache.clear()
+                earlyPictures.close()
             }catch(error:LinkageError){
                 prefixes.remove(label)?.close()
                 declined+=label
                 cache.clear()
+                earlyPictures.close()
+            }
+            }
+        }
+
+        /** Stage complete borrowed output pictures, not merely individual
+         * slice headers. A prefix alignment can change when the full windows
+         * arrive; the final proof must identify every exact same owner and
+         * offset before a staged plan can transfer to the fragment writer. */
+        private fun networkPending()=arrivedByLabel.values.any{it.first<it.second}
+
+        private fun stageAlignedPictures(){
+            val g=geometry?:return
+            if(!earlyPictures.hasCapacity||!acceptsPrefixes||!current()||
+                session.nativeEpoch.get()!=g.epoch||session.nativeHeaderRejected||
+                !session.nativeHeaderRequested||!networkPending())return
+            try{
+            val windows=session.labels.map{label->
+                val pictures=prepared[label]?.window?.pictures?:prefixes[label]?.builder?.picturesForAlignment()
+                    ?:return
+                HevcPictureSequenceAligner.FeedWindow(label,
+                    requireNotNull(session.feeds.getValue(label).track?.timescale),pictures)
+            }
+            val available=windows.minOf{it.samples.size}
+            // Amortize prefix alignment and cap work performed in a read callback.
+            if(available<MIN_ALIGN_PICTURES||available<lastAlignedCount+MIN_ALIGN_PICTURES)return
+            lastAlignedCount=available
+            fun active()=current()&&acceptsPrefixes&&session.nativeEpoch.get()==g.epoch&&
+                session.nativeHeaderRequested&&!session.nativeHeaderRejected
+                val proof=HevcPictureSequenceAligner.align(windows,MIN_ALIGN_PICTURES,"Protected prefix alignment")
+                if(!proof.compatible||!HevcPictureSequenceAligner.isAuthentic(proof))return
+                var attempted=0
+                for(match in proof.matches){
+                    if(!active()||!networkPending()||!earlyPictures.hasCapacity||attempted>=8)break
+                    val ordinal=match.sampleEvidenceByFeed.getValue(session.labels.first()).sequenceSampleOrdinal
+                    if(ordinal<=session.lastComposedMasterSequenceOrdinal||earlyPictures.contains(ordinal))continue
+                    val buffers=session.labels.map{label->
+                        val evidence=match.sampleEvidenceByFeed.getValue(label)
+                        prepared[label]?.window?.buffers?.get(evidence.sequenceSampleOrdinal)
+                            ?:prefixes[label]?.builder?.pictureAt(evidence.sequenceSampleOrdinal)
+                            ?:return
+                    }
+                    // Check the conservative borrowed output size before any
+                    // speculative work. Source arrays retain their existing owner.
+                    if(buffers.sumOf{it.sampleBytes.size.toLong()}>8L*1024*1024)continue
+                    val inputs=session.labels.mapIndexed{index,label->
+                        asFeedSample(session,label,index,buffers[index],g.outputTileStarts)
+                    }
+                    attempted++
+                    var rejected=false
+                    val native=NativeProtectedPlan(g.outputSets,::active,{rejected=true},direct=true,earlySlices=earlyNative)
+                    val picture=ProtectedHevcPictureComposer.plan(inputs,g.outputSps,g.outputPps,
+                        context="Protected progressive aligned picture",alignmentProof=proof,
+                        fullPictureColumns=g.fullColumns,mixedCells=g.mixedCells,nativePlan=native)
+                    var admitted=false
+                    try{
+                        if(active()&&networkPending()&&!rejected&&native.matchedMaps==1&&native.matchedBatches==1&&
+                            native.matchedSlices==picture.contributions.size&&native.matchedSlices>0){
+                            admitted=earlyPictures.add(ordinal,match,proof,buffers,g.epoch,
+                                picture.payload.size.toLong(),picture,native.matchedSlices)
+                        }
+                    }finally{if(!admitted)picture.close()}
+                }
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:RuntimeException){
+                // Optional prefix proof is not a full media rejection.
+                earlyPictures.close()
+            }catch(_:LinkageError){
+                earlyPictures.close()
             }
         }
 
@@ -612,12 +701,13 @@ internal object ProtectedHevcLiveComposition {
                 val staged=prefixes.remove(item.label)
                 val stagedWindow=staged?.use{
                     if(it.cursor.matchesComplete(item.bytes,item.report))it.builder.finish(it.cursor.info)
-                    else {earlyNative?.clear();null}
+                    else {earlyNative?.clear();earlyPictures.close();null}
                 }
                 val window=stagedWindow?:prepareMediaFragment(state, item.bytes, item.report, ::current)
                 try {
                     requireCaptureCurrent(::current)
                     prepared[item.label] = Candidate(item, window)
+                    stageAlignedPictures()
                 } catch (error: Throwable) {
                     window.close()
                     throw error
@@ -648,7 +738,9 @@ internal object ProtectedHevcLiveComposition {
                 // passed the strict extractor and the final identity check.
                 session.labels.forEach { prepared.getValue(it).window.commit(session) }
                 tryCompose(session, earlyNative=earlyNative.takeIf{acceptsPrefixes&&
-                    geometry?.epoch==session.nativeEpoch.get()}, earlyTrial=trial) {
+                    geometry?.epoch==session.nativeEpoch.get()}, earlyTrial=trial,
+                    earlyPictures=earlyPictures.takeIf{acceptsPrefixes&&geometry?.epoch==session.nativeEpoch.get()},
+                    earlyGeometry=geometry) {
                     !session.retired && isCurrent()
                 }
                 session.lastFailure?.let { throw PermanentCaptureException("Protected composition rejected: $it") }
@@ -672,8 +764,10 @@ internal object ProtectedHevcLiveComposition {
                     prepared.values.forEach { it.window.close() }
                     prepared.clear()
                 }finally{
-                    earlyNative?.clear()
-                    reservation?.close()
+                    try{earlyPictures.close()}finally{
+                        earlyNative?.clear()
+                        reservation?.close()
+                    }
                 }
             }
         }
@@ -950,6 +1044,8 @@ internal object ProtectedHevcLiveComposition {
         private var visited = 0
         private var transferred = false
         private var ownedBytes=0L
+        fun picturesForAlignment():List<HevcPictureSequenceAligner.PictureSample> = currentPictures.toList()
+        fun pictureAt(ordinal:Long):BufferedPicture?=currentBuffers[ordinal]
         fun accept(fragmentInfo:ProtectedHevcCmafSampleExtractor.ExtractedFragmentInfo,
                    sample:ProtectedHevcCmafSampleExtractor.ExtractedSample) {
             check(!transferred)
@@ -1119,8 +1215,19 @@ internal object ProtectedHevcLiveComposition {
         }
     }
 
+    private fun asFeedSample(session:Session,label:String,index:Int,buffered:BufferedPicture,
+                             outputTileStarts:List<Int>)=ProtectedHevcPictureComposer.FeedSample(
+        feedId=label,sampleBytes=buffered.sampleBytes,track=buffered.track,fragment=buffered.fragment,
+        sampleIndex=buffered.picture.sampleIndex,sourceTileIndex=session.sourceTileIndices[index],
+        destinationAddress=outputTileStarts[index],pocTracker=buffered.pocTrackerBefore.fork(),
+        noRaslOutputFlag=buffered.noRaslOutputFlag,
+        sequenceSampleOrdinal=buffered.picture.sequenceSampleOrdinal,
+        fragmentBaseDecodeTimeTicks=buffered.picture.fragmentBaseDecodeTimeTicks)
+
     private fun tryCompose(session: Session, earlyNative:NativeProtectedPlan.EarlySlices?=null,
                            earlyTrial:app.apexview.PlanRProduction.Trial?=null,
+                           earlyPictures:ProtectedProgressivePictureCache<BufferedPicture,ProtectedHevcPictureComposer.PlannedPicture>?=null,
+                           earlyGeometry:ProgressiveGeometry?=null,
                            isCurrent:()->Boolean={true}) {
         if(session.retired)return
         requireCaptureCurrent(isCurrent)
@@ -1470,6 +1577,12 @@ internal object ProtectedHevcLiveComposition {
                 direct = directNative, earlySlices=earlyNative)
             }
             else null
+        val fullColumns=if(session.fullPictures&&mixedPlan==null)gridColumns else null
+        val earlyGeometryMatches=directNative&&earlyGeometry?.matches(nativeEpoch,
+            listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
+            outputTileStarts,fullColumns,mixedPlan?.cells)==true
+        var earlyPictureCount=0
+        var earlyPictureSlices=0
         var nativeHeaderMatched = false
         var unpublished: ProtectedHevcCmafFragmentWriter.Owned? = null
         try {
@@ -1482,7 +1595,7 @@ internal object ProtectedHevcLiveComposition {
                 // native/JVM work and publish it to a retired session.
                 check(!session.retired){"Protected composition selection retired"}
                 requireCaptureCurrent(isCurrent)
-                val feedSamples = session.labels.mapIndexed { feedIndex, label ->
+                val buffers = session.labels.map { label ->
                     val evidence = match.sampleEvidenceByFeed[label]
                         ?: throw IllegalArgumentException("alignment proof omitted feed " + label)
                     val buffered = session.feeds.getValue(label).picturesByOrdinal[
@@ -1495,23 +1608,20 @@ internal object ProtectedHevcLiveComposition {
                             evidence.fragmentBaseDecodeTimeTicks) {
                         "retained sample does not match the exact aligner fragment evidence"
                     }
-                    ProtectedHevcPictureComposer.FeedSample(
-                        feedId = label,
-                        sampleBytes = buffered.sampleBytes,
-                        track = buffered.track,
-                        fragment = buffered.fragment,
-                        sampleIndex = buffered.picture.sampleIndex,
-                        sourceTileIndex = session.sourceTileIndices[feedIndex],
-                        destinationAddress = outputTileStarts[feedIndex],
-                        pocTracker = buffered.pocTrackerBefore.fork(),
-                        noRaslOutputFlag = buffered.noRaslOutputFlag,
-                        sequenceSampleOrdinal = buffered.picture.sequenceSampleOrdinal,
-                        fragmentBaseDecodeTimeTicks =
-                            buffered.picture.fragmentBaseDecodeTimeTicks
-                    )
+                    buffered
                 }
-                val composed = ProtectedHevcPictureComposer.plan(
-                    feeds = feedSamples,
+                val staged=if(earlyGeometryMatches&&nativeEnabled()&&
+                    app.apexview.PlanRProduction.current===earlyTrial)
+                    earlyPictures?.take(buffers.first().picture.sequenceSampleOrdinal,match,proof,buffers,nativeEpoch)
+                    else null
+                val composed=if(staged!=null){
+                    earlyPictureCount++
+                    earlyPictureSlices+=staged.slices
+                    staged.value
+                }else ProtectedHevcPictureComposer.plan(
+                    feeds = session.labels.mapIndexed{index,label->
+                        asFeedSample(session,label,index,buffers[index],outputTileStarts)
+                    },
                     outputSps = outputSps,
                     outputPps = outputPps,
                     outputNalLengthSize = 4,
@@ -1593,13 +1703,15 @@ internal object ProtectedHevcLiveComposition {
             requireCaptureCurrent(isCurrent)
             val fragmentWriteElapsedMs = (System.nanoTime() - fragmentWriteStartedNs) / 1_000_000L
             val nativeComplete = nativePlan != null && nativeEnabled() && nativeHeaderMatched &&
-                nativePlan.matchedSlices > 0 && nativePlan.matchedMaps == composedSamples.size &&
-                (!directNative || nativePlan.matchedBatches == composedSamples.size)
+                nativePlan.matchedSlices+earlyPictureSlices > 0 &&
+                nativePlan.matchedMaps+earlyPictureCount == composedSamples.size &&
+                (!directNative || nativePlan.matchedBatches+earlyPictureCount == composedSamples.size)
             if (nativePlan != null) android.util.Log.i("ApexviewSingleDecoder",
                 "GB_PROTECTED_PLANNING matchedSlices=${nativePlan.matchedSlices} " +
                     "matchedMaps=${nativePlan.matchedMaps} batches=${nativePlan.matchedBatches} " +
                     "fallback=${session.nativeHeaderRejected} direct=$directNative " +
-                    "nativeComputationComplete=$nativeComplete earlyNativeSlices=${nativePlan.earlyMatchedSlices}")
+                    "nativeComputationComplete=$nativeComplete earlyNativeSlices=${nativePlan.earlyMatchedSlices+earlyPictureSlices} " +
+                    "earlyAlignedPictures=$earlyPictureCount")
             val durationTicks = composedSamples.fold(0L) { total, sample ->
                 Math.addExact(total, sample.durationTicks)
             }
@@ -1670,12 +1782,14 @@ internal object ProtectedHevcLiveComposition {
                 session.progressiveGeometry=ProgressiveGeometry(nativeEpoch,
                     configs.map{it.rawVpsNals+it.rawSpsNals+it.rawPpsNals},
                     listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
-                    destinations.map{it.sortedBy{entry->entry.second}})
+                    destinations.map{it.sortedBy{entry->entry.second}},
+                    outputSps,outputPps,outputTileStarts.toList(),fullColumns,mixedPlan?.cells?.toList())
             }
             session.lastNativePublication = nativeComplete && nativeEnabled() && directNative
-            if(session.lastNativePublication && nativePlan!=null && nativePlan.earlyMatchedSlices>0 &&
+            if(session.lastNativePublication && nativePlan!=null &&
+                nativePlan.earlyMatchedSlices+earlyPictureSlices>0 &&
                 app.apexview.PlanRProduction.current===earlyTrial)
-                earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices)
+                earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)
             android.util.Log.i("ApexviewSingleDecoder",
                 "GB_PROTECTED_PUBLICATION requested=${if (session.nativeHeaderRequested) "RUST" else "JVM"} " +
                     "actualComputation=${if (nativeComplete && nativeEnabled() && directNative) "RUST" else "JVM"} " +
