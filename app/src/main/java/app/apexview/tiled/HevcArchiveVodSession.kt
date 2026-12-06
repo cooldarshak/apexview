@@ -1131,6 +1131,9 @@ internal class HevcArchiveVodSession(
             // finish. Cancellation may wipe retained peers but never this
             // worker's still-inspected array.
             var published=false
+            val inspectionOwner=Any()
+            app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
+                app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes.size.toLong())
             try{
                 if(aborted.get()||closed||Thread.currentThread().isInterrupted)throw IOException("Archive session closed")
                 val inspectStart=System.nanoTime()
@@ -1149,7 +1152,11 @@ internal class HevcArchiveVodSession(
                     published=true
                 }
                 FetchedFeed(bytes,inspected,inspectMs)
-            }finally{if(!published)bytes.fill(0)}
+            }finally{
+                if(!published)bytes.fill(0)
+                app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
+                    app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
+            }
         } }
             val result = try {
                 batch.awaitAll { ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime()) }

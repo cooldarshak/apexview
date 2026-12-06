@@ -292,6 +292,17 @@ jobs:
             --tests app.apexview.tiled.ClearCompactAtlasTrialTest \
             --tests app.apexview.CompositionDiagnosticOwnerTest \
             --tests app.apexview.tiled.ArchiveCompositionStartupTest \
+            --tests app.apexview.DirectSurfaceRecoveryTest \
+            --tests app.apexview.AdaptivePlaybackCadenceTest \
+            --tests app.apexview.scene.SceneFrameCadenceGateTest \
+            --tests app.apexview.OriginRecoveryGateTest \
+            --tests app.apexview.OriginRecoveryDataSourceTest \
+            --tests app.apexview.tiled.CmafHttpReaderTest \
+            --tests app.apexview.tiled.ArchiveFetchBatchTest \
+            --tests app.apexview.tiled.FiniteArchiveMetadataReuseTest \
+            --tests app.apexview.tiled.RollingStartupLeadTest \
+            --tests app.apexview.tiled.ClearCompositionCertificatesTest \
+            --tests app.apexview.tiled.ArchiveSegmentDeliveryTest \
             --tests app.apexview.scene.ProducerRetirementTest \
             --tests app.apexview.cast.GoogleReceiverStatsGateTest \
             --tests app.apexview.OvertakeEngineTest \

@@ -62,6 +62,12 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     }
     @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long){
         if(epoch!=generation||ttl<=0)return
+        if(value.tags.any{it.startsWith("#EXT-X-SESSION-KEY:")||
+            (it.startsWith("#EXT-X-KEY:")&&!it.contains("METHOD=NONE"))})return
+        if(value is HlsMultivariantPlaylist && value.sessionKeyDrmInitData.isNotEmpty())return
+        if(value is HlsMediaPlaylist && value.segments.any{it.drmInitData!=null||
+            it.fullSegmentEncryptionKeyUri!=null||it.initializationSegment?.drmInitData!=null||
+            it.initializationSegment?.fullSegmentEncryptionKeyUri!=null})return
         // Master parsing context is part of the key. A growing playlist is
         // never admitted, even if a caller accidentally attempts to publish it.
         val weight=when(value){
@@ -78,6 +84,9 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     }
     @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long){
         if(epoch!=generation||ttl<=0||bytes.size !in 1..64*1024)return
+        // Fail closed even if protection metadata was outside the parsed track.
+        if((0..bytes.size-4).any{i->bytes[i]==112.toByte()&&bytes[i+1]==115.toByte()&&
+            bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return
         prune()
         inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL)))?.bytes?.fill(0)
         while(inits.size>8){
@@ -91,6 +100,8 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
          * freshness stay on the original network path. Respect Age. */
         fun freshness(headers:Map<String,List<String>>):Long{
             fun header(name:String)=headers.entries.filter{it.key.equals(name,ignoreCase=true)}.flatMap{it.value}
+            if(header("Vary").flatMap{it.split(',')}.any{it.trim().lowercase(java.util.Locale.ROOT) !in
+                setOf("accept-encoding","user-agent","ascendontoken","entitlementtoken")})return 0L
             val directives=header("Cache-Control").flatMap{it.split(',')}.map{it.trim()}
             if(directives.any{it.substringBefore('=').equals("no-cache",true)||it.substringBefore('=').equals("no-store",true)})return 0L
             if(header("Pragma").any{it.contains("no-cache",true)})return 0L

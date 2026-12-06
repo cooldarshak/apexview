@@ -47,7 +47,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null) {
     private data class Offer(val feed: F1DashFeedCapture.Feed, val uri: Uri, val format: Format?, val master: HlsMultivariantPlaylist?, val audioGroupId: String? = null, val subtitleGroupId: String? = null)
     private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report,
-                       val reuseTtlMs:Long=0L)
+                       val reuseExpiresMs:Long=0L)
     private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long)
     private val pendingFiniteMetadata=LinkedHashMap<FiniteArchiveMetadataReuse.PlaylistKey,PendingPlaylist>()
     private fun publishFiniteMetadata(){
@@ -62,7 +62,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         initializations.values.forEach{init->
             if(init.report.tracks.isNotEmpty()&&init.report.tracks.none{it.encrypted})
                 reuse.rememberInit(FiniteArchiveMetadataReuse.InitKey(init.uri.toString(),init.offset,init.length),
-                    init.bytes,init.reuseTtlMs)
+                    init.bytes,init.reuseExpiresMs-now)
         }
     }
     private val reader = CmafHttpReader(factory)
@@ -931,7 +931,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val report = CmafBoxInspector.inspect(bytes)
             if (report.errors.isNotEmpty() || !report.initializationSegmentPresent) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF initialization")
             initializations.put(offer.feed.label, Init(uri, map.byteRangeOffset, map.byteRangeLength, bytes, report,
-                response?.metadataTtlMs?:0L))?.bytes?.fill(0)
+                response?.metadataTtlMs?.takeIf{it>0}?.let{android.os.SystemClock.elapsedRealtime()+it}?:0L))?.bytes?.fill(0)
             return initializations.getValue(offer.feed.label)
         } catch (error: Throwable) { bytes.fill(0); throw error }
     }
