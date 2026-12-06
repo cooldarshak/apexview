@@ -11,6 +11,12 @@ internal class CmafStreamingFraming(private val limit:Int){
     private var remaining=0L
     private var toEnd=false
     private var consumed=0L
+    private var prefixEligible=true
+    private var moofs=0
+    /** Provisional allocation extent, NOT proof of EOF or sample validity.
+     * A trailing box or size-to-EOF header invalidates the candidate. */
+    var declaredTerminalMdatExtent:Int?=null
+        private set
     private fun u32(at:Int):Long{
         var value=0L
         for(i in at until at+4)value=(value shl 8) or (header[i].toInt() and 255).toLong()
@@ -28,6 +34,12 @@ internal class CmafStreamingFraming(private val limit:Int){
                 remaining-=count;consumed+=count;at+=count
                 continue
             }
+            if(declaredTerminalMdatExtent!=null){
+                // We have already consumed the entire candidate mdat.
+                // More bytes invalidate the terminal-box assumption.
+                declaredTerminalMdatExtent=null
+                prefixEligible=false
+            }
             val count=minOf(headerSize-filled,end-at)
             bytes.copyInto(header,filled,at,at+count)
             at+=count;filled+=count;consumed+=count
@@ -42,7 +54,16 @@ internal class CmafStreamingFraming(private val limit:Int){
             if(!toEnd){
                 require(size>=headerSize&&size-headerSize<=limit-consumed){"Invalid CMAF box extent"}
                 remaining=size-headerSize
-            }
+                if(prefixEligible){
+                    when(String(header,4,4,Charsets.ISO_8859_1)){
+                        "moof"->{moofs++;if(moofs!=1)prefixEligible=false}
+                        "moov"->prefixEligible=false
+                        "mdat"->if(moofs==1)
+                            declaredTerminalMdatExtent=(consumed+remaining).toInt()
+                        else prefixEligible=false
+                    }
+                }
+            }else prefixEligible=false
             filled=0;headerSize=8
         }
     }

@@ -131,6 +131,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             var active: ByteArray? = null
             var total = 0
             var eof = false
+            var provisionalCopyBytes = 0L
+            var attemptedDeclaredExtent = false
             try {
                 while (!eof) {
                     // One-byte overflow probe even at an exact chunk/budget boundary.
@@ -159,6 +161,65 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     }
                     if (used > 0) chunks.add(block) else block.fill(0)
                     active = null
+                    // Chunked HTTP can still carry a fully declared terminal
+                    // CMAF mdat. Its bounded extent is sufficient to allocate
+                    // a provisional exact owner, not to accept the response.
+                    // Only a real EOF plus the ordinary full-fragment proof
+                    // may make staged protected plans reusable.
+                    val extent=framing?.declaredTerminalMdatExtent
+                    if(!eof&&!attemptedDeclaredExtent&&protectedPrefix!=null&&
+                        extent!=null&&extent.toLong() in (total.toLong()+1L)..limit.toLong()){
+                        attemptedDeclaredExtent=true
+                        val candidate=ByteArray(extent)
+                        active=candidate
+                        var copied=0
+                        for(chunk in chunks){
+                            val amount=minOf(chunk.size,total-copied)
+                            chunk.copyInto(candidate,copied,0,amount)
+                            copied+=amount
+                            chunk.fill(0)
+                        }
+                        chunks.clear()
+                        check(copied==total)
+                        provisionalCopyBytes+=copied.toLong()
+                        protectedPrefix.invoke(candidate,total)
+                        while(total<candidate.size){
+                            if(Thread.currentThread().isInterrupted)
+                                throw java.io.InterruptedIOException("CMAF read cancelled")
+                            val count=source.read(candidate,total,candidate.size-total)
+                            if(count<=0||count>candidate.size-total)
+                                throw PermanentCaptureException("Declared CMAF mdat was truncated or made no progress")
+                            observe(candidate,total,count)
+                            total+=count
+                            protectedPrefix.invoke(candidate,total)
+                        }
+                        val probe=ByteArray(1)
+                        var transferredProbe=false
+                        try{
+                            if(Thread.currentThread().isInterrupted)
+                                throw java.io.InterruptedIOException("CMAF read cancelled")
+                            val extra=source.read(probe,0,1)
+                            if(extra==C.RESULT_END_OF_INPUT){
+                                finishFraming()
+                                verifyDeferred(candidate,candidate.size)
+                                val response=Response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness())
+                                active=null
+                                return response
+                            }
+                            if(extra!=1||total==limit)
+                                throw PermanentCaptureException("CMAF response exceeds its capture limit or made no progress")
+                            // A trailing box is legal for the complete path.
+                            // Keep every received byte. The later independent
+                            // proof sees a different array identity, discards
+                            // prefix candidates, and uses complete validation.
+                            observe(probe,0,1)
+                            chunks.add(candidate)
+                            active=null
+                            chunks.add(probe)
+                            transferredProbe=true
+                            total++
+                        }finally{if(!transferredProbe)probe.fill(0)}
+                    }
                 }
                 finishFraming()
                 if (length != C.LENGTH_UNSET.toLong() && total.toLong() != length) {
@@ -168,7 +229,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 // Removing it from the cleanup list prevents wiping the caller's data.
                 if (chunks.size == 1 && chunks[0].size == total) {
                     verifyDeferred(chunks.single(),total)
-                    return Response(source.uri ?: uri, chunks.removeAt(0), metadataTtlMs = remainingFreshness())
+                    return Response(source.uri ?: uri, chunks.removeAt(0), provisionalCopyBytes, remainingFreshness())
                 }
                 val complete = ByteArray(total)
                 var copied = 0
@@ -179,7 +240,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 }
                 try{
                     verifyDeferred(complete,total)
-                    return Response(source.uri ?: uri, complete, copied.toLong(), remainingFreshness())
+                    return Response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness())
                 }catch(error:Exception){complete.fill(0);throw error}
             } finally {
                 // Clear transient ciphertext after both successful handoff and

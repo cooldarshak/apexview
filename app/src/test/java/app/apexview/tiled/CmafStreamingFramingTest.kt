@@ -19,6 +19,32 @@ class CmafStreamingFramingTest{
             parser.finish()
         }
     }
+    @Test fun declaredExtentIsProvisionalAndTrailingDataInvalidatesIt(){
+        val parser=CmafStreamingFraming(100)
+        val headers=box(12,"moof")+ByteArray(4)+box(24,"mdat")
+        parser.accept(headers,0,headers.size)
+        assertEquals(36,parser.declaredTerminalMdatExtent)
+        parser.accept(ByteArray(16),0,16)
+        parser.finish()
+        assertEquals(36,parser.declaredTerminalMdatExtent)
+        val tail=box(8,"free")
+        parser.accept(tail,0,1)
+        assertNull(parser.declaredTerminalMdatExtent)
+        parser.accept(tail,1,7)
+        parser.finish()
+    }
+    @Test fun provisionalExtentRequiresOneMoofAndDeclaredMdat(){
+        for(headers in listOf(
+            box(24,"mdat"),
+            box(8,"moov")+box(8,"moof")+box(24,"mdat"),
+            box(8,"moof")+box(8,"moof")+box(24,"mdat"),
+            box(8,"moof")+box(0,"mdat")
+        )){
+            val parser=CmafStreamingFraming(100)
+            parser.accept(headers,0,headers.size)
+            assertNull(parser.declaredTerminalMdatExtent)
+        }
+    }
     @Test fun badSizeAndTruncationFailClosed(){
         val invalid=CmafStreamingFraming(16)
         assertThrows(IllegalArgumentException::class.java){invalid.accept(box(7,"moof"),0,8)}

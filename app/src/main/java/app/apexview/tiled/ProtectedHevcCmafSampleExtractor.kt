@@ -196,8 +196,10 @@ internal object ProtectedHevcCmafSampleExtractor {
 
     /** Only a complete moof followed by a declared terminal mdat is eligible.
      * No unreceived bytes are used as box headers, aux records or NAL syntax.
-     * Unknown-length, external-aux, size-to-EOF and other shapes use the
-     * unchanged complete-fragment path. */
+     * A chunked response may supply a provisional array from a bounded
+     * declared mdat extent; the reader still requires real EOF for the same
+     * array to reach complete validation. External-aux, size-to-EOF and
+     * unsupported shapes use the unchanged complete-fragment path. */
     fun openPrefix(initializationSegment: ByteArray, mediaFragment: ByteArray, committed: Int,
                    validatedConfiguration: CmafBoxInspector.HevcConfiguration,
                    isCurrent: () -> Boolean): PrefixExtraction? {

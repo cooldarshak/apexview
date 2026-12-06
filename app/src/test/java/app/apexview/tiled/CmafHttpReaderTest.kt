@@ -93,6 +93,59 @@ class CmafHttpReaderTest {
         assertEquals(original.size.toLong(),response.coalescedCopyBytes)
     }
 
+    private fun boxHeader(size:Int,type:String)=java.nio.ByteBuffer.allocate(8)
+        .putInt(size).put(type.toByteArray(Charsets.ISO_8859_1)).array()
+    private fun declaredMedia()=boxHeader(8,"moof")+boxHeader(96*1024+8,"mdat")+
+        ByteArray(96*1024){(it*31).toByte()}
+
+    @Test fun unknownProtectedLengthStagesExactOwnerBeforeEof(){
+        val original=declaredMedia()
+        val prefixes=mutableListOf<Int>()
+        var owner:ByteArray?=null
+        val response=reader(original,C.LENGTH_UNSET.toLong()).read(uri,original.size,
+            validateContainerFraming=true,protectedPrefix={bytes,committed->
+                if(owner==null)owner=bytes
+                org.junit.Assert.assertSame(owner,bytes)
+                prefixes+=committed
+            })
+        assertArrayEquals(original,response.bytes)
+        org.junit.Assert.assertSame(owner,response.bytes)
+        org.junit.Assert.assertTrue(prefixes.any{it<original.size})
+        assertEquals(original.size,prefixes.last())
+        org.junit.Assert.assertTrue(response.coalescedCopyBytes in 1L until original.size.toLong())
+    }
+
+    @Test fun trailingBoxRejectsProvisionalIdentityWithoutLosingBytes(){
+        val original=declaredMedia()+boxHeader(8,"free")
+        var owner:ByteArray?=null
+        val response=reader(original,C.LENGTH_UNSET.toLong()).read(uri,original.size,
+            validateContainerFraming=true,protectedPrefix={bytes,_->owner=bytes})
+        assertArrayEquals(original,response.bytes)
+        org.junit.Assert.assertNotNull(owner)
+        org.junit.Assert.assertNotSame(owner,response.bytes)
+        assertArrayEquals(ByteArray(requireNotNull(owner).size),owner)
+    }
+
+    @Test fun truncatedDeclaredExtentWipesProvisionalOwner(){
+        val original=declaredMedia()
+        var owner:ByteArray?=null
+        assertThrows(PermanentCaptureException::class.java){
+            reader(original.copyOf(48*1024),C.LENGTH_UNSET.toLong()).read(uri,original.size,
+                validateContainerFraming=true,protectedPrefix={bytes,_->owner=bytes})
+        }
+        org.junit.Assert.assertNotNull(owner)
+        assertArrayEquals(ByteArray(requireNotNull(owner).size),owner)
+    }
+
+    @Test fun sizeToEofRemainsOnCompletePath(){
+        val original=boxHeader(8,"moof")+boxHeader(0,"mdat")+ByteArray(96*1024)
+        var calls=0
+        val response=reader(original,C.LENGTH_UNSET.toLong()).read(uri,original.size,
+            validateContainerFraming=true,protectedPrefix={_,_->calls++})
+        assertEquals(0,calls)
+        assertArrayEquals(original,response.bytes)
+    }
+
     @Test fun bothKnownLengthAndUnknownLengthRejectTruncationAndZeroProgress() {
         val content = byteArrayOf(1, 2, 3, 4, 5)
         assertThrows(PermanentCaptureException::class.java) {
