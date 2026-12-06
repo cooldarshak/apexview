@@ -98,6 +98,70 @@ class CmafHttpReaderTest {
     private fun declaredMedia()=boxHeader(8,"moof")+boxHeader(96*1024+8,"mdat")+
         ByteArray(96*1024){(it*31).toByte()}
 
+    private class RecordingProgressive:ProgressiveReadObserver{
+        var owner:ByteArray?=null
+        var committed=0
+        var declined=false
+        var nonZeroAtDecline=false
+        override fun buffer(bytes:ByteArray){
+            org.junit.Assert.assertNull(owner)
+            owner=bytes
+        }
+        override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
+            org.junit.Assert.assertSame(owner,bytes)
+            assertEquals(committed,offset)
+            org.junit.Assert.assertTrue(count>0&&arrivedAt>0)
+            committed+=count
+        }
+        override fun decline(){
+            if(!declined)nonZeroAtDecline=owner?.any{it!=0.toByte()}==true
+            declined=true
+        }
+    }
+
+    @Test fun unknownClearLengthTransfersExactProgressiveOwnerAfterEof(){
+        val original=declaredMedia()
+        val observer=RecordingProgressive()
+        val response=reader(original,C.LENGTH_UNSET.toLong()).read(uri,original.size,
+            validateClearFraming=true,progressive=observer)
+        org.junit.Assert.assertSame(observer.owner,response.bytes)
+        assertEquals(original.size,observer.committed)
+        org.junit.Assert.assertFalse(observer.declined)
+        assertArrayEquals(original,response.bytes)
+    }
+
+    @Test fun unknownClearTrailingBoxDeclinesBeforeWipingProvisionalOwner(){
+        val original=declaredMedia()+boxHeader(8,"free")
+        val observer=RecordingProgressive()
+        val response=reader(original,C.LENGTH_UNSET.toLong()).read(uri,original.size,
+            validateClearFraming=true,progressive=observer)
+        org.junit.Assert.assertTrue(observer.declined&&observer.nonZeroAtDecline)
+        org.junit.Assert.assertNotSame(observer.owner,response.bytes)
+        assertArrayEquals(ByteArray(requireNotNull(observer.owner).size),observer.owner)
+        assertArrayEquals(original,response.bytes)
+    }
+
+    @Test fun unknownClearTruncationDeclinesBeforeWipingProvisionalOwner(){
+        val original=declaredMedia()
+        val observer=RecordingProgressive()
+        assertThrows(PermanentCaptureException::class.java){
+            reader(original.copyOf(48*1024),C.LENGTH_UNSET.toLong()).read(uri,original.size,
+                validateClearFraming=true,progressive=observer)
+        }
+        org.junit.Assert.assertTrue(observer.declined&&observer.nonZeroAtDecline)
+        assertArrayEquals(ByteArray(requireNotNull(observer.owner).size),observer.owner)
+    }
+
+    @Test fun unknownClearSizeToEofDeclinesWithoutBorrowingUnboundedOwner(){
+        val original=boxHeader(8,"moof")+boxHeader(0,"mdat")+ByteArray(96*1024)
+        val observer=RecordingProgressive()
+        val response=reader(original,C.LENGTH_UNSET.toLong()).read(uri,original.size,
+            validateClearFraming=true,progressive=observer)
+        org.junit.Assert.assertTrue(observer.declined)
+        org.junit.Assert.assertNull(observer.owner)
+        assertArrayEquals(original,response.bytes)
+    }
+
     @Test fun unknownProtectedLengthStagesExactOwnerBeforeEof(){
         val original=declaredMedia()
         val prefixes=mutableListOf<Int>()

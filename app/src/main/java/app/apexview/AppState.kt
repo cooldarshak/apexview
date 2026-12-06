@@ -9167,8 +9167,88 @@ class AppState(
 
     fun remove(tile: Tile) {
         if(tile !in tiles)return
+        val host=protectedCompositionHost
+        val hostFeed=host?.feed
+        val session=hostFeed?.archiveSceneSession
+        val survivor=tiles.singleOrNull{it!==tile}
+        val survivorFeed=survivor?.feed
+        val origin=session?.archiveStartTimeMs
+        // Removing the finite atlas owner normally retires the sole decoder
+        // before the surviving parked programme has a timeline. For an exact
+        // local two-to-one transition, stage only a silent non-video candidate.
+        if(settings.decoderMode==DecoderMode.SINGLE&&singleDecoderSceneActive&&
+            host===tile&&hostFeed?.hasRenderedFirstFrame==true&&observedActiveVideoDecoders==1&&
+            survivor!=null&&survivorFeed?.isParkedArchiveProgramme==true&&survivor in nativeArchiveTiles&&
+            origin!=null&&origin>0L&&!archiveCompositionStarting&&compositionHandoffOwner==null&&
+            !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
+            !replayClipRunning&&!replayClipRequested){
+            val exactHost=requireNotNull(host)
+            val exactHostFeed=requireNotNull(hostFeed)
+            val exactSurvivorFeed=requireNotNull(survivorFeed)
+            val selection=tiles.map{Triple(it.id,it.feed,it.channel)}
+            val quality=qualityFor(survivor)
+            task("Removing feed",playbackOffer=true){
+                fun currentRemoval()=selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&
+                    protectedCompositionHost===exactHost&&exactHost.feed===exactHostFeed&&exactHostFeed.archiveSceneSession===session&&
+                    survivor.feed===exactSurvivorFeed&&qualityFor(survivor)==quality&&
+                    settings.decoderMode==DecoderMode.SINGLE&&!archiveCompositionStarting&&compositionHandoffOwner==null&&
+                    !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
+                    !replayClipRunning&&!replayClipRequested
+                if(!currentRemoval())return@task
+                var candidate:FeedPlayer?=null
+                try{
+                    val readyCandidate=try{
+                    val next=newFeed(exactSurvivorFeed.sourceStream,exactHostFeed.player.currentPosition.coerceAtLeast(0L),
+                        startWithVideo=false,preferFastStart=survivor.contentId in knownArchiveContentIds)
+                    candidate=next
+                    next.player.playWhenReady=false
+                    next.setAudible(false)
+                    next.setProtectedCompositionVideoRole(false,1,1)
+                    val prepared=kotlinx.coroutines.withTimeoutOrNull(2_000L){
+                        while(true){
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if(!currentRemoval())throw kotlinx.coroutines.CancellationException("Feed removal superseded")
+                            if(next.player.playerError!=null)return@withTimeoutOrNull false
+                            val start=next.windowStartMs()
+                            if(start!=null)return@withTimeoutOrNull start==origin&&!next.player.isCurrentMediaItemLive
+                            kotlinx.coroutines.delay(25L)
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        false
+                    }==true
+                    if(!currentRemoval())return@task
+                    if(prepared&&next.player.playerError==null){
+                        next.player.seekTo(exactHostFeed.player.currentPosition.coerceAtLeast(0L))
+                        next
+                    }else null
+                    }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                    catch(error:Exception){
+                        android.util.Log.w("PitwallPlayback","REMOVE_OPTIONAL_PREPARATION_DECLINED type=${error.javaClass.simpleName}")
+                        null
+                    }
+                    if(!currentRemoval())return@task
+                    // An optional preparation failure must not cancel a valid
+                    // removal. Do not catch/redo the actual ownership commit.
+                    if(readyCandidate!=null)
+                        removeCommitted(tile,survivor to readyCandidate,cancelOffer=false)
+                    else removeCommitted(tile,cancelOffer=false)
+                }finally{
+                    candidate?.takeIf{survivor.feed!==it}?.let{unused->
+                        retirePlaybackOwners(listOf(unused),{it.release()}){error->
+                            android.util.Log.w("PitwallPlayback","REMOVE_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                        }
+                    }
+                }
+            }
+            return
+        }
+        removeCommitted(tile)
+    }
+
+    private fun removeCommitted(tile:Tile,preparedSurvivor:Pair<Tile,FeedPlayer>?=null,cancelOffer:Boolean=true){
+        if(tile !in tiles)return
         endArrange()
-        playbackWork.cancelOffer()
+        if(cancelOffer)playbackWork.cancelOffer()
         // Even a failed/finished preflight with no active job can have a terminal
         // diagnostic. Removing a feed changes ownership unconditionally.
         invalidateCompositionDiagnostic()
@@ -9182,19 +9262,26 @@ class AppState(
             nativeArchiveTiles=nativeArchiveTiles.filter{it!==tile}
         }else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null)
             stopProtectedCompositionPresentation(keepSourceVideoDisabled = settings.decoderMode == DecoderMode.SINGLE,
-                restoreOnly=tiles.filter{it!==tile}.toSet())
+                restoreOnly=tiles.filter{it!==tile&&it!==preparedSurvivor?.first}.toSet())
         if (audioHint === tile) audioHint = null
         if (targetTile === tile) targetTile = null
         tileMenu = null
         tile.layoutMotion?.cancel()
         tile.feed.release()
         tiles.remove(tile)
+        // Only after the old video owner is retired may a prepared ordinary
+        // programme replace its parked source and receive the video role.
+        preparedSurvivor?.let{(survivor,prepared)->
+            check(survivor in tiles)
+            survivor.feed.release()
+            survivor.feed=prepared
+        }
         if (tiles.isEmpty()) {
             stopAll()
             return
         }
         if (focusTileId == tile.id) focusTileId = null
-        if (tile.audible) setAudio(tiles.first())
+        if (tile.audible||preparedSurvivor!=null) setAudio(tiles.first())
         if (bigTileId == tile.id) bigTileId = null
         leaderTile()?.contentId?.takeIf { it != timingContentId }?.let(::loadTiming)
         // The rest close up to fill the space.

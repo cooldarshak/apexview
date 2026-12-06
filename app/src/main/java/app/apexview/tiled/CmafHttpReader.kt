@@ -12,7 +12,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
 
     fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
              speculative: Boolean = false, cacheMetadata: Boolean = false,
-             validateClearFraming:Boolean=false, progressive:ProgressiveNetworkCapture.Feed?=null,
+             validateClearFraming:Boolean=false, progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
              protectedPrefix:((ByteArray,Int)->Unit)?=null): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -27,7 +27,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
     fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false,
              cacheMetadata: Boolean = false,validateClearFraming:Boolean=false,
-             progressive:ProgressiveNetworkCapture.Feed?=null,
+             progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
              protectedPrefix:((ByteArray,Int)->Unit)?=null): Response {
         val uri = spec.uri
@@ -38,7 +38,10 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         require(limit > 0) { "CMAF capture budget must be positive" }
         val planRTrial=app.apexview.PlanRProduction.current
         if(validateClearFraming&&!speculative&&planRTrial!=null)
-            PlanRRangeReader.tryRead(factory,spec,limit,cacheMetadata,planRTrial)?.let{return it}
+            PlanRRangeReader.tryRead(factory,spec,limit,cacheMetadata,planRTrial)?.let{
+                progressive?.decline()
+                return it
+            }
         val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
             else factory.createDataSource()
         try {
@@ -126,13 +129,15 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             // Unknown-length source: collect bounded chunks, then copy each
             // byte once into the final response. No repeated full-buffer growth
             // or duplicate ByteArrayOutputStream.toByteArray clone.
-            progressive?.decline()
+            // Do not decline a clear prefix merely because the transport is
+            // chunked. The bounded top-level extent may identify its owner.
             val chunks = ArrayList<ByteArray>()
             var active: ByteArray? = null
             var total = 0
             var eof = false
             var provisionalCopyBytes = 0L
             var attemptedDeclaredExtent = false
+            var provisionalTransferred=false
             try {
                 while (!eof) {
                     // One-byte overflow probe even at an exact chunk/budget boundary.
@@ -164,10 +169,10 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     // Chunked HTTP can still carry a fully declared terminal
                     // CMAF mdat. Its bounded extent is sufficient to allocate
                     // a provisional exact owner, not to accept the response.
-                    // Only a real EOF plus the ordinary full-fragment proof
-                    // may make staged protected plans reusable.
+                    // Both clear and protected candidates need actual EOF
+                    // plus their ordinary complete-fragment proof.
                     val extent=framing?.declaredTerminalMdatExtent
-                    if(!eof&&!attemptedDeclaredExtent&&protectedPrefix!=null&&
+                    if(!eof&&!attemptedDeclaredExtent&&(protectedPrefix!=null||progressive!=null&&validateClearFraming)&&
                         extent!=null&&extent.toLong() in (total.toLong()+1L)..limit.toLong()){
                         attemptedDeclaredExtent=true
                         val candidate=ByteArray(extent)
@@ -182,16 +187,21 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         chunks.clear()
                         check(copied==total)
                         provisionalCopyBytes+=copied.toLong()
-                        protectedPrefix.invoke(candidate,total)
+                        val arrivedAt=System.nanoTime()
+                        progressive?.buffer(candidate)
+                        progressive?.read(candidate,0,total,arrivedAt)
+                        protectedPrefix?.invoke(candidate,total)
                         while(total<candidate.size){
                             if(Thread.currentThread().isInterrupted)
                                 throw java.io.InterruptedIOException("CMAF read cancelled")
                             val count=source.read(candidate,total,candidate.size-total)
                             if(count<=0||count>candidate.size-total)
                                 throw PermanentCaptureException("Declared CMAF mdat was truncated or made no progress")
+                            val readAt=System.nanoTime()
                             observe(candidate,total,count)
+                            progressive?.read(candidate,total,count,readAt)
                             total+=count
-                            protectedPrefix.invoke(candidate,total)
+                            protectedPrefix?.invoke(candidate,total)
                         }
                         val probe=ByteArray(1)
                         var transferredProbe=false
@@ -204,10 +214,15 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                                 verifyDeferred(candidate,candidate.size)
                                 val response=Response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness())
                                 active=null
+                                provisionalTransferred=true
                                 return response
                             }
                             if(extra!=1||total==limit)
                                 throw PermanentCaptureException("CMAF response exceeds its capture limit or made no progress")
+                            // Revoke the clear reader before the old owner can
+                            // be wiped. No speculative result from a shorter
+                            // candidate can reach the complete-input path.
+                            progressive?.decline()
                             // A trailing box is legal for the complete path.
                             // Keep every received byte. The later independent
                             // proof sees a different array identity, discards
@@ -243,10 +258,12 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     return Response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness())
                 }catch(error:Exception){complete.fill(0);throw error}
             } finally {
-                // Clear transient ciphertext after both successful handoff and
-                // exceptions. Never clear the final caller-owned response.
-                active?.fill(0)
-                chunks.forEach { it.fill(0) }
+                // Stop native readers before clearing any borrowed owner.
+                // A provisional owner transfers only after exact actual EOF.
+                try{if(!provisionalTransferred)progressive?.decline()}finally{
+                    active?.fill(0)
+                    chunks.forEach { it.fill(0) }
+                }
             }
         } finally { runCatching { source.close() } }
     }

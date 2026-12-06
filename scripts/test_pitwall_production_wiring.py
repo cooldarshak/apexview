@@ -553,6 +553,16 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ADDITION_STAGED_RELEASE_FAILED",add)
         remove=state.split("fun remove(tile: Tile)",1)[1].split("fun stopAll()",1)[0]
         self.assertIn("if(tile !in tiles)return",remove)
+        self.assertIn("survivorFeed?.isParkedArchiveProgramme==true",remove)
+        self.assertIn("start==origin&&!next.player.isCurrentMediaItemLive",remove)
+        self.assertIn("next.setProtectedCompositionVideoRole(false,1,1)",remove)
+        self.assertIn("removeCommitted(tile,survivor to readyCandidate,cancelOffer=false)",remove)
+        self.assertIn("REMOVE_OPTIONAL_PREPARATION_DECLINED",remove)
+        self.assertLess(remove.index("REMOVE_OPTIONAL_PREPARATION_DECLINED"),remove.index("removeCommitted(tile,survivor to readyCandidate"))
+        committed=remove.split("private fun removeCommitted(",1)[1]
+        self.assertLess(committed.index("tile.feed.release()"),committed.index("survivor.feed=prepared"))
+        self.assertLess(committed.index("survivor.feed.release()"),committed.index("survivor.feed=prepared"))
+        self.assertIn("REMOVE_STAGED_RELEASE_FAILED",remove)
         self.assertIn("remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff",remove)
         self.assertLess(remove.index("if (stillSingle()) {"),remove.index("sessions.remove(remaining.contentId)"))
         self.assertIn("if (it !== directPreview", add)
@@ -619,7 +629,10 @@ class ProductionWiringTests(unittest.TestCase):
         benchmark = contents(prefix + "PlanRProductionBenchmark.kt")
         self.assertIn('if(!row.optBoolean("matchedRoute"))"INCONCLUSIVE_ROUTE"', benchmark)
         self.assertIn('steadyDelta.optLong("protocolMatchedRequests")>0', benchmark)
-        self.assertIn('steadyDelta.optLong("networkProgressiveProofs")>0L', benchmark)
+        qualification=contents(prefix+"PlanRBenchmarkQualification.kt")
+        self.assertIn('"networkProgressiveProofs" to "MEASURED_NETWORK_PREFIX"',qualification)
+        self.assertIn("for((key,label) in evidence)if(steady(key)>0L)return label",qualification)
+        self.assertIn('{key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)}',benchmark)
         self.assertIn("if(start>=0&&end>=start)end-start else -1", benchmark)
 
     def test_plan_r_layout_and_actual_overlay_evidence(self):
@@ -978,7 +991,15 @@ class ProductionWiringTests(unittest.TestCase):
         for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
             self.assertIn("tx.prefix(",contents(prefix+name))
         benchmark=contents("app/src/main/java/app/apexview/PlanRProductionBenchmark.kt")
-        self.assertIn('steadyDelta.optLong("protectedProgressiveFragments")>0L',benchmark)
+        qualification=contents("app/src/main/java/app/apexview/PlanRBenchmarkQualification.kt")
+        self.assertIn('"protectedProgressiveFragments" to "MEASURED_PROTECTED_NATIVE_PREFIX"',qualification)
+        self.assertIn("for((key,label) in evidence)if(steady(key)>0L)return label",qualification)
+        self.assertIn('{key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)}',benchmark)
+        self.assertIn("(protectedPrefix!=null||progressive!=null&&validateClearFraming)",reader)
+        self.assertIn("progressive?.buffer(candidate)",reader)
+        self.assertIn("progressive?.read(candidate,total,count,readAt)",reader)
+        self.assertIn("provisionalTransferred=true",reader)
+        self.assertLess(reader.index("if(!provisionalTransferred)progressive?.decline()"),reader.index("active?.fill(0)"))
 
     def test_plan_r_early_protected_feed_preparation_is_transactional(self):
         prefix="app/src/main/java/app/apexview/tiled/"

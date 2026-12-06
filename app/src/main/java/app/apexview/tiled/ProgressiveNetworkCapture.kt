@@ -6,11 +6,22 @@ import app.apexview.PlanRProduction
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** The reader transfers only an exact bounded owner and committed byte
+ * prefixes. A declined speculative owner must be retired before its array
+ * can be zeroed or replaced by the complete-response fallback. */
+internal interface ProgressiveReadObserver {
+    fun buffer(bytes:ByteArray)
+    fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long)
+    fun decline()
+}
+
 /** An opt-in clear, finite replay producer using the existing decoder's exact
  * proven geometry. Actual HTTP reads supply monotonically committed prefixes;
  * only a complete, independently matched fragment may reach the cache.
- * Unknown lengths, cache hits, cancellation or insufficient headroom retire
- * this optional path without changing mandatory playback. */
+ * An unknown transfer length may use a bounded explicit terminal mdat
+ * extent; actual EOF and complete independent byte proof remain mandatory.
+ * Other unknown extents, cache hits, cancellation or insufficient headroom
+ * retire this optional path without changing mandatory playback. */
 internal class ProgressiveNetworkCapture(
     private val context:Context,
     private val epoch:Long,
@@ -50,13 +61,13 @@ internal class ProgressiveNetworkCapture(
             finally{reservation?.close();reservation=null}
         }
     }
-    internal inner class Feed(private val index:Int) {
-        fun buffer(bytes:ByteArray)=register(index,bytes)
-        fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
+    internal inner class Feed(private val index:Int):ProgressiveReadObserver {
+        override fun buffer(bytes:ByteArray)=register(index,bytes)
+        override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
             arrived.set(index,offset+count)
             append(index,bytes,offset,count,arrivedAt)
         }
-        fun decline()=this@ProgressiveNetworkCapture.close()
+        override fun decline()=this@ProgressiveNetworkCapture.close()
     }
     fun feed(index:Int):Feed=Feed(index)
 
