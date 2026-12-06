@@ -501,6 +501,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertRegex(worker, r"val currentLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
         self.assertIn("if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break", worker)
         self.assertLess(worker.index("candidate - number > currentLimit"), worker.index("delivery.obtain(candidate, copyForCaller = false)"))
+        self.assertLess(worker.index("if (!app.apexview.PlanRProduction.prefetch) break"), worker.index("delivery.obtain(candidate, copyForCaller = false)"))
         self.assertRegex(session, r"if \(candidate - number > ArchiveBufferPolicy\.memoryWarmLimit\(warmLimit, currentMemory,\s*currentSizes\.input, currentSizes\.output\)\) break")
         policy = contents(prefix + "tiled/ArchiveBufferPolicy.kt")
         self.assertIn("if (headroom == null) return thermalLimit", policy)
@@ -512,6 +513,22 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("DIAGNOSTIC_DIRECT_QUEUE_OVERFLOW", logs)
         self.assertIn('text.startsWith("FATAL EXCEPTION")', logs)
         self.assertIn("if (token == generation) status = value", logs)
+
+    def test_plan_r_transport_retirement_and_benchmark_window_wiring(self):
+        prefix = "app/src/main/java/app/apexview/"
+        transport = contents(prefix + "PlanRMediaTransport.kt")
+        self.assertIn("@Synchronized fun prepareNative(", transport)
+        self.assertIn("@Synchronized fun retireNative()", transport)
+        self.assertIn("error as? HttpDataSource.InvalidResponseCodeException", transport)
+        close = transport.split("override fun close(){", 1)[1]
+        self.assertIn("finally {", close)
+        self.assertLess(close.index("trial = null"), close.index("observed?.record"))
+        self.assertIn("if (retired || owner !is NativePlanRMediaSource)", close)
+        self.assertIn("provider = null", close)
+        benchmark = contents(prefix + "PlanRProductionBenchmark.kt")
+        self.assertLess(benchmark.index("val startupNetwork = trial.snapshot()"), benchmark.index("val steady=trial.snapshot()"))
+        self.assertIn('put("steadyNetworkIsCumulative",true)', benchmark)
+        self.assertIn('put("startupToSteadyCompletionDelta",steadyDelta)', benchmark)
 
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")

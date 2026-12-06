@@ -749,7 +749,8 @@ internal class HevcArchiveVodSession(
                     for (candidate in next) {
                         val currentLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
                             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
-                        if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit||!app.apexview.PlanRProduction.prefetch) break
+                        if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break
+                        if (!app.apexview.PlanRProduction.prefetch) break
                         val currentMemory = nativeBudgetContext?.let { context ->
                             runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
                         }

@@ -80,8 +80,8 @@ internal object PlanRMediaTransport {
             finally{value.callbacks.shutdown()}
         },"PitwallPlanRQuicRetire").apply{isDaemon=true;start()}
     }
-    fun retireNative(){NativePlanRMediaSource.retire()}
-    fun prepareNative(profile:PlanRProductionProfile):Boolean{
+    @Synchronized fun retireNative(){NativePlanRMediaSource.retire()}
+    @Synchronized fun prepareNative(profile:PlanRProductionProfile):Boolean{
         if(profile.rustProtocol==0||PlanRProduction.mode!=profile)return false
         val ready=NativePlanRMediaSource.prepare(profile.rustProtocol)
         if(PlanRProduction.mode!=profile){NativePlanRMediaSource.retire();return false}
@@ -110,8 +110,11 @@ internal object PlanRMediaTransport {
     }
     private class Source(private val baseline:DataSource.Factory,private val userAgent:String,
                          private val headers:Map<String,String>):DataSource,PlanRHttpStatus{
-        override fun planRResponseCode():Int=(source as? PlanRHttpStatus)?.planRResponseCode()
-            ?: (source as? HttpDataSource)?.responseCode ?: -1
+        private var lastResponseCode = -1
+        override fun planRResponseCode():Int =
+            ((source as? PlanRHttpStatus)?.planRResponseCode()
+                ?: (source as? HttpDataSource)?.responseCode ?: -1)
+                .takeIf { it > 0 } ?: lastResponseCode
         private val listeners=ArrayList<TransferListener>()
         private var source:DataSource?=null
         private var provider:Provider?=null
@@ -128,6 +131,7 @@ internal object PlanRMediaTransport {
         }
         override fun open(dataSpec:DataSpec):Long{
             check(source==null)
+            lastResponseCode = -1
             trial=PlanRProduction.current
             marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false
             val profile=trial?.profile?:PlanRProductionProfile.STANDARD
@@ -168,8 +172,14 @@ internal object PlanRMediaTransport {
                 source=selected
                 listeners.forEach(selected::addTransferListener)
                 expected=selected.open(dataSpec)
+                lastResponseCode = planRResponseCode()
                 return expected
-            }catch(error:Exception){failed=true;throw error}
+            }catch(error:Exception){
+                failed=true
+                lastResponseCode = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    ?: planRResponseCode()
+                throw error
+            }
         }
         override fun read(buffer:ByteArray,offset:Int,length:Int):Int{
             try{
@@ -185,10 +195,23 @@ internal object PlanRMediaTransport {
             val owner=source
             val observed=trial
             if(owner==null&&observed==null&&provider==null)return
-            try{owner?.close()}catch(error:Exception){failed=true;throw error}
-            run{
-                source=null;trial=null
-                provider?.let(::release);provider=null
+            var retired = false
+            try {
+                owner?.close()
+                retired = true
+            } catch (error: Exception) {
+                failed = true
+                throw error
+            } finally {
+                // Record exactly once even if close throws. Native retirement
+                // can explicitly fail; retain that owner for a close retry.
+                trial = null
+                if (retired || owner !is NativePlanRMediaSource) {
+                    source = null
+                    val oldProvider = provider
+                    provider = null
+                    oldProvider?.let(::release)
+                }
                 observed?.record(marker.protocol,bytes,SystemClock.elapsedRealtime()-started,first,
                     eof||expected>=0&&bytes==expected,failed)
             }

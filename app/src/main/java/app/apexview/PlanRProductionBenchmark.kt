@@ -242,6 +242,7 @@ internal object PlanRProductionBenchmark {
                     }
                     val owner=checkNotNull(app.benchmarkPlaybackOwner)
                     val startupMs=(owner.planRFirstFrameAtMs-started).coerceAtLeast(0L)
+                    val startupNetwork = trial.snapshot()
                     val format=owner.player.videoFormat
                     val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
                     val first=sample(context)
@@ -292,7 +293,23 @@ internal object PlanRProductionBenchmark {
                         app.benchmarkPlaybackOwner?.player?.isPlaying==true
                     }
                     val resumeReady=SystemClock.elapsedRealtime()-resumeStart
-                    row=trial.snapshot().put("steadyNetwork",steady).put("startupCodecFrameMs",startupMs)
+                    // Trial snapshots are cumulative, not disjoint windows.
+                    // Record the boundary so startup and steady completions
+                    // cannot be mistakenly pooled as independent evidence.
+                    val steadyDelta = JSONObject()
+                    for (key in listOf("opened", "closed", "complete", "partial", "failed", "bytes",
+                        "protocolMatchedRequests", "protocolMatchedBytes", "protocolFallbackOrUnknown",
+                        "nativeExactProofs", "progressiveExactProofs", "networkProgressiveProofs",
+                        "networkEarlyPictures", "networkOverlapMs", "nativeFallbacks", "rangeAssemblies",
+                        "rangeDeclined", "fetchGroups", "sourceCacheHits")) {
+                        steadyDelta.put(key, steady.optLong(key) - startupNetwork.optLong(key))
+                    }
+                    steadyDelta.put("inFlightAtStart", startupNetwork.optLong("inFlight"))
+                        .put("inFlightAtEnd", steady.optLong("inFlight"))
+                    row=trial.snapshot().put("startupNetwork",startupNetwork)
+                        .put("steadyNetwork",steady).put("steadyNetworkIsCumulative",true)
+                        .put("startupToSteadyCompletionDelta",steadyDelta)
+                        .put("startupCodecFrameMs",startupMs)
                         .put("seekReadyMs",seekReady).put("resumeReadyMs",resumeReady).put("route",route)
                         .put("width",format?.width?:-1).put("height",format?.height?:-1)
                         .put("frameRate",format?.frameRate?:-1f)
