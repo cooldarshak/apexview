@@ -3981,6 +3981,9 @@ class AppState(
         var useExistingBackend = false
         var retryableFailure = false
         var startupRollbackGeneration: Long? = null
+        val clearHandoff=app.apexview.tiled.ClearHandoffBoundary()
+        val previousScene=host.feed.archiveSceneSession
+        var clearRestored=false
         fun resumeNativeFallback() {
             if (singleDecoderSceneActive || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
             if(!resumeLocalSingleFallback(selected,host))return
@@ -3988,7 +3991,8 @@ class AppState(
                 "activeSourceVideos=1 reason=COMPOSITION_NOT_READY")
         }
         fun diagnostic() {
-            if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) return
+            val recovered=startupRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)
+            if(recovered==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return
             singleDecoderDiagnostic = buildString {
                 append("Source: F1 Archive · Composition feeds: ${selected.size}\n")
                 append("Requested platform: ${selected.map { it.feed.sourceStream.requestedPlatform }.distinct().joinToString()}\n")
@@ -4016,15 +4020,29 @@ class AppState(
             }
         }
         fun restore() {
-            if (playbackWork.capture !== capture) return
+            if(clearRestored||playbackWork.capture!==capture)return
+            clearRestored=true
             if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
-            if (nativeArchiveTiles.isNotEmpty()) stopProtectedCompositionPresentation()
+            if(!clearHandoff.decoderReleaseStarted){
+                // Final frozen-target proof may fail before any decoder role
+                // changes. Resume the still-owned picture, never rebuild it.
+                if(replacingActiveScene&&singleDecoderSceneActive&&
+                    host.feed.archiveSceneSession===previousScene){
+                    if(clearHandoff.clockFrozen&&!castPlaybackHandedOff&&!browsing)
+                        host.feed.player.playWhenReady=playing
+                    return
+                }
+                resumeNativeFallback()
+                return
+            }
+            if(nativeArchiveTiles.isNotEmpty())
+                stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE)
             else {
                 selected.forEach { it.feed.clearProtectedCompositionVideoRole() }
                 applyVideoBudget()
             }
             decoderMode = settings.decoderMode
-            if (settings.decoderMode == DecoderMode.SINGLE) resumeNativeFallback()
+            if(settings.decoderMode==DecoderMode.SINGLE)resumeNativeFallback()
             layoutRequest++
         }
         fun recoverAfterRollback(): Long? =
@@ -4147,6 +4165,7 @@ class AppState(
                             // if a pause/buffer happened during the single boundary wait.
                             val target = host.feed.player.currentPosition.coerceAtLeast(0L)
                             val freezeStarted = android.os.SystemClock.elapsedRealtime()
+                            clearHandoff.freezeClock()
                             host.feed.player.playWhenReady = false
                             try {
                                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
@@ -4162,6 +4181,7 @@ class AppState(
                         if (bakedQualityReplacement && bakedCastSession != null)
                             releaseCastRelay(preserveQualityRestart = true)
                         compositionReleaseGateOwner=capture
+                        clearHandoff.beginDecoderRelease()
                         val before = selected.sumOf { it.feed.activeVideoDecoderCount }
                         selected.forEach { tile -> tile.feed.setProtectedCompositionVideoRole(false,
                             tile.w.toInt().coerceAtLeast(1), tile.h.toInt().coerceAtLeast(1)) }
@@ -4212,7 +4232,7 @@ class AppState(
                     restoreSources = {
                         // Startup rolls back before propagating a synchronous
                         // handoff failure. Keep its fresh recovery generation.
-                        if (prepared?.compactTrialActive == true)
+                        if(clearHandoff.decoderReleaseStarted)
                             startupRollbackGeneration = recoverAfterRollback()
                         else restore()
                     },
@@ -4298,7 +4318,7 @@ class AppState(
                 failure = DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(400)
                 val failedAt = phase
                 phase = "FAILED"
-                val retryWithoutCompact = prepared?.compactTrialActive == true && startup.sourceDecodersTouched
+                val retryWithoutCompact = prepared?.compactTrialActive == true && clearHandoff.decoderReleaseStarted
                 retryableFailure = when (error) {
                     is app.apexview.tiled.ArchiveVodMediaException -> error.retryable
                     else -> app.apexview.tiled.CaptureFailure.from(error).retryable
@@ -4325,15 +4345,18 @@ class AppState(
                     }
                     return@launchCapture
                 }
-                if (startup.sourceDecodersTouched) restore()
-                else if (replacingActiveScene) {
+                if(clearHandoff.decoderReleaseStarted&&!clearRestored)
+                    startupRollbackGeneration=recoverAfterRollback()
+                else if(startup.sourceDecodersTouched&&!clearRestored)restore()
+                if (!clearHandoff.decoderReleaseStarted&&replacingActiveScene) {
                     // A failed quality preflight must not tear down an already working
                     // one-decoder scene. Its existing atlas and media session remain live.
                     android.util.Log.i("ApexviewSingleDecoder", "QUALITY_PREFLIGHT_FAILED_PREVIOUS_SCENE_RETAINED")
-                } else {
+                } else if(!clearHandoff.decoderReleaseStarted){
                     if (settings.decoderMode == DecoderMode.SINGLE) resumeNativeFallback()
                     else { selected.forEach { it.feed.player.playWhenReady = false }; applyVideoBudget() }
                 }
+                diagnostic()
                 message = "Single decoder could not start: $failure. " +
                     (if (singleDecoderFallbackTileId != null && !singleDecoderSceneActive)
                         "Showing one feed while you retry."
@@ -4357,13 +4380,16 @@ class AppState(
                 // owner or its immutable source mapping.
                 if(singleDecoderSceneActive)stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
                 startRollingArchiveSingleDecoderComposition(contentId, attempt)
-            }else if (retryableFailure && compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
+            }else if (retryableFailure && compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
-                val originalIds = selected.map { it.id }
+                val recoveryGeneration=startupRollbackGeneration?:diagnosticGeneration
+                val originalIds=selected.map{it.id to it.feed}
                 android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_RETRY requested=AUTO attempt=${attempt + 1} delayMs=${500L * (attempt + 1)}")
                 playbackWork.scheduleRetry(scope, 500L * (attempt + 1)) {
-                    if (compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
-                        settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id } == originalIds && !singleDecoderSceneActive) {
+                    if (compositionDiagnosticOwner.isOwner(recoveryGeneration) &&
+                        settings.decoderMode == DecoderMode.SINGLE && tiles.map{it.id to it.feed}==originalIds &&
+                        selected.associate{it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight}==desired &&
+                        (!singleDecoderSceneActive||!clearHandoff.decoderReleaseStarted&&replacingActiveScene&&host.feed.archiveSceneSession===previousScene)) {
                         startArchiveSingleDecoderComposition(contentId, attempt + 1,
                             suppressCompactTrial = suppressCompactTrial)
                     }
@@ -4433,8 +4459,11 @@ class AppState(
             // atlas. Never silently change a user's explicit quality cap.
             540
         } else if (isTclG09()) {
-            minOf(composedQuality.targetHeight.takeIf { it > 0 } ?: 720,
-                if (selectedTiles.size > 4) 540 else 720)
+            // The conservative TV height applies to AUTO only. Explicit
+            // renditions must reach the actual atlas/hardware proof, or
+            // fail explicitly there; do not cap a requested 1080p to 720p.
+            composedQuality.targetHeight.takeIf { it > 0 }
+                ?: if (selectedTiles.size > 4) 540 else 720
         } else composedQuality.targetHeight.takeIf { it > 0 } ?: 2160
         val autoPreferredHeight = autoCompositionHeight("ROLLING_LOCAL", selectedTiles, maxHeight)
         val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty(),

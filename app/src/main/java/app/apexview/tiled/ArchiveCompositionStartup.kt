@@ -57,6 +57,18 @@ internal fun archiveHandoffBoundaryWaitMs(remainingMediaMs:Long,speed:Float,
     return if(wait in 1..350L&&producerMs>=2*wait)wait else 0L
 }
 
+/** Distinguish freezing an existing programme clock from actually changing
+ * decoder ownership. A failed frozen-position download is not a decoder
+ * retirement and must never cause teardown of the old validated scene. */
+internal class ClearHandoffBoundary {
+    var clockFrozen=false
+        private set
+    var decoderReleaseStarted=false
+        private set
+    fun freezeClock(){clockFrozen=true}
+    fun beginDecoderRelease(){decoderReleaseStarted=true}
+}
+
 /** Keeps validation outside decoder ownership. Also covers cancellation during the handoff. */
 internal class ArchiveCompositionStartup(
     private val stage: (String, Long) -> Unit = { _, _ -> },

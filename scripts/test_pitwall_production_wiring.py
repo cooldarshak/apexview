@@ -141,7 +141,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("private val compositionDiagnosticOwner = CompositionDiagnosticOwner()", app)
         finite = app.split("private fun startArchiveSingleDecoderComposition(", 1)[1].split("private fun startRollingArchiveSingleDecoderComposition(", 1)[0]
         rolling = app.split("private fun startRollingArchiveSingleDecoderComposition(", 1)[1].split("private fun startTvLiveCompositionIfEligible(", 1)[0]
-        self.assertIn("if (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture) return", finite)
+        self.assertIn("val recovered=startupRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)", finite)
+        self.assertIn("if(recovered==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return", finite)
         self.assertIn("val rolledBack=rollingRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)", rolling)
         self.assertIn("if(rolledBack==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return", rolling)
         self.assertIn("rollingRollbackGeneration=compositionDiagnosticOwner.recoverAfterRollback(diagnosticGeneration)", rolling)
@@ -724,6 +725,21 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("latestCleanup=completed",work)
         self.assertIn("val prior=previous?.await()!=false",work)
         self.assertIn("firstIntervals<3",contents(prefix+"DirectSurfaceRecovery.kt"))
+
+    def test_plan_r_clear_frozen_proof_preserves_owner_and_exact_tv_quality(self):
+        state=contents("app/src/main/java/app/apexview/AppState.kt")
+        finite=state.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
+        restore=finite.split("fun restore() {",1)[1].split("fun recoverAfterRollback()",1)[0]
+        self.assertIn("if(!clearHandoff.decoderReleaseStarted)",restore)
+        self.assertIn("host.feed.archiveSceneSession===previousScene",restore)
+        self.assertIn("host.feed.player.playWhenReady=playing",restore)
+        self.assertLess(finite.index("clearHandoff.freezeClock()"),finite.index("session.prepareHandoffAt(target, retainForDecoder = true)"))
+        self.assertLess(finite.index("clearHandoff.beginDecoderRelease()"),finite.index("val before = selected.sumOf"))
+        self.assertIn("selected.associate{it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight}==desired",finite)
+        rolling=state.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
+        self.assertIn("composedQuality.targetHeight.takeIf { it > 0 }\n                ?: if (selectedTiles.size > 4) 540 else 720",rolling)
+        self.assertNotIn("minOf(composedQuality.targetHeight.takeIf",rolling)
+        self.assertIn("--tests app.apexview.tiled.ClearHandoffBoundaryTest",contents(".github/workflows/android-debug-apk.yml"))
 
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
