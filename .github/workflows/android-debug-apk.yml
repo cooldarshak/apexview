@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "plan-j-release: routine tested debug APK; plan-j-mobile: exhaustive nonpublishing regression; other values: Plan I research"
         type: choice
-        options: [none, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, publish-verified-1110, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -2727,7 +2727,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
+    if: ${{ inputs.plan_i_phase != 'publish-verified-1110' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -3913,3 +3913,111 @@ jobs:
             ${{ runner.temp }}/focus-recovery/four-feed-decision.json
           if-no-files-found: error
           retention-days: 90
+
+
+  publish_verified_1110:
+    name: Publish exact tested Build 1110 debug APK
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'publish-verified-1110' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TESTED_SHA: 5696b91304fc7d88d80ac812fdab0192c1873c5c
+      VERIFIED_RUN: '47678153866'
+      STAGE_NAME: g0-encrypted-stage-47678153866-1
+      STAGE_ARTIFACT: '16000656546'
+      STAGE_ZIP_SHA: 26537185d9c7fea42f28a2362dbd9b5aca9c5d043ebe6c3948ec8ab796462a71
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5696b91304fc7d88d80ac812fdab0192c1873c5c
+          persist-credentials: false
+      - name: Require original green exact-source workflow and immutable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > "$RUNNER_TEMP/verified-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/attempts/1/jobs?per_page=100" > "$RUNNER_TEMP/verified-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$STAGE_ARTIFACT" > "$RUNNER_TEMP/verified-artifact.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          run = json.loads((tmp/"verified-run.json").read_text())
+          jobs_doc = json.loads((tmp/"verified-jobs.json").read_text())
+          artifact = json.loads((tmp/"verified-artifact.json").read_text())
+          assert run["id"] == int(os.environ["VERIFIED_RUN"]) and run["run_number"] == 1110
+          assert run["workflow_id"] == 416367016 and run["event"] == "workflow_dispatch"
+          assert run["head_branch"] == "feature/architecture-g-rust-stitching"
+          assert run["head_sha"] == os.environ["TESTED_SHA"] and run["run_attempt"] == 1
+          assert run["status"] == "completed" and run["conclusion"] == "success"
+          assert artifact["id"] == int(os.environ["STAGE_ARTIFACT"]) and not artifact["expired"]
+          assert artifact["name"] == os.environ["STAGE_NAME"]
+          assert artifact["digest"] == "sha256:" + os.environ["STAGE_ZIP_SHA"]
+          assert artifact["workflow_run"]["id"] == run["id"]
+          assert artifact["workflow_run"]["head_sha"] == run["head_sha"]
+          jobs = jobs_doc["jobs"]
+          assert len(jobs) == jobs_doc["total_count"]
+          assert all(j["status"] == "completed" and j["conclusion"] in ("success", "skipped") for j in jobs)
+          passed = {j["name"]:j for j in jobs if j["conclusion"] == "success"}
+          for name in ("Test and build debug APK", "M75 isolated native stitching proof (no APK)",
+                       "M66 exact Media3 allocator proof (no APK)", "Native kernel, host regression and browser validation",
+                       "G.0 final APK publication gate"):
+              assert name in passed, name
+          for device in ("phone31", "tv31-lowram"):
+              for index in range(1,11):
+                  assert f"G.0 worker {device}-g0perf-w{index:02}" in passed
+              for index in (1,2):
+                  assert f"Critical correctness {device}-g0critical-w{index:02}" in passed
+              assert f"Route ownership soak {device}-g0soak-w01" in passed
+          assert "Critical correctness phone36-g0critical-w01" in passed
+          def require_steps(job, names):
+              done = {s["name"] for s in passed[job]["steps"] if s["conclusion"] == "success"}
+              assert set(names) <= done, set(names) - done
+          require_steps("Test and build debug APK", (
+              "Verify G.0 signed native APK and build-ID-matched symbols",
+              "Encrypt exact-source APKs for parallel test jobs (not distributable)",
+              "Upload encrypted internal test bundle"))
+          require_steps("G.0 final APK publication gate", (
+              "Require every emulator shard and both M75/M66 host proofs to succeed",
+              "Verify exact-source complete test and raw trial inventory",
+              "Record test-only completion without APK publication"))
+          print("Build 1110 exact-source mandatory gates and artifact identity verified")
+          PY
+      - name: Restore original combined evidence
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47678153866
+          name: pitwall-rendernode-instrumentation-report
+          path: ${{ runner.temp }}/verified-instrumentation
+      - name: Recheck original complete regression inventory without running emulators
+        run: python3 scripts/emulator_shards.py verify "$RUNNER_TEMP/verified-instrumentation" parallel 1 "$TESTED_SHA"
+      - name: Fetch exact encrypted bundle and verify ZIP digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$STAGE_ARTIFACT/zip" > "$RUNNER_TEMP/verified-stage.zip"
+          echo "$STAGE_ZIP_SHA  $RUNNER_TEMP/verified-stage.zip" | sha256sum -c -
+          test "$(unzip -Z1 "$RUNNER_TEMP/verified-stage.zip")" = g0-stage.gpg
+          unzip -p "$RUNNER_TEMP/verified-stage.zip" g0-stage.gpg > "$RUNNER_TEMP/g0-stage.gpg"
+      - name: Restore manifest-verified APK using existing staging mechanism
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/g0-stage.gpg"
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload exact verified debug APK for physical testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexview-custom-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record proof-build publication scope
+        run: |
+          echo 'Published the existing signed debug APK from green Build 1110 for physical testing only. Original proof-mode HUD/Swappy configuration is retained; no fresh production variant or physical acceptance is claimed.' >> "$GITHUB_STEP_SUMMARY"
