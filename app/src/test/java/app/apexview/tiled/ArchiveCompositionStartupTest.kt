@@ -119,6 +119,42 @@ class ArchiveCompositionStartupTest {
         }
     }
 
+    @Test fun readinessFailureDoesNotRetireExistingDecoder() = runBlocking {
+        val startup = ArchiveCompositionStartup()
+        val failure = IOException("Replacement audio unavailable")
+        var disposed = false
+        try {
+            startup.start(preflight = { "prepared" },
+                beforeRelease = { assertEquals("prepared", it); throw failure },
+                releaseSources = { fail("Readiness failed before release") },
+                replaceHost = { fail("Unready host installed") },
+                restoreSources = { fail("Working decoder unnecessarily retired") },
+                dispose = { disposed = true })
+            fail("Expected readiness failure")
+        } catch (error: IOException) { assertSame(failure, error) }
+        assertTrue(disposed)
+        assertFalse(startup.sourceDecodersTouched)
+        assertFalse(startup.hostReplaced)
+    }
+
+    @Test fun selectionSupersededDuringReadinessCannotTouchDecoder() = runBlocking {
+        val startup = ArchiveCompositionStartup()
+        var current = true
+        var disposed = false
+        try {
+            startup.start(preflight = { Unit },
+                beforeRelease = { current = false },
+                validatePrepared = { if (!current) throw CancellationException("New selection") },
+                releaseSources = { fail("Obsolete selection released decoder") },
+                replaceHost = { fail("Obsolete selection installed host") },
+                restoreSources = { fail("Untouched decoder needs no rollback") },
+                dispose = { disposed = true })
+            fail("Expected cancellation")
+        } catch (_: CancellationException) {}
+        assertTrue(disposed)
+        assertFalse(startup.sourceDecodersTouched)
+    }
+
     @Test fun releasesOnlyAfterPreparedOutputThenStartsTheHost() = runBlocking {
         val events = mutableListOf<String>()
         ArchiveCompositionStartup().start(

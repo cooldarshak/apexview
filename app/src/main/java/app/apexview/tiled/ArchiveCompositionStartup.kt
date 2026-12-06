@@ -74,6 +74,7 @@ internal class ArchiveCompositionStartup(
         restoreSources: (Boolean) -> Unit,
         dispose: (T) -> Unit,
         validatePrepared: () -> Unit = {},
+        beforeRelease: suspend (T) -> Unit = {},
     ) {
         val started = nowNs()
         fun mark(name: String) = stage(name, ((nowNs() - started) / 1_000_000L).coerceAtLeast(0))
@@ -96,6 +97,9 @@ internal class ArchiveCompositionStartup(
         var primaryFailure: Throwable? = null
         try {
             mark("VALIDATED")
+            checkCurrent()
+            // Readiness may fail without changing decoder ownership.
+            beforeRelease(prepared)
             checkCurrent()
             sourceDecodersTouched = true
             releaseSources()

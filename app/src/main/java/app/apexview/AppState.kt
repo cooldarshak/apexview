@@ -3887,9 +3887,6 @@ class AppState(
                         // the one decoder. The waiting quality job owns reconnection.
                         validateSelection()
                         val session = requireNotNull(prepared)
-                        session.awaitProgramme(selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
-                            ?.takeIf { it in session.audioUris } ?: session.clockLabel)
-                        validateSelection()
                         compositionHandoffOwner = capture
                         if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
                             // The old source (including a replaced composed scene)
@@ -3974,6 +3971,11 @@ class AppState(
                     },
                     dispose = { if (!transferred) it.close() },
                     validatePrepared = ::validateSelection,
+                    beforeRelease = { session ->
+                        // Mandatory audio readiness must not retire a working scene on failure.
+                        session.awaitProgramme(selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
+                            ?.takeIf { it in session.audioUris } ?: session.clockLabel)
+                    },
                 )
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 var previousLog = ""

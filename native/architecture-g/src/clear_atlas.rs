@@ -491,6 +491,38 @@ impl Atlas {
     }
 }
 
+/// Geometric growth avoids copying the entire staged prefix per picture.
+fn reserve_progressive_payload(payload: &mut Vec<u8>, required: usize, limit: usize) -> Result<(), Error> {
+    if required > limit || payload.capacity() > limit { return Err(Error::Limit); }
+    if required <= payload.capacity() { return Ok(()); }
+    let target = required.max(payload.capacity().saturating_mul(2)).min(limit);
+    payload.try_reserve_exact(target - payload.len()).map_err(|_| Error::Limit)?;
+    if payload.capacity() > limit { return Err(Error::Limit); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod progressive_payload_tests {
+    use super::reserve_progressive_payload;
+
+    #[test]
+    fn staging_growth_preserves_bytes_and_respects_ceiling() {
+        let mut payload = Vec::new();
+        let mut growths = 0;
+        for n in 1..=128 {
+            let previous = payload.capacity();
+            reserve_progressive_payload(&mut payload, n, 128).unwrap();
+            if payload.capacity() != previous { growths += 1; }
+            payload.push(n as u8);
+            assert!(payload.capacity() <= 128);
+        }
+        assert!(growths <= 8);
+        assert_eq!(payload, (1u8..=128).collect::<Vec<_>>());
+        assert!(reserve_progressive_payload(&mut payload, 129, 128).is_err());
+        assert_eq!(payload.len(), 128);
+    }
+}
+
 struct ProgressiveFeed{
     bytes:Vec<u8>,total:usize,layout:Option<FragmentLayout>,
 }
@@ -546,8 +578,7 @@ impl ProgressiveAtlas<'_>{
             // Experimental staging copies only the finished rewritten sample;
             // no invalid or incomplete sample is ever exposed to a decoder.
             let start=self.payload.len();
-            self.payload.try_reserve_exact(total-start).map_err(|_|Error::Limit)?;
-            if self.payload.capacity()>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+            reserve_progressive_payload(&mut self.payload,total,MAX_ATLAS_BYTES)?;
             let prefix=self.atlas.output_nal_prefix;
             for part in parts{
                 let header=headers.get(part.header).ok_or(Error::Extent)?;
