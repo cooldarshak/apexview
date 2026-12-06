@@ -5014,6 +5014,21 @@ class AppState(
                         if (now - requireNotNull(waitingSince) >= 15_000L) throw IOException("Composed decoder did not render a first frame within 15 seconds")
                     } else waitingSince = null
                     composedFirstFrameSeen = host.feed.hasRenderedFirstFrame
+                    // The restored programme may initially expose a placeholder
+                    // timeline. Keep the exact admitted handoff target until the
+                    // real audio owner has reached READY, then relinquish it.
+                    audioMaster.feed.problem?.let { throw IOException("Selected programme playback failed: $it") }
+                    if (finiteTransitionRetired && frozenFinitePosition != null &&
+                        audioMaster.feed.player.playbackState == Player.STATE_READY &&
+                        !audioMaster.feed.player.currentTimeline.isEmpty) {
+                        val audio = audioMaster.feed.player
+                        val timeline = audio.currentTimeline
+                        if (audio.currentMediaItemIndex in 0 until timeline.windowCount &&
+                            !timeline.getWindow(audio.currentMediaItemIndex, Timeline.Window()).isPlaceholder) {
+                            frozenFinitePosition = null
+                        }
+                    }
+                    val programmePosition = frozenFinitePosition ?: audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
                     host.feed.activeVideoDecoderName?.let { composedCodec = "$it (${host.feed.activeVideoDecoderHardware})" }
                     playback = when {
                         composedArchiveFillingBuffer || host.feed.buffering -> "BUFFERING"
@@ -5035,7 +5050,7 @@ class AppState(
                     }
                     if (playback == "ACTIVE" && message == SINGLE_DECODER_ACTIVATING) message = null
                     val captureStarted=android.os.SystemClock.elapsedRealtime()
-                    val snapshot = capture.captureAtPosition(group, feeds, audioMaster.feed.player.currentPosition.coerceAtLeast(0L),
+                    val snapshot = capture.captureAtPosition(group, feeds, programmePosition,
                         growingReference = growingReference(), allowGrowing = true)
                     measuredStartupLead.observe(snapshot.outputTiming?.endUs,
                         (android.os.SystemClock.elapsedRealtime()-captureStarted).coerceAtLeast(1L),
@@ -5088,7 +5103,7 @@ class AppState(
                             if (!handedOff) updated.zero()
                         }
                     }
-                    if (composedArchiveFillingBuffer && ArchiveBufferPolicy.ready(snapshot.outputTiming,
+                    if (composedArchiveFillingBuffer && frozenFinitePosition == null && ArchiveBufferPolicy.ready(snapshot.outputTiming,
                             Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L), 1000L),
                             audioMaster.feed.player.duration.takeIf { it > 0 }?.let { Math.multiplyExact(it, 1000L) },
                             minimumLeadUs = measuredStartupLead.minimumUs(playbackSpeed))) {

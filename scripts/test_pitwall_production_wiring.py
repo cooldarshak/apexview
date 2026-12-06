@@ -780,6 +780,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(rolling.index("finiteTransitionRetired = true"),rolling.index("host.feed.installPreparedProtectedPlayback"))
         self.assertIn("restorePositionOverride=frozenFinitePosition",rolling)
         self.assertIn("((frozenFinitePosition ?: audioMaster.feed.player.currentPosition)",rolling)
+        self.assertIn("val programmePosition = frozenFinitePosition ?: audioMaster.feed.player.currentPosition",rolling)
+        self.assertIn("frozenFinitePosition = null",rolling)
+        self.assertIn("composedArchiveFillingBuffer && frozenFinitePosition == null",rolling)
+        self.assertIn("Selected programme playback failed",rolling)
 
     def test_plan_r_rolling_to_finite_preflight_retains_exact_programme(self):
         app=contents("app/src/main/java/app/apexview/AppState.kt")
