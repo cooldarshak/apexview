@@ -2358,10 +2358,12 @@ class AppState(
         }
         val leader = leaderTile() ?: run { decoderMode = mode; return }
         if (tiles.size == 1) { decoderMode = mode; return }
-        if (tiles.any { it.contentId != leader.contentId } || leader.contentId in knownLiveContentIds ||
-            tiles.any { it.feed.player.isCurrentMediaItemLive }) {
+        // Live/growing sources use the same validated rolling backend as
+        // normal feed addition. Do not reject an otherwise eligible session
+        // solely because the user entered single-decoder mode via Settings.
+        if (tiles.any { it.contentId != leader.contentId }) {
             decoderMode = mode
-            singleDecoderFailure = "Single decoder currently supports compatible archive feeds from one session."
+            singleDecoderFailure = "Single decoder needs compatible feeds from one session."
             message = singleDecoderFailure
             applyVideoBudget()
             return
@@ -4362,7 +4364,8 @@ class AppState(
             selectedTiles.filter { it in tiles }.forEach {
                 it.feed.player.playWhenReady = settings.decoderMode == DecoderMode.MULTIPLE && playing
             }
-            layoutMode = previousLayout
+            // Preparation never owns the visual preset. In particular a
+            // failed media handoff must not undo a layout chosen meanwhile.
             layoutRequest++
         }
         selectedTiles.forEach { android.util.Log.i("ApexviewPlaybackOffer", it.feed.sourceStream.offerDiagnostic) }
@@ -6032,7 +6035,7 @@ class AppState(
         if (mode == LayoutMode.SINGLE_DECODER_TEST) { chooseDecoderMode(DecoderMode.SINGLE); return }
         if (mode == LayoutMode.TILE_TEST) {
             // The explicit inspector replaces composition. Cosmetic layout changes do not.
-            if (protectedRollingSceneActive) stopProtectedCompositionPresentation()
+            if (protectedRollingSceneActive || archiveCompositionStarting) stopProtectedCompositionPresentation()
             if (singleDecoderSceneActive) chooseDecoderMode(DecoderMode.MULTIPLE)
             val leader = leaderTile()
             if (leader == null) {
@@ -6065,7 +6068,10 @@ class AppState(
             towerSpot.w = -1f
             towerSpot.h = -1f
         }
-        if (!singleDecoderSceneActive && !protectedRollingSceneActive) {
+        // Initial acquisition has no published scene yet. Do not cancel
+        // the real source proof or leave archiveCompositionStarting stuck
+        // simply because the user chooses another visual arrangement.
+        if (!singleDecoderSceneActive && !protectedRollingSceneActive && !archiveCompositionStarting) {
             invalidateCompositionDiagnostic()
             playbackWork.cancelCapture()
             HevcFeedProfileCapture.clearTileTestSelection()

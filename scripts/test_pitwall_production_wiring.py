@@ -566,6 +566,29 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('steadyDelta.optLong("networkProgressiveProofs")>0L', benchmark)
         self.assertIn("if(start>=0&&end>=start)end-start else -1", benchmark)
 
+    def test_plan_r_layout_and_actual_overlay_evidence(self):
+        prefix = "app/src/main/java/app/apexview/"
+        state = contents(prefix + "AppState.kt")
+        layout = state.split("fun chooseLayout(", 1)[1].split("fun savedLayout(", 1)[0]
+        self.assertIn("!singleDecoderSceneActive && !protectedRollingSceneActive && !archiveCompositionStarting", layout)
+        self.assertIn("protectedRollingSceneActive || archiveCompositionStarting", layout)
+        self.assertNotIn("layoutMode = previousLayout", state)
+        choose = state.split("fun chooseDecoderMode(", 1)[1].split("private var composedArchiveOriginMs", 1)[0]
+        self.assertNotIn("leader.contentId in knownLiveContentIds", choose)
+        self.assertIn("startArchiveSingleDecoderComposition(leader.contentId)", choose)
+        probe = contents(prefix + "OverlayPerformanceProbe.kt")
+        self.assertIn("PlanROverlayEvidence.record(this, owner", probe)
+        evidence = contents(prefix + "PlanROverlayEvidence.kt")
+        self.assertIn("IdentityHashMap<Any, Entry>()", evidence)
+        self.assertIn("entries.size >= 32", evidence)
+        self.assertIn("ACTUAL_OVERLAY_WORK_NOT_PHYSICAL_FPS", evidence)
+        benchmark = contents(prefix + "PlanRProductionBenchmark.kt")
+        self.assertIn("app.actualSourceRendition(label)?:return null", benchmark)
+        self.assertIn("sample(context,true)", benchmark)
+        self.assertIn('put("gpuExecution","NOT_MEASURED")', benchmark)
+        self.assertIn("PlanROverlayEvidence.end", benchmark)
+        self.assertIn('put("overlayWork",overlays)', benchmark)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

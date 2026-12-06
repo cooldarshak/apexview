@@ -1,0 +1,110 @@
+package app.apexview
+
+import android.os.SystemClock
+import java.util.IdentityHashMap
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** An explicitly owned, bounded actual overlay-work observation, not vsync
+ * or physical display evidence. No per-frame allocations in normal playback.
+ * Different probe instances are never merged into a fictitious driver FPS. */
+internal object PlanROverlayEvidence {
+    @Volatile private var active: Window? = null
+
+    @Synchronized fun begin(): Window {
+        check(active == null) { "Previous overlay observation has not retired" }
+        return Window(SystemClock.elapsedRealtime()).also { active = it }
+    }
+
+    @Synchronized fun end(window: Window): JSONObject {
+        if (active === window) active = null
+        return window.finish(SystemClock.elapsedRealtime())
+    }
+
+    fun record(identity: Any, owner: String, durationNs: Long, count: Int,
+               changed: Int, mediaTimeMs: Long?, nowMs: Long) {
+        active?.record(identity, owner, durationNs, count, changed, mediaTimeMs, nowMs)
+    }
+
+    internal class Window(private val started: Long) {
+        private class Entry(val owner: String, val index: Int) {
+            var samples = 0L
+            var totalNs = 0L
+            var maxNs = 0L
+            var entities = 0L
+            var changes = 0L
+            var fresh = 0L
+            var backwards = 0L
+            var maxGapMs = 0L
+            var lastMedia: Long? = null
+            var lastFreshMs = 0L
+            val bins = LongArray(9)
+        }
+        private val entries = IdentityHashMap<Any, Entry>()
+        private var omittedSamples = 0L
+        private var closed = false
+        @Synchronized fun record(identity: Any, owner: String, durationNs: Long, count: Int,
+                                 changed: Int, mediaTimeMs: Long?, nowMs: Long) {
+            if (closed) return
+            val entry = entries[identity] ?: run {
+                if (entries.size >= 32) { omittedSamples++; return }
+                Entry(owner.take(100), entries.size).also { entries[identity] = it }
+            }
+            val ns = durationNs.coerceAtLeast(0L)
+            entry.samples++
+            entry.totalNs += ns
+            entry.maxNs = maxOf(entry.maxNs, ns)
+            entry.entities += count.coerceAtLeast(0)
+            entry.changes += changed.coerceAtLeast(0)
+            val us = ns / 1_000L
+            val bin = when {
+                us < 250 -> 0
+                us < 500 -> 1
+                us < 1_000 -> 2
+                us < 2_000 -> 3
+                us < 4_000 -> 4
+                us < 8_000 -> 5
+                us < 16_000 -> 6
+                us < 32_000 -> 7
+                else -> 8
+            }
+            entry.bins[bin]++
+            if (mediaTimeMs != null && mediaTimeMs != entry.lastMedia) {
+                val previous = entry.lastMedia
+                if (previous != null) {
+                    if (mediaTimeMs < previous) entry.backwards++
+                    else entry.maxGapMs = maxOf(entry.maxGapMs, nowMs - entry.lastFreshMs)
+                }
+                entry.lastMedia = mediaTimeMs
+                entry.lastFreshMs = nowMs
+                entry.fresh++
+            }
+        }
+        @Synchronized fun finish(now: Long): JSONObject {
+            closed = true
+            val elapsed = (now - started).coerceAtLeast(1L)
+            val rows = JSONArray()
+            entries.values.sortedBy { it.index }.forEach { e ->
+                var sum = 0L
+                val target = (e.samples * 95L + 99L) / 100L
+                val upper = longArrayOf(250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, -1)
+                var p95 = -1L
+                for (i in e.bins.indices) {
+                    sum += e.bins[i]
+                    if (sum >= target) { p95 = upper[i]; break }
+                }
+                rows.put(JSONObject().put("owner", e.owner).put("instance", e.index)
+                    .put("samples", e.samples).put("workHz", e.samples * 1000.0 / elapsed)
+                    .put("meanWorkUs", if (e.samples > 0) e.totalNs / e.samples / 1_000L else -1L)
+                    .put("p95BucketUpperUs", p95).put("maxWorkUs", e.maxNs / 1_000L)
+                    .put("entities", e.entities).put("changedEntities", e.changes)
+                    .put("freshMediaSamples", e.fresh).put("freshMediaHz", e.fresh * 1000.0 / elapsed)
+                    .put("maxFreshGapMs", e.maxGapMs).put("backwardsMedia", e.backwards)
+                    .put("bins", JSONArray(e.bins.toList())))
+            }
+            entries.clear()
+            return JSONObject().put("scope", "ACTUAL_OVERLAY_WORK_NOT_PHYSICAL_FPS")
+                .put("durationMs", elapsed).put("omittedSamples", omittedSamples).put("owners", rows)
+        }
+    }
+}

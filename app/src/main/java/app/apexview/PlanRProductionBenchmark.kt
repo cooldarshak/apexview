@@ -119,29 +119,72 @@ internal object PlanRProductionBenchmark {
     private class Stopped(message:String):Exception(message)
     private class StageTimeout(message:String):Exception(message)
     private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
-                                    val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int){
+                                    val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int,
+                                    val evidence:JSONObject){
         fun json()=JSONObject().put("elapsedMs",elapsed).put("processCpuMs",cpu).put("pssKiB",pss)
             .put("energyNwh",energyNwh.takeUnless{it==Long.MIN_VALUE}?:JSONObject.NULL)
             .put("currentUa",currentUa.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
             .put("voltageMv",voltageMv.takeIf{it>0}?:JSONObject.NULL)
             .put("batteryTemperatureTenthsC",temperatureTenths.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
             .put("thermalStatus",thermal)
+            .put("signedBatteryPowerMw",if(currentUa!=Int.MIN_VALUE&&voltageMv>0)
+                currentUa.toDouble()*voltageMv/1_000_000.0 else JSONObject.NULL)
+            .put("deviceEvidence",evidence)
     }
-    private suspend fun sample(context:Context):DeviceSample=withContext(Dispatchers.IO){
+    private suspend fun sample(context:Context,fullOwnership:Boolean=false):DeviceSample=withContext(Dispatchers.IO){
         val battery=context.getSystemService(BatteryManager::class.java)
         val sticky=runCatching{context.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))}.getOrNull()
+        val memory=runCatching{Debug.MemoryInfo().also{Debug.getMemoryInfo(it)}}.getOrNull()
+        val runtime=Runtime.getRuntime()
+        val net=runCatching{
+            val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
+            cm?.getNetworkCapabilities(cm.activeNetwork)
+        }.getOrNull()
+        val transports=JSONArray()
+        if(net!=null)for((type,name) in listOf(
+            android.net.NetworkCapabilities.TRANSPORT_WIFI to "WIFI",
+            android.net.NetworkCapabilities.TRANSPORT_CELLULAR to "CELLULAR",
+            android.net.NetworkCapabilities.TRANSPORT_ETHERNET to "ETHERNET",
+            android.net.NetworkCapabilities.TRANSPORT_VPN to "VPN")){
+            if(net.hasTransport(type))transports.put(name)
+        }
+        val evidence=JSONObject()
+            .put("javaUsedBytes",runtime.totalMemory()-runtime.freeMemory())
+            .put("javaCommittedBytes",runtime.totalMemory())
+            .put("nativeHeapBytes",runCatching{Debug.getNativeHeapAllocatedSize()}.getOrNull()?:JSONObject.NULL)
+            .put("graphicsPssKiB",memory?.getMemoryStat("summary.graphics")?.toLongOrNull()?:JSONObject.NULL)
+            .put("javaHeapPssKiB",memory?.getMemoryStat("summary.java-heap")?.toLongOrNull()?:JSONObject.NULL)
+            .put("nativeHeapPssKiB",memory?.getMemoryStat("summary.native-heap")?.toLongOrNull()?:JSONObject.NULL)
+            .put("networkTransports",if(net==null)JSONObject.NULL else transports)
+            .put("networkValidated",net?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)?:JSONObject.NULL)
+            .put("batteryPlugged",sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1)?:-1)
+            .put("batteryStatus",sticky?.getIntExtra(BatteryManager.EXTRA_STATUS,-1)?:-1)
+            .put("brightnessSetting",runCatching{android.provider.Settings.System.getInt(
+                context.contentResolver,android.provider.Settings.System.SCREEN_BRIGHTNESS,-1)}.getOrDefault(-1))
+            .put("brightnessMode",runCatching{android.provider.Settings.System.getInt(
+                context.contentResolver,android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,-1)}.getOrDefault(-1))
+            .put("displayRefreshHz",runCatching{context.getSystemService(android.hardware.display.DisplayManager::class.java)
+                ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate?.takeIf{it.isFinite()&&it>0f}}.getOrNull()?:JSONObject.NULL)
+            .put("gpuExecution","NOT_MEASURED")
+            .put("batteryScope","DEVICE_COUNTER_NOT_APP_ATTRIBUTION")
+        if(fullOwnership){
+            // Endpoint inventory, not a high-frequency fd scan. PSS and
+            // backing capacities overlap and must never be summed.
+            evidence.put("ownership",runCatching{ProcessMemoryDiagnostic.sample(context)}.getOrNull()?:JSONObject.NULL)
+        }
         DeviceSample(SystemClock.elapsedRealtime(),Process.getElapsedCpuTime(),
-            runCatching{Debug.getPss()}.getOrDefault(-1L),
+            memory?.totalPss?.toLong()?:-1L,
             runCatching{battery?.getLongProperty(BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER)?:Long.MIN_VALUE}.getOrDefault(Long.MIN_VALUE),
             runCatching{battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?:Int.MIN_VALUE}.getOrDefault(Int.MIN_VALUE),
             sticky?.getIntExtra(BatteryManager.EXTRA_VOLTAGE,-1)?:-1,
             sticky?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Int.MIN_VALUE)?:Int.MIN_VALUE,
-            runCatching{context.getSystemService(PowerManager::class.java)?.currentThermalStatus?:-1}.getOrDefault(-1))
+            runCatching{context.getSystemService(PowerManager::class.java)?.currentThermalStatus?:-1}.getOrDefault(-1),evidence)
     }
     private fun signature(app:AppState)=listOf(
-        app.tiles.joinToString("|"){"${it.id}:${it.contentId}:${it.feed.sourceStream.profileLabel}:${app.settings.videoQualityForFeed(it.feed.sourceStream.profileLabel)}"},
-        app.settings.planJSelection.canonicalized().id,app.towerOpen,app.mapMode,app.settings.softwareDrm,
-        app.settings.subtitles,app.settings.commentary,app.settings.platform,app.isTv).joinToString(";")
+        app.tiles.joinToString("|"){"${it.id}:${it.contentId}:${it.feed.sourceStream.profileLabel}:${app.settings.videoQualityForFeed(it.feed.sourceStream.profileLabel)}:${it.audible}"},
+        app.settings.planJSelection.canonicalized().id,app.layoutMode,app.towerOpen,app.mapMode,app.settings.softwareDrm,
+        app.settings.nativeRustStitching,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
+        app.settings.platform,app.isTv).joinToString(";")
 
     suspend fun execute(app:AppState,view:View){
         if(!running)return
@@ -191,10 +234,17 @@ internal object PlanRProductionBenchmark {
         }
         fun counterDelta(start:Int,end:Int):Int =
             if(start>=0&&end>=start)end-start else -1
-        fun routeIdentity(owner:FeedPlayer):String {
-            val format=owner.player.videoFormat
+        fun routeIdentity(owner:FeedPlayer):String? {
+            val format=owner.player.videoFormat?:return null
+            if(format.width<=0||format.height<=0||format.sampleMimeType==null)return null
             val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
-            return "$route|${format?.sampleMimeType}|${format?.width}x${format?.height}|${format?.frameRate}"
+            val actual=app.tiles.map{tile->
+                val label=tile.feed.sourceStream.profileLabel
+                val size=app.actualSourceRendition(label)?:return null
+                if(size.first<=0||size.second<=0)return null
+                "$label:${size.first}x${size.second}"
+            }
+            return "$route|${format.sampleMimeType}|${format.width}x${format.height}|${format.frameRate}|${actual.joinToString(",")}"
         }
         var baselineRoute:String?=null
         try{
@@ -237,6 +287,7 @@ internal object PlanRProductionBenchmark {
                 val previousHost=app.planRHostGeneration
                 val started=SystemClock.elapsedRealtime()
                 var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
+                var overlayWindow:PlanROverlayEvidence.Window?=null
                 try{
                     check(app.restartPlanRPlayback(anchor)){"Playback restart not admitted"}
                     app.chromeVisible=false
@@ -255,7 +306,8 @@ internal object PlanRProductionBenchmark {
                     val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
                     val routeAtStart=routeIdentity(owner)
                     if(mode==PlanRProductionProfile.STANDARD)baselineRoute=routeAtStart
-                    val first=sample(context)
+                    val first=sample(context,true)
+                    overlayWindow=PlanROverlayEvidence.begin()
                     val startCounters=counters(owner)
                     val startPosition=app.castFramePositionMs
                     val dispatch=app.benchmarkSeekDispatch
@@ -282,7 +334,9 @@ internal object PlanRProductionBenchmark {
                         app.chromeVisible=false
                         delay(200)
                     }
-                    val lastSample=sample(context);samples.put(lastSample.json())
+                    val overlays=PlanROverlayEvidence.end(checkNotNull(overlayWindow))
+                    overlayWindow=null
+                    val lastSample=sample(context,true);samples.put(lastSample.json())
                     if(previousBuffering)bufferingMs+=(lastSample.elapsed-last).coerceAtLeast(0L)
                     if(routeIdentity(owner)!=routeAtStart)stableRoute=false
                     val finalCounters=counters(owner)
@@ -331,7 +385,8 @@ internal object PlanRProductionBenchmark {
                         .put("renderedBuffers",counterDelta(startCounters.first,finalCounters.first))
                         .put("droppedBuffers",counterDelta(startCounters.second,finalCounters.second))
                         .put("matchedRoute",baselineRoute!=null&&baselineRoute==routeAtStart&&stableRoute)
-                        .put("routeIdentity",routeAtStart).put("routeStable",stableRoute)
+                        .put("routeIdentity",routeAtStart?:JSONObject.NULL).put("routeStable",stableRoute)
+                        .put("overlayWork",overlays)
                         .put("steadyObservationMs",(lastSample.elapsed-first.elapsed).coerceAtLeast(0L))
                         .put("advancedMs",finalPosition-startPosition).put("bufferEpisodes",bufferEpisodes)
                         .put("bufferingMs",bufferingMs).put("systemSamples",samples)
@@ -367,7 +422,10 @@ internal object PlanRProductionBenchmark {
                     }
                     publish(row.put("result",result))
                 }catch(error:Exception){
+                    val incompleteOverlays=overlayWindow?.let{PlanROverlayEvidence.end(it)}
+                    overlayWindow=null
                     publish(trial.snapshot().put("result","INCOMPLETE")
+                        .put("partialOverlayWork",incompleteOverlays?:JSONObject.NULL)
                         .put("reason",if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName))
                     if(error is CancellationException||error is Stopped)throw error
                     // A failed protocol/route is a result, not a reason to
@@ -384,6 +442,8 @@ internal object PlanRProductionBenchmark {
                         owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
                             app.observedActiveVideoDecoders==1&&app.castFramePositionMs in (anchor-1000L)..(anchor+60_000L)
                     }
+                }finally{
+                    overlayWindow?.let{PlanROverlayEvidence.end(it)}
                 }
             }
             completedNormally=true
@@ -419,6 +479,7 @@ internal object PlanRProductionBenchmark {
             .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
             .put("startupPercentileQualified",false).put("samples",frames).put("systemSamples",device)
         var result="COMPLETE";var traceStarted=false
+        var overlayWindow:PlanROverlayEvidence.Window?=null
         try{
             val ready=withContext(Dispatchers.IO){when{
                 chosen.rustProtocol>0->PlanRMediaTransport.prepareNative(chosen)
@@ -431,6 +492,7 @@ internal object PlanRProductionBenchmark {
             report.put("systemTraceRequested",observeWithTrace).put("systemTraceStarted",traceStarted)
             val begin=SystemClock.elapsedRealtime();val beginNs=System.nanoTime()
             DiagnosticLogs.append(context,"PLAN_R_OBSERVE_BEGIN run=$runId elapsedMs=$begin monoNs=$beginNs profile=${chosen.name} traceStarted=$traceStarted")
+            overlayWindow=PlanROverlayEvidence.begin()
             val end=begin+WINDOW_MS;var nextSystem=begin
             while(SystemClock.elapsedRealtime()<end){
                 if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||profile!=chosen)
@@ -444,6 +506,7 @@ internal object PlanRProductionBenchmark {
         }catch(error:CancellationException){result="CANCELLED";throw error}
         catch(error:Exception){result=if(error is Stopped)"PARTIAL" else "FAILED_"+error.javaClass.simpleName}
         finally{
+            overlayWindow?.let{report.put("overlayWork",PlanROverlayEvidence.end(it))}
             if(traceStarted&&result!="COMPLETE"&&ShizukuDiagnostics.traceActive)ShizukuDiagnostics.cancelTrace()
             val finalNow=SystemClock.elapsedRealtime()
             report.put("result",result).put("endElapsedMs",finalNow).put("network",trial.snapshot())

@@ -27,6 +27,7 @@ internal class OverlayPerformanceProbe(
     fun record(durationNs: Long, count: Int, changedCount: Int, seekCount: Long = 0, mediaTimeMs: Long? = null) {
         PlanIHudTrace.record(owner,durationNs,count,changedCount,mediaTimeMs)
         val now = clockMs()
+        PlanROverlayEvidence.record(this, owner, durationNs, count, changedCount, mediaTimeMs, now)
         val capture=PlanJCaptureScope.id
         if(capture!=windowId){reset(now);windowId=capture}
         if (startedMs == Long.MIN_VALUE) startedMs = now
