@@ -20,6 +20,8 @@ internal class HudPresentationProbe(private val owner:Long,
     private var failed=0L
     private var expired=0L
     private var idFailed=0L
+    private var consecutiveIdFailures=0
+    private var nextIdAttemptNs=Long.MIN_VALUE
     private var maxDelay=0L
     private var allCompleted=0L
     private var closed=false
@@ -28,8 +30,17 @@ internal class HudPresentationProbe(private val owner:Long,
         if(closed)return null
         poll()
         start=now()
+        if(start<nextIdAttemptNs)return null
         val id=nextId()
-        if(id<0){idFailed++;return null}
+        if(id<0){
+            idFailed++
+            // Unsupported drivers may reject every query. Back off only
+            // diagnostics, never rendering, and retry periodically.
+            consecutiveIdFailures=(consecutiveIdFailures+1).coerceAtMost(6)
+            nextIdAttemptNs=start+(50_000_000L shl (consecutiveIdFailures-1))
+            return null
+        }
+        consecutiveIdFailures=0;nextIdAttemptNs=Long.MIN_VALUE
         return id
     }
     fun afterSwap(id:Long?,stamp:HudFrameStamp?){

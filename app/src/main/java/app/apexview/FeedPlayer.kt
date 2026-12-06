@@ -270,7 +270,8 @@ class FeedPlayer(
     private var archiveProgrammeLabel: String? = null
     private var archiveCaptionSelected by mutableStateOf(false)
     internal val captionOutputReady: Boolean get() = archiveVodSession == null || archiveCaptionSelected
-    private lateinit var archiveAudioSources: DefaultMediaSourceFactory
+    private val planRMediaSession=PlanRMediaTransport.SourceSession()
+    private lateinit var archiveAudioSources: () -> DefaultMediaSourceFactory
     internal val isArchiveVodPlayback: Boolean get() = archiveVodSession != null
     internal val archiveSceneLabels: List<String> get() = archiveVodSession?.sourceLabels.orEmpty()
     internal val archiveSceneWidth: Int get() = archiveVodSession?.width ?: 0
@@ -500,6 +501,7 @@ class FeedPlayer(
         private set
     internal fun restartForPlanR(positionMs:Long) {
         player.stop()
+        planRMediaSession.rebindForRestart()
         firstFrameRendered=false
         seekFromControls(positionMs)
         player.prepare()
@@ -604,7 +606,7 @@ class FeedPlayer(
             .setAllowCrossProtocolRedirects(false)
 
         MediaOriginRecovery.configure(context.applicationContext)
-        val recoveryMedia = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent))
+        val recoveryMedia = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent,session=planRMediaSession))
         val directMedia=mediaSourceDecorator?.invoke(recoveryMedia)?:recoveryMedia
         val licenseCallback = HttpMediaDrmCallback(stream.licenseUrl, http).apply {
             setKeyRequestProperty("ascendontoken", ascendon)
@@ -682,8 +684,13 @@ class FeedPlayer(
         val sources = sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext)),
             Media3SourceAllocationLedger.Kind.SOURCE_MIXED)
-        archiveAudioSources = DefaultMediaSourceFactory(recoveryMedia).setDrmSessionManagerProvider { drmManager }
-            .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext))
+        // Each newly installed archive owns its audio/caption transport; old
+        // children retain their original factory during decoder handoff.
+        archiveAudioSources = {
+            DefaultMediaSourceFactory(MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent)))
+                .setDrmSessionManagerProvider { drmManager }
+                .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext))
+        }
 
         // Starts once a second of picture is in rather than the default 2.5 (2 rather than 5 after
         // a stall): F1's chunks are almost 6 s each, so a feed starting mid-chunk otherwise waits
@@ -1425,9 +1432,10 @@ class FeedPlayer(
         // Keep native audio AND F1-provided text renditions while replacing only video
         // with the composed HEVC atlas. This does not add any video decoder.
         val offers = session.trackOffersSnapshot()
+        val programmeSources=archiveAudioSources()
         val audioChildren = ArchiveAudioSelectionPlan.children(audioUri, offers.stableAudioUris)
         val audioSources = audioChildren.map { uri ->
-            sourceAllocations.source(FilteringMediaSource(archiveAudioSources.createMediaSource(MediaItem.Builder().setUri(uri)
+            sourceAllocations.source(FilteringMediaSource(programmeSources.createMediaSource(MediaItem.Builder().setUri(uri)
                 .setMimeType(MimeTypes.APPLICATION_M3U8).build()), setOf(C.TRACK_TYPE_AUDIO)),
                 Media3SourceAllocationLedger.Kind.PROGRAMME_AUDIO_SOURCE)
         }
@@ -1439,7 +1447,7 @@ class FeedPlayer(
         }
         val captionChildren = captionSources.values.map {
             // Every text child belongs to its own verified programme. None exposes video or audio.
-            sourceAllocations.source(FilteringMediaSource(archiveAudioSources.createMediaSource(MediaItem.Builder()
+            sourceAllocations.source(FilteringMediaSource(programmeSources.createMediaSource(MediaItem.Builder()
                 .setUri(it.masterUri).setMimeType(MimeTypes.APPLICATION_M3U8)
                 .setStreamKeys(it.streamKeys).build()), setOf(C.TRACK_TYPE_TEXT)),
                 Media3SourceAllocationLedger.Kind.CAPTION_SOURCE)

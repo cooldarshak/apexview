@@ -136,7 +136,7 @@ internal object PlanRProductionBenchmark {
         request++;app.layoutSheetOpen=false;app.chromeVisible=false
     }
 
-    private class Stopped(message:String):Exception(message)
+    private class Stopped(message:String):CancellationException(message)
     private class StageTimeout(message:String):Exception(message)
     private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
                                     val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int,
@@ -244,10 +244,21 @@ internal object PlanRProductionBenchmark {
                 delay(40)
             }
         }
-        fun publish(row:JSONObject){
+        suspend fun publish(row:JSONObject){
             rows.put(row)
             attempted.add(row.optString("profile"))
             DiagnosticLogs.append(context,"PLAN_R_PROD_STAGE run=$runId $row")
+            // Export each completed/incomplete row independently. Even a hard
+            // process exit cannot erase earlier profiles. Keep final aggregate.
+            val checkpoint=JSONObject().put("schema",1).put("kind","REAL_PROFILE_CHECKPOINT")
+                .put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA)
+                .put("device",Build.FINGERPRINT).put("tv",app.isTv).put("feeds",initialFeeds)
+                .put("workload",identity).put("anchorMs",anchor).put("windowMs",WINDOW_MS)
+                .put("stageIndex",rows.length()).put("stage",row)
+            withContext(NonCancellable+Dispatchers.IO){
+                runCatching{save(context,runId,checkpoint,"-stage-${rows.length()}")}
+                    .onFailure{android.util.Log.w("PitwallPlanR","PLAN_R_CHECKPOINT_FAILED stage=${rows.length()} type=${it.javaClass.simpleName}")}
+            }
         }
         fun counters(owner:FeedPlayer):Pair<Int,Int>{
             val c=owner.player.videoDecoderCounters
@@ -522,7 +533,8 @@ internal object PlanRProductionBenchmark {
                 }
             }
             completedNormally=true
-        }catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
+        }catch(stopped:Stopped){finish="PARTIAL: "+stopped.message.orEmpty()}
+        catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
         catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
             PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
@@ -806,8 +818,9 @@ internal object PlanRProductionBenchmark {
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
             seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
             restored=expected==setOf(originalChannel)&&visual==originalVisual
-        }catch(error:CancellationException){result="CANCELLED";throw error}
-        catch(error:Exception){result="PARTIAL: "+(if(error is Stopped||error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
+        }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
+        catch(error:CancellationException){result="CANCELLED";throw error}
+        catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
             overlayWindow?.let{PlanROverlayEvidence.end(it)}
             transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}
@@ -837,13 +850,14 @@ internal object PlanRProductionBenchmark {
         val context=view.context.applicationContext
         val runId=SystemClock.elapsedRealtime()
         val chosen=profile
-        val trial=PlanRProduction.select(chosen)
+        val trial=PlanRProduction.current?.takeIf{it.profile==chosen}?:PlanRProduction.select(chosen)
         val frames=JSONArray();val device=JSONArray()
         val report=JSONObject().put("schema",2).put("kind","REAL_ROUTE_OBSERVATION")
             .put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
             .put("tv",app.isTv).put("profile",chosen.name).put("matchedReplay",false)
             .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
             .put("startupPercentileQualified",false).put("samples",frames).put("systemSamples",device)
+            .put("networkAtStart",trial.snapshot()).put("networkIsCumulative",true)
         var result="COMPLETE";var traceStarted=false
         var overlayWindow:PlanROverlayEvidence.Window?=null
         try{
@@ -869,8 +883,9 @@ internal object PlanRProductionBenchmark {
                 status="Observing actual playback: ${(now-begin)/1000}/60 seconds"
                 delay(250L)
             }
-        }catch(error:CancellationException){result="CANCELLED";throw error}
-        catch(error:Exception){result=if(error is Stopped)"PARTIAL" else "FAILED_"+error.javaClass.simpleName}
+        }catch(stopped:Stopped){result="PARTIAL"}
+        catch(error:CancellationException){result="CANCELLED";throw error}
+        catch(error:Exception){result="FAILED_"+error.javaClass.simpleName}
         finally{
             overlayWindow?.let{report.put("overlayWork",PlanROverlayEvidence.end(it))}
             if(traceStarted&&result!="COMPLETE"&&ShizukuDiagnostics.traceActive)ShizukuDiagnostics.cancelTrace()
@@ -879,7 +894,8 @@ internal object PlanRProductionBenchmark {
                 .put("traceState",if(traceStarted)"SEPARATE_SHIZUKU_EXPORT" else "NOT_STARTED")
             if(PlanRProduction.current===trial){
                 if(chosen==PlanRProductionProfile.STANDARD)PlanRProduction.reset()
-                else PlanRProduction.select(chosen)
+                // Keep the exact manual trial owner; changing it here would
+                // detach the source that was intentionally bound to it.
             }
             DiagnosticLogs.append(context,"PLAN_R_OBSERVE_END run=$runId elapsedMs=$finalNow result=$result samples=${frames.length()}")
             running=false;stopRequested=false;observeOnly=false;observeWithTrace=false
@@ -891,10 +907,10 @@ internal object PlanRProductionBenchmark {
             }
         }
     }
-    private fun save(context:Context,run:Long,report:JSONObject){
+    private fun save(context:Context,run:Long,report:JSONObject,suffix:String=""){
         val resolver=context.contentResolver
         val uri=checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-            put(MediaStore.MediaColumns.DISPLAY_NAME,"pitwall-plan-r-$run.json")
+            put(MediaStore.MediaColumns.DISPLAY_NAME,"pitwall-plan-r-$run$suffix.json")
             put(MediaStore.MediaColumns.MIME_TYPE,"application/json")
             put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/")
             put(MediaStore.MediaColumns.IS_PENDING,1)

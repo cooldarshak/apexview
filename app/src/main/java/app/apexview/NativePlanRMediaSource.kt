@@ -18,6 +18,10 @@ import java.net.ProxySelector
 import java.net.URI
 import java.security.KeyStore
 
+/** Returned only for pre-request native admission rejection. */
+internal class NativeMediaAdmissionException(val code:Long):IOException(
+    if(code == -4L) "Native media session capacity reached" else "Native media client missing or protocol mismatch")
+
 /** Explicit diagnostic alternative; root set is the Android system CA store.
  * No user CA, trust bypass, external proxy bypass, licence or API requests. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -28,7 +32,8 @@ internal class NativePlanRMediaSource(
     companion object{
         @Volatile private var prepared=0
         @Synchronized fun prepare(mode:Int):Boolean{
-            if(prepared==mode)return true
+            // Reconfirm the native client even when Java remembers this mode.
+            // Native prepare deduplicates the exact root hash and mode itself.
             return try{
                 val ks=KeyStore.getInstance("AndroidCAStore").apply{load(null)}
                 val roots=ks.aliases().toList().filter{it.startsWith("system:")}
@@ -74,7 +79,7 @@ internal class NativePlanRMediaSource(
     private fun failure(code:Long):IOException=when(code){
         -2L->SocketTimeoutException("Native media timeout")
         -3L->IOException("Native media transport unavailable")
-        -4L->IOException("Native media admission unavailable")
+        -4L,-7L->NativeMediaAdmissionException(code)
         -6L->InterruptedIOException("Native media request cancelled")
         else->IOException("Native media response rejected")
     }

@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanRProductionProfileTest {
+    @Test fun transportTrialIsBoundToExactSourceOwner(){
+        try {
+            val first=PlanRProduction.select(PlanRProductionProfile.HTTP1)
+            assertSame(first,PlanRProduction.mediaTrial(first))
+            assertNull(PlanRProduction.mediaTrial(null))
+            val replacement=PlanRProduction.select(PlanRProductionProfile.RUST_HTTP1)
+            assertNull(PlanRProduction.mediaTrial(first))
+            assertSame(replacement,PlanRProduction.mediaTrial(replacement))
+            val standard=PlanRProduction.select(PlanRProductionProfile.STANDARD)
+            assertSame(standard,PlanRProduction.mediaTrial(first))
+        }finally{PlanRProduction.reset()}
+    }
+    @Test fun onlyBeforeRequestAdmissionErrorsPermitOrdinaryFallback(){
+        for(code in -7L..0L)assertEquals(code == -4L || code == -7L,PlanRProduction.canUseNativeAdmissionFallback(code))
+    }
     @Test fun rustAndAndroidTransportProfilesAreDistinct(){
         val rust=PlanRProductionProfile.entries.filter{it.rustProtocol>0}
         assertEquals(listOf(1,2,3),rust.map{it.rustProtocol})

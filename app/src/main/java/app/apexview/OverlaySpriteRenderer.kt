@@ -258,7 +258,8 @@ internal class OverlayFrameTicker(private val view: View,
                 if (dirty || revised || (changedClock && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val start = System.nanoTime()
                     val frame = current.build(now, view.width, view.height)
-                    validate(frame)
+                    // Exact dedup still checks ordered immutable placements;
+                    // validate only frames that can actually enter a producer.
                     if (!readiness.observe(frame.ready, android.os.SystemClock.uptimeMillis())) {
                         // Never post a transparent replacement for an incomplete scene.
                         // Keep the last successful frame and retry even at a paused clock.
@@ -268,6 +269,7 @@ internal class OverlayFrameTicker(private val view: View,
                     }
                     val changed = submissions.needsSubmission(frame)
                     if (changed) {
+                        validate(frame)
                         val stamped=if(recording)
                             frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
                         present(stamped)

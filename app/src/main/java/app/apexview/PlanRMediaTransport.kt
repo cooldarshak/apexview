@@ -103,13 +103,21 @@ internal object PlanRMediaTransport {
         if(disposeNow)dispose(value)
     }
 
-    fun factory(userAgent:String,headers:Map<String,String> = emptyMap()):DataSource.Factory{
+    /** A factory is pinned at media-source creation. A direct diagnostic restart
+     * explicitly rebinds its own source after stop; unrelated sources cannot
+     * inherit an experimental transport merely because a trial changes. */
+    class SourceSession {
+        @Volatile private var owner=PlanRProduction.current
+        fun rebindForRestart(){owner=PlanRProduction.current}
+        fun trial()=PlanRProduction.mediaTrial(owner)
+    }
+    fun factory(userAgent:String,headers:Map<String,String> = emptyMap(),session:SourceSession=SourceSession()):DataSource.Factory{
         val baseline=DefaultHttpDataSource.Factory().setUserAgent(userAgent)
             .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(headers)
-        return DataSource.Factory{Source(baseline,userAgent,headers)}
+        return DataSource.Factory{Source(baseline,userAgent,headers,session)}
     }
     private class Source(private val baseline:DataSource.Factory,private val userAgent:String,
-                         private val headers:Map<String,String>):DataSource,PlanRHttpStatus{
+                         private val headers:Map<String,String>,private val session:SourceSession):DataSource,PlanRHttpStatus{
         private var lastResponseCode = -1
         override fun planRResponseCode():Int =
             ((source as? PlanRHttpStatus)?.planRResponseCode()
@@ -132,7 +140,7 @@ internal object PlanRMediaTransport {
         override fun open(dataSpec:DataSpec):Long{
             check(source==null)
             lastResponseCode = -1
-            trial=PlanRProduction.current
+            trial=session.trial()
             marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false
             val profile=trial?.profile?:PlanRProductionProfile.STANDARD
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
@@ -171,7 +179,20 @@ internal object PlanRMediaTransport {
                 }
                 source=selected
                 listeners.forEach(selected::addTransferListener)
-                expected=selected.open(dataSpec)
+                expected=try{selected.open(dataSpec)}catch(admission:NativeMediaAdmissionException){
+                    // These two errors are returned before Rust sends a request.
+                    // No fallback for TLS, HTTP authorization, redirects, range
+                    // validation, partial transfer or cancellation failures.
+                    check(selected is NativePlanRMediaSource && PlanRProduction.canUseNativeAdmissionFallback(admission.code))
+                    trial?.nativeAdmissionFailure(admission.code)
+                    selected.close()
+                    source=null
+                    marker.protocol="fallback"
+                    val ordinary=baseline.createDataSource()
+                    source=ordinary
+                    listeners.forEach(ordinary::addTransferListener)
+                    ordinary.open(dataSpec)
+                }
                 lastResponseCode = planRResponseCode()
                 return expected
             }catch(error:Exception){

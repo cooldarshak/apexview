@@ -15,6 +15,7 @@ const IO:i64=-3;
 const BUSY:i64=-4;
 const EOF:i64=-5;
 const CANCELLED:i64=-6;
+const CLIENT_MISSING:i64=-7;
 type Result<T>=std::result::Result<T,i64>;
 
 struct State{
@@ -190,7 +191,7 @@ pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,cancelle
     let (id,client)={
         let mut s=state().lock().map_err(|_|IO)?;
         if s.active.len()>=MAX_SESSIONS{return Err(BUSY);}
-        let client=s.client.as_ref().filter(|(m,_,_)|*m==mode).ok_or(BUSY)?.2.clone();
+        let client=s.client.as_ref().filter(|(m,_,_)|*m==mode).ok_or(CLIENT_MISSING)?.2.clone();
         let id=s.serial.checked_add(1).ok_or(INVALID)?;
         s.serial=id;s.active.insert(id,None);(id,client)
     };
@@ -239,4 +240,16 @@ pub(crate) fn close(id:i64)->bool{
         match owner.lock(){Ok(mut b)=>{b.pending.fill(0);b.metadata.fill(0);},Err(_)=>return false}
     }
     true
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    #[test]
+    fn missing_provider_is_not_session_capacity_or_network_failure() {
+        retire();
+        assert_eq!(open(1, &[], false, 0, -1, || false), Err(CLIENT_MISSING));
+        assert_ne!(CLIENT_MISSING, BUSY);
+        assert_ne!(CLIENT_MISSING, IO);
+    }
 }

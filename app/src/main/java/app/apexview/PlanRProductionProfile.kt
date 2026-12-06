@@ -34,6 +34,11 @@ internal object PlanRProduction {
     val mode get()=current?.profile?:PlanRProductionProfile.STANDARD
     fun select(profile:PlanRProductionProfile):Trial=Trial(sequence.incrementAndGet(),profile).also{current=it}
     fun reset(){current=null}
+    /** Experimental networking must be explicitly owned by this media source.
+     * Non-transport trials only observe the normal network path. */
+    fun mediaTrial(owner:Trial?,selected:Trial?=current):Trial? =
+        selected?.takeIf{!it.profile.transportTrial||it===owner}
+    fun canUseNativeAdmissionFallback(code:Long):Boolean = code == -4L || code == -7L
     val prefetch get()=mode!=PlanRProductionProfile.NO_PREFETCH
     val reuse get()=mode!=PlanRProductionProfile.NO_REUSE
     val earlyInspection get()=mode!=PlanRProductionProfile.NO_EARLY_INSPECTION
@@ -48,6 +53,11 @@ internal object PlanRProduction {
         private var matchedBytes=0L
         private var matched=0L
         private var fallback=0L
+        private val nativeAdmissionFailures=linkedMapOf<String,Long>()
+        @Synchronized fun nativeAdmissionFailure(code:Long){
+            val reason=when(code){-4L->"SESSION_CAPACITY";-7L->"CLIENT_MISSING_OR_PROTOCOL_MISMATCH";else->"OTHER"}
+            nativeAdmissionFailures[reason]=(nativeAdmissionFailures[reason]?:0L)+1L
+        }
         private var nativeProofs=0L
         private var progressiveProofs=0L
         private var networkProgressiveProofs=0L
@@ -130,6 +140,7 @@ internal object PlanRProduction {
             .put("partial",partial).put("failed",failed).put("bytes",bytes)
             .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
             .put("protocolFallbackOrUnknown",fallback).put("actualProtocols",JSONObject(protocols as Map<*,*>))
+            .put("nativeAdmissionFailures",JSONObject(nativeAdmissionFailures as Map<*,*>))
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
             .put("networkProgressiveProofs",networkProgressiveProofs)
             .put("networkEarlyPictures",networkEarlyPictures).put("networkOverlapMs",networkOverlapMs)
