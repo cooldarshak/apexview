@@ -1,0 +1,79 @@
+//! Bounded owned progressive state for real clear media response prefixes.
+//! No output is published before complete validation and the caller's parity gate.
+use crate::bmff::{Error,Reader,MAX_ATLAS_BYTES};
+use crate::clear_atlas::{Atlas,Cell,Grid,MAX_FEEDS,ProgressiveAtlas,FragmentOutput};
+
+pub(crate) struct NetworkProgressive {
+    stream:ProgressiveAtlas<'static>,
+    output_limit:usize,
+}
+impl NetworkProgressive {
+    pub(crate) fn open(packet:&[u8],input_limit:usize,output_limit:usize)->Result<Self,Error>{
+        if packet.len()>MAX_ATLAS_BYTES||input_limit==0||input_limit>MAX_ATLAS_BYTES||
+            output_limit==0||output_limit>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+        let mut reader=Reader::new(packet);
+        if reader.take(4)?!=b"GBS1"{return Err(Error::Metadata);}
+        let track=reader.u32()?;
+        let sequence=reader.u32()?;
+        let width=reader.u32()?;
+        let height=reader.u32()?;
+        let rate=(reader.u32()?,reader.u32()?);
+        let feeds=usize::from(reader.u16()?);
+        let cols=usize::from(reader.u16()?);
+        let rows=usize::from(reader.u16()?);
+        let flag=reader.u16()?;
+        if track==0||sequence==0||!(2..=MAX_FEEDS).contains(&feeds)||
+            !(1..=20).contains(&cols)||!(1..=22).contains(&rows)||flag>1{return Err(Error::Limit);}
+        let mut columns=[0u32;20];
+        let mut row_sizes=[0u32;22];
+        for item in &mut columns[..cols]{*item=reader.u32()?;}
+        for item in &mut row_sizes[..rows]{*item=reader.u32()?;}
+        let mut cells=[Cell{feed:0,tile:0};440];
+        for item in &mut cells[..cols*rows]{item.feed=usize::from(reader.u16()?);item.tile=usize::from(reader.u16()?);}
+        let init_len=reader.u32()? as usize;
+        let expected=reader.take(init_len)?;
+        if expected.is_empty(){return Err(Error::Metadata);}
+        let mut inits=[&[][..];MAX_FEEDS];
+        let mut lengths=[0usize;MAX_FEEDS];
+        let mut total=0usize;
+        for i in 0..feeds{
+            let n=reader.u32()? as usize;
+            let size=reader.u32()? as usize;
+            inits[i]=reader.take(n)?;
+            if inits[i].is_empty()||size==0{return Err(Error::Metadata);}
+            lengths[i]=size;
+            total=total.checked_add(size).ok_or(Error::Limit)?;
+        }
+        reader.finish()?;
+        if total>input_limit{return Err(Error::Limit);}
+        let atlas=Atlas::new_with_filter(&inits[..feeds],Grid{
+            width,height,columns:&columns[..cols],rows:&row_sizes[..rows],
+            cells:&cells[..cols*rows],frame_rate:rate,
+        },track,flag!=0)?;
+        if atlas.initialization()!=expected{return Err(Error::Metadata);}
+        let stream=atlas.into_progressive(&lengths[..feeds],sequence,output_limit)?;
+        Ok(Self{stream,output_limit})
+    }
+    pub(crate) fn push(&mut self,feed:usize,bytes:&[u8])->Result<usize,Error>{
+        if bytes.is_empty()||bytes.len()>64*1024{return Err(Error::Limit);}
+        self.stream.push(feed,bytes)?;
+        Ok(self.stream.pictures_prepared())
+    }
+    pub(crate) fn finish(self)->Result<Vec<u8>,Error>{
+        let mut result=Vec::new();
+        let n=self.stream.finish_to(FragmentOutput::Owned{packet:&mut result,start:0,ceiling:self.output_limit})?;
+        if n!=result.len(){return Err(Error::Extent);}
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn rejects_invalid_configuration_and_capacity(){
+        assert!(NetworkProgressive::open(b"GBS1",1024,1024).is_err());
+        assert!(NetworkProgressive::open(b"GBS1",0,1024).is_err());
+        assert!(NetworkProgressive::open(b"GBS1",1024,MAX_ATLAS_BYTES+1).is_err());
+    }
+}

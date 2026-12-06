@@ -60,8 +60,8 @@ internal class SceneAsyncTextureLatch private constructor(
     private val matrix = FloatArray(16)
     private var latchedAt = 0L
     private val notificationPosted = java.util.concurrent.atomic.AtomicBoolean()
-    private var ingress: SceneDecoderIngress? = null
-    private var pending = 0L
+    @Volatile private var ingress: SceneDecoderIngress? = null
+    @Volatile private var pending = 0L
     private var first = 0L
     private var last = 0L
     private var retryPosted = false
@@ -191,7 +191,11 @@ internal class SceneAsyncTextureLatch private constructor(
     /** Local display only. Null is contention, not an absent/new image. */
     fun trySample(transform:FloatArray,draw:()->Unit):Long?=
         access.render(0L){
-            if(!drainPolicy.localMaySample())null else sampleLocked(transform,draw)
+            // Prevent the local renderer from extending an old fence even
+            // before the latch worker gets to its first zero-timeout poll.
+            // Retain the displayed front buffer; never skip a GPU dependency.
+            if(!drainPolicy.localMaySample()||(image&&sampled!=null&&
+                (pending>0L||ingress?.hasQueuedFrame()==true)))null else sampleLocked(transform,draw)
         }
 
     private fun sampleLocked(transform:FloatArray,draw:()->Unit):Long {

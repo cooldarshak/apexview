@@ -2,6 +2,7 @@ package app.apexview.tiled
 
 import android.os.SystemClock
 import app.apexview.PlanRMediaTransport
+import app.apexview.PlanRHttpStatus
 import app.apexview.PlanRProduction
 import app.apexview.PlanRProductionProfile
 import androidx.media3.common.C
@@ -52,8 +53,12 @@ internal object PlanRRangeReader {
         }.build()
         val source=factory.createDataSource()
         var buffer:ByteArray?=null
+        var closed=false
         try{
             val opened=source.open(request)
+            // Do not accept a fabricated Content-Range on a 200 response.
+            val status=(source as? PlanRHttpStatus)?.planRResponseCode()?: (source as? HttpDataSource)?.responseCode?:-1
+            if(status!=206)throw Unsupported()
             val headers=source.responseHeaders
             val range=extent(header(headers,"Content-Range"))?:throw Unsupported()
             val identity=strongTag(header(headers,"ETag"))?:throw Unsupported()
@@ -75,11 +80,11 @@ internal object PlanRRangeReader {
             }
             // A successful DataSpec range must be exhausted exactly.
             if(source.read(ByteArray(1),0,1)!=C.RESULT_END_OF_INPUT)throw Unsupported()
-            source.close()
+            source.close();closed=true
             buffer=null
             return Part(bytes,range.total,identity,expiry)
         }finally{
-            try{source.close()}finally{buffer?.fill(0)}
+            try{if(!closed)source.close()}finally{buffer?.fill(0)}
         }
     }
     fun tryRead(factory:DataSource.Factory,spec:DataSpec,limit:Int,cacheMetadata:Boolean,
@@ -115,7 +120,9 @@ internal object PlanRRangeReader {
             if(count !in MIN_MEDIA.toLong()..limit.toLong()||
                 Math.addExact(spec.position,count)>first.total)throw Unsupported()
             val remaining=count-PROBE
-            val lanes=parts-1
+            // The discovery probe is not a concurrent range. Use exactly
+            // two/four independent lanes over the remainder.
+            val lanes=parts
             val pool=ThreadPoolExecutor(lanes,lanes,1L,TimeUnit.SECONDS,
                 ArrayBlockingQueue<Runnable>(lanes),{task->Thread(task,"PitwallPlanRRange").apply{isDaemon=true}})
             executor=pool
@@ -149,7 +156,7 @@ internal object PlanRRangeReader {
             if(Thread.currentThread().isInterrupted)throw InterruptedIOException("Range cancelled")
             val ttl=if(cacheMetadata)((listOf(first)+result).minOf{it.expiry}-SystemClock.elapsedRealtime()).coerceAtLeast(0L)else 0L
             trial.ranges(true)
-            android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_ASSEMBLED trial=${trial.id} parts=$parts bytes=${output.size} exactEntity=true")
+            android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_ASSEMBLED trial=${trial.id} parallelRanges=$parts discoveryRanges=1 bytes=${output.size} exactEntity=true")
             assembled=null
             return CmafHttpReader.Response(spec.uri,output,output.size.toLong(),ttl)
         }catch(error:Exception){
@@ -160,7 +167,7 @@ internal object PlanRRangeReader {
             }
             // Never amplify CDN throttling or transient connection failures
             // with an immediate second ordinary download.
-            if(causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().any{it.responseCode==429||it.responseCode==503}||
+            if(causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().any{it.responseCode in setOf(401,403,429,503)}||
                 app.apexview.NetworkRetryBudget.isTransient(error))throw error
             trial.ranges(false)
             android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_DECLINED trial=${trial.id} reason=${error.javaClass.simpleName}")

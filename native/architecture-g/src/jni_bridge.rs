@@ -1511,3 +1511,75 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresen
         }
     }
 }
+
+// One additional clear-only streaming session, explicitly charged to the
+// Android media admission ledger before open. No Java reference survives JNI.
+struct ProgressiveRegistry{
+    serial:i64,
+    active:Option<(i64,crate::progressive_network::NetworkProgressive)>,
+}
+static PROGRESSIVE:OnceLock<Mutex<ProgressiveRegistry>>=OnceLock::new();
+fn progressive_registry()->&'static Mutex<ProgressiveRegistry>{
+    PROGRESSIVE.get_or_init(||Mutex::new(ProgressiveRegistry{serial:0,active:None}))
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_open(
+    env:JNIEnv<'_>,_class:JClass<'_>,config:jni::objects::JByteArray<'_>,input_limit:jint,output_limit:jint)->jlong {
+    guarded(||{
+        let (Ok(input),Ok(output))=(usize::try_from(input_limit),usize::try_from(output_limit))else{return i64::from(INVALID);};
+        let Ok(len)=env.get_array_length(&config)else{return i64::from(INVALID);};
+        if len<=0||len as usize>crate::bmff::MAX_ATLAS_BYTES{return i64::from(INVALID);}
+        let Ok(mut registry)=progressive_registry().lock()else{return i64::from(PANIC);};
+        if registry.active.is_some(){return BACKPRESSURE;}
+        let Ok(mut packet)=env.convert_byte_array(&config)else{return i64::from(INVALID);};
+        let result=crate::progressive_network::NetworkProgressive::open(&packet,input,output);
+        packet.fill(0);
+        let Ok(stream)=result else{return i64::from(INVALID);};
+        let Some(id)=registry.serial.checked_add(1)else{return i64::from(INVALID);};
+        registry.serial=id;registry.active=Some((id,stream));id
+    })
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_push(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,feed:jint,data:jni::objects::JByteArray<'_>,offset:jint,count:jint)->jint {
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
+        if offset<0||!(1..=65536).contains(&count)||feed<0{return None;}
+        let length=env.get_array_length(&data).ok()?;
+        if offset.checked_add(count)?>length{return None;}
+        let mut registry=progressive_registry().lock().ok()?;
+        let (id,stream)=registry.active.as_mut()?;
+        if *id!=handle{return None;}
+        let mut bytes=vec![0u8;count as usize];
+        // SAFETY: the exclusive bounded scratch has identical u8/i8 layout.
+        let dst=unsafe{slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<i8>(),bytes.len())};
+        env.get_byte_array_region(&data,offset,dst).ok()?;
+        let result=stream.push(feed as usize,&bytes);
+        bytes.fill(0);
+        jint::try_from(result.ok()?).ok()
+    }));
+    match result{Ok(Some(value))=>value,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jni::sys::jbyteArray {
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
+        let mut registry=progressive_registry().lock().ok()?;
+        if registry.active.as_ref()?.0!=handle{return None;}
+        let (_,stream)=registry.active.take()?;
+        // Keep the registry locked until the owned stream and transfer retire.
+        let mut bytes=stream.finish().ok()?;
+        let result=env.byte_array_from_slice(&bytes);
+        bytes.fill(0);
+        Some(result.ok()?.into_raw())
+    }));
+    match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_close(
+    _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jboolean{
+    match catch_unwind(AssertUnwindSafe(||{
+        let mut registry=progressive_registry().lock().ok()?;
+        if registry.active.as_ref().is_some_and(|entry|entry.0==handle){registry.active.take();}
+        Some(())
+    })){Ok(Some(()))=>1,_=>0}
+}

@@ -1,0 +1,12 @@
+package app.apexview.tiled;
+
+/** The existing library owns one bounded, clear-only streaming session.
+ * No Java reference or array pointer survives a JNI call. */
+final class NativeProgressiveDownload {
+    static { System.loadLibrary("pitwall_g0"); }
+    private NativeProgressiveDownload() {}
+    static native long open(byte[] config, int inputLimit, int outputLimit);
+    static native int push(long handle, int feed, byte[] data, int offset, int count);
+    static native byte[] finish(long handle);
+    static native boolean close(long handle);
+}

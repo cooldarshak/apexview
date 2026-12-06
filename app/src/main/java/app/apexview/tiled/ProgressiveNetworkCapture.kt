@@ -1,0 +1,166 @@
+package app.apexview.tiled
+
+import android.content.Context
+import android.util.Log
+import app.apexview.PlanRProduction
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** An opt-in clear, finite replay producer using the existing decoder's exact
+ * proven geometry. Actual HTTP reads supply monotonically committed prefixes;
+ * only a complete, independently matched fragment may reach the cache.
+ * Unknown lengths, cache hits, cancellation or insufficient headroom retire
+ * this optional path without changing mandatory playback. */
+internal class ProgressiveNetworkCapture(
+    private val context:Context,
+    private val epoch:Long,
+    private val sequence:Long,
+    private val track:Long,
+    private val rate:Pair<Int,Int>,
+    private val geometry:NativeClearArchiveJob.Geometry,
+    private val inits:List<ByteArray>,
+    private val expectedInit:ByteArray,
+    private val inputLimit:Int,
+    private val outputLimit:Int,
+    private val trial:PlanRProduction.Trial,
+    private val isCurrent:()->Boolean
+):AutoCloseable {
+    private val buffers=arrayOfNulls<ByteArray>(inits.size)
+    private val committed=IntArray(inits.size)
+    private val arrived=java.util.concurrent.atomic.AtomicIntegerArray(inits.size)
+    private val submitted=IntArray(inits.size)
+    private var reservation:AutoCloseable?=null
+    private var handle=0L
+    private var retired=false
+    private var earlyPictures=0
+    private var latestPictures=0
+    private var firstPictureNs=0L
+    private var lastArrivalNs=0L
+
+    internal class Result(
+        val epoch:Long,val sequence:Long,val track:Long,val rate:Pair<Int,Int>,
+        val geometry:NativeClearArchiveJob.Geometry,val trial:PlanRProduction.Trial,
+        val earlyPictures:Int,val overlapMs:Long, private var bytes:ByteArray?
+    ):AutoCloseable {
+        fun matches(value:ByteArray)=bytes?.contentEquals(value)==true
+        fun take():ByteArray=checkNotNull(bytes).also{bytes=null}
+        override fun close(){bytes?.fill(0);bytes=null}
+    }
+    internal inner class Feed(private val index:Int) {
+        fun buffer(bytes:ByteArray)=register(index,bytes)
+        fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
+            arrived.set(index,offset+count)
+            append(index,bytes,offset,count,arrivedAt)
+        }
+        fun decline()=this@ProgressiveNetworkCapture.close()
+    }
+    fun feed(index:Int):Feed=Feed(index)
+
+    @Synchronized private fun register(index:Int,bytes:ByteArray){
+        if(retired)return
+        try{
+            if(!isCurrent()||buffers[index]!=null||bytes.isEmpty()||bytes.size>inputLimit){close();return}
+            buffers[index]=bytes
+            if(buffers.any{it==null})return
+            val sizes=IntArray(buffers.size){checkNotNull(buffers[it]).size}
+            val total=sizes.sumOf{it.toLong()}
+            val initBytes=inits.sumOf{it.size.toLong()}+expectedInit.size
+            if(total>inputLimit||initBytes>NativeClearArchiveJob.MAX_PACKET){close();return}
+            val h=NativeStitchingDeviceBudget.sample(context)
+            if(h==null||h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h)){close();return}
+            // Separate admission for the extra network-progressive input,
+            // parsed descriptors, staged output and JNI output transfer.
+            val charge=4L*total+3L*outputLimit+3L*initBytes+8L*1024*1024
+            reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,SpeculativeMemoryAdmission.limit(h))
+            if(reservation==null){close();return}
+            val packet=encode(sizes)
+            try{handle=NativeProgressiveDownload.open(packet,inputLimit,outputLimit)}
+            finally{packet.fill(0)}
+            if(handle<=0L){close();return}
+            drain()
+        }catch(error:RuntimeException){close();Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
+        catch(error:LinkageError){close();Log.i("PitwallPlanR","PLAN_R_STREAM_LIBRARY_UNAVAILABLE")}
+    }
+    @Synchronized private fun append(index:Int,bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
+        if(retired)return
+        try{
+            if(!isCurrent()||buffers[index]!==bytes||committed[index]!=offset||count<=0||count>bytes.size-offset){close();return}
+            committed[index]+=count
+            lastArrivalNs=maxOf(lastArrivalNs,arrivedAt)
+            if(handle>0L)drain()
+        }catch(error:RuntimeException){close();Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
+        catch(error:LinkageError){close();Log.i("PitwallPlanR","PLAN_R_STREAM_LIBRARY_UNAVAILABLE")}
+    }
+    private fun drain(){
+        // A feed may have arrived before the last response declared its size.
+        // Catch up only the committed prefix of each exact caller-owned array.
+        for(i in buffers.indices){
+            val bytes=checkNotNull(buffers[i])
+            while(submitted[i]<committed[i]){
+                if(!isCurrent()||Thread.currentThread().isInterrupted){close();return}
+                val count=minOf(64*1024,committed[i]-submitted[i])
+                val pictures=NativeProgressiveDownload.push(handle,i,bytes,submitted[i],count)
+                if(pictures<0){close();return}
+                submitted[i]+=count
+                if(pictures>latestPictures){
+                    latestPictures=pictures
+                    if(buffers.indices.any{arrived.get(it)<checkNotNull(buffers[it]).size}){
+                        earlyPictures=pictures
+                        if(firstPictureNs==0L)firstPictureNs=System.nanoTime()
+                    }
+                }
+            }
+        }
+    }
+    @Synchronized fun finish():Result?{
+        if(retired||handle<=0L||!isCurrent()||buffers.indices.any{committed[it]!=buffers[it]?.size||submitted[it]!=committed[it]}){
+            close();return null
+        }
+        val owned=handle
+        try{
+            val media=NativeProgressiveDownload.finish(owned)?:return null
+            if(!isCurrent()){media.fill(0);return null}
+            val overlap=if(firstPictureNs>0L&&lastArrivalNs>firstPictureNs)(lastArrivalNs-firstPictureNs)/1_000_000L else 0L
+            return Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,media)
+        }catch(error:RuntimeException){return null}
+        catch(error:LinkageError){return null}
+        finally{close()}
+    }
+    @Synchronized override fun close(){
+        if(retired)return
+        retired=true
+        val owned=handle;handle=0L
+        var confirmed=owned<=0L
+        try{
+            // finish consumes the native handle; close is idempotent.
+            if(owned>0L)confirmed=NativeProgressiveDownload.close(owned)
+        }catch(error:RuntimeException){Log.w("PitwallPlanR","PLAN_R_STREAM_RETIRE_FAILED")}
+        catch(error:LinkageError){Log.w("PitwallPlanR","PLAN_R_STREAM_RETIRE_FAILED")}
+        finally{
+            buffers.fill(null)
+            inits.forEach{it.fill(0)};expectedInit.fill(0)
+            if(confirmed){reservation?.close();reservation=null}
+            else Log.e("PitwallPlanR","PLAN_R_STREAM_RETIRE_UNCONFIRMED reservationRetained=true")
+        }
+    }
+    private fun encode(sizes:IntArray):ByteArray{
+        val ordered=geometry.cells.sortedWith(compareBy<HevcTizenGridComposer.CellSelection>{it.outputRow}.thenBy{it.outputColumn})
+        require(track in 1..0xffffffffL&&sequence in 1..0xffffffffL)
+        require(sizes.size in 2..24&&inits.size==sizes.size)
+        val length=40L+4L*(geometry.columns.size+geometry.rows.size+ordered.size)+
+            expectedInit.size+inits.sumOf{8L+it.size}
+        require(length in 1..NativeClearArchiveJob.MAX_PACKET.toLong())
+        val packet=ByteBuffer.allocate(length.toInt()).order(ByteOrder.BIG_ENDIAN)
+        packet.put(byteArrayOf(0x47,0x42,0x53,0x31))
+        packet.putInt(track.toInt()).putInt(sequence.toInt()).putInt(geometry.width).putInt(geometry.height)
+        packet.putInt(rate.first).putInt(rate.second)
+        packet.putShort(sizes.size.toShort()).putShort(geometry.columns.size.toShort()).putShort(geometry.rows.size.toShort())
+            .putShort((if(geometry.loopAcrossTiles)1 else 0).toShort())
+        geometry.columns.forEach{packet.putInt(it)};geometry.rows.forEach{packet.putInt(it)}
+        ordered.forEach{packet.putShort(it.feedIndex.toShort()).putShort(it.sourceTileIndex.toShort())}
+        packet.putInt(expectedInit.size).put(expectedInit)
+        for(i in inits.indices)packet.putInt(inits[i].size).putInt(sizes[i]).put(inits[i])
+        check(!packet.hasRemaining())
+        return packet.array()
+    }
+}

@@ -15,9 +15,9 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     NO_REUSE("No optional source reuse","Disable cross-session clear replay fragment and metadata reuse"),
     SOURCE_ORDER("Source-order scheduling","Compare measured slow-source-first submission with source order"),
     FULL_RUST_PROOF("Full native Rust verification","Independent JVM byte comparison on each eligible clear Rust fragment"),
-    PROGRESSIVE_NATIVE("Progressive Rust worker","Process real downloaded clear fragments incrementally; exact reference proof before publication"),
-    RANGE_2("Two HTTP ranges","Conditional strong-ETag clear CMAF range assembly"),
-    RANGE_4("Four HTTP ranges","Conditional strong-ETag clear CMAF range assembly"),
+    PROGRESSIVE_NATIVE("Progressive Rust worker","Use real network prefixes when exact clear geometry and memory permit; independently verify every published result"),
+    RANGE_2("Two parallel HTTP ranges","Discovery probe plus two simultaneous strong-ETag clear CMAF ranges"),
+    RANGE_4("Four parallel HTTP ranges","Discovery probe plus four simultaneous strong-ETag clear CMAF ranges"),
     NO_EARLY_INSPECTION("No early CMAF inspection","Compare download-time framing and feed-local proof overlap")
 }
 
@@ -44,6 +44,10 @@ internal object PlanRProduction {
         private var fallback=0L
         private var nativeProofs=0L
         private var progressiveProofs=0L
+        private var networkProgressiveProofs=0L
+        private var networkEarlyPictures=0L
+        private var networkOverlapMs=0L
+        private var nativeFallbacks=0L
         private var rangeProofs=0L
         private var rangeDeclined=0L
         private var fetchGroups=0L
@@ -73,7 +77,14 @@ internal object PlanRProduction {
             if(expected!=null&&actual==expected&&done&&!error&&read>0){matched++;matchedBytes+=read}
             if(done&&!error&&read>0&&times.size<4096){times.add(wall);if(first>=0)firstBytes.add(first)}
         }
-        @Synchronized fun nativeProof(progressive:Boolean){nativeProofs++;if(progressive)progressiveProofs++}
+        @Synchronized fun nativeProof(progressive:Boolean,earlyPictures:Int=0,overlapMs:Long=0L){
+            nativeProofs++
+            if(progressive)progressiveProofs++
+            if(progressive&&earlyPictures>0&&overlapMs>0L){
+                networkProgressiveProofs++;networkEarlyPictures+=earlyPictures;networkOverlapMs+=overlapMs
+            }
+        }
+        @Synchronized fun nativeFallback(){nativeFallbacks++}
         @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
         @Synchronized fun group(hits:Int){fetchGroups++;sourceCacheHits+=hits}
         private fun percentile(values:List<Long>,p:Double):Long{
@@ -88,6 +99,9 @@ internal object PlanRProduction {
             .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
             .put("protocolFallbackOrUnknown",fallback).put("actualProtocols",JSONObject(protocols as Map<*,*>))
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
+            .put("networkProgressiveProofs",networkProgressiveProofs)
+            .put("networkEarlyPictures",networkEarlyPictures).put("networkOverlapMs",networkOverlapMs)
+            .put("nativeFallbacks",nativeFallbacks)
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
             .put("transferSampleCount",times.size).put("transferP50Ms",percentile(times,.50))

@@ -822,6 +822,9 @@ internal class HevcArchiveVodSession(
         val batches = mutableListOf<List<ByteArray>>()
         val preparedInputs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed?>()
         val sourceOwner = Any()
+        val planRTrial=app.apexview.PlanRProduction.current
+        var networkCapture:ProgressiveNetworkCapture?=null
+        var streamedResult:ProgressiveNetworkCapture.Result?=null
         try {
             val anchor = number
             ahead.cancelUnless(number,epoch)
@@ -843,10 +846,19 @@ internal class HevcArchiveVodSession(
                 val preparse=app.apexview.PlanRProduction.earlyInspection&&proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
                     proofHeadroom.jvmHeadroom>=128L*1024*1024&&
                     proofHeadroom.available-proofHeadroom.threshold>=128L*1024*1024
-                fetch(number,requestedAt,sourceOwner,prepareReference=preparse)
+                if(planRTrial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
+                    Thread.currentThread().name!="ApexviewVodWarm"){
+                    val prior=synchronized(cacheLock){checkOpen();initialization?.retain()}
+                    try{
+                        networkCapture=prior?.withReadOnlyBytes{nativeClear.beginNetworkProgressive(it,number+1L)}
+                    }finally{prior?.close()}
+                }
+                fetch(number,requestedAt,sourceOwner,prepareReference=preparse,networkCapture=networkCapture)
             }
             batches += fetched.map { it.bytes }
             preparedInputs.addAll(fetched.map{it.prepared})
+            streamedResult=networkCapture?.finish()
+            networkCapture?.close();networkCapture=null
             startAheadDuringProof(number,epoch,fetched)
             // Each finished feed is inspected while slower feeds are still
             // downloading. Whole-fragment validation remains mandatory.
@@ -926,7 +938,7 @@ internal class HevcArchiveVodSession(
                             fun compose(prior: ByteArray?): NativeClearArchiveBridge.Produced =
                                 nativeClear.compose(request, prior,
                                     foreground = Thread.currentThread().name != "ApexviewVodWarm",
-                                    timeoutMs = timeout, retainNativeArchiveMedia = true) {
+                                    timeoutMs = timeout, retainNativeArchiveMedia = true, streamed=streamedResult) {
                                     HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs)
                                 }
                             if (expectedInit == null) compose(null)
@@ -1122,6 +1134,10 @@ internal class HevcArchiveVodSession(
                     cache.size to cache.bytesRetained
                     }
                 }
+                // The counter proves accepted cache publication, not merely a
+                // native worker completion subsequently rejected by the epoch.
+                produced.planRProof?.nativeProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
+                if(sourceInputs.size>1&&produced.nativeEpoch==null)planRTrial?.nativeFallback()
                 if (produced.nativeEpoch != null) android.util.Log.i("ApexviewSingleDecoder",
                     nativeClear.decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))
                 atlasDiagnostic?.let { android.util.Log.i("ApexviewSingleDecoder", it) }
@@ -1191,6 +1207,7 @@ internal class HevcArchiveVodSession(
             val retryable = root !is IllegalArgumentException && root !is IllegalStateException && CaptureFailure.from(root).retryable
             throw ArchiveVodMediaException("Archive segment $number: $message", retryable, root)
         } finally {
+            networkCapture?.close();streamedResult?.close()
             preparedInputs.forEach{it?.close()}
             batches.forEach { batch -> batch.forEach { it.fill(0) } }
             app.apexview.MediaMemoryAccounting.process.record(sourceOwner, app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)
@@ -1200,7 +1217,7 @@ internal class HevcArchiveVodSession(
     private data class FetchedFeed(val bytes:ByteArray,val inspected:HevcClearCmafGridComposer.InspectedMedia,
                                    val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null)
     private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
-                      prepareReference:Boolean=false): List<FetchedFeed> {
+                      prepareReference:Boolean=false,networkCapture:ProgressiveNetworkCapture?=null): List<FetchedFeed> {
         val planRTrial=app.apexview.PlanRProduction.current
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
@@ -1273,9 +1290,11 @@ internal class HevcArchiveVodSession(
                     sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuities[i])else null
             val readStarted = System.nanoTime()
             val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget)}
+            val progressiveFeed=networkCapture?.feed(i)
+            if(cachedSource!=null)progressiveFeed?.decline()
             val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
                 segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
-                cacheMetadata=reuseKey!=null,validateClearFraming=true)else null
+                cacheMetadata=reuseKey!=null,validateClearFraming=true,progressive=progressiveFeed)else null
             val bytes=cachedSource?:requireNotNull(response).bytes
             val freshUntil=android.os.SystemClock.elapsedRealtime()+(response?.metadataTtlMs?:0L)
             cacheHits[i]=cachedSource!=null

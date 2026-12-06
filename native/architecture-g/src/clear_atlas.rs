@@ -476,8 +476,24 @@ impl Atlas {
         self.progressive_bounded(lengths,sequence,MAX_ATLAS_BYTES)
     }
     pub(crate) fn progressive_bounded(&self,lengths:&[usize],sequence:u32,limit:usize)->Result<ProgressiveAtlas<'_>,Error>{
+        ProgressiveAtlas::from_owner(AtlasOwner::Borrowed(self),lengths,sequence,limit)
+    }
+
+    pub(crate) fn into_progressive(self,lengths:&[usize],sequence:u32,limit:usize)->Result<ProgressiveAtlas<'static>,Error>{
+        ProgressiveAtlas::from_owner(AtlasOwner::Owned(Box::new(self)),lengths,sequence,limit)
+    }
+}
+
+enum AtlasOwner<'a>{Borrowed(&'a Atlas),Owned(Box<Atlas>)}
+impl std::ops::Deref for AtlasOwner<'_>{
+    type Target=Atlas;
+    fn deref(&self)->&Atlas{match self{Self::Borrowed(a)=>a,Self::Owned(a)=>a.as_ref()}}
+}
+
+impl<'a> ProgressiveAtlas<'a>{
+    fn from_owner(atlas:AtlasOwner<'a>,lengths:&[usize],sequence:u32,limit:usize)->Result<Self,Error>{
         if limit==0||limit>MAX_ATLAS_BYTES{return Err(Error::Capacity);}
-        if sequence==0||lengths.len()!=self.sources.len(){return Err(Error::Metadata);}
+        if sequence==0||lengths.len()!=atlas.sources.len(){return Err(Error::Metadata);}
         let sum=lengths.iter().try_fold(0usize,|sum,&n|{
             if n==0||n>crate::bmff::MAX_BYTES{return Err(Error::Limit);}
             sum.checked_add(n).ok_or(Error::Limit)
@@ -490,8 +506,9 @@ impl Atlas {
             bytes.try_reserve_exact(total).map_err(|_|Error::Limit)?;
             feeds.push(ProgressiveFeed{bytes,total,layout:None});
         }
-        Ok(ProgressiveAtlas{atlas:self,feeds,sequence,trackers:[Tracker::default();MAX_FEEDS],
-            samples:Vec::new(),payload:Vec::new(),can_gate_filter:self.own_seams,failed:false,limit})
+        let can_gate_filter=atlas.own_seams;
+        Ok(ProgressiveAtlas{atlas,feeds,sequence,trackers:[Tracker::default();MAX_FEEDS],
+            samples:Vec::new(),payload:Vec::new(),can_gate_filter,failed:false,limit})
     }
 }
 
@@ -534,7 +551,7 @@ struct StagedSample{
     range:std::ops::Range<usize>,duration:u32,flags:u32,cto:i32,
 }
 pub struct ProgressiveAtlas<'a>{
-    atlas:&'a Atlas,feeds:Vec<ProgressiveFeed>,sequence:u32,trackers:[Tracker;MAX_FEEDS],
+    atlas:AtlasOwner<'a>,feeds:Vec<ProgressiveFeed>,sequence:u32,trackers:[Tracker;MAX_FEEDS],
     samples:Vec<StagedSample>,payload:Vec<u8>,can_gate_filter:bool,failed:bool,limit:usize,
 }
 impl ProgressiveAtlas<'_>{

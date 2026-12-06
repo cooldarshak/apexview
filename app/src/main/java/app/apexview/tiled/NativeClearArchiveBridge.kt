@@ -60,7 +60,11 @@ internal class NativeClearArchiveBridge(
     data class Produced(val output: HevcClearCmafGridComposer.Output, val nativeEpoch: Long? = null,
                         val nativeMedia: NativeFragmentLease? = null,
                         val verifiedInitialization: CmafBoxInspector.Report? = null,
-                        val verifiedFragments: List<CmafBoxInspector.FragmentMetadata>? = null)
+                        val verifiedFragments: List<CmafBoxInspector.FragmentMetadata>? = null,
+                        val planRProof:app.apexview.PlanRProduction.Trial?=null,
+                        val progressiveProof:Boolean=false,
+                        val networkPictures:Int=0,
+                        val networkOverlapMs:Long=0)
 
     private val control = Any()
     @Volatile private var state = State()
@@ -150,13 +154,43 @@ internal class NativeClearArchiveBridge(
         Log.i("ApexviewSingleDecoder", decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))
     }
 
+    /** Reuse only the exact already verified geometry of the current epoch.
+     * No guessed first-fragment cadence or protected media enters this path. */
+    fun beginNetworkProgressive(priorInitialization:ByteArray,sequence:Long):ProgressiveNetworkCapture?{
+        val trial=app.apexview.PlanRProduction.current?.takeIf{
+            it.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE
+        }?:return null
+        if(!work.tryLock())return null
+        try{
+            val selected=state
+            val context=selected.context?:return null
+            val active=engine?:return null
+            val geometry=verifiedGeometry?:return null
+            val rate=verifiedRate?:return null
+            if(selected.closed||verifiedEpoch!=selected.epoch||verifiedWindowCount!=1||verifiedInits.size<2||
+                verifiedInits.sumOf{it.size.toLong()}+priorInitialization.size>NativeClearArchiveJob.MAX_PACKET)return null
+            val outputLimit=active.budget.outputBytes-priorInitialization.size-8
+            if(outputLimit<=0)return null
+            return ProgressiveNetworkCapture(context,selected.epoch,sequence,verifiedTrack,rate,geometry,
+                verifiedInits.map{it.copyOf()},priorInitialization.copyOf(),active.budget.inputBytes,outputLimit,trial){
+                    state.let{!it.closed&&it.context!=null&&it.epoch==selected.epoch}&&app.apexview.PlanRProduction.current===trial
+                }
+        }finally{work.unlock()}
+    }
+
     fun compose(request: HevcClearCmafGridComposer.Request, expectedInit: ByteArray,
                 foreground: Boolean, timeoutMs: Long, reference: () -> HevcClearCmafGridComposer.Output): Produced =
         compose(request, expectedInit, foreground, timeoutMs, false, reference)
 
     fun compose(request: HevcClearCmafGridComposer.Request, priorInitialization: ByteArray?,
                 foreground: Boolean, timeoutMs: Long, retainNativeArchiveMedia: Boolean,
-                reference: () -> HevcClearCmafGridComposer.Output): Produced {
+                reference: () -> HevcClearCmafGridComposer.Output): Produced =
+        compose(request,priorInitialization,foreground,timeoutMs,retainNativeArchiveMedia,null,reference)
+
+    fun compose(request: HevcClearCmafGridComposer.Request, priorInitialization: ByteArray?,
+                foreground:Boolean,timeoutMs:Long,retainNativeArchiveMedia:Boolean,
+                streamed:ProgressiveNetworkCapture.Result?,
+                reference:()->HevcClearCmafGridComposer.Output):Produced{
         work.lockInterruptibly()
         // Re-read after acquiring the producer lock: another request may have
         // deferred admission while this one was waiting on the same archive.
@@ -352,7 +386,14 @@ internal class NativeClearArchiveBridge(
             var effectiveTimeout = hardTimeout
             var deadlineRetried = false
             var capacityRetried = false
-            val out = run {
+            val streamMatches=progressive&&streamed!=null&&streamed.trial===planRTrial&&
+                streamed.epoch==selected.epoch&&streamed.sequence==request.firstOutputSequenceNumber&&
+                streamed.track==request.outputTrackId&&streamed.geometry==geometry&&streamed.rate==rate&&
+                streamed.matches(referenceOutput().mediaFragments.single())
+            val out = if(streamMatches){
+                val init=expectedInit.copyOf()
+                NativeClearArchiveJob.WindowOutput(init,listOf(checkNotNull(streamed).take()))
+            } else run {
                 while (true) {
                     checkCurrent(selected.epoch)
                     try {
@@ -440,7 +481,7 @@ internal class NativeClearArchiveBridge(
                 (smallerJobs + 1).coerceAtMost(8) else 0
             val stats = active.copyStats()
             Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +
-                "progressivePacket=$progressive inputDelivery=COMPLETE_DOWNLOAD referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
+                "progressivePacket=$progressive inputDelivery=${if(streamMatches) "NETWORK_PREFIX" else "COMPLETE_DOWNLOAD"} referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
                 "inputBytes=${encoded.size} outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count javaInputBytes=${stats.javaInputBytes} " +
                 "nativeInputBytes=${stats.nativeInputBytes} nativeOutputBytes=${stats.nativeOutputBytes} " +
                 "storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"} javaOutputBytes=${stats.javaOutputBytes} rejectedSubmits=${stats.rejectedSubmits} compactAtlas=${active.budget.compactAtlas} " +
@@ -449,7 +490,7 @@ internal class NativeClearArchiveBridge(
                 "validateUs=${(System.nanoTime() - validationStarted) / 1000L}")
             // Record only AFTER byte parity and independent clear/timing
             // validation; never certify a rejected or speculative result.
-            baseline?.let { certificates.remember(proofKey, it.initializationSegment, it.mediaFragments);planRTrial?.nativeProof(progressive) }
+            baseline?.let { certificates.remember(proofKey, it.initializationSegment, it.mediaFragments) }
             outputInspection.remember(expectedInit, outputReport)
             if (needReference) {
                 clearProof()
@@ -463,7 +504,10 @@ internal class NativeClearArchiveBridge(
             val result = HevcClearCmafGridComposer.Output(out.initialization, out.media,
                 sps.width, sps.height, sps.displayWidth, sps.displayHeight, sampleCount, count, emptyList())
             nativeOutput = null // transfer only exact, independently verified clear output
-            return Produced(result, selected.epoch, out.nativeMedia, outputReport, verifiedFragments)
+            return Produced(result, selected.epoch, out.nativeMedia, outputReport, verifiedFragments,
+                planRTrial?.takeIf{baseline!=null},progressive,
+                if(streamMatches)checkNotNull(streamed).earlyPictures else 0,
+                if(streamMatches)checkNotNull(streamed).overlapMs else 0L)
         } catch (cancelled: InterruptedException) {
             clearProof()
             throw cancelled

@@ -44,7 +44,9 @@ internal class OriginRecoveryDataSource(
     private val gate: OriginRecoveryGate,
     private val observation: () -> OriginRecoveryGate.Observation,
     private val speculative: Boolean = false,
-) : DataSource by upstream {
+) : DataSource by upstream, PlanRHttpStatus {
+    override fun planRResponseCode():Int=(upstream as? PlanRHttpStatus)?.planRResponseCode()
+        ?: (upstream as? HttpDataSource)?.responseCode ?: -1
     private var permit: OriginRecoveryGate.Permit? = null
     private var reachable = false
     private var terminal:OriginRecoveryGate.Outcome?=null

@@ -27,6 +27,9 @@ internal class SceneDecoderIngress(
         }
         if (batch != null) consume(batch.first, batch.second, batch.third)
     }
+    // A renderer must yield before the worker can observe the queued frame.
+    // No GL call is made while this notification lock is held.
+    fun hasQueuedFrame():Boolean=synchronized(lock){!closed&&count>0L}
     fun offer() {
         synchronized(lock) {
             if (closed) return

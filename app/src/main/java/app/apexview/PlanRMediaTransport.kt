@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.cronet.CronetDataSource
 import androidx.media3.datasource.cronet.CronetUtil
@@ -22,6 +23,8 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+internal interface PlanRHttpStatus { fun planRResponseCode():Int }
 
 /** Media GET/HEAD only, no login, license, receiver authentication or API changes.
  * A trial is attached at open, not at close, so late requests cannot change
@@ -99,7 +102,8 @@ internal object PlanRMediaTransport {
         return DataSource.Factory{Source(baseline,userAgent,headers)}
     }
     private class Source(private val baseline:DataSource.Factory,private val userAgent:String,
-                         private val headers:Map<String,String>):DataSource{
+                         private val headers:Map<String,String>):DataSource,PlanRHttpStatus{
+        override fun planRResponseCode():Int=(source as? HttpDataSource)?.responseCode?:-1
         private val listeners=ArrayList<TransferListener>()
         private var source:DataSource?=null
         private var provider:Provider?=null

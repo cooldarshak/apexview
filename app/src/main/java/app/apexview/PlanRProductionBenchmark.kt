@@ -193,6 +193,7 @@ internal object PlanRProductionBenchmark {
                         val owner=app.benchmarkPlaybackOwner
                         owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
                             owner.planRFirstFrameAtMs>=started&&app.observedActiveVideoDecoders==1&&
+                            app.castFramePositionMs in (anchor-1000L)..(anchor+60_000L)&&
                             if(initialFeeds==1)owner===beforeOwner&&owner.planRFirstFrameSerial>previousFrame
                             else app.planRHostGeneration>previousHost&&owner.planRFirstFrameAtMs>=app.planRHostInstalledAtMs
                     }
@@ -262,14 +263,19 @@ internal object PlanRProductionBenchmark {
                         .put("physicalPresentation","NOT_MEASURED")
                     val result=when(mode){
                         PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3->
-                            if(row.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L)
+                            if(steady.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L&&row.optLong("failed")==0L)
                                 "MEASURED" else "INCONCLUSIVE_PROTOCOL"
                         PlanRProductionProfile.FULL_RUST_PROOF->
-                            if(row.optLong("nativeExactProofs")>0)"MEASURED" else "INCONCLUSIVE_NATIVE"
-                        PlanRProductionProfile.PROGRESSIVE_NATIVE->
-                            if(row.optLong("progressiveExactProofs")>0)"MEASURED_COMPLETE_INPUT" else "INCONCLUSIVE_NATIVE"
+                            if(steady.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
+                                "MEASURED" else "INCONCLUSIVE_NATIVE"
+                        PlanRProductionProfile.PROGRESSIVE_NATIVE->when{
+                            row.optLong("nativeFallbacks")>0L->"INCONCLUSIVE_NATIVE_FALLBACK"
+                            steady.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX"
+                            steady.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_ONLY"
+                            else->"INCONCLUSIVE_NATIVE"
+                        }
                         PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4->
-                            if(row.optLong("rangeAssemblies")>0)"MEASURED" else "INCONCLUSIVE_RANGE"
+                            if(steady.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES" else "INCONCLUSIVE_RANGE"
                         PlanRProductionProfile.STANDARD->if(row.optLong("bytes")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
                         else->if(row.optLong("fetchGroups")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
                     }
