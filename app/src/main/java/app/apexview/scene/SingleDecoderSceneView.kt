@@ -453,6 +453,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var positionAttribute = -1
     private var uvAttribute = -1
     private var hasFrame = false
+    // GL-owned notification cutoff for the single-context fallback.
+    // It suppresses presentation, never producer drainage.
+    private var syncDiscardedAtNs=Long.MIN_VALUE
     private var outputWidth = 0
     private var outputHeight = 0
     private val transform = FloatArray(16)
@@ -600,6 +603,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 if (invalidatedEpoch != null) {
                     renderEpoch = invalidatedEpoch
                     hasFrame = false
+                    syncDiscardedAtNs=System.nanoTime()
                     asyncInput?.discard()
                     lastAsyncSubmitted = 0L
                     frameDemand.discardPendingVideo()
@@ -821,6 +825,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     val latchStarted = System.nanoTime()
                     Trace.beginSection("PitwallTextureLatch")
                     try { frames.updateTexImage() } finally { Trace.endSection() }
+                    // Release the queued producer image even when its
+                    // notification belongs to an obsolete atlas. Do not
+                    // report it as a frame from the current mapping.
+                    if(lastNs<=syncDiscardedAtNs)return@guarded
                     frames.getTransformMatrix(transform)
                     hasFrame = true
                     rendered++
@@ -1158,6 +1166,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val oldInput = input
         val oldTexture = decoderTexture
         input = null; decoderTexture = null; hasFrame = false
+        syncDiscardedAtNs=Long.MIN_VALUE
         steps.run("decoder-surface") { oldInput?.release() }
         var latchRetired = independent == null
         steps.run("decoder-async-latch") { independent?.close(); latchRetired = true }

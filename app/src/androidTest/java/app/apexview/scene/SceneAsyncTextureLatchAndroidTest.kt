@@ -126,6 +126,32 @@ class SceneAsyncTextureLatchAndroidTest {
             latch.discard()
             assertEquals(0L,latch.sample(FloatArray(16)) { error("discarded image drawn") })
             assertTrue(requireNotNull(latch.takeStats()).latches >= 2)
+            // Queue a real CLEAR producer buffer while the worker is held.
+            // Invalidate before the worker can consume the notification.
+            // The stale image must be drained, but never made presentable.
+            val entered=java.util.concurrent.CountDownLatch(1)
+            val resume=java.util.concurrent.CountDownLatch(1)
+            latch.holdClearWorkerForProof(entered,resume)
+            try{
+                assertTrue(entered.await(2L,TimeUnit.SECONDS))
+                val canvas=input.lockCanvas(null)
+                try{canvas.drawColor(Color.BLUE)}finally{input.unlockCanvasAndPost(canvas)}
+                val queuedDeadline=System.nanoTime()+2_000_000_000L
+                while(!latch.hasQueuedClearFrameForProof()&&System.nanoTime()<queuedDeadline)Thread.sleep(5)
+                assertTrue("Producer notification did not reach ingress",latch.hasQueuedClearFrameForProof())
+                latch.discard()
+            }finally{resume.countDown()}
+            var drained=0L
+            val drainDeadline=System.nanoTime()+3_000_000_000L
+            while(drained==0L&&System.nanoTime()<drainDeadline){
+                drained+=latch.takeStats()?.latches?:0L
+                if(drained==0L)Thread.sleep(5)
+            }
+            assertTrue("Obsolete producer image was not drained",drained>0L)
+            assertTrue("Obsolete atlas was reported as current",events.isEmpty())
+            assertEquals(0L,latch.sample(FloatArray(16)){error("Obsolete atlas was drawn")})
+            val fresh=push(Color.RED)
+            sample(fresh,true)
             // Force a transient unsignalled observation on the actual sampled fence.
             // Keep the real GPU owner until actual EGL retirement succeeds.
             val hold=java.util.concurrent.atomic.AtomicBoolean(true)

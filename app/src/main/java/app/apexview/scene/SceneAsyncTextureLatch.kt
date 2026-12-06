@@ -47,6 +47,20 @@ internal class SceneAsyncTextureLatch private constructor(
         check(app.apexview.BuildConfig.DEBUG && !protected && !closed)
         retirementDelayForProof=delay
     }
+    /** Clear instrumentation only: place a bounded barrier ahead of ingress
+     * so the test can invalidate an actually queued producer notification. */
+    internal fun holdClearWorkerForProof(entered:java.util.concurrent.CountDownLatch,
+                                         resume:java.util.concurrent.CountDownLatch){
+        check(app.apexview.BuildConfig.DEBUG&&!protected&&!closed)
+        check(worker.post{
+            entered.countDown()
+            check(resume.await(5L,TimeUnit.SECONDS))
+        })
+    }
+    internal fun hasQueuedClearFrameForProof():Boolean{
+        check(app.apexview.BuildConfig.DEBUG&&!protected&&!closed)
+        return ingress?.hasQueuedFrame()==true
+    }
     private val access = SceneLatchAccess()
     private val closed get() = access.closed
     @Volatile private var faulted = false
@@ -125,10 +139,11 @@ internal class SceneAsyncTextureLatch private constructor(
         try {
             val event = access.worker {
                 if (closed || faulted) return@worker null
-                if (last <= discardedAtNs) {
-                    pending=0L;retrySince=0L;drainPolicy.complete()
-                    return@worker null
-                }
+                // An obsolete notification still represents an acquired
+                // producer slot. Drain it under the same GPU fence ordering;
+                // dropping the notification alone can strand a full queue
+                // with no subsequent frame available to wake the consumer.
+                // Presentation eligibility is checked separately below.
                 sampled?.let { fence ->
                     when (EGL15.eglClientWaitSync(display, fence, 0, 0L)) {
                         EGL15.EGL_TIMEOUT_EXPIRED -> {

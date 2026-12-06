@@ -569,6 +569,15 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("imageNotificationNs>discardedAtNs",latch)
         self.assertIn("if (!imageCurrent()) return 0L",latch)
         self.assertIn("event.lastNs>discardedAtNs",latch)
+        self.assertNotIn("if (last <= discardedAtNs)",latch)
+        self.assertIn("frames.updateTexImage()",latch)
+        for name in ("SingleDecoderSceneView.kt","ProtectedDecoderSceneView.kt"):
+            renderer=contents("app/src/main/java/app/apexview/scene/"+name)
+            self.assertIn("syncDiscardedAtNs=System.nanoTime()",renderer)
+            self.assertLess(renderer.index("frames.updateTexImage()"),renderer.index("if(lastNs<=syncDiscardedAtNs)return@guarded"))
+        instrumentation=contents("app/src/androidTest/java/app/apexview/scene/SceneAsyncTextureLatchAndroidTest.kt")
+        self.assertIn("Obsolete producer image was not drained",instrumentation)
+        self.assertIn("Obsolete atlas was drawn",instrumentation)
         tv = state.split("private fun replaceTvFeed(", 1)[1].split("// Track map.", 1)[0]
         self.assertLess(tv.index("next.setAudible(false)"), tv.index("previous.release()"))
         self.assertLess(tv.index("previous.release()"), tv.index("tile.feed = next"))

@@ -227,6 +227,9 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private var positionAttribute = -1
     private var texcoordAttribute = -1
     private var hasFrame = false
+    // GL-owned notification cutoff for the single-context fallback.
+    // It suppresses presentation, never producer drainage.
+    private var syncDiscardedAtNs=Long.MIN_VALUE
     private var outputWidth = 0
     private var outputHeight = 0
     private val transform = FloatArray(16)
@@ -376,6 +379,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 cadenceGate.reset()
                 // New encoded atlas or crop mapping cannot reuse old input pixels.
                 hasFrame = false
+                syncDiscardedAtNs=System.nanoTime()
                 asyncInput?.discard()
                 lastAsyncSubmitted = 0L
                 frameDemand.discardPendingVideo()
@@ -604,6 +608,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     val latchStartNs = System.nanoTime()
                     Trace.beginSection("PitwallProtectedSceneLatch")
                     try { frames.updateTexImage() } finally { Trace.endSection() }
+                    // Release the queued producer image even when its
+                    // notification belongs to an obsolete atlas. Do not
+                    // report it as a frame from the current mapping.
+                    if(lastNs<=syncDiscardedAtNs)return@guarded
                     val latchedAtNs = System.nanoTime()
                     val timestamp = frames.timestamp
                     pacing.onTextureLatched(latchedAtNs, latchedAtNs - latchStartNs,
@@ -956,6 +964,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         val oldInput = input
         val oldTexture = decoderTexture
         input = null; decoderTexture = null; hasFrame = false
+        syncDiscardedAtNs=Long.MIN_VALUE
         steps.run("decoder-surface") { oldInput?.release() }
         var latchRetired = independent == null
         steps.run("decoder-async-latch") { independent?.close(); latchRetired = true }
