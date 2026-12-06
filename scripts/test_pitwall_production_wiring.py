@@ -674,7 +674,13 @@ class ProductionWiringTests(unittest.TestCase):
         prefix="app/src/main/java/app/apexview/"
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
         batch=protected.split("fun recordAlignedMediaGroup(",1)[1].split("fun status(",1)[0]
-        self.assertEqual(batch.count("tryCompose(session)"),1)
+        self.assertEqual(batch.count("tryCompose(session,isCurrent)"),1)
+        self.assertIn("catch(cancelled:kotlinx.coroutines.CancellationException)",batch)
+        self.assertLess(batch.index("requireCaptureCurrent(isCurrent)"),batch.index("prepared.forEach{it.commit(session)}"))
+        compose=protected.split("private fun tryCompose(",1)[1].split("private fun deriveFrameRate(",1)[0]
+        self.assertGreaterEqual(compose.count("requireCaptureCurrent(isCurrent)"),5)
+        self.assertIn('unpublished = ownedFragment\n            check(!session.retired){"Protected composition selection retired"}\n            requireCaptureCurrent(isCurrent)',compose)
+        self.assertLess(compose.rindex("requireCaptureCurrent(isCurrent)"),compose.index("session.outputHistory += newOutput"))
         self.assertLess(batch.index("prepared+=prepareMediaFragment"),batch.index("prepared.forEach{it.commit(session)}"))
         self.assertIn("prepared.forEach(PreparedWindow::close)",batch)
         self.assertIn("session.feeds.values.forEach(FeedState::clearWindow)",batch)

@@ -419,12 +419,16 @@ internal object ProtectedHevcLiveComposition {
      * advance only after every input has passed the original strict extractor. */
     internal data class AlignedMedia(val label:String,val bytes:ByteArray,val report:CmafBoxInspector.Report)
 
+    private fun requireCaptureCurrent(isCurrent:()->Boolean) {
+        if(!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected capture cancelled")
+    }
+
     @Synchronized
     fun recordAlignedMediaGroup(group:String,media:List<AlignedMedia>,isCurrent:()->Boolean={true}) {
         val session=sessions[group]?.takeUnless{it.retired} ?: throw java.io.IOException("Protected composition selection retired")
         val prepared=ArrayList<PreparedWindow>(media.size)
         try {
-            check(isCurrent()) { "Protected capture cancelled" }
+            requireCaptureCurrent(isCurrent)
             require(media.size==session.labels.size&&media.map{it.label}.toSet()==session.labels.toSet()) {
                 "Aligned capture must contain exactly the selected video feeds"
             }
@@ -440,17 +444,20 @@ internal object ProtectedHevcLiveComposition {
             }
             session.feeds.values.forEach(FeedState::clearWindow)
             for(label in session.labels){
-                check(isCurrent()) { "Protected capture cancelled" }
+                requireCaptureCurrent(isCurrent)
                 val item=byLabel.getValue(label)
                 prepared+=prepareMediaFragment(session.feeds.getValue(label),item.bytes,item.report){
                     !session.retired&&isCurrent()
                 }
             }
-            check(isCurrent()) { "Protected capture cancelled" }
+            requireCaptureCurrent(isCurrent)
             check(!session.retired){"Protected composition selection retired"}
             prepared.forEach{it.commit(session)}
-            tryCompose(session)
+            tryCompose(session,isCurrent)
             session.lastFailure?.let{throw PermanentCaptureException("Protected composition rejected: $it")}
+        } catch(cancelled:kotlinx.coroutines.CancellationException) {
+            // A superseded capture is not a media/crypto rejection.
+            throw cancelled
         } catch(error:Exception) {
             stateFailure(session,(error.message?:error.javaClass.simpleName)
                 .filter{it.isLetterOrDigit()||it in " .,:;_-/()"}.take(450))
@@ -718,7 +725,7 @@ internal object ProtectedHevcLiveComposition {
                 context = "F1 protected feed " + state.label,
                 validatedConfiguration = hevc
             ) { fragmentInfo, sample ->
-                check(isCurrent()) { "Protected capture cancelled" }
+                requireCaptureCurrent(isCurrent)
                 if (visited == 0) {
                     val actual = fragmentInfo.track
                     val original = requireNotNull(actual.hevcConfiguration)
@@ -865,8 +872,9 @@ internal object ProtectedHevcLiveComposition {
         }
     }
 
-    private fun tryCompose(session: Session) {
+    private fun tryCompose(session: Session,isCurrent:()->Boolean={true}) {
         if(session.retired)return
+        requireCaptureCurrent(isCurrent)
         android.os.Trace.beginSection("PitwallProtectedCmafCompose")
         try {
         val composeStartedNs = System.nanoTime()
@@ -1224,6 +1232,7 @@ internal object ProtectedHevcLiveComposition {
                 // Stop at a picture boundary rather than finish obsolete
                 // native/JVM work and publish it to a retired session.
                 check(!session.retired){"Protected composition selection retired"}
+                requireCaptureCurrent(isCurrent)
                 val feedSamples = session.labels.mapIndexed { feedIndex, label ->
                     val evidence = match.sampleEvidenceByFeed[label]
                         ?: throw IllegalArgumentException("alignment proof omitted feed " + label)
@@ -1305,6 +1314,7 @@ internal object ProtectedHevcLiveComposition {
                 requireNotNull(firstMasterBuffer.picture.timing.decodeTimeTicks)
             }
             check(!session.retired){"Protected composition selection retired"}
+            requireCaptureCurrent(isCurrent)
             val fragmentWriteStartedNs = System.nanoTime()
             val ownedFragment = ProtectedHevcCmafFragmentWriter.writeOwned(
                 outputInitializationSegment = outputInit,
@@ -1330,6 +1340,7 @@ internal object ProtectedHevcLiveComposition {
             )
             unpublished = ownedFragment
             check(!session.retired){"Protected composition selection retired"}
+            requireCaptureCurrent(isCurrent)
             val fragmentWriteElapsedMs = (System.nanoTime() - fragmentWriteStartedNs) / 1_000_000L
             val nativeComplete = nativePlan != null && nativeEnabled() && nativeHeaderMatched &&
                 nativePlan.matchedSlices > 0 && nativePlan.matchedMaps == composedSamples.size &&
@@ -1363,8 +1374,13 @@ internal object ProtectedHevcLiveComposition {
                 ProtectedOutputHistoryPolicy.evictions(
                     session.outputHistory.map { it.size } + newOutput.size
                 )
+                .also {
+                    requireCaptureCurrent(isCurrent)
+                    check(!session.retired){"Protected composition selection retired"}
+                }
             } catch (failure: Throwable) {
                 newOutput.zero()
+                unpublished = null // The new output released the owned storage.
                 throw failure
             }
             session.outputHistory += newOutput
