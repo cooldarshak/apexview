@@ -321,3 +321,8 @@ Freeze the following six open acceptance items rather than adding arbitrary opti
 | R-10U | Measure total preparation and actual frozen wait separately against original targets with healthy available bytes; remove evidenced avoidable critical-path work. Network/entitlement and incompatible serial decoder latency are separate from redundant app work. |
 
 All six retain open status until the applicable evidence supports closure. This checklist is acceptance work, not a claim that six full requirements remain unwritten. No precise coding-effort percentage is supported. No architectural restart, safety-gate relaxation or new unbounded format support is authorized by this checklist.
+
+
+### Build 1106 green and APK contract repair
+
+Selected Android JVM and native verification at 6035e85 passed, including the readiness test filter. Build 1105 failed the canonical ledger change contract before Android compilation. The canonical docs/PITWALL_PERFORMANCE_AUDIT_PLAN.md is now reconciled and the test contract remains mandatory. R-01/G/U: close the corresponding first-binding race when Android creates a consumer before scene geometry is known. First binding revokes provisional readiness and sets exact buffer dimensions before reopening attachment; an initialization without a scene cannot grant the producer gate. Both renderers and the selected readiness regression are covered. All six frozen acceptance gates remain open; this is a concrete code fix and publication blocker repair, not physical confirmation. New APK workflow must use the exact final commit and pass its full gates.

@@ -1449,11 +1449,12 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn("attachDecoderInput(it, inputGeneration)", source)
             self.assertIn("!outputReadiness.canAttachInput()",source)
             bind=source.split("fun bind(nextPlayer:",1)[1].split("override fun ",1)[0]
+            self.assertIn("val bindingChanged = firstBinding || atlasChanged || playerChanged",bind)
             self.assertIn("if (invalidatedEpoch == null) input?.let",bind)
             self.assertLess(bind.index("asyncInput?.discard()"),bind.index("outputReadiness.prepareInput(bindingEpoch)"))
             self.assertLess(bind.index("applyDecoderBufferSize(it, nextScene.atlasWidth, nextScene.atlasHeight)"),bind.index("outputReadiness.prepareInput(bindingEpoch)"))
             self.assertIn("if (outputReadiness.matches(bindingEpoch))",bind)
-            self.assertIn("if (outputReadiness.prepareInput(readinessEpoch))",source)
+            self.assertIn("if (scene != null && outputReadiness.prepareInput(readinessEpoch))",source)
             self.assertIn("!surfaceLifetime.matches(epoch)", source)
             self.assertIn("!surface.isValid", source)
             self.assertIn("thermalForOutput()", source)

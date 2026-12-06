@@ -28,6 +28,7 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertIn(":app:testDebugUnitTest", proof)
         self.assertIn("--tests app.apexview.OverlayRendererComparisonTest", proof)
         self.assertIn("--tests app.apexview.cast.local.CastTimingClockProbeTest", proof)
+        self.assertIn("--tests app.apexview.scene.SceneOutputReadinessTest", proof)
         self.assertRegex((root / "app/build.gradle.kts").read_text(encoding="utf-8"), r'\bcompileSdk\s*=\s*37\b')
 
     def test_android12_minimum_and_constrained_tv_matrix(self):

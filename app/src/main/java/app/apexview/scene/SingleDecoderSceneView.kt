@@ -580,7 +580,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val firstBinding = scene == null
         val atlasChanged = scene?.sameEncodedAtlasAs(nextScene) == false
         val playerChanged = player != null && player !== nextPlayer
-        val bindingChanged = atlasChanged || playerChanged
+        // The Android surface may already exist before the first player
+        // and encoded atlas are known. Its provisional buffer geometry is
+        // not a prepared consumer for that first producer either.
+        val bindingChanged = firstBinding || atlasChanged || playerChanged
         val invalidatedEpoch = if (bindingChanged) {
             codecCorrelation?.reset(attachedCodecSurface)
             // Layout-only window changes can reuse the already latched atlas;
@@ -869,7 +872,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         // with the newer UI epoch, even if EGL initialization was slow.
         inputGeneration = lifetime
         recordGraphicsOwner()
-        if (outputReadiness.prepareInput(readinessEpoch))
+        if (scene != null && outputReadiness.prepareInput(readinessEpoch))
             post { attachDecoderInput(surface, lifetime) }
     }
 

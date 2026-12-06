@@ -55,6 +55,20 @@ class SceneOutputReadinessTest {
         assertTrue(gate.acknowledgeSubmittedFrame(newest))
     }
 
+    @Test fun provisionalSurfaceCannotAuthorizeTheFirstEncodedAtlas() {
+        val gate=SceneOutputReadiness()
+        val surface=gate.invalidate()
+        // EGL surface exists but no actual coded-picture geometry is known.
+        assertFalse(gate.canAttachInput())
+        val firstBinding=gate.invalidate()
+        assertFalse(gate.prepareInput(surface))
+        assertFalse(gate.canAttachInput())
+        assertTrue(gate.prepareInput(firstBinding))
+        assertTrue(gate.canAttachInput())
+        assertFalse(gate.isReady())
+        assertTrue(gate.acknowledgeSubmittedFrame(firstBinding))
+    }
+
     @Test fun noArbitraryTimeoutCanMarkSceneReady() {
         val gate = SceneOutputReadiness()
         gate.invalidate()
