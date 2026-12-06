@@ -14,6 +14,7 @@ const TIMEOUT:i64=-2;
 const IO:i64=-3;
 const BUSY:i64=-4;
 const EOF:i64=-5;
+const CANCELLED:i64=-6;
 type Result<T>=std::result::Result<T,i64>;
 
 struct State{
@@ -38,6 +39,24 @@ fn runtime()->Result<&'static tokio::runtime::Runtime>{
         .worker_threads(2).enable_all().build().ok()).as_ref().ok_or(IO)
 }
 fn request_error(e:reqwest::Error)->i64{if e.is_timeout(){TIMEOUT}else{IO}}
+// The Java media loader's interrupt is observed while the real async I/O
+// future is outstanding, rather than waiting for the entire socket timeout.
+// The callback runs only on the initiating JNI thread; Tokio workers own
+// network state and never retain a Java reference.
+fn interruptible<T,F>(future:F,mut cancelled:impl FnMut()->bool)->Result<T>
+where F:std::future::Future<Output=std::result::Result<T,reqwest::Error>>{
+    runtime()?.block_on(async{
+        tokio::pin!(future);
+        loop{
+            if cancelled(){return Err(CANCELLED);}
+            tokio::select!{
+                biased;
+                result=&mut future=>return result.map_err(request_error),
+                _=tokio::time::sleep(Duration::from_millis(20))=>{}
+            }
+        }
+    })
+}
 fn protocol(mode:i32)->Result<Version>{
     match mode{1=>Ok(Version::HTTP_11),2=>Ok(Version::HTTP_2),3=>Ok(Version::HTTP_3),_=>Err(INVALID)}
 }
@@ -140,7 +159,7 @@ fn strict_range(response:&Response,start:u64,length:Option<u64>)->Result<Option<
 fn version_name(version:Version)->&'static str{
     match version{Version::HTTP_11=>"http/1.1",Version::HTTP_2=>"h2",Version::HTTP_3=>"h3",_=>"unknown"}
 }
-fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Option<u64>)->Result<Body>{
+fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Option<u64>,cancelled:impl FnMut()->bool)->Result<Body>{
     let (url,headers)=decode_request(packet)?;
     let requested=protocol(mode)?;
     let mut request=if head{client.head(url)}else{client.get(url)}
@@ -152,7 +171,7 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
         };
         request=request.header(RANGE,range);
     }
-    let response=runtime()?.block_on(request.send()).map_err(request_error)?;
+    let response=interruptible(request.send(),cancelled)?;
     let status=response.status().as_u16();
     let remaining=if head{Some(0)}else{strict_range(&response,start,length)?};
     let mut metadata=Vec::new();
@@ -166,7 +185,7 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
     for (name,value) in response.headers(){append(&mut metadata,name.as_str().as_bytes())?;append(&mut metadata,value.as_bytes())?;}
     Ok(Body{response,metadata,pending:Vec::new(),offset:0,remaining})
 }
-pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64)->Result<i64>{
+pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,cancelled:impl FnMut()->bool)->Result<i64>{
     if start<0||length==0||length< -1{return Err(INVALID);}
     let (id,client)={
         let mut s=state().lock().map_err(|_|IO)?;
@@ -175,7 +194,7 @@ pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64)->Result
         let id=s.serial.checked_add(1).ok_or(INVALID)?;
         s.serial=id;s.active.insert(id,None);(id,client)
     };
-    let result=make_body(client,mode,packet,head,start as u64,u64::try_from(length).ok());
+    let result=make_body(client,mode,packet,head,start as u64,u64::try_from(length).ok(),cancelled);
     let mut s=state().lock().map_err(|_|IO)?;
     match result{
         Ok(body)=>{let slot=s.active.get_mut(&id).ok_or(INVALID)?;*slot=Some(Arc::new(Mutex::new(body)));Ok(id)}
@@ -190,14 +209,15 @@ pub(crate) fn metadata(id:i64)->Result<Vec<u8>>{
     let b=owner.lock().map_err(|_|IO)?;
     Ok(b.metadata.clone())
 }
-pub(crate) fn read(id:i64,out:&mut [u8])->Result<usize>{
+pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Result<usize>{
+    if cancelled(){return Err(CANCELLED);}
     if out.is_empty()||out.len()>MAX_READ{return Err(INVALID);}
     let owner=body(id)?;
     let mut b=owner.lock().map_err(|_|IO)?;
     if b.remaining==Some(0){return Err(EOF);}
     while b.offset==b.pending.len(){
         b.pending.fill(0);b.pending.clear();b.offset=0;
-        let chunk=runtime()?.block_on(b.response.chunk()).map_err(request_error)?;
+        let chunk=interruptible(b.response.chunk(),&mut cancelled)?;
         match chunk{
             Some(bytes) if bytes.is_empty()=>continue,
             Some(bytes)=>{

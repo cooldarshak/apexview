@@ -217,6 +217,7 @@ class AppState(
     private val castCoordinator = app.apexview.cast.CastSessionCoordinator()
     private val castPreparationGeneration get() = castCoordinator.preparation
     private var castRetryAfter = 0L
+    private var pendingNativeCastControl:Job?=null
     private var castQualityRestartJob: Job? = null
     private var castQualityRestartPending by mutableStateOf(false)
     private var bakedQualityRestartPending by mutableStateOf(false)
@@ -1685,6 +1686,7 @@ class AppState(
     private fun releaseCastRelay(resumeLocal: Boolean = true, preserveQualityRestart: Boolean = false,
                                  preserveBakedRecovery: Boolean = false,retainConnectionService:Boolean=false,
                                  preserveDirectHandoff: Boolean = false) {
+        pendingNativeCastControl?.cancel();pendingNativeCastControl=null
         if (!preserveDirectHandoff) reconnectingDirect = null
         if (!preserveBakedRecovery) {
             bakedRecoveryJob?.cancel(); bakedRecoveryJob = null
@@ -1855,7 +1857,37 @@ class AppState(
             listOf(app.apexview.scene.VideoWindow(tile.id, 0, tile.x, tile.y, tile.w, tile.h, tile.z)), 1, 1920, 1080, 1920, 1080))
     }
 
+    /** Last explicit receiver control wins while a protected relay is preparing.
+     * Keep the existing loaded relay until a replacement is actually ready.
+     * Never start a new producer before the previous retirement is acknowledged. */
+    private fun queueNativeCastControl(selected:List<Tile>,targetMs:Long?,liveEdge:Boolean){
+        val connection=localConnection?:return
+        val identity=selected.map{it.id to it.feed}
+        pendingNativeCastControl?.cancel()
+        // Only cancel the uninstalled native candidate, not the loaded relay
+        // or an unrelated direct/baked Cast operation.
+        if(preparingNativeCast!=null)castPreparationJob?.cancel()
+        val job=scope.launch(start=kotlinx.coroutines.CoroutineStart.LAZY){
+            try{
+                fun valid()=localConnection===connection&&tiles.map{it.id to it.feed}==identity
+                val ready=kotlinx.coroutines.withTimeoutOrNull(60_000L){
+                    while(valid()&&(castBusy||castResources.hasRetiredMedia))kotlinx.coroutines.delay(40L)
+                    valid()
+                }
+                if(ready==true&&valid()){
+                    pendingNativeCastControl=null
+                    prepareNativeComposedCast(selected,targetMs,liveEdge)
+                }else if(ready==null&&valid())message="TV transition did not retire safely. Retry the seek."
+            }finally{
+                if(pendingNativeCastControl===coroutineContext[Job])pendingNativeCastControl=null
+            }
+        }
+        pendingNativeCastControl=job;job.start()
+    }
     private fun prepareNativeComposedCast(selected: List<Tile>, targetMs: Long? = null, liveEdge: Boolean = false) {
+        if ((castBusy||castResources.hasRetiredMedia)&&(targetMs!=null||liveEdge)){
+            queueNativeCastControl(selected,targetMs,liveEdge);return
+        }
         if (castBusy) return
         if (castResources.hasRetiredMedia) {
             message = "Wait for the current TV transition or reconnect."
@@ -4951,7 +4983,8 @@ class AppState(
                 it.feed.stopProtectedComposedPlayback(resumePositionMs, playing, enableVideo = false)
                 it.feed.setAudible(it.audible && !mutedAll && !castingActive)
             }
-            else protectedCompositionHost?.takeIf{restoreOnly==null||it in restoreOnly}?.feed?.stopProtectedComposedPlayback(resumePositionMs)
+            else protectedCompositionHost?.takeIf{restoreOnly==null||it in restoreOnly}?.feed?.stopProtectedComposedPlayback(
+                resumePositionMs,playing,enableVideo=!keepSourceVideoDisabled&&settings.decoderMode!=DecoderMode.SINGLE)
         }
         nativeArchiveTiles = emptyList()
         protectedCompositionAudioMaster = null
@@ -8940,6 +8973,20 @@ class AppState(
             if (castPlaybackHandedOff) { positionMs = target; showChrome(); return }
         }
         val restartRollingComposition = composedArchiveOriginMs != null && decoderMode == DecoderMode.SINGLE
+        // A buffered protected replay seek can reuse the existing video/DRM
+        // owner and the exact composed window instead of rebuilding its media.
+        if(restartRollingComposition&&!archiveCompositionStarting&&!castingActive&&!castPlaybackHandedOff){
+            val host=protectedCompositionHost?.feed
+            val clock=protectedCompositionAudioMaster?.feed
+            val origin=composedArchiveOriginMs
+            if(host!=null&&clock!=null&&origin!=null&&host.canSeekBufferedProtectedArchive(targetMs,origin)&&
+                clock.canSeekBufferedPosition(targetMs)){
+                clock.seekFromControls(targetMs)
+                host.seekBufferedProtectedArchive(targetMs,origin)
+                tiles.filter{it.feed!==host&&it.feed!==clock}.forEach{it.feed.seekFromControls(targetMs)}
+                positionMs=targetMs;benchmarkSeekDispatch++;showChrome();return
+            }
+        }
         // Build 694: a seek from 0 to 920734ms during preflight left the
         // HLS selector fetching old 5760ms fragments until its 30s timeout.
         // Restart that capture immediately at the selected archive clock,

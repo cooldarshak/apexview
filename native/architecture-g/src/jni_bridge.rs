@@ -1602,12 +1602,14 @@ pub extern "system" fn Java_app_apexview_NativePlanRHttp_retire(_env:JNIEnv<'_>,
 }
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_NativePlanRHttp_open(
-    env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong)->jlong{
+    mut env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong)->jlong{
     guarded(||{
         let Ok(n)=env.get_array_length(&request)else{return -1;};
         if n<=0||n>128*1024{return -1;}
         let Ok(mut packet)=env.convert_byte_array(&request)else{return -1;};
-        let result=crate::media_http::open(mode,&packet,head!=0,start,length);
+        let Ok(thread)=env.call_static_method("java/lang/Thread","currentThread","()Ljava/lang/Thread;",&[]).and_then(|v|v.l())else{packet.fill(0);return -1;};
+        let result=crate::media_http::open(mode,&packet,head!=0,start,length,||
+            env.call_method(&thread,"isInterrupted","()Z",&[]).and_then(|v|v.z()).unwrap_or(true));
         packet.fill(0);
         result.unwrap_or_else(|e|e)
     })
@@ -1624,12 +1626,14 @@ pub extern "system" fn Java_app_apexview_NativePlanRHttp_metadata(
 }
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_NativePlanRHttp_read(
-    env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,data:jni::objects::JByteArray<'_>,offset:jint,count:jint)->jint{
+    mut env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,data:jni::objects::JByteArray<'_>,offset:jint,count:jint)->jint{
     let result=guarded(||{
         let Ok(n)=env.get_array_length(&data)else{return -1;};
         if offset<0||!(1..=65536).contains(&count)||offset.checked_add(count).is_none_or(|end|end>n){return -1;}
         let mut bytes=vec![0u8;count as usize];
-        let result=crate::media_http::read(id,&mut bytes);
+        let Ok(thread)=env.call_static_method("java/lang/Thread","currentThread","()Ljava/lang/Thread;",&[]).and_then(|v|v.l())else{return -1;};
+        let result=crate::media_http::read(id,&mut bytes,||
+            env.call_method(&thread,"isInterrupted","()Z",&[]).and_then(|v|v.z()).unwrap_or(true));
         let value=match result{
             Ok(n)=>{
                 // SAFETY: exclusive scratch, same byte alignment and layout.

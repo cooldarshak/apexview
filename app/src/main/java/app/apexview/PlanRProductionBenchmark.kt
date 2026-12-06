@@ -156,6 +156,9 @@ internal object PlanRProductionBenchmark {
         var finish="COMPLETE"
         var pausedByRunner=false
         var completedNormally=false
+        val modes=if(initialFeeds==1)PlanRProductionProfile.entries.filter{it==PlanRProductionProfile.STANDARD||it.transportTrial}
+            else PlanRProductionProfile.entries
+        val attempted=mutableSetOf<String>()
         val report=JSONObject().put("schema",1).put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA)
             .put("device",Build.FINGERPRINT).put("tv",app.isTv).put("feeds",initialFeeds)
             .put("anchorMs",anchor).put("windowMs",WINDOW_MS).put("workload",identity)
@@ -179,6 +182,7 @@ internal object PlanRProductionBenchmark {
         }
         fun publish(row:JSONObject){
             rows.put(row)
+            attempted.add(row.optString("profile"))
             DiagnosticLogs.append(context,"PLAN_R_PROD_STAGE run=$runId $row")
         }
         fun counters(owner:FeedPlayer):Pair<Int,Int>{
@@ -188,9 +192,6 @@ internal object PlanRProductionBenchmark {
         try{
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
-            val modes=if(initialFeeds==1)PlanRProductionProfile.entries.filter{
-                it==PlanRProductionProfile.STANDARD||it.transportTrial
-            }else PlanRProductionProfile.entries
             for((index,mode) in modes.withIndex()){
                 guard()
                 status="${index+1}/${modes.size}: ${mode.title}"
@@ -351,7 +352,10 @@ internal object PlanRProductionBenchmark {
             if(pausedByRunner&&signature(app)==identity&&!app.playing)runCatching{app.togglePlay()}
             if(completedNormally&&signature(app)==identity&&!stopRequested)runCatching{app.seekTo(original)}
             running=false;stopRequested=false
-            report.put("result",finish)
+            modes.filter{it.name !in attempted}.forEach{mode->
+                rows.put(JSONObject().put("profile",mode.name).put("result","NOT_RUN").put("reason",finish))
+            }
+            report.put("result",finish).put("requestedProfiles",modes.size).put("reportedProfiles",rows.length())
             status=finish
             DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
             withContext(NonCancellable+Dispatchers.IO){

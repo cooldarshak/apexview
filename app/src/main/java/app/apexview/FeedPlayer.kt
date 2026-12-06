@@ -1673,6 +1673,30 @@ class FeedPlayer(
         return requireNotNull(codec) { "No hardware HEVC decoder reports support for composed ${width}x$height at ${frameRate}fps" }.name
     }
 
+    /** Buffered seeks are admitted only within the actual current forward
+     * buffer, with a real Media3 timeline. No new source or decoder is opened. */
+    internal fun canSeekBufferedPosition(positionMs:Long):Boolean{
+        val current=player.currentPosition
+        val end=player.bufferedPosition
+        return player.playbackState==Player.STATE_READY&&!player.currentTimeline.isEmpty&&
+            positionMs>=current&&positionMs<end&&positionMs>=0L&&
+            (player.duration<=0L||positionMs<player.duration)
+    }
+    private fun protectedArchiveWindowPosition(positionMs:Long,originMs:Long):Long?{
+        if(protectedLiveDashSource==null||player.currentTimeline.isEmpty||positionMs<originMs)return null
+        val index=player.currentMediaItemIndex
+        if(index !in 0 until player.currentTimeline.windowCount)return null
+        val offset=player.currentTimeline.getWindow(index,Timeline.Window()).positionInFirstPeriodMs
+        val target=runCatching{Math.subtractExact(Math.subtractExact(positionMs,originMs),offset)}.getOrNull()?:return null
+        return target.takeIf{it>=0L}
+    }
+    internal fun canSeekBufferedProtectedArchive(positionMs:Long,originMs:Long):Boolean=
+        protectedArchiveWindowPosition(positionMs,originMs)?.let(::canSeekBufferedPosition)==true
+    internal fun seekBufferedProtectedArchive(positionMs:Long,originMs:Long){
+        val target=requireNotNull(protectedArchiveWindowPosition(positionMs,originMs))
+        player.seekTo(target)
+    }
+
     /** The rolling composed window and the source archive do not share player positions. */
     internal fun syncComposedArchivePosition(relativeArchiveMs: Long, playing: Boolean) {
         if (protectedLiveDashSource == null || player.currentTimeline.isEmpty) return
