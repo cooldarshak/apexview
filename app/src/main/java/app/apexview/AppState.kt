@@ -4853,7 +4853,12 @@ class AppState(
                                 if(released.any{!it}||observedActiveVideoDecoders!=0)
                                     throw IOException("Live source decoder retirement was not confirmed")
                                 compositionReleaseGateOwner=null
-                                host.feed.installPreparedProtectedPlayback(prepared,validatePrepared=::validateLiveSelection)
+                                val installedAt = android.os.SystemClock.elapsedRealtime()
+                                host.feed.installPreparedProtectedPlayback(prepared,
+                                    playWhenReady = playing, validatePrepared = ::validateLiveSelection)
+                                planRHostInstalledAtMs = installedAt
+                                planRHostGeneration++
+                                audioTile?.feed?.player?.playWhenReady = playing
                                 publication.published(requireNotNull(latestOutputVersion))
                                 showProtectedCompositionPresentation(host, selectedTiles, audioTile, sceneLayout = true)
                                 check(protectedCompositionHost===host)
@@ -5111,8 +5116,25 @@ class AppState(
                     replaceTvFeed(tile, sharedSession.channelStream(tile.channel, contentId))
                 }
             }
+            // Keep the sole, already-rendered ordinary decoder through feed
+            // creation and applyVideoBudget. Otherwise adding the second tile
+            // briefly disables its video before the preflight can retain it.
+            // A superseding TV offer has already replaced the original feed;
+            // it must not revive that retired owner.
+            val directPreview = if (preparingSingle && !keepFiniteHost &&
+                !archiveCompositionStarting && compositionHandoffOwner == null &&
+                !castingActive && !castBusy && !castPlaybackHandedOff &&
+                !externalDisplayActive && !externalDisplayRequested &&
+                !replayClipRunning && !replayClipRequested &&
+                protectedCompositionHost == null && observedActiveVideoDecoders == 1)
+                tiles.singleOrNull()?.takeIf { it.contentId == contentId && it.audible &&
+                    it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount == 1 }
+                else null
+            if (directPreview != null) singleDecoderFallbackTileId = directPreview.id
             if (preparingSingle) tiles.forEach {
-                if(!keepFiniteHost||it!==protectedCompositionHost&&it!==protectedCompositionAudioMaster)it.feed.player.playWhenReady=false
+                if (it !== directPreview &&
+                    (!keepFiniteHost || it !== protectedCompositionHost && it !== protectedCompositionAudioMaster))
+                    it.feed.player.playWhenReady = false
             }
             // A press conference or a show has no cars to follow: its map starts off, without
             // touching the style saved for sessions.
@@ -5940,8 +5962,12 @@ class AppState(
             // and from the beginning of that video chunk: starting mid-chunk means decoding every
             // frame from the chunk's start first, measured at 3 to 4 s against under 1 s from its
             // start. The sync loop then brings it level in one short skip.
-            val start = if (old.player.isCurrentMediaItemLive) C.TIME_UNSET else {
-                val clock = if (singleDecoderSceneActive) leaderTile()?.feed?.player ?: old.player else old.player
+            // A rolling atlas host uses a window-relative timeline, while
+            // parked source players may be stale. All composed replacements
+            // must use the authoritative programme clock, not either of those.
+            val clock = if (singleDecoderSceneActive || protectedRollingSceneActive)
+                leaderTile()?.feed?.player ?: old.player else old.player
+            val start = if (clock.isCurrentMediaItemLive) C.TIME_UNSET else {
                 val position=clock.currentPosition.coerceAtLeast(0L)
                 if(settings.decoderMode==DecoderMode.SINGLE)position else{
                     val target=position+if(playing)FeedPlayer.typicalStartMs else 0L
@@ -8468,11 +8494,24 @@ class AppState(
             if (castPlaybackHandedOff) { showChrome(); return }
         }
         if (archiveCompositionStarting) {
-            val active = singleDecoderScenePlayer ?:
-                tiles.firstOrNull { it.id == singleDecoderFallbackTileId }?.feed
             // Once decoder ownership is transferring, keep the prepared
             // clock fixed. The new host will apply the user's latest play state.
-            if (compositionHandoffOwner == null) active?.player?.playWhenReady = playing
+            if (compositionHandoffOwner == null) {
+                val rollingHost = protectedRollingScenePlayer
+                if (rollingHost != null) {
+                    val clock = protectedCompositionAudioMaster?.feed
+                    val sourcesMayPlay = ArchiveBufferPolicy.audioMayPlay(playing,
+                        rollingHost.player.playbackState == Player.STATE_READY, composedArchiveFillingBuffer)
+                    clock?.player?.playWhenReady = sourcesMayPlay
+                    rollingHost.player.playWhenReady = playing &&
+                        pressurePausedFeed !== rollingHost && !composedArchiveFillingBuffer &&
+                        (clock == null || clock.player.playbackState == Player.STATE_READY)
+                } else {
+                    val active = singleDecoderScenePlayer ?:
+                        tiles.firstOrNull { it.id == singleDecoderFallbackTileId }?.feed
+                    active?.player?.playWhenReady = playing
+                }
+            }
             showChrome()
             return
         }

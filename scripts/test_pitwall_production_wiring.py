@@ -530,6 +530,26 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('put("steadyNetworkIsCumulative",true)', benchmark)
         self.assertIn('put("startupToSteadyCompletionDelta",steadyDelta)', benchmark)
 
+    def test_plan_r_rendered_source_and_clock_handoffs(self):
+        state = contents("app/src/main/java/app/apexview/AppState.kt")
+        add = state.split("private fun addFeeds(", 1)[1].split("private fun newFeed(", 1)[0]
+        self.assertIn("observedActiveVideoDecoders == 1", add)
+        self.assertIn("it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount == 1", add)
+        self.assertLess(add.index("singleDecoderFallbackTileId = directPreview.id"), add.index("streams.forEach"))
+        self.assertIn("if (it !== directPreview", add)
+        self.assertIn("if (preparingSingle) feed.player.playWhenReady = false", add)
+        switch = state.split("fun switchFeed(", 1)[1].split("fun chooseLayout(", 1)[0]
+        self.assertIn("if (singleDecoderSceneActive || protectedRollingSceneActive)", switch)
+        self.assertIn("if (clock.isCurrentMediaItemLive)", switch)
+        toggle = state.split("fun togglePlay()", 1)[1].split("fun ", 1)[0]
+        self.assertIn("if (compositionHandoffOwner == null)", toggle)
+        self.assertIn("val rollingHost = protectedRollingScenePlayer", toggle)
+        self.assertIn("clock?.player?.playWhenReady = sourcesMayPlay", toggle)
+        live = state.split("private fun startRealF1DashCapture(", 1)[1].split("private fun showProtectedCompositionPresentation(", 1)[0]
+        self.assertIn("playWhenReady = playing, validatePrepared = ::validateLiveSelection", live)
+        self.assertIn("audioTile?.feed?.player?.playWhenReady = playing", live)
+        self.assertLess(live.index("host.feed.installPreparedProtectedPlayback"), live.index("planRHostGeneration++"))
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
