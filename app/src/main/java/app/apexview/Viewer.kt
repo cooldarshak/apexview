@@ -2605,6 +2605,7 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Stop Plan R recording"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
                     }else{
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
+                        PlayerSecondaryButton("Run real 1/4/8-feed transition matrix"){PlanRProductionBenchmark.startScenarios(app)}
                         PlayerSecondaryButton("Observe actual live / replay / Cast playback"){PlanRProductionBenchmark.startObservation(app)}
                         if(ShizukuDiagnostics.ready)PlayerSecondaryButton("Observe with system FrameTimeline trace"){PlanRProductionBenchmark.startObservation(app,true)}
                         PlayerSecondaryButton("Restore standard playback"){PlanRProductionBenchmark.selectManual(app,PlanRProductionProfile.STANDARD)}

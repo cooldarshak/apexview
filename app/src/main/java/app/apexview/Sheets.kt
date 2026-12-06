@@ -733,6 +733,8 @@ fun SettingsScreen(app: AppState) {
                         if(PlanRProductionBenchmark.running) SettingRow("Stop Plan R benchmark",onClick={PlanRProductionBenchmark.stop()})
                         else {
                             SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
+                            SettingRow("Run real 1/4/8-feed transition matrix",onClick={PlanRProductionBenchmark.startScenarios(app)})
+                            SettingsHint("Start with one feed in an ordinary replay layout. Tests four overlay combinations for 60 seconds each. Stopping retains the current selection.")
                             SettingRow("Observe current live / replay / Cast session",onClick={PlanRProductionBenchmark.startObservation(app)})
                             if(ShizukuDiagnostics.ready)SettingRow("Observe with system FrameTimeline trace",onClick={PlanRProductionBenchmark.startObservation(app,true)})
                             SettingsHint("Observation does not change playback. Use normal controls to test transitions. Receiver acknowledgements and codec output are not physical scanout.")

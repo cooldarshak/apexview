@@ -9189,6 +9189,67 @@ class AppState(
             .put("localWidth",format?.width?:-1).put("localHeight",format?.height?:-1)
             .put("localFrameRate",format?.frameRate?:-1f).put("softwareDrm",settings.softwareDrm)
     }
+    /** Explicit production diagnostic only. Do not edit saved presets or
+     * force a remote receiver, alternate session or unsupported rendition. */
+    internal fun planRScenarioAdmission():String?=when {
+        tiles.size!=1 || tiles.singleOrNull()?.audible!=true -> "Start with one audible feed"
+        activeNamedLayoutId!=null||handPlaced||arranging||laptopActive||focusTileId!=null||radioOpen ->
+            "Use an ordinary unmodified layout without radio or full-screen focus"
+        layoutMode !in listOf(LayoutMode.GRID,LayoutMode.FEATURED,LayoutMode.TV) ->
+            "Choose Grid, Main + strip or TV layout first"
+        timing==null -> "Wait for the session timing and track map"
+        busy||planRPreparationActive||benchmarkSeekPending -> "Finish the current playback action"
+        else -> null
+    }
+    internal fun planRScenarioRouteAllowed(contentId:Long):Boolean =
+        auth==AuthState.SIGNED_IN&&tiles.isNotEmpty()&&tiles.all{it.contentId==contentId}&&
+        settings.decoderMode==DecoderMode.SINGLE&&decoderMode==DecoderMode.SINGLE&&
+        settings.nativeRustStitching&&playbackSpeed==1f&&!isLive&&!browsing&&!inPip&&
+        !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
+        !arranging&&!laptopActive&&focusTileId==null&&activeNamedLayoutId==null&&!radioOpen&&
+        !replayClipRunning&&!replayClipRequested
+
+    internal suspend fun planRScenarioChannels(contentId:Long):List<Channel> =
+        channelsOf(contentId)
+
+    internal fun planRScenarioSelect(contentId:Long,channels:List<Channel>):Boolean {
+        if(!planRScenarioRouteAllowed(contentId)||busy||planRPreparationActive||benchmarkSeekPending||
+            channels.isEmpty()||channels.size>feedSelectionLimit||channels.distinct().size!=channels.size)return false
+        val current=tiles.map{it.channel}
+        if(channels.any{it !in current&&it !in channelsByContent[contentId].orEmpty()})return false
+        val freed=tiles.filter{it.channel !in channels}.sortedBy{it.audible}
+        if(freed.any{it.audible})return false
+        val adds=channels.filter{it !in current}
+        if(freed.isNotEmpty()||adds.isNotEmpty())applyPickedFeedBatch(contentId,freed,adds,false)
+        return true
+    }
+
+    internal val planRScenarioLayoutReady get()=layoutDone==layoutRequest&&tiles.all{it.hasLayoutSlot}
+    internal fun planRScenarioPlaybackReady(expectedCount:Int):Boolean {
+        val owner=benchmarkPlaybackOwner?:return false
+        return !busy&&!planRPreparationActive&&!benchmarkSeekPending&&singleDecoderFailure==null&&
+            planRScenarioLayoutReady&&tiles.size==expectedCount&&observedActiveVideoDecoders==1&&
+            owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
+            (expectedCount==1||singleDecoderSceneActive||protectedRollingSceneActive)&&
+            tiles.all{actualSourceRendition(it.feed.sourceStream.profileLabel)!=null}
+    }
+
+    internal fun planRScenarioVisuals(mode:LayoutMode,map:MapMode,tower:Boolean):Boolean {
+        if(mode !in listOf(LayoutMode.GRID,LayoutMode.FEATURED,LayoutMode.TV)||
+            mode==LayoutMode.TV&&map!=MapMode.TRACK&&map!=MapMode.OFF)return false
+        if(layoutMode==mode&&mapMode==map&&towerOpen==tower)return true
+        val startTower=tower&&!towerOpen
+        // The same live state and layout solver as ordinary controls, but
+        // never write default/saved layout or overlay preference values.
+        layoutMode=mode
+        mapMode=map
+        towerOpen=tower
+        if(startTower)timing?.let(::loadSpeeds)
+        handPlaced=false
+        layoutRequest++
+        return true
+    }
+
     internal val planRPreparationActive get()=archiveCompositionStarting||compositionHandoffOwner!=null||qualityRestartPending
     internal var planRHostGeneration=0L
         private set

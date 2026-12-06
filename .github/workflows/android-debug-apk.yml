@@ -342,6 +342,7 @@ jobs:
             --tests app.apexview.FeedSelectionBatchTest \
             --tests app.apexview.PlanRWindowFrameAccumulatorTest \
             --tests app.apexview.PlanRBenchmarkQualificationTest \
+            --tests app.apexview.PlanRScenarioScheduleTest \
             --tests app.apexview.PlanRProductionProfileTest \
             --tests app.apexview.cast.PreparedCastClockTest \
             --tests app.apexview.NamedLayoutPresetsTest \

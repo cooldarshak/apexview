@@ -645,6 +645,28 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('steadyDelta.optLong("bytes"),startupNetwork.optLong("bytes")',benchmark)
         self.assertIn('steadyDelta.optLong("rollingGroups")',benchmark)
 
+    def test_plan_r_real_scenario_matrix_uses_production_owners(self):
+        prefix="app/src/main/java/app/apexview/"
+        state=contents(prefix+"AppState.kt")
+        scenario=state.split("internal fun planRScenarioAdmission(",1)[1].split("internal val planRPreparationActive",1)[0]
+        self.assertIn("applyPickedFeedBatch(contentId,freed,adds,false)",scenario)
+        self.assertIn("observedActiveVideoDecoders==1",scenario)
+        self.assertIn("if(freed.any{it.audible})return false",scenario)
+        self.assertNotIn("prefs.edit()",scenario)
+        benchmark=contents(prefix+"PlanRProductionBenchmark.kt")
+        runner=benchmark.split("private suspend fun executeScenarios(",1)[1].split("private suspend fun executeObservation(",1)[0]
+        self.assertIn("PlanRScenarioSchedule.overlays",runner)
+        self.assertIn("PlanRScenarioSchedule.counts",runner)
+        self.assertIn("app.planRScenarioSelect",runner)
+        self.assertIn("app.planRScenarioPlaybackReady",runner)
+        self.assertIn("app.seekTo(target)",runner)
+        self.assertIn("COMPOSED_TO_SINGLE_",runner)
+        self.assertIn("INAPPLICABLE_CHANNELS",runner)
+        self.assertIn("NOT_RUN",runner)
+        self.assertIn("PlanROverlayEvidence.begin()",runner)
+        self.assertIn("startScenarios(app)",contents(prefix+"Sheets.kt"))
+        self.assertIn("startScenarios(app)",contents(prefix+"Viewer.kt"))
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
