@@ -695,7 +695,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                             HevcClearCmafGridComposer.Feed(inits[index].bytes, listOf(media[index]), offer.feed.label)
                         }) { index -> media[index] = ByteArray(0) }
                     } else {
-                        selected.forEachIndexed { index, offer ->
+                        val owner=coroutineContext
+                        val alignedMedia=selected.mapIndexed { index, offer ->
                             coroutineContext.ensureActive()
                             // The already-validated real CMAF report is reused
                             // unless in-band HEV1 resolution changed the init's
@@ -704,7 +705,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 fragmentProfiles[index]
                             else CmafBoxInspector.inspect(media[index], resolvedReports[index])
                             if (report.errors.isNotEmpty()) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF fragment")
-                            ProtectedHevcLiveComposition.recordCmafResponse(group, offer.feed.label, media[index], report)
+                            ProtectedHevcLiveComposition.AlignedMedia(offer.feed.label,media[index],report)
+                        }
+                        ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
+                            owner[kotlinx.coroutines.Job]?.isActive!=false
                         }
                         ProtectedHevcLiveComposition.rejectionReason(group)?.let { throw PermanentCaptureException("HLS HEVC/CMAF composition rejected: $it") }
                     }

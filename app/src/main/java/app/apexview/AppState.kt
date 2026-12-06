@@ -9024,6 +9024,30 @@ class AppState(
         val label = tile.feed.sourceStream.profileLabel
         val previousQuality = settings.videoQualityForFeed(label)
         settings.updateFeedVideoQuality(label, choice)
+        applyFeedQualityChange(tile,label,previousQuality)
+    }
+
+    internal fun planRScenarioQuality(tile:Tile,choice:VideoQuality?):Boolean {
+        if(tile !in tiles||!planRScenarioRouteAllowed(tile.contentId))return false
+        if(choice!=null&&choice !in sourceQualityOptions(tile))return false
+        val label=tile.feed.sourceStream.profileLabel
+        val before=settings.videoQualityForFeed(label)
+        settings.setPlanRQuality(label,choice)
+        applyFeedQualityChange(tile,label,before)
+        return true
+    }
+
+    internal fun clearPlanRScenarioQuality(label:String){
+        val before=settings.videoQualityForFeed(label)
+        settings.setPlanRQuality(label,null)
+        // Remove only the transient preference even if the user changed
+        // session/route. Do not send a new Cast load or restart a new session.
+        val tile=tiles.firstOrNull{it.feed.sourceStream.profileLabel==label}
+        if(tile!=null&&planRScenarioRouteAllowed(tile.contentId))
+            applyFeedQualityChange(tile,label,before)
+    }
+
+    private fun applyFeedQualityChange(tile:Tile,label:String,previousQuality:VideoQuality){
         // Changing inheritance without changing the effective request must not
         // tear down an otherwise healthy composition or its decoder surfaces.
         if (previousQuality == settings.videoQualityForFeed(label) && singleDecoderFailure == null) {

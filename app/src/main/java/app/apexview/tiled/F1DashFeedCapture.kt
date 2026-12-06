@@ -461,7 +461,8 @@ internal class F1DashFeedCapture(
             val fetchMs = android.os.SystemClock.elapsedRealtime() - started
             val composedStarted = android.os.SystemClock.elapsedRealtime()
             val labels = withContext(compositionDispatcher) {
-                feeds.indices.map { index ->
+                val owner=kotlinx.coroutines.currentCoroutineContext()
+                val alignedMedia=feeds.indices.map { index ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     val feed = feeds[index]
                     val bytes = requireNotNull(owned[index])
@@ -478,10 +479,12 @@ internal class F1DashFeedCapture(
                         }) throw PermanentCaptureException(
                             "${feed.feed.label}: invalid F1 HEVC fragment: " +
                             report.errors.joinToString("; ").take(180))
-                    ProtectedHevcLiveComposition.recordCmafResponse(
-                        group, feed.feed.label, bytes, report)
-                    feed.feed.label
+                    ProtectedHevcLiveComposition.AlignedMedia(feed.feed.label,bytes,report)
                 }
+                ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia){
+                    owner[kotlinx.coroutines.Job]?.isActive!=false
+                }
+                alignedMedia.map{it.label}
             }
             val composeMs = android.os.SystemClock.elapsedRealtime() - composedStarted
             trial?.rollingGroup(reports.count { it!=null })

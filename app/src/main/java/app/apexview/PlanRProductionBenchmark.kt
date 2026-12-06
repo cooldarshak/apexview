@@ -553,6 +553,8 @@ internal object PlanRProductionBenchmark {
         var ownSeek=false
         var pausedByRunner=false
         var overlayWindow:PlanROverlayEvidence.Window?=null
+        var transientQualityLabel:String?=null
+        val persistentQuality=mutableMapOf<String,VideoQuality?>()
         fun guard(){
             if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||
                 contentId==null||originalChannel==null||!app.planRScenarioRouteAllowed(contentId)||
@@ -563,6 +565,13 @@ internal object PlanRProductionBenchmark {
                 throw Stopped("User or playback route changed")
             val current=app.tiles.map{it.channel}.toSet()
             if(current!=expected&&current!=alternateSelection)throw Stopped("Feed selection changed")
+            for(tile in app.tiles){
+                val label=tile.feed.sourceStream.profileLabel
+                val choice=app.settings.feedVideoQualityOverride(label)
+                if(label in persistentQuality&&persistentQuality[label]!=choice)
+                    throw Stopped("User changed a saved feed quality")
+                persistentQuality[label]=choice
+            }
             app.chromeVisible=false
         }
         suspend fun await(description:String,limit:Long=60_000L,predicate:()->Boolean){
@@ -645,6 +654,44 @@ internal object PlanRProductionBenchmark {
                 await("Buffered resume not ready",15_000L){app.planRScenarioPlaybackReady(expected.size)}
             }
         }
+        suspend fun qualityTransition(count:Int){
+            val tile=app.tiles.firstOrNull{!it.audible}?:app.tiles.firstOrNull()
+            val label=tile?.feed?.sourceStream?.profileLabel
+            val size=label?.let(app::actualSourceRendition)
+            val choice=if(tile!=null&&size!=null)PlanRQualityScenario.alternate(size.second,app.sourceQualityOptions(tile)) else null
+            if(tile==null||label==null||size==null||choice==null){
+                actions.put(JSONObject().put("action","QUALITY_CHANGE_$count")
+                    .put("result","INAPPLICABLE_NO_ALTERNATE_RENDITION"))
+                return
+            }
+            val originalOverride=app.settings.feedVideoQualityOverride(label)
+            val requested=app.settings.videoQualityForFeed(label)
+            action("QUALITY_CHANGE_$count"){
+                val generation=app.planRHostGeneration
+                val before=app.benchmarkPlaybackOwner
+                val started=SystemClock.elapsedRealtime()
+                transientQualityLabel=label
+                check(app.planRScenarioQuality(tile,choice)){"Quality transition not admitted"}
+                await("Advertised exact alternate rendition not rendered"){
+                    app.planRScenarioPlaybackReady(count)&&app.actualSourceRendition(label)?.second==choice.targetHeight&&
+                        (if(count>1)app.planRHostGeneration>generation&&
+                            (app.benchmarkPlaybackOwner?.planRFirstFrameAtMs?:-1L)>=started
+                         else app.benchmarkPlaybackOwner===before)
+                }
+            }
+            action("QUALITY_RESTORE_$count"){
+                val generation=app.planRHostGeneration
+                check(app.settings.feedVideoQualityOverride(label)==originalOverride)
+                check(app.planRScenarioQuality(tile,null)){"Quality restoration not admitted"}
+                transientQualityLabel=null
+                await("Original rendition preference not restored"){
+                    app.planRScenarioPlaybackReady(count)&&app.settings.videoQualityForFeed(label)==requested&&
+                        (if(requested==VideoQuality.AUTO)app.actualSourceRendition(label)!=null
+                         else app.actualSourceRendition(label)?.second==size.second)&&
+                        (count==1||app.planRHostGeneration>generation)
+                }
+            }
+        }
         try{
             checkNotNull(contentId);checkNotNull(originalChannel)
             guard()
@@ -714,6 +761,8 @@ internal object PlanRProductionBenchmark {
                             .put("cpuMs",last.cpu-first.cpu)
                             .put("energyMwh",if(first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
                                 (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
+                        if(group==PlanRScenarioSchedule.overlays.first())
+                            qualityTransition(count)
                         if(group==PlanRScenarioSchedule.overlays.first()&&count==4&&channels.size>=5){
                             select(channels.take(3)+channels[4],"REPLACE_SILENT_FEED")
                             select(channels.take(4),"RESTORE_REPLACED_FEED")
@@ -740,6 +789,7 @@ internal object PlanRProductionBenchmark {
         catch(error:Exception){result="PARTIAL: "+(if(error is Stopped||error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
             overlayWindow?.let{PlanROverlayEvidence.end(it)}
+            transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}
             // A stopped/user-changed scenario must not initiate more media
             // actions. Resume only the exact still-owned pause.
             if(pausedByRunner&&!app.playing&&app.tiles.map{it.channel}.toSet()==expected&&

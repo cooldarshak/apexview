@@ -667,6 +667,25 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("startScenarios(app)",contents(prefix+"Sheets.kt"))
         self.assertIn("startScenarios(app)",contents(prefix+"Viewer.kt"))
 
+    def test_plan_r_protected_group_commit_and_transient_quality(self):
+        prefix="app/src/main/java/app/apexview/"
+        protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
+        batch=protected.split("fun recordAlignedMediaGroup(",1)[1].split("fun status(",1)[0]
+        self.assertEqual(batch.count("tryCompose(session)"),1)
+        self.assertLess(batch.index("prepared+=prepareMediaFragment"),batch.index("prepared.forEach{it.commit(session)}"))
+        self.assertIn("prepared.forEach(PreparedWindow::close)",batch)
+        self.assertIn("session.feeds.values.forEach(FeedState::clearWindow)",batch)
+        for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
+            self.assertIn("ProtectedHevcLiveComposition.recordAlignedMediaGroup(group,alignedMedia)",contents(prefix+"tiled/"+name))
+        settings=contents(prefix+"Settings.kt")
+        quality=settings.split("internal fun setPlanRQuality(",1)[1].split("fun updateFeedVideoQuality(",1)[0]
+        self.assertNotIn("prefs.edit",quality)
+        self.assertIn("planRQualityOverrides[label] ?: feedQualityOverrides[label]",quality)
+        runner=contents(prefix+"PlanRProductionBenchmark.kt")
+        self.assertIn("qualityTransition(count)",runner)
+        self.assertIn("app.actualSourceRendition(label)?.second==choice.targetHeight",runner)
+        self.assertIn("transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}",runner)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

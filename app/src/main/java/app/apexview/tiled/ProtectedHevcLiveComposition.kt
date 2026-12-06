@@ -376,6 +376,51 @@ internal object ProtectedHevcLiveComposition {
         }
     }
 
+    /** A real aligned capture is a transaction, not N unrelated source
+     * publications. Never attempt to compose a mixture of old/new feed windows.
+     * Retain the last valid output; discard obsolete *source* windows first to
+     * avoid doubling their ciphertext memory on low-memory TVs. POC cursors
+     * advance only after every input has passed the original strict extractor. */
+    internal data class AlignedMedia(val label:String,val bytes:ByteArray,val report:CmafBoxInspector.Report)
+
+    @Synchronized
+    fun recordAlignedMediaGroup(group:String,media:List<AlignedMedia>,isCurrent:()->Boolean={true}) {
+        val session=sessions[group] ?: throw java.io.IOException("Protected composition selection retired")
+        val prepared=ArrayList<PreparedWindow>(media.size)
+        try {
+            check(isCurrent()) { "Protected capture cancelled" }
+            require(media.size==session.labels.size&&media.map{it.label}.toSet()==session.labels.toSet()) {
+                "Aligned capture must contain exactly the selected video feeds"
+            }
+            val byLabel=media.associateBy{it.label}
+            // Check every report before retiring a single source window.
+            for(label in session.labels){
+                val item=byLabel.getValue(label)
+                val state=session.feeds.getValue(label)
+                require(state.track!=null&&!item.report.initializationSegmentPresent&&item.report.errors.isEmpty()&&
+                    item.report.fragments.singleOrNull()?.trackId==state.track?.trackId){
+                    "Aligned media does not match its selected protected track"
+                }
+            }
+            session.feeds.values.forEach(FeedState::clearWindow)
+            for(label in session.labels){
+                check(isCurrent()) { "Protected capture cancelled" }
+                val item=byLabel.getValue(label)
+                prepared+=prepareMediaFragment(session.feeds.getValue(label),item.bytes,item.report,isCurrent)
+            }
+            check(isCurrent()) { "Protected capture cancelled" }
+            prepared.forEach{it.commit(session)}
+            tryCompose(session)
+            session.lastFailure?.let{throw PermanentCaptureException("Protected composition rejected: $it")}
+        } catch(error:Exception) {
+            stateFailure(session,(error.message?:error.javaClass.simpleName)
+                .filter{it.isLetterOrDigit()||it in " .,:;_-/()"}.take(450))
+            throw error
+        } finally {
+            prepared.forEach(PreparedWindow::close)
+        }
+    }
+
     fun status(group: String): String = sessionIndex[group]?.let { session ->
         buildString {
             append(session.status)
@@ -555,16 +600,50 @@ internal object ProtectedHevcLiveComposition {
         session.lastFailure = null
     }
 
+    private class PreparedWindow(
+        val state:FeedState,
+        val tracker:HevcPocTracker,
+        val nextOrdinal:Long,
+        val sawCodedPicture:Boolean,
+        val afterEndOfSequence:Boolean,
+        val pictures:List<HevcPictureSequenceAligner.PictureSample>,
+        val buffers:Map<Long,BufferedPicture>
+    ):AutoCloseable {
+        private var transferred=false
+        fun commit(session:Session){
+            check(!transferred)
+            state.clearWindow()
+            state.picturesByOrdinal.putAll(buffers)
+            state.window=pictures
+            state.pocTracker.commitFrom(tracker)
+            state.nextSequenceOrdinal=nextOrdinal
+            state.sawCodedPicture=sawCodedPicture
+            state.afterEndOfSequence=afterEndOfSequence
+            transferred=true
+            state.recordMemory()
+            session.status="PROTECTED_F1_SAMPLE_WINDOW_CAPTURED"
+            session.lastFailure=null
+        }
+        override fun close(){if(!transferred)buffers.values.forEach(BufferedPicture::zero)}
+    }
+
     private fun captureMediaFragment(
         session: Session,
         state: FeedState,
         bytes: ByteArray,
         report: CmafBoxInspector.Report
     ) {
+        prepareMediaFragment(state,bytes,report).use{it.commit(session)}
+    }
+
+    private fun prepareMediaFragment(
+        state:FeedState,bytes:ByteArray,report:CmafBoxInspector.Report,
+        isCurrent:()->Boolean={true}
+    ):PreparedWindow {
         val initBytes = requireNotNull(state.initializationSegment) {
             "media fragment arrived before its active initialization segment"
         }
-        val activeReport = requireNotNull(state.initializationReport) {
+        requireNotNull(state.initializationReport) {
             "active initialization metadata is not available"
         }
         require(bytes.isNotEmpty() && bytes.size <= MAX_FRAGMENT_BYTES) {
@@ -590,7 +669,7 @@ internal object ProtectedHevcLiveComposition {
         val currentBuffers = linkedMapOf<Long, BufferedPicture>()
         var visited = 0
 
-        var windowCommitted = false
+        var windowPrepared = false
         try {
             val info = ProtectedHevcCmafSampleExtractor.forEachSample(
                 initializationSegment = initBytes,
@@ -599,6 +678,7 @@ internal object ProtectedHevcLiveComposition {
                 context = "F1 protected feed " + state.label,
                 validatedConfiguration = hevc
             ) { fragmentInfo, sample ->
+                check(isCurrent()) { "Protected capture cancelled" }
                 if (visited == 0) {
                     val actual = fragmentInfo.track
                     val original = requireNotNull(actual.hevcConfiguration)
@@ -736,20 +816,12 @@ internal object ProtectedHevcLiveComposition {
                     "sameEpochDuplicates=${duplicateEpochKeys} " +
                     "firstEpoch=${currentPictures.firstOrNull()?.irapEpochOrdinal} " +
                     "lastEpoch=${currentPictures.lastOrNull()?.irapEpochOrdinal}")
-            state.clearWindow()
-            state.picturesByOrdinal.putAll(currentBuffers)
-            state.window = currentPictures.toList()
-            state.recordMemory()
-            state.pocTracker.commitFrom(workingTracker)
-            state.nextSequenceOrdinal = nextOrdinal
-            state.sawCodedPicture = sawCodedPicture
-            state.afterEndOfSequence = afterEndOfSequence
-            session.status = "PROTECTED_F1_SAMPLE_WINDOW_CAPTURED"
-            session.lastFailure = null
-            windowCommitted = true
-        } catch (error: Throwable) {
-            if (!windowCommitted) currentBuffers.values.forEach(BufferedPicture::zero)
-            throw error
+            val prepared=PreparedWindow(state,workingTracker,nextOrdinal,sawCodedPicture,
+                afterEndOfSequence,currentPictures.toList(),currentBuffers)
+            windowPrepared=true
+            return prepared
+        } finally {
+            if(!windowPrepared)currentBuffers.values.forEach(BufferedPicture::zero)
         }
     }
 

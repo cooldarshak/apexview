@@ -265,7 +265,14 @@ class Settings(context: Context) {
 
     /** Null means inherit the default; an explicit AUTO asks Media3 to adapt this feed. */
     fun feedVideoQualityOverride(label: String): VideoQuality? = feedQualityOverrides[label]
-    fun videoQualityForFeed(label: String): VideoQuality = feedQualityOverrides[label] ?: videoQuality
+    // Diagnostic quality is scoped to the actual in-app scenario runner.
+    // It is never serialized or restored after process death.
+    private val planRQualityOverrides=androidx.compose.runtime.mutableStateMapOf<String,VideoQuality>()
+    internal fun setPlanRQuality(label:String,value:VideoQuality?){
+        if(value==null)planRQualityOverrides.remove(label) else planRQualityOverrides[label]=value
+    }
+    fun videoQualityForFeed(label: String): VideoQuality =
+        planRQualityOverrides[label] ?: feedQualityOverrides[label] ?: videoQuality
 
     fun updateFeedVideoQuality(label: String, quality: VideoQuality?) {
         require(label.isNotBlank() && label.length <= 256)
