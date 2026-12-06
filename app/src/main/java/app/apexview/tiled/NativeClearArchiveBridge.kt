@@ -16,6 +16,9 @@ import java.util.concurrent.locks.ReentrantLock
  * State changes fence in-flight native results before archive publication.
  */
 internal class NativeClearArchiveBridge(
+    // Production shares only exact byte certificates. Independent correctness
+    // fixtures can supply a fresh cache without mutating process-global state.
+    private val certificates: ClearCompositionCertificates = ClearCompositionCertificates.process,
     private val openEngine: (Context, Int, Int) -> NativeStitchingEngine = { context, input, output ->
       NativeStitchingDeviceBudget.admit {
         val h = NativeStitchingDeviceBudget.sample(context) ?: throw MemoryAdmissionException(input, output)
@@ -81,8 +84,6 @@ internal class NativeClearArchiveBridge(
     private var verifiedTrack: Long = 0L
     private var verifiedInputBytes=0
     private var verifiedOutputBytes=0
-    // All accesses are fenced by the existing producer work lock.
-    private val certificates = ClearCompositionCertificates.process
     // A single exact initialization certificate avoids reparsing the same
     // output parameter sets for every fragment. Only committed parity and
     // independent validation can publish this entry; the media report is

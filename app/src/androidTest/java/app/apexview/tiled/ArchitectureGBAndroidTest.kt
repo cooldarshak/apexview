@@ -989,7 +989,12 @@ class ArchitectureGBAndroidTest {
         // using a real encoded packet, not a mocked worker result.
         var resizeOpens = 0
         var resizeReferences = 0
-        NativeClearArchiveBridge { _, i, o ->
+        val resizeCertificates = ClearCompositionCertificates()
+        val archiveCertificates = ClearCompositionCertificates()
+        val requestKey = ClearCompositionCertificates.key(request)
+        assertNull(resizeCertificates.find(requestKey))
+        assertNull(archiveCertificates.find(requestKey))
+        NativeClearArchiveBridge(certificates = resizeCertificates) { _, i, o ->
             resizeOpens++
             val requestedOutput = if (resizeOpens == 1) o / 2 else o
             val budget = requireNotNull(NativeStitchingEngine.planClearAtlas(false,
@@ -1008,6 +1013,8 @@ class ArchitectureGBAndroidTest {
             }
             assertEquals("One bounded resize, no repeated admission", 2, resizeOpens)
             assertEquals("Reuse exact reference, then native-only", 1, resizeReferences)
+            assertNotNull("Resize fixture must seed its own exact certificate", resizeCertificates.find(requestKey))
+            assertNull("Independent cold archive fixture must remain unseeded", archiveCertificates.find(requestKey))
             // Force the existing synchronous failure retirement path before
             // starting the independent low-RAM bridge test. Normal UI close
             // deliberately retires asynchronously and must not be raced here.
@@ -1020,7 +1027,7 @@ class ArchitectureGBAndroidTest {
             assertFalse(bridge.candidate)
         }
 
-        NativeClearArchiveBridge { _, i, o ->
+        NativeClearArchiveBridge(certificates = archiveCertificates) { _, i, o ->
             val budget = requireNotNull(NativeStitchingEngine.planClearAtlas(true,
                 256L * 1024 * 1024, 32L * 1024 * 1024, 32L * 1024 * 1024, i, o))
             NativeStitchingEngine.open(budget)
@@ -1032,6 +1039,7 @@ class ArchitectureGBAndroidTest {
             bridge.publish(first.nativeEpoch) { verify(first) }
             assertEquals(NativeStitchingSelection.Route.RUST, bridge.decision.actual)
             assertEquals(1, references)
+            assertNotNull("Cold archive must independently seed its certificate", archiveCertificates.find(requestKey))
             val second = bridge.compose(request, expectedInit, true, 5_000, ::reference)
             assertTrue(second.nativeEpoch != null)
             assertEquals(1, references)
@@ -1098,7 +1106,7 @@ class ArchitectureGBAndroidTest {
             verifyRollingClearBridge(context, bridge, request, inits, media)
         }
         var attempts = 0
-        NativeClearArchiveBridge { _, _, _ ->
+        NativeClearArchiveBridge(certificates = ClearCompositionCertificates()) { _, _, _ ->
             attempts++
             throw IllegalStateException("Test bounded admission rejection")
         }.use { bridge ->
