@@ -544,6 +544,18 @@ class ProductionWiringTests(unittest.TestCase):
         switch = state.split("fun switchFeed(", 1)[1].split("fun chooseLayout(", 1)[0]
         self.assertIn("if (singleDecoderSceneActive || protectedRollingSceneActive)", switch)
         self.assertIn("if (clock.isCurrentMediaItemLive)", switch)
+        self.assertIn("tile.feed !== requestedOwner", switch)
+        self.assertIn("tile.channel != requestedChannel", switch)
+        self.assertIn("startWithVideo = false", switch)
+        self.assertLess(switch.index("val feed = newFeed("), switch.index("stopProtectedCompositionPresentation("))
+        self.assertLess(switch.index("feed.setAudible(false)"), switch.index("old.release()"))
+        self.assertLess(switch.index("old.release()"), switch.index("tile.feed = feed"))
+        self.assertIn("if (tile.feed !== feed) retirePlaybackOwners", switch)
+        self.assertIn("playing&&!keepFiniteHost&&!castPlaybackHandedOff", switch)
+        tv = state.split("private fun replaceTvFeed(", 1)[1].split("// Track map.", 1)[0]
+        self.assertLess(tv.index("next.setAudible(false)"), tv.index("previous.release()"))
+        self.assertLess(tv.index("previous.release()"), tv.index("tile.feed = next"))
+        self.assertIn("if (tile.feed !== next) retirePlaybackOwners", tv)
         toggle = state.split("fun togglePlay()", 1)[1].split("fun ", 1)[0]
         self.assertIn("if (compositionHandoffOwner == null)", toggle)
         self.assertIn("val rollingHost = protectedRollingScenePlayer", toggle)
@@ -604,6 +616,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("startWithVideo=false",batch)
         self.assertLess(batch.index("tile.feed.release()"),batch.index("tile.feed = replacement.second"))
         self.assertIn("currentSelection()",batch)
+        self.assertIn("if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)",batch)
         self.assertIn("filter { it !in installed }",batch)
         toggle = state.split("fun togglePlay()",1)[1].split("var playbackSpeed",1)[0]
         self.assertIn("rollingHost!=null && composedArchiveOriginMs!=null",toggle)

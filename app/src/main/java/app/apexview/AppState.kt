@@ -3836,8 +3836,9 @@ class AppState(
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!currentSelection()) return@task
             val clock = leaderTile()?.feed?.player
-            val start = if (castPlaybackHandedOff) castFramePositionMs
-                else if (clock?.isCurrentMediaItemLive == true) C.TIME_UNSET
+            val start = if (castPlaybackHandedOff) {
+                if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
+            } else if (clock?.isCurrentMediaItemLive == true) C.TIME_UNSET
                 else clock?.currentPosition?.coerceAtLeast(0L) ?: C.TIME_UNSET
             val staged = linkedMapOf<Tile,Pair<Channel,FeedPlayer>>()
             val stagedAdds = mutableListOf<Pair<Channel,FeedPlayer>>()
@@ -5941,11 +5942,20 @@ class AppState(
         val startMs = if (castPlaybackHandedOff) {
             if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
         } else if (clock.isCurrentMediaItemLive) C.TIME_UNSET else clock.currentPosition.coerceAtLeast(0L)
-        val next = newFeed(stream, startMs, startWithVideo = false)
-        previous.release()
-        tile.feed = next
-        next.player.playWhenReady = playing && !castPlaybackHandedOff
-        next.setAudible(tile.audible && !mutedAll && !castingActive)
+        val next = newFeed(stream, startMs, startWithVideo = false,
+            preferFastStart = tile.contentId in knownArchiveContentIds)
+        try {
+            next.player.playWhenReady = false
+            next.setAudible(false)
+            previous.release()
+            tile.feed = next
+            next.player.playWhenReady = playing && !castPlaybackHandedOff
+            next.setAudible(tile.audible && !mutedAll && !castingActive)
+        } finally {
+            if (tile.feed !== next) retirePlaybackOwners(listOf(next), { it.release() }) { error ->
+                android.util.Log.w("PitwallPlayback","TV_REPLACEMENT_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
+            }
+        }
     }
 
     // Track map.
@@ -6600,12 +6610,14 @@ class AppState(
         val restartComposition = settings.decoderMode == DecoderMode.SINGLE || isTv && playbackWork.captureJob != null
         // The feed up top in laptop mode switched from its own menu: offer the way back too.
         if (laptopActive && tile.id == bigTileId) rememberBroadcast()
+        val requestedOwner = tile.feed
+        val requestedChannel = tile.channel
         task("Switching to ${channel.title}", playbackOffer = true) {
             val failures = mutableListOf<String>()
             val stream = streamFor(tile.contentId, channel, failures, standalone = isTclG09() && tiles.size == 1)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (tile !in tiles) return@task
-            val old = tile.feed
+            if (tile !in tiles || tile.feed !== requestedOwner || tile.channel != requestedChannel) return@task
+            val old = requestedOwner
             // Start where the tile was (switching the leader from the start once pulled every
             // other feed back with it), allowing for the time a feed takes to start while playing,
             // and from the beginning of that video chunk: starting mid-chunk means decoding every
@@ -6629,18 +6641,34 @@ class AppState(
             if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             val keepFiniteHost=restartComposition&&canRetainFiniteHost(tile.contentId,
                 tiles.map{if(it===tile)stream else it.feed.sourceStream},tile)
-            if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
-                restoreOnly=tiles.filter{it!==tile}.toSet())
-            val feed = newFeed(stream, start, startWithVideo = decoderMode != DecoderMode.SINGLE && !isTv)
-            if (decoderMode == DecoderMode.SINGLE && tiles.size > 1) feed.setProtectedCompositionVideoRole(false, 1, 1)
-            feed.setAudible(!keepFiniteHost&&tile.audible && !mutedAll && !castingActive)
-            feed.player.playWhenReady = playing&&!keepFiniteHost
-            tile.feed = feed
-            tile.channel = channel
-            old.release()
-            if (failures.isNotEmpty()) message = failures.joinToString("\n")
-            if (restartComposition && decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(tile.contentId)
-            else { tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }; applyVideoBudget() }
+            // Construct the replacement without a video decoder before changing
+            // active capture ownership. A failed constructor must not dismantle
+            // the current scene. Keep the replacement silent until ownership transfers.
+            val feed = newFeed(stream, start, startWithVideo = false,
+                preferFastStart = tile.contentId in knownArchiveContentIds)
+            try {
+                feed.player.playWhenReady = false
+                feed.setAudible(false)
+                if (decoderMode == DecoderMode.SINGLE && tiles.size > 1)
+                    feed.setProtectedCompositionVideoRole(false, 1, 1)
+                if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(
+                    keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
+                    restoreOnly=tiles.filter{it!==tile}.toSet())
+                // Never grant replacement video ownership before old release.
+                old.release()
+                tile.feed = feed
+                tile.channel = channel
+                feed.setAudible(!keepFiniteHost&&tile.audible && !mutedAll && !castingActive)
+                feed.player.playWhenReady = playing&&!keepFiniteHost&&!castPlaybackHandedOff
+                if (failures.isNotEmpty()) message = failures.joinToString("\n")
+                if (restartComposition && decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
+                    startArchiveSingleDecoderComposition(tile.contentId)
+                else { tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }; applyVideoBudget() }
+            } finally {
+                if (tile.feed !== feed) retirePlaybackOwners(listOf(feed), { it.release() }) { error ->
+                    android.util.Log.w("PitwallPlayback","SWITCH_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                }
+            }
         }
     }
 
