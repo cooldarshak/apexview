@@ -176,6 +176,29 @@ class ProtectedHevcCmafInitSegmentWriterTest {
                     compositionOffsetTicks = 0L
                 ))
             ))
+        val received = ByteArray(media.size)
+        val report = CmafBoxInspector.inspect(media,CmafBoxInspector.inspect(init))
+        val hevc = requireNotNull(CmafBoxInspector.inspect(init).tracks.single().hevcConfiguration)
+        val mdatHeader = findType(media,"mdat") + 4
+        media.copyInto(received, endIndex = mdatHeader)
+        ProtectedHevcCmafSampleExtractor.openPrefix(init,received,mdatHeader,hevc){true}!!.use{prefix->
+            var visits=0
+            prefix.advance(mdatHeader){_,_->visits++}
+            assertEquals(0,visits)
+            assertTrue(!prefix.matchesComplete(received,report))
+            media.copyInto(received, destinationOffset=mdatHeader,startIndex=mdatHeader)
+            prefix.advance(received.size-1){_,_->visits++}
+            assertEquals(0,visits)
+            prefix.advance(received.size){_,extracted->
+                visits++
+                assertArrayEquals(sample,extracted.sampleBytes)
+                assertArrayEquals(iv,extracted.perSampleIvBytes)
+            }
+            assertEquals(1,visits)
+            assertTrue(prefix.matchesComplete(received,report))
+            assertTrue(!prefix.matchesComplete(received.copyOf(),report))
+        }
+        received.fill(0)
         val outputSps = HevcParameterSets.parseSps(params.sps)
         val window = ProtectedHevcLiveComposition.OutputWindow(
             initializationSegment = init,
@@ -234,6 +257,35 @@ class ProtectedHevcCmafInitSegmentWriterTest {
         }
     }
 
+
+    @Test fun progressiveNativeCandidateCacheRequiresExactSampleAndGeometry() {
+        val sets=List(3){i->byteArrayOf(0x40,1,i.toByte())}
+        val source=listOf(sets)
+        val sample=ByteArray(12){0x18}
+        val mapped=ProtectedHevcSampleLayout.NalUnit(0,0,4,8,19,0,1,4,
+            listOf(ProtectedHevcSampleLayout.ProtectionRange(0,4,true),
+                ProtectedHevcSampleLayout.ProtectionRange(4,4,false)))
+        val input=NativeProtectedPlan.BatchInput(0,sample,mapped,3,0,true)
+        var calls=0
+        val cache=NativeProtectedPlan.EarlySlices(source,sets){packet,kind->
+            calls++
+            assertEquals(3,kind)
+            assertEquals(3,ByteBuffer.wrap(packet,packet.size-7,4).int)
+            ByteBuffer.allocate(14).putInt(1).putInt(6).putInt(3).put(byteArrayOf(0x26,1)).array()
+        }
+        try{
+            cache.prefetch(listOf(input)){true}
+            assertEquals(1,calls)
+            assertTrue(cache.take(source,sets,listOf(input.copy(sample=sample.copyOf())))==null)
+            assertTrue(cache.take(source,sets,listOf(input.copy(destination=1)))==null)
+            assertTrue(cache.take(source,listOf(byteArrayOf(1,2,3))+sets.drop(1),listOf(input))==null)
+            val accepted=checkNotNull(cache.take(source,sets,listOf(input)))
+            assertEquals(1,accepted.size)
+            assertArrayEquals(byteArrayOf(0x26,1),accepted.first().prefix)
+            accepted.first().prefix.fill(0)
+            assertTrue(cache.take(source,sets,listOf(input))==null)
+        }finally{cache.clear()}
+    }
 
     @Test fun cancelledProtectedWriteDoesNotInspectOrAllocateAnInvalidFragment() {
         val request = ProtectedHevcCmafFragmentWriter.Request(7L, 0L, 1L, 16, emptyList())

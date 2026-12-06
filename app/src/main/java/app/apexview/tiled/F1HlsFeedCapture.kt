@@ -551,7 +551,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         media[index] = reader.read(
                             UriUtil.resolveToUri(playlists[index].baseUri, segment.url),
                             MAX_MEDIA_BYTES, segment.byteRangeOffset, segment.byteRangeLength,
-                            validateContainerFraming=true
+                            validateContainerFraming=true,
+                            protectedPrefix=transaction?.takeIf{it.acceptsPrefixes}?.let{tx->{bytes:ByteArray,committed:Int->
+                                tx.prefix(selected[index].feed.label,bytes,committed)
+                            }}
                         ).bytes
                     }
                     if(early)inspectors.withPermit {

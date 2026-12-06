@@ -133,10 +133,122 @@ internal object ProtectedHevcCmafSampleExtractor {
         fun checkCurrent() {
             if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected sample extraction superseded")
         }
+        val validated = validateExtraction(initializationSegment, mediaFragment, sampleIndices, context,
+            validatedConfiguration, discoverHev1ParameterSets, isCurrent)
+        try {
+            sampleIndices.sorted().forEach { index ->
+                checkCurrent()
+                validated.visit(index, mediaFragment.size, onSample)
+            }
+            return validated.info
+        } finally { validated.close() }
+    }
+
+    /** A validated inline-metadata cursor never accesses a sample until all
+     * of its bytes have arrived. Its response is owned by the reader. */
+    internal interface PrefixExtraction : AutoCloseable {
+        val info: ExtractedFragmentInfo
+        fun advance(committed: Int, onSample: (ExtractedFragmentInfo, ExtractedSample) -> Unit)
+        fun matchesComplete(bytes: ByteArray, report: CmafBoxInspector.Report): Boolean
+    }
+
+    private class ValidatedExtraction(
+        override val info: ExtractedFragmentInfo,
+        private val bytes: ByteArray,
+        private val ranges: List<MediaSampleRange>,
+        private val selectedIvs: MutableMap<Int, ByteArray>,
+        private val topTypes: List<String>,
+        private val isCurrent: () -> Boolean
+    ) : PrefixExtraction {
+        private var next = 0
+        private var lastCommitted = 0
+        private var closed = false
+        fun visit(index: Int, committed: Int, onSample: (ExtractedFragmentInfo, ExtractedSample) -> Unit) {
+            check(!closed)
+            if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected sample extraction superseded")
+            val range = ranges[index]
+            require(committed in 0..bytes.size && range.offset + range.size <= committed)
+            val temporary = ExtractedSample(index, bytes.copyOfRange(range.offset, range.offset + range.size),
+                selectedIvs.remove(index))
+            try { onSample(info, temporary) } finally { temporary.close() }
+        }
+        override fun advance(committed: Int, onSample: (ExtractedFragmentInfo, ExtractedSample) -> Unit) {
+            check(!closed)
+            require(committed in lastCommitted..bytes.size)
+            lastCommitted = committed
+            while (next < ranges.size && ranges[next].offset + ranges[next].size <= committed) {
+                visit(next, committed, onSample)
+                next++
+            }
+        }
+        override fun matchesComplete(bytes: ByteArray, report: CmafBoxInspector.Report): Boolean =
+            !closed && isCurrent() && this.bytes === bytes && lastCommitted == bytes.size &&
+                next == ranges.size && report.errors.isEmpty() && !report.initializationSegmentPresent &&
+                report.topLevelBoxes == topTypes && report.fragments.singleOrNull() == info.fragment
+        override fun close() {
+            if (!closed) {
+                closed = true
+                selectedIvs.values.forEach { it.fill(0) }
+                selectedIvs.clear()
+            }
+        }
+    }
+
+    /** Only a complete moof followed by a declared terminal mdat is eligible.
+     * No unreceived bytes are used as box headers, aux records or NAL syntax.
+     * Unknown-length, external-aux, size-to-EOF and other shapes use the
+     * unchanged complete-fragment path. */
+    fun openPrefix(initializationSegment: ByteArray, mediaFragment: ByteArray, committed: Int,
+                   validatedConfiguration: CmafBoxInspector.HevcConfiguration,
+                   isCurrent: () -> Boolean): PrefixExtraction? {
+        require(committed in 0..mediaFragment.size)
+        val top = terminalMdatPrefix(mediaFragment, committed) ?: return null
+        return validateExtraction(initializationSegment, mediaFragment, null,
+            "Protected progressive CMAF", validatedConfiguration, false, isCurrent, top)
+    }
+
+    private fun terminalMdatPrefix(data: ByteArray, committed: Int): List<Box>? {
+        var cursor = 0
+        val result = mutableListOf<Box>()
+        while (cursor < committed) {
+            if (committed - cursor < 8 || result.size >= MAX_BOXES) return null
+            val short = readU32(data, cursor)
+            val type = String(data, cursor + 4, 4, Charsets.ISO_8859_1)
+            if (short == 0L) return null
+            val header = if (short == 1L) 16 else 8
+            if (committed - cursor < header) return null
+            val size = if (header == 16) ByteBuffer.wrap(data, cursor + 8, 8).order(ByteOrder.BIG_ENDIAN).long else short
+            require(size in header.toLong()..(data.size-cursor).toLong())
+            val box = Box(type,cursor,size.toInt(),header)
+            if (type == "mdat") {
+                if (box.endExclusive != data.size || result.count { it.type == "moof" } != 1 ||
+                    result.any { it.type == "moov" || it.type == "mdat" }) return null
+                return result + box
+            }
+            if (box.endExclusive > committed) return null
+            result += box
+            cursor = box.endExclusive
+        }
+        return null
+    }
+
+    private fun validateExtraction(
+        initializationSegment: ByteArray,
+        mediaFragment: ByteArray,
+        requestedIndices: Set<Int>?,
+        context: String,
+        validatedConfiguration: CmafBoxInspector.HevcConfiguration?,
+        discoverHev1ParameterSets: Boolean,
+        isCurrent: () -> Boolean,
+        prefixTop: List<Box>? = null
+    ): ValidatedExtraction {
+        fun checkCurrent() {
+            if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected sample extraction superseded")
+        }
         checkCurrent()
         require(initializationSegment.isNotEmpty()) { "$context: active init segment is empty" }
         require(mediaFragment.isNotEmpty()) { "$context: active media fragment is empty" }
-        require(sampleIndices.isNotEmpty()) { "$context: no samples were selected for extraction" }
+        require(requestedIndices == null || requestedIndices.isNotEmpty()) { "$context: no samples were selected for extraction" }
         require(initializationSegment.size <= MAX_INIT_BYTES) {
             "$context: active init segment exceeds the bounded inspection limit"
         }
@@ -214,7 +326,9 @@ internal object ProtectedHevcCmafSampleExtractor {
             "$context: supplied HEVC parameter sets disagree with an already complete hvcC"
         }
         checkCurrent()
-        val mediaReport = CmafBoxInspector.inspect(mediaFragment, priorInitialization = initReport)
+        val mediaReport = if (prefixTop == null)
+            CmafBoxInspector.inspect(mediaFragment, priorInitialization = initReport)
+        else CmafBoxInspector.inspect(ByteBuffer.wrap(mediaFragment, 0, prefixTop.last().start), priorInitialization = initReport)
         checkCurrent()
         require(mediaReport.errors.isEmpty()) {
             "$context: active media fragment is incomplete: " +
@@ -269,13 +383,15 @@ internal object ProtectedHevcCmafSampleExtractor {
                 "$context: unsupported CENC auxiliary-info type or parameter"
             }
         }
+        if (prefixTop != null) require(fragment.sampleCount in 1..4096)
+        val sampleIndices = requestedIndices ?: (0 until fragment.sampleCount).toSet()
         sampleIndices.forEach { index ->
             require(index in 0 until fragment.sampleCount) {
                 "$context: requested sample index $index is outside the active fragment"
             }
         }
 
-        val top = parseBoxes(mediaFragment, 0, mediaFragment.size)
+        val top = prefixTop ?: parseBoxes(mediaFragment, 0, mediaFragment.size)
         val moofs = top.filter { it.type == "moof" }
         val mdats = top.filter { it.type == "mdat" }
         require(moofs.size == 1 && mdats.size == 1) {
@@ -317,22 +433,7 @@ internal object ProtectedHevcCmafSampleExtractor {
         val pairedTrack = if (validatedConfiguration == null) track
             else track.copy(hevcConfiguration = validatedConfiguration)
         val info = ExtractedFragmentInfo(pairedTrack, fragment, timescale, baseDecodeTime)
-        try {
-            sampleIndices.sorted().forEach { index ->
-                checkCurrent()
-                val range = ranges[index]
-                val sampleBytes = mediaFragment.copyOfRange(range.offset, range.offset + range.size)
-                val temporary = ExtractedSample(index, sampleBytes, selectedIvs.remove(index))
-                try {
-                    onSample(info, temporary)
-                } finally {
-                    temporary.close()
-                }
-            }
-        } finally {
-            selectedIvs.values.forEach { it.fill(0) }
-        }
-        return info
+        return ValidatedExtraction(info, mediaFragment, ranges, selectedIvs, top.map { it.type }, isCurrent)
     }
 
     private fun parseTfhd(data: ByteArray, box: Box, context: String): Long {

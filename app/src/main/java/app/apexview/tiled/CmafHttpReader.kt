@@ -13,21 +13,23 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
     fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
              speculative: Boolean = false, cacheMetadata: Boolean = false,
              validateClearFraming:Boolean=false, progressive:ProgressiveNetworkCapture.Feed?=null,
-             validateContainerFraming:Boolean=false): Response {
+             validateContainerFraming:Boolean=false,
+             protectedPrefix:((ByteArray,Int)->Unit)?=null): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
             speculative = speculative, cacheMetadata = cacheMetadata,
             validateClearFraming=validateClearFraming,progressive=progressive,
-            validateContainerFraming=validateContainerFraming)
+            validateContainerFraming=validateContainerFraming,protectedPrefix=protectedPrefix)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
     fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false,
              cacheMetadata: Boolean = false,validateClearFraming:Boolean=false,
              progressive:ProgressiveNetworkCapture.Feed?=null,
-             validateContainerFraming:Boolean=false): Response {
+             validateContainerFraming:Boolean=false,
+             protectedPrefix:((ByteArray,Int)->Unit)?=null): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -94,6 +96,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         observe(exact,readAt,count)
                         progressive?.read(exact,readAt,count,arrivedAt)
                         readAt += count
+                        protectedPrefix?.invoke(exact,readAt)
                     }
                     finishFraming()
                     verifyDeferred(exact,exact.size)

@@ -674,7 +674,7 @@ class ProductionWiringTests(unittest.TestCase):
         prefix="app/src/main/java/app/apexview/"
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
         batch=protected.split("fun recordAlignedMediaGroup(",1)[1].split("fun status(",1)[0]
-        self.assertEqual(batch.count("tryCompose(session,isCurrent)"),1)
+        self.assertEqual(batch.count("tryCompose(session,isCurrent=isCurrent)"),1)
         self.assertIn("catch(cancelled:kotlinx.coroutines.CancellationException)",batch)
         self.assertLess(batch.index("requireCaptureCurrent(isCurrent)"),batch.index("prepared.forEach{it.commit(session)}"))
         compose=protected.split("private fun tryCompose(",1)[1].split("private fun deriveFrameRate(",1)[0]
@@ -801,6 +801,31 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("protectedLiveDashSource = previousProtected",install)
         self.assertLess(install.index("player.prepare()"),install.index("previousProtected?.release()"))
 
+    def test_plan_r_protected_prefix_candidates_require_exact_complete_group(self):
+        prefix="app/src/main/java/app/apexview/tiled/"
+        extractor=contents(prefix+"ProtectedHevcCmafSampleExtractor.kt")
+        self.assertIn("range.offset + range.size <= committed",extractor)
+        self.assertIn("this.bytes === bytes && lastCommitted == bytes.size",extractor)
+        self.assertIn("report.fragments.singleOrNull() == info.fragment",extractor)
+        self.assertIn("box.endExclusive != data.size",extractor)
+        protected=contents(prefix+"ProtectedHevcLiveComposition.kt")
+        self.assertIn("it.cursor.matchesComplete(item.bytes,item.report)",protected)
+        self.assertIn("tryCompose(session, earlyNative=earlyNative.takeIf",protected)
+        self.assertIn("session.nativeVerifiedEpoch==it.epoch",protected)
+        self.assertIn("(committedByLabel[label]?:bytes.size)<bytes.size",protected)
+        self.assertIn("app.apexview.PlanRProduction.current===earlyTrial",protected)
+        plan=contents(prefix+"NativeProtectedPlan.kt")
+        self.assertIn("earlySlices?.take(sources,outputSets,inputs)",plan)
+        self.assertIn("inputs.any{it !in pending}",plan)
+        self.assertIn("val parts = accept(entry.prefix, i.tail)",plan)
+        self.assertIn("pending.values.forEach{it.fill(0)}",plan)
+        reader=contents(prefix+"CmafHttpReader.kt")
+        self.assertIn("protectedPrefix?.invoke(exact,readAt)",reader)
+        for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
+            self.assertIn("tx.prefix(",contents(prefix+name))
+        benchmark=contents("app/src/main/java/app/apexview/PlanRProductionBenchmark.kt")
+        self.assertIn('steadyDelta.optLong("protectedProgressiveFragments")>0L',benchmark)
+
     def test_plan_r_early_protected_feed_preparation_is_transactional(self):
         prefix="app/src/main/java/app/apexview/tiled/"
         protected=contents(prefix+"ProtectedHevcLiveComposition.kt")
@@ -809,7 +834,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("sourceRevision == revisions[i]",early)
         self.assertIn("candidate.bytes === item.bytes && candidate.report === item.report",early)
         self.assertLess(early.index("prepareMediaFragment(state, item.bytes, item.report, ::current)"),early.index("prepared.getValue(it).window.commit(session)"))
-        self.assertLess(early.index("prepared.keys == session.labels.toSet()"),early.index("tryCompose(session)"))
+        self.assertLess(early.index("prepared.keys == session.labels.toSet()"),early.index("tryCompose(session, earlyNative="))
         self.assertIn("prepared.values.forEach { it.window.close() }",early)
         for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
             capture=contents(prefix+name)

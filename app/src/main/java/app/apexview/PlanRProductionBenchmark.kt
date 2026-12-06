@@ -408,7 +408,8 @@ internal object PlanRProductionBenchmark {
                     for (key in listOf("opened", "closed", "complete", "partial", "failed", "bytes",
                         "protocolMatchedRequests", "protocolMatchedBytes", "protocolFallbackOrUnknown",
                         "nativeExactProofs", "progressiveExactProofs", "networkProgressiveProofs",
-                        "networkEarlyPictures", "networkOverlapMs", "nativeFallbacks", "rangeAssemblies",
+                        "networkEarlyPictures", "networkOverlapMs", "protectedProgressiveFragments",
+                        "protectedProgressiveSlices", "nativeFallbacks", "rangeAssemblies",
                         "rangeDeclined", "fetchGroups", "sourceCacheHits", "rollingGroups", "rollingEarlyInspectedFeeds")) {
                         steadyDelta.put(key, steady.optLong(key) - startupNetwork.optLong(key))
                     }
@@ -456,6 +457,8 @@ internal object PlanRProductionBenchmark {
                             row.optLong("nativeFallbacks")>0L->"INCONCLUSIVE_NATIVE_FALLBACK"
                             steadyDelta.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX"
                             startupNetwork.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX_STARTUP_ONLY"
+                            steadyDelta.optLong("protectedProgressiveFragments")>0L->"MEASURED_PROTECTED_NATIVE_PREFIX"
+                            startupNetwork.optLong("protectedProgressiveFragments")>0L->"MEASURED_PROTECTED_NATIVE_PREFIX_STARTUP_ONLY"
                             steadyDelta.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_ONLY"
                             startupNetwork.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_STARTUP_ONLY"
                             else->"INCONCLUSIVE_NATIVE"

@@ -14,6 +14,7 @@ internal class NativeProtectedPlan(
     private val reject: () -> Unit,
     val direct: Boolean = false,
     private val maxBatchSlices: Int = 440,
+    private val earlySlices: EarlySlices? = null,
     private val generate: (ByteArray, Int) -> ByteArray? = NativeStitchingEngine::protectedPlan
 ) {
     var matchedSlices = 0
@@ -28,8 +29,58 @@ internal class NativeProtectedPlan(
         val feedIndex: Int, val sample: ByteArray, val mapped: ProtectedHevcSampleLayout.NalUnit,
         val tail: Int, val destination: Int, val opaque: Boolean, val filter: Boolean? = null
     )
-    private data class BatchResult(val input: BatchInput, val prefix: ByteArray)
+    internal data class BatchResult(val input: BatchInput, val prefix: ByteArray)
     private var batch: ArrayDeque<BatchResult>? = null
+    var earlyMatchedSlices=0
+        private set
+
+    /** Strictly bounded per-capture native prefix candidates. Only the exact
+     * sample object, complete range map, source/output sets and destination
+     * may consume one. JNI receives only the proven clear prefix. */
+    internal class EarlySlices(private val sources:List<List<ByteArray>>,
+                              private val output:List<ByteArray>,
+                              private val generate:(ByteArray,Int)->ByteArray?=NativeStitchingEngine::protectedPlan){
+        private val pending=linkedMapOf<BatchInput,ByteArray>()
+        private var bytes=0L
+        private var disabled=false
+        private fun sameSets(a:List<ByteArray>,b:List<ByteArray>)=
+            a.size==b.size&&a.indices.all{a[it].contentEquals(b[it])}
+        fun prefetch(inputs:List<BatchInput>,enabled:()->Boolean){
+            if(disabled||inputs.isEmpty()||!enabled())return
+            if(pending.size+inputs.size>16384||bytes>=8L*1024*1024)return
+            val worker=NativeProtectedPlan(output,enabled,{disabled=true},direct=true,generate=generate)
+            try{
+                worker.prepareBatch(sources,inputs)
+                val results=worker.batch?:return
+                val extra=results.sumOf{it.prefix.size.toLong()}
+                if(disabled||!enabled()||bytes+extra>8L*1024*1024||
+                    results.any{it.input in pending})return
+                while(results.isNotEmpty()){
+                    val item=results.removeFirst()
+                    pending[item.input]=item.prefix
+                    bytes+=item.prefix.size
+                }
+            }finally{worker.clearBatch()}
+        }
+        fun take(sources:List<List<ByteArray>>,output:List<ByteArray>,inputs:List<BatchInput>):ArrayDeque<BatchResult>?{
+            if(disabled||!sameSets(this.output,output)||this.sources.size!=sources.size||
+                sources.indices.any{!sameSets(this.sources[it],sources[it])}||
+                inputs.toSet().size!=inputs.size||inputs.any{it !in pending})return null
+            val result=ArrayDeque<BatchResult>()
+            inputs.forEach{input->
+                val prefix=pending.remove(input)!!
+                bytes-=prefix.size
+                result.addLast(BatchResult(input,prefix))
+            }
+            return result
+        }
+        fun clear(){
+            pending.values.forEach{it.fill(0)}
+            pending.clear()
+            bytes=0L
+            disabled=true
+        }
+    }
 
     fun clearBatch() {
         batch?.forEach { it.prefix.fill(0) }
@@ -48,6 +99,12 @@ internal class NativeProtectedPlan(
     fun prepareBatch(sources: List<List<ByteArray>>, inputs: List<BatchInput>) {
         clearBatch()
         if (!direct || failed || !enabled()) return
+        earlySlices?.take(sources,outputSets,inputs)?.let{ready->
+            batch=ready
+            matchedBatches++
+            earlyMatchedSlices+=ready.size
+            return
+        }
         val prepared = ArrayDeque<BatchResult>()
         var transferred = false
         try {

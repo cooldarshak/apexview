@@ -190,6 +190,7 @@ internal object ProtectedHevcLiveComposition {
         var outputParameters: HevcOutputParameterSetWriter.Output? = null
         var nativeOutputParameters: HevcOutputParameterSetWriter.Output? = null
         var nativeParameterEpoch = -1L
+        var progressiveGeometry: ProgressiveGeometry? = null
         val feeds = labels.associateWith(::FeedState)
         @Volatile var status: String = "WAITING_FOR_ACTIVE_PROTECTED_INIT_SEGMENTS"
         var outputInitializationSegment: ByteArray? = null
@@ -213,6 +214,7 @@ internal object ProtectedHevcLiveComposition {
             outputParameters = null
             nativeOutputParameters = null
             nativeParameterEpoch = -1L
+            progressiveGeometry = null
             outputHistory.forEach(OutputFragment::zero)
             outputHistory.clear()
             if (localNativeHeader || castNativeHeader) NativeFragmentLease.trim()
@@ -457,7 +459,7 @@ internal object ProtectedHevcLiveComposition {
             requireCaptureCurrent(isCurrent)
             check(!session.retired){"Protected composition selection retired"}
             prepared.forEach{it.commit(session)}
-            tryCompose(session,isCurrent)
+            tryCompose(session,isCurrent=isCurrent)
             session.lastFailure?.let{throw PermanentCaptureException("Protected composition rejected: $it")}
         } catch(cancelled:kotlinx.coroutines.CancellationException) {
             // A superseded capture is not a media/crypto rejection.
@@ -477,6 +479,8 @@ internal object ProtectedHevcLiveComposition {
      * Use only previously installed initialization objects; changed or unresolved
      * HEV1 configurations use the original complete-input transaction. */
     internal interface AlignedPreparation : AutoCloseable {
+        val acceptsPrefixes:Boolean
+        fun prefix(label:String, bytes:ByteArray, committed:Int)
         fun prepare(item: AlignedMedia)
         fun commit(media: List<AlignedMedia>)
     }
@@ -501,6 +505,11 @@ internal object ProtectedHevcLiveComposition {
         return EarlyAlignedPreparation(session, states.map { it.sourceRevision }, isCurrent)
     }
 
+    /** The last published, verified output placement. No media or DRM bytes. */
+    private data class ProgressiveGeometry(val epoch:Long,
+        val sourceSets:List<List<ByteArray>>,val outputSets:List<ByteArray>,
+        val destinations:List<List<Pair<Int,Int>>>)
+
     private class EarlyAlignedPreparation(
         private val session: Session,
         private val revisions: List<Long>,
@@ -508,12 +517,88 @@ internal object ProtectedHevcLiveComposition {
     ) : AlignedPreparation {
         private data class Candidate(val item: AlignedMedia, val window: PreparedWindow)
         private val prepared = linkedMapOf<String, Candidate>()
+        private class PrefixState(val cursor:ProtectedHevcCmafSampleExtractor.PrefixExtraction,
+                                  val builder:SampleWindowBuilder):AutoCloseable {
+            override fun close(){try{cursor.close()}finally{builder.close()}}
+        }
+        private val prefixes=linkedMapOf<String,PrefixState>()
+        private val declined=mutableSetOf<String>()
+        private val attemptedAt=mutableMapOf<String,Int>()
+        private val committedByLabel=mutableMapOf<String,Int>()
+        private val trial=app.apexview.PlanRProduction.current
+        private val geometry=session.progressiveGeometry?.takeIf{
+            trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
+                session.nativeHeaderRequested&&!session.nativeHeaderRejected&&session.nativeVerifiedEpoch==it.epoch&&
+                session.nativeEpoch.get()==it.epoch
+        }
+        private val reservation=geometry?.let{
+            session.nativeContext?.let{context->NativeStitchingDeviceBudget.sample(context)}
+                ?.takeUnless{it.lowRam||it.lowMemory||NativeStitchingDeviceBudget.observePressure(it)}
+                ?.let{SpeculativeMemoryAdmission.process.tryReserve(16L*1024*1024,SpeculativeMemoryAdmission.limit(it))}
+        }
+        private val earlyNative=if(reservation!=null&&geometry!=null)
+            NativeProtectedPlan.EarlySlices(geometry.sourceSets,geometry.outputSets) else null
+        override val acceptsPrefixes get()=earlyNative!=null&&app.apexview.PlanRProduction.current===trial
         private var closed = false
         private fun current(): Boolean = !closed && !session.retired &&
             sessions[session.group] === session && isCurrent() &&
             session.labels.indices.all { i ->
                 session.feeds.getValue(session.labels[i]).sourceRevision == revisions[i]
             }
+
+        override fun prefix(label:String,bytes:ByteArray,committed:Int):Unit=synchronized(ProtectedHevcLiveComposition){
+            // Opt-in, steady, already-proven native representation only.
+            // Optional failures use the original complete-response proof.
+            val g=geometry?:return@synchronized
+            val cache=earlyNative?:return@synchronized
+            if(label in declined||!current()||!acceptsPrefixes||session.nativeEpoch.get()!=g.epoch||
+                session.nativeHeaderRejected||!session.nativeHeaderRequested)return@synchronized
+            try{
+                committedByLabel[label]=committed
+                var prefix=prefixes[label]
+                if(prefix==null){
+                    // Avoid reparsing incomplete metadata on tiny HTTP reads.
+                    if(committed<bytes.size&&committed-(attemptedAt[label]?:-16384)<16384)return@synchronized
+                    attemptedAt[label]=committed
+                    val state=session.feeds.getValue(label)
+                    val cursor=ProtectedHevcCmafSampleExtractor.openPrefix(
+                        requireNotNull(state.initializationSegment),bytes,committed,
+                        requireNotNull(state.track?.hevcConfiguration),::current)?:return@synchronized
+                    try{
+                        val index=session.labels.indexOf(label)
+                        val builder=SampleWindowBuilder(state,::current,stageNative=stage@{ sample,layout,unit->
+                            if((committedByLabel[label]?:bytes.size)<bytes.size&&acceptsPrefixes&&
+                                session.nativeEpoch.get()==g.epoch&&session.nativeHeaderRequested&&!session.nativeHeaderRejected){
+                                val inputs=g.destinations[index].map{(tile,address)->
+                                    val slice=unit.slices.singleOrNull{it.tile.index==tile}
+                                        ?:return@stage
+                                    if(!slice.readyForCurrentHeaderRewriter)return@stage
+                                    val opaque=slice.clearCabacBytes<3
+                                    val tail=if(opaque)slice.firstOpaqueCabacByteOffset else slice.thirdClearCabacByteOffset
+                                    NativeProtectedPlan.BatchInput(index,sample,layout.nals.single{it.index==slice.nalIndex},
+                                        requireNotNull(tail),address,opaque)
+                                }
+                                cache.prefetch(inputs){current()&&acceptsPrefixes&&session.nativeEpoch.get()==g.epoch&&
+                                    session.nativeHeaderRequested&&!session.nativeHeaderRejected}
+                            }
+                        })
+                        prefix=PrefixState(cursor,builder)
+                        prefixes[label]=prefix
+                    }catch(failure:Throwable){cursor.close();throw failure}
+                }
+                val ready=requireNotNull(prefix)
+                ready.cursor.advance(committed,ready.builder::accept)
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(error:RuntimeException){
+                prefixes.remove(label)?.close()
+                declined+=label
+                cache.clear()
+            }catch(error:LinkageError){
+                prefixes.remove(label)?.close()
+                declined+=label
+                cache.clear()
+            }
+        }
 
         override fun prepare(item: AlignedMedia): Unit = synchronized(ProtectedHevcLiveComposition) {
             requireCaptureCurrent(::current)
@@ -524,7 +609,12 @@ internal object ProtectedHevcLiveComposition {
                     item.report.fragments.singleOrNull()?.trackId == state.track?.trackId) {
                     "Early aligned media does not match its selected protected track"
                 }
-                val window = prepareMediaFragment(state, item.bytes, item.report, ::current)
+                val staged=prefixes.remove(item.label)
+                val stagedWindow=staged?.use{
+                    if(it.cursor.matchesComplete(item.bytes,item.report))it.builder.finish(it.cursor.info)
+                    else {earlyNative?.clear();null}
+                }
+                val window=stagedWindow?:prepareMediaFragment(state, item.bytes, item.report, ::current)
                 try {
                     requireCaptureCurrent(::current)
                     prepared[item.label] = Candidate(item, window)
@@ -557,7 +647,10 @@ internal object ProtectedHevcLiveComposition {
                 // No POC cursor advances until every selected source has
                 // passed the strict extractor and the final identity check.
                 session.labels.forEach { prepared.getValue(it).window.commit(session) }
-                tryCompose(session) { !session.retired && isCurrent() }
+                tryCompose(session, earlyNative=earlyNative.takeIf{acceptsPrefixes&&
+                    geometry?.epoch==session.nativeEpoch.get()}, earlyTrial=trial) {
+                    !session.retired && isCurrent()
+                }
                 session.lastFailure?.let { throw PermanentCaptureException("Protected composition rejected: $it") }
                 Unit
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -573,8 +666,15 @@ internal object ProtectedHevcLiveComposition {
         override fun close(): Unit = synchronized(ProtectedHevcLiveComposition) {
             if (!closed) {
                 closed = true
-                prepared.values.forEach { it.window.close() }
-                prepared.clear()
+                try{
+                    prefixes.values.forEach { it.close() }
+                    prefixes.clear()
+                    prepared.values.forEach { it.window.close() }
+                    prepared.clear()
+                }finally{
+                    earlyNative?.clear()
+                    reservation?.close()
+                }
             }
         }
     }
@@ -811,37 +911,16 @@ internal object ProtectedHevcLiveComposition {
         state:FeedState,bytes:ByteArray,report:CmafBoxInspector.Report,
         isCurrent:()->Boolean={true}
     ):PreparedWindow {
-        val initBytes = requireNotNull(state.initializationSegment) {
-            "media fragment arrived before its active initialization segment"
-        }
-        requireNotNull(state.initializationReport) {
-            "active initialization metadata is not available"
-        }
-        require(bytes.isNotEmpty() && bytes.size <= MAX_FRAGMENT_BYTES) {
-            "media fragment is empty or exceeds its capture bound"
-        }
-        val activeTrack = requireNotNull(state.track)
-        val hevc = requireNotNull(activeTrack.hevcConfiguration)
-        val sps = hevc.sps.single()
+        val initBytes = requireNotNull(state.initializationSegment)
+        requireNotNull(state.initializationReport)
+        require(bytes.isNotEmpty() && bytes.size <= MAX_FRAGMENT_BYTES)
+        val hevc = requireNotNull(state.track?.hevcConfiguration)
         val fragmentMetadata = report.fragments.singleOrNull()
             ?: throw IllegalArgumentException("active media response must contain exactly one CMAF track fragment")
-        require(fragmentMetadata.sampleCount in 1..MAX_FRAGMENT_SAMPLE_COUNT) {
-            "active media fragment sample count is outside the bounded HEVC inspection window"
-        }
-        require(fragmentMetadata.trackId == activeTrack.trackId) {
-            "active media fragment track ID differs from the selected protected video track"
-        }
+        require(fragmentMetadata.sampleCount in 1..MAX_FRAGMENT_SAMPLE_COUNT &&
+            fragmentMetadata.trackId == state.track?.trackId)
         val selectedIndices = (0 until fragmentMetadata.sampleCount).toSet()
-        val workingTracker = state.pocTracker.fork()
-        var nextOrdinal = state.nextSequenceOrdinal
-        var sawCodedPicture = state.sawCodedPicture
-        var afterEndOfSequence = state.afterEndOfSequence
-        val currentPictures = mutableListOf<HevcPictureSequenceAligner.PictureSample>()
-        val currentBuffers = linkedMapOf<Long, BufferedPicture>()
-        var visited = 0
-
-        var windowPrepared = false
-        try {
+        return SampleWindowBuilder(state, isCurrent).use { builder ->
             val info = ProtectedHevcCmafSampleExtractor.forEachSample(
                 initializationSegment = initBytes,
                 mediaFragment = bytes,
@@ -849,112 +928,149 @@ internal object ProtectedHevcLiveComposition {
                 context = "F1 protected feed " + state.label,
                 validatedConfiguration = hevc,
                 isCurrent = isCurrent
-            ) { fragmentInfo, sample ->
-                requireCaptureCurrent(isCurrent)
-                if (visited == 0) {
-                    val actual = fragmentInfo.track
-                    val original = requireNotNull(actual.hevcConfiguration)
-                    // The extractor hands off the verified in-band HEV1 configuration
-                    // with *original* track encryption values, never the unresolved
-                    // source hvcC or an unverified representation.
-                    require(actual.trackId == activeTrack.trackId &&
-                        actual.trackEncryption == activeTrack.trackEncryption &&
-                        actual.protectionScheme == activeTrack.protectionScheme &&
-                        original.nalLengthSize == hevc.nalLengthSize &&
-                        original.parameterSetFingerprints == hevc.parameterSetFingerprints) {
-                        "media fragment does not match the captured verified HEVC/CBCS representation"
-                    }
-                }
-                visited++
-                val index = sample.sampleIndex
-                val timing = fragmentInfo.fragment.sampleTimings.getOrNull(index)
-                    ?: throw IllegalArgumentException("sample timing row is missing")
-                val encryption = fragmentInfo.fragment.sampleEncryptionMetadata.getOrNull(index)
-                    ?: throw IllegalArgumentException("sample encryption row is missing")
-                val ranges = requireNotNull(encryption.subsampleRanges) {
-                    "sample has no explicit CBCS subsample map"
-                }
-                val sampleLayout = ProtectedHevcSampleLayout.inspect(
-                    sample = sample.sampleBytes,
-                    nalLengthSize = hevc.nalLengthSize,
-                    subsampleRanges = ranges,
-                    context = "F1 protected feed " + state.label + " sample " + index
-                )
-                val accessUnit = ProtectedHevcAccessUnitInspector.inspectLengthPrefixedSample(
-                    sample = sample.sampleBytes,
-                    layout = sampleLayout,
-                    sps = sps,
-                    pps = hevc.pps.single(),
-                    vps = hevc.vps.single(),
-                    context = "F1 protected feed " + state.label + " sample " + index
-                )
-                require(accessUnit.slices.isNotEmpty()) {
-                    "sample contains no parsed independent HEVC slice"
-                }
-                val header = accessUnit.slices.first().header
-                val pocLsb = header.picOrderCntLsb
-                    ?: if (header.nalUnitType in 19..20) 0 else null
-                require(pocLsb != null) {
-                    "sample has no usable POC LSB in its clear slice header"
-                }
-                val noRaslOutputFlag = when {
-                    header.nalUnitType in 16..20 -> true
-                    header.nalUnitType in 21..23 ->
-                        !sawCodedPicture || afterEndOfSequence
-                    else -> false
-                }
-                val trackerBefore = workingTracker.fork()
-                val fullPoc = workingTracker.derive(
-                    nalUnitType = header.nalUnitType,
-                    temporalIdPlus1 = header.temporalIdPlus1,
-                    pocLsb = pocLsb,
-                    log2MaxPocLsb = sps.log2MaxPicOrderCntLsb,
-                    noRaslOutputFlag = noRaslOutputFlag
-                )
-                val hasVerifiedAnchor = workingTracker.hasIrapAnchor &&
-                    workingTracker.irapAnchorPictureOrderCount != null
-                val anchorPoc = workingTracker.irapAnchorPictureOrderCount
-                val pictureIdentity = HevcPictureIdentityCompatibility.identify(header, fullPoc)
-                val currentOrdinal = nextOrdinal
-                nextOrdinal = Math.addExact(nextOrdinal, 1L)
-    
-                val firstVclNalIndex = accessUnit.slices.minOf { it.nalIndex }
-                val endOfSequenceAfterPicture = accessUnit.nals.any {
-                    it.index > firstVclNalIndex && it.nalType in 36..37
-                }
-                afterEndOfSequence = endOfSequenceAfterPicture
-                sawCodedPicture = true
-    
-                if (hasVerifiedAnchor && anchorPoc != null) {
-                    val picture = HevcPictureSequenceAligner.PictureSample(
-                        sampleIndex = index,
-                        timing = timing.copy(),
-                        picture = pictureIdentity,
-                        irapAnchorPictureOrderCount = anchorPoc,
-                        irapEpochOrdinal = workingTracker.irapEpochOrdinal,
-                        sequenceSampleOrdinal = currentOrdinal,
-                        fragmentBaseDecodeTimeTicks =
-                            requireNotNull(fragmentInfo.fragment.baseDecodeTimeTicks)
-                    )
-                    val buffered = BufferedPicture(
-                        picture = picture,
-                        // The extractor has already validated the whole CBCS
-                        // range and HEVC picture identity. Transfer ownership
-                        // rather than allocating a second multi-MB copy for
-                        // every single 50fps source sample.
-                        sampleBytes = sample.takeVerifiedSampleBytes(),
-                        perSampleIvBytes = sample.perSampleIvBytes?.copyOf(),
-                        perSampleIvIdentity = encryption.ivIdentity,
-                        track = fragmentInfo.track,
-                        fragment = fragmentInfo.fragment,
-                        noRaslOutputFlag = noRaslOutputFlag,
-                        pocTrackerBefore = trackerBefore
-                    )
-                    currentPictures += picture
-                    currentBuffers[currentOrdinal] = buffered
+            ) { fragmentInfo, sample -> builder.accept(fragmentInfo, sample) }
+            builder.finish(info)
+        }
+    }
+
+    private class SampleWindowBuilder(
+        private val state:FeedState,
+        private val isCurrent:()->Boolean,
+        private val stageNative:((ByteArray,ProtectedHevcSampleLayout.Report,ProtectedHevcAccessUnitInspector.Report)->Unit)?=null
+    ):AutoCloseable {
+        private val activeTrack = requireNotNull(state.track)
+        private val hevc = requireNotNull(activeTrack.hevcConfiguration)
+        private val sps = hevc.sps.single()
+        private val workingTracker = state.pocTracker.fork()
+        private var nextOrdinal = state.nextSequenceOrdinal
+        private var sawCodedPicture = state.sawCodedPicture
+        private var afterEndOfSequence = state.afterEndOfSequence
+        private val currentPictures = mutableListOf<HevcPictureSequenceAligner.PictureSample>()
+        private val currentBuffers = linkedMapOf<Long, BufferedPicture>()
+        private var visited = 0
+        private var transferred = false
+        private var ownedBytes=0L
+        fun accept(fragmentInfo:ProtectedHevcCmafSampleExtractor.ExtractedFragmentInfo,
+                   sample:ProtectedHevcCmafSampleExtractor.ExtractedSample) {
+            check(!transferred)
+            requireCaptureCurrent(isCurrent)
+            if (visited == 0) {
+                val actual = fragmentInfo.track
+                val original = requireNotNull(actual.hevcConfiguration)
+                // The extractor hands off the verified in-band HEV1 configuration
+                // with *original* track encryption values, never the unresolved
+                // source hvcC or an unverified representation.
+                require(actual.trackId == activeTrack.trackId &&
+                    actual.trackEncryption == activeTrack.trackEncryption &&
+                    actual.protectionScheme == activeTrack.protectionScheme &&
+                    original.nalLengthSize == hevc.nalLengthSize &&
+                    original.parameterSetFingerprints == hevc.parameterSetFingerprints) {
+                    "media fragment does not match the captured verified HEVC/CBCS representation"
                 }
             }
-    
+            visited++
+            val index = sample.sampleIndex
+            val timing = fragmentInfo.fragment.sampleTimings.getOrNull(index)
+                ?: throw IllegalArgumentException("sample timing row is missing")
+            val encryption = fragmentInfo.fragment.sampleEncryptionMetadata.getOrNull(index)
+                ?: throw IllegalArgumentException("sample encryption row is missing")
+            val ranges = requireNotNull(encryption.subsampleRanges) {
+                "sample has no explicit CBCS subsample map"
+            }
+            val sampleLayout = ProtectedHevcSampleLayout.inspect(
+                sample = sample.sampleBytes,
+                nalLengthSize = hevc.nalLengthSize,
+                subsampleRanges = ranges,
+                context = "F1 protected feed " + state.label + " sample " + index
+            )
+            val accessUnit = ProtectedHevcAccessUnitInspector.inspectLengthPrefixedSample(
+                sample = sample.sampleBytes,
+                layout = sampleLayout,
+                sps = sps,
+                pps = hevc.pps.single(),
+                vps = hevc.vps.single(),
+                context = "F1 protected feed " + state.label + " sample " + index
+            )
+            require(accessUnit.slices.isNotEmpty()) {
+                "sample contains no parsed independent HEVC slice"
+            }
+            val header = accessUnit.slices.first().header
+            val pocLsb = header.picOrderCntLsb
+                ?: if (header.nalUnitType in 19..20) 0 else null
+            require(pocLsb != null) {
+                "sample has no usable POC LSB in its clear slice header"
+            }
+            val noRaslOutputFlag = when {
+                header.nalUnitType in 16..20 -> true
+                header.nalUnitType in 21..23 ->
+                    !sawCodedPicture || afterEndOfSequence
+                else -> false
+            }
+            val trackerBefore = workingTracker.fork()
+            val fullPoc = workingTracker.derive(
+                nalUnitType = header.nalUnitType,
+                temporalIdPlus1 = header.temporalIdPlus1,
+                pocLsb = pocLsb,
+                log2MaxPocLsb = sps.log2MaxPicOrderCntLsb,
+                noRaslOutputFlag = noRaslOutputFlag
+            )
+            val hasVerifiedAnchor = workingTracker.hasIrapAnchor &&
+                workingTracker.irapAnchorPictureOrderCount != null
+            val anchorPoc = workingTracker.irapAnchorPictureOrderCount
+            val pictureIdentity = HevcPictureIdentityCompatibility.identify(header, fullPoc)
+            val currentOrdinal = nextOrdinal
+            nextOrdinal = Math.addExact(nextOrdinal, 1L)
+
+            val firstVclNalIndex = accessUnit.slices.minOf { it.nalIndex }
+            val endOfSequenceAfterPicture = accessUnit.nals.any {
+                it.index > firstVclNalIndex && it.nalType in 36..37
+            }
+            afterEndOfSequence = endOfSequenceAfterPicture
+            sawCodedPicture = true
+
+            if (hasVerifiedAnchor && anchorPoc != null) {
+                val picture = HevcPictureSequenceAligner.PictureSample(
+                    sampleIndex = index,
+                    timing = timing.copy(),
+                    picture = pictureIdentity,
+                    irapAnchorPictureOrderCount = anchorPoc,
+                    irapEpochOrdinal = workingTracker.irapEpochOrdinal,
+                    sequenceSampleOrdinal = currentOrdinal,
+                    fragmentBaseDecodeTimeTicks =
+                        requireNotNull(fragmentInfo.fragment.baseDecodeTimeTicks)
+                )
+                val buffered = BufferedPicture(
+                    picture = picture,
+                    // The extractor has already validated the whole CBCS
+                    // range and HEVC picture identity. Transfer ownership
+                    // rather than allocating a second multi-MB copy for
+                    // every single 50fps source sample.
+                    sampleBytes = sample.takeVerifiedSampleBytes(),
+                    perSampleIvBytes = sample.perSampleIvBytes?.copyOf(),
+                    perSampleIvIdentity = encryption.ivIdentity,
+                    track = fragmentInfo.track,
+                    fragment = fragmentInfo.fragment,
+                    noRaslOutputFlag = noRaslOutputFlag,
+                    pocTrackerBefore = trackerBefore
+                )
+                currentPictures += picture
+                currentBuffers[currentOrdinal] = buffered
+            }
+
+            val staged=currentBuffers[currentOrdinal]
+            if(staged!=null){
+                ownedBytes+=staged.sampleBytes.size.toLong()+(staged.perSampleIvBytes?.size?:0)
+                if(stageNative!=null){
+                    app.apexview.MediaMemoryAccounting.process.record(this,
+                        app.apexview.MediaMemoryAccounting.Kind.PROTECTED_SOURCE,ownedBytes)
+                    stageNative.invoke(staged.sampleBytes,sampleLayout,accessUnit)
+                }
+            }
+        }
+
+        fun finish(info:ProtectedHevcCmafSampleExtractor.ExtractedFragmentInfo):PreparedWindow {
+            check(!transferred)
+            requireCaptureCurrent(isCurrent)
             require(visited == info.fragment.sampleCount && visited > 0) {
                 "not every sample in the active CMAF fragment was inspected"
             }
@@ -990,14 +1106,22 @@ internal object ProtectedHevcLiveComposition {
                     "lastEpoch=${currentPictures.lastOrNull()?.irapEpochOrdinal}")
             val prepared=PreparedWindow(state,workingTracker,nextOrdinal,sawCodedPicture,
                 afterEndOfSequence,currentPictures.toList(),currentBuffers)
-            windowPrepared=true
+
+            transferred=true
+            app.apexview.MediaMemoryAccounting.process.record(this,
+                app.apexview.MediaMemoryAccounting.Kind.PROTECTED_SOURCE,0L)
             return prepared
-        } finally {
-            if(!windowPrepared)currentBuffers.values.forEach(BufferedPicture::zero)
+        }
+        override fun close(){
+            if(!transferred)currentBuffers.values.forEach(BufferedPicture::zero)
+            app.apexview.MediaMemoryAccounting.process.record(this,
+                app.apexview.MediaMemoryAccounting.Kind.PROTECTED_SOURCE,0L)
         }
     }
 
-    private fun tryCompose(session: Session,isCurrent:()->Boolean={true}) {
+    private fun tryCompose(session: Session, earlyNative:NativeProtectedPlan.EarlySlices?=null,
+                           earlyTrial:app.apexview.PlanRProduction.Trial?=null,
+                           isCurrent:()->Boolean={true}) {
         if(session.retired)return
         requireCaptureCurrent(isCurrent)
         android.os.Trace.beginSection("PitwallProtectedCmafCompose")
@@ -1343,7 +1467,7 @@ internal object ProtectedHevcLiveComposition {
                         session.nativeVerifiedEpoch = -1L
                     }
                 },
-                direct = directNative)
+                direct = directNative, earlySlices=earlyNative)
             }
             else null
         var nativeHeaderMatched = false
@@ -1475,7 +1599,7 @@ internal object ProtectedHevcLiveComposition {
                 "GB_PROTECTED_PLANNING matchedSlices=${nativePlan.matchedSlices} " +
                     "matchedMaps=${nativePlan.matchedMaps} batches=${nativePlan.matchedBatches} " +
                     "fallback=${session.nativeHeaderRejected} direct=$directNative " +
-                    "nativeComputationComplete=$nativeComplete")
+                    "nativeComputationComplete=$nativeComplete earlyNativeSlices=${nativePlan.earlyMatchedSlices}")
             val durationTicks = composedSamples.fold(0L) { total, sample ->
                 Math.addExact(total, sample.durationTicks)
             }
@@ -1520,8 +1644,38 @@ internal object ProtectedHevcLiveComposition {
             session.hasPublishedOutput = true
             // Exact first-fragment differential or independent direct checks
             // are only certified once the bounded history actually owns output.
-            if (nativeComplete && nativeEnabled()) session.nativeVerifiedEpoch = nativeEpoch
+            if (nativeComplete && nativeEnabled()) {
+                session.nativeVerifiedEpoch = nativeEpoch
+                // Keep the exact placement used by the successfully published
+                // picture. Final cache admission rechecks epoch and geometry.
+                val destinations=List(session.labels.size){mutableListOf<Pair<Int,Int>>()}
+                if(mixedPlan!=null){
+                    mixedPlan.cells.forEachIndexed{index,cell->
+                        destinations[cell.feedIndex]+=cell.sourceTileIndex to outputTileStarts[index]
+                    }
+                }else if(session.fullPictures){
+                    repeat(gridColumns*gridRows){slot->
+                        val feedIndex=minOf(slot,session.labels.lastIndex)
+                        sourceRows.indices.forEach{row->
+                            sourceColumns.indices.forEach{col->
+                                val x=(slot%gridColumns)*cellWidthInCtbs+sourceColumns.take(col).sum()
+                                val y=(slot/gridColumns)*cellHeightInCtbs+sourceRows.take(row).sum()
+                                destinations[feedIndex]+=(row*sourceColumns.size+col) to (y*outputSps.picWidthInCtbs+x)
+                            }
+                        }
+                    }
+                }else session.labels.indices.forEach{index->
+                    destinations[index]+=session.sourceTileIndices[index] to outputTileStarts[index]
+                }
+                session.progressiveGeometry=ProgressiveGeometry(nativeEpoch,
+                    configs.map{it.rawVpsNals+it.rawSpsNals+it.rawPpsNals},
+                    listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
+                    destinations.map{it.sortedBy{entry->entry.second}})
+            }
             session.lastNativePublication = nativeComplete && nativeEnabled() && directNative
+            if(session.lastNativePublication && nativePlan!=null && nativePlan.earlyMatchedSlices>0 &&
+                app.apexview.PlanRProduction.current===earlyTrial)
+                earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices)
             android.util.Log.i("ApexviewSingleDecoder",
                 "GB_PROTECTED_PUBLICATION requested=${if (session.nativeHeaderRequested) "RUST" else "JVM"} " +
                     "actualComputation=${if (nativeComplete && nativeEnabled() && directNative) "RUST" else "JVM"} " +

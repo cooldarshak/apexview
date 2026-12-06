@@ -18,7 +18,7 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     NO_REUSE("No optional source reuse","Disable cross-session clear replay fragment and metadata reuse"),
     SOURCE_ORDER("Source-order scheduling","Compare measured slow-source-first submission with source order"),
     FULL_RUST_PROOF("Full native Rust verification","Independent JVM byte comparison on each eligible clear Rust fragment"),
-    PROGRESSIVE_NATIVE("Progressive Rust worker","Use real network prefixes when exact clear geometry and memory permit; independently verify every published result"),
+    PROGRESSIVE_NATIVE("Progressive Rust worker","Use real clear network prefixes and verified protected slice candidates when geometry and memory permit; validate every published result"),
     RANGE_2("Two parallel HTTP ranges","Discovery probe plus two simultaneous strong-ETag clear CMAF ranges"),
     RANGE_4("Four parallel HTTP ranges","Discovery probe plus four simultaneous strong-ETag clear CMAF ranges"),
     NO_EARLY_INSPECTION("No early CMAF inspection","Compare download-time framing and feed-local proof overlap");
@@ -53,6 +53,8 @@ internal object PlanRProduction {
         private var networkProgressiveProofs=0L
         private var networkEarlyPictures=0L
         private var networkOverlapMs=0L
+        private var protectedProgressiveFragments=0L
+        private var protectedProgressiveSlices=0L
         private var nativeFallbacks=0L
         private var rangeProofs=0L
         private var rangeDeclined=0L
@@ -92,6 +94,9 @@ internal object PlanRProduction {
                 networkProgressiveProofs++;networkEarlyPictures+=earlyPictures;networkOverlapMs+=overlapMs
             }
         }
+        @Synchronized fun protectedProgressive(slices:Int){
+            if(slices>0){protectedProgressiveFragments++;protectedProgressiveSlices+=slices}
+        }
         @Synchronized fun nativeFallback(){nativeFallbacks++}
         @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
         @Synchronized fun group(hits:Int){fetchGroups++;sourceCacheHits+=hits}
@@ -113,6 +118,8 @@ internal object PlanRProduction {
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
             .put("networkProgressiveProofs",networkProgressiveProofs)
             .put("networkEarlyPictures",networkEarlyPictures).put("networkOverlapMs",networkOverlapMs)
+            .put("protectedProgressiveFragments",protectedProgressiveFragments)
+            .put("protectedProgressiveSlices",protectedProgressiveSlices)
             .put("nativeFallbacks",nativeFallbacks)
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
