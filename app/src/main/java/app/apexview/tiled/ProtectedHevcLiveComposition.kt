@@ -1174,7 +1174,7 @@ internal object ProtectedHevcLiveComposition {
         val outputBytesToClear = mutableListOf<ByteArray>()
         val plannedPictures = mutableListOf<ProtectedHevcPictureComposer.PlannedPicture>()
         val nativeEpoch = session.nativeEpoch.get()
-        fun nativeEnabled() = session.nativeHeaderRequested && !session.nativeHeaderRejected &&
+        fun nativeEnabled() = !session.retired && session.nativeHeaderRequested && !session.nativeHeaderRejected &&
             session.nativeEpoch.get() == nativeEpoch
         // Prove and retain the native-generated clear output parameters for
         // the current representation/preference epoch. The initialization
@@ -1220,6 +1220,10 @@ internal object ProtectedHevcLiveComposition {
             var previousDecodeTime: Long? = null
             var previousDuration: Long? = null
             newMatches.forEach { match ->
+                // Revocation is intentionally lock-free on the UI owner.
+                // Stop at a picture boundary rather than finish obsolete
+                // native/JVM work and publish it to a retired session.
+                check(!session.retired){"Protected composition selection retired"}
                 val feedSamples = session.labels.mapIndexed { feedIndex, label ->
                     val evidence = match.sampleEvidenceByFeed[label]
                         ?: throw IllegalArgumentException("alignment proof omitted feed " + label)
@@ -1300,6 +1304,7 @@ internal object ProtectedHevcLiveComposition {
             val firstComposedDts = requireNotNull(composedSamples.firstOrNull()).let {
                 requireNotNull(firstMasterBuffer.picture.timing.decodeTimeTicks)
             }
+            check(!session.retired){"Protected composition selection retired"}
             val fragmentWriteStartedNs = System.nanoTime()
             val ownedFragment = ProtectedHevcCmafFragmentWriter.writeOwned(
                 outputInitializationSegment = outputInit,
@@ -1324,6 +1329,7 @@ internal object ProtectedHevcLiveComposition {
                 nativeContext = session.nativeContext
             )
             unpublished = ownedFragment
+            check(!session.retired){"Protected composition selection retired"}
             val fragmentWriteElapsedMs = (System.nanoTime() - fragmentWriteStartedNs) / 1_000_000L
             val nativeComplete = nativePlan != null && nativeEnabled() && nativeHeaderMatched &&
                 nativePlan.matchedSlices > 0 && nativePlan.matchedMaps == composedSamples.size &&

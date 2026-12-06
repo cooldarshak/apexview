@@ -87,13 +87,21 @@ internal class NativeComposedCastSession(
         replayCoverage?.let{app.apexview.cast.PreparedCastClock.covers(it.startUs,it.endUs,positionMs,durationMs)}==true
     var protectedOutput = true
         private set
-    init {
-        ProtectedHevcLiveComposition.selectFeeds(group, sourceLabels, fullPictures = true,
-            castNativeHeader = true, nativeHeaderRequested = nativeRequested, nativeContext = nativeContext)
-    }
+    private var registered=false
     suspend fun update(phoneClockMs: Long,preparation:Boolean=false): F1DashFeedCapture.Snapshot = withContext(Dispatchers.IO) {
       gate.withLock {
         check(!closed)
+        coroutineContext.ensureActive()
+        // The constructor is used by the main-looper Cast controller.
+        // Registration can wait for another HEVC owner; do it on IO under
+        // the same gate that serializes capture and retirement.
+        if(!registered){
+            ProtectedHevcLiveComposition.selectFeeds(group, sourceLabels, fullPictures = true,
+                castNativeHeader = true, nativeHeaderRequested = nativeRequested, nativeContext = nativeContext)
+            registered=true
+            coroutineContext.ensureActive()
+            check(!closed)
+        }
         // Preference changes are applied at a complete validated publication boundary.
         ProtectedHevcLiveComposition.updateCastNativeHeaderPreference(group, nativeRequested)
         val ahead = if (captured&&!preparation) 12_000 else 0L
@@ -236,8 +244,9 @@ internal class NativeComposedCastSession(
                         textTracks.clear()
                         audio.forEach { release("audio-track") { it.close() } }
                         text.forEach { release("text-track") { it.close() } }
-                        release("composition") {
+                        if(registered) release("composition") {
                             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
+                            registered=false
                         }
                     }
                     captureRetired = true

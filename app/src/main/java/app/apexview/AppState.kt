@@ -959,16 +959,41 @@ class AppState(
     private fun returnCastPlayback() {
         if (!castPlaybackHandedOff) return
         val target = remoteCastClock.positionMs()
+        val returning=tiles.toList()
+        val finiteHost=protectedCompositionHost?.takeIf{singleDecoderSceneActive}
+        val single=settings.decoderMode==DecoderMode.SINGLE
+        val fallback=if(single&&finiteHost==null)
+            PlanRNativeFallbackPolicy.choose(returning.map{
+                PlanRNativeFallbackPolicy.Candidate(it.id,it.feed.activeVideoDecoderCount,it.audible)
+            },returning.firstOrNull{it.audible}?.id) else null
         castPlaybackHandedOff = false
         ProtectedHevcLiveComposition.updateLocalNativeHeaderPreference(settings.nativeRustStitching && !castingActive)
-        tiles.forEach {
+        // Restore the clock and ownership before preparing retired replay
+        // periods. Parked video feeds must not compete with the returning
+        // composed decoder or the one ordinary preview.
+        returning.forEach {
+            it.feed.player.playWhenReady=false
             it.feed.suspendForRemotePlayback(false)
-            val localTarget = app.apexview.cast.local.ReceiverTimeline.restorePosition(remoteWallClockBaseMs, target, it.feed.windowStartMs())
-            it.feed.player.seekTo(localTarget)
-            it.feed.prepareAfterRemoteHandback()
-            it.feed.player.playWhenReady = playing && (!singleDecoderSceneActive || it === protectedCompositionHost)
+            if(single&&returning.size>=2)it.feed.setProtectedCompositionVideoRole(false,1,1)
+            else it.feed.clearProtectedCompositionVideoRole()
+            val localTarget=app.apexview.cast.local.ReceiverTimeline.restorePosition(
+                remoteWallClockBaseMs,target,it.feed.windowStartMs())
+            if(finiteHost==null||it===finiteHost)it.feed.seekFromControls(localTarget)
         }
+        if(single&&finiteHost==null)singleDecoderFallbackTileId=fallback
         applyVideoBudget()
+        val audible=returning.firstOrNull{it.audible}
+        val ordered=returning.sortedBy{if(it===finiteHost||it.id==fallback)0 else if(it===audible)1 else 2}
+        ordered.forEach{
+            val ownsProgramme=finiteHost?.let{host->it===host}?:it.audible
+            val ownsVideo=if(single)it===finiteHost||it.id==fallback else it.feed.showingVideo
+            it.feed.setAudible(ownsProgramme&&!mutedAll)
+            // Non-host finite players are parked and must stay parked.
+            // Ordinary sources retain their existing future track-switch
+            // readiness even when currently video/audio disabled.
+            if(finiteHost==null||it===finiteHost)it.feed.prepareAfterRemoteHandback()
+            it.feed.player.playWhenReady=playing&&(ownsProgramme||ownsVideo)
+        }
         if (singleDecoderSceneActive) {
             if (settings.nativeRustStitching && !castingActive)
                 singleDecoderScenePlayer?.archiveSceneSession?.configureNativeClear(context)
@@ -1237,6 +1262,7 @@ class AppState(
             ?: castTiles.first()
         val requestedProgramme = castTiles.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
         val selection = castTiles.map { it.id to it.feed.sourceStream.profileLabel }
+        val sourceOwners=castTiles.map{it.id to it.feed}
         val usingLocalReceiver = localChosen
         val originalConnection = localConnection
         val originalGoogleReceiver = googleCastRemoteClient
@@ -1244,6 +1270,12 @@ class AppState(
         message = castStatus
         val generation = castCoordinator.beginPreparation()
         castRetryAfter = android.os.SystemClock.elapsedRealtime() + 5_000L
+        fun ownsPreparation():Boolean=
+            generation==castPreparationGeneration&&tiles.map{it.id to it.feed}==sourceOwners&&
+                castTiles.associate{it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight}==requestedHeights&&
+                castTiles.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel==requestedProgramme&&
+                (if(usingLocalReceiver)localChosen&&localReady&&originalConnection!=null&&localConnection===originalConnection
+                 else !localChosen&&originalGoogleReceiver!=null&&googleCastRemoteClient===originalGoogleReceiver)
         castPreparationJob = scope.launch {
             var relay: app.apexview.cast.SceneCastRelay? = null
             var ownedSession: app.apexview.tiled.HevcArchiveVodSession? = null
@@ -1279,6 +1311,8 @@ class AppState(
                         capture.reset()
                     }
                 }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if(!ownsPreparation())throw kotlinx.coroutines.CancellationException("Stale cast source owner")
                 // The receiver consumes the same validated CMAF bytes. Reuse
                 // the active owner rather than create a competing native arena.
                 session.configureNativeBudget(context)
@@ -1320,9 +1354,7 @@ class AppState(
                 if (castTiles.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel != requestedProgramme) {
                     throw kotlinx.coroutines.CancellationException("Cast programme changed during setup")
                 }
-                require(tiles.map { it.id to it.feed.sourceStream.profileLabel } == selection) {
-                    "Feed selection changed during preparation"
-                }
+                if(!ownsPreparation())throw kotlinx.coroutines.CancellationException("Cast source owner changed")
                 if (castTiles.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != requestedHeights)
                     throw kotlinx.coroutines.CancellationException("Cast source quality changed during preparation")
                 castResources.ensureReplacementCapacity()
@@ -1339,12 +1371,15 @@ class AppState(
                 else loadGoogleCastMedia(requireNotNull(relay), layout)
             } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                 if (relay != null && castRelay === relay) releaseCastRelay()
-                castResources.closeArchiveSession(relay); castStatus = "The selected feeds could not be composed for the TV in time."; message = castStatus
+                castResources.closeArchiveSession(relay)
+                if(ownsPreparation()){
+                    castStatus = "The selected feeds could not be composed for the TV in time."; message = castStatus
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 castResources.closeArchiveSession(relay)
                 if (cancelled.message != "Cast session ended during setup") throw cancelled
             } catch (error: Exception) {
-                if (error is app.apexview.tiled.ProtectedArchiveBackendRequired && localChosen && localWidevineSupported) {
+                if (error is app.apexview.tiled.ProtectedArchiveBackendRequired && ownsPreparation() && localChosen && localWidevineSupported) {
                     castResources.closeArchiveSession(relay); castBusy = false
                     if (castTiles.size == 1) prepareDirectCast(castTiles.single()) else prepareNativeComposedCast(castTiles)
                     return@launch
@@ -1352,8 +1387,10 @@ class AppState(
                 if (relay != null && castRelay === relay) releaseCastRelay()
                 castResources.closeArchiveSession(relay)
                 android.util.Log.w("PitwallCast", DiagnosticRedaction.redact(error.stackTraceToString()))
-                castStatus = DiagnosticRedaction.redact(error.message ?: "Unable to prepare the selected feeds for casting").take(240)
-                message = castStatus
+                if(ownsPreparation()){
+                    castStatus = DiagnosticRedaction.redact(error.message ?: "Unable to prepare the selected feeds for casting").take(240)
+                    message = castStatus
+                }
             } finally {
                 ownedSession?.close()
                 if (generation == castPreparationGeneration) {

@@ -741,6 +741,26 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("minOf(composedQuality.targetHeight.takeIf",rolling)
         self.assertIn("--tests app.apexview.tiled.ClearHandoffBoundaryTest",contents(".github/workflows/android-debug-apk.yml"))
 
+    def test_plan_r_cast_return_and_retired_protected_owner(self):
+        prefix="app/src/main/java/app/apexview/"
+        state=contents(prefix+"AppState.kt")
+        handback=state.split("private fun returnCastPlayback()",1)[1].split("fun showGoogleCastStatus()",1)[0]
+        self.assertIn("PlanRNativeFallbackPolicy.choose",handback)
+        self.assertLess(handback.index("applyVideoBudget()"),handback.index("prepareAfterRemoteHandback()"))
+        self.assertIn("if(single&&returning.size>=2)",handback)
+        self.assertIn("if(finiteHost==null||it===finiteHost)it.feed.prepareAfterRemoteHandback()",handback)
+        self.assertIn("seekFromControls(localTarget)",handback)
+        clear=state.split("private fun prepareFullSceneCast(",1)[1].split("private fun prepareBakedCast(",1)[0]
+        self.assertIn("val sourceOwners=castTiles.map{it.id to it.feed}",clear)
+        self.assertIn("tiles.map{it.id to it.feed}==sourceOwners",clear)
+        self.assertIn("if(!ownsPreparation())throw",clear)
+        native=contents(prefix+"cast/NativeComposedCastSession.kt")
+        self.assertLess(native.index("suspend fun update("),native.index("ProtectedHevcLiveComposition.selectFeeds("))
+        self.assertIn("if(registered) release(\"composition\")",native)
+        protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
+        self.assertIn("fun nativeEnabled() = !session.retired",protected)
+        self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
