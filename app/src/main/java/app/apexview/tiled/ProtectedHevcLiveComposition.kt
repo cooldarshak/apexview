@@ -201,8 +201,12 @@ internal object ProtectedHevcLiveComposition {
         @Volatile var composedFragments: Long = 0L
         @Volatile var lastFailure: String? = null
         @Volatile var hasPublishedOutput: Boolean = false
+        // Monitor-owned exclusive provisional initialization transaction.
+        // This is never a publication or a pending-init cache admission.
+        var coldOwner:Any?=null
 
         fun clear() {
+            coldOwner=null
             invalidateNativeProof()
             feeds.values.forEach(FeedState::clearAll)
             outputInitializationSegment?.fill(0)
@@ -376,7 +380,7 @@ internal object ProtectedHevcLiveComposition {
         report: CmafBoxInspector.Report
     ) {
         val session = sessions[group]
-        if(session?.retired==true)return
+        if(session?.retired==true||session?.coldOwner!=null)return
         try {
             if (report.initializationSegmentPresent) {
                 // DASH audio and video commonly use separate init segments. Only retain the
@@ -432,6 +436,7 @@ internal object ProtectedHevcLiveComposition {
     @Synchronized
     fun recordAlignedMediaGroup(group:String,media:List<AlignedMedia>,isCurrent:()->Boolean={true}) {
         val session=sessions[group]?.takeUnless{it.retired} ?: throw java.io.IOException("Protected composition selection retired")
+        check(session.coldOwner==null){"Cold protected preparation still owns this selection"}
         val prepared=ArrayList<PreparedWindow>(media.size)
         try {
             requireCaptureCurrent(isCurrent)
@@ -483,6 +488,7 @@ internal object ProtectedHevcLiveComposition {
         fun prefix(label:String, bytes:ByteArray, committed:Int)
         fun prepare(item: AlignedMedia)
         fun commit(media: List<AlignedMedia>)
+        fun confirmColdInitializations(verified:List<CmafBoxInspector.Report>):Boolean=false
     }
 
     @Synchronized
@@ -490,7 +496,7 @@ internal object ProtectedHevcLiveComposition {
                                 initializations: List<CmafBoxInspector.Report>,
                                 isCurrent: () -> Boolean): AlignedPreparation? {
         val session = sessions[group]?.takeUnless { it.retired } ?: return null
-        if (!isCurrent() || labels != session.labels ||
+        if (!isCurrent() || session.coldOwner!=null || labels != session.labels ||
             initializations.size != labels.size) return null
         val states = labels.map { session.feeds.getValue(it) }
         if (states.indices.any { i ->
@@ -503,6 +509,58 @@ internal object ProtectedHevcLiveComposition {
         // are discarded, avoiding two retained ciphertext sets.
         states.forEach(FeedState::clearWindow)
         return EarlyAlignedPreparation(session, states.map { it.sourceRevision }, isCurrent)
+    }
+
+    /** Start only on an empty exact selection. Provisional in-band parameters
+     * may build private prefix plans, but cannot publish or populate the init
+     * cache until independent complete discovery has confirmed all reports. */
+    @Synchronized
+    fun beginColdAlignedPreparation(group:String,labels:List<String>,initializations:List<CmafBoxInspector.Report>,
+                                    initBytes:List<ByteArray>,isCurrent:()->Boolean):AlignedPreparation?{
+        val session=sessions[group]?.takeUnless{it.retired}?:return null
+        if(!isCurrent()||session.coldOwner!=null||labels!=session.labels||
+            initializations.size!=labels.size||initBytes.size!=labels.size||
+            session.hasPublishedOutput||session.composedFragments!=0L||
+            session.feeds.values.any{it.nextSequenceOrdinal!=0L||it.window.isNotEmpty()}||
+            !session.nativeHeaderRequested||session.nativeHeaderRejected)return null
+        val owner=Any()
+        session.coldOwner=owner
+        var admitted=false
+        try{
+            labels.indices.forEach{index->
+                requireCaptureCurrent(isCurrent)
+                captureInitialization(session,session.feeds.getValue(labels[index]),initBytes[index],initializations[index])
+            }
+            val states=labels.map{session.feeds.getValue(it)}
+            val tx=EarlyAlignedPreparation(session,states.map{it.sourceRevision},isCurrent,owner)
+            if(!tx.acceptsPrefixes){tx.close();return null}
+            admitted=true
+            return tx
+        }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+        catch(_:Exception){return null}
+        catch(_:LinkageError){return null}
+        finally{if(!admitted&&session.coldOwner===owner)session.clear()}
+    }
+
+    /** Compare full init metadata plus exact raw codec bytes, not object
+     * equality of independently recovered ByteArrays or fingerprints alone. */
+    internal fun exactColdInitialization(a:CmafBoxInspector.Report,b:CmafBoxInspector.Report):Boolean{
+        if(a.tracks.size!=b.tracks.size)return false
+        val normalized=a.tracks.mapIndexed{index,left->
+            val right=b.tracks[index]
+            val x=left.hevcConfiguration
+            val y=right.hevcConfiguration
+            if(x==null||y==null){
+                if(x!=y)return false
+                left
+            }else{
+                val xs=x.rawVpsNals+x.rawSpsNals+x.rawPpsNals
+                val ys=y.rawVpsNals+y.rawSpsNals+y.rawPpsNals
+                if(xs.size!=3||ys.size!=3||xs.indices.any{!xs[it].contentEquals(ys[it])})return false
+                left.copy(hevcConfiguration=x.copy(rawVpsNals=y.rawVpsNals,rawSpsNals=y.rawSpsNals,rawPpsNals=y.rawPpsNals))
+            }
+        }
+        return a.copy(tracks=normalized)==b
     }
 
     /** The last published, verified output placement. No media or DRM bytes. */
@@ -714,8 +772,11 @@ internal object ProtectedHevcLiveComposition {
     private class EarlyAlignedPreparation(
         private val session: Session,
         private val revisions: List<Long>,
-        private val isCurrent: () -> Boolean
+        private val isCurrent: () -> Boolean,
+        private val coldOwner:Any?=null
     ) : AlignedPreparation {
+        private var coldConfirmed=false
+        private var coldCommitted=false
         private data class Candidate(val item: AlignedMedia, val window: PreparedWindow)
         private val prepared = linkedMapOf<String, Candidate>()
         private class PrefixState(val cursor:ProtectedHevcCmafSampleExtractor.PrefixExtraction,
@@ -751,7 +812,7 @@ internal object ProtectedHevcLiveComposition {
         override val acceptsPrefixes get()=earlyNative!=null&&app.apexview.PlanRProduction.current===trial
         private var closed = false
         private fun current(): Boolean = !closed && !session.retired &&
-            sessions[session.group] === session && isCurrent() &&
+            sessions[session.group] === session && session.coldOwner===coldOwner && isCurrent() &&
             session.labels.indices.all { i ->
                 session.feeds.getValue(session.labels[i]).sourceRevision == revisions[i]
             }
@@ -915,9 +976,19 @@ internal object ProtectedHevcLiveComposition {
             }
         }
 
+        override fun confirmColdInitializations(verified:List<CmafBoxInspector.Report>):Boolean=
+            synchronized(ProtectedHevcLiveComposition){
+                coldConfirmed=coldOwner!=null&&current()&&verified.size==session.labels.size&&
+                    session.labels.indices.all{index->
+                        exactColdInitialization(requireNotNull(session.feeds.getValue(session.labels[index]).initializationReport),verified[index])
+                    }
+                coldConfirmed
+            }
+
         override fun commit(media: List<AlignedMedia>): Unit = synchronized(ProtectedHevcLiveComposition) {
             requireCaptureCurrent(::current)
             try {
+                check(coldOwner==null||coldConfirmed){"Cold in-band initialization was not independently confirmed"}
                 require(media.size == session.labels.size &&
                     media.map { it.label }.toSet() == session.labels.toSet() &&
                     prepared.keys == session.labels.toSet()) {
@@ -938,6 +1009,7 @@ internal object ProtectedHevcLiveComposition {
                     !session.retired && isCurrent()
                 }
                 session.lastFailure?.let { throw PermanentCaptureException("Protected composition rejected: $it") }
+                coldCommitted=true
                 Unit
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -959,8 +1031,14 @@ internal object ProtectedHevcLiveComposition {
                     prepared.clear()
                 }finally{
                     try{earlyPictures.close()}finally{
-                        earlyNative?.clear()
-                        reservation?.close()
+                        try{earlyNative?.clear()}finally{
+                            try{reservation?.close()}finally{
+                                if(coldOwner!=null&&session.coldOwner===coldOwner){
+                                    if(coldCommitted)session.coldOwner=null
+                                    else session.clear()
+                                }
+                            }
+                        }
                     }
                 }
             }

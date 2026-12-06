@@ -584,6 +584,32 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         captureOwner[kotlinx.coroutines.Job]?.isActive != false
                     }.also { earlyGroup = it }
                 } else null
+                // First unresolved HEV1 fragment: only a cold, wholly
+                // protected selection may hold provisional init ownership.
+                // All download callbacks serialize candidate admission; they
+                // pass only their own arrived prefix to the composer.
+                val coldPossible=transaction==null&&early&&clearOutput==null&&
+                    trial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
+                    selected.indices.any{needsInband(it)}&&inits.all{init->
+                        val track=init.report.tracks.singleOrNull{it.handler=="vide"}
+                        init.report.errors.isEmpty()&&track?.encrypted==true&&track.protectionScheme=="cbcs"
+                    }
+                val coldLock=Any()
+                val coldReports=Array<CmafBoxInspector.Report?>(selected.size){index->
+                    transactionInits[index].takeUnless{needsInband(index)}
+                }
+                var coldAttempted=false
+                var coldTransaction:ProtectedHevcLiveComposition.AlignedPreparation?=null
+                fun offerCold(index:Int,candidate:CmafBoxInspector.Report?){
+                    if(!coldPossible||coldAttempted)return
+                    if(candidate!=null)coldReports[index]=candidate
+                    if(coldReports.any{it==null})return
+                    coldAttempted=true
+                    coldTransaction=ProtectedHevcLiveComposition.beginColdAlignedPreparation(group,labels,
+                        coldReports.map{requireNotNull(it)},inits.map{it.bytes}){
+                        captureOwner[kotlinx.coroutines.Job]?.isActive!=false&&app.apexview.PlanRProduction.current===trial
+                    }.also{earlyGroup=it}
+                }
                 stage = "cmaf-fragment-download"
                 mapArchiveFeedsBounded(selected.indices.toList(), concurrency = 4) { index ->
                     coroutineContext.ensureActive()
@@ -599,11 +625,17 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                             UriUtil.resolveToUri(playlists[index].baseUri, segment.url),
                             MAX_MEDIA_BYTES, segment.byteRangeOffset, segment.byteRangeLength,
                             validateContainerFraming=true,
-                            protectedPrefix=if(transaction?.acceptsPrefixes==true||discovery!=null){
+                            protectedPrefix=if(transaction?.acceptsPrefixes==true||discovery!=null||coldPossible){
                                 {bytes:ByteArray,committed:Int->
                                     discovery?.prefix(bytes,committed)
                                     transaction?.takeIf{it.acceptsPrefixes}?.let{tx->
                                         tx.prefix(selected[index].feed.label,bytes,committed)
+                                    }
+                                    if(coldPossible)synchronized(coldLock){
+                                        offerCold(index,discovery?.provisional())
+                                        coldTransaction?.takeIf{it.acceptsPrefixes}?.let{tx->
+                                            tx.prefix(labels[index],bytes,committed)
+                                        }
                                     }
                                 }
                             }else null
@@ -624,6 +656,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                     exactRecoveredConfiguration(it,resolved)
                                 }?:resolved
                             }
+                        }
+                        if(coldPossible)synchronized(coldLock){
+                            offerCold(index,resolvedDuringFetch[index])
                         }
                         if (transaction != null && (!needsInband(index)||
                                 resolvedDuringFetch[index]===transactionInits[index])) withContext(compositionDispatcher) {
@@ -739,7 +774,22 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
                 segments.forEach { rememberPssh(it.drmInitData) }
                 selected.forEach { it.master?.sessionKeyDrmInitData?.forEach(::rememberPssh) }
-                val commitTransaction=transaction?.takeIf{preparedReports.all{it!=null}&&
+                val coldCommit=if(!clear&&coldTransaction!=null)withContext(compositionDispatcher){
+                    val candidate=requireNotNull(coldTransaction)
+                    if(!candidate.confirmColdInitializations(resolvedReports)){
+                        candidate.close();null
+                    }else try{
+                        selected.indices.forEach{index->
+                            coroutineContext.ensureActive()
+                            val report=CmafBoxInspector.inspect(media[index],resolvedReports[index])
+                            candidate.prepare(ProtectedHevcLiveComposition.AlignedMedia(labels[index],media[index],report))
+                            preparedReports[index]=report
+                        }
+                        candidate
+                    }catch(cancelled:CancellationException){throw cancelled}
+                    catch(_:Exception){candidate.close();null}
+                }else null
+                val commitTransaction=coldCommit?:transaction?.takeIf{preparedReports.all{it!=null}&&
                     selected.indices.all{resolvedReports[it]===transactionInits[it]}}
                 // No cursor or borrowed native plan from a previous
                 // configuration may survive a changed in-band triplet.
@@ -810,7 +860,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         // Cache only after complete aligned input and composer
                         // admission, never from an unverified prefix.
                         selected.indices.forEach{index->
-                            if(needsInband(index))inits[index].verifiedInband=resolvedReports[index]
+                            if(needsInband(index))inits[index].verifiedInband=if(coldCommit!=null)
+                                requireNotNull(coldReports[index]) else resolvedReports[index]
                         }
                     }
                 }

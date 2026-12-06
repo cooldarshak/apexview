@@ -60,6 +60,18 @@ internal object Hev1InbandParameterSetRecovery {
         private var collector:Collector?=null
         private var declined=false
         private var attemptedAt=-16384
+        private var provisionalReport:CmafBoxInspector.Report?=null
+        fun provisional():CmafBoxInspector.Report?{
+            if(declined||!isCurrent())return null
+            provisionalReport?.let{return it}
+            val active=cursor?:return null
+            val candidate=collector?.takeIf{it.hasTriplet()}?:return null
+            return try{
+                candidate.finish(minOf(active.info.fragment.sampleCount,MAX_DISCOVERY_SAMPLES),logVerified=false)
+                    .also{provisionalReport=it}
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Exception){null}
+        }
         fun prefix(bytes:ByteArray,committed:Int){
             if(declined||!isCurrent())return
             try{
@@ -132,7 +144,8 @@ internal object Hev1InbandParameterSetRecovery {
                 try { accept(nal.nalType, clearNal) } finally { clearNal.fill(0) }
             }
         }
-        fun finish(sampleCount:Int):CmafBoxInspector.Report{
+        fun hasTriplet()=captured.keys.containsAll(listOf(32,33,34))
+        fun finish(sampleCount:Int,logVerified:Boolean=true):CmafBoxInspector.Report{
             val vpsNal = captured[32]
             val spsNal = captured[33]
             val ppsNal = captured[34]
@@ -166,7 +179,7 @@ internal object Hev1InbandParameterSetRecovery {
                 rawSpsNals = listOf(spsNal.copyOf()),
                 rawPpsNals = listOf(ppsNal.copyOf()),
             )
-            android.util.Log.i("ApexviewSingleDecoder",
+            if(logVerified)android.util.Log.i("ApexviewSingleDecoder",
                 "REAL_HEV1_INBAND_PARAMETER_RECOVERY feed=$label parsed=VPS_SPS_PPS " +
                     "coded=${sps.width}x${sps.height} displayed=${sps.displayWidth}x${sps.displayHeight} " +
                     "sampleCount=$sampleCount protection=UNCHANGED decoderCount=ONE")

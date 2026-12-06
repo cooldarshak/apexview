@@ -694,7 +694,10 @@ class PitwallReceiverActivity : ComponentActivity() {
         check(!receiverRetirementUnverified) { "Previous video decoder release was not confirmed; restart the TV receiver." }
         val custom=body.optJSONObject("metadata")?.optJSONObject("custom")
         val license=custom?.optJSONObject("pitwallLicense")
-        if(license==null){
+        val retainPrevious=active&&player!=null&&renderingReported
+        val relayPreflight=retainPrevious&&pitwallPeer&&custom?.optBoolean("pitwallDirect")!=true&&
+            body.getString("container").lowercase() in setOf("application/x-mpegurl","application/vnd.apple.mpegurl","application/dash+xml")
+        if(license==null&&!relayPreflight){
             stopPlayback()
             beginRequestedLoad(body)
             startPlayer(body)
@@ -702,8 +705,11 @@ class PitwallReceiverActivity : ComponentActivity() {
         }
         require(pitwallPeer) { "Protected playback needs Pitwall negotiation" }
         // Decode and validate the exact request before disturbing the old graph.
-        val request=ReceiverLicenseRequest.decode(license)
-        val retainPrevious=active&&player!=null&&renderingReported
+        val request=license?.let(ReceiverLicenseRequest::decode)
+        val priorPlayer=player
+        val priorPlaying=priorPlayer?.playWhenReady==true
+        val priorConnection=connection
+        val preflightFactory=if(relayPreflight)relayDataFactory(body,preflight=true)else null
         if(retainPrevious){
             ++loadEpoch
             loadingJob?.cancel();loadingJob=null
@@ -719,14 +725,23 @@ class PitwallReceiverActivity : ComponentActivity() {
             true,body.optDouble("speed",1.0).toFloat(),body.optDouble("volume",1.0).toFloat())
         pendingAuthorization=candidate
         loadingRequested=true
-        status="Authorizing protected feeds with this TV's F1 subscription…"
+        status=if(preflightFactory!=null)"Preparing the replacement relay…"
+            else "Authorizing protected feeds with this TV's F1 subscription…"
         sendPlayback()
         loadingJob=lifecycleScope.launch {
             var owned:ReceiverWidevine?=null
             var ownedEpoch=epoch
+            var authorizationStarted=false
             try {
-                owned=ReceiverWidevine.authorize(this@PitwallReceiverActivity,request)
-                if(epoch!=loadEpoch||pendingAuthorization!==candidate||!approved||destroyed)return@launch
+                if(preflightFactory!=null)kotlinx.coroutines.runInterruptible(Dispatchers.IO){
+                    verifyRelayManifest(nextBody,preflightFactory)
+                }
+                if(epoch!=loadEpoch||pendingAuthorization!==candidate||connection!==priorConnection||!approved||destroyed)return@launch
+                if(request!=null){
+                    authorizationStarted=true
+                    owned=ReceiverWidevine.authorize(this@PitwallReceiverActivity,request)
+                }
+                if(epoch!=loadEpoch||pendingAuthorization!==candidate||connection!==priorConnection||!approved||destroyed)return@launch
                 // The authorization has not opened a playback decoder or
                 // license session. Retire the old graph before installation.
                 val requested=candidate.snapshot()
@@ -736,12 +751,25 @@ class PitwallReceiverActivity : ComponentActivity() {
                 stopPlayback()
                 ownedEpoch=loadEpoch
                 beginRequestedLoad(nextBody,requested.playing,requested.speed,requested.volume)
-                widevine=owned;secureOutput=owned.secureOutput;owned=null
+                widevine=owned;secureOutput=owned?.secureOutput==true;owned=null
                 if(secureOutput)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 startPlayer(nextBody)
             }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
             catch(error:Exception){
-                if(ownedEpoch==loadEpoch)fail(error.message?:"TV Widevine authorization failed",candidate.id)
+                if(ownedEpoch==loadEpoch){
+                    if(!authorizationStarted&&pendingAuthorization===candidate&&
+                        player===priorPlayer&&priorPlayer!=null&&priorPlayer.playerError==null&&
+                        priorPlayer.playbackState!=Player.STATE_ENDED&&connection===priorConnection&&approved&&!destroyed){
+                        // No replacement entitlement request was made. The
+                        // prior exact player remains the only playback owner.
+                        pendingAuthorization=null;loadingRequested=false
+                        status="Replacement relay not ready; previous playback retained"
+                        connection?.send(FcastProtocol.ERROR,JSONObject().put("message",status)
+                            .put("playbackId",candidate.id))
+                        priorPlayer.playWhenReady=priorPlaying
+                        sendPlayback()
+                    }else fail(error.message?:"TV replacement preparation failed",candidate.id)
+                }
             }finally{
                 owned?.close()
                 if(ownedEpoch==loadEpoch)loadingJob=null
@@ -815,22 +843,14 @@ class PitwallReceiverActivity : ComponentActivity() {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun startPlayer(body: JSONObject) {
-        check(player==null&&!receiverRetirementUnverified) { "Previous receiver decoder is not safely retired" }
-        val custom = body.optJSONObject("metadata")?.optJSONObject("custom")
-        val direct = custom?.optBoolean("pitwallDirect") == true
-        submittedNativeAudio = null
-        pendingNativeAudio = custom?.optInt("pitwallAudio", -1)?.takeIf { it in 0..5 }
-        nativeProgrammeAudio = pendingNativeAudio != null
-        confirmedNativeAudio = null
-        receiverCaptionReady = false
-        val data: DataSource.Factory = if (direct) requireNotNull(widevine).mediaHttp else {
+    private fun relayDataFactory(body:JSONObject,preflight:Boolean=false):DataSource.Factory{
         val peer = requireNotNull(connection).socket.inetAddress
         val origin = ReceiverMediaPolicy.validate(body.getString("url"), peer)
         val tls = requireNotNull(connection?.secureSession)
         val pinnedHttp = receiverHttp.newBuilder()
             .sslSocketFactory(tls.socketFactory, tls.trustManager)
             .hostnameVerifier { host, _ -> host.equals(peer.hostAddress?.substringBefore('%'), true) }
+            .apply { if(preflight)callTimeout(2L,java.util.concurrent.TimeUnit.SECONDS) }
             .build()
         val upstream = OkHttpDataSource.Factory(pinnedHttp)
         val scopedPitwallPeer = pitwallPeer
@@ -843,8 +863,38 @@ class PitwallReceiverActivity : ComponentActivity() {
                 }
             }
         }
-            data
-        }
+        return data
+    }
+
+    /** Read and parse only the exact paired relay manifest. This does not
+     * select tracks, allocate a decoder or open a license session. Use a
+     * separately time-bounded client for this optional retained-load check. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun verifyRelayManifest(body:JSONObject,factory:DataSource.Factory){
+        val uri=android.net.Uri.parse(body.getString("url"))
+        val response=app.apexview.tiled.CmafHttpReader(factory).read(DataSpec.Builder().setUri(uri).build(),2*1024*1024,verifyEnd=true)
+        try{
+            java.io.ByteArrayInputStream(response.bytes).use{stream->
+                when(body.getString("container").lowercase()){
+                    "application/dash+xml"->androidx.media3.exoplayer.dash.manifest.DashManifestParser().parse(uri,stream)
+                    "application/x-mpegurl","application/vnd.apple.mpegurl"->androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser().parse(uri,stream)
+                    else->error("Unsupported relay manifest type")
+                }
+            }
+        }finally{response.bytes.fill(0)}
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun startPlayer(body: JSONObject) {
+        check(player==null&&!receiverRetirementUnverified) { "Previous receiver decoder is not safely retired" }
+        val custom = body.optJSONObject("metadata")?.optJSONObject("custom")
+        val direct = custom?.optBoolean("pitwallDirect") == true
+        submittedNativeAudio = null
+        pendingNativeAudio = custom?.optInt("pitwallAudio", -1)?.takeIf { it in 0..5 }
+        nativeProgrammeAudio = pendingNativeAudio != null
+        confirmedNativeAudio = null
+        receiverCaptionReady = false
+        val data: DataSource.Factory = if (direct) requireNotNull(widevine).mediaHttp else relayDataFactory(body)
         val nextScene = body.optJSONObject("metadata")?.optJSONObject("custom")?.optJSONObject("pitwallScene")?.let(CastSceneProtocol::decode)
         val correlation = SceneCodecTimestampCorrelation()
         val cadence = AdaptivePlaybackCadenceObserver(this, correlation).apply { composedSingle = nextScene != null }

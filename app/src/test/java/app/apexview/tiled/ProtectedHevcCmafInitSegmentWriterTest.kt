@@ -20,6 +20,34 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ProtectedHevcCmafInitSegmentWriterTest {
+    @Test fun coldInitializationRequiresExactRawBytesAndMetadata(){
+        val config=CmafBoxInspector.HevcConfiguration(
+            configurationVersion=1,profileSpace=0,tierFlag=false,profileIdc=1,
+            compatibilityFlags=0L,constraintIndicatorFlags=0L,levelIdc=120,
+            minSpatialSegmentationIdc=0,parallelismType=0,chromaFormat=1,bitDepthLuma=8,bitDepthChroma=8,
+            averageFrameRate=0,constantFrameRate=0,temporalLayers=1,temporalIdNested=true,
+            nalLengthSize=4,vpsCount=1,spsCount=1,ppsCount=1,
+            vps=emptyList(),sps=emptyList(),pps=emptyList(),parameterSetErrors=emptyList(),
+            parameterSetFingerprints=listOf("same-fingerprints"),
+            rawVpsNals=listOf(byteArrayOf(64,1,2)),rawSpsNals=listOf(byteArrayOf(66,1,3)),
+            rawPpsNals=listOf(byteArrayOf(68,1,4)))
+        val track=CmafBoxInspector.TrackMetadata(trackId=7L,handler="vide",timescale=90_000L,
+            sampleEntry="encv",originalFormat="hev1",protectionScheme="cbcs",encrypted=true,
+            width=960,height=540,hevcConfiguration=config,trackEncryption=null,
+            sampleEncryptionBoxPresent=false,sampleAuxiliarySizesPresent=false,sampleAuxiliaryOffsetsPresent=false,
+            sampleGroupDescriptionPresent=false,sampleToGroupPresent=false)
+        val first=CmafBoxInspector.Report(null,emptyList(),listOf("moov"),listOf(track),
+            emptyList(),true,emptyList())
+        fun report(c:CmafBoxInspector.HevcConfiguration)=first.copy(tracks=listOf(track.copy(hevcConfiguration=c)))
+        val independent=config.copy(rawVpsNals=config.rawVpsNals.map{it.copyOf()},
+            rawSpsNals=config.rawSpsNals.map{it.copyOf()},rawPpsNals=config.rawPpsNals.map{it.copyOf()})
+        assertTrue(ProtectedHevcLiveComposition.exactColdInitialization(first,report(independent)))
+        assertTrue(!ProtectedHevcLiveComposition.exactColdInitialization(first,report(independent.copy(
+            rawPpsNals=listOf(byteArrayOf(68,1,5))))))
+        assertTrue(!ProtectedHevcLiveComposition.exactColdInitialization(first,report(independent.copy(nalLengthSize=2))))
+        assertTrue(!ProtectedHevcLiveComposition.exactColdInitialization(first,first.copy(tracks=listOf(track.copy(timescale=1000L)))))
+    }
+
     @Test fun equalProtectionBoxesFromIndependentParsesAreAccepted() {
         val original = drmBoxes()
         ProtectedHevcCmafInitSegmentWriter.requireProtectedSignallingPreserved(
