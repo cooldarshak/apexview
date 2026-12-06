@@ -12,19 +12,22 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
 
     fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
              speculative: Boolean = false, cacheMetadata: Boolean = false,
-             validateClearFraming:Boolean=false, progressive:ProgressiveNetworkCapture.Feed?=null): Response {
+             validateClearFraming:Boolean=false, progressive:ProgressiveNetworkCapture.Feed?=null,
+             validateContainerFraming:Boolean=false): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
             speculative = speculative, cacheMetadata = cacheMetadata,
-            validateClearFraming=validateClearFraming,progressive=progressive)
+            validateClearFraming=validateClearFraming,progressive=progressive,
+            validateContainerFraming=validateContainerFraming)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
     fun read(spec: DataSpec, limit: Int, verifyEnd: Boolean = false, speculative: Boolean = false,
              cacheMetadata: Boolean = false,validateClearFraming:Boolean=false,
-             progressive:ProgressiveNetworkCapture.Feed?=null): Response {
+             progressive:ProgressiveNetworkCapture.Feed?=null,
+             validateContainerFraming:Boolean=false): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -37,9 +40,13 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
             else factory.createDataSource()
         try {
-            val framing=if(validateClearFraming&&app.apexview.PlanRProduction.earlyInspection)CmafStreamingFraming(limit)else null
+            // Protected CMAF may use the same top-level extent validator.
+            // Range experiments and progressive native clear rewriting stay
+            // restricted to the explicitly clear, verified source path above.
+            val validateFraming=validateClearFraming||validateContainerFraming
+            val framing=if(validateFraming&&app.apexview.PlanRProduction.earlyInspection)CmafStreamingFraming(limit)else null
             fun verifyDeferred(bytes:ByteArray,count:Int){
-                if(!validateClearFraming||framing!=null)return
+                if(!validateFraming||framing!=null)return
                 try{
                     CmafStreamingFraming(limit).also{it.accept(bytes,0,count);it.finish()}
                 }catch(error:IllegalArgumentException){throw PermanentCaptureException("Invalid complete clear CMAF framing")}

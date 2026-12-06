@@ -247,6 +247,7 @@ internal object PlanRProductionBenchmark {
             return "$route|${format.sampleMimeType}|${format.width}x${format.height}|${format.frameRate}|${actual.joinToString(",")}"
         }
         var baselineRoute:String?=null
+        var baselineQualified=false
         try{
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
@@ -254,6 +255,7 @@ internal object PlanRProductionBenchmark {
                 guard()
                 status="${index+1}/${modes.size}: ${mode.title}"
                 if(initialFeeds>1&&mode!=PlanRProductionProfile.STANDARD&&!mode.transportTrial&&
+                    mode!=PlanRProductionProfile.NO_EARLY_INSPECTION&&
                     app.benchmarkPlaybackOwner?.archiveSceneSession==null){
                     publish(JSONObject().put("profile",mode.name).put("result","INAPPLICABLE")
                         .put("reason","Requires the verified finite clear archive compositor"))
@@ -305,7 +307,10 @@ internal object PlanRProductionBenchmark {
                     val format=owner.player.videoFormat
                     val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
                     val routeAtStart=routeIdentity(owner)
-                    if(mode==PlanRProductionProfile.STANDARD)baselineRoute=routeAtStart
+                    if(mode==PlanRProductionProfile.STANDARD){
+                        baselineRoute=routeAtStart
+                        baselineQualified=false
+                    }
                     val first=sample(context,true)
                     guard()
                     if(app.benchmarkPlaybackOwner!==owner||app.planRPreparationActive)
@@ -383,7 +388,7 @@ internal object PlanRProductionBenchmark {
                         "protocolMatchedRequests", "protocolMatchedBytes", "protocolFallbackOrUnknown",
                         "nativeExactProofs", "progressiveExactProofs", "networkProgressiveProofs",
                         "networkEarlyPictures", "networkOverlapMs", "nativeFallbacks", "rangeAssemblies",
-                        "rangeDeclined", "fetchGroups", "sourceCacheHits")) {
+                        "rangeDeclined", "fetchGroups", "sourceCacheHits", "rollingGroups", "rollingEarlyInspectedFeeds")) {
                         steadyDelta.put(key, steady.optLong(key) - startupNetwork.optLong(key))
                     }
                     steadyDelta.put("inFlightAtStart", startupNetwork.optLong("inFlight"))
@@ -408,7 +413,14 @@ internal object PlanRProductionBenchmark {
                         .put("energyMwh",if(first.energyNwh!=Long.MIN_VALUE&&lastSample.energyNwh!=Long.MIN_VALUE)
                             (first.energyNwh-lastSample.energyNwh)/1_000_000.0 else JSONObject.NULL)
                         .put("physicalPresentation","NOT_MEASURED")
-                    val result=if(!row.optBoolean("matchedRoute"))"INCONCLUSIVE_ROUTE" else when(mode){
+                    val playbackStatus=PlanRBenchmarkQualification.playbackStatus(
+                        steadyEnded-steadyStarted,finalPosition-startPosition,
+                        counterDelta(startCounters.first,finalCounters.first))
+                    row.put("playbackWindowStatus",playbackStatus?:"OBSERVED_ADVANCING")
+                    val result=if(!row.optBoolean("matchedRoute"))"INCONCLUSIVE_ROUTE"
+                        else if(playbackStatus!=null)playbackStatus
+                        else if(mode!=PlanRProductionProfile.STANDARD&&!baselineQualified)"INCONCLUSIVE_BASELINE"
+                        else when(mode){
                         PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3,
                         PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->
                             if(steadyDelta.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L&&row.optLong("failed")==0L)
@@ -431,9 +443,16 @@ internal object PlanRProductionBenchmark {
                             if(steadyDelta.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES"
                             else if(startupNetwork.optLong("rangeAssemblies")>0)"MEASURED_STARTUP_ONLY"
                             else "INCONCLUSIVE_RANGE"
-                        PlanRProductionProfile.STANDARD->if(row.optLong("bytes")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
-                        else->if(row.optLong("fetchGroups")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
+                        PlanRProductionProfile.STANDARD->PlanRBenchmarkQualification.evidenceStatus(
+                            steadyDelta.optLong("bytes"),startupNetwork.optLong("bytes"),"INCONCLUSIVE_CACHE")
+                        PlanRProductionProfile.NO_EARLY_INSPECTION->PlanRBenchmarkQualification.evidenceStatus(
+                            steadyDelta.optLong("fetchGroups")+steadyDelta.optLong("rollingGroups"),
+                            startupNetwork.optLong("fetchGroups")+startupNetwork.optLong("rollingGroups"),"INCONCLUSIVE_CACHE")
+                        else->PlanRBenchmarkQualification.evidenceStatus(
+                            steadyDelta.optLong("fetchGroups"),startupNetwork.optLong("fetchGroups"),"INCONCLUSIVE_CACHE")
                     }
+                    if(mode==PlanRProductionProfile.STANDARD)
+                        baselineQualified=result=="MEASURED"
                     publish(row.put("result",result))
                 }catch(error:Exception){
                     val incompleteOverlays=overlayWindow?.let{PlanROverlayEvidence.end(it)}

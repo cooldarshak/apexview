@@ -628,6 +628,23 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("--tests app.apexview.FeedSelectionBatchTest",workflow)
         self.assertIn("--tests app.apexview.PlanRWindowFrameAccumulatorTest",workflow)
 
+    def test_plan_r_rolling_inspection_and_qualified_comparison(self):
+        prefix="app/src/main/java/app/apexview/"
+        reader=contents(prefix+"tiled/CmafHttpReader.kt")
+        self.assertIn("validateClearFraming||validateContainerFraming",reader)
+        self.assertIn("if(validateClearFraming&&!speculative&&planRTrial!=null)",reader)
+        for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
+            capture=contents(prefix+"tiled/"+name)
+            self.assertIn("validateContainerFraming=true",capture)
+            self.assertIn("reports[index]=",capture)
+            self.assertIn("inspectors.withPermit",capture)
+            self.assertIn("trial?.rollingGroup(",capture)
+        benchmark=contents(prefix+"PlanRProductionBenchmark.kt")
+        self.assertIn("!baselineQualified",benchmark)
+        self.assertIn("PlanRBenchmarkQualification.playbackStatus(",benchmark)
+        self.assertIn('steadyDelta.optLong("bytes"),startupNetwork.optLong("bytes")',benchmark)
+        self.assertIn('steadyDelta.optLong("rollingGroups")',benchmark)
+
     def test_clear_and_protected_writers_remain_real_player_sources(self):
         session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
         clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")

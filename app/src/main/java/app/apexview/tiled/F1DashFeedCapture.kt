@@ -22,6 +22,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -420,6 +423,10 @@ internal class F1DashFeedCapture(
     ): List<String> {
         require(feeds.size == aligned.size)
         val owned = arrayOfNulls<ByteArray>(feeds.size)
+        val reports = arrayOfNulls<CmafBoxInspector.Report>(feeds.size)
+        val trial = app.apexview.PlanRProduction.current
+        val early = app.apexview.PlanRProduction.earlyInspection
+        val inspectors = Semaphore(2)
         val started = android.os.SystemClock.elapsedRealtime()
         val forecast = SpeculativeMemoryAdmission.process.beginForeground(
             SpeculativeMemoryAdmission.sourceForecast(feeds.size, MAX_MEDIA_FRAGMENT_BYTES))
@@ -430,11 +437,24 @@ internal class F1DashFeedCapture(
                 feeds.indices.map { index ->
                     async {
                         val feed = feeds[index]
-                        owned[index] = readBounded(
-                            feed, feed.index.getSegmentUrl(aligned[index].number),
-                            MAX_MEDIA_FRAGMENT_BYTES,
-                            if (archive) "archive media fragment" else "media fragment"
-                        )
+                        // Transfer the bytes to the indexed owner inside the
+                        // interruptible call, before coroutine cancellation can
+                        // discard a successfully returned buffer.
+                        runInterruptible {
+                            owned[index] = readBounded(
+                                feed, feed.index.getSegmentUrl(aligned[index].number),
+                                MAX_MEDIA_FRAGMENT_BYTES,
+                                if (archive) "archive media fragment" else "media fragment",
+                                mediaFraming=true
+                            )
+                        }
+                        if (early) inspectors.withPermit {
+                            runInterruptible {
+                                val init=initializationByLabel[feed.feed.label]
+                                    ?: throw PermanentCaptureException("Source initialization was not captured")
+                                reports[index]=CmafBoxInspector.inspect(requireNotNull(owned[index]),init.report)
+                            }
+                        }
                     }
                 }.awaitAll()
             }
@@ -448,7 +468,9 @@ internal class F1DashFeedCapture(
                     val init = initializationByLabel[feed.feed.label]
                         ?: throw PermanentCaptureException(
                             "${feed.feed.label}: source initialization was not captured")
-                    val report = CmafBoxInspector.inspect(bytes, init.report)
+                    // Same immutable bytes and exact initialization, no
+                    // skipped encryption, sample or cross-feed validation.
+                    val report = reports[index] ?: CmafBoxInspector.inspect(bytes, init.report)
                     if (report.errors.isNotEmpty() || report.initializationSegmentPresent ||
                         report.fragments.none { fragment ->
                             fragment.trackId == init.report.tracks
@@ -462,6 +484,7 @@ internal class F1DashFeedCapture(
                 }
             }
             val composeMs = android.os.SystemClock.elapsedRealtime() - composedStarted
+            trial?.rollingGroup(reports.count { it!=null })
             android.util.Log.i("ApexviewSingleDecoder",
                 "DASH_CMAF_CAPTURE feeds=${feeds.size} protection=CBCS " +
                 "archive=$archive ioParallel=true compositionWorker=BELOW_UI_PRIORITY " +
@@ -695,12 +718,13 @@ internal class F1DashFeedCapture(
         return null
     }
 
-    private suspend fun readBounded(
+    private fun readBounded(
         feed: LoadedFeed,
         range: androidx.media3.exoplayer.dash.manifest.RangedUri,
         maximumBytes: Int,
         kind: String,
-    ): ByteArray = withContext(Dispatchers.IO) {
+        mediaFraming:Boolean=false,
+    ): ByteArray {
         val dataSpec = DashUtil.buildDataSpec(
             feed.representation,
             feed.baseUrl,
@@ -708,13 +732,15 @@ internal class F1DashFeedCapture(
             0,
             emptyMap(),
         )
-        readDataSpec(dataSpec, maximumBytes, "${feed.feed.label} $kind")
+        return readDataSpec(dataSpec, maximumBytes, "${feed.feed.label} $kind", mediaFraming)
     }
 
     private fun readDataSpec(
-        dataSpec: DataSpec, maximumBytes: Int, context: String, onOpened: (Uri) -> Unit = {}
+        dataSpec: DataSpec, maximumBytes: Int, context: String, mediaFraming:Boolean=false,
+        onOpened: (Uri) -> Unit = {}
     ): ByteArray {
-        val response = reader.read(dataSpec, maximumBytes, verifyEnd = true)
+        val response = if(mediaFraming) reader.read(dataSpec,maximumBytes,verifyEnd=true,validateContainerFraming=true)
+            else reader.read(dataSpec, maximumBytes, verifyEnd = true)
         if (response.bytes.size < 8) {
             response.bytes.fill(0)
             throw PermanentCaptureException("$context is too small to contain a CMAF box")

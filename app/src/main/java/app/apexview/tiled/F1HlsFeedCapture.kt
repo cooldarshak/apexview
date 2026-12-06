@@ -525,6 +525,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             // Indexed owned storage ensures cancellation still zeroes successfully
             // fetched fragments when a different feed fails. Avoid serial I/O.
             val media = MutableList(selected.size) { ByteArray(0) }
+            val reports=arrayOfNulls<CmafBoxInspector.Report>(selected.size)
+            val trial=app.apexview.PlanRProduction.current
+            val early=app.apexview.PlanRProduction.earlyInspection
+            val inspectors=Semaphore(2)
             val fetchStartedMs = android.os.SystemClock.elapsedRealtime()
             var fetchMs = 0L
             var composeMs = 0L
@@ -535,10 +539,18 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 mapArchiveFeedsBounded(selected.indices.toList(), concurrency = 4) { index ->
                     coroutineContext.ensureActive()
                     val segment = segments[index]
-                    media[index] = reader.read(
-                        UriUtil.resolveToUri(playlists[index].baseUri, segment.url),
-                        MAX_MEDIA_BYTES, segment.byteRangeOffset, segment.byteRangeLength
-                    ).bytes
+                    runInterruptible {
+                        media[index] = reader.read(
+                            UriUtil.resolveToUri(playlists[index].baseUri, segment.url),
+                            MAX_MEDIA_BYTES, segment.byteRangeOffset, segment.byteRangeLength,
+                            validateContainerFraming=true
+                        ).bytes
+                    }
+                    if(early)inspectors.withPermit {
+                        runInterruptible {
+                            reports[index]=CmafBoxInspector.inspect(media[index],inits[index].report)
+                        }
+                    }
                 }
                 fetchMs = android.os.SystemClock.elapsedRealtime() - fetchStartedMs
                 // One bounded, read-only profile for every *real* selected rendition
@@ -546,7 +558,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 // Only structural metadata is logged, never media bytes, IVs or KIDs.
                 val fragmentProfiles = selected.indices.map { index ->
                     val initVideo = inits[index].report.tracks.singleOrNull { it.handler == "vide" }
-                    val profile = CmafBoxInspector.inspect(media[index], inits[index].report)
+                    val profile = reports[index] ?: CmafBoxInspector.inspect(media[index], inits[index].report)
                     val videoFragment = profile.fragments.singleOrNull {
                         it.trackId == initVideo?.trackId
                     }
@@ -650,7 +662,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 val composeStartedMs = android.os.SystemClock.elapsedRealtime()
                 stage = "video-fragment-clock"
                 if (mediaToArchiveOffsetUs == null) {
-                    val inspected = CmafBoxInspector.inspect(media.first(), inits.first().report)
+                    val inspected = fragmentProfiles.first()
                     if (inspected.errors.isNotEmpty()) {
                         throw PermanentCaptureException("${selected.first().feed.label}: initial CMAF media fragment failed structural inspection")
                     }
@@ -698,6 +710,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     }
                 }
                 composeMs = android.os.SystemClock.elapsedRealtime() - composeStartedMs
+                trial?.rollingGroup(reports.count{it!=null})
                 discontinuityGate.commit(labels, discontinuities, aligned.first().absoluteStartUs)
                 previousStartUs = aligned.first().absoluteStartUs
                 programmes = selected.indices.mapNotNull { index ->

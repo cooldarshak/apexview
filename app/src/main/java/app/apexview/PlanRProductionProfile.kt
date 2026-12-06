@@ -58,6 +58,8 @@ internal object PlanRProduction {
         private var rangeDeclined=0L
         private var fetchGroups=0L
         private var sourceCacheHits=0L
+        private var rollingGroups=0L
+        private var rollingEarlyInspectedFeeds=0L
         private val protocols=linkedMapOf<String,Long>()
         private val times=ArrayList<Long>()
         private val firstBytes=ArrayList<Long>()
@@ -93,6 +95,10 @@ internal object PlanRProduction {
         @Synchronized fun nativeFallback(){nativeFallbacks++}
         @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
         @Synchronized fun group(hits:Int){fetchGroups++;sourceCacheHits+=hits}
+        @Synchronized fun rollingGroup(earlyInspected:Int){
+            rollingGroups++
+            rollingEarlyInspectedFeeds+=earlyInspected.coerceAtLeast(0)
+        }
         private fun percentile(values:List<Long>,p:Double):Long{
             if(values.isEmpty())return -1
             val sorted=values.sorted()
@@ -110,6 +116,7 @@ internal object PlanRProduction {
             .put("nativeFallbacks",nativeFallbacks)
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
+            .put("rollingGroups",rollingGroups).put("rollingEarlyInspectedFeeds",rollingEarlyInspectedFeeds)
             .put("transferSampleCount",times.size).put("transferP50Ms",percentile(times,.50))
             .put("transferP95Ms",percentile(times,.95)).put("transferP99Ms",percentile(times,.99))
             .put("p99Qualified",times.size>=100).put("firstByteP50Ms",percentile(firstBytes,.50))
