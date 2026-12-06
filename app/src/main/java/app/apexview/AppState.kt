@@ -5226,6 +5226,24 @@ class AppState(
     }
 
     /** Start the protected one-decoder path for a normal Android TV live multiview session. */
+    /** A rolling live scene may remain visible only for its exact current
+     * source labels and unchanged ordinary programme owner. Its existing
+     * Media3 source has independent ownership of the published window. */
+    private fun canRetainLiveHost(contentId:Long,labels:List<String>):Boolean {
+        val host=protectedCompositionHost?:return false
+        val audio=protectedCompositionAudioMaster?:return false
+        return settings.decoderMode==DecoderMode.SINGLE&&protectedRollingSceneActive&&
+            !singleDecoderSceneActive&&composedArchiveOriginMs==null&&
+            protectedRollingScene?.sourceLabels==labels&&host in tiles&&audio in tiles&&
+            host!==audio&&host.contentId==contentId&&audio.contentId==contentId&&audio.audible&&
+            host.feed.hasRenderedFirstFrame&&host.feed.activeVideoDecoderCount==1&&
+            audio.feed.player.isCurrentMediaItemLive&&audio.feed.player.duration>0L&&
+            (audio.feed.player.duration-audio.feed.player.currentPosition) in 0L..LIVE_EDGE_MS&&
+            observedActiveVideoDecoders==1&&!archiveCompositionStarting&&compositionHandoffOwner==null&&
+            !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
+            !replayClipRunning&&!replayClipRequested
+    }
+
     private fun startTvLiveCompositionIfEligible(contentId: Long) {
         if (decoderMode == DecoderMode.MULTIPLE || !isTv || layoutMode == LayoutMode.TILE_TEST || layoutMode == LayoutMode.SINGLE_DECODER_TEST) return
         // Do not retire the existing decoder for a non-live or invalid request.
@@ -5244,8 +5262,10 @@ class AppState(
             tile.channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }
         if (labels.distinct().size != labels.size) return
-        // The replacement route is known to be applicable before retiring its predecessor.
-        if (protectedCompositionHost != null) stopProtectedCompositionPresentation()
+        // An exact live owner can keep its last verified window until the
+        // replacement is ready; incompatible routes retain explicit retirement.
+        if (protectedCompositionHost != null && !canRetainLiveHost(contentId,labels))
+            stopProtectedCompositionPresentation()
         logStitchingEngine(NativeStitchingSelection.Path.LIVE)
         startRealF1DashCapture(contentId, labels)
     }
@@ -5284,6 +5304,14 @@ class AppState(
             message = "Could not start F1 tile capture: selected feed URLs are not all available."
             return
         }
+        val retainLive=canRetainLiveHost(contentId,labels)
+        val previousScene=protectedRollingScene.takeIf{retainLive}
+        val retainedHost=protectedCompositionHost.takeIf{retainLive}
+        val retainedAudio=protectedCompositionAudioMaster.takeIf{retainLive}
+        val retainedFeed=retainedHost?.feed
+        val retainedAudioFeed=retainedAudio?.feed
+        if(protectedCompositionHost!=null&&!retainLive)
+            stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
         invalidateCompositionDiagnostic()
         val capture = F1DashFeedCapture(
             userAgent = userAgent,
@@ -5298,15 +5326,26 @@ class AppState(
         }
         val nativeRequestedAtStart=settings.nativeRustStitching&&!castingActive
         val selectedTiles = labels.mapNotNull { byLabel[it] }
-        val host = selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
-        val audioTile = selectedTiles.firstOrNull { it !== host && it.audible }
+        val host = retainedHost?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
+        val audioTile = retainedAudio?:selectedTiles.firstOrNull { it !== host && it.audible }
         if (audioTile != null && host.audible) setAudio(audioTile)
+        var composedPlaybackStarted=false
+        var liveReleaseStarted=false
+        var liveInstallAttempted=false
+        fun ownsRetainedLive()=retainLive&&!composedPlaybackStarted&&
+            protectedCompositionHost===retainedHost&&protectedRollingScene===previousScene&&
+            protectedCompositionAudioMaster===retainedAudio&&retainedHost?.feed===retainedFeed&&
+            retainedAudio?.feed===retainedAudioFeed&&retainedAudio?.audible==true&&
+            !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
+            !replayClipRunning&&!replayClipRequested
         val liveIdentity=selectedTiles.map{it.id to it.feed}
         val liveQualities=selectedTiles.map(::qualityFor)
         fun validateLiveSelection(){
             if(playbackWork.capture!==capture||tiles.filter{it.contentId==contentId}.map{it.id to it.feed}.toSet()!=liveIdentity.toSet()||
                 selectedTiles.map(::qualityFor)!=liveQualities||castingActive||castPlaybackHandedOff)
                 throw kotlinx.coroutines.CancellationException("Live composition superseded")
+            if(retainLive&&!composedPlaybackStarted&&!ownsRetainedLive())
+                throw kotlinx.coroutines.CancellationException("Retained live programme superseded")
         }
         val ordinaryFallback=selectedTiles.firstOrNull{it.audible&&it.feed.hasRenderedFirstFrame&&it.feed.activeVideoDecoderCount==1}
             ?.takeIf{observedActiveVideoDecoders==1&&protectedCompositionHost==null}
@@ -5320,8 +5359,34 @@ class AppState(
             android.util.Log.e("ApexviewSingleDecoder", "CAPTURE_RETIREMENT_UNVERIFIED replacementBlocked=true")
         }) {
             var lastMessage: String? = null
-            var composedPlaybackStarted = false
             var expandedVerifiedGeometry: Triple<Int, Int, Double>? = null
+            val preflightDeadline=android.os.SystemClock.elapsedRealtime()+30_000L
+            var firstFrameDeadline:Long?=null
+            fun recoverLiveOwner(){
+                if(playbackWork.capture!==capture)return
+                if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                if(compositionHandoffOwner===capture)compositionHandoffOwner=null
+                if(ownsRetainedLive()&&!liveInstallAttempted){
+                    // Release was either never attempted or targeted this exact
+                    // old owner. Only that owner may regain the video role.
+                    applyVideoBudget()
+                    retainedHost?.feed?.player?.playWhenReady=playing&&!browsing
+                    retainedAudio?.feed?.player?.playWhenReady=playing&&!browsing
+                    return
+                }
+                if(liveInstallAttempted||composedPlaybackStarted){
+                    if(protectedCompositionHost!=null)
+                        stopProtectedCompositionPresentation(keepSourceVideoDisabled=true)
+                    else host.feed.stopProtectedComposedPlayback(playWhenReady=false,enableVideo=false)
+                }
+                // Never admit another decoder while a different retired source
+                // still reports an active codec. The ordinary fallback policy
+                // selects only the sole actual owner, or the selected programme.
+                if(!resumeLocalSingleFallback(selectedTiles,audioTile)){
+                    selectedTiles.forEach{it.feed.player.playWhenReady=false}
+                    applyVideoBudget()
+                }
+            }
             val publication = app.apexview.tiled.RollingPublicationVersion()
             try{
                 validateLiveSelection()
@@ -5331,16 +5396,29 @@ class AppState(
                 }
                 while (true) {
                 validateLiveSelection()
+                if(!composedPlaybackStarted&&android.os.SystemClock.elapsedRealtime()>=preflightDeadline)
+                    throw IOException("Live composition did not produce a validated window before the preflight deadline")
+                if(composedPlaybackStarted){
+                    host.feed.problem?.let{throw IOException("Live composed playback failed: $it")}
+                    if(!browsing&&!host.feed.hasRenderedFirstFrame&&
+                        firstFrameDeadline?.let{android.os.SystemClock.elapsedRealtime()>=it}==true)
+                        throw IOException("Live composed decoder did not render a first frame")
+                    if(host.feed.hasRenderedFirstFrame)firstFrameDeadline=null
+                    if(observedActiveVideoDecoders>1)
+                        throw IOException("Live composition allocated more than one video decoder")
+                }
                 val snapshot = capture.captureNext(group, feeds)
                 validateLiveSelection()
+                snapshot.failure?.takeUnless{it.retryable}?.let{throw IOException(it.reason)}
                 if (playbackWork.capture === capture)
                     recordQualityOffers(selectedTiles, capture.offeredSourceDimensions)
                 // A waiting-for-next-fragment poll is NOT a new composed output.
                 // Compare the monotonic composed-publication count, never a
                 // timestamp that can repeat after a legitimate CMAF discontinuity.
                 // No media bytes are copied until the version advances.
-                val latestOutputVersion = if (!composedPlaybackStarted || snapshot.capturedFeeds > 0)
-                    ProtectedHevcLiveComposition.latestOutputVersion(group) else null
+                // A failed publication must be retried even if the next
+                // poll captures no new source segment.
+                val latestOutputVersion = ProtectedHevcLiveComposition.latestOutputVersion(group)
                 val outputWindow = if (publication.shouldPublish(latestOutputVersion))
                     acquireLocalCompositionWindow {
                         ProtectedHevcLiveComposition.outputWindow(group, shareNative = true)
@@ -5378,6 +5456,11 @@ class AppState(
                                 validateLiveSelection()
                                 compositionHandoffOwner=capture
                                 compositionReleaseGateOwner=capture
+                                liveReleaseStarted=true
+                                if(ownsRetainedLive()){
+                                    retainedHost?.feed?.player?.playWhenReady=false
+                                    retainedAudio?.feed?.player?.playWhenReady=false
+                                }
                                 selectedTiles.forEach{tile->tile.feed.setProtectedCompositionVideoRole(false,
                                     tile.w.toInt().coerceAtLeast(1),tile.h.toInt().coerceAtLeast(1))}
                                 val released=coroutineScope{selectedTiles.map{async{it.feed.awaitVideoDecoderRelease(2_500L)}}.awaitAll()}
@@ -5386,8 +5469,10 @@ class AppState(
                                     throw IOException("Live source decoder retirement was not confirmed")
                                 compositionReleaseGateOwner=null
                                 val installedAt = android.os.SystemClock.elapsedRealtime()
+                                liveInstallAttempted=true
                                 host.feed.installPreparedProtectedPlayback(prepared,
                                     playWhenReady = playing, validatePrepared = ::validateLiveSelection)
+                                firstFrameDeadline=installedAt+15_000L
                                 planRHostInstalledAtMs = installedAt
                                 planRHostGeneration++
                                 audioTile?.feed?.player?.playWhenReady = playing
@@ -5430,17 +5515,7 @@ class AppState(
                         if (!published) outputWindow.zero()
                         pssh?.fill(0)
                         if(playbackWork.capture!==capture)throw kotlinx.coroutines.CancellationException("Live publication superseded")
-                        if(!composedPlaybackStarted){
-                            // Do not start a second decoder if release/installation
-                            // was not acknowledged. Return control to explicit retry.
-                            if(observedActiveVideoDecoders==0&&ordinaryFallback!=null&&ordinaryFallback in tiles){
-                                singleDecoderFallbackTileId=ordinaryFallback?.id;applyVideoBudget()
-                                ordinaryFallback?.feed?.player?.playWhenReady=playing
-                            }
-                            singleDecoderFailure="Protected live handoff failed: ${error.javaClass.simpleName}"
-                            message=singleDecoderFailure
-                            return@launchCapture
-                        }
+                        if(!composedPlaybackStarted)throw error
                         message = "Protected composed playback: ${DiagnosticRedaction.redact(error.message.orEmpty()).take(180)}"
                     }
                 }
@@ -5457,7 +5532,17 @@ class AppState(
                     lastMessage = nextMessage
                 }
                 kotlinx.coroutines.delay(1_000)
-            }}finally{
+            }}catch(cancelled:kotlinx.coroutines.CancellationException){
+                if(liveReleaseStarted||liveInstallAttempted)recoverLiveOwner()
+                throw cancelled
+            }catch(error:Exception){
+                if(playbackWork.capture===capture){
+                    val reason=DiagnosticRedaction.redact(error.message?:error.javaClass.simpleName).take(220)
+                    recoverLiveOwner()
+                    singleDecoderFailure="Protected live playback failed: $reason"
+                    message=singleDecoderFailure
+                }
+            }finally{
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                 if(compositionHandoffOwner===capture)compositionHandoffOwner=null
                 if(playbackWork.capture===capture)archiveCompositionStarting=false

@@ -767,6 +767,23 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_live_replacement_retains_exact_owner_and_recovers_failed_install(self):
+        state=contents("app/src/main/java/app/apexview/AppState.kt")
+        policy=state.split("private fun canRetainLiveHost(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
+        self.assertIn("protectedRollingScene?.sourceLabels==labels",policy)
+        self.assertIn("audio.feed.player.isCurrentMediaItemLive",policy)
+        self.assertIn("observedActiveVideoDecoders==1",policy)
+        live=state.split("private fun startRealF1DashCapture(",1)[1].split("private fun showProtectedCompositionPresentation(",1)[0]
+        self.assertIn("protectedRollingScene===previousScene",live)
+        self.assertIn("retainedAudio?.feed===retainedAudioFeed",live)
+        self.assertIn("if(ownsRetainedLive()&&!liveInstallAttempted)",live)
+        self.assertLess(live.index("host.feed.prepareProtectedComposedPlayback"),live.index("liveReleaseStarted=true"))
+        self.assertLess(live.index("observedActiveVideoDecoders!=0"),live.index("liveInstallAttempted=true"))
+        self.assertIn("val latestOutputVersion = ProtectedHevcLiveComposition.latestOutputVersion(group)",live)
+        self.assertIn("preflightDeadline",live)
+        self.assertIn("firstFrameDeadline",live)
+        self.assertIn("recoverLiveOwner()",live)
+
     def test_plan_r_receiver_authorizes_before_retiring_existing_decoder(self):
         prefix="app/src/main/java/app/apexview/"
         receiver=contents(prefix+"cast/local/PitwallReceiverActivity.kt")
