@@ -113,10 +113,11 @@ internal object ProtectedHevcCmafSampleExtractor {
         validatedConfiguration: CmafBoxInspector.HevcConfiguration? = null,
         /** In-band discovery only. It never relaxes CBCS metadata/subsample checks. */
         discoverHev1ParameterSets: Boolean = false,
+        isCurrent: () -> Boolean = { true },
         onSample: (ExtractedFragmentInfo, ExtractedSample) -> Unit
     ): ExtractedFragmentInfo = visitSamples(
         initializationSegment, mediaFragment, sampleIndices, context, validatedConfiguration,
-        discoverHev1ParameterSets, onSample
+        discoverHev1ParameterSets, isCurrent, onSample
     )
 
     private fun visitSamples(
@@ -126,8 +127,13 @@ internal object ProtectedHevcCmafSampleExtractor {
         context: String,
         validatedConfiguration: CmafBoxInspector.HevcConfiguration? = null,
         discoverHev1ParameterSets: Boolean = false,
+        isCurrent: () -> Boolean = { true },
         onSample: (ExtractedFragmentInfo, ExtractedSample) -> Unit
     ): ExtractedFragmentInfo {
+        fun checkCurrent() {
+            if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected sample extraction superseded")
+        }
+        checkCurrent()
         require(initializationSegment.isNotEmpty()) { "$context: active init segment is empty" }
         require(mediaFragment.isNotEmpty()) { "$context: active media fragment is empty" }
         require(sampleIndices.isNotEmpty()) { "$context: no samples were selected for extraction" }
@@ -207,7 +213,9 @@ internal object ProtectedHevcCmafSampleExtractor {
             validatedConfiguration.parameterSetFingerprints == hevc.parameterSetFingerprints) {
             "$context: supplied HEVC parameter sets disagree with an already complete hvcC"
         }
+        checkCurrent()
         val mediaReport = CmafBoxInspector.inspect(mediaFragment, priorInitialization = initReport)
+        checkCurrent()
         require(mediaReport.errors.isEmpty()) {
             "$context: active media fragment is incomplete: " +
                 mediaReport.errors.joinToString("; ")
@@ -311,6 +319,7 @@ internal object ProtectedHevcCmafSampleExtractor {
         val info = ExtractedFragmentInfo(pairedTrack, fragment, timescale, baseDecodeTime)
         try {
             sampleIndices.sorted().forEach { index ->
+                checkCurrent()
                 val range = ranges[index]
                 val sampleBytes = mediaFragment.copyOfRange(range.offset, range.offset + range.size)
                 val temporary = ExtractedSample(index, sampleBytes, selectedIvs.remove(index))

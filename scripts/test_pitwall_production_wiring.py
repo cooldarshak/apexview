@@ -767,6 +767,27 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
+    def test_plan_r_exact_cast_load_admission_and_extraction_cancellation(self):
+        prefix="app/src/main/java/app/apexview/"
+        state=contents(prefix+"AppState.kt")
+        for begin,end in [
+            ("private fun loadLocalCastMedia(","private fun handOffCastPlayback("),
+            ("private fun loadLocalBakedCast(","private fun loadGoogleBakedCast("),
+            ("private fun prepareDirectCast(","private fun directCastScene("),
+            ("private fun loadNativeComposedCast(","private fun sendLocalCastScene(")]:
+            part=state.split(begin,1)[1].split(end,1)[0]
+            self.assertLess(part.index("link.sendPlaybackLoad(body,"),part.index("localLoadId = nextLoadId"))
+        direct=state.split("private fun prepareDirectCast(",1)[1].split("private fun directCastScene(",1)[0]
+        self.assertLess(direct.index("link.sendPlaybackLoad(body,"),direct.index("castResources.retireNative()"))
+        connection=contents(prefix+"cast/local/FcastConnection.kt")
+        self.assertIn("if (outgoing.trySend(Outbound(packets)).isSuccess) return true",connection)
+        rolling=state.split("fun retainRollingFallback()",1)[1].split("var lastSnapshot:",1)[0]
+        self.assertIn("audioMaster.feed.player.playWhenReady=mayPlay",rolling)
+        extractor=contents(prefix+"tiled/ProtectedHevcCmafSampleExtractor.kt")
+        self.assertIn("sampleIndices.sorted().forEach { index ->\n                checkCurrent()",extractor)
+        protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
+        self.assertIn("validatedConfiguration = hevc,\n                isCurrent = isCurrent",protected)
+
     def test_plan_r_cancelled_writers_and_versioned_rolling_publication(self):
         prefix="app/src/main/java/app/apexview/"
         writer=contents(prefix+"tiled/ProtectedHevcCmafFragmentWriter.kt")

@@ -20,6 +20,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FcastProtocolTest {
+    @Test fun rejectedOrClosedPlaybackLoadCannotBeReportedAsAdmitted() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val link = FcastConnection(scope, Socket(), {}, {})
+        try {
+            // An unstarted writer is intentionally not draining the bounded queue.
+            repeat(32) { assertTrue(link.sendPlaybackLoad(JSONObject().put("time", it), playing = false)) }
+            assertFalse(link.sendPlaybackLoad(JSONObject(), playing = true))
+            assertFalse(link.sendPlaybackLoad(JSONObject(), playing = false))
+        } finally { link.close(); scope.cancel() }
+    }
+
     @Test fun readsPublishedLittleEndianSeekAndBodylessPauseEvenWhenTcpSplitsEveryByte() {
         val bytes = byteArrayOf(13, 0, 0, 0, 5) + "{\"time\":120}".toByteArray() + byteArrayOf(1, 0, 0, 0, 2)
         val fragmented = object : InputStream() {

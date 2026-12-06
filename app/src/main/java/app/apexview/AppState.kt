@@ -920,18 +920,18 @@ class AppState(
     ) {
         val link = localConnection ?: throw IOException("TV disconnected during preparation")
         val time = castFramePositionMs.coerceAtLeast(0L)
-        localLoadId = java.util.UUID.randomUUID().toString()
-        android.util.Log.i("PitwallCast", "CAST_RELAY_LOAD id=$localLoadId relay=${relay.diagnosticRelayId} route=PITWALL_ARCHIVE")
-        castSceneConfirmed = false
-        remoteCastClock.update(time, playing, playbackSpeed, relay.session.durationUs / 1000)
-        link.send(app.apexview.cast.local.FcastProtocol.PLAY, JSONObject()
+        val nextLoadId = java.util.UUID.randomUUID().toString()
+        val body = JSONObject()
             .put("container", "application/x-mpegURL").put("url", relay.googleCastMediaUrl)
             .put("time", time / 1000.0).put("speed", playbackSpeed).put("volume", if (mutedAll) 0 else 1)
             .put("metadata", JSONObject().put("type", 0).put("title", "Pitwall TV")
-                .put("custom", JSONObject().put("pitwallScene", scene).put("playbackId", localLoadId))))
-        if (!playing) link.send(app.apexview.cast.local.FcastProtocol.PAUSE)
+                .put("custom", JSONObject().put("pitwallScene", scene).put("playbackId", nextLoadId)))
+        if (!link.sendPlaybackLoad(body, playing)) throw IOException("TV rejected playback load")
+        localLoadId = nextLoadId
+        android.util.Log.i("PitwallCast", "CAST_RELAY_LOAD id=$localLoadId relay=${relay.diagnosticRelayId} route=PITWALL_ARCHIVE")
+        castSceneConfirmed = false
+        remoteCastClock.update(time, playing, playbackSpeed, relay.session.durationUs / 1000)
         castStatus = "Waiting for the TV's first rendered frame…"; message = castStatus
-        startCastSceneUpdates(relay)
     }
     private fun handOffCastPlayback(googlePositionMs: Long? = null, googleDurationMs: Long? = null) {
         if (!castPlaybackHandedOff) castSourceWallClockBaseMs = leaderTile()?.feed?.let { feed ->
@@ -1358,6 +1358,7 @@ class AppState(
                 if (castTiles.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != requestedHeights)
                     throw kotlinx.coroutines.CancellationException("Cast source quality changed during preparation")
                 castResources.ensureReplacementCapacity()
+                if (localChosen) loadLocalCastMedia(requireNotNull(relay), requireNotNull(layout))
                 castResources.retireBaked()
                 castResources.retireArchive(relay)
                 castResources.retireNative()
@@ -1367,8 +1368,10 @@ class AppState(
                     else "Casting ${session.sourceDisplayHeight}p sources. This build uses the standard receiver, which shows the encoded grid; the phone layout needs the registered Pitwall receiver."
                 message = castStatus
                 castTiles.forEach { it.feed.setAudible(false) }
-                if (localChosen) loadLocalCastMedia(requireNotNull(relay), requireNotNull(layout))
-                else loadGoogleCastMedia(requireNotNull(relay), layout)
+                if (localChosen) {
+                    castStatus = "Waiting for the TV's first rendered frame…"; message = castStatus
+                    startCastSceneUpdates(requireNotNull(relay))
+                } else loadGoogleCastMedia(requireNotNull(relay), layout)
             } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                 if (relay != null && castRelay === relay) releaseCastRelay()
                 castResources.closeArchiveSession(relay)
@@ -1510,10 +1513,11 @@ class AppState(
                 android.util.Log.i("PitwallCast", "BAKED_CAST_READY feeds=${castTiles.size} " +
                     "picture=${next.width}x${next.height} sourceDecoder=${host.activeVideoDecoderName} " +
                     "audio=AAC liveHls=true senderMode=BAKED_PRODUCER visibleVideoRequested=false")
+                if (originalLocal) loadLocalBakedCast(next)
                 castResources.retireArchive()
                 castResources.retireNative()
                 directCast = null
-                if (originalLocal) loadLocalBakedCast(next) else loadGoogleBakedCast(next)
+                if (!originalLocal) loadGoogleBakedCast(next)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 if (session != null && bakedCastSession === session) bakedCastSession = null
                 castResources.closeBakedSession(session)
@@ -1549,15 +1553,17 @@ class AppState(
 
     private fun loadLocalBakedCast(session: app.apexview.cast.BakedCastLiveSession) {
         val link = localConnection ?: throw IOException("Pitwall receiver disconnected")
-        localLoadId = java.util.UUID.randomUUID().toString()
-        android.util.Log.i("PitwallCast", "CAST_RELAY_LOAD id=$localLoadId relay=${session.diagnosticRelayId} route=PITWALL_BAKED")
-        castSceneConfirmed = false
-        link.send(app.apexview.cast.local.FcastProtocol.PLAY, JSONObject()
+        val nextLoadId = java.util.UUID.randomUUID().toString()
+        val body = JSONObject()
             .put("container", "application/x-mpegURL").put("url", session.url)
             .put("time", 0).put("speed", playbackSpeed).put("volume", if (mutedAll) 0 else 1)
             .put("metadata", JSONObject().put("type", 0).put("title", "Pitwall TV baked live scene")
                 .put("custom", JSONObject().put("pitwallScene", bakedCastScene(session))
-                    .put("pitwallBaked", true).put("playbackId", localLoadId))))
+                    .put("pitwallBaked", true).put("playbackId", nextLoadId)))
+        if (!link.sendPlaybackLoad(body, playing = true)) throw IOException("TV rejected playback load")
+        localLoadId = nextLoadId
+        android.util.Log.i("PitwallCast", "CAST_RELAY_LOAD id=$localLoadId relay=${session.diagnosticRelayId} route=PITWALL_BAKED")
+        castSceneConfirmed = false
         castStatus = "Streaming one baked video and commentary track to Pitwall Cast…"
         message = castStatus
     }
@@ -1855,19 +1861,21 @@ class AppState(
         val state = app.apexview.cast.DirectCastRoute(tile.id, tile.contentId, channel, tile.feed.sourceStream.profileLabel)
         val scene = directCastScene(state) ?: run { message = "Keep the phone player open until its layout is ready."; return }
         val target = castFramePositionMs
+        val link = localConnection ?: run { message = "TV disconnected during preparation."; return }
         castResources.ensureReplacementCapacity()
+        val nextLoadId = java.util.UUID.randomUUID().toString()
+        val custom = JSONObject().put("pitwallDirect", true).put("pitwallScene", scene).put("playbackId", nextLoadId)
+            .put("pitwallLicense", app.apexview.cast.local.ReceiverLicenseRequest(tile.contentId, listOf(channel), channel).encode())
+            .apply { if (localDirectQualitySupported) put("pitwallQualityHeight", qualityFor(tile).targetHeight) }
+        val body = JSONObject().put("container", "application/dash+xml")
+            .put("time", target / 1000.0).put("speed", playbackSpeed).put("volume", if (mutedAll) 0 else 1)
+            .put("metadata", JSONObject().put("type", 0).put("title", "Pitwall TV").put("custom", custom))
+        if (!link.sendPlaybackLoad(body, playing)) { message = "TV rejected playback load."; return }
         castResources.retireBaked()
         castResources.retireNative()
         castResources.retireArchive()
-        directCast = state; localLoadId = java.util.UUID.randomUUID().toString(); castSceneConfirmed = false
+        directCast = state; localLoadId = nextLoadId; castSceneConfirmed = false
         remoteCastClock.update(target, playing && reconnectingDirect == null, playbackSpeed, durationMs)
-        val custom = JSONObject().put("pitwallDirect", true).put("pitwallScene", scene).put("playbackId", localLoadId)
-            .put("pitwallLicense", app.apexview.cast.local.ReceiverLicenseRequest(tile.contentId, listOf(channel), channel).encode())
-            .apply { if (localDirectQualitySupported) put("pitwallQualityHeight", qualityFor(tile).targetHeight) }
-        localConnection?.send(app.apexview.cast.local.FcastProtocol.PLAY, JSONObject().put("container", "application/dash+xml")
-            .put("time", target / 1000.0).put("speed", playbackSpeed).put("volume", if (mutedAll) 0 else 1)
-            .put("metadata", JSONObject().put("type", 0).put("title", "Pitwall TV").put("custom", custom)))
-        if (!playing) localConnection?.send(app.apexview.cast.local.FcastProtocol.PAUSE)
         castStatus = "The TV is opening its own authorized HD channel. Waiting for its first frame…"; message = castStatus
         castSceneJob?.cancel()
         castSceneJob = scope.launch {
@@ -2099,20 +2107,22 @@ class AppState(
         val channels = selected.map { requireNotNull(it.channel.channelId) }
         val audible = selected.firstOrNull { it.audible } ?: selected.first()
         val license = app.apexview.cast.local.ReceiverLicenseRequest(selected.first().contentId, channels, requireNotNull(audible.channel.channelId))
-        localLoadId = java.util.UUID.randomUUID().toString(); castSceneConfirmed = false
-        android.util.Log.i("PitwallCast", "CAST_RELAY_LOAD id=$localLoadId relay=${session.diagnosticRelayId} route=PITWALL_COMPOSED")
-        remoteCastClock.update(targetMs, playing, playbackSpeed, session.durationMs)
-        val custom = JSONObject().put("pitwallScene", layout).put("playbackId", localLoadId)
+        val link = localConnection ?: throw IOException("TV disconnected during preparation")
+        val nextLoadId = java.util.UUID.randomUUID().toString()
+        val custom = JSONObject().put("pitwallScene", layout).put("playbackId", nextLoadId)
             .put("pitwallAudio", session.selectedAudioIndex)
             .put("pitwallStream", JSONObject().put("originMs", session.originMs).put("durationMs", session.durationMs).put("live", session.live).apply {
                 session.phoneWindowStartMs?.let { put("wallClockBaseMs", it) }
             })
         if (session.protectedOutput) custom.put("pitwallLicense", license.encode())
-        localConnection?.send(app.apexview.cast.local.FcastProtocol.PLAY, JSONObject()
+        val body = JSONObject()
             .put("container", "application/dash+xml").put("url", session.mediaUrl).put("time", targetMs / 1000.0)
             .put("speed", playbackSpeed).put("volume", if (mutedAll) 0 else 1)
-            .put("metadata", JSONObject().put("type", 0).put("title", "Pitwall TV").put("custom", custom)))
-        if (!playing) localConnection?.send(app.apexview.cast.local.FcastProtocol.PAUSE)
+            .put("metadata", JSONObject().put("type", 0).put("title", "Pitwall TV").put("custom", custom))
+        if (!link.sendPlaybackLoad(body, playing)) throw IOException("TV rejected playback load")
+        localLoadId = nextLoadId; castSceneConfirmed = false
+        android.util.Log.i("PitwallCast", "CAST_RELAY_LOAD id=$localLoadId relay=${session.diagnosticRelayId} route=PITWALL_COMPOSED")
+        remoteCastClock.update(targetMs, playing, playbackSpeed, session.durationMs)
         castStatus = "TV is authorizing its licence and preparing one decoder. Waiting for its first frame…"; message = castStatus
     }
     private fun sendLocalCastScene(model: JSONObject) {
@@ -4537,6 +4547,11 @@ class AppState(
         fun retainRollingFallback():Boolean{
             if(retainedRolling&&protectedCompositionHost===host&&protectedCompositionAudioMaster===audioMaster&&host in tiles&&audioMaster in tiles){
                 applyVideoBudget()
+                val mayPlay=ArchiveBufferPolicy.audioMayPlay(playing,
+                    host.feed.player.playbackState==Player.STATE_READY,composedArchiveFillingBuffer)
+                audioMaster.feed.player.playWhenReady=mayPlay
+                host.feed.player.playWhenReady=playing&&pressurePausedFeed!==host.feed&&
+                    !composedArchiveFillingBuffer&&audioMaster.feed.player.playbackState==Player.STATE_READY
                 selectedTiles.filter{it!==host&&it!==audioMaster}.forEach{it.feed.player.playWhenReady=false}
                 return true
             }

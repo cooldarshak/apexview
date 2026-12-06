@@ -111,6 +111,19 @@ internal class FcastConnection(
             finish("CONTROL_QUEUE_FULL")
         }
     }
+    /** Admit LOAD and its initial paused intent together. This confirms only
+     * local queue acceptance, never receiver preparation or first frame. */
+    fun sendPlaybackLoad(body: JSONObject, playing: Boolean): Boolean {
+        if (closed.get()) return false
+        val packets = buildList {
+            add(FcastProtocol.Packet(FcastProtocol.PLAY, body))
+            if (!playing) add(FcastProtocol.Packet(FcastProtocol.PAUSE, null))
+        }
+        if (outgoing.trySend(Outbound(packets)).isSuccess) return true
+        finish("CONTROL_QUEUE_FULL")
+        return false
+    }
+
     /** Clock probes are optional telemetry, not essential control. A slow
      * connection may drop one probe without disconnecting video or occupying
      * all control slots. Ordinary timing batches remain atomic and ordered. */

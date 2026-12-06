@@ -723,7 +723,8 @@ internal object ProtectedHevcLiveComposition {
                 mediaFragment = bytes,
                 sampleIndices = selectedIndices,
                 context = "F1 protected feed " + state.label,
-                validatedConfiguration = hevc
+                validatedConfiguration = hevc,
+                isCurrent = isCurrent
             ) { fragmentInfo, sample ->
                 requireCaptureCurrent(isCurrent)
                 if (visited == 0) {
