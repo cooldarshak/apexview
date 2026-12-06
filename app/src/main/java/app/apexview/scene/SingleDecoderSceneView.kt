@@ -225,6 +225,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     @Volatile private var castSession: BakedCastLiveSession? = null
     private var castVideoTarget: BakedCastGpuCapture.VideoTarget? = null
     private var castVideoSurface = EGL14.EGL_NO_SURFACE
+    private var clearPresentation:app.apexview.HudPresentationProbe?=null
+    private var presentationAttempted=false
+    private var presentationSequence=0L
 
     /**
      * The independent encoder receives one rendered clear scene on demand.
@@ -279,6 +282,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     }
 
     private fun drawBakedCastVideo(target: BakedCastGpuCapture.VideoTarget) {
+        submitBakedCastVideo(target,System.nanoTime()+80_000_000L)
+    }
+
+    private fun submitBakedCastVideo(target:BakedCastGpuCapture.VideoTarget,deadlineNs:Long){
         if (!gl.post {
             if (target.closed) return@post
             try {
@@ -309,8 +316,21 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 GLES20.glViewport(0, 0, target.width, target.height)
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                val sampledAt = drawVideo(model)
-                check(asyncInput == null || sampledAt > 0L) { "Clear Cast source epoch has no current frame" }
+                val independent=asyncInput
+                val sampledAt=if(independent!=null){
+                    val sampled=independent.trySample(transform){drawVideoGl(model)}
+                    if(sampled==null||sampled<=0L){
+                        // A new decoder image owns priority. Do not post a
+                        // cleared buffer or extend the old GPU sampling fence.
+                        // This retry remains inside the existing frame request.
+                        if(System.nanoTime()>=deadlineNs||!gl.postDelayed({
+                            if(!target.closed&&castVideoTarget===target)submitBakedCastVideo(target,deadlineNs)
+                        },2L))throw IllegalStateException("Clear Cast texture latch did not become ready")
+                        return@post
+                    }
+                    sampled
+                }else{drawVideoGl(model);0L}
+                check(independent==null||sampledAt>0L)
                 check(EGL14.eglSwapBuffers(display, output)) { "Clear Cast video output swap failed" }
                 castVideoSubmissions++
                 val now = System.nanoTime()
@@ -906,11 +926,30 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 else{drawVideoGl(model);0L}
             }
         } finally { Trace.endSection() }
+        // Only the authorized clear local window, never protected video or
+        // an encoder target. EGL timestamp availability is device-dependent.
+        if(app.apexview.DiagnosticLogs.recording&&!presentationAttempted&&!producerOnly){
+            presentationAttempted=true
+            val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
+            if("EGL_ANDROID_get_frame_timestamps" in extensions&&EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
+                if(app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)==1L){
+                    clearPresentation=app.apexview.HudPresentationProbe(graphicsOwnerId,
+                        nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
+                        query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
+                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))})
+                }else EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
+            }
+            EGL14.eglGetError()
+        }
+        val presentProbe=clearPresentation.takeIf{app.apexview.DiagnosticLogs.recording&&!producerOnly&&hasFrame&&(asyncInput==null||sampledAt>0L)}
+        val presentId=presentProbe?.beforeSwap()
         val swapStarted = System.nanoTime()
         Trace.beginSection("PitwallEglSwap")
         try { check(EGL14.eglSwapBuffers(display, window)) { "Scene output swap failed" } }
+        catch(failure:Exception){presentProbe?.failedSwap();throw failure}
         finally { Trace.endSection() }
         val swapCompleted = System.nanoTime()
+        presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledAt,surfaceEpoch,null))
         observeLocalBuffer()
         val independent = asyncInput != null
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L)
@@ -938,6 +977,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         }
         val now = System.nanoTime()
         if (now - lastLogNs >= 5_000_000_000L) {
+            clearPresentation?.let{probe->
+                probe.poll();val present=probe.take()
+                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP")
+            }
             drainAsyncStats()
             if (asyncInput != null) Log.i("PitwallGraphics",
                 "SCENE_ASYNC_FENCE_WAIT owner=$graphicsOwnerId waits=$asyncFenceWaits " +
@@ -1027,13 +1070,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             lastLogNs = now
         }
         return DrawTiming(swapStarted - drawStarted, swapCompleted - swapStarted, newAsyncVideo)
-    }
-
-    private fun drawVideo(model: VideoScene): Long {
-        val independent = asyncInput
-        if (independent != null) return independent.sample(transform) { drawVideoGl(model) }
-        drawVideoGl(model)
-        return 0L // Same-context path uses existing frame-demand accounting.
     }
 
     private fun drawVideoGl(model: VideoScene) {
@@ -1140,6 +1176,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     window != EGL14.EGL_NO_SURFACE &&
                     EGL14.eglMakeCurrent(display, window, window, contextGl)
             }
+            if(canDeleteGlObjects)steps.run("clear-presentation"){clearPresentation?.close()}
+            clearPresentation=null;presentationAttempted=false;presentationSequence=0L
             if (canDeleteGlObjects) {
                 steps.run("gl-program") { if (program != 0) GLES20.glDeleteProgram(program) }
                 steps.run("gl-texture") { if (texture != 0 && latchRetired) GLES20.glDeleteTextures(1, intArrayOf(texture), 0) }

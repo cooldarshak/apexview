@@ -82,18 +82,21 @@ internal class NativeComposedCastSession(
     var height = 0
         private set
     val ready get() = geometry != null
+    @Volatile private var replayCoverage:CmafWindowTiming?=null
+    fun coversReplayClock(positionMs:Long):Boolean=if(live)false else
+        replayCoverage?.let{app.apexview.cast.PreparedCastClock.covers(it.startUs,it.endUs,positionMs,durationMs)}==true
     var protectedOutput = true
         private set
     init {
         ProtectedHevcLiveComposition.selectFeeds(group, sourceLabels, fullPictures = true,
             castNativeHeader = true, nativeHeaderRequested = nativeRequested, nativeContext = nativeContext)
     }
-    suspend fun update(phoneClockMs: Long): F1DashFeedCapture.Snapshot = withContext(Dispatchers.IO) {
+    suspend fun update(phoneClockMs: Long,preparation:Boolean=false): F1DashFeedCapture.Snapshot = withContext(Dispatchers.IO) {
       gate.withLock {
         check(!closed)
         // Preference changes are applied at a complete validated publication boundary.
         ProtectedHevcLiveComposition.updateCastNativeHeaderPreference(group, nativeRequested)
-        val ahead = if (captured) 12_000 else 0L
+        val ahead = if (captured&&!preparation) 12_000 else 0L
         val snapshot = if (live && startAtLiveEdge && !captured) capture.captureNext(group, feeds)
             else if (live) capture.captureLiveAtPosition(group, feeds,
                 (phoneClockMs - dashClockOffsetMs + ahead).coerceAtLeast(0), (phoneClockMs - hlsClockOffsetMs + ahead).coerceAtLeast(0))
@@ -181,6 +184,12 @@ internal class NativeComposedCastSession(
                     }
                 }}.awaitAll()
             }
+            val nextCoverage=if(!live){
+                val timing=requireNotNull(CmafWindowTiming.from(window.fragments))
+                val first=window.fragments.first()
+                val shift=Math.subtractExact(Math.multiplyExact(originMs,1000L),CmafWindowTiming.ticksToUs(pto,first.timescale))
+                timing.shifted(shift)
+            }else null
             val video = ProtectedHevcComposedDashPackageBuilder.build(window, pssh, pto, ast,
                 clearOutput = capture.clearOutput, takeOwnership = true)
             packaged = video
@@ -194,6 +203,7 @@ internal class NativeComposedCastSession(
             check(!closed); coroutineContext.ensureActive()
             publication.publish(relay); packaged = null
             selectableAudioIndices = audioTracks.filterValues { it.latestSourceUs == sourceUs }.keys.toSet()
+            replayCoverage=nextCoverage
             geometry = shape; width = video.width; height = video.height
             protectedOutput = !capture.clearOutput || audioTracks.values.any { it.encrypted }
             captured = true

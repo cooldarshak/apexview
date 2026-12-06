@@ -15,3 +15,11 @@ Build 1076 passed both selected Android JVM and native correctness jobs. For the
 The three new Rust HTTP profiles are distinct from OkHttp and Cronet. Only a real native response with the requested negotiated protocol counts. Unsupported proxy or other ineligible requests retain existing handling and fallback is visible; TLS errors are not bypassed. The clear cold progressive candidate uses an advertised rate as a speculative hint, verifies actual sample rate, geometry and exact init/media bytes, and cannot publish an unverified fragment. Standard stays default. Source compilation and physical acceptance are not yet established.
 
 The native streamed output reservation remains held until final publication/wipe. Failed stages retain their report and attempt standard playback recovery before continuing if the selected workload remains unchanged. No measured latency claim is made before the device runs.
+
+Protected replay now prepublishes the validated replacement source before releasing the sole video decoder. The existing DRM session manager and actual frozen clock are preserved. Device-specific effects require actual replay testing.
+
+### Real live and Cast observation
+
+Settings or Layout > Diagnostics > Observe actual playback records 60 seconds of real playback, including user-controlled transitions, without changing playback. If Shizuku is already connected, the explicit FrameTimeline option starts the existing system trace as a separate export. The JSON identifies receiver loads and local decoder observations, not receiver physical scanout; match the trace/layer on the actual device. Unlike the fixed replay profiles this is an observation, not a matched latency comparison. No synthetic media is used.
+
+Clear local scene timestamps are collected only where the EGL compositor extension actually works. Baked Cast yields to waiting decoder images and retries within its existing frame deadline instead of replacing a pending GPU fence. No unsupported timestamp is treated as a physical pass.

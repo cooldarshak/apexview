@@ -1249,73 +1249,85 @@ class FeedPlayer(
      * Reuses this FeedPlayer's ExoPlayer, renderer, output Surface, DRM manager and F1-token-bearing
      * license callback. Other selected FeedPlayers remain audio-only.
      */
-    internal suspend fun startProtectedComposedPlayback(
-        window: ProtectedHevcLiveComposition.OutputWindow,
-        widevinePssh: ByteArray?,
-        clearOutput: Boolean = false,
-        startPositionMs: Long? = null,
-        playWhenReady: Boolean = true,
-        validatePrepared: () -> Unit = {},
-    ) {
-        val nextSource = ProtectedHevcLiveDashSource(clearOutput)
-        var publisherStarted = false
-        val previous = protectedLiveDashSource
-        var handoffInstalled = false
-        try {
-            // DASH package verification and CBCS resource publication can scan
-            // tens of MB. Never execute them on Media3's/UI application looper.
-            // ProtectedHevcLiveDashSource serializes publish/release, while all
-            // ExoPlayer calls remain on this coroutine's original main thread.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                publisherStarted = true
-                nextSource.publish(window, widevinePssh)
-            }
-            // The expensive IO publication suspended the main coroutine.
-            // Revalidate the caller's exact selection before taking the
-            // Media3 host or replacing a source on the application looper.
-            validatePrepared()
-            firstFrameRendered = false
-            error = null
-            problem = null
-            val mediaItem = MediaItem.Builder()
-                .setUri(Uri.parse(PROTECTED_COMPOSED_MANIFEST_URI))
-                .setMimeType(MimeTypes.APPLICATION_MPD)
-                .build()
-            val mediaSource = sourceAllocations.source(DashMediaSource.Factory(nextSource.dataSourceFactory())
-                .setDrmSessionManagerProvider { drmManager }
-                .createMediaSource(mediaItem), Media3SourceAllocationLedger.Kind.PROTECTED_COMPOSED)
+    /**
+     * A fully validated, decoder-free DASH source. The only transfer of this
+     * owner occurs on the main looper at the decoder ownership boundary.
+     * Preparing it while the old picture is visible removes package building
+     * and native resource publication from the frozen handoff interval.
+     */
+    internal class PreparedProtectedPlayback(private var source:ProtectedHevcLiveDashSource?):AutoCloseable{
+        fun take():ProtectedHevcLiveDashSource=checkNotNull(source).also{source=null}
+        override fun close(){val owned=source;source=null;owned?.release()}
+    }
 
-            protectedLiveDashSource = nextSource
-            outputCadence.composedSingle = true
-            videoSuppressedByProtectedComposition = false
-            videoOn = !remotePlaybackSuspended
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, remotePlaybackSuspended)
-                .build()
-            if (startPositionMs == null) player.setMediaSource(mediaSource)
-            else player.setMediaSource(mediaSource, startPositionMs)
-            player.playWhenReady = playWhenReady && !remotePlaybackSuspended
+    internal suspend fun prepareProtectedComposedPlayback(
+        window:ProtectedHevcLiveComposition.OutputWindow,widevinePssh:ByteArray?,
+        clearOutput:Boolean=false,
+    ):PreparedProtectedPlayback{
+        val source=ProtectedHevcLiveDashSource(clearOutput)
+        var publisherStarted=false
+        try{
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                publisherStarted=true
+                source.publish(window,widevinePssh)
+            }
+            return PreparedProtectedPlayback(source)
+        }catch(error:Throwable){
+            if(!publisherStarted)window.zero()
+            try{source.release()}catch(retirement:Throwable){if(retirement!==error)error.addSuppressed(retirement)}
+            throw error
+        }finally{widevinePssh?.fill(0)}
+    }
+
+    internal fun installPreparedProtectedPlayback(
+        prepared:PreparedProtectedPlayback,startPositionMs:Long?=null,
+        playWhenReady:Boolean=true,validatePrepared:()->Unit={},
+    ){
+        validatePrepared()
+        val nextSource=prepared.take()
+        val previous=protectedLiveDashSource
+        var handoffInstalled=false
+        try{
+            firstFrameRendered=false;error=null;problem=null
+            val mediaItem=MediaItem.Builder()
+                .setUri(Uri.parse(PROTECTED_COMPOSED_MANIFEST_URI))
+                .setMimeType(MimeTypes.APPLICATION_MPD).build()
+            val mediaSource=sourceAllocations.source(DashMediaSource.Factory(nextSource.dataSourceFactory())
+                .setDrmSessionManagerProvider{drmManager}
+                .createMediaSource(mediaItem),Media3SourceAllocationLedger.Kind.PROTECTED_COMPOSED)
+            protectedLiveDashSource=nextSource
+            outputCadence.composedSingle=true
+            videoSuppressedByProtectedComposition=false
+            videoOn=!remotePlaybackSuspended
+            player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,remotePlaybackSuspended).build()
+            if(startPositionMs==null)player.setMediaSource(mediaSource)
+            else player.setMediaSource(mediaSource,startPositionMs)
+            player.playWhenReady=playWhenReady&&!remotePlaybackSuspended
             player.prepare()
-            handoffInstalled = true
-            parkedForArchive = false
+            handoffInstalled=true
+            parkedForArchive=false
             updateMemoryOwner()
-            // Retire only after the new Media3 source was successfully installed.
             previous?.release()
-        } catch (error: Throwable) {
-            // If cancellation happens before the IO block starts, publish() never
-            // receives ownership. Clean that detached encrypted window here.
-            if (!publisherStarted) window.zero()
-            if (!handoffInstalled) {
-                if (protectedLiveDashSource === nextSource) protectedLiveDashSource = previous
-                nextSource.release()
-                outputCadence.composedSingle =
-                    protectedLiveDashSource != null || archiveVodSession != null
+        }catch(error:Throwable){
+            if(!handoffInstalled){
+                if(protectedLiveDashSource===nextSource)protectedLiveDashSource=previous
+                try{nextSource.release()}catch(retirement:Throwable){if(retirement!==error)error.addSuppressed(retirement)}
+                outputCadence.composedSingle=protectedLiveDashSource!=null||archiveVodSession!=null
             }
             throw error
-        } finally {
-            widevinePssh?.fill(0)
         }
+    }
+
+    internal suspend fun startProtectedComposedPlayback(
+        window:ProtectedHevcLiveComposition.OutputWindow,widevinePssh:ByteArray?,
+        clearOutput:Boolean=false,startPositionMs:Long?=null,playWhenReady:Boolean=true,
+        validatePrepared:()->Unit={},
+    ){
+        val prepared=prepareProtectedComposedPlayback(window,widevinePssh,clearOutput)
+        try{installPreparedProtectedPlayback(prepared,startPositionMs,playWhenReady,validatePrepared)}
+        finally{prepared.close()}
     }
 
     /** Actual child identity survives HLS default track types and merged analytics.

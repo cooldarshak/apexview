@@ -36,6 +36,8 @@ internal object PlanRProductionBenchmark {
     var status by mutableStateOf("Idle")
         private set
     private var stopRequested=false
+    private var observeOnly=false
+    private var observeWithTrace=false
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
         if(running||PlanJAutoBenchmark.running||!app.settings.diagnosticLogging)return
@@ -92,7 +94,25 @@ internal object PlanRProductionBenchmark {
         }
         if(reason!=null){status=reason;return}
         disable();stopRequested=false;running=true
+        observeOnly=false;observeWithTrace=false
         status="Preparing matched production replay"
+        request++;app.layoutSheetOpen=false;app.chromeVisible=false
+    }
+
+    /** Live/Cast observation is explicitly not a matched repeated replay trial.
+     * It changes no playback state and accepts real user actions during capture. */
+    fun startObservation(app:AppState,systemTrace:Boolean=false){
+        if(running)return
+        val reason=when{
+            !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
+            app.tiles.isEmpty()->"Start actual playback first"
+            PlanJAutoBenchmark.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish the existing diagnostic recording first"
+            systemTrace&&!ShizukuDiagnostics.ready->"Enable Shizuku diagnostics first"
+            else->null
+        }
+        if(reason!=null){status=reason;return}
+        stopRequested=false;observeOnly=true;observeWithTrace=systemTrace;running=true
+        status="Observing real playback and transitions"
         request++;app.layoutSheetOpen=false;app.chromeVisible=false
     }
 
@@ -125,6 +145,7 @@ internal object PlanRProductionBenchmark {
 
     suspend fun execute(app:AppState,view:View){
         if(!running)return
+        if(observeOnly){executeObservation(app,view);return}
         val context=view.context.applicationContext
         val identity=signature(app)
         val original=app.castFramePositionMs
@@ -336,6 +357,61 @@ internal object PlanRProductionBenchmark {
             withContext(NonCancellable+Dispatchers.IO){
                 val saved=runCatching{save(context,runId,report)}.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_PROD_REPORT run=$runId saved=$saved")
+                runCatching{DiagnosticLogs.flushBenchmark(context)}
+            }
+        }
+    }
+    private suspend fun executeObservation(app:AppState,view:View){
+        val context=view.context.applicationContext
+        val runId=SystemClock.elapsedRealtime()
+        val chosen=profile
+        val trial=PlanRProduction.select(chosen)
+        val frames=JSONArray();val device=JSONArray()
+        val report=JSONObject().put("schema",2).put("kind","REAL_ROUTE_OBSERVATION")
+            .put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
+            .put("tv",app.isTv).put("profile",chosen.name).put("matchedReplay",false)
+            .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+            .put("startupPercentileQualified",false).put("samples",frames).put("systemSamples",device)
+        var result="COMPLETE";var traceStarted=false
+        try{
+            val ready=withContext(Dispatchers.IO){when{
+                chosen.rustProtocol>0->PlanRMediaTransport.prepareNative(chosen)
+                chosen==PlanRProductionProfile.HTTP3->PlanRMediaTransport.prepareHttp3(context)
+                else->true
+            }}
+            report.put("providerReady",ready)
+            if(stopRequested||!app.settings.diagnosticLogging)throw Stopped("Diagnostics changed")
+            if(observeWithTrace)traceStarted=ShizukuDiagnostics.startTrace(context,ShizukuDiagnostics.TraceMode.SYSTEM)
+            report.put("systemTraceRequested",observeWithTrace).put("systemTraceStarted",traceStarted)
+            val begin=SystemClock.elapsedRealtime();val beginNs=System.nanoTime()
+            DiagnosticLogs.append(context,"PLAN_R_OBSERVE_BEGIN run=$runId elapsedMs=$begin monoNs=$beginNs profile=${chosen.name} traceStarted=$traceStarted")
+            val end=begin+WINDOW_MS;var nextSystem=begin
+            while(SystemClock.elapsedRealtime()<end){
+                if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||profile!=chosen)
+                    throw Stopped("Observation ended by user or lifecycle")
+                val now=SystemClock.elapsedRealtime()
+                frames.put(app.planRObservationFields().put("elapsedMs",now).put("monoNs",System.nanoTime()).put("workload",signature(app)))
+                if(now>=nextSystem){device.put(sample(context).json());nextSystem=now+5_000L}
+                status="Observing actual playback: ${(now-begin)/1000}/60 seconds"
+                delay(250L)
+            }
+        }catch(error:CancellationException){result="CANCELLED";throw error}
+        catch(error:Exception){result=if(error is Stopped)"PARTIAL" else "FAILED_"+error.javaClass.simpleName}
+        finally{
+            if(traceStarted&&result!="COMPLETE"&&ShizukuDiagnostics.traceActive)ShizukuDiagnostics.cancelTrace()
+            val finalNow=SystemClock.elapsedRealtime()
+            report.put("result",result).put("endElapsedMs",finalNow).put("network",trial.snapshot())
+                .put("traceState",if(traceStarted)"SEPARATE_SHIZUKU_EXPORT" else "NOT_STARTED")
+            if(PlanRProduction.current===trial){
+                if(chosen==PlanRProductionProfile.STANDARD)PlanRProduction.reset()
+                else PlanRProduction.select(chosen)
+            }
+            DiagnosticLogs.append(context,"PLAN_R_OBSERVE_END run=$runId elapsedMs=$finalNow result=$result samples=${frames.length()}")
+            running=false;stopRequested=false;observeOnly=false;observeWithTrace=false
+            status="Observation $result"
+            withContext(NonCancellable+Dispatchers.IO){
+                val saved=runCatching{save(context,runId,report)}.isSuccess
+                android.util.Log.i("PitwallPlanR","PLAN_R_OBSERVE_REPORT run=$runId saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
             }
         }

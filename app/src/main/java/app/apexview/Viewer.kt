@@ -2602,9 +2602,11 @@ private fun LayoutSheet(app: AppState) {
                     Text(ShizukuDiagnostics.status,style=Type.footnote)
                     Text("Plan R real playback: ${PlanRProductionBenchmark.status}",style=Type.footnote)
                     if(PlanRProductionBenchmark.running){
-                        PlayerSecondaryButton("Stop Plan R automatic comparison"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
+                        PlayerSecondaryButton("Stop Plan R recording"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
                     }else{
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
+                        PlayerSecondaryButton("Observe actual live / replay / Cast playback"){PlanRProductionBenchmark.startObservation(app)}
+                        if(ShizukuDiagnostics.ready)PlayerSecondaryButton("Observe with system FrameTimeline trace"){PlanRProductionBenchmark.startObservation(app,true)}
                         PlayerSecondaryButton("Restore standard playback"){PlanRProductionBenchmark.selectManual(app,PlanRProductionProfile.STANDARD)}
                         Text("Manual profiles: Settings > Diagnostics. Results: Download/Pitwall/Benchmark/PlanR.",style=Type.footnote)
                     }

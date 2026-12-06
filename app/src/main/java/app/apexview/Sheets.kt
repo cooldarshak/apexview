@@ -731,7 +731,12 @@ fun SettingsScreen(app: AppState) {
                         SettingsHint(PlanRProductionBenchmark.profile.description)
                         SettingsHint(PlanRProductionBenchmark.status)
                         if(PlanRProductionBenchmark.running) SettingRow("Stop Plan R benchmark",onClick={PlanRProductionBenchmark.stop()})
-                        else SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
+                        else {
+                            SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
+                            SettingRow("Observe current live / replay / Cast session",onClick={PlanRProductionBenchmark.startObservation(app)})
+                            if(ShizukuDiagnostics.ready)SettingRow("Observe with system FrameTimeline trace",onClick={PlanRProductionBenchmark.startObservation(app,true)})
+                            SettingsHint("Observation does not change playback. Use normal controls to test transitions. Receiver acknowledgements and codec output are not physical scanout.")
+                        }
                         SettingsHint("Uses selected replay and feeds on this device. Protocol fallback is not a successful protocol test. Profiles reset when diagnostic logging is disabled or the app restarts.")
                         val planRContext=androidx.compose.ui.platform.LocalContext.current
                         LaunchedEffect(PlanRProductionBenchmark.profile,PlanRProductionBenchmark.running){PlanRProductionBenchmark.prepareManualHttp3(planRContext)}
