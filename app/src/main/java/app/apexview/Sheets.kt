@@ -726,6 +726,15 @@ fun SettingsScreen(app: AppState) {
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {
+                        SettingsSubheading("Plan R real playback benchmarks")
+                        SettingsDropdown("Playback diagnostic profile", PlanRProductionProfile.entries.toList(), PlanRProductionBenchmark.profile, { it.title }, { PlanRProductionBenchmark.selectManual(app,it) })
+                        SettingsHint(PlanRProductionBenchmark.profile.description)
+                        SettingsHint(PlanRProductionBenchmark.status)
+                        if(PlanRProductionBenchmark.running) SettingRow("Stop Plan R benchmark",onClick={PlanRProductionBenchmark.stop()})
+                        else SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
+                        SettingsHint("Uses selected replay and feeds on this device. Protocol fallback is not a successful protocol test. Profiles reset when diagnostic logging is disabled or the app restarts.")
+                        val planRContext=androidx.compose.ui.platform.LocalContext.current
+                        LaunchedEffect(PlanRProductionBenchmark.profile,PlanRProductionBenchmark.running){PlanRProductionBenchmark.prepareManualHttp3(planRContext)}
                         SettingRow("Log status", DiagnosticLogs.status)
                         if(!app.isTv){
                             val diagnosticContext=androidx.compose.ui.platform.LocalContext.current

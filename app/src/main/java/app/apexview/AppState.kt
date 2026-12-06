@@ -1292,9 +1292,7 @@ class AppState(
                     ?: manager.getLinkProperties(network)?.linkAddresses?.map { it.address }
                     ?.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }?.hostAddress
                     ?: throw IOException("No local IPv4 receiver address is available.")
-                val factory = androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(userAgent)
-                    .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(mapOf(
-                        "ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
+                val factory = PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val programme = requestedProgramme ?: session.clockLabel
                     session.awaitProgramme(programme)
@@ -1432,9 +1430,7 @@ class AppState(
                         ?.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }?.hostAddress
                     ?: throw IOException("The phone has no Wi-Fi IPv4 address for Cast.")
                 val peer = if (localChosen) originalConnection?.socket?.inetAddress else null
-                val factory = androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(userAgent)
-                    .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(mapOf(
-                        "ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
+                val factory = PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
                 val next = app.apexview.cast.BakedCastLiveSession(address, peer,
                     app.apexview.tiled.CmafHttpReader(MediaOriginRecovery.Factory(factory)), audioUri, audible, castTiles.size, scope,
                     tls = if (localChosen) requireNotNull(originalConnection?.secureSession) else null,
@@ -1891,9 +1887,7 @@ class AppState(
         castPreparationJob = scope.launch {
             var owned: app.apexview.cast.NativeComposedCastSession? = null
             try {
-                val factory = androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(userAgent)
-                    .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(mapOf(
-                        "ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
+                val factory = PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to api.ascendon.orEmpty(), "entitlementtoken" to api.entitlement.orEmpty()))
                 owned = app.apexview.cast.NativeComposedCastSession(
                     selected.map { F1DashFeedCapture.Feed(it.feed.sourceStream.profileLabel, it.feed.sourceStream.url,
                         requestedHeights.getValue(it.feed.sourceStream.profileLabel).takeIf { height -> height > 0 }) },
@@ -3953,7 +3947,9 @@ class AppState(
                         if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff)
                             session.configureNativeClear(context)
                         else session.disableNativeClear("PREFERENCE_OR_CAST_ROUTE", settings.nativeRustStitching)
+                        val planRInstalledAt=android.os.SystemClock.elapsedRealtime()
                         host.feed.startArchiveVodPlayback(session, handoffPositionMs, playing, programme)
+                        planRHostInstalledAtMs=planRInstalledAt;planRHostGeneration++
                         singleDecoderFallbackTileId = null
                         transferred = true
                         if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
@@ -4463,9 +4459,11 @@ class AppState(
                             validateSelection()
                             val ownedWindow = requireNotNull(handoffWindow)
                             handoffWindow = null
+                            val planRInstalledAt=android.os.SystemClock.elapsedRealtime()
                             host.feed.startProtectedComposedPlayback(ownedWindow, handoffPssh,
                                 clearOutput = capture.clearOutput, startPositionMs = startPosition,
                                 playWhenReady = false, validatePrepared = ::validateSelection)
+                            planRHostInstalledAtMs=planRInstalledAt;planRHostGeneration++
                         } finally {
                             handoffWindow?.zero()
                             handoffPssh?.fill(0)
@@ -8800,6 +8798,22 @@ class AppState(
         private set
     internal val benchmarkSeekPending get()=playbackWork.pendingSeek.targetMs!=null
     internal val benchmarkPlaybackOwner get()=leaderTile()?.feed
+    internal val planRPreparationActive get()=archiveCompositionStarting||compositionHandoffOwner!=null||qualityRestartPending
+    internal var planRHostGeneration=0L
+        private set
+    internal var planRHostInstalledAtMs=0L
+        private set
+    internal fun restartPlanRPlayback(targetMs:Long):Boolean {
+        val leader=leaderTile()?:return false
+        if(planRPreparationActive||castingActive||inPip||externalDisplayActive||isLive||decoderMode!=DecoderMode.SINGLE||tiles.any{it.contentId!=leader.contentId})return false
+        if(tiles.size==1){
+            leader.feed.restartForPlanR(targetMs);benchmarkSeekDispatch++;positionMs=targetMs
+        }else{
+            seekToNow(targetMs)
+            if(!archiveCompositionStarting)startArchiveSingleDecoderComposition(leader.contentId)
+        }
+        return true
+    }
     private fun seekToNow(targetMs: Long) {
         castTimingClockProbe.invalidate()
         googleTimingClockProbe.invalidate()

@@ -243,6 +243,7 @@ internal object PlanJAutoBenchmark {
         if(running)return
         refreshResume(context)
         val reason=when{
+            PlanRProductionBenchmark.running||PlanRProduction.mode!=PlanRProductionProfile.STANDARD->"Stop Plan R diagnostics or restore Standard first"
             !probeOnly&&!app.isTv&&!app.settings.mobileRendererExperiments->"Enable Developer rendering experiments to compare renderers"
             app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Use a recorded race replay, not live playback"
             app.tiles.isEmpty()||!app.playing->"Start the selected feeds first"

@@ -1,0 +1,98 @@
+package app.apexview
+
+import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONObject
+import org.json.JSONArray
+
+/** Session-only, explicit diagnostic alternatives. Normal playback always
+ * uses STANDARD on restart. No option weakens authorization, DRM or quality. */
+internal enum class PlanRProductionProfile(val title:String,val description:String) {
+    STANDARD("Standard / current","Existing media transport and optimized Rust pipeline"),
+    HTTP1("HTTP/1.1","OkHttp, HTTP/1.1 only"),
+    HTTP2("HTTP/2","OkHttp, TLS negotiation; HTTP/1.1 fallback is not HTTP/2 evidence"),
+    HTTP3("HTTP/3","Cronet QUIC; only negotiated h3 counts"),
+    NO_PREFETCH("No speculative prefetch","Compare against bounded startup and subsequent-group prefetch"),
+    NO_REUSE("No optional source reuse","Disable cross-session clear replay fragment and metadata reuse"),
+    SOURCE_ORDER("Source-order scheduling","Compare measured slow-source-first submission with source order"),
+    FULL_RUST_PROOF("Full native Rust verification","Independent JVM byte comparison on each eligible clear Rust fragment"),
+    PROGRESSIVE_NATIVE("Progressive Rust worker","Process real downloaded clear fragments incrementally; exact reference proof before publication"),
+    RANGE_2("Two HTTP ranges","Conditional strong-ETag clear CMAF range assembly"),
+    RANGE_4("Four HTTP ranges","Conditional strong-ETag clear CMAF range assembly"),
+    NO_EARLY_INSPECTION("No early CMAF inspection","Compare download-time framing and feed-local proof overlap")
+}
+
+internal object PlanRProduction {
+    private val sequence=AtomicLong()
+    @Volatile var current: Trial?=null
+        private set
+    val mode get()=current?.profile?:PlanRProductionProfile.STANDARD
+    fun select(profile:PlanRProductionProfile):Trial=Trial(sequence.incrementAndGet(),profile).also{current=it}
+    fun reset(){current=null}
+    val prefetch get()=mode!=PlanRProductionProfile.NO_PREFETCH
+    val reuse get()=mode!=PlanRProductionProfile.NO_REUSE
+    val earlyInspection get()=mode!=PlanRProductionProfile.NO_EARLY_INSPECTION
+
+    internal class Trial(val id:Long,val profile:PlanRProductionProfile) {
+        private var opened=0L
+        private var closed=0L
+        private var complete=0L
+        private var failed=0L
+        private var partial=0L
+        private var bytes=0L
+        private var matchedBytes=0L
+        private var matched=0L
+        private var fallback=0L
+        private var nativeProofs=0L
+        private var progressiveProofs=0L
+        private var rangeProofs=0L
+        private var rangeDeclined=0L
+        private var fetchGroups=0L
+        private var sourceCacheHits=0L
+        private val protocols=linkedMapOf<String,Long>()
+        private val times=ArrayList<Long>()
+        private val firstBytes=ArrayList<Long>()
+        @Synchronized fun opened(){opened++}
+        @Synchronized fun record(protocol:String,read:Long,wall:Long,first:Long,done:Boolean,error:Boolean){
+            closed++;bytes+=read
+            if(error)failed++ else if(done)complete++ else partial++
+            val actual=when{
+                protocol=="http/1.1"||protocol=="http/1.0"->protocol
+                protocol=="h2"->"h2"
+                protocol.startsWith("h3")||protocol.startsWith("quic")&&protocol.contains("h3")->"h3"
+                protocol=="fallback"->"fallback"
+                else->"unknown"
+            }
+            protocols[actual]=(protocols[actual]?:0L)+1
+            val expected=when(profile){
+                PlanRProductionProfile.HTTP1->"http/1.1"
+                PlanRProductionProfile.HTTP2->"h2"
+                PlanRProductionProfile.HTTP3->"h3"
+                else->null
+            }
+            if(expected!=null&&actual!=expected)fallback++
+            if(expected!=null&&actual==expected&&done&&!error&&read>0){matched++;matchedBytes+=read}
+            if(done&&!error&&read>0&&times.size<4096){times.add(wall);if(first>=0)firstBytes.add(first)}
+        }
+        @Synchronized fun nativeProof(progressive:Boolean){nativeProofs++;if(progressive)progressiveProofs++}
+        @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
+        @Synchronized fun group(hits:Int){fetchGroups++;sourceCacheHits+=hits}
+        private fun percentile(values:List<Long>,p:Double):Long{
+            if(values.isEmpty())return -1
+            val sorted=values.sorted()
+            return sorted[(kotlin.math.ceil(sorted.size*p).toInt()-1).coerceIn(0,sorted.lastIndex)]
+        }
+        @Synchronized fun snapshot():JSONObject=JSONObject()
+            .put("trial",id).put("profile",profile.name).put("opened",opened).put("closed",closed)
+            .put("inFlight",(opened-closed).coerceAtLeast(0)).put("complete",complete)
+            .put("partial",partial).put("failed",failed).put("bytes",bytes)
+            .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
+            .put("protocolFallbackOrUnknown",fallback).put("actualProtocols",JSONObject(protocols as Map<*,*>))
+            .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
+            .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
+            .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
+            .put("transferSampleCount",times.size).put("transferP50Ms",percentile(times,.50))
+            .put("transferP95Ms",percentile(times,.95)).put("transferP99Ms",percentile(times,.99))
+            .put("p99Qualified",times.size>=100).put("firstByteP50Ms",percentile(firstBytes,.50))
+            .put("rawTransferMs",JSONArray(times)).put("rawFirstByteMs",JSONArray(firstBytes))
+    }
+}

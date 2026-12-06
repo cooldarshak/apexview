@@ -144,6 +144,7 @@ class Settings(context: Context) {
         private set
 
     fun updateDiagnosticLogging(value: Boolean) {
+        if(!value)PlanRProductionBenchmark.disable()
         diagnosticLogging = value
         DiagnosticLogs.setEnabled(appContext, value)
     }

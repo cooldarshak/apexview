@@ -74,13 +74,14 @@ internal object NativeClearArchiveJob {
     // Only small wire descriptors are allocated. Source arrays are borrowed
     // synchronously from the validated archive producer until JNI submission.
     fun encodeParts(track: Long, sequence: Long, rateNumerator: Int, rateDenominator: Int,
-                    geometry: Geometry, inits: List<ByteArray>, media: List<List<ByteArray>>): Parts {
+                    geometry: Geometry, inits: List<ByteArray>, media: List<List<ByteArray>>, progressive:Boolean=false): Parts {
         require(track in 1..0xffffffffL && sequence in 1..0xffffffffL)
         require(rateNumerator > 0 && rateDenominator > 0)
         val ordered = geometry.cells.sortedWith(compareBy<HevcTizenGridComposer.CellSelection> { it.outputRow }
             .thenBy { it.outputColumn })
         val length = windowSize(geometry, inits, media)
         val count = media.first().size
+        require(!progressive||count==1)
         require(sequence + count - 1L <= 0xffffffffL)
         ordered.forEachIndexed { i, cell ->
             require(cell.outputRow == i / geometry.columns.size && cell.outputColumn == i % geometry.columns.size)
@@ -88,7 +89,7 @@ internal object NativeClearArchiveJob {
         }
         val packet = ByteBuffer.allocate(36 + 4 * (geometry.columns.size + geometry.rows.size + geometry.cells.size)).order(ByteOrder.BIG_ENDIAN)
         packet.put(byteArrayOf(0x47, 0x42, 0x43,
-            (if (geometry.loopAcrossTiles) 0x33 else if (count == 1) 0x31 else 0x32).toByte()))
+            (if(progressive) { if(geometry.loopAcrossTiles)0x35 else 0x34 } else if (geometry.loopAcrossTiles) 0x33 else if (count == 1) 0x31 else 0x32).toByte()))
         packet.putInt(track.toInt()).putInt(sequence.toInt()).putInt(geometry.width).putInt(geometry.height)
         packet.putInt(rateNumerator).putInt(rateDenominator)
         packet.putShort(inits.size.toShort()).putShort(geometry.columns.size.toShort())

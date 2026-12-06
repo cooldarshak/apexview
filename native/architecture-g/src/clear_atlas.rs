@@ -473,6 +473,10 @@ impl Atlas {
     /// fragment until every source completes and full container proof passes.
     /// No JNI/decoder/DRM route is changed by this host experiment.
     pub fn progressive(&self,lengths:&[usize],sequence:u32)->Result<ProgressiveAtlas<'_>,Error>{
+        self.progressive_bounded(lengths,sequence,MAX_ATLAS_BYTES)
+    }
+    pub(crate) fn progressive_bounded(&self,lengths:&[usize],sequence:u32,limit:usize)->Result<ProgressiveAtlas<'_>,Error>{
+        if limit==0||limit>MAX_ATLAS_BYTES{return Err(Error::Capacity);}
         if sequence==0||lengths.len()!=self.sources.len(){return Err(Error::Metadata);}
         let sum=lengths.iter().try_fold(0usize,|sum,&n|{
             if n==0||n>crate::bmff::MAX_BYTES{return Err(Error::Limit);}
@@ -487,7 +491,7 @@ impl Atlas {
             feeds.push(ProgressiveFeed{bytes,total,layout:None});
         }
         Ok(ProgressiveAtlas{atlas:self,feeds,sequence,trackers:[Tracker::default();MAX_FEEDS],
-            samples:Vec::new(),payload:Vec::new(),can_gate_filter:self.own_seams,failed:false})
+            samples:Vec::new(),payload:Vec::new(),can_gate_filter:self.own_seams,failed:false,limit})
     }
 }
 
@@ -531,7 +535,7 @@ struct StagedSample{
 }
 pub struct ProgressiveAtlas<'a>{
     atlas:&'a Atlas,feeds:Vec<ProgressiveFeed>,sequence:u32,trackers:[Tracker;MAX_FEEDS],
-    samples:Vec<StagedSample>,payload:Vec<u8>,can_gate_filter:bool,failed:bool,
+    samples:Vec<StagedSample>,payload:Vec<u8>,can_gate_filter:bool,failed:bool,limit:usize,
 }
 impl ProgressiveAtlas<'_>{
     pub fn pictures_prepared(&self)->usize{self.samples.len()}
@@ -571,14 +575,14 @@ impl ProgressiveAtlas<'_>{
             let mut headers=Vec::new();
             let mut total=self.payload.len();
             self.atlas.rewrite_picture(&incoming,incoming[0],index==0,&mut self.trackers,
-                &mut slices,&mut headers,MAX_ATLAS_BYTES,&mut self.can_gate_filter,
-                &mut total,MAX_ATLAS_BYTES,&mut parts)?;
+                &mut slices,&mut headers,self.limit,&mut self.can_gate_filter,
+                &mut total,self.limit,&mut parts)?;
             let metadata_bytes=100usize.checked_add(count.checked_mul(16).ok_or(Error::Limit)?).ok_or(Error::Limit)?;
-            if total.checked_add(metadata_bytes).ok_or(Error::Limit)?>MAX_ATLAS_BYTES{return Err(Error::Limit);}
+            if total.checked_add(metadata_bytes).ok_or(Error::Limit)?>self.limit{return Err(Error::Capacity);}
             // Experimental staging copies only the finished rewritten sample;
             // no invalid or incomplete sample is ever exposed to a decoder.
             let start=self.payload.len();
-            reserve_progressive_payload(&mut self.payload,total,MAX_ATLAS_BYTES)?;
+            reserve_progressive_payload(&mut self.payload,total,self.limit)?;
             let prefix=self.atlas.output_nal_prefix;
             for part in parts{
                 let header=headers.get(part.header).ok_or(Error::Extent)?;
@@ -600,6 +604,9 @@ impl ProgressiveAtlas<'_>{
     /// Full input proof remains mandatory, even though picture work happened
     /// earlier. Invalid/truncated input leaves the caller output untouched.
     pub fn finish(self,output:&mut [u8])->Result<usize,Error>{
+        self.finish_to(FragmentOutput::Fixed(output))
+    }
+    pub(crate) fn finish_to(self,mut output:FragmentOutput<'_>)->Result<usize,Error>{
         if self.failed||self.feeds.iter().any(|f|f.bytes.len()!=f.total){return Err(Error::Extent);}
         if self.atlas.output.pps.loop_across_tiles!=self.can_gate_filter{return Err(Error::Metadata);}
         for (source,feed) in self.atlas.sources.iter().zip(&self.feeds){
@@ -616,8 +623,8 @@ impl ProgressiveAtlas<'_>{
             data:&self.payload[s.range.clone()],duration:s.duration,flags:s.flags,cto:s.cto,
         }).collect::<Vec<_>>();
         let required=clear_cmaf::size(&samples).ok_or(Error::Limit)?;
-        if output.len()<required{return Err(Error::Capacity);}
-        clear_cmaf::write(self.atlas.track,self.sequence,decode_time as u64,&samples,output).ok_or(Error::Limit)
+        let destination=output.prepare(required)?;
+        clear_cmaf::write(self.atlas.track,self.sequence,decode_time as u64,&samples,destination).ok_or(Error::Limit)
     }
 }
 

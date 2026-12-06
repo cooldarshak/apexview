@@ -1,0 +1,314 @@
+package app.apexview
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Debug
+import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import android.view.View
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Real local replay, using the same app, offers, DRM, sources and decoder.
+ * One factor at a time. No external URLs, synthetic video, or second player. */
+internal object PlanRProductionBenchmark {
+    private const val WINDOW_MS=60_000L
+    var profile by mutableStateOf(PlanRProductionProfile.STANDARD)
+        private set
+    var request by mutableStateOf(0L)
+        private set
+    var running by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("Idle")
+        private set
+    private var stopRequested=false
+
+    fun selectManual(app:AppState,value:PlanRProductionProfile){
+        if(running||PlanJAutoBenchmark.running||!app.settings.diagnosticLogging)return
+        if(DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive){
+            status="Finish the existing diagnostic capture first";return
+        }
+        PlanRProduction.current?.let{android.util.Log.i("PitwallPlanR","PLAN_R_MANUAL_END ${it.snapshot()}")}
+        profile=value
+        if(value==PlanRProductionProfile.STANDARD){
+            PlanRProduction.reset()
+            PlanRMediaTransport.retireHttp3()
+        }else{
+            PlanRProduction.select(value)
+            if(value!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+        }
+        status="Selected: ${value.title}. Applies to new eligible media work; restart replay for a matched startup."
+    }
+    suspend fun prepareManualHttp3(context:Context){
+        if(running||profile!=PlanRProductionProfile.HTTP3)return
+        val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
+        if(!running&&profile==PlanRProductionProfile.HTTP3)
+            status=if(ready)"HTTP/3 candidate ready; actual negotiated protocol is recorded" else
+                "HTTP/3 provider unavailable; standard transport fallback is not HTTP/3 evidence"
+    }
+    fun disable(){
+        if(running)stopRequested=true
+        PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD
+        PlanRMediaTransport.retireHttp3()
+    }
+    fun stop(){if(running){stopRequested=true;status="Stopping after current safe playback action"}}
+    fun start(app:AppState){
+        if(running)return
+        val reason=when{
+            !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
+            PlanJAutoBenchmark.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
+            app.tiles.isEmpty()||!app.playing->"Start the replay and select feeds first"
+            app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Automatic matched startup requires a recorded replay"
+            app.tiles.map{it.contentId}.distinct().size!=1->"Choose feeds from the same replay"
+            app.durationMs<120_000L->"Choose a replay at least two minutes long"
+            app.decoderMode.name!="SINGLE"||app.playbackSpeed!=1f||!app.settings.nativeRustStitching->"Select one decoder, Rust and 1x"
+            app.castingActive||app.inPip||app.externalDisplayActive->"Use local full-screen phone or TV playback"
+            app.planRPreparationActive->"Finish the current playback preparation first"
+            else->null
+        }
+        if(reason!=null){status=reason;return}
+        disable();stopRequested=false;running=true
+        status="Preparing matched production replay"
+        request++;app.layoutSheetOpen=false;app.chromeVisible=false
+    }
+
+    private class Stopped(message:String):Exception(message)
+    private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
+                                    val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int){
+        fun json()=JSONObject().put("elapsedMs",elapsed).put("processCpuMs",cpu).put("pssKiB",pss)
+            .put("energyNwh",energyNwh.takeUnless{it==Long.MIN_VALUE}?:JSONObject.NULL)
+            .put("currentUa",currentUa.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
+            .put("voltageMv",voltageMv.takeIf{it>0}?:JSONObject.NULL)
+            .put("batteryTemperatureTenthsC",temperatureTenths.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
+            .put("thermalStatus",thermal)
+    }
+    private suspend fun sample(context:Context):DeviceSample=withContext(Dispatchers.IO){
+        val battery=context.getSystemService(BatteryManager::class.java)
+        val sticky=runCatching{context.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))}.getOrNull()
+        DeviceSample(SystemClock.elapsedRealtime(),Process.getElapsedCpuTime(),
+            runCatching{Debug.getPss()}.getOrDefault(-1L),
+            runCatching{battery?.getLongProperty(BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER)?:Long.MIN_VALUE}.getOrDefault(Long.MIN_VALUE),
+            runCatching{battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?:Int.MIN_VALUE}.getOrDefault(Int.MIN_VALUE),
+            sticky?.getIntExtra(BatteryManager.EXTRA_VOLTAGE,-1)?:-1,
+            sticky?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Int.MIN_VALUE)?:Int.MIN_VALUE,
+            runCatching{context.getSystemService(PowerManager::class.java)?.currentThermalStatus?:-1}.getOrDefault(-1))
+    }
+    private fun signature(app:AppState)=listOf(
+        app.tiles.joinToString("|"){"${it.id}:${it.contentId}:${it.feed.sourceStream.profileLabel}:${app.settings.videoQualityForFeed(it.feed.sourceStream.profileLabel)}"},
+        app.settings.planJSelection.canonicalized().id,app.towerOpen,app.mapMode,app.settings.softwareDrm,
+        app.settings.subtitles,app.settings.commentary,app.settings.platform,app.isTv).joinToString(";")
+
+    suspend fun execute(app:AppState,view:View){
+        if(!running)return
+        val context=view.context.applicationContext
+        val identity=signature(app)
+        val original=app.castFramePositionMs
+        val anchor=minOf(3_600_000L,(app.durationMs-90_000L).coerceAtLeast(0L))
+        val initialFeeds=app.tiles.size
+        val runId=SystemClock.elapsedRealtime()
+        val rows=JSONArray()
+        var finish="COMPLETE"
+        var pausedByRunner=false
+        var completedNormally=false
+        val report=JSONObject().put("schema",1).put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA)
+            .put("device",Build.FINGERPRINT).put("tv",app.isTv).put("feeds",initialFeeds)
+            .put("anchorMs",anchor).put("windowMs",WINDOW_MS).put("workload",identity)
+            .put("physicalPresentation","NOT_MEASURED_BY_CODEC_CALLBACK")
+            .put("startupPercentileQualified",false).put("stages",rows)
+        fun guard(allowPaused:Boolean=false){
+            if(stopRequested||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||!view.isShown||
+                app.inPip||app.castingActive||app.externalDisplayActive||app.isLive||app.playbackSpeed!=1f||
+                app.decoderMode.name!="SINGLE"||signature(app)!=identity||(!allowPaused&&!app.playing))
+                throw Stopped("Playback, workload or diagnostics changed")
+        }
+        suspend fun awaitReady(limit:Long,description:String,predicate:()->Boolean){
+            val end=SystemClock.elapsedRealtime()+limit
+            while(true){
+                guard()
+                if(predicate())return
+                if(SystemClock.elapsedRealtime()>=end)throw Stopped(description)
+                app.chromeVisible=false
+                delay(40)
+            }
+        }
+        fun publish(row:JSONObject){
+            rows.put(row)
+            DiagnosticLogs.append(context,"PLAN_R_PROD_STAGE run=$runId $row")
+        }
+        fun counters(owner:FeedPlayer):Pair<Int,Int>{
+            val c=owner.player.videoDecoderCounters
+            return (c?.renderedOutputBufferCount?:0) to (c?.droppedBufferCount?:0)
+        }
+        try{
+            PlanRMediaTransport.configure(context)
+            DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
+            val modes=if(initialFeeds==1)PlanRProductionProfile.entries.filter{
+                it in listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3)
+            }else PlanRProductionProfile.entries
+            for((index,mode) in modes.withIndex()){
+                guard()
+                status="${index+1}/${modes.size}: ${mode.title}"
+                if(initialFeeds>1&&mode !in listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.HTTP1,
+                        PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3)&&
+                    app.benchmarkPlaybackOwner?.archiveSceneSession==null){
+                    publish(JSONObject().put("profile",mode.name).put("result","INAPPLICABLE")
+                        .put("reason","Requires the verified finite clear archive compositor"))
+                    continue
+                }
+                val trial=PlanRProduction.select(mode);profile=mode
+                if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+                if(mode==PlanRProductionProfile.HTTP3){
+                    val providerStart=SystemClock.elapsedRealtime()
+                    val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
+                    guard()
+                    if(!ready){
+                        publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","No Cronet QUIC provider")
+                            .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
+                        continue
+                    }
+                }
+                val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)
+                val previousFrame=beforeOwner.planRFirstFrameSerial
+                val previousHost=app.planRHostGeneration
+                val started=SystemClock.elapsedRealtime()
+                var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
+                try{
+                    check(app.restartPlanRPlayback(anchor)){"Playback restart not admitted"}
+                    app.chromeVisible=false
+                    awaitReady(60_000L,"Real playback restart did not produce a new frame"){
+                        val owner=app.benchmarkPlaybackOwner
+                        owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
+                            owner.planRFirstFrameAtMs>=started&&app.observedActiveVideoDecoders==1&&
+                            if(initialFeeds==1)owner===beforeOwner&&owner.planRFirstFrameSerial>previousFrame
+                            else app.planRHostGeneration>previousHost&&owner.planRFirstFrameAtMs>=app.planRHostInstalledAtMs
+                    }
+                    val owner=checkNotNull(app.benchmarkPlaybackOwner)
+                    val startupMs=(owner.planRFirstFrameAtMs-started).coerceAtLeast(0L)
+                    val format=owner.player.videoFormat
+                    val route=if(owner.archiveSceneSession!=null)"CLEAR_FINITE" else if(initialFeeds==1)"DIRECT" else "ROLLING"
+                    val first=sample(context)
+                    val startCounters=counters(owner)
+                    val startPosition=app.castFramePositionMs
+                    val dispatch=app.benchmarkSeekDispatch
+                    val samples=JSONArray().put(first.json())
+                    var bufferingMs=0L
+                    var bufferEpisodes=0
+                    var previousBuffering=false
+                    var last=SystemClock.elapsedRealtime()
+                    var nextSample=last+5_000L
+                    val end=last+WINDOW_MS
+                    while(SystemClock.elapsedRealtime()<end){
+                        guard()
+                        if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
+                            throw Stopped("Playback owner or seek changed during measurement")
+                        val now=SystemClock.elapsedRealtime()
+                        val buffering=owner.buffering
+                        if(previousBuffering)bufferingMs+=now-last
+                        if(buffering&&!previousBuffering)bufferEpisodes++
+                        previousBuffering=buffering;last=now
+                        if(now>=nextSample){samples.put(sample(context).json());nextSample=now+5_000L}
+                        app.chromeVisible=false
+                        delay(200)
+                    }
+                    val lastSample=sample(context);samples.put(lastSample.json())
+                    val finalCounters=counters(owner)
+                    val finalPosition=app.castFramePositionMs
+                    val steady=trial.snapshot()
+                    // A separate same-replay seek and buffered pause/resume
+                    // are reported as readiness, not physical screen scanout.
+                    val seekStart=SystemClock.elapsedRealtime()
+                    val seekDispatch=app.benchmarkSeekDispatch
+                    val seekTarget=(anchor+15_000L).coerceAtMost(app.durationMs-1_000L)
+                    app.seekTo(seekTarget);app.chromeVisible=false
+                    awaitReady(45_000L,"Replay seek did not become ready"){
+                        val active=app.benchmarkPlaybackOwner
+                        app.benchmarkSeekDispatch>seekDispatch&&!app.benchmarkSeekPending&&!app.planRPreparationActive&&
+                            active?.player?.isPlaying==true&&app.castFramePositionMs in (seekTarget-1_000L)..(seekTarget+10_000L)
+                    }
+                    val seekReady=SystemClock.elapsedRealtime()-seekStart
+                    app.togglePlay();pausedByRunner=true
+                    delay(300);guard(allowPaused=true)
+                    val resumeStart=SystemClock.elapsedRealtime()
+                    app.togglePlay();pausedByRunner=false
+                    awaitReady(15_000L,"Buffered resume did not become ready"){
+                        app.benchmarkPlaybackOwner?.player?.isPlaying==true
+                    }
+                    val resumeReady=SystemClock.elapsedRealtime()-resumeStart
+                    row=trial.snapshot().put("steadyNetwork",steady).put("startupCodecFrameMs",startupMs)
+                        .put("seekReadyMs",seekReady).put("resumeReadyMs",resumeReady).put("route",route)
+                        .put("width",format?.width?:-1).put("height",format?.height?:-1)
+                        .put("frameRate",format?.frameRate?:-1f)
+                        .put("renderedBuffers",(finalCounters.first-startCounters.first).takeIf{it>=0}?:-1)
+                        .put("droppedBuffers",(finalCounters.second-startCounters.second).takeIf{it>=0}?:-1)
+                        .put("advancedMs",finalPosition-startPosition).put("bufferEpisodes",bufferEpisodes)
+                        .put("bufferingMs",bufferingMs).put("systemSamples",samples)
+                        .put("cpuMs",lastSample.cpu-first.cpu)
+                        .put("energyMwh",if(first.energyNwh!=Long.MIN_VALUE&&lastSample.energyNwh!=Long.MIN_VALUE)
+                            (first.energyNwh-lastSample.energyNwh)/1_000_000.0 else JSONObject.NULL)
+                        .put("physicalPresentation","NOT_MEASURED")
+                    val result=when(mode){
+                        PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3->
+                            if(row.optLong("protocolMatchedRequests")>0&&row.optLong("protocolFallbackOrUnknown")==0L)
+                                "MEASURED" else "INCONCLUSIVE_PROTOCOL"
+                        PlanRProductionProfile.FULL_RUST_PROOF->
+                            if(row.optLong("nativeExactProofs")>0)"MEASURED" else "INCONCLUSIVE_NATIVE"
+                        PlanRProductionProfile.PROGRESSIVE_NATIVE->
+                            if(row.optLong("progressiveExactProofs")>0)"MEASURED_COMPLETE_INPUT" else "INCONCLUSIVE_NATIVE"
+                        PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4->
+                            if(row.optLong("rangeAssemblies")>0)"MEASURED" else "INCONCLUSIVE_RANGE"
+                        PlanRProductionProfile.STANDARD->if(row.optLong("bytes")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
+                        else->if(row.optLong("fetchGroups")>0)"MEASURED" else "INCONCLUSIVE_CACHE"
+                    }
+                    publish(row.put("result",result))
+                }catch(error:Exception){
+                    publish(trial.snapshot().put("result","INCOMPLETE")
+                        .put("reason",if(error is Stopped)error.message.orEmpty() else error.javaClass.simpleName))
+                    throw error
+                }
+            }
+            completedNormally=true
+        }catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
+        catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
+        finally{
+            PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3()
+            if(pausedByRunner&&signature(app)==identity&&!app.playing)runCatching{app.togglePlay()}
+            if(completedNormally&&signature(app)==identity&&!stopRequested)runCatching{app.seekTo(original)}
+            running=false;stopRequested=false
+            report.put("result",finish)
+            status=finish
+            DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
+            withContext(NonCancellable+Dispatchers.IO){
+                val saved=runCatching{save(context,runId,report)}.isSuccess
+                android.util.Log.i("PitwallPlanR","PLAN_R_PROD_REPORT run=$runId saved=$saved")
+                runCatching{DiagnosticLogs.flushBenchmark(context)}
+            }
+        }
+    }
+    private fun save(context:Context,run:Long,report:JSONObject){
+        val resolver=context.contentResolver
+        val uri=checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
+            put(MediaStore.MediaColumns.DISPLAY_NAME,"pitwall-plan-r-$run.json")
+            put(MediaStore.MediaColumns.MIME_TYPE,"application/json")
+            put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/")
+            put(MediaStore.MediaColumns.IS_PENDING,1)
+        }))
+        try{
+            checkNotNull(resolver.openOutputStream(uri,"w")).use{it.write(report.toString(2).toByteArray(Charsets.UTF_8))}
+            resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
+        }catch(error:Exception){resolver.delete(uri,null,null);throw error}
+    }
+}

@@ -490,6 +490,17 @@ class FeedPlayer(
         private set
     val activeVideoDecoderName: String? get() = decoder.takeIf { activeVideoDecoderCount > 0 && it.isNotBlank() }
     val hasRenderedFirstFrame: Boolean get() = firstFrameRendered
+    internal var planRFirstFrameSerial=0L
+        private set
+    internal var planRFirstFrameAtMs=0L
+        private set
+    internal fun restartForPlanR(positionMs:Long) {
+        player.stop()
+        firstFrameRendered=false
+        seekFromControls(positionMs)
+        player.prepare()
+        player.playWhenReady=true
+    }
     private var cachedHardwareDescription: Pair<String, String>? = null
     internal val selectedVideoTrackCount: Int get() = player.currentTracks.groups.sumOf { group ->
         if (group.type == C.TRACK_TYPE_VIDEO) (0 until group.mediaTrackGroup.length).count { group.isTrackSelected(it) } else 0
@@ -589,7 +600,7 @@ class FeedPlayer(
             .setAllowCrossProtocolRedirects(false)
 
         MediaOriginRecovery.configure(context.applicationContext)
-        val recoveryMedia = MediaOriginRecovery.Factory(http)
+        val recoveryMedia = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent))
         val directMedia=mediaSourceDecorator?.invoke(recoveryMedia)?:recoveryMedia
         val licenseCallback = HttpMediaDrmCallback(stream.licenseUrl, http).apply {
             setKeyRequestProperty("ascendontoken", ascendon)
@@ -979,6 +990,8 @@ class FeedPlayer(
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
                 firstFrameRendered = true
+                planRFirstFrameSerial++
+                planRFirstFrameAtMs=renderTimeMs
                 fit.fastStart = false
                 val seekAt = pendingSeekAtMs
                 if (seekAt != null && renderTimeMs >= seekAt) {

@@ -36,7 +36,7 @@ internal class DirectFiniteArchiveTap(
         if(playlist!==eligible){playlist=eligible;index=null}
     }
     @Synchronized private fun candidate(spec:DataSpec):Candidate?{
-        if(closed)return null
+        if(closed||!app.apexview.PlanRProduction.reuse)return null
         val p=playlist?:return null
         if(spec.httpMethod!=DataSpec.HTTP_METHOD_GET||spec.httpBody!=null||
             spec.httpRequestHeaders.isNotEmpty()||spec.uri.scheme!="https")return null

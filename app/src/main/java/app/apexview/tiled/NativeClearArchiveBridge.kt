@@ -161,6 +161,8 @@ internal class NativeClearArchiveBridge(
         // Re-read after acquiring the producer lock: another request may have
         // deferred admission while this one was waiting on the same archive.
         val selected = state
+        val planRTrial=app.apexview.PlanRProduction.current
+        val strictReference=planRTrial?.profile==app.apexview.PlanRProductionProfile.FULL_RUST_PROOF||planRTrial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE
         if (selected.context == null) {
             work.unlock()
             // A concurrent disable may have lost its tryLock while this
@@ -265,7 +267,7 @@ internal class NativeClearArchiveBridge(
             // initialization/size certificate. New source bytes still require
             // the independent JVM composer, even at identical quality/layout.
             val proofKey by lazy { ClearCompositionCertificates.key(request) }
-            val certificate by lazy { certificates.find(proofKey) }
+            val certificate by lazy { if(strictReference)null else certificates.find(proofKey) }
             val expectedInit = priorInitialization ?: certificate?.initialization()
                 ?: referenceOutput().initializationSegment
             var usedCertificate = false
@@ -295,7 +297,7 @@ internal class NativeClearArchiveBridge(
                 verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
                 verifiedInits.size == inits.size &&
                 verifiedInits.zip(inits).all { (a, b) -> a.contentEquals(b) }
-            var needReference = engine == null || !proofMatches ||
+            var needReference = strictReference || engine == null || !proofMatches ||
                 inputSize > requireNotNull(engine).budget.inputBytes
             fun referenceSize(): Int {
                 val cached = certificate?.takeIf { it.matchesInitialization(expectedInit) }
@@ -333,8 +335,9 @@ internal class NativeClearArchiveBridge(
                 if (existing == null || required > existing.outputBytes || shrink) openSized(required)
             }
             reason = "NATIVE_CLEAR_WORKER_REJECTED"
+            val progressive=planRTrial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&count==1
             val encoded = NativeClearArchiveJob.encodeParts(request.outputTrackId, request.firstOutputSequenceNumber,
-                request.frameRateNumerator, request.frameRateDenominator, geometry, inits, media)
+                request.frameRateNumerator, request.frameRateDenominator, geometry, inits, media, progressive=progressive)
             val started = System.nanoTime()
             var active = requireNotNull(engine)
             // A media pacing target is not a permanent capability failure.
@@ -437,7 +440,7 @@ internal class NativeClearArchiveBridge(
                 (smallerJobs + 1).coerceAtMost(8) else 0
             val stats = active.copyStats()
             Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +
-                "referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
+                "progressivePacket=$progressive inputDelivery=COMPLETE_DOWNLOAD referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
                 "inputBytes=${encoded.size} outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count javaInputBytes=${stats.javaInputBytes} " +
                 "nativeInputBytes=${stats.nativeInputBytes} nativeOutputBytes=${stats.nativeOutputBytes} " +
                 "storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"} javaOutputBytes=${stats.javaOutputBytes} rejectedSubmits=${stats.rejectedSubmits} compactAtlas=${active.budget.compactAtlas} " +
@@ -446,7 +449,7 @@ internal class NativeClearArchiveBridge(
                 "validateUs=${(System.nanoTime() - validationStarted) / 1000L}")
             // Record only AFTER byte parity and independent clear/timing
             // validation; never certify a rejected or speculative result.
-            baseline?.let { certificates.remember(proofKey, it.initializationSegment, it.mediaFragments) }
+            baseline?.let { certificates.remember(proofKey, it.initializationSegment, it.mediaFragments);planRTrial?.nativeProof(progressive) }
             outputInspection.remember(expectedInit, outputReport)
             if (needReference) {
                 clearProof()

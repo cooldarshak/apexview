@@ -97,15 +97,7 @@ internal class F1DashFeedCapture(
     )
 
     private val httpFactory: DataSource.Factory = dataSourceFactory ?: app.apexview.MediaOriginRecovery.Factory(
-        DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(false)
-            .setDefaultRequestProperties(
-                mapOf(
-                    "ascendontoken" to ascendon,
-                    "entitlementtoken" to entitlement,
-                )
-            )
+        app.apexview.PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to ascendon,"entitlementtoken" to entitlement))
         )
 
     private val reader = CmafHttpReader(httpFactory)

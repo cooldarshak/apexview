@@ -264,6 +264,10 @@ private fun clearOf(cutouts: List<android.graphics.Rect>, width: Float, top: Flo
 @Composable
 fun ViewerScreen(app: AppState) {
     val view = LocalView.current
+    LaunchedEffect(app,PlanRProductionBenchmark.request){
+        if(PlanRProductionBenchmark.running)PlanRProductionBenchmark.execute(app,view)
+    }
+    LaunchedEffect(PlanRProductionBenchmark.profile,PlanRProductionBenchmark.running){PlanRProductionBenchmark.prepareManualHttp3(view.context)}
     LaunchedEffect(app,PlanJAutoBenchmark.request){
         if(PlanJAutoBenchmark.running)PlanJAutoBenchmark.execute(app,view)
     }
@@ -2596,6 +2600,14 @@ private fun LayoutSheet(app: AppState) {
                     Text("Physical test: ${DiagnosticLogs.planJWindowStatus}",style=Type.footnote)
                     val diagnosticContext=androidx.compose.ui.platform.LocalContext.current
                     Text(ShizukuDiagnostics.status,style=Type.footnote)
+                    Text("Plan R real playback: ${PlanRProductionBenchmark.status}",style=Type.footnote)
+                    if(PlanRProductionBenchmark.running){
+                        PlayerSecondaryButton("Stop Plan R automatic comparison"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
+                    }else{
+                        PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
+                        PlayerSecondaryButton("Restore standard playback"){PlanRProductionBenchmark.selectManual(app,PlanRProductionProfile.STANDARD)}
+                        Text("Manual profiles: Settings > Diagnostics. Results: Download/Pitwall/Benchmark/PlanR.",style=Type.footnote)
+                    }
                     Text("Automatic benchmark: ${PlanJAutoBenchmark.status}",style=Type.footnote)
                     if(PlanJAutoBenchmark.running){
                         PlayerSecondaryButton("Stop automated benchmark"){PlanJAutoBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}

@@ -30,10 +30,13 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         require(limit > 0) { "CMAF capture budget must be positive" }
+        val planRTrial=app.apexview.PlanRProduction.current
+        if(validateClearFraming&&!speculative&&planRTrial!=null)
+            PlanRRangeReader.tryRead(factory,spec,limit,cacheMetadata,planRTrial)?.let{return it}
         val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
             else factory.createDataSource()
         try {
-            val framing=if(validateClearFraming)CmafStreamingFraming(limit)else null
+            val framing=if(validateClearFraming&&app.apexview.PlanRProduction.earlyInspection)CmafStreamingFraming(limit)else null
             fun observe(buffer:ByteArray,offset:Int,count:Int){
                 try{framing?.accept(buffer,offset,count)}
                 catch(error:IllegalArgumentException){throw PermanentCaptureException("Invalid clear CMAF framing")}

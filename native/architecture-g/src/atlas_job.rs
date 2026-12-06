@@ -11,6 +11,8 @@ use crate::hevc_poc::Tracker;
 const MAGIC: &[u8; 4] = b"GBC1";
 const WINDOW_MAGIC: &[u8; 4] = b"GBC2";
 const FILTER_MAGIC: &[u8; 4] = b"GBC3";
+const PROGRESSIVE_MAGIC: &[u8;4]=b"GBC4";
+const PROGRESSIVE_FILTER_MAGIC: &[u8;4]=b"GBC5";
 const MAX_WINDOW: usize = 4;
 const OUTPUT_HEADER: usize = 8;
 
@@ -145,8 +147,9 @@ impl Dispatcher {
         if output.limit() <= OUTPUT_HEADER { return Err(Error::Capacity); }
         let mut reader = Reader::new(input);
         let magic = reader.take(4)?;
-        let filter = magic == FILTER_MAGIC;
-        if magic != MAGIC && magic != WINDOW_MAGIC && !filter {
+        let progressive=magic==PROGRESSIVE_MAGIC||magic==PROGRESSIVE_FILTER_MAGIC;
+        let filter = magic == FILTER_MAGIC||magic==PROGRESSIVE_FILTER_MAGIC;
+        if magic != MAGIC && magic != WINDOW_MAGIC && !filter && !progressive {
             return Err(Error::Unsupported);
         }
         let track = reader.u32()?;
@@ -161,7 +164,7 @@ impl Dispatcher {
         let column_count = usize::from(reader.u16()?);
         let row_count = usize::from(reader.u16()?);
         let field = usize::from(reader.u16()?);
-        let window = magic == WINDOW_MAGIC || filter && field > 1;
+        let window = !progressive && (magic == WINDOW_MAGIC || filter && field > 1);
         let count = if window { field } else { 1 };
         if count!=1 && matches!(&output,PacketOutput::Owned(..)) {return Err(Error::Unsupported);}
         if !(2..=MAX_FEEDS).contains(&feeds)
@@ -248,6 +251,27 @@ impl Dispatcher {
         let mut trackers = [Tracker::default(); MAX_FEEDS];
         let mut previous_end = None;
         let mut can_gate_filter = true;
+        if progressive {
+            let row=&media[0][..feeds];
+            let lengths=row.iter().map(|b|b.len()).collect::<Vec<_>>();
+            let limit=output.limit().checked_sub(media_offset).ok_or(Error::Capacity)?;
+            let mut staged=atlas.progressive_bounded(&lengths,sequence,limit)?;
+            let mut offsets=vec![0usize;feeds];
+            while offsets.iter().zip(&lengths).any(|(a,b)|a<b) {
+                for (feed,bytes) in row.iter().enumerate() {
+                    let start=offsets[feed];
+                    let end=start.saturating_add(64*1024).min(bytes.len());
+                    if start<end {staged.push(feed,&bytes[start..end])?;offsets[feed]=end;}
+                }
+            }
+            let destination=match &mut output {
+                PacketOutput::Fixed(b)=>FragmentOutput::Fixed(b.get_mut(media_offset..).ok_or(Error::Capacity)?),
+                PacketOutput::Owned(b,limit)=>FragmentOutput::Owned{packet:b,start:media_offset,ceiling:*limit},
+            };
+            let size=staged.finish_to(destination)?;
+            cursor=media_offset.checked_add(size).ok_or(Error::Limit)?;
+            can_gate_filter=filter;
+        } else {
         for (index, row) in media[..count].iter().enumerate() {
             let number = sequence.checked_add(index as u32).ok_or(Error::Limit)?;
             let start = cursor.checked_add(if window { 4 } else { 0 }).ok_or(Error::Limit)?;
@@ -266,6 +290,7 @@ impl Dispatcher {
             }
             cursor = start.checked_add(size).ok_or(Error::Limit)?;
             previous_end = Some(end);
+        }
         }
         if filter != can_gate_filter { return Err(Error::Metadata); }
         let size = cursor - media_offset;

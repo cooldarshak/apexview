@@ -18,6 +18,7 @@ internal object MediaOriginRecovery {
     private val sequence = AtomicLong()
     @Volatile private var connectivity: ConnectivityManager? = null
     fun configure(context: Context?) {
+        PlanRMediaTransport.configure(context)
         if (context != null && connectivity == null)
             connectivity = runCatching { context.applicationContext.getSystemService(ConnectivityManager::class.java) }.getOrNull()
     }

@@ -19,12 +19,10 @@ internal class F1ArchiveFeedCapture(
 ) : CmafCaptureLifecycle {
     // Establish the generation when capture is created, not after a delayed
     // coroutine starts. A stop/sign-out invalidates all late publications.
-    private val finiteReuseScope=finiteMetadataReuse?.scope(userAgent,ascendon,entitlement)
+    private val finiteReuseScope=finiteMetadataReuse?.takeIf{app.apexview.PlanRProduction.reuse}?.scope(userAgent,ascendon,entitlement)
     init { app.apexview.MediaOriginRecovery.configure(nativeContext) }
     private val factory = dataSourceFactory ?: app.apexview.MediaOriginRecovery.Factory(
-        DefaultHttpDataSource.Factory().setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(false)
-            .setDefaultRequestProperties(mapOf("ascendontoken" to ascendon, "entitlementtoken" to entitlement)))
+        app.apexview.PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to ascendon, "entitlementtoken" to entitlement)))
     private val dash = F1DashFeedCapture(userAgent, ascendon, entitlement, dataSourceFactory = factory, maximumVideoHeight = maximumHeight, minimumVideoHeight = minimumHeight, autoPreferredHeight = autoPreferredHeight, autoBandwidthBps = autoBandwidthBps)
     private val hls = F1HlsFeedCapture(factory, maximumHeight, minimumCaptureHeight = minimumHeight,
         fullPictures = fullPictures, nativeContext = nativeContext, nativeRequested = nativeRequested,

@@ -163,7 +163,7 @@ internal class HevcArchiveVodSession(
         sourceInitialization.read { inits -> inits.map(ClearCompositionCertificates::digest) }
     }
     private fun reuseBudget():Long{
-        if(finiteReuse==null||warmLimit<=0)return 0L
+        if(finiteReuse==null||warmLimit<=0||!app.apexview.PlanRProduction.reuse)return 0L
         val context=nativeBudgetContext?:return 0L
         val headroom=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return 0L
         if(headroom.lowRam||headroom.lowMemory||NativeStitchingDeviceBudget.observePressure(headroom))return 0L
@@ -208,6 +208,7 @@ internal class HevcArchiveVodSession(
      * next-group download while initial Rust/JVM proof runs. Full composition
      * still starts only when that exact group is actually requested. */
     private fun startAheadDuringProof(number:Int,epoch:Long,fetched:List<FetchedFeed>){
+        if(!app.apexview.PlanRProduction.prefetch)return
         val (clock,observedNs)=startupSourceClock?:return
         if(!clock.advancing||!clock.speed.isFinite()||clock.speed<=0||closed||warmLimit<=0||
             Thread.currentThread().name=="ApexviewVodWarm"||ahead.hasWork())return
@@ -254,6 +255,7 @@ internal class HevcArchiveVodSession(
      * process-wide speculative admission. No extra thread, decoder or cache.
      * The foreground handoff joins only its actual target or cancels this work. */
     internal fun startStartupWarmup(clock: ArchiveStartupClock) {
+        if(!app.apexview.PlanRProduction.prefetch)return
         if (!clock.advancing || closed || warmLimit <= 0 || ahead.hasWork()) return
         val positionUs = ArchiveTimelineSearch.msToUs(clock.positionMs)
         val current = segmentAt(positionUs)
@@ -683,7 +685,7 @@ internal class HevcArchiveVodSession(
         val observed = nativeBudgetObservation.sizes()
         val localLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
-        val memoryWarmLimit = if (constrained) 0 else ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)
+        val memoryWarmLimit = if (constrained||!app.apexview.PlanRProduction.prefetch) 0 else ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)
         val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit, nativeDemand,
             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get(),
             cache.memorySnapshot().unique, SpeculativeMemoryAdmission.charge(observed.input, observed.output))
@@ -697,7 +699,7 @@ internal class HevcArchiveVodSession(
                     for (candidate in next) {
                         val currentLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
                             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
-                        if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break
+                        if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit||!app.apexview.PlanRProduction.prefetch) break
                         val currentMemory = nativeBudgetContext?.let { context ->
                             runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
                         }
@@ -838,7 +840,7 @@ internal class HevcArchiveVodSession(
                     Runtime.getRuntime().availableProcessors()>=4)
                     nativeBudgetContext?.let{runCatching{NativeStitchingDeviceBudget.sample(it)}.getOrNull()}
                     else null
-                val preparse=proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
+                val preparse=app.apexview.PlanRProduction.earlyInspection&&proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
                     proofHeadroom.jvmHeadroom>=128L*1024*1024&&
                     proofHeadroom.available-proofHeadroom.threshold>=128L*1024*1024
                 fetch(number,requestedAt,sourceOwner,prepareReference=preparse)
@@ -1199,6 +1201,7 @@ internal class HevcArchiveVodSession(
                                    val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null)
     private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
                       prepareReference:Boolean=false): List<FetchedFeed> {
+        val planRTrial=app.apexview.PlanRProduction.current
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
@@ -1229,7 +1232,7 @@ internal class HevcArchiveVodSession(
         require(sourceInputs.indices.all { i ->
             abs(sourceInputs[i].playlist.segments[groups[number].indexes[i]].durationUs - groups[number].durationUs) <= 1_000L
         }) { "Archive segment $number has incompatible source durations" }
-        val order=fetchOrder.order(
+        val order=if(planRTrial?.profile==app.apexview.PlanRProductionProfile.SOURCE_ORDER)sourceInputs.indices.toList() else fetchOrder.order(
             LongArray(sourceInputs.size){i->sourceInputs[i].playlist.segments[groups[number].indexes[i]].byteRangeLength},
             IntArray(sourceInputs.size){i->sourceInputs[i].format?.bitrate?:0},groups[number].durationUs)
         for(i in order){
@@ -1345,6 +1348,7 @@ internal class HevcArchiveVodSession(
                     "feedQueueMs=${queueMs.joinToString(",")} feedReadMs=${readMs.joinToString(",")} " +
                     "feedBytes=${readBytes.joinToString(",")} sourceCacheHits=${cacheHits.count{it}} submitOrder=${order.joinToString(",")} feedOrder=SOURCE_INDEX " +
                     "groupElapsedMs=${(System.nanoTime() - fetchStartedNs) / 1_000_000L}")
+            planRTrial?.group(cacheHits.count{it})
             return result
         } catch (error: Exception) {
             // Future.get clears the interrupt flag before throwing InterruptedException.

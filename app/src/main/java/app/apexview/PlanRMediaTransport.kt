@@ -1,0 +1,177 @@
+package app.apexview
+
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.cronet.CronetDataSource
+import androidx.media3.datasource.cronet.CronetUtil
+import com.google.android.gms.net.CronetProviderInstaller
+import com.google.android.gms.tasks.Tasks
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import org.chromium.net.CronetEngine
+import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Media GET/HEAD only, no login, license, receiver authentication or API changes.
+ * A trial is attached at open, not at close, so late requests cannot change
+ * another trial's statistics. One bounded provider is created on explicit opt-in. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal object PlanRMediaTransport {
+    @Volatile private var context:Context?=null
+    fun configure(value:Context?){if(value!=null)context=value.applicationContext}
+    fun context()=context
+    private class Marker{ @Volatile var protocol="unknown" }
+    private val http1 by lazy{client(listOf(Protocol.HTTP_1_1))}
+    private val http2 by lazy{client(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1))}
+    private fun client(protocols:List<Protocol>)=OkHttpClient.Builder()
+        .protocols(protocols).connectTimeout(8,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
+        .followSslRedirects(false)
+        .addNetworkInterceptor{chain->
+            val original=chain.call().request()
+            val next=chain.request()
+            if(!PlanRCronetGuard.sameHttpsOrigin(original.url.toString(),next.url.toString()))
+                throw IOException("Plan R cross-origin or insecure redirect refused")
+            val response=chain.proceed(next)
+            next.tag(Marker::class.java)?.protocol=response.protocol.toString()
+            response
+        }.build()
+
+    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService){
+        var readers=0
+        var retiring=false
+    }
+    private val lock=Any()
+    private var provider:Provider?=null
+    /** Called off main. Play Services provider is optional on TV. No Java fallback
+     * is ever mislabeled as QUIC; unavailable is recorded explicitly. */
+    fun prepareHttp3(value:Context):Boolean{
+        configure(value)
+        synchronized(lock){if(provider!=null)return true}
+        val built=runCatching{
+            CronetUtil.buildCronetEngine(value.applicationContext) ?: run {
+                Tasks.await(CronetProviderInstaller.installProvider(value.applicationContext),20,TimeUnit.SECONDS)
+                CronetUtil.buildCronetEngine(value.applicationContext)
+            }
+        }.getOrNull()?:return false
+        val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}})
+        synchronized(lock){
+            if(provider==null&&PlanRProduction.mode==PlanRProductionProfile.HTTP3){provider=created;return true}
+        }
+        dispose(created)
+        return synchronized(lock){provider!=null}
+    }
+    private fun dispose(value:Provider){
+        Thread({
+            try{runCatching{value.engine.shutdown()}}
+            finally{value.callbacks.shutdown()}
+        },"PitwallPlanRQuicRetire").apply{isDaemon=true;start()}
+    }
+    fun retireHttp3(){
+        val disposeNow=synchronized(lock){
+            val old=provider?:return
+            provider=null;old.retiring=true
+            old.takeIf{it.readers==0}
+        }
+        disposeNow?.let(::dispose)
+    }
+    private fun acquire():Provider?=synchronized(lock){provider?.also{it.readers++}}
+    private fun release(value:Provider){
+        val disposeNow=synchronized(lock){
+            check(value.readers>0);value.readers--;value.retiring&&value.readers==0
+        }
+        if(disposeNow)dispose(value)
+    }
+
+    fun factory(userAgent:String,headers:Map<String,String> = emptyMap()):DataSource.Factory{
+        val baseline=DefaultHttpDataSource.Factory().setUserAgent(userAgent)
+            .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(headers)
+        return DataSource.Factory{Source(baseline,userAgent,headers)}
+    }
+    private class Source(private val baseline:DataSource.Factory,private val userAgent:String,
+                         private val headers:Map<String,String>):DataSource{
+        private val listeners=ArrayList<TransferListener>()
+        private var source:DataSource?=null
+        private var provider:Provider?=null
+        private var trial:PlanRProduction.Trial?=null
+        private var marker=Marker()
+        private var started=0L
+        private var first=-1L
+        private var expected=-1L
+        private var bytes=0L
+        private var eof=false
+        private var failed=false
+        override fun addTransferListener(listener:TransferListener){
+            if(listener !in listeners){listeners.add(listener);source?.addTransferListener(listener)}
+        }
+        override fun open(dataSpec:DataSpec):Long{
+            check(source==null)
+            trial=PlanRProduction.current
+            marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false
+            val profile=trial?.profile?:PlanRProductionProfile.STANDARD
+            val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
+                (dataSpec.httpMethod==DataSpec.HTTP_METHOD_GET||dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
+            trial?.opened()
+            try{
+                val selected=if(eligible)when(profile){
+                    PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2->{
+                        val selectedClient=if(profile==PlanRProductionProfile.HTTP1)http1 else http2
+                        val requestMarker=marker
+                        val calls=Call.Factory{request->selectedClient.newCall(request.newBuilder().tag(Marker::class.java,requestMarker).build())}
+                        OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()
+                    }
+                    PlanRProductionProfile.HTTP3->{
+                        val owner=acquire()
+                        if(owner==null){marker.protocol="fallback";baseline.createDataSource()}else{
+                            provider=owner
+                            val requestMarker=marker
+                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty()},owner.callbacks)
+                                .setUserAgent(userAgent).setDefaultRequestProperties(headers)
+                                .setConnectionTimeoutMs(8_000).setReadTimeoutMs(8_000).createDataSource()
+                        }
+                    }
+                    else->baseline.createDataSource()
+                }else{
+                    if(profile in listOf(PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3))marker.protocol="fallback"
+                    baseline.createDataSource()
+                }
+                source=selected
+                listeners.forEach(selected::addTransferListener)
+                expected=selected.open(dataSpec)
+                return expected
+            }catch(error:Exception){failed=true;throw error}
+        }
+        override fun read(buffer:ByteArray,offset:Int,length:Int):Int{
+            try{
+                val count=checkNotNull(source).read(buffer,offset,length)
+                if(count>0){if(first<0)first=SystemClock.elapsedRealtime()-started;bytes+=count}
+                else if(count==C.RESULT_END_OF_INPUT)eof=true
+                return count
+            }catch(error:Exception){failed=true;throw error}
+        }
+        override fun getUri():Uri?=source?.uri
+        override fun getResponseHeaders():Map<String,List<String>> = source?.responseHeaders.orEmpty()
+        override fun close(){
+            val owner=source
+            val observed=trial
+            if(owner==null&&observed==null&&provider==null)return
+            try{owner?.close()}catch(error:Exception){failed=true;throw error}
+            run{
+                source=null;trial=null
+                provider?.let(::release);provider=null
+                observed?.record(marker.protocol,bytes,SystemClock.elapsedRealtime()-started,first,
+                    eof||expected>=0&&bytes==expected,failed)
+            }
+        }
+    }
+}
