@@ -409,7 +409,9 @@ internal object PlanRProductionBenchmark {
                         "protocolMatchedRequests", "protocolMatchedBytes", "protocolFallbackOrUnknown",
                         "nativeExactProofs", "progressiveExactProofs", "networkProgressiveProofs",
                         "networkEarlyPictures", "networkOverlapMs", "protectedProgressiveFragments",
-                        "protectedProgressiveSlices", "protectedProgressivePictures", "nativeFallbacks", "rangeAssemblies",
+                        "protectedProgressiveSlices", "protectedProgressivePictures",
+                        "protectedColdProgressiveFragments", "protectedColdProgressiveSlices",
+                        "protectedColdProgressivePictures", "nativeFallbacks", "rangeAssemblies",
                         "rangeDeclined", "fetchGroups", "sourceCacheHits", "rollingGroups", "rollingEarlyInspectedFeeds")) {
                         steadyDelta.put(key, steady.optLong(key) - startupNetwork.optLong(key))
                     }
@@ -453,18 +455,9 @@ internal object PlanRProductionBenchmark {
                             if(steadyDelta.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
                                 "MEASURED" else if(startupNetwork.optLong("nativeExactProofs")>0&&row.optLong("nativeFallbacks")==0L)
                                     "MEASURED_STARTUP_ONLY" else "INCONCLUSIVE_NATIVE"
-                        PlanRProductionProfile.PROGRESSIVE_NATIVE->when{
-                            row.optLong("nativeFallbacks")>0L->"INCONCLUSIVE_NATIVE_FALLBACK"
-                            steadyDelta.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX"
-                            startupNetwork.optLong("networkProgressiveProofs")>0L->"MEASURED_NETWORK_PREFIX_STARTUP_ONLY"
-                            steadyDelta.optLong("protectedProgressivePictures")>0L->"MEASURED_PROTECTED_NATIVE_PICTURES"
-                            startupNetwork.optLong("protectedProgressivePictures")>0L->"MEASURED_PROTECTED_NATIVE_PICTURES_STARTUP_ONLY"
-                            steadyDelta.optLong("protectedProgressiveFragments")>0L->"MEASURED_PROTECTED_NATIVE_PREFIX"
-                            startupNetwork.optLong("protectedProgressiveFragments")>0L->"MEASURED_PROTECTED_NATIVE_PREFIX_STARTUP_ONLY"
-                            steadyDelta.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_ONLY"
-                            startupNetwork.optLong("progressiveExactProofs")>0L->"MEASURED_COMPLETE_INPUT_STARTUP_ONLY"
-                            else->"INCONCLUSIVE_NATIVE"
-                        }
+                        PlanRProductionProfile.PROGRESSIVE_NATIVE->PlanRBenchmarkQualification.progressiveStatus(
+                            {key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)},
+                            row.optLong("nativeFallbacks"))
                         PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4->
                             if(steadyDelta.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES"
                             else if(startupNetwork.optLong("rangeAssemblies")>0)"MEASURED_STARTUP_ONLY"

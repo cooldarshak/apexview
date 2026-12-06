@@ -3883,7 +3883,7 @@ class AppState(
                         !castingActive&&!castBusy&&!castPlaybackHandedOff&&
                         !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested
                     val window=Timeline.Window()
-                    val ready=kotlinx.coroutines.withTimeoutOrNull(FeedPlayer.typicalStartMs.coerceIn(500L,2000L)){
+                    val ready=kotlinx.coroutines.withTimeoutOrNull(8_000L){
                         while(true){
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             if(!currentBatch())throw kotlinx.coroutines.CancellationException("Batch replacement superseded")
@@ -5851,7 +5851,7 @@ class AppState(
                         !castingActive&&!castBusy&&!castPlaybackHandedOff&&
                         !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested
                     val window=Timeline.Window()
-                    val ready=kotlinx.coroutines.withTimeoutOrNull(FeedPlayer.typicalStartMs.coerceIn(500L,2000L)){
+                    val ready=kotlinx.coroutines.withTimeoutOrNull(8_000L){
                         while(true){
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             if(!currentPrepared())throw kotlinx.coroutines.CancellationException("Feed addition superseded")
@@ -6812,7 +6812,7 @@ class AppState(
                         !castingActive&&!castBusy&&!castPlaybackHandedOff&&
                         !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested
                     val candidateWindow=Timeline.Window()
-                    val ready=kotlinx.coroutines.withTimeoutOrNull(FeedPlayer.typicalStartMs.coerceIn(500L,2000L)){
+                    val ready=kotlinx.coroutines.withTimeoutOrNull(8_000L){
                         while(true){
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             if(!currentReplacement())throw kotlinx.coroutines.CancellationException("Replacement source superseded")
@@ -9204,10 +9204,14 @@ class AppState(
         if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(tile.contentId)
         else {
             singleDecoderFailure = null
-            tiles.forEach { it.feed.clearProtectedCompositionVideoRole(); it.feed.player.playWhenReady = playing }
+            tiles.forEach {
+                it.feed.clearProtectedCompositionVideoRole()
+                it.feed.player.playWhenReady = playing&&!castPlaybackHandedOff
+            }
             applyVideoBudget()
             val remaining = tiles.singleOrNull()
-            if (isTclG09() && remaining != null && remaining.feed.sourceStream.playerType == "player_tm" && !castingActive) {
+            if (isTclG09() && remaining != null && remaining.feed.sourceStream.playerType == "player_tm" &&
+                !castingActive&&!castBusy&&!castPlaybackHandedOff) {
                 val previous = remaining.feed
                 val channel=remaining.channel
                 scope.launch {

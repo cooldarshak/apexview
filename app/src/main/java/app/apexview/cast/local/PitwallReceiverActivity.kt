@@ -183,6 +183,9 @@ class PitwallReceiverActivity : ComponentActivity() {
     // metadata separate from the old player and never acknowledge old frames
     // under the incoming playback ID.
     private var pendingAuthorization: PendingReceiverLoad? = null
+    private data class RetainedLoadRollback(val owner:ExoPlayer,val playing:Boolean,
+                                            var entitlementUntouched:Boolean=true)
+    private var retainedLoadRollback:RetainedLoadRollback?=null
     private var receiverRetirementUnverified = false
     private var desiredPlaying = true
     private var desiredSpeed by mutableFloatStateOf(1f)
@@ -707,7 +710,11 @@ class PitwallReceiverActivity : ComponentActivity() {
         // Decode and validate the exact request before disturbing the old graph.
         val request=license?.let(ReceiverLicenseRequest::decode)
         val priorPlayer=player
-        val priorPlaying=priorPlayer?.playWhenReady==true
+        val rollback=if(retainPrevious&&priorPlayer!=null)
+            retainedLoadRollback?.takeIf{it.owner===priorPlayer}
+                ?:RetainedLoadRollback(priorPlayer,priorPlayer.playWhenReady)
+            else null
+        val priorPlaying=rollback?.playing==true
         val priorConnection=connection
         val preflightFactory=if(relayPreflight)relayDataFactory(body,preflight=true)else null
         if(retainPrevious){
@@ -724,6 +731,7 @@ class PitwallReceiverActivity : ComponentActivity() {
             (body.optDouble("time",0.0)*1000).toLong(),
             true,body.optDouble("speed",1.0).toFloat(),body.optDouble("volume",1.0).toFloat())
         pendingAuthorization=candidate
+        retainedLoadRollback=rollback
         loadingRequested=true
         status=if(preflightFactory!=null)"Preparing the replacement relay…"
             else "Authorizing protected feeds with this TV's F1 subscription…"
@@ -739,6 +747,9 @@ class PitwallReceiverActivity : ComponentActivity() {
                 if(epoch!=loadEpoch||pendingAuthorization!==candidate||connection!==priorConnection||!approved||destroyed)return@launch
                 if(request!=null){
                     authorizationStarted=true
+                    // Even if a newer LOAD cancels this coroutine, the
+                    // service may already have superseded the prior PLAY.
+                    rollback?.entitlementUntouched=false
                     owned=ReceiverWidevine.authorize(this@PitwallReceiverActivity,request)
                 }
                 if(epoch!=loadEpoch||pendingAuthorization!==candidate||connection!==priorConnection||!approved||destroyed)return@launch
@@ -758,11 +769,13 @@ class PitwallReceiverActivity : ComponentActivity() {
             catch(error:Exception){
                 if(ownedEpoch==loadEpoch){
                     if(!authorizationStarted&&pendingAuthorization===candidate&&
+                        rollback?.entitlementUntouched==true&&retainedLoadRollback===rollback&&
                         player===priorPlayer&&priorPlayer!=null&&priorPlayer.playerError==null&&
                         priorPlayer.playbackState!=Player.STATE_ENDED&&connection===priorConnection&&approved&&!destroyed){
                         // No replacement entitlement request was made. The
                         // prior exact player remains the only playback owner.
                         pendingAuthorization=null;loadingRequested=false
+                        retainedLoadRollback=null
                         status="Replacement relay not ready; previous playback retained"
                         connection?.send(FcastProtocol.ERROR,JSONObject().put("message",status)
                             .put("playbackId",candidate.id))
@@ -1233,6 +1246,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         ++loadEpoch
         loadingRequested = false
         pendingAuthorization=null
+        retainedLoadRollback=null
         loadingJob?.cancel(); loadingJob = null
         controlsJob?.cancel(); controlsJob = null
         receiverControlsFocused = false; captionSettingsMenu = false

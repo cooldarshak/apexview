@@ -1978,7 +1978,12 @@ class FeedPlayer(
             check(playerReleaseConfirmed){"Previous player release was not confirmed"}
             return
         }
-        retireMediaObserver?.invoke()
+        // A finite replay cache observer is auxiliary to the decoder.
+        // An observer exception must not strand the actual player behind
+        // the terminal release gate.
+        try{retireMediaObserver?.invoke()}catch(error:Exception){
+            Log.w("PitwallPlayback","RELEASE_MEDIA_OBSERVER_FAILED type=${error.javaClass.simpleName}")
+        }
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null
