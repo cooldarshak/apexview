@@ -40,7 +40,7 @@ internal class ClearCompositionCertificates {
         // before each use. Process restart always discards this proof.
         val process = ClearCompositionCertificates()
         fun digest(bytes: ByteArray): String =
-            Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
+            ClearMediaDigest.digest(bytes)
 
         fun digest(buffer: ByteBuffer): String {
             val md = MessageDigest.getInstance("SHA-256")

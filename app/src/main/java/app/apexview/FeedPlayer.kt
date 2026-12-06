@@ -1285,7 +1285,7 @@ class FeedPlayer(
     ){
         validatePrepared()
         val nextSource=prepared.take()
-        val previous=protectedLiveDashSource
+        val previous = protectedLiveDashSource
         var handoffInstalled=false
         try{
             firstFrameRendered=false;error=null;problem=null
@@ -1311,8 +1311,8 @@ class FeedPlayer(
             updateMemoryOwner()
             previous?.release()
         }catch(error:Throwable){
-            if(!handoffInstalled){
-                if(protectedLiveDashSource===nextSource)protectedLiveDashSource=previous
+            if (!handoffInstalled){
+                if (protectedLiveDashSource === nextSource) protectedLiveDashSource = previous
                 try{nextSource.release()}catch(retirement:Throwable){if(retirement!==error)error.addSuppressed(retirement)}
                 outputCadence.composedSingle=protectedLiveDashSource!=null||archiveVodSession!=null
             }

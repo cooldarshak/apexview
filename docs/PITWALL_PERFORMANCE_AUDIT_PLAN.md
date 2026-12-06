@@ -6758,3 +6758,7 @@ See docs/PITWALL_PLAN_R_ACCEPTANCE_2026-12-06.md for all 32 requirements, explic
 ### Further consolidated Plan R source changes after Build 1072
 
 Direct-to-composed source reuse tap (finite clear, exact range/authorization/freshness, no new HTTP requests); compatible local finite add/remove/replace preserves the old host through new validation; protected Cast independent sidecar preparation overlaps with a bounded two-lane worker on sufficient memory; transport proof is now a parallel job of the registered unit-verification workflow. See the acceptance inventory for explicit limitations. Do not treat a benchmark implementation as an executed comparison or codec callback as physical display proof.
+
+### Plan R Build 1077 failure repair (2026-12-06)
+
+Build 1077 failed before app compilation: consolidated plan/test contract, host reference missing exact digest dependency, native Clippy test-module placement, and source wiring regression assertions for refactored code. Use the same pure SHA-256 implementation in the actual composer and host reference, keep exact parser bounds, source ownership and memory admission assertions (now covering the extra prefetch path), and explicitly fence the native proof job from recovery phase. Recheck optional startup admission after scheduling, including profile changes, and forward native HTTP status through the wrapper. No release gate disabled. Native/Android compilation and all real device acceptance must still pass; this is not a declaration of full Plan R completion.

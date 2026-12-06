@@ -4855,10 +4855,10 @@ class AppState(
                                 compositionReleaseGateOwner=null
                                 host.feed.installPreparedProtectedPlayback(prepared,validatePrepared=::validateLiveSelection)
                                 publication.published(requireNotNull(latestOutputVersion))
-                                showProtectedCompositionPresentation(host,selectedTiles,audioTile,sceneLayout=true)
+                                showProtectedCompositionPresentation(host, selectedTiles, audioTile, sceneLayout = true)
                                 check(protectedCompositionHost===host)
                                 recordProtectedRenditions(labels,outputWindow.sourceGeometry)
-                                protectedRollingScene=ProtectedRollingScene(labels.toList(),layout)
+                                protectedRollingScene = ProtectedRollingScene(labels.toList(), layout)
                                 singleDecoderFallbackTileId=null
                                 archiveCompositionStarting=false
                                 composedPlaybackStarted=true

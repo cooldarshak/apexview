@@ -119,7 +119,7 @@ internal object HevcClearCmafGridComposer {
             val original=media?:return null
             val proof=parsed?:return null
             if(index!=feedIndex||label!=feed.label||
-                initDigest!=ClearCompositionCertificates.digest(feed.initializationSegment)||
+                initDigest!=ClearMediaDigest.digest(feed.initializationSegment)||
                 report!==feed.validatedInitialization||original.size!=feed.mediaFragments.size||
                 original.indices.any{original[it]!==feed.mediaFragments[it]})return null
             media=null;report=null;parsed=null
@@ -133,7 +133,7 @@ internal object HevcClearCmafGridComposer {
 
     // Never retain the borrowed initialization backing beyond its read lease.
     internal fun prepareFeed(feed:Feed,index:Int):PreparedFeed=
-        PreparedFeed(feed.label,index,ClearCompositionCertificates.digest(feed.initializationSegment),
+        PreparedFeed(feed.label,index,ClearMediaDigest.digest(feed.initializationSegment),
             feed.validatedInitialization,feed.mediaFragments.toList(),parseFeed(feed,index))
 
     /** A single clear source needs no stitching. Keep its bytes, after the same protection/syntax checks. */

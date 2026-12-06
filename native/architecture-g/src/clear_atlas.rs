@@ -350,7 +350,7 @@ impl Atlas {
         for (index, source_sample) in reference.samples.iter().enumerate() {
             incoming.clear();
             incoming.extend(fragments.iter().map(|f|f.samples[index]));
-            self.rewrite_picture(&incoming,*source_sample,previous_end.is_none()&&index==0,
+            self.rewrite_picture(&incoming,*source_sample,previous_end.is_none() && index == 0,
                 trackers,&mut feed_slices,header_slab,header_ceiling,&mut can_gate_filter,
                 &mut output_bytes,output.len(),&mut picture_parts)?;
         }
@@ -396,6 +396,8 @@ impl Atlas {
         Ok((size, end, can_gate_filter))
     }
 
+    // Shared clear picture validation: all scratch and output limits remain
+    // explicit, with no persistent borrowed media beyond the call.
     #[allow(clippy::too_many_arguments)]
     fn rewrite_picture<'b>(&self,incoming:&[Sample<'b>],incoming_reference:Sample<'b>,
         first_picture:bool,trackers:&mut [Tracker;MAX_FEEDS],
@@ -523,27 +525,6 @@ fn reserve_progressive_payload(payload: &mut Vec<u8>, required: usize, limit: us
     Ok(())
 }
 
-#[cfg(test)]
-mod progressive_payload_tests {
-    use super::reserve_progressive_payload;
-
-    #[test]
-    fn staging_growth_preserves_bytes_and_respects_ceiling() {
-        let mut payload = Vec::new();
-        let mut growths = 0;
-        for n in 1..=128 {
-            let previous = payload.capacity();
-            reserve_progressive_payload(&mut payload, n, 128).unwrap();
-            if payload.capacity() != previous { growths += 1; }
-            payload.push(n as u8);
-            assert!(payload.capacity() <= 128);
-        }
-        assert!(growths <= 8);
-        assert_eq!(payload, (1u8..=128).collect::<Vec<_>>());
-        assert!(reserve_progressive_payload(&mut payload, 129, 128).is_err());
-        assert_eq!(payload.len(), 128);
-    }
-}
 
 struct ProgressiveFeed{
     bytes:Vec<u8>,total:usize,layout:Option<FragmentLayout>,
@@ -772,3 +753,26 @@ fn require_bounded_bytes(chunks: &[&[u8]]) -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod progressive_payload_tests {
+    use super::reserve_progressive_payload;
+
+    #[test]
+    fn staging_growth_preserves_bytes_and_respects_ceiling() {
+        let mut payload = Vec::new();
+        let mut growths = 0;
+        for n in 1..=128 {
+            let previous = payload.capacity();
+            reserve_progressive_payload(&mut payload, n, 128).unwrap();
+            if payload.capacity() != previous { growths += 1; }
+            payload.push(n as u8);
+            assert!(payload.capacity() <= 128);
+        }
+        assert!(growths <= 8);
+        assert_eq!(payload, (1u8..=128).collect::<Vec<_>>());
+        assert!(reserve_progressive_payload(&mut payload, 129, 128).is_err());
+        assert_eq!(payload.len(), 128);
+    }
+}
+

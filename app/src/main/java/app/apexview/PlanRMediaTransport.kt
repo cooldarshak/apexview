@@ -110,7 +110,8 @@ internal object PlanRMediaTransport {
     }
     private class Source(private val baseline:DataSource.Factory,private val userAgent:String,
                          private val headers:Map<String,String>):DataSource,PlanRHttpStatus{
-        override fun planRResponseCode():Int=(source as? HttpDataSource)?.responseCode?:-1
+        override fun planRResponseCode():Int=(source as? PlanRHttpStatus)?.planRResponseCode()
+            ?: (source as? HttpDataSource)?.responseCode ?: -1
         private val listeners=ArrayList<TransferListener>()
         private var source:DataSource?=null
         private var provider:Provider?=null

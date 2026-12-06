@@ -236,7 +236,8 @@ internal class HevcArchiveVodSession(
                 val fresh=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()
                     ?:return@start null
                 if(closed||productionEpoch!=epoch||warmLimit<=0||fresh.lowRam||
-                    NativeStitchingDeviceBudget.observePressure(fresh))return@start null
+                    NativeStitchingDeviceBudget.observePressure(fresh)||!cache.canSpeculate(candidate,output)||
+                    !app.apexview.PlanRProduction.prefetch)return@start null
                 val reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,
                     SpeculativeMemoryAdmission.limit(fresh))?:return@start null
                 val owner=Any()
@@ -283,7 +284,7 @@ internal class HevcArchiveVodSession(
                 val fresh = runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
                     ?: return@submit
                 if (closed || productionEpoch != epoch || warmLimit <= 0 ||
-                    NativeStitchingDeviceBudget.observePressure(fresh) ||
+                    NativeStitchingDeviceBudget.observePressure(fresh) || !app.apexview.PlanRProduction.prefetch ||
                     !cache.canSpeculate(candidate, sizes.output)) return@submit
                 val reservation = SpeculativeMemoryAdmission.process.tryReserve(charge,
                     SpeculativeMemoryAdmission.limit(fresh)) ?: return@submit

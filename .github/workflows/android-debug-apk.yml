@@ -234,7 +234,7 @@ jobs:
           if-no-files-found: warn
 
   plan_r_progressive_native_proof:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && inputs.rust_feed_matrix_proof == false && inputs.rust_adaptive_proof == false && (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && !inputs.resume_run_id }}
+    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && inputs.rust_feed_matrix_proof == false && inputs.rust_adaptive_proof == false && (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && !inputs.resume_run_id }}
     name: Native progressive clear-CMAF unit proof
     runs-on: ubuntu-24.04
     timeout-minutes: 8

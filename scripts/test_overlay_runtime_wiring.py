@@ -350,7 +350,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
             "restoreSources = ::restore,", 1
         )[0]
         self.assertLess(
-            rolling.index("host.feed.startProtectedComposedPlayback("),
+            rolling.index("host.feed.installPreparedProtectedPlayback("),
             rolling.index("showProtectedCompositionPresentation(host, selectedTiles,")
         )
         self.assertLess(

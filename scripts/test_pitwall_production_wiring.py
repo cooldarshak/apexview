@@ -85,7 +85,9 @@ class ProductionWiringTests(unittest.TestCase):
         relay = contents("app/src/main/java/app/apexview/cast/RelayResourceStore.kt")
         diagnostic = contents("app/src/main/java/app/apexview/ProcessMemoryDiagnostic.kt")
         fixture = contents("native/architecture-g/src/bin/gb_clear_grid.rs")
-        self.assertEqual(archive.count("SpeculativeMemoryAdmission.process.tryReserve("), 1)
+        self.assertEqual(archive.count("SpeculativeMemoryAdmission.process.tryReserve("), 3)
+        self.assertIn("SpeculativeMemoryAdmission.limit(fresh)", archive)
+        self.assertIn("SpeculativeMemoryAdmission.limit(currentMemory)", archive)
         self.assertIn("reservation?.close()", archive)
         self.assertIn("cache.trimBehind(number)", archive)
         self.assertIn("pinned.filterNot { it.current }", relay)
@@ -113,7 +115,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("DefaultLoadControl.Builder().setAllocator(allocator)", factory)
         self.assertRegex(factory, r"DEFAULT_MIN_BUFFER_MS,\s*DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_000, 2_000")
         self.assertIn("setBufferDurationsMs(5_000, 15_000, 1_000, 2_000)", factory)
-        self.assertEqual(archive.count("cache.canSpeculate("), 1)
+        self.assertEqual(archive.count("cache.canSpeculate("), 5)
+        self.assertIn("!cache.canSpeculate(candidate,output)", archive)
+        self.assertIn("!cache.canSpeculate(candidate, sizes.output)", archive)
         self.assertIn("if (!cache.canSpeculate(candidate, currentSizes.output)) break", archive)
         self.assertIn("cacheRetiredPinnedBytes", archive)
         self.assertIn("reusable_capacity(size,b.capacity())", arena)
@@ -197,7 +201,8 @@ class ProductionWiringTests(unittest.TestCase):
         scene = contents("app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt")
         texture = contents("app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt")
         self.assertIn('val media3 = "1.11.1"', gradle)
-        self.assertEqual(5, gradle.count('"androidx.media3:media3-'))
+        self.assertEqual(6, gradle.count('"androidx.media3:media3-'))
+        self.assertIn("androidx.media3:media3-datasource-cronet", gradle)
         self.assertNotIn('val media3 = "1.5.1"', gradle)
         self.assertIn('prefs.getBoolean("clearSceneSurfaceExperiment", false)', settings)
         self.assertIn("s::updateClearSceneSurfaceExperiment", sheets)
@@ -483,7 +488,7 @@ class ProductionWiringTests(unittest.TestCase):
         # M19 combines the thermal cap with fresh local playback demand before
         # applying memory admission. Shared Cast owners retain the original cap.
         self.assertRegex(session, r"val localLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
-        self.assertIn("val memoryWarmLimit = if (constrained) 0 else ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)", session)
+        self.assertIn("val memoryWarmLimit = if (constrained||!app.apexview.PlanRProduction.prefetch) 0 else ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)", session)
         self.assertIn("NativeStitchingDeviceBudget.observePressure(headroom)", session)
         self.assertIn("if (NativeStitchingDeviceBudget.observePressure(currentMemory)) break", session)
         self.assertIn("!closed && requestEpoch == productionEpoch && budgetWarmLimit > 0", session)
@@ -862,8 +867,8 @@ class ProductionWiringTests(unittest.TestCase):
 
     def test_batch12_hardening_media3_source_ownership_is_transactional(self):
         player = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
-        protected = player.split("    internal suspend fun startProtectedComposedPlayback(", 1)[1].split(
-            "    /** One static composed video track", 1)[0]
+        protected = player.split("    internal fun installPreparedProtectedPlayback(", 1)[1].split(
+            "    internal suspend fun startProtectedComposedPlayback(", 1)[0]
         self.assertIn("val previous = protectedLiveDashSource", protected)
         self.assertIn("if (protectedLiveDashSource === nextSource) protectedLiveDashSource = previous", protected)
         self.assertIn("if (!handoffInstalled)", protected)
@@ -1093,7 +1098,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("FragmentBoundary { previous_end, standalone: count == 1 }", dispatch)
         signature = atlas.split("fn write_window_fragment(", 1)[1].split(") -> Result", 1)[0]
         self.assertLessEqual(len([arg for arg in signature.splitlines() if arg.strip().endswith(",")]), 7)
-        self.assertNotIn("allow(clippy::too_many_arguments)", atlas)
+        self.assertEqual(atlas.count("#[allow(clippy::too_many_arguments)]"), 1)
+        self.assertIn("#[allow(clippy::too_many_arguments)]\n    fn rewrite_picture", atlas)
         self.assertIn("&mut self.header_slab", dispatch)
         self.assertIn("self.header_slab = Vec::new()", dispatch)
         engine = contents(rust + "engine.rs")
@@ -1154,8 +1160,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("loop_across_tiles && !own_seams", native)
         self.assertIn("coding_key()? != key", native)
         self.assertIn("slice.prediction != first_slice.1.prediction", native)
-        self.assertIn("mdat.payload.get(start..).ok_or(Error::Extent)?", parser)
-        self.assertIn("payload.finish()?", parser)
+        self.assertIn("sample.borrow(mdat.payload)", parser)
+        self.assertIn("if offset<mdat_start||offset>mdat_end{return Err(Error::Extent);}", parser)
+        self.assertIn("if end>mdat_end{return Err(Error::Extent);}", parser)
+        self.assertIn("run.finish()?", parser)
+        self.assertIn("if cursor!=mdat_end{return Err(Error::Extent);}", parser)
         self.assertIn("batchChunks(sources, outputSets, inputs, maxBatchSlices)", protected)
         self.assertIn("candidate(3, { encodeBatch(sources, outputSets, chunk) }", protected)
         self.assertIn("require(prepared.size == inputs.size)", protected)
@@ -1267,7 +1276,7 @@ class ProductionWiringTests(unittest.TestCase):
         audio = contents(base + "cast/CmafCastAudio.kt")
         text = contents(base + "cast/CmafCastText.kt")
         receiver = contents(base + "cast/local/PitwallReceiverActivity.kt")
-        self.assertIn("alternate.compatibleWith(audio)", native)
+        self.assertIn("alternate.compatibleWith(primary)", native)
         self.assertIn("track.appendTo(publication", native)
         self.assertIn("textTracks.values.forEach { it.appendTo(publication) }", native)
         self.assertIn("acceptPssh(", audio)

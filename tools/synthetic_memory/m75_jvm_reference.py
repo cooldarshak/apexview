@@ -11,7 +11,7 @@ from m75_native_fixture import CASES, verify, require, run, REPO
 
 SOURCES = (
     "CmafBoxInspector ExactNumberCompat HevcBitstream HevcParameterSets "
-    "HevcAccessUnitInspector HevcClearCmafFragmentWriter HevcClearCmafGridComposer "
+    "HevcAccessUnitInspector HevcClearCmafFragmentWriter HevcClearCmafGridComposer ClearMediaDigest "
     "HevcClearCmafInitSegmentWriter HevcFeedCompatibility HevcFragmentCompatibility "
     "HevcFragmentSequenceCompatibility HevcFragmentTimelineAlignment HevcFrameRate "
     "HevcOutputParameterSetWriter HevcParameterSetCompatibility HevcPictureIdentityCompatibility "
