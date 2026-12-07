@@ -227,21 +227,292 @@ internal class NativeClearArchiveBridge(
         try {
             val previous = strictOwner?.get()
             if (previous !== this) {
-                previous?.retireForReplacement()
+                previous?.detachEngineForReplacement()?.let { transferred ->
+                    // Reuse the already admitted arena across compatible
+                    // scene owners. JNI seek fences all old jobs/caches.
+                    // Do not lose an already detached engine if interrupted
+                    // between ownership transfer and acquisition of this lock.
+                    work.lock()
+                    try {
+                        if (Thread.currentThread().isInterrupted || state.context == null ||
+                            state.closed || engine != null) transferred.close()
+                        else {
+                            engine = transferred
+                            engineEpoch = -1L
+                            clearProof()
+                            Log.i("ApexviewSingleDecoder", "S_NATIVE_ENGINE_TRANSFER reused=true")
+                        }
+                    } finally { work.unlock() }
+                }
                 strictOwner = java.lang.ref.WeakReference(this)
             }
-            return composeOnWorker(request, priorInitialization, foreground, timeoutMs,
-                retainNativeArchiveMedia, streamed, reference)
+            return composeNativeOnly(request, priorInitialization, foreground, timeoutMs,
+                retainNativeArchiveMedia, streamed)
         } finally { strictWork.unlock() }
     }
 
-    private fun retireForReplacement() {
+    /** Derive geometry from independently parsed source parameter sets; never
+     * compose reference media just to discover a packet size or output grid. */
+    private fun nativeGeometry(request: HevcClearCmafGridComposer.Request,
+                               prior: ByteArray?): NativeClearArchiveJob.Geometry {
+        val configurations = request.feeds.map { feed ->
+            val track = requireNotNull(feed.validatedInitialization).tracks.single()
+            requireClear(track)
+            requireNotNull(track.hevcConfiguration)
+        }
+        val placements = request.cells.map { selection ->
+            val cfg = configurations[selection.feedIndex]
+            val sps = cfg.sps.single()
+            val pps = cfg.pps.single()
+            val cols = requireNotNull(pps.tileColumnWidthsInCtbs)
+            val rows = requireNotNull(pps.tileRowHeightsInCtbs)
+            require(selection.sourceTileIndex in 0 until cols.size * rows.size)
+            val col = selection.sourceTileIndex % cols.size
+            val row = selection.sourceTileIndex / cols.size
+            val picture = HevcSourcePicture(HevcSourceFeedIdentity("feed-${selection.feedIndex}"),
+                HevcSourcePictureGeometry.from(sps),
+                HevcSourceParameterSets(cfg.vps.single(), sps, pps))
+            HevcOutputCellPlacement(HevcSourceCellSelection(picture,
+                cols.take(col).sum(), rows.take(row).sum(), cols[col], rows[row]),
+                selection.outputColumn, selection.outputRow)
+        }
+        val validated = HevcOutputGridValidator.validate(request.outputGrid, placements)
+        require(validated.compatible)
+        val geometry = requireNotNull(validated.geometry)
+        val filter = prior?.let {
+            val report = outputInspection.find(it) ?: CmafBoxInspector.inspect(it)
+            require(report.errors.isEmpty())
+            val track = report.tracks.single()
+            requireClear(track)
+            requireNotNull(track.hevcConfiguration).pps.single().loopFilterAcrossTiles == true
+        } ?: false
+        return NativeClearArchiveJob.Geometry(geometry.codedWidth, geometry.codedHeight,
+            geometry.tileColumnWidthsInCtbs, geometry.tileRowHeightsInCtbs, request.cells, filter)
+    }
+
+    /** Strict production path. The native worker independently validates the
+     * HEVC coding tools, picture alignment, slice boundaries and seam policy.
+     * Independently inspect every emitted CMAF sample and the exact installed
+     * initialization before publication. Differential reference tests remain
+     * off the production path. */
+    private fun composeNativeOnly(request: HevcClearCmafGridComposer.Request, prior: ByteArray?,
+                                  foreground: Boolean, timeoutMs: Long, retainMedia: Boolean,
+                                  streamed: ProgressiveNetworkCapture.Result?): Produced {
+        work.lockInterruptibly()
+        val selected = state
+        var output: NativeClearArchiveJob.WindowOutput? = null
+        var reason = "NATIVE_CLEAR_VALIDATION_REJECTED"
+        try {
+            checkCurrent(selected.epoch)
+            val context = requireNotNull(selected.context)
+            val count = request.feeds.first().mediaFragments.size
+            require(count in 1..NativeClearArchiveJob.MAX_WINDOW)
+            val sourceReports = request.feeds.map { feed ->
+                val init = requireNotNull(feed.validatedInitialization)
+                require(init.errors.isEmpty())
+                requireClear(init.tracks.single())
+                val inspected = requireNotNull(feed.inspectedMedia)
+                require(inspected.size == count && feed.mediaFragments.size == count)
+                inspected.mapIndexed { index, inspection ->
+                    val report = inspection.reportFor(feed.mediaFragments[index], init)
+                    require(report.errors.isEmpty())
+                    report.fragments.single().also { requireClear(it) }
+                }
+            }
+            var geometry = nativeGeometry(request, prior)
+            val inits = request.feeds.map { it.initializationSegment }
+            val media = request.feeds.map { it.mediaFragments }
+            val inputSize = NativeClearArchiveJob.windowSize(geometry, inits, media)
+            val rate = request.frameRateNumerator to request.frameRateDenominator
+            val trial = app.apexview.PlanRProduction.current
+            // A prefix result cannot be promoted without an independent
+            // complete native proof. Do not use a JVM oracle in production.
+            if (streamed != null) trial?.progressiveDeclined("NATIVE_COMPLETE_PROOF_REQUIRED")
+            var progressive = trial?.profile == app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE && count == 1
+            val cap = NativeClearArchiveJob.MAX_PACKET.toLong()
+            // The actual native worker reports capacity exhaustion; growth
+            // stays bounded by the original OS/heap/workspace admission gate.
+            val learned = if (verifiedInputBytes > 0 && verifiedOutputBytes > 0 &&
+                verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
+                verifiedInits.size == inits.size && verifiedInits.zip(inits).all { (a, b) -> a.contentEquals(b) })
+                (inputSize.toLong() * verifiedOutputBytes / verifiedInputBytes) + 128L * 1024 else 0L
+            var required = minOf(cap, maxOf(256L * 1024, learned,
+                inputSize.toLong() + inputSize / 4L + 128L * 1024)).toInt()
+            if (engine != null && engineEpoch != selected.epoch) {
+                check(requireNotNull(engine).seek() > 0)
+                engineEpoch = selected.epoch
+                clearProof()
+            }
+            fun ensureEngine(bytes: Int) {
+                val existing = engine?.budget
+                if (existing != null && existing.inputBytes >= inputSize && existing.outputBytes >= bytes) return
+                closeOwned()
+                var retries = 0
+                while (true) {
+                    checkCurrent(selected.epoch)
+                    try {
+                        engine = openEngine(context, inputSize, bytes)
+                        engineEpoch = selected.epoch
+                        return
+                    } catch (failure: RuntimeException) {
+                        if (retries >= 3 || (failure !is MemoryAdmissionException &&
+                                failure !is NativeClearArchiveJob.BackpressureException)) throw failure
+                        val delayMs = 50L shl retries
+                        retries++
+                        Log.i("ApexviewSingleDecoder", "S_NATIVE_ADMISSION_RETRY attempt=$retries delayMs=$delayMs")
+                        Thread.sleep(delayMs)
+                    }
+                }
+            }
+            var growth = 0
+            var workerRetry = false
+            var filterRetry = false
+            val started = System.nanoTime()
+            val hardTimeout = if (retainMedia) maxOf(timeoutMs, MAX_ARCHIVE_WORKER_WAIT_MS) else timeoutMs
+            while (true) {
+                checkCurrent(selected.epoch)
+                reason = "NATIVE_CLEAR_MEMORY_OR_ENGINE_ADMISSION"
+                ensureEngine(required)
+                val active = requireNotNull(engine)
+                reason = "NATIVE_CLEAR_WORKER_REJECTED"
+                val parts = NativeClearArchiveJob.encodeParts(request.outputTrackId,
+                    request.firstOutputSequenceNumber, rate.first, rate.second,
+                    geometry, inits, media, progressive)
+                try {
+                    output = NativeClearArchiveJob.executeWindow(active, parts, count,
+                        foreground, hardTimeout, context.takeIf { retainMedia }) { checkCurrent(selected.epoch) }
+                    break
+                } catch (failure: NativeClearArchiveJob.OutputCapacityException) {
+                    reason = "NATIVE_CLEAR_OUTPUT_PACKET_LIMIT"
+                    val old = active.budget.outputBytes.toLong()
+                    if (growth >= 2 || old >= cap) throw failure
+                    growth++
+                    required = minOf(cap, old + maxOf(old / 4, 256L * 1024)).toInt()
+                    closeOwned()
+                } catch (failure: NativeClearArchiveJob.MediaRejectedException) {
+                    if (progressive) {
+                        progressive = false
+                        trial?.progressiveDeclined("COMPLETE_PREFIX_REJECTED")
+                    } else if (prior == null && !filterRetry && !geometry.loopAcrossTiles) {
+                        // Native rejects the wrong seam flag; only the native
+                        // exact seam/slice validation can admit the alternate.
+                        filterRetry = true
+                        geometry = geometry.copy(loopAcrossTiles = true)
+                    } else throw failure
+                    closeOwned()
+                } catch (failure: RuntimeException) {
+                    if (workerRetry || (failure !is NativeClearArchiveJob.DeadlineException &&
+                            failure !is NativeClearArchiveJob.BackpressureException)) throw failure
+                    workerRetry = true
+                    closeOwned()
+                }
+            }
+            val out = requireNotNull(output)
+            reason = "NATIVE_CLEAR_OUTPUT_VALIDATION"
+            require(prior == null || out.initialization.contentEquals(prior))
+            val report = outputInspection.find(out.initialization) ?: CmafBoxInspector.inspect(out.initialization)
+            require(report.errors.isEmpty())
+            val track = report.tracks.single()
+            requireClear(track)
+            require(track.trackId == request.outputTrackId)
+            val cfg = requireNotNull(track.hevcConfiguration)
+            val sps = cfg.sps.single()
+            val pps = cfg.pps.single()
+            require(sps.width == geometry.width && sps.height == geometry.height &&
+                pps.tileColumnWidthsInCtbs == geometry.columns && pps.tileRowHeightsInCtbs == geometry.rows &&
+                (pps.loopFilterAcrossTiles == true) == geometry.loopAcrossTiles)
+            require(out.sizes.size == count)
+            var samples = 0
+            val fragments = out.sizes.indices.map { index ->
+                val inspected = out.inspect(index, report)
+                require(inspected.errors.isEmpty())
+                val fragment = inspected.fragments.single()
+                requireClear(fragment)
+                val source = sourceReports.first()[index]
+                require(fragment.trackId == request.outputTrackId && fragment.timescale == source.timescale &&
+                    fragment.baseDecodeTimeTicks == source.baseDecodeTimeTicks &&
+                    fragment.totalDurationTicks == source.totalDurationTicks &&
+                    fragment.sampleCount == source.sampleCount &&
+                    fragment.sampleTimings.zip(source.sampleTimings).all { (a, b) ->
+                        a.decodeTimeTicks == b.decodeTimeTicks && a.presentationTimeTicks == b.presentationTimeTicks &&
+                            a.durationTicks == b.durationTicks && a.compositionOffsetTicks == b.compositionOffsetTicks &&
+                            a.sampleFlags == b.sampleFlags && (a.sampleSizeBytes ?: 0) > 0
+                    })
+                samples = Math.addExact(samples, fragment.sampleCount)
+                fragment
+            }
+            checkCurrent(selected.epoch)
+            val actual = 8L + out.initialization.size + out.sizes.sumOf { it.toLong() + if (count > 1) 4L else 0L }
+            outputInspection.remember(out.initialization, report)
+            val sameGeometry = verifiedEpoch == selected.epoch && verifiedGeometry == geometry &&
+                verifiedRate == rate && verifiedTrack == request.outputTrackId &&
+                verifiedWindowCount == count && verifiedInits.size == inits.size &&
+                verifiedInits.zip(inits).all { (a, b) -> a.contentEquals(b) }
+            if (!sameGeometry) {
+                clearProof()
+                verifiedInits = inits.map { it.copyOf() }
+                verifiedGeometry = geometry
+                verifiedRate = rate
+                verifiedTrack = request.outputTrackId
+                verifiedWindowCount = count
+                verifiedEpoch = selected.epoch
+            }
+            verifiedInputBytes = inputSize
+            verifiedOutputBytes = actual.toInt()
+            val statsEngine = requireNotNull(engine)
+            val stats = statsEngine.copyStats()
+            Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +
+                "nativeInputBytes=${stats.nativeInputBytes} nativeOutputBytes=${stats.nativeOutputBytes} " +
+                "javaInputBytes=${stats.javaInputBytes} javaOutputBytes=${stats.javaOutputBytes} " +
+                "arenaReservedBytes=${statsEngine.budget.reservedBytes} arenaPayloadBytes=${statsEngine.allocatedPayloadBytes()} " +
+                "inputDelivery=COMPLETE_DOWNLOAD progressivePacket=$progressive referenceCompared=false exactCertificate=false " +
+                "proof=INDEPENDENT_NATIVE_VALIDATION sequence=${request.firstOutputSequenceNumber} " +
+                "inputBytes=$inputSize outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count " +
+                "wallMs=${(System.nanoTime()-started)/1_000_000L} capacityRetries=$growth storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"}")
+            val result = HevcClearCmafGridComposer.Output(out.initialization, out.media,
+                sps.width, sps.height, sps.displayWidth, sps.displayHeight, samples, count, emptyList())
+            output = null
+            return Produced(result, selected.epoch, out.nativeMedia, report, fragments,
+                progressiveProof = progressive)
+        } catch (cancelled: InterruptedException) {
+            closeOwned()
+            throw cancelled
+        } catch (cancelled: InterruptedIOException) {
+            closeOwned()
+            throw cancelled
+        } catch (failure: RuntimeException) {
+            closeOwned()
+            synchronized(control) {
+                if (state.epoch == selected.epoch && !state.closed)
+                    state = state.copy(published = false, reason = reason, retryAdmission = null)
+            }
+            Log.w("ApexviewSingleDecoder", "S_NATIVE_OUTPUT_BLOCKED reason=$reason jvmPublished=false", failure)
+            throw java.io.IOException("Rust composition unavailable: $reason", failure)
+        } catch (failure: LinkageError) {
+            closeOwned()
+            synchronized(control) {
+                if (state.epoch == selected.epoch && !state.closed)
+                    state = state.copy(published = false, reason = "NATIVE_CLEAR_LIBRARY_UNAVAILABLE")
+            }
+            throw java.io.IOException("Rust library unavailable", failure)
+        } finally {
+            try { output?.wipe() } finally {
+                work.unlock()
+                retireDisabled()
+            }
+        }
+    }
+
+    private fun detachEngineForReplacement(): NativeStitchingEngine? {
         work.lockInterruptibly()
         try {
-            if (engine != null) {
-                closeOwned()
-                Log.i("ApexviewSingleDecoder", "S_NATIVE_ENGINE_TRANSFER retired=true publishedLeasesUnchanged=true")
-            }
+            val transferable = engine
+            engine = null
+            engineEpoch = -1L
+            smallerJobs = 0
+            clearProof()
+            outputInspection.clear()
+            return transferable
         } finally { work.unlock() }
     }
 

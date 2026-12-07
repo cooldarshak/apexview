@@ -15,6 +15,7 @@ internal class NativeProtectedPlan(
     val direct: Boolean = false,
     private val maxBatchSlices: Int = 440,
     private val earlySlices: EarlySlices? = null,
+    val requireNativeOutput: Boolean = false,
     private val generate: (ByteArray, Int) -> ByteArray? = NativeStitchingEngine::protectedPlan
 ) {
     var matchedSlices = 0
@@ -352,7 +353,7 @@ internal class NativeProtectedPlan(
          * mismatch cannot activate the native protected publication path. */
         fun matchingOutputParameters(
             source: List<ByteArray>, request: HevcOutputParameterSetWriter.Request,
-            reference: HevcOutputParameterSetWriter.Output,
+            reference: HevcOutputParameterSetWriter.Output?,
             generate: (ByteArray, Int) -> ByteArray? = NativeStitchingEngine::protectedPlan,
         ): HevcOutputParameterSetWriter.Output? {
             var packet: ByteArray? = null
@@ -380,17 +381,33 @@ internal class NativeProtectedPlan(
                 packet = b.array()
                 response = generate(packet, 4) ?: return null
                 val result = ByteBuffer.wrap(response).order(ByteOrder.BIG_ENDIAN)
-                val expected = listOf(reference.vps, reference.sps, reference.pps)
-                expected.forEach { ref ->
+                val expected = reference?.let { listOf(it.vps, it.sps, it.pps) }
+                repeat(3) { index ->
                     require(result.remaining() >= 4)
                     val length = result.int
-                    require(length == ref.size && length <= result.remaining())
+                    require(length in 3..16*1024 && length <= result.remaining())
                     val nal = ByteArray(length).also { result.get(it) }
                     sets.add(nal)
-                    require(nal.contentEquals(ref))
+                    if (expected != null) require(nal.contentEquals(expected[index]))
                 }
                 require(!result.hasRemaining())
-                val output = reference.copy(vps = sets[0], sps = sets[1], pps = sets[2])
+                // Independent parse of native-generated parameter sets, not
+                // a second rewrite. The native kernel validates level/rate.
+                val vps = HevcParameterSets.parseVps(sets[0])
+                val sps = HevcParameterSets.parseSps(sets[1])
+                val pps = HevcParameterSets.parsePps(sets[2], sps)
+                require(vps.vpsId == request.vpsId && sps.vpsId == request.vpsId &&
+                    sps.spsId == request.spsId && pps.spsId == request.spsId && pps.ppsId == request.ppsId)
+                require(sps.width == request.codedWidth && sps.height == request.codedHeight &&
+                    pps.tilesEnabled && !pps.entropyCodingSyncEnabled &&
+                    pps.tileColumnWidthsInCtbs == request.tileColumnWidthsInCtbs &&
+                    pps.tileRowHeightsInCtbs == request.tileRowHeightsInCtbs &&
+                    pps.loopFilterAcrossTiles == request.loopFilterAcrossTilesEnabled &&
+                    vps.profileTierLevel.levelIdc == sps.profileTierLevel.levelIdc)
+                if (request.uncroppedOutputPicture) require(sps.displayWidth == sps.width && sps.displayHeight == sps.height)
+                val output = HevcOutputParameterSetWriter.Output(sets[0], sets[1], sets[2],
+                    sps.profileTierLevel.levelIdc, sps.width, sps.height,
+                    request.tileColumnWidthsInCtbs, request.tileRowHeightsInCtbs)
                 accepted = true
                 return output
             } catch (_: RuntimeException) { return null }

@@ -1147,7 +1147,9 @@ class ArchitectureGBAndroidTest {
                 throw AssertionError("Null native epoch was published")
             } catch (_: IllegalStateException) { assertFalse(published) }
             blocked = false
-            val recovered = bridge.compose(request, expectedInit, true, 5_000, ::reference)
+            val recovered = bridge.compose(request, expectedInit, true, 5_000) {
+                throw AssertionError("Production Rust path invoked JVM reference composition")
+            }
             assertNotNull(recovered.nativeEpoch)
             bridge.publish(recovered.nativeEpoch) { verify(recovered) }
             assertEquals(NativeStitchingSelection.Route.RUST, bridge.decision.actual)

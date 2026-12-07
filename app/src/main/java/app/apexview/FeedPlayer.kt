@@ -271,7 +271,7 @@ class FeedPlayer(
     private var archiveCaptionSelected by mutableStateOf(false)
     internal val captionOutputReady: Boolean get() = archiveVodSession == null || archiveCaptionSelected
     private lateinit var directSources: () -> androidx.media3.exoplayer.source.MediaSource.Factory
-    private lateinit var archiveAudioSources: () -> DefaultMediaSourceFactory
+    private lateinit var archiveAudioSources: (HevcArchiveVodSession) -> DefaultMediaSourceFactory
     internal val isArchiveVodPlayback: Boolean get() = archiveVodSession != null
     internal val archiveSceneLabels: List<String> get() = archiveVodSession?.sourceLabels.orEmpty()
     internal val archiveSceneWidth: Int get() = archiveVodSession?.width ?: 0
@@ -695,8 +695,9 @@ class FeedPlayer(
         val sources=directSources()
         // Each newly installed archive owns its audio/caption transport; old
         // children retain their original factory during decoder handoff.
-        archiveAudioSources = {
-            DefaultMediaSourceFactory(MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent)))
+        archiveAudioSources = { session ->
+            val network = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent))
+            DefaultMediaSourceFactory(session.preparedProgrammeDataSourceFactory(network))
                 .setDrmSessionManagerProvider { drmManager }
                 .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext))
         }
@@ -1459,7 +1460,7 @@ class FeedPlayer(
         // Keep native audio AND F1-provided text renditions while replacing only video
         // with the composed HEVC atlas. This does not add any video decoder.
         val offers = session.trackOffersSnapshot()
-        val programmeSources=archiveAudioSources()
+        val programmeSources=archiveAudioSources(session)
         val audioChildren = ArchiveAudioSelectionPlan.children(audioUri, offers.stableAudioUris)
         val audioSources = audioChildren.map { uri ->
             sourceAllocations.source(FilteringMediaSource(programmeSources.createMediaSource(MediaItem.Builder().setUri(uri)

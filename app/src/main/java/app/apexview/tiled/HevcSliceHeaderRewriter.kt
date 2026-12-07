@@ -358,6 +358,7 @@ internal object HevcSliceHeaderRewriter {
             }
             if (native != null) return native
         }
+        check(nativePlan?.requireNativeOutput != true) { "Native protected slice rejected; reference rewrite prohibited" }
         // Only the slice header and three CABAC bytes are needed here. An all-clear
         // video NAL may be hundreds of kilobytes, so never allocate or box an RBSP
         // byte and source-offset entry for the entire compressed picture.

@@ -3746,7 +3746,8 @@ class AppState(
             }
             val compositionGroup = "content-${sheet.contentId}"
             HevcFeedProfileCapture.selectTileTestFeeds(compositionGroup, labels)
-            ProtectedHevcLiveComposition.selectFeeds(compositionGroup, labels)
+            ProtectedHevcLiveComposition.selectFeeds(compositionGroup, labels, localNativeHeader = true,
+                nativeHeaderRequested = true, nativeContext = context)
             if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) {
                 if (isTv) startRealF1DashCapture(sheet.contentId, labels)
                 picker = null
@@ -4315,16 +4316,32 @@ class AppState(
                                 val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
                                 val remaining = 30_000L - (android.os.SystemClock.elapsedRealtime() - prepareStarted)
                                 if (remaining <= 0L) break
+                                // Reuse a currently cached group first, otherwise forecast
+                                // at most the next group from actual observed preparation time.
+                                val predictedTarget = session.predictedHandoffPositionMs(
+                                    app.apexview.tiled.ArchiveStartupClock(target, playbackSpeed,
+                                        playing && programmeClockFeed.player.isPlaying))
                                 attempts++
                                 val completed = kotlinx.coroutines.withTimeoutOrNull(remaining) {
                                     kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                        session.prepareHandoffAt(target, retainForDecoder = true)
+                                        session.prepareHandoffAt(predictedTarget, retainForDecoder = true)
                                     }
                                     true
                                 } ?: false
                                 validateSelection()
                                 if (!completed) break
-                                val observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                // If the forecast arrived slightly early, keep the old
+                                // picture moving and recheck its actual position. Never
+                                // jump to the predicted timestamp to make a lease match.
+                                var observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                val lead = predictedTarget - observed
+                                if (lead in 1L..1_500L && playing && programmeClockFeed.player.isPlaying &&
+                                    session.hasRetainedHandoffAt(predictedTarget)) {
+                                    val delayMs = (lead / playbackSpeed.coerceAtLeast(0.5f)).toLong().coerceIn(1L, 1_500L)
+                                    kotlinx.coroutines.delay(delayMs)
+                                    validateSelection()
+                                    observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                }
                                 if (session.hasRetainedHandoffAt(observed)) readyPosition = observed
                                 else {
                                     val wait = session.readyHandoffBoundaryWaitMs(

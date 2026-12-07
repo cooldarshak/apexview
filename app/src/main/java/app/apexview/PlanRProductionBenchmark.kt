@@ -627,6 +627,61 @@ internal object PlanRProductionBenchmark {
             }finally{running=false;stopRequested=false}
         }
     }
+    /** Keep the 60s sampler in a separate coroutine state machine. ART
+     * previously rejected the giant scenario method's compiled instruction count. */
+    private suspend fun observeScenarioWindow(app: AppState, context: Context, trial: PlanRProduction.Trial,
+                                              cell: PlanRScenarioSchedule.Cell, row: JSONObject,
+                                              guard: () -> Unit): String {
+        val first=sample(context,true)
+        guard()
+        val owner=checkNotNull(app.benchmarkPlaybackOwner)
+        val initial=app.planRObservationFields()
+        val networkStart=trial.snapshot()
+        val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
+        val positionStart=app.castFramePositionMs
+        val begin=SystemClock.elapsedRealtime()
+        val frames=JSONArray()
+        val system=JSONArray().put(first.json())
+        val overlayWindow=PlanROverlayEvidence.begin()
+        var overlayClosed=false
+        try {
+        var nextSystem=begin+5_000L
+        while(SystemClock.elapsedRealtime()-begin<WINDOW_MS){
+            guard()
+            if(app.benchmarkPlaybackOwner!==owner||app.planRPreparationActive||
+                app.observedActiveVideoDecoders!=1)throw Stopped("Playback owner changed in scenario")
+            val now=SystemClock.elapsedRealtime()
+            frames.put(app.planRObservationFields().put("elapsedMs",now).put("monoNs",System.nanoTime()))
+            if(now>=nextSystem){system.put(sample(context).json());nextSystem=now+5_000L}
+            status="${cell.id}: ${(now-begin)/1000}/60 seconds"
+            delay(250L)
+        }
+        guard()
+        val ended=SystemClock.elapsedRealtime()
+        val final=app.planRObservationFields()
+        val decoderEnd=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
+        val rendered=if(decoderStart>=0&&decoderEnd>=decoderStart)decoderEnd-decoderStart else -1
+        val advanced=app.castFramePositionMs-positionStart
+        val overlay=PlanROverlayEvidence.end(overlayWindow);overlayClosed=true
+        val networkEnd=trial.snapshot()
+        val last=sample(context,true);system.put(last.json())
+        guard()
+        val outcome=PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered)?:"OBSERVED"
+        row.put("start",initial).put("end",final).put("durationMs",ended-begin)
+            .put("renderedBuffers",rendered).put("advancedMs",advanced)
+            .put("systemSamples",system).put("samples",frames).put("overlayWork",overlay)
+            .put("networkStart",networkStart).put("networkEndCumulative",networkEnd)
+            .put("cpuMs",last.cpu-first.cpu)
+            .put("energyStatus",powerStatus(system))
+            .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
+                (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
+
+            return outcome
+        } finally {
+            if (!overlayClosed) row.put("partialOverlayWork", PlanROverlayEvidence.end(overlayWindow))
+        }
+    }
+
     private suspend fun executeScenarios(app:AppState,view:View){
         val context=view.context.applicationContext
         val run=SystemClock.elapsedRealtime()
@@ -658,7 +713,6 @@ internal object PlanRProductionBenchmark {
         var seekDispatch=app.benchmarkSeekDispatch
         var ownSeek=false
         var pausedByRunner=false
-        var overlayWindow:PlanROverlayEvidence.Window?=null
         var transientQualityLabel:String?=null
         val persistentQuality=mutableMapOf<String,VideoQuality?>()
         fun guard(){
@@ -859,47 +913,7 @@ internal object PlanRProductionBenchmark {
                         select(channels.take(count),"SELECT_${cell.id}")
                         seek(anchor,"SEEK_${cell.id}")
                         resume()
-                        val first=sample(context,true)
-                        guard()
-                        val owner=checkNotNull(app.benchmarkPlaybackOwner)
-                        val initial=app.planRObservationFields()
-                        val networkStart=trial.snapshot()
-                        val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
-                        val positionStart=app.castFramePositionMs
-                        val begin=SystemClock.elapsedRealtime()
-                        val frames=JSONArray()
-                        val system=JSONArray().put(first.json())
-                        overlayWindow=PlanROverlayEvidence.begin()
-                        var nextSystem=begin+5_000L
-                        while(SystemClock.elapsedRealtime()-begin<WINDOW_MS){
-                            guard()
-                            if(app.benchmarkPlaybackOwner!==owner||app.planRPreparationActive||
-                                app.observedActiveVideoDecoders!=1)throw Stopped("Playback owner changed in scenario")
-                            val now=SystemClock.elapsedRealtime()
-                            frames.put(app.planRObservationFields().put("elapsedMs",now).put("monoNs",System.nanoTime()))
-                            if(now>=nextSystem){system.put(sample(context).json());nextSystem=now+5_000L}
-                            status="${cell.id}: ${(now-begin)/1000}/60 seconds"
-                            delay(250L)
-                        }
-                        guard()
-                        val ended=SystemClock.elapsedRealtime()
-                        val final=app.planRObservationFields()
-                        val decoderEnd=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
-                        val rendered=if(decoderStart>=0&&decoderEnd>=decoderStart)decoderEnd-decoderStart else -1
-                        val advanced=app.castFramePositionMs-positionStart
-                        val overlay=PlanROverlayEvidence.end(checkNotNull(overlayWindow));overlayWindow=null
-                        val networkEnd=trial.snapshot()
-                        val last=sample(context,true);system.put(last.json())
-                        guard()
-                        outcome=PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered)?:"OBSERVED"
-                        row.put("start",initial).put("end",final).put("durationMs",ended-begin)
-                            .put("renderedBuffers",rendered).put("advancedMs",advanced)
-                            .put("systemSamples",system).put("samples",frames).put("overlayWork",overlay)
-                            .put("networkStart",networkStart).put("networkEndCumulative",networkEnd)
-                            .put("cpuMs",last.cpu-first.cpu)
-                            .put("energyStatus",powerStatus(system))
-                            .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
-                                (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
+                        outcome=observeScenarioWindow(app,context,trial,cell,row,::guard)
                         if(group==PlanRScenarioSchedule.overlays.first())
                             qualityTransition(count)
                         if(group==PlanRScenarioSchedule.overlays.first()&&count==4&&channels.size>=5){
@@ -912,8 +926,6 @@ internal object PlanRProductionBenchmark {
                             visuals(Triple(originalVisual.first,visual.second,visual.third),"RESTORE_LAYOUT")
                         }
                     }finally{
-                        overlayWindow?.let{row.put("partialOverlayWork",PlanROverlayEvidence.end(it))}
-                        overlayWindow=null
                         rows.put(row.put("result",outcome));reported.add(cell.id)
                     }
                 }
@@ -928,7 +940,6 @@ internal object PlanRProductionBenchmark {
         catch(error:CancellationException){result="CANCELLED";throw error}
         catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
-            overlayWindow?.let{PlanROverlayEvidence.end(it)}
             transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}
             // A stopped/user-changed scenario must not initiate more media
             // actions. Resume only the exact still-owned pause.

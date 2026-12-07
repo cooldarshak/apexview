@@ -169,7 +169,8 @@ internal object ProtectedHevcLiveComposition {
         nativeHeaderRequested: Boolean,
     ) {
         @Volatile var retired=false
-        @Volatile var nativeHeaderRequested = nativeHeaderRequested
+        val requireNativeOutput = nativeContext != null
+        @Volatile var nativeHeaderRequested = requireNativeOutput || nativeHeaderRequested
         @Volatile var nativeHeaderRejected = false
         // Runtime parity belongs to one representation/preference generation.
         // The UI can invalidate without taking the long composition monitor.
@@ -322,7 +323,7 @@ internal object ProtectedHevcLiveComposition {
     /** Only explicit local protected routes opt in to the metadata-only
      * experiment. Do not take the long composition monitor from the UI. */
     fun updateLocalNativeHeaderPreference(enabled: Boolean) {
-        sessionIndex.values.filter { it.localNativeHeader }.forEach { session ->
+        sessionIndex.values.filter { it.localNativeHeader && !it.requireNativeOutput }.forEach { session ->
             if (enabled != session.nativeHeaderRequested) {
                 session.nativeHeaderRequested = enabled
                 session.invalidateNativeProof()
@@ -332,7 +333,7 @@ internal object ProtectedHevcLiveComposition {
     }
 
     fun updateCastNativeHeaderPreference(group: String, enabled: Boolean) {
-        val session = sessionIndex[group]?.takeIf { it.castNativeHeader } ?: return
+        val session = sessionIndex[group]?.takeIf { it.castNativeHeader && !it.requireNativeOutput } ?: return
         if (enabled != session.nativeHeaderRequested) {
             session.nativeHeaderRequested = enabled
             session.invalidateNativeProof()
@@ -343,6 +344,8 @@ internal object ProtectedHevcLiveComposition {
     fun stitchingRoute(group: String): String {
         val session = sessionIndex[group] ?: return "UNAVAILABLE"
         return when {
+            session.requireNativeOutput && session.nativeHeaderRejected -> "NOT_PUBLISHED:NATIVE_VALIDATION_REJECTED"
+            session.requireNativeOutput && !session.lastNativePublication -> "NOT_PUBLISHED:NATIVE_PENDING"
             !session.nativeHeaderRequested -> "JVM:USER_DISABLED"
             session.nativeHeaderRejected -> "JVM:NATIVE_VALIDATION_REJECTED"
             session.lastNativePublication && session.nativeVerifiedEpoch == session.nativeEpoch.get() -> "RUST:VALIDATED_PROTECTED_COMPUTATION"
@@ -687,12 +690,15 @@ internal object ProtectedHevcLiveComposition {
             session.outputParametersKey == (profileKey to outputRequest)) {
             requireNotNull(session.outputParameters)
         } else {
-            HevcOutputParameterSetWriter.generate(
+            (if (session.requireNativeOutput) requireNotNull(
+                NativeProtectedPlan.matchingOutputParameters(listOf(sourceVps, sourceSps, sourcePps), outputRequest, null)
+            ) { "Native protected parameter-set generation rejected" }
+            else HevcOutputParameterSetWriter.generate(
                 sourceVpsNal = sourceVps,
                 sourceSpsNal = sourceSps,
                 sourcePpsNal = sourcePps,
                 request = outputRequest
-            ).also { output ->
+            )).also { output ->
                 if (stableProfile) {
                     session.outputParametersKey = profileKey to outputRequest
                     session.outputParameters = output
@@ -1710,12 +1716,18 @@ internal object ProtectedHevcLiveComposition {
         val outputBytesToClear = mutableListOf<ByteArray>()
         val plannedPictures = mutableListOf<ProtectedHevcPictureComposer.PlannedPicture>()
         val nativeEpoch = session.nativeEpoch.get()
+        // A rejection is local to the failed publication, not an instruction
+        // to use JVM for the rest of the race. Every later group revalidates.
+        if (session.requireNativeOutput) session.nativeHeaderRejected = false
         fun nativeEnabled() = !session.retired && session.nativeHeaderRequested && !session.nativeHeaderRejected &&
             session.nativeEpoch.get() == nativeEpoch
         // Prove and retain the native-generated clear output parameters for
         // the current representation/preference epoch. The initialization
         // remains byte-identical to the existing authorized JVM rewrite.
-        if (nativeEnabled()) {
+        if (session.requireNativeOutput) {
+            session.nativeOutputParameters = outputParameters
+            session.nativeParameterEpoch = nativeEpoch
+        } else if (nativeEnabled()) {
             val cached = session.nativeOutputParameters
             val exact = session.nativeParameterEpoch == nativeEpoch && cached != null &&
                 cached.vps.contentEquals(outputParameters.vps) &&
@@ -1735,7 +1747,7 @@ internal object ProtectedHevcLiveComposition {
                 }
             }
         }
-        val directNative = nativeEnabled() && session.nativeVerifiedEpoch == nativeEpoch
+        val directNative = nativeEnabled() && (session.requireNativeOutput || session.nativeVerifiedEpoch == nativeEpoch)
         val nativePlan = if (nativeEnabled() && session.nativeParameterEpoch == nativeEpoch)
             requireNotNull(session.nativeOutputParameters).let { nativeParameters ->
             NativeProtectedPlan(listOf(nativeParameters.vps, nativeParameters.sps, nativeParameters.pps),
@@ -1746,9 +1758,12 @@ internal object ProtectedHevcLiveComposition {
                         session.nativeVerifiedEpoch = -1L
                     }
                 },
-                direct = directNative, earlySlices=earlyNative)
+                direct = directNative, earlySlices=earlyNative, requireNativeOutput = session.requireNativeOutput)
             }
             else null
+        check(!session.requireNativeOutput || (nativePlan != null && directNative)) {
+            "Protected production requires native rewriting"
+        }
         val fullColumns=if(session.fullPictures&&mixedPlan==null)gridColumns else null
         val earlyGeometryMatches=nativePlan!=null&&earlyGeometry?.matches(nativeEpoch,
             listOf(outputParameters.vps,outputParameters.sps,outputParameters.pps),
@@ -1868,7 +1883,8 @@ internal object ProtectedHevcLiveComposition {
                 directNativeHeader = directNative,
                 preferNativeStorage = directNative && nativeEnabled() && (session.localNativeHeader || session.castNativeHeader),
                 nativeContext = session.nativeContext,
-                isCurrent = { !session.retired && isCurrent() }
+                isCurrent = { !session.retired && isCurrent() },
+                requireNativeHeader = session.requireNativeOutput
             )
             unpublished = ownedFragment
             check(!session.retired){"Protected composition selection retired"}
@@ -1884,6 +1900,9 @@ internal object ProtectedHevcLiveComposition {
                     "fallback=${session.nativeHeaderRejected} direct=$directNative " +
                     "nativeComputationComplete=$nativeComplete earlyNativeSlices=${nativePlan.earlyMatchedSlices+earlyPictureSlices} " +
                     "earlyAlignedPictures=$earlyPictureCount")
+            check(!session.requireNativeOutput || (nativeComplete && directNative)) {
+                "Protected production rejected incomplete Rust composition; no JVM publication"
+            }
             val durationTicks = composedSamples.fold(0L) { total, sample ->
                 Math.addExact(total, sample.durationTicks)
             }

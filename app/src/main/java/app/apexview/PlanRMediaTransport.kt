@@ -35,6 +35,7 @@ internal object PlanRMediaTransport {
     fun configure(value:Context?){if(value!=null)context=value.applicationContext}
     fun context()=context
     private class Marker{ @Volatile var protocol="unknown" }
+    private val diagnosticSequence=java.util.concurrent.atomic.AtomicLong(0L)
     private val http1 by lazy{client(listOf(Protocol.HTTP_1_1))}
     private val http2 by lazy{client(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1))}
     private fun client(protocols:List<Protocol>)=OkHttpClient.Builder()
@@ -172,7 +173,15 @@ internal object PlanRMediaTransport {
                                 .setConnectionTimeoutMs(8_000).setReadTimeoutMs(8_000).createDataSource()
                         }
                     }
-                    else->baseline.createDataSource()
+                    else->{
+                        // Standard media GET/HEAD uses the same persistent
+                        // HTTP/2+HTTP/1.1 pool. Actual ALPN, never the requested
+                        // profile name, is recorded by the interceptor.
+                        val requestMarker=marker
+                        val calls=Call.Factory{request->http2.newCall(request.newBuilder()
+                            .tag(Marker::class.java,requestMarker).build())}
+                        OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()
+                    }
                 }else{
                     if(profile.transportTrial)marker.protocol="fallback"
                     baseline.createDataSource()
@@ -233,8 +242,16 @@ internal object PlanRMediaTransport {
                     provider = null
                     oldProvider?.let(::release)
                 }
-                observed?.record(marker.protocol,bytes,SystemClock.elapsedRealtime()-started,first,
-                    eof||expected>=0&&bytes==expected,failed)
+                val duration=SystemClock.elapsedRealtime()-started
+                val complete=eof||expected>=0&&bytes==expected
+                observed?.record(marker.protocol,bytes,duration,first,complete,failed)
+                if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
+                    val sequence=diagnosticSequence.incrementAndGet()
+                    if (failed || sequence <= 16L || sequence % 16L == 0L)
+                        android.util.Log.i("PitwallPlanS", "S_NETWORK_RESPONSE protocol=${marker.protocol} " +
+                            "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed " +
+                            "sample=ONE_IN_SIXTEEN_AFTER_INITIAL")
+                }
             }
         }
     }

@@ -67,6 +67,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     }
     private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long)
     private val pendingFiniteMetadata=LinkedHashMap<FiniteArchiveMetadataReuse.PlaylistKey,PendingPlaylist>()
+    @Volatile private var preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null
     private fun publishFiniteMetadata(){
         val reuse=finiteReuse?:return
         val now=android.os.SystemClock.elapsedRealtime()
@@ -127,6 +128,11 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         startupContext: android.content.Context? = null,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
+        // A one-owner cache of exact, fresh authorized HLS bytes. Never
+        // global and never shared with a later account/session.
+        val programmePlaylists = if (startupContext != null || coldNativeProbe != null)
+            PreparedArchivePlaylistStore() else null
+        preparedProgrammePlaylists = programmePlaylists
         try { return withContext(Dispatchers.IO) {
             require(feeds.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS && feeds.map { it.label }.distinct().size == feeds.size)
             val prepareStartedMs = android.os.SystemClock.elapsedRealtime()
@@ -238,7 +244,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 session = HevcArchiveVodSession(reader, owned, clockLabel, maximumOutputWidth = maximumOutputWidth,
                     audioUri = audio, audioUris = selectableAudioUris,
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
-                    finiteReuse=finiteReuse, requireNativeOutput = startupContext != null || coldNativeProbe != null)
+                    finiteReuse=finiteReuse, requireNativeOutput = startupContext != null || coldNativeProbe != null,
+                    preparedProgrammePlaylists = programmePlaylists)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
@@ -321,6 +328,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             // withContext may cancel while dispatching the resource back to the caller.
             val retirement = ArchiveRetirementSteps(error)
             retirement.run { acquired?.close() }
+            retirement.run { programmePlaylists?.close() }
             retirement.finish()
             throw error
         }
@@ -1011,12 +1019,17 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private fun parse(uri: Uri, master: HlsMultivariantPlaylist? = null): HlsPlaylist {
         val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),master)
         finiteReuse?.playlist(key)?.let{return it}
-        val response = reader.read(uri, MAX_MANIFEST_BYTES, cacheMetadata = finiteReuse!=null)
+        val response = reader.read(uri, MAX_MANIFEST_BYTES,
+            cacheMetadata = finiteReuse!=null || preparedProgrammePlaylists!=null)
         try {
             if (ManifestProtocol.fromBody(response.bytes) == ManifestProtocol.DASH) throw ArchiveVodBackendRequired("DASH offer uses the existing CMAF/Widevine backend")
             if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.HLS) throw PermanentCaptureException("Expected a real HLS playlist response")
             val parsed=(if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null))
                 .parse(response.uri, ByteArrayInputStream(response.bytes))
+            if (app.apexview.PlanRProduction.reuse && response.uri == uri &&
+                response.metadataTtlMs > 0 && (parsed is HlsMultivariantPlaylist ||
+                    parsed is HlsMediaPlaylist && parsed.hasEndTag))
+                preparedProgrammePlaylists?.remember(uri, response.bytes, response.metadataTtlMs)
             if(finiteReuse!=null&&response.metadataTtlMs>0&&
                 (parsed is HlsMultivariantPlaylist||parsed is HlsMediaPlaylist&&parsed.hasEndTag)){
                 synchronized(pendingFiniteMetadata){

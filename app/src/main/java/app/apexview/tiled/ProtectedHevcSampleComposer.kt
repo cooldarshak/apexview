@@ -142,6 +142,7 @@ internal object ProtectedHevcSampleComposer {
                     nativeRanges, encryptedTotal, slices.toList())
             }
         }
+        check(nativePlan?.requireNativeOutput != true) { "Native protected encryption-map rejected; reference map prohibited" }
         // Compute exact CENC metadata before materializing any ciphertext.
         val subsampleRanges = ArrayList<CmafBoxInspector.SubsampleEncryptionRange>()
         var pendingClearBytes = 0L

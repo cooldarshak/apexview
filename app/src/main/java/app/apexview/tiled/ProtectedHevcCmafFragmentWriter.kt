@@ -84,8 +84,9 @@ internal object ProtectedHevcCmafFragmentWriter {
         preferNativeStorage: Boolean = false,
         nativeContext: android.content.Context? = null,
         isCurrent: () -> Boolean = { true },
+        requireNativeHeader: Boolean = false,
     ): Owned = writeInternal(outputInitializationSegment, request, context, preferNativeHeader,
-        onNativeHeaderResult, directNativeHeader, preferNativeStorage, nativeContext, isCurrent)
+        onNativeHeaderResult, directNativeHeader, preferNativeStorage, nativeContext, isCurrent, requireNativeHeader)
 
     private fun writeInternal(
         outputInitializationSegment: ByteArray,
@@ -97,6 +98,7 @@ internal object ProtectedHevcCmafFragmentWriter {
         preferNativeStorage: Boolean,
         nativeContext: android.content.Context? = null,
         isCurrent: () -> Boolean = { true },
+        requireNativeHeader: Boolean = false,
     ): Owned {
         fun checkCurrent() {
             if (!isCurrent()) throw kotlinx.coroutines.CancellationException("Protected fragment write superseded")
@@ -240,6 +242,7 @@ internal object ProtectedHevcCmafFragmentWriter {
 
         val direct = preferNativeHeader && directNativeHeader
         val nativeMoof = if (direct) NativeProtectedHeader.directHeader(request, auxiliarySizes) else null
+        check(!requireNativeHeader || nativeMoof != null) { "Native protected fragment header rejected; reference header prohibited" }
         val reference = if (nativeMoof == null) referenceMoof() else null
         val selectedMoof = nativeMoof ?: if (preferNativeHeader && !direct)
             NativeProtectedHeader.matchingHeader(requireNotNull(reference), request, auxiliarySizes) ?: requireNotNull(reference)
@@ -356,7 +359,7 @@ internal object ProtectedHevcCmafFragmentWriter {
             return owned
         } catch (failure: Throwable) {
             if (failure is kotlinx.coroutines.CancellationException) throw failure
-            if (direct && nativeAccepted && failure is RuntimeException) {
+            if (!requireNativeHeader && direct && nativeAccepted && failure is RuntimeException) {
                 checkCurrent()
                 onNativeHeaderResult(false)
             } else throw failure

@@ -48,6 +48,7 @@ internal class HevcArchiveVodSession(
     private val compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
     private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null,
     private val requireNativeOutput: Boolean = false,
+    private val preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null,
 ) : AutoCloseable {
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
@@ -319,6 +320,22 @@ internal class HevcArchiveVodSession(
             }
         }
     }
+    /** Predict at most one group forward using measured production cost.
+     * A future group is never allowed to authorize freezing the current clock. */
+    internal fun predictedHandoffPositionMs(clock: ArchiveStartupClock): Long {
+        if (!clock.advancing || !clock.speed.isFinite() || clock.speed <= 0f) return clock.positionMs
+        val positionUs = ArchiveTimelineSearch.msToUs(clock.positionMs)
+        val current = segmentAt(positionUs)
+        return synchronized(cacheLock) {
+            if (closed || cache.contains(current)) return@synchronized clock.positionMs
+            val next = groups.getOrNull(current + 1) ?: return@synchronized clock.positionMs
+            val estimatedAdvanceUs = (startupProbeProducerMs.coerceIn(0L, 6_000L) * clock.speed * 1000.0).toLong()
+            if (positionUs + estimatedAdvanceUs >= next.startUs)
+                (next.startUs + 999L) / 1000L
+            else clock.positionMs
+        }
+    }
+
     internal fun readyHandoffBoundaryWaitMs(clock:ArchiveStartupClock):Long{
         val positionUs=ArchiveTimelineSearch.msToUs(clock.positionMs)
         val current=segmentAt(positionUs)
@@ -679,6 +696,9 @@ internal class HevcArchiveVodSession(
 
     fun dataSourceFactory(): DataSource.Factory = DataSource.Factory { ResourceDataSource(this) }
 
+    internal fun preparedProgrammeDataSourceFactory(fallback: DataSource.Factory): DataSource.Factory =
+        preparedProgrammePlaylists?.factory(fallback) ?: fallback
+
     fun segmentAt(positionUs: Long): Int = ArchiveTimelineSearch.floorIndex(groups.size, positionUs) { groups[it].startUs }
 
     internal fun hasPreparedSeek(positionMs:Long):Boolean=synchronized(cacheLock){
@@ -916,7 +936,7 @@ internal class HevcArchiveVodSession(
                     Runtime.getRuntime().availableProcessors()>=4)
                     nativeBudgetContext?.let{runCatching{NativeStitchingDeviceBudget.sample(it)}.getOrNull()}
                     else null
-                val preparse=app.apexview.PlanRProduction.earlyInspection&&proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
+                val preparse=!requireNativeOutput&&app.apexview.PlanRProduction.earlyInspection&&proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
                     proofHeadroom.jvmHeadroom>=128L*1024*1024&&
                     proofHeadroom.available-proofHeadroom.threshold>=128L*1024*1024
                 if(planRTrial?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
@@ -1584,6 +1604,7 @@ internal class HevcArchiveVodSession(
         // owner. No optional network completion can publish into a closed session.
         val retirement = ArchiveRetirementSteps()
         retirement.run { sidecars.close() }
+        retirement.run { preparedProgrammePlaylists?.close() }
         // Wake foreground waiters even if native cleanup failed.
         retirement.run { production.close() }
         retirement.run { foregroundAdmission.close() }
