@@ -8,7 +8,8 @@ final class NativeProgressiveDownload {
     static native long open(byte[] config, int inputLimit, int outputLimit);
     static native int push(long handle, int feed, byte[] data, int offset, int count);
     static native int proveFirstIndependentUnit(long handle, int maxBytes);
-    static native byte[] firstDeliveryUnit(long handle, int maxBytes, long startTicks, long durationTicks);
+    static native byte[] deliveryUnitOwned(long handle, int ordinal, int maxBytes, long startTicks,
+        long durationTicks, long stepTicks, long incrementalHeadroom);
     static native byte[] splitParentHeaders(byte[] init, byte[] header, int total, int sequence);
     static native byte[] finish(long handle);
     static native byte[] finishOwned(long handle, long incrementalHeadroom);

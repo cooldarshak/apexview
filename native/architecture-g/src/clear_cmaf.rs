@@ -195,7 +195,25 @@ fn start_fragment_header<'a>(
 /// the same representation, regardless of when the input arrived.
 #[cfg(any(target_os="android",test))]
 pub(crate) fn split_sequence(parent: u32) -> Option<u32> {
-    parent.checked_mul(2)?.checked_sub(1).filter(|v| *v > 0)
+    unit_sequence(parent,0)
+}
+
+/// Reserve a deterministic, disjoint mfhd range for each finite parent.
+/// The first IDR is its own unit; subsequent units contain up to 8 pictures.
+/// Chunk boundaries depend only on the declared sample count, not arrival.
+#[cfg(any(target_os="android",test))]
+pub(crate) fn unit_sequence(parent:u32,ordinal:usize)->Option<u32>{
+    if ordinal>=MAX_SAMPLES{return None;}
+    parent.checked_sub(1)?.checked_mul(MAX_SAMPLES as u32)?
+        .checked_add(u32::try_from(ordinal).ok()?)?.checked_add(1)
+}
+#[cfg(any(target_os="android",test))]
+pub(crate) fn unit_range(count:usize,ordinal:usize)->Option<std::ops::Range<usize>>{
+    if !(1..=MAX_SAMPLES).contains(&count){return None;}
+    let start=if ordinal==0{0}else{ordinal.checked_sub(1)?.checked_mul(8)?.checked_add(1)?};
+    if start>=count{return None;}
+    let end=if ordinal==0{1}else{start.checked_add(8)?.min(count)};
+    Some(start..end)
 }
 
 #[cfg(any(target_os="android",test))]
@@ -213,10 +231,10 @@ fn extent_header(track:u32, sequence:u32, decode_time:i64,
     Some(header)
 }
 
-/// The input is ONLY the canonical, already validated parent's moof+mdat
-/// header. All sample ranges must exactly partition its immutable payload.
-/// Returns [firstHeaderSize, tailHeaderSize, firstPayloadOffset,
-/// firstPayloadSize, firstHeader, tailHeader]. No media payload is copied.
+/// Canonical full-parent header to deterministic local unit layout.
+/// Descriptor: u32 unit count, u32 parent payload offset, then for each
+/// unit u32 header length, u32 payload length, and header bytes. The
+/// native parent remains the owner of the payload; no full media copy.
 #[cfg(any(target_os="android",test))]
 pub(crate) fn split_parent_headers(init:&[u8], header:&[u8], total:usize,
                                    parent_sequence:u32)->Option<Vec<u8>> {
@@ -230,18 +248,22 @@ pub(crate) fn split_parent_headers(init:&[u8], header:&[u8], total:usize,
         next=s.range.end;
     }
     if next!=total{return None;}
-    let first=&layout.samples[0];
-    let seq=split_sequence(parent_sequence)?;
-    let a=extent_header(init.track_id,seq,layout.decode_time,&layout.samples[..1])?;
-    let b=if layout.samples.len()==1 {Vec::new()} else {
-        extent_header(init.track_id,seq.checked_add(1)?,layout.samples[1].decode_time,&layout.samples[1..])?
-    };
-    let mut result=Vec::with_capacity(16+a.len()+b.len());
-    for n in [a.len(),b.len(),first.range.start,first.range.len()] {
-        result.extend_from_slice(&u32::try_from(n).ok()?.to_be_bytes());
+    let count=layout.samples.len();
+    let units=1+(count-1).div_ceil(8);
+    let mut result=Vec::new();
+    result.try_reserve_exact(8+108*units+16*count).ok()?;
+    result.extend_from_slice(&u32::try_from(units).ok()?.to_be_bytes());
+    result.extend_from_slice(&u32::try_from(header.len()).ok()?.to_be_bytes());
+    for ordinal in 0..units{
+        let range=unit_range(count,ordinal)?;
+        let extents=&layout.samples[range];
+        let clock=extents.first()?.decode_time;
+        let h=extent_header(init.track_id,unit_sequence(parent_sequence,ordinal)?,clock,extents)?;
+        let payload=extents.last()?.range.end.checked_sub(extents.first()?.range.start)?;
+        result.extend_from_slice(&u32::try_from(h.len()).ok()?.to_be_bytes());
+        result.extend_from_slice(&u32::try_from(payload).ok()?.to_be_bytes());
+        result.extend_from_slice(&h);
     }
-    result.extend_from_slice(&a);
-    result.extend_from_slice(&b);
     Some(result)
 }
 

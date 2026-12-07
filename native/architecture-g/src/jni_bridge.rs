@@ -1678,22 +1678,42 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_proveFi
     }));
     match result{Ok(Some(value))=>value,Ok(None)=>0,Err(_)=>PANIC}
 }
-/// Transfers only a bounded, independently packaged IDR, with exact
-/// previously verified output initialization and authorized timeline.
+/// Transfers bounded, ordered native-owned units. JNI carries only the
+/// lease descriptor and (for the first cold unit) the output initialization.
 #[no_mangle]
-pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_firstDeliveryUnit(
-    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,max_bytes:jint,start:jlong,duration:jlong
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_deliveryUnitOwned(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,ordinal:jint,max_bytes:jint,
+    start:jlong,duration:jlong,step:jlong,incremental:jlong
 )->jni::sys::jbyteArray {
     let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
         let cap=usize::try_from(max_bytes).ok()?;
-        if cap==0 || cap>1024*1024{return None;}
-        let registry=progressive_registry().lock().ok()?;
-        let (id,stream)=registry.active.as_ref()?;
+        let ordinal=usize::try_from(ordinal).ok()?;
+        let incremental=usize::try_from(incremental).ok()?;
+        if cap==0 || cap>2*1024*1024 || incremental==0{return None;}
+        let mut progressive=progressive_registry().lock().ok()?;
+        let (id,stream)=progressive.active.as_mut()?;
         if *id!=handle{return None;}
-        let mut unit=stream.first_delivery_unit(cap,start,duration).ok()?;
-        let result=env.byte_array_from_slice(&unit);
-        unit.fill(0);
-        Some(result.ok()?.into_raw())
+        let (unit,clock,init)=stream.delivery_unit(ordinal,cap,start,duration,step).ok()?;
+        if init.len()>2*1024*1024{return None;}
+        let mut descriptor=Vec::new();
+        descriptor.try_reserve_exact(20usize.checked_add(init.len())?).ok()?;
+        descriptor.extend_from_slice(&0i64.to_be_bytes());
+        descriptor.extend_from_slice(&u32::try_from(unit.len()).ok()?.to_be_bytes());
+        descriptor.extend_from_slice(&clock.to_be_bytes());
+        descriptor.extend_from_slice(init);
+        let r=registry().lock().ok()?;
+        let committed=r.active.as_ref().map_or(0,|s| {
+            let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
+            s.engine.future_commitment(bridge)
+        });
+        let id=crate::fragment_storage::adopt_progressive(unit,0,incremental.saturating_sub(committed))?;
+        descriptor[..8].copy_from_slice(&id.to_be_bytes());
+        let result=env.byte_array_from_slice(&descriptor);
+        descriptor.fill(0);
+        match result{
+            Ok(value)=>Some(value.into_raw()),
+            Err(_)=>{crate::fragment_storage::release(id);None}
+        }
     }));
     match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
 }

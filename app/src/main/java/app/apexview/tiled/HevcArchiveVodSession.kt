@@ -112,7 +112,16 @@ internal class HevcArchiveVodSession(
         compactTrialBaseline==null && groups.none{it.partIndex!=null} &&
         app.apexview.PlanRProduction.current?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE
     private val localProgressive=java.util.concurrent.atomic.AtomicReference<ProgressiveCmafLocalRead?>()
+    private val coldPrepared=java.util.concurrent.atomic.AtomicReference<ProgressiveCmafLocalRead?>()
+    private data class ColdFrameProof(val epoch:Long,val number:Int,val evidence:ProgressiveFirstFrameEvidence)
+    @Volatile private var coldFrameProof:ColdFrameProof?=null
+    internal fun noteProgressiveFirstRenderedFrame(at:Long){
+        coldFrameProof?.takeIf{!closed && it.epoch==productionEpoch}?.evidence?.rendered(at)
+    }
+    private fun coldReady(number:Int,epoch:Long):Boolean=
+        coldPrepared.get()?.let{it.number==number && it.epoch==epoch && it.ready}==true
     @Volatile private var localProgressivePoison:Pair<Int,Long>?=null
+    private val localProgressiveRetries=ProgressiveRetryLedger()
     private val localProgressiveWorker=ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
         ArrayBlockingQueue<Runnable>(1),java.util.concurrent.ThreadFactory { task ->
             Thread(task,"ApexviewVodProgressiveLocal").apply{isDaemon=true}
@@ -373,11 +382,15 @@ internal class HevcArchiveVodSession(
     internal fun startupStage(stage: String) {
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
     }
-    internal fun finishPreparedHandoff() = synchronized(cacheLock) { preparedHandoff.clear() }
+    internal fun finishPreparedHandoff() {
+        synchronized(cacheLock) { preparedHandoff.clear() }
+        coldPrepared.getAndSet(null)?.let(::closeLocalProgressive)
+    }
     /** S-25: a cache presence test is insufficient; the decoder must own a pinned exact lease. */
     internal fun hasRetainedHandoffAt(positionMs: Long): Boolean = synchronized(cacheLock) {
         !closed && !baseReleased.get() && owners.get() == 1 &&
-            preparedHandoff.matches(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), productionEpoch)
+            (coldReady(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)),productionEpoch) ||
+                preparedHandoff.matches(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), productionEpoch))
     }
 
     /** Pin the actual advancing playhead from the already verified cache.
@@ -386,7 +399,7 @@ internal class HevcArchiveVodSession(
         if (closed || baseReleased.get() || owners.get() != 1 || positionMs < 0L) return@synchronized false
         val number = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         val epoch = productionEpoch
-        if (preparedHandoff.matches(number, epoch)) return@synchronized true
+        if (coldReady(number,epoch) || preparedHandoff.matches(number, epoch)) return@synchronized true
         val lease = cache.readLease(number) ?: return@synchronized false
         preparedHandoff.install(number, epoch, lease)
         true
@@ -502,8 +515,9 @@ internal class HevcArchiveVodSession(
     private val prefetchFetchers = boundedFetchPool("ApexviewVodPrefetchNet")
     private val fetchOrder=ArchiveFetchOrder(sourceInputs.size)
 
-    // The offer is a speculative hint only. It cannot become the actual
-    // published rate or geometry until the existing full sample proof agrees.
+    // Offered cadence and geometry only propose a cold native candidate.
+    // The exact source moof timing, aligned IDR, native initialization and
+    // independent output inspection must agree before any early handoff.
     private fun coldProgressiveCandidate(number:Int):ProgressiveNetworkCapture?{
         if(compactTrialBaseline!=null||!nativeClear.candidate||sourceInputs.size<2)return null
         val context=nativeBudgetContext?:return null
@@ -552,6 +566,88 @@ internal class HevcArchiveVodSession(
         if(limit<512*1024)return null
         return sourceInitialization.read{inits->nativeClear.beginColdNetworkProgressive(inits,number+1L,rational,geometry,limit)}
     }
+    /** Admit the actual independently packaged Rust IDR and initialization,
+     * not the HLS rate hint. Metadata publication and the first-unit lease
+     * are one transaction, fenced by both session and native generations.
+     * The full producer later has to match this exact initialization. */
+    private fun installColdProgressiveInit(number:Int,epoch:Long,capture:ProgressiveNetworkCapture,
+        unit:NativeFragmentLease,clock:Long,init:ByteArray,step:Long):Boolean{
+        if(init.isEmpty() || clock<0 || step<=0 || !requireNativeOutput || !localProgressiveEnabled)return false
+        val report=CmafBoxInspector.inspect(init)
+        val output=report.tracks.singleOrNull()?:return false
+        val config=output.hevcConfiguration?:return false
+        val sps=config.sps.singleOrNull()?:return false
+        val pps=config.pps.singleOrNull()?:return false
+        val geometry=capture.geometry
+        val scale=validatedInitializations.first().tracks.single().timescale?:return false
+        val rate=scale.toDouble()/step
+        if(report.errors.isNotEmpty() || output.encrypted || output.trackEncryption!=null ||
+            output.trackId!=1L || output.timescale!=scale || output.handler!="vide" ||
+            output.sampleEncryptionBoxPresent || output.sampleAuxiliarySizesPresent || output.sampleAuxiliaryOffsetsPresent ||
+            output.seigSampleGroupDescription!=null || output.seigSampleToGroupPresent ||
+            sps.width!=geometry.width || sps.height!=geometry.height ||
+            pps.tileColumnWidthsInCtbs!=geometry.columns || pps.tileRowHeightsInCtbs!=geometry.rows ||
+            (pps.loopFilterAcrossTiles==true)!=geometry.loopAcrossTiles ||
+            !HevcArchiveDecoderCapability.supportsClearAtlas(sps.width,sps.height,rate))return false
+        val displayWidth=output.width?:return false
+        val displayHeight=output.height?:return false
+        if(displayWidth!=sps.displayWidth || displayHeight!=sps.displayHeight)return false
+        val inspected=unit.inspect(report)
+        val fragment=inspected.fragments.singleOrNull()?:return false
+        val sample=fragment.sampleTimings.singleOrNull()?:return false
+        if(inspected.errors.isNotEmpty() || fragment.trackId!=output.trackId || fragment.timescale!=scale ||
+            !fragment.timingComplete || fragment.baseDecodeTimeTicks!=clock || fragment.totalDurationTicks!=step ||
+            fragment.sampleCount!=1 || sample.decodeTimeTicks!=clock || sample.durationTicks!=step ||
+            sample.sampleFlags?.let{it and 0x10000L==0L}!=true ||
+            fragment.sampleEncryptionBoxPresent || fragment.sampleAuxiliarySizesPresent ||
+            fragment.sampleAuxiliaryOffsetsPresent || fragment.sampleGroupEncryptionPresent)return false
+        val header=ByteArray(4)
+        unit.readTo(header,0,0,4)
+        val firstNal=java.nio.ByteBuffer.wrap(header).int.toLong()+8L+config.nalLengthSize
+        if(firstNal !in 0L until unit.size.toLong())return false
+        unit.readTo(header,0,firstNal.toInt(),1)
+        if(((header[0].toInt() ushr 1) and 63) !in 19..20)return false
+        val sources=sourceTiles
+        val source=sources.first().sps
+        val first=sources.first()
+        val mixed=sources.any{it.sps.width!=source.width || it.sps.height!=source.height ||
+            it.pps.tileColumnWidthsInCtbs!=first.pps.tileColumnWidthsInCtbs ||
+            it.pps.tileRowHeightsInCtbs!=first.pps.tileRowHeightsInCtbs}
+        val plan=if(mixed)HevcMixedArchiveAtlasPlan.choose(sources,maximumOutputWidth,
+            HevcArchiveAtlasPlan.MAX_CODED_HEIGHT){w,h->HevcArchiveDecoderCapability.supportsClearAtlas(w,h,rate)}?:return false else null
+        val uniform=if(plan==null)uniformAtlasPlan?:return false else null
+        if(geometry.cells!=(plan?.cells?:uniformCells) ||
+            geometry.width!=(plan?.codedWidth?:Math.multiplyExact(source.width,requireNotNull(uniform).columns)) ||
+            geometry.height!=(plan?.codedHeight?:Math.multiplyExact(source.height,requireNotNull(uniform).rows)))return false
+        val cols=uniform?.columns?:minOf(requireNotNull(plan).grid.columns,sourceInputs.size)
+        val rows=uniform?.rows?:requireNotNull(plan).grid.rows
+        val rects=plan?.sourceRects?:if(sources.any{it.sps.displayWidth!=source.displayWidth ||
+            it.sps.displayHeight!=source.displayHeight || it.sps.conformanceWindowLeft!=0 ||
+            it.sps.conformanceWindowTop!=0}){
+            sources.mapIndexed{i,s->HevcMixedArchiveAtlasPlan.visibleRect(
+                (i%cols)*source.width,(i/cols)*source.height,s.sps)}
+        }else emptyList()
+        val offset=Math.subtractExact(clock,scaleUs(groups[number].startUs,scale))
+        return synchronized(cacheLock){
+            if(closed || productionEpoch!=epoch || initialization!=null ||
+                owners.get()!=1 || baseReleased.get() ||
+                coldPrepared.get()?.let{it.number==number && it.epoch==epoch}!=true)return@synchronized false
+            nativeClear.publish(capture.epoch){
+                // Compute every fallible field before transferring ownership.
+                val owned=HeapFragmentLease.take(init.copyOf())
+                timescale=scale;presentationOffsetTicks=offset
+                width=displayWidth;height=displayHeight;frameRate=rate
+                codedWidth=sps.width;codedHeight=sps.height;atlasColumns=cols;atlasRows=rows
+                sourceCodedWidth=source.width;sourceCodedHeight=source.height
+                sourceDisplayWidth=source.displayWidth;sourceDisplayHeight=source.displayHeight
+                mixedSourceRects=rects
+                if(plan!=null)cachedMixedAtlas=plan
+                initialization=owned
+                true
+            }
+        }
+    }
+
     private val warmer = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue<Runnable>(1), java.util.concurrent.ThreadFactory { r -> Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -659,8 +755,18 @@ internal class HevcArchiveVodSession(
         val probe = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         val coldNativeRequested = nativeClear.requested
         // Prepare and verify the manifest without borrowing a full extra CMAF copy.
+        var prefixPrepared=false
         try {
-            delivery.obtain(probe, copyForCaller = false)
+            // Only a stationary local source clock may exchange its old
+            // decoder for a qualified cold prefix. Moving handoffs and Cast
+            // retain the complete-resource readiness contract.
+            if(localProgressiveEnabled && startupSourceClock?.first?.advancing==false){
+                val epoch=synchronized(cacheLock){checkOpen();productionEpoch}
+                val load=openLocalProgressive(probe,epoch,0L,C.LENGTH_UNSET.toLong(),preflight=true)
+                try{
+                    prefixPrepared=load.openLength()==C.LENGTH_UNSET.toLong()
+                }catch(failure:Throwable){closeLocalProgressive(load);throw failure}
+            }else delivery.obtain(probe, copyForCaller = false)
         } catch (error: ArchiveVodMediaException) {
             // A rejected trial may retry the exact existing geometry once,
             // but only before any initialization/fragment has been published.
@@ -689,7 +795,7 @@ internal class HevcArchiveVodSession(
             android.util.Log.i("PitwallPlanS", "S37_PART_TIMELINE units=${groups.size} advertisedPartUnits=${groups.count { it.partIndex != null }} " +
                 "scope=SELECTED_AUTHORIZED_FINITE_HLS_PARTS completeNativeProof=MANDATORY")
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_PREPARED feeds=${sourceInputs.size} segments=$segmentCount " +
-            "sourceHeight=$selectedHeight output=${width}x$height probe=$probe fullFrames=true clock=ONE_PLAYER " +
+            "sourceHeight=$selectedHeight output=${width}x$height probe=$probe fullFrames=${!prefixPrepared} earlyNativePrefix=$prefixPrepared clock=ONE_PLAYER " +
             "probeReadyMs=$mediaReadyMs preparedMs=${(System.nanoTime() - started) / 1_000_000L} " +
             "coldRequestedRust=$coldNativeRequested coldActual=${nativeClear.decision.actual} " +
             "coldReason=${nativeClear.decision.reason}")
@@ -710,6 +816,12 @@ internal class HevcArchiveVodSession(
      * chooses the final handoff clock once; this must not chase it in a loop. */
     internal fun prepareHandoffAt(positionMs: Long, retainForDecoder: Boolean = false) {
         val target = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
+        if(coldReady(target,productionEpoch)){
+            if(retainForDecoder)startupStage("FINAL_NATIVE_PREFIX_READY")
+            return
+        }
+        // A different group must use the ordinary exact frozen-target proof.
+        coldPrepared.getAndSet(null)?.let(::closeLocalProgressive)
         // Actual frozen demand wins over startup speculation. A matching
         // producer is promoted and joined rather than downloaded twice.
         preemptUnrelatedWarmup(target)
@@ -774,7 +886,11 @@ internal class HevcArchiveVodSession(
                 nativeClear.invalidateForSeek()
             }
         }
+        coldFrameProof=null
+        coldPrepared.getAndSet(null)?.let(::closeLocalProgressive)
         localProgressive.get()?.let(::closeLocalProgressive)
+        localProgressiveRetries.clear()
+        localProgressivePoison=null
         preemptUnrelatedWarmup(target, seek = true)
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_SEEK_COMMIT epoch=$productionEpoch targetMs=$positionMs segment=$target indexAndFenceMs=${(System.nanoTime() - started) / 1_000_000L}")
     }
@@ -814,20 +930,51 @@ internal class HevcArchiveVodSession(
             { it.close() }, epoch)
     }
 
-    private fun openLocalProgressive(number:Int,epoch:Long,position:Long,length:Long):ProgressiveCmafLocalRead{
+    private fun openLocalProgressive(number:Int,epoch:Long,position:Long,length:Long,
+        preflight:Boolean=false):ProgressiveCmafLocalRead{
         require(number in groups.indices)
+        if(!preflight){
+            val candidate=coldPrepared.getAndSet(null)
+            if(candidate!=null){
+                if(candidate.number==number && candidate.epoch==epoch && candidate.ready &&
+                    position==0L && length==C.LENGTH_UNSET.toLong()){
+                    startupStage("COLD_NATIVE_PREFIX_TRANSFER")
+                    return candidate
+                }
+                coldFrameProof=null
+                closeLocalProgressive(candidate)
+            }
+        }
         if(localProgressivePoison==(number to epoch))
             throw ArchiveVodMediaException("Progressive generation requires fresh preparation",false)
+        val evidence=if(preflight)ProgressiveFirstFrameEvidence { readAt,receivedAt,renderAt,beforeParent ->
+            if(app.apexview.DiagnosticLogs.recording && productionEpoch==epoch && !closed)
+                android.util.Log.i("PitwallPlanS",
+                    "S37_PROGRESSIVE_FIRST_RENDER atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch " +
+                    "earlyReadElapsedMs=$readAt parentReceivedElapsedMs=$receivedAt firstRenderElapsedMs=$renderAt " +
+                    "renderBeforeParent=$beforeParent parentValidated=true scope=MEDIA3_RENDER_CALLBACK_NOT_PHYSICAL_SCANOUT")
+        }else null
         val read=ProgressiveCmafLocalRead(number,epoch,position,length,
             { !closed && productionEpoch==epoch && !baseReleased.get() },
             { if(productionEpoch==epoch)localProgressivePoison=number to epoch },
-            { if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
-                "S37_LOCAL_MEDIA3_EARLY_READ atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch scope=DATASOURCE_BYTES_BEFORE_PARENT_NOT_SCANOUT") })
+            {
+                evidence?.read(android.os.SystemClock.elapsedRealtime())
+                if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
+                    "S37_LOCAL_MEDIA3_EARLY_READ atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch scope=DATASOURCE_BYTES_BEFORE_PARENT_NOT_SCANOUT")
+            },
+            retryProofs=localProgressiveRetries.take(number,epoch),
+            saveRetry={proofs->
+                !closed && productionEpoch==epoch && localProgressiveRetries.store(number,epoch,proofs)
+            })
         if(!localProgressive.compareAndSet(null,read)){
             read.close()
             throw IOException("Another local progressive load is active")
         }
         try{
+            if(preflight){
+                check(coldPrepared.compareAndSet(null,read))
+                coldFrameProof=ColdFrameProof(epoch,number,requireNotNull(evidence))
+            }
             localProgressiveWorker.purge()
             read.attach(localProgressiveWorker.submit{
                 var parent:ArchiveFragmentLease?=null
@@ -848,7 +995,7 @@ internal class HevcArchiveVodSession(
                         ProgressiveCmafView(acquired.size,descriptor,acquired::readInto,acquired::close)
                     }finally{descriptor.fill(0)}
                     parent=null
-                    read.finish(view)
+                    if(read.finish(view))evidence?.validated()
                 }catch(failure:Exception){read.fail(failure)}
                 catch(failure:LinkageError){read.fail(failure)}
                 finally{parent?.close()}
@@ -860,6 +1007,7 @@ internal class HevcArchiveVodSession(
     }
     private fun closeLocalProgressive(read:ProgressiveCmafLocalRead){
         try{read.close()}finally{
+            coldPrepared.compareAndSet(read,null)
             localProgressive.compareAndSet(read,null)
             localProgressiveWorker.purge()
         }
@@ -1064,13 +1212,29 @@ internal class HevcArchiveVodSession(
                     }finally{prior?.close()}
                 }
                 val earlyReader=localProgressive.get()?.takeIf{it.number==number&&it.epoch==epoch}
-                if(earlyReader!=null && networkCapture!=null){
+                val capture=networkCapture
+                if(earlyReader!=null && capture!=null){
+                    val scale=validatedInitializations.first().tracks.single().timescale?:0L
+                    val offeredStep=if(scale>0L && capture.rate.first>0){
+                        val numerator=Math.multiplyExact(scale,capture.rate.second.toLong())
+                        if(numerator%capture.rate.first==0L)numerator/capture.rate.first else 0L
+                    }else 0L
                     val timeline=synchronized(cacheLock){
                         presentationOffsetTicks?.let{offset->
                             (offset+scaleUs(groups[number].startUs,timescale)) to scaleUs(groups[number].durationUs,timescale)
                         }
                     }
-                    if(timeline!=null)networkCapture?.enableEarlyDelivery(timeline.first,timeline.second,earlyReader::offer)
+                    if(timeline!=null)capture.enableEarlyDelivery(timeline.first,timeline.second,offeredStep,
+                        earlyReader::canOffer){ordinal,unit,_,_->earlyReader.offer(ordinal,unit)}
+                    else if(coldPrepared.get()===earlyReader && scale>0 && offeredStep>0){
+                        val proof=coldFrameProof?.takeIf{it.epoch==epoch && it.number==number}
+                        capture.enableEarlyDelivery(-1L,scaleUs(groups[number].durationUs,scale),offeredStep,
+                            earlyReader::canOffer,received={at->proof?.evidence?.received(at)}){ordinal,unit,clock,init->
+                            earlyReader.offer(ordinal,unit){
+                                installColdProgressiveInit(number,epoch,capture,unit,clock,init,offeredStep)
+                            }
+                        }
+                    }
                 }
                 fetch(number,requestedAt,sourceOwner,prepareReference=preparse,networkCapture=networkCapture)
             }
@@ -1762,8 +1926,11 @@ internal class HevcArchiveVodSession(
         retirement.run { sidecars.close() }
         retirement.run { preparedProgrammePlaylists?.close() }
         // Wake foreground waiters even if native cleanup failed.
+        coldFrameProof=null
+        coldPrepared.set(null)
         retirement.run { localProgressive.getAndSet(null)?.close() }
         retirement.run { localProgressiveWorker.shutdownNow() }
+        retirement.run { localProgressiveRetries.clear() }
         retirement.run { production.close() }
         retirement.run { foregroundAdmission.close() }
         retirement.run { prefetchAdmission.close() }

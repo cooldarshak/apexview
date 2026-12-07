@@ -91,7 +91,7 @@ class HevcParameterSetCompatibilityTest {
         val common = base.sps.copy(ctbSize = 32, log2CtbSize = 5)
         val large = HevcMixedArchiveAtlasPlan.Source(base.vps,
             common.copy(width = 1920, height = 1088, displayWidth = 1920, displayHeight = 1080,
-                picWidthInCtbs = 60, picHeightInCtbs = 34, conformanceWindowBottom = 8),
+                picWidthInCtbs = 60, picHeightInCtbs = 34, conformanceWindowBottom = 4),
             base.pps.copy(tilesEnabled = true, uniformTileSpacing = false,
                 numTileColumns = 2, numTileRows = 2,
                 explicitColumnWidthsMinus1 = listOf(29), explicitRowHeightsMinus1 = listOf(16),
@@ -99,7 +99,7 @@ class HevcParameterSetCompatibilityTest {
                 loopFilterAcrossTiles = true))
         val small = HevcMixedArchiveAtlasPlan.Source(base.vps,
             common.copy(width = 960, height = 544, displayWidth = 960, displayHeight = 540,
-                picWidthInCtbs = 30, picHeightInCtbs = 17, conformanceWindowBottom = 4),
+                picWidthInCtbs = 30, picHeightInCtbs = 17, conformanceWindowBottom = 2),
             base.pps.copy(tileColumnWidthsInCtbs = listOf(30), tileRowHeightsInCtbs = listOf(17)))
         val plan = HevcMixedArchiveAtlasPlan.choose(listOf(large, small, small, small))
         assertNotNull("Four independently selected feeds must fit a bounded one-decoder picture", plan)

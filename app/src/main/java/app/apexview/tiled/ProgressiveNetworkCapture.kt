@@ -27,11 +27,11 @@ internal interface ProgressiveReadObserver {
  * retire this optional path without changing mandatory playback. */
 internal class ProgressiveNetworkCapture(
     private val context:Context,
-    private val epoch:Long,
+    val epoch:Long,
     private val sequence:Long,
     private val track:Long,
-    private val rate:Pair<Int,Int>,
-    private val geometry:NativeClearArchiveJob.Geometry,
+    val rate:Pair<Int,Int>,
+    val geometry:NativeClearArchiveJob.Geometry,
     private val inits:List<ByteArray>,
     private val expectedInit:ByteArray,
     private val inputLimit:Int,
@@ -42,15 +42,64 @@ internal class ProgressiveNetworkCapture(
     private val buffers=arrayOfNulls<ByteArray>(inits.size)
     private val exactExtents=BooleanArray(inits.size)
     private var firstUnitProbeAttempted=false
-    private var deliveryAttempted=false
+    private var deliveryOrdinal=0
+    private var attemptedOrdinal=-1
+    private var attemptedPictures=-1
     private var deliveryStart=0L
     private var deliveryDuration=0L
-    private var deliverySink:((ByteArray)->Boolean)?=null
-    /** Installed before any feed starts. No speculative cold initialization
-     * can authorize a Media3 unit. The callback owns bytes only on acceptance. */
-    @Synchronized fun enableEarlyDelivery(start:Long,duration:Long,sink:(ByteArray)->Boolean){
-        if(retired || expectedInit.isEmpty() || start<0L || duration<=0L)return
-        deliveryStart=start;deliveryDuration=duration;deliverySink=sink
+    private var deliveryStep=0L
+    private var deliverySink:((Int,NativeFragmentLease,Long,ByteArray)->Boolean)?=null
+    private var deliveryCapacity:(()->Boolean)?=null
+    private var deliveryReceived:((Long)->Unit)?=null
+    private var receivedRecorded=false
+    private val arrivalElapsed=java.util.concurrent.atomic.AtomicLongArray(inits.size)
+    /** No heap media crosses JNI. The cold caller must independently admit
+     * the exact generated initialization before the first unit is visible. */
+    @Synchronized fun enableEarlyDelivery(start:Long,duration:Long,step:Long,
+        capacity:()->Boolean,received:(Long)->Unit={},sink:(Int,NativeFragmentLease,Long,ByteArray)->Boolean){
+        if(retired || start < -1L || duration<=0L || step<=0L ||
+            (start<0L)!=expectedInit.isEmpty())return
+        deliveryStart=start;deliveryDuration=duration;deliveryStep=step
+        deliveryCapacity=capacity;deliverySink=sink;deliveryReceived=received
+    }
+    private fun publishAvailable(){
+        val sink=deliverySink?:return
+        if(!exactExtents.all{it})return
+        if(buffers.indices.all{arrived.get(it)>=checkNotNull(buffers[it]).size}){
+            if(!receivedRecorded){
+                receivedRecorded=true
+                val at=buffers.indices.maxOf{arrivalElapsed.get(it)}
+                if(at>0L)deliveryReceived?.invoke(at)
+            }
+            return
+        }
+        while(deliveryOrdinal<latestPictures && deliveryCapacity?.invoke()==true){
+            if(attemptedOrdinal==deliveryOrdinal && attemptedPictures==latestPictures)return
+            attemptedOrdinal=deliveryOrdinal;attemptedPictures=latestPictures
+            // Bounded per-unit admission and existing native fragment arena;
+            // a full local queue declines without blocking an HTTP reader.
+            val descriptor=NativeStitchingDeviceBudget.admit {
+                val h=NativeStitchingDeviceBudget.sample(context)
+                val incremental=NativeStitchingDeviceBudget.fragmentHeadroom(h)
+                if(h==null || h.lowRam || h.lowMemory || incremental<=0L)null
+                else NativeProgressiveDownload.deliveryUnitOwned(handle,deliveryOrdinal,2*1024*1024,
+                    deliveryStart,deliveryDuration,deliveryStep,incremental)
+            }?:return
+            var lease:NativeFragmentLease?=null
+            try{
+                require(descriptor.size>=20)
+                val header=ByteBuffer.wrap(descriptor).order(ByteOrder.BIG_ENDIAN)
+                val owned=NativeFragmentLease.fromProgressive(header.long,header.int)
+                lease=owned
+                val clock=header.long
+                val init=descriptor.copyOfRange(20,descriptor.size)
+                try{
+                    if(!isCurrent() || !sink(deliveryOrdinal,owned,clock,init))return
+                    lease=null
+                    deliveryOrdinal++
+                }finally{init.fill(0)}
+            }finally{try{lease?.close()}finally{descriptor.fill(0)}}
+        }
     }
     private val committed=IntArray(inits.size)
     private val arrived=java.util.concurrent.atomic.AtomicIntegerArray(inits.size)
@@ -108,6 +157,7 @@ internal class ProgressiveNetworkCapture(
         override fun buffer(bytes:ByteArray)=register(index,bytes,false)
         override fun declaredBuffer(bytes:ByteArray,exactExtent:Boolean)=register(index,bytes,exactExtent)
         override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
+            arrivalElapsed.set(index,android.os.SystemClock.elapsedRealtime())
             arrived.set(index,offset+count)
             append(index,bytes,offset,count,arrivedAt)
         }
@@ -174,18 +224,6 @@ internal class ProgressiveNetworkCapture(
                     if(buffers.indices.any{arrived.get(it)<checkNotNull(buffers[it]).size}){
                         earlyPictures=pictures
                         if(firstPictureNs==0L)firstPictureNs=System.nanoTime()
-                        val sink=deliverySink
-                        if(!deliveryAttempted && sink!=null && exactExtents.all{it}){
-                            deliveryAttempted=true
-                            val unit=try{
-                                NativeProgressiveDownload.firstDeliveryUnit(handle,1024*1024,deliveryStart,deliveryDuration)
-                            }catch(_:RuntimeException){null}catch(_:LinkageError){null}
-                            if(unit!=null){
-                                var transferred=false
-                                try{transferred=sink(unit)}
-                                finally{if(!transferred)unit.fill(0)}
-                            }
-                        }
                         if (!firstUnitProbeAttempted && exactExtents.all{it} && trial.claimPrefixUnitProbe()) {
                             firstUnitProbeAttempted=true
                             // This optional proof never changes the published
@@ -200,6 +238,7 @@ internal class ProgressiveNetworkCapture(
                         }
                     }
                 }
+                publishAvailable()
             }
         }
     }
@@ -250,6 +289,8 @@ internal class ProgressiveNetworkCapture(
         finally{
             buffers.fill(null)
             deliverySink=null
+            deliveryCapacity=null
+            deliveryReceived=null
             inits.forEach{it.fill(0)};expectedInit.fill(0)
             if(confirmed){reservation?.close();reservation=null}
             else Log.e("PitwallPlanR","PLAN_R_STREAM_RETIRE_UNCONFIRMED reservationRetained=true")

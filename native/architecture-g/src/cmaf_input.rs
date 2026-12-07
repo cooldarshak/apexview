@@ -612,23 +612,32 @@ mod tests {
     fn local_split_headers_preserve_every_sample_and_timestamp_once() {
         let init_bytes=initialization();
         let init=Initialization::parse(&init_bytes).unwrap();
-        let data=fragment(90_000);
+        let storage=(0u8..20).map(|i|vec![i;usize::from(i)+1]).collect::<Vec<_>>();
+        let samples=storage.iter().enumerate().map(|(i,v)|clear_cmaf::Sample{
+            data:v,duration:3600,cto:if i%2==0{-120}else{240},
+            flags:if i==0{0x0200_0000}else{0x0101_0000}
+        }).collect::<Vec<_>>();
+        let mut data=vec![0;clear_cmaf::size(&samples).unwrap()];
+        clear_cmaf::write(7,42,90_000,&samples,&mut data).unwrap();
         let full=Fragment::parse(&data,&init).unwrap();
         let original_header=u32::from_be_bytes(data[..4].try_into().unwrap()) as usize+8;
         let plan=clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header],data.len(),42).unwrap();
         let field=|n:usize|u32::from_be_bytes(plan[n..n+4].try_into().unwrap()) as usize;
-        let (first_header,tail_header,offset,first_payload)=(field(0),field(4),field(8),field(12));
-        assert_eq!((first_header,tail_header,offset,first_payload),(116,116,original_header,3));
-        let first=[&plan[16..16+first_header],&data[offset..offset+first_payload]].concat();
-        let tail=[&plan[16+first_header..],&data[offset+first_payload..]].concat();
-        let a=Fragment::parse(&first,&init).unwrap();
-        let b=Fragment::parse(&tail,&init).unwrap();
-        assert_eq!((a.sequence,b.sequence),(83,84));
-        assert_eq!(a.samples,full.samples[..1]);
-        assert_eq!(b.samples,full.samples[1..]);
-        assert_eq!(a.decode_time,full.decode_time);
-        assert_eq!(b.decode_time,full.samples[1].decode_time);
-        assert_eq!(first_header+tail_header,plan.len()-16);
+        assert_eq!((field(0),field(4)),(4,original_header));
+        let mut cursor=8;let mut payload=original_header;let mut index=0;
+        for ordinal in 0..field(0){
+            let (h,n)=(field(cursor),field(cursor+4));cursor+=8;
+            let unit=[&plan[cursor..cursor+h],&data[payload..payload+n]].concat();
+            let parsed=Fragment::parse(&unit,&init).unwrap();
+            let range=clear_cmaf::unit_range(full.samples.len(),ordinal).unwrap();
+            assert_eq!(range.start,index);
+            assert_eq!(parsed.sequence,clear_cmaf::unit_sequence(42,ordinal).unwrap());
+            assert_eq!(parsed.samples,full.samples[range.clone()]);
+            assert_eq!(parsed.decode_time,full.samples[index].decode_time);
+            index=range.end;cursor+=h;payload+=n;
+        }
+        assert_eq!((index,cursor,payload),(20,plan.len(),data.len()));
+        assert!(clear_cmaf::unit_sequence(42,512).unwrap()<clear_cmaf::unit_sequence(43,0).unwrap());
         assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header-1],data.len(),42).is_none());
         assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header],data.len()+1,42).is_none());
         assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header],data.len(),u32::MAX).is_none());

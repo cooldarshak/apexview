@@ -1042,6 +1042,7 @@ class FeedPlayer(
                         playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
                             "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
                         archiveVodSession?.startupStage("DECODER_FIRST_FRAME")
+                        archiveVodSession?.noteProgressiveFirstRenderedFrame(renderTimeMs)
                         archiveReuseCandidateRevision?.let { before ->
                             val unchanged = before == decoderReleaseRevision.value && activeVideoDecoderCount == 1
                             playbackEvent("archive-decoder-handoff", "generation=$archiveStartupSequence lifecycleUnchanged=$unchanged " +

@@ -674,10 +674,13 @@ impl ProgressiveAtlas<'_>{
     /// output init must be unchanged and the complete declared sample timeline
     /// must match the authorized group before exposing the first IDR.
     #[cfg(any(target_os="android",test))]
-    pub(crate) fn first_delivery_unit(&self,max_bytes:usize,start:i64,duration:i64)->Result<Vec<u8>,Error>{
-        if start<0 || duration<=0{return Err(Error::Timing);}
+    pub(crate) fn first_delivery_unit(&self,max_bytes:usize,start:i64,duration:i64,step:i64)->Result<(Vec<u8>,i64),Error>{
+        if start < -1 || duration<=0 || step<=0{return Err(Error::Timing);}
         let reference=self.feeds.first().and_then(|f|f.layout.as_ref()).ok_or(Error::Metadata)?;
-        if reference.decode_time!=start{return Err(Error::Timing);}
+        let clock=reference.decode_time;
+        if clock<0 || (start>=0 && clock!=start) ||
+            reference.samples.iter().any(|s|i64::from(s.duration)!=step){return Err(Error::Timing);}
+        let start=clock;
         let last=reference.samples.last().ok_or(Error::Timing)?;
         if last.decode_time.checked_add(i64::from(last.duration)).and_then(|v|v.checked_sub(start))!=Some(duration){
             return Err(Error::Timing);
@@ -695,7 +698,47 @@ impl ProgressiveAtlas<'_>{
                 match_timing(&metadata(a),self.atlas.sources[0].timescale,&metadata(b),source.timescale)?;
             }
         }
-        self.first_independent_unit(max_bytes)
+        Ok((self.first_independent_unit(max_bytes)?,clock))
+    }
+
+    /// Package each subsequent complete, aligned decode-order unit. The
+    /// prior qualified IDR and append-only trackers establish reference
+    /// continuity; these units need not themselves be random-access points.
+    #[cfg(any(target_os="android",test))]
+    pub(crate) fn continuation_unit(&self,ordinal:usize,max_bytes:usize)->Result<(Vec<u8>,i64),Error>{
+        if ordinal==0 || self.failed || self.atlas.output.pps.loop_across_tiles!=self.can_gate_filter{
+            return Err(Error::Metadata);
+        }
+        let layout=self.feeds[0].layout.as_ref().ok_or(Error::Metadata)?;
+        let range=clear_cmaf::unit_range(layout.samples.len(),ordinal).ok_or(Error::Extent)?;
+        if range.end>self.samples.len(){return Err(Error::Extent);}
+        let extents=&layout.samples[range.clone()];
+        let staged=&self.samples[range];
+        let clock=extents.first().ok_or(Error::Timing)?.decode_time;
+        let samples=staged.iter().map(|s|Ok(clear_cmaf::Sample{
+            data:self.payload.get(s.range.clone()).ok_or(Error::Extent)?,
+            duration:s.duration,flags:s.flags,cto:s.cto,
+        })).collect::<Result<Vec<_>,Error>>()?;
+        let size=clear_cmaf::size(&samples).ok_or(Error::Limit)?;
+        if size>max_bytes || size>self.limit{return Err(Error::Capacity);}
+        let mut unit=Vec::new();
+        unit.try_reserve_exact(size).map_err(|_|Error::Limit)?;
+        unit.resize(size,0);
+        let sequence=clear_cmaf::unit_sequence(self.sequence,ordinal).ok_or(Error::Timing)?;
+        if clear_cmaf::write(self.atlas.track,sequence,u64::try_from(clock).map_err(|_|Error::Timing)?,&samples,&mut unit)!=Some(size){
+            return Err(Error::Metadata);
+        }
+        let init=Initialization::parse(self.atlas.initialization())?;
+        let proof=Fragment::parse(&unit,&init)?;
+        if proof.sequence!=sequence || proof.decode_time!=clock || proof.samples.len()!=samples.len(){
+            return Err(Error::Metadata);
+        }
+        for ((actual,expected),extent) in proof.samples.iter().zip(&samples).zip(extents){
+            if actual.bytes!=expected.data || actual.duration!=expected.duration || actual.flags!=expected.flags ||
+                actual.composition_offset!=i64::from(expected.cto) || actual.decode_time!=extent.decode_time ||
+                actual.presentation_time!=extent.presentation_time{return Err(Error::Metadata);}
+        }
+        Ok((unit,clock))
     }
 
     /// Full input proof remains mandatory, even though picture work happened

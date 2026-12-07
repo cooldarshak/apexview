@@ -1,0 +1,24 @@
+package app.apexview.tiled
+
+/** Correlates the actual Media3 first-render callback with the last received
+ * source byte and the final exact Rust parent proof, for one generation.
+ * A DataSource read or a codec-ready callback alone is not presentation.
+ * All times use Android elapsedRealtime milliseconds at their source. */
+internal class ProgressiveFirstFrameEvidence(
+    private val publish:(Long,Long,Long,Boolean)->Unit
+){
+    private var earlyRead=-1L
+    private var parentReceived=-1L
+    private var rendered=-1L
+    private var validated=false
+    private var emitted=false
+    @Synchronized fun read(at:Long){if(earlyRead<0 && at>=0)earlyRead=at;emit()}
+    @Synchronized fun received(at:Long){if(parentReceived<0 && at>=0)parentReceived=at;emit()}
+    @Synchronized fun rendered(at:Long){if(rendered<0 && at>=0)rendered=at;emit()}
+    @Synchronized fun validated(){validated=true;emit()}
+    private fun emit(){
+        if(emitted || !validated || earlyRead<0 || parentReceived<0 || rendered<0)return
+        emitted=true
+        publish(earlyRead,parentReceived,rendered,earlyRead<=rendered && rendered<parentReceived)
+    }
+}
