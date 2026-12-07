@@ -42,6 +42,16 @@ internal class ProgressiveNetworkCapture(
     private val buffers=arrayOfNulls<ByteArray>(inits.size)
     private val exactExtents=BooleanArray(inits.size)
     private var firstUnitProbeAttempted=false
+    private var deliveryAttempted=false
+    private var deliveryStart=0L
+    private var deliveryDuration=0L
+    private var deliverySink:((ByteArray)->Boolean)?=null
+    /** Installed before any feed starts. No speculative cold initialization
+     * can authorize a Media3 unit. The callback owns bytes only on acceptance. */
+    @Synchronized fun enableEarlyDelivery(start:Long,duration:Long,sink:(ByteArray)->Boolean){
+        if(retired || expectedInit.isEmpty() || start<0L || duration<=0L)return
+        deliveryStart=start;deliveryDuration=duration;deliverySink=sink
+    }
     private val committed=IntArray(inits.size)
     private val arrived=java.util.concurrent.atomic.AtomicIntegerArray(inits.size)
     private val submitted=IntArray(inits.size)
@@ -164,6 +174,18 @@ internal class ProgressiveNetworkCapture(
                     if(buffers.indices.any{arrived.get(it)<checkNotNull(buffers[it]).size}){
                         earlyPictures=pictures
                         if(firstPictureNs==0L)firstPictureNs=System.nanoTime()
+                        val sink=deliverySink
+                        if(!deliveryAttempted && sink!=null && exactExtents.all{it}){
+                            deliveryAttempted=true
+                            val unit=try{
+                                NativeProgressiveDownload.firstDeliveryUnit(handle,1024*1024,deliveryStart,deliveryDuration)
+                            }catch(_:RuntimeException){null}catch(_:LinkageError){null}
+                            if(unit!=null){
+                                var transferred=false
+                                try{transferred=sink(unit)}
+                                finally{if(!transferred)unit.fill(0)}
+                            }
+                        }
                         if (!firstUnitProbeAttempted && exactExtents.all{it} && trial.claimPrefixUnitProbe()) {
                             firstUnitProbeAttempted=true
                             // This optional proof never changes the published
@@ -227,6 +249,7 @@ internal class ProgressiveNetworkCapture(
         catch(error:LinkageError){Log.w("PitwallPlanR","PLAN_R_STREAM_RETIRE_FAILED")}
         finally{
             buffers.fill(null)
+            deliverySink=null
             inits.forEach{it.fill(0)};expectedInit.fill(0)
             if(confirmed){reservation?.close();reservation=null}
             else Log.e("PitwallPlanR","PLAN_R_STREAM_RETIRE_UNCONFIRMED reservationRetained=true")

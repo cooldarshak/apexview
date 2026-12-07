@@ -15,6 +15,21 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_local_progressive_delivery_is_generation_fenced_and_native_packaged(self):
+        base = "app/src/main/java/app/apexview/tiled/"
+        stream = contents(base + "ProgressiveCmafLocalRead.kt")
+        session = contents(base + "HevcArchiveVodSession.kt")
+        capture = contents(base + "ProgressiveNetworkCapture.kt")
+        native = contents("native/architecture-g/src/clear_atlas.rs")
+        self.assertIn("NativeProgressiveDownload.firstDeliveryUnit", capture)
+        self.assertIn("NativeProgressiveDownload.splitParentHeaders", session)
+        self.assertIn("earlyReader::offer", session)
+        self.assertIn("progressive?.let { load ->", session)
+        self.assertIn("productionEpoch==epoch", session)
+        self.assertIn("view.matchesFirst(it)", stream)
+        self.assertIn("Progressive parent failed after early publication", stream)
+        self.assertIn("first_delivery_unit", native)
+        self.assertIn("match_timing(&metadata(a)", native)
     def test_screenshot_independent_native_prefix_unit_never_publishes_incomplete_parent(self):
         base = "app/src/main/java/app/apexview/tiled/"
         atlas = contents("native/architecture-g/src/clear_atlas.rs")
@@ -1266,11 +1281,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("native.matchedSlices==picture.contributions.size",protected)
         self.assertIn("earlyPictures?.take(buffers.first().picture.sequenceSampleOrdinal,match,proof,buffers,nativeEpoch,direct=directNative)",protected)
         self.assertIn("val earlyGeometryMatches=nativePlan!=null&&earlyGeometry?.matches",protected)
-        self.assertIn("val direct=session.nativeVerifiedEpoch==g.epoch",protected)
+        self.assertIn("val direct=session.requireNativeOutput||session.nativeVerifiedEpoch==g.epoch",protected)
         self.assertIn("(!direct||native.matchedBatches==1)",protected)
         self.assertIn("native.matchedSlices==picture.contributions.size",protected)
-        self.assertIn("direct=direct,earlySlices=earlyNative",protected)
-        self.assertIn("(session.nativeVerifiedEpoch==g.epoch)==direct",protected)
+        self.assertIn("direct=direct,",protected)
+        self.assertIn("earlySlices=earlyNative,requireNativeOutput=session.requireNativeOutput",protected)
+        self.assertIn("(session.requireNativeOutput||session.nativeVerifiedEpoch==g.epoch)==direct",protected)
         self.assertIn("nativePlan.matchedMaps+earlyPictureCount == composedSamples.size",protected)
         self.assertIn("earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)",protected)
 
@@ -1286,7 +1302,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("tryCompose(session, earlyNative=earlyNative.takeIf",protected)
         self.assertIn("session.nativeVerifiedEpoch==it.epoch",protected)
         self.assertIn("coldProgressiveGeometry(session)",protected)
-        self.assertIn("val direct=session.nativeVerifiedEpoch==g.epoch",protected)
+        self.assertIn("val direct=session.requireNativeOutput||session.nativeVerifiedEpoch==g.epoch",protected)
         self.assertIn("val layout=outputLayout(session,configs,mixedPlan,mixedSizes,codingParametersCompatible)",protected)
         self.assertIn("earlyTrial?.protectedColdProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)",protected)
         self.assertIn("coldProtectedInit",contents(prefix+"F1HlsFeedCapture.kt"))

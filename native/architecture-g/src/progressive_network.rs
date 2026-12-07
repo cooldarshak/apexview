@@ -8,6 +8,7 @@ pub(crate) struct NetworkProgressive {
     stream:ProgressiveAtlas<'static>,
     output_limit:usize,
     initialization:Vec<u8>,
+    verified_initialization:bool,
 }
 #[cfg_attr(not(target_os="android"),allow(dead_code))]
 impl NetworkProgressive {
@@ -57,7 +58,7 @@ impl NetworkProgressive {
         if !expected.is_empty()&&atlas.initialization()!=expected{return Err(Error::Metadata);}
         let initialization=atlas.initialization().to_vec();
         let stream=atlas.into_progressive(&lengths[..feeds],sequence,output_limit)?;
-        Ok(Self{stream,output_limit,initialization})
+        Ok(Self{stream,output_limit,initialization,verified_initialization:!expected.is_empty()})
     }
     pub(crate) fn push(&mut self,feed:usize,bytes:&[u8])->Result<usize,Error>{
         self.push_with(feed,bytes.len(),|destination|{
@@ -75,6 +76,10 @@ impl NetworkProgressive {
         let len=unit.len();
         unit.fill(0);
         Ok(len)
+    }
+    pub(crate) fn first_delivery_unit(&self,max_bytes:usize,start:i64,duration:i64)->Result<Vec<u8>,Error>{
+        if !self.verified_initialization{return Err(Error::Metadata);}
+        self.stream.first_delivery_unit(max_bytes,start,duration)
     }
     pub(crate) fn finish(self)->Result<Vec<u8>,Error>{
         // Build the final JNI packet directly. Reserve its initialization

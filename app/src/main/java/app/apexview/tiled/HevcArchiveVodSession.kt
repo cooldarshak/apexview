@@ -106,6 +106,18 @@ internal class HevcArchiveVodSession(
     private val groups = align(inputs, clockLabel, requireNativeOutput && inputs.size > 1 &&
         app.apexview.PlanRProduction.current?.profile == app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE)
 
+    // A stable local-only representation for the complete session. The
+    // advertised HLS part path and cast/HTTP immutable resources stay unchanged.
+    private val localProgressiveEnabled=requireNativeOutput && inputs.size>1 &&
+        compactTrialBaseline==null && groups.none{it.partIndex!=null} &&
+        app.apexview.PlanRProduction.current?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE
+    private val localProgressive=java.util.concurrent.atomic.AtomicReference<ProgressiveCmafLocalRead?>()
+    @Volatile private var localProgressivePoison:Pair<Int,Long>?=null
+    private val localProgressiveWorker=ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(1),java.util.concurrent.ThreadFactory { task ->
+            Thread(task,"ApexviewVodProgressiveLocal").apply{isDaemon=true}
+        })
+
     private fun sourceUnit(number: Int, index: Int): HlsMediaPlaylist.SegmentBase {
         val group = groups[number]
         val parent = sourceInputs[index].playlist.segments[group.indexes[index]]
@@ -762,6 +774,7 @@ internal class HevcArchiveVodSession(
                 nativeClear.invalidateForSeek()
             }
         }
+        localProgressive.get()?.let(::closeLocalProgressive)
         preemptUnrelatedWarmup(target, seek = true)
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_SEEK_COMMIT epoch=$productionEpoch targetMs=$positionMs segment=$target indexAndFenceMs=${(System.nanoTime() - started) / 1_000_000L}")
     }
@@ -799,6 +812,57 @@ internal class HevcArchiveVodSession(
         }
         return requestSegment(number, { delivery.obtainLease(number) { !closed && productionEpoch == epoch } },
             { it.close() }, epoch)
+    }
+
+    private fun openLocalProgressive(number:Int,epoch:Long,position:Long,length:Long):ProgressiveCmafLocalRead{
+        require(number in groups.indices)
+        if(localProgressivePoison==(number to epoch))
+            throw ArchiveVodMediaException("Progressive generation requires fresh preparation",false)
+        val read=ProgressiveCmafLocalRead(number,epoch,position,length,
+            { !closed && productionEpoch==epoch && !baseReleased.get() },
+            { if(productionEpoch==epoch)localProgressivePoison=number to epoch },
+            { if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
+                "S37_LOCAL_MEDIA3_EARLY_READ atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch scope=DATASOURCE_BYTES_BEFORE_PARENT_NOT_SCANOUT") })
+        if(!localProgressive.compareAndSet(null,read)){
+            read.close()
+            throw IOException("Another local progressive load is active")
+        }
+        try{
+            localProgressiveWorker.purge()
+            read.attach(localProgressiveWorker.submit{
+                var parent:ArchiveFragmentLease?=null
+                try{
+                    val acquired=localSegmentLease(number,epoch)
+                    parent=acquired
+                    val prefix=ByteArray(4)
+                    acquired.readInto(prefix,0,0,4)
+                    val moof=java.nio.ByteBuffer.wrap(prefix).int
+                    require(moof in 108..(92+16*4096) && moof<=acquired.size-8)
+                    val header=ByteArray(moof+8)
+                    acquired.readInto(header,0,0,header.size)
+                    val init=initialization()
+                    val descriptor=try{
+                        requireNotNull(NativeProgressiveDownload.splitParentHeaders(init,header,acquired.size,number+1))
+                    }finally{init.fill(0);header.fill(0)}
+                    val view=try{
+                        ProgressiveCmafView(acquired.size,descriptor,acquired::readInto,acquired::close)
+                    }finally{descriptor.fill(0)}
+                    parent=null
+                    read.finish(view)
+                }catch(failure:Exception){read.fail(failure)}
+                catch(failure:LinkageError){read.fail(failure)}
+                finally{parent?.close()}
+            })
+            return read
+        }catch(failure:Throwable){
+            closeLocalProgressive(read);throw failure
+        }
+    }
+    private fun closeLocalProgressive(read:ProgressiveCmafLocalRead){
+        try{read.close()}finally{
+            localProgressive.compareAndSet(read,null)
+            localProgressiveWorker.purge()
+        }
     }
 
     private fun <T> requestSegment(number: Int, acquire: () -> T, discard: (T) -> Unit,
@@ -998,6 +1062,15 @@ internal class HevcArchiveVodSession(
                         networkCapture=prior?.withReadOnlyBytes{nativeClear.beginNetworkProgressive(it,number+1L)}
                         if(prior==null)networkCapture=runCatching{coldProgressiveCandidate(number)}.getOrNull()
                     }finally{prior?.close()}
+                }
+                val earlyReader=localProgressive.get()?.takeIf{it.number==number&&it.epoch==epoch}
+                if(earlyReader!=null && networkCapture!=null){
+                    val timeline=synchronized(cacheLock){
+                        presentationOffsetTicks?.let{offset->
+                            (offset+scaleUs(groups[number].startUs,timescale)) to scaleUs(groups[number].durationUs,timescale)
+                        }
+                    }
+                    if(timeline!=null)networkCapture?.enableEarlyDelivery(timeline.first,timeline.second,earlyReader::offer)
                 }
                 fetch(number,requestedAt,sourceOwner,prepareReference=preparse,networkCapture=networkCapture)
             }
@@ -1689,6 +1762,8 @@ internal class HevcArchiveVodSession(
         retirement.run { sidecars.close() }
         retirement.run { preparedProgrammePlaylists?.close() }
         // Wake foreground waiters even if native cleanup failed.
+        retirement.run { localProgressive.getAndSet(null)?.close() }
+        retirement.run { localProgressiveWorker.shutdownNow() }
         retirement.run { production.close() }
         retirement.run { foregroundAdmission.close() }
         retirement.run { prefetchAdmission.close() }
@@ -1721,6 +1796,7 @@ internal class HevcArchiveVodSession(
     private class ResourceDataSource(private val session: HevcArchiveVodSession) : DataSource {
         private var uri: Uri? = null
         private var resource: ArchiveFragmentLease? = null
+        private var progressive:ProgressiveCmafLocalRead?=null
         private var cursor = 0
         private var end = 0
         private var delivered = 0L
@@ -1738,6 +1814,16 @@ internal class HevcArchiveVodSession(
                         ?: throw IOException("Unknown archive resource")
                     val epoch = session.captureLocalDeliveryEpoch()
                     val production = session.productionEpoch
+                    if(session.localProgressiveEnabled){
+                        val load=session.openLocalProgressive(number,production,spec.position,spec.length)
+                        progressive=load
+                        try{
+                            val extent=load.openLength()
+                            if (app.apexview.DiagnosticLogs.recording && !session.firstMedia3FragmentOpened.getAndSet(true))
+                                session.startupStage("MEDIA3_FIRST_FRAGMENT_OPEN")
+                            return extent
+                        }catch(failure:Throwable){close();throw failure}
+                    }
                     session.localSegmentLease(number, production).also {
                         if (app.apexview.DiagnosticLogs.recording && !session.firstMedia3FragmentOpened.getAndSet(true))
                             session.startupStage("MEDIA3_FIRST_FRAGMENT_OPEN")
@@ -1765,6 +1851,11 @@ internal class HevcArchiveVodSession(
                 throw IndexOutOfBoundsException("Invalid archive data source read bounds")
             }
             if (length == 0) return 0
+            progressive?.let { load ->
+                val count=load.read(buffer,offset,length)
+                if(count>0)delivered+=count
+                return count
+            }
             val body = resource ?: throw IOException("Archive resource is closed")
             if (cursor >= end) return C.RESULT_END_OF_INPUT
             val count = minOf(length, end - cursor)
@@ -1774,6 +1865,8 @@ internal class HevcArchiveVodSession(
             return count
         }
         override fun close() {
+            val streaming=progressive;progressive=null
+            if(streaming!=null)session.closeLocalProgressive(streaming)
             val body = resource
             val number = deliveryNumber
             val epoch = deliveryEpoch

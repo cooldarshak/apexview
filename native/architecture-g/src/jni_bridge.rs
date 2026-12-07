@@ -1678,6 +1678,44 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_proveFi
     }));
     match result{Ok(Some(value))=>value,Ok(None)=>0,Err(_)=>PANIC}
 }
+/// Transfers only a bounded, independently packaged IDR, with exact
+/// previously verified output initialization and authorized timeline.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_firstDeliveryUnit(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,max_bytes:jint,start:jlong,duration:jlong
+)->jni::sys::jbyteArray {
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
+        let cap=usize::try_from(max_bytes).ok()?;
+        if cap==0 || cap>1024*1024{return None;}
+        let registry=progressive_registry().lock().ok()?;
+        let (id,stream)=registry.active.as_ref()?;
+        if *id!=handle{return None;}
+        let mut unit=stream.first_delivery_unit(cap,start,duration).ok()?;
+        let result=env.byte_array_from_slice(&unit);
+        unit.fill(0);
+        Some(result.ok()?.into_raw())
+    }));
+    match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_splitParentHeaders(
+    env:JNIEnv<'_>,_class:JClass<'_>,init:jni::objects::JByteArray<'_>,
+    header:jni::objects::JByteArray<'_>,total:jint,sequence:jint
+)->jni::sys::jbyteArray {
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
+        let total=usize::try_from(total).ok()?;
+        let sequence=u32::try_from(sequence).ok()?;
+        let init_len=env.get_array_length(&init).ok()?;
+        let header_len=env.get_array_length(&header).ok()?;
+        if !(1..=2*1024*1024).contains(&init_len) || !(1..=100+16*4096).contains(&header_len){return None;}
+        let init=env.convert_byte_array(&init).ok()?;
+        let header=env.convert_byte_array(&header).ok()?;
+        let result=crate::clear_cmaf::split_parent_headers(&init,&header,total,sequence)?;
+        Some(env.byte_array_from_slice(&result).ok()?.into_raw())
+    }));
+    match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
+}
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jni::sys::jbyteArray {

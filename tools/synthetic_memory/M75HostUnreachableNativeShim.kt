@@ -14,6 +14,7 @@ internal object NativeHotPath {
 @Suppress("UNUSED_PARAMETER")
 internal class NativeProtectedPlan {
     val direct: Boolean get() = error("Protected plan outside M75 clear reference scope")
+    val requireNativeOutput: Boolean get() = error("Protected plan outside M75 clear reference scope")
     fun directSlice(
         sourceSets: List<ByteArray>, sample: ByteArray, sourceOffset: Int,
         clearBytes: Int, sourceLength: Int, expectedTail: Int,

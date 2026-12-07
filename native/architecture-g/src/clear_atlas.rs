@@ -629,6 +629,7 @@ impl ProgressiveAtlas<'_>{
     /// staged prefix. Only exact terminal-mdat layouts and fully received IDR
     /// samples qualify. This is a bounded capability probe, not permission
     /// to publish a parent segment with missing samples to Media3.
+    #[cfg(any(target_os="android",test))]
     pub(crate) fn first_independent_unit(&self, max_bytes:usize)->Result<Vec<u8>,Error>{
         if self.failed || self.samples.is_empty() || max_bytes==0 ||
             self.feeds.iter().all(|f|f.bytes.len()==f.total) ||
@@ -653,19 +654,48 @@ impl ProgressiveAtlas<'_>{
         let mut unit=Vec::new();
         unit.try_reserve_exact(size).map_err(|_|Error::Limit)?;
         unit.resize(size,0);
-        if clear_cmaf::write(self.atlas.track,self.sequence,clock as u64,&samples,&mut unit)!=Some(size){
+        let sequence=clear_cmaf::split_sequence(self.sequence).ok_or(Error::Timing)?;
+        if clear_cmaf::write(self.atlas.track,sequence,clock as u64,&samples,&mut unit)!=Some(size){
             return Err(Error::Metadata);
         }
         // Reparse the separately packaged unit with the actual output init.
         let init=Initialization::parse(self.atlas.initialization())?;
         let proof=Fragment::parse(&unit,&init)?;
         let parsed=proof.samples.first().ok_or(Error::Metadata)?;
-        if proof.samples.len()!=1 || proof.decode_time!=clock ||
+        if proof.sequence!=sequence || proof.samples.len()!=1 || proof.decode_time!=clock ||
             parsed.bytes!=data || parsed.duration!=first.duration ||
             parsed.flags!=first.flags || parsed.composition_offset!=i64::from(first.cto){
             return Err(Error::Metadata);
         }
         Ok(unit)
+    }
+
+    /// Delivery is stricter than the diagnostic probe: the already validated
+    /// output init must be unchanged and the complete declared sample timeline
+    /// must match the authorized group before exposing the first IDR.
+    #[cfg(any(target_os="android",test))]
+    pub(crate) fn first_delivery_unit(&self,max_bytes:usize,start:i64,duration:i64)->Result<Vec<u8>,Error>{
+        if start<0 || duration<=0{return Err(Error::Timing);}
+        let reference=self.feeds.first().and_then(|f|f.layout.as_ref()).ok_or(Error::Metadata)?;
+        if reference.decode_time!=start{return Err(Error::Timing);}
+        let last=reference.samples.last().ok_or(Error::Timing)?;
+        if last.decode_time.checked_add(i64::from(last.duration)).and_then(|v|v.checked_sub(start))!=Some(duration){
+            return Err(Error::Timing);
+        }
+        // All metadata is present in the moof, including future samples.
+        // Compare every declared timestamp/flag before early publication.
+        for (feed,source) in self.feeds.iter().zip(&self.atlas.sources){
+            let other=feed.layout.as_ref().ok_or(Error::Metadata)?;
+            if !other.terminal_mdat || other.samples.len()!=reference.samples.len(){return Err(Error::Timing);}
+            for (a,b) in reference.samples.iter().zip(&other.samples){
+                let metadata=|s:&crate::cmaf_input::SampleExtent| Sample {
+                    bytes:&[],duration:s.duration,flags:s.flags,composition_offset:s.composition_offset,
+                    decode_time:s.decode_time,presentation_time:s.presentation_time,
+                };
+                match_timing(&metadata(a),self.atlas.sources[0].timescale,&metadata(b),source.timescale)?;
+            }
+        }
+        self.first_independent_unit(max_bytes)
     }
 
     /// Full input proof remains mandatory, even though picture work happened
@@ -754,6 +784,7 @@ impl Source {
 /// A sync flag is not enough: every VCL NAL must be an actual IDR, and
 /// at least one VCL NAL must exist. CRA/BLA and ordinary pictures cannot
 /// qualify this independent single-picture probe.
+#[cfg(any(target_os="android",test))]
 fn independent_idr(bytes:&[u8],prefix:usize)->Result<bool,Error>{
     let mut found=false;
     for unit in NalUnits::new(bytes,prefix)?{

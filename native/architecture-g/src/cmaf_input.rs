@@ -308,6 +308,7 @@ pub(crate) struct FragmentLayout {
     pub samples:Vec<SampleExtent>,
     /// True only when the declared entity has no bytes after this mdat.
     /// Not an assertion that the HTTP response has reached EOF.
+    #[cfg_attr(not(any(target_os="android",test)),allow(dead_code))]
     pub terminal_mdat:bool,
 }
 
@@ -414,7 +415,20 @@ fn parse_trun_mapped<T>(
 /// No size-zero, encryption metadata or speculative sample extents are admitted.
 pub(crate) fn prefix_layout(bytes:&[u8],total:usize,track:TrackContext)
     ->Result<Option<FragmentLayout>,Error>{
-    if total==0||total>MAX_BYTES||bytes.len()>total{return Err(Error::Limit);}
+    prefix_layout_bounded(bytes,total,track,MAX_BYTES)
+}
+
+/// Only independently verified composed output uses the aggregate atlas
+/// ceiling. Untrusted individual source responses keep their 8 MiB limit.
+#[cfg(any(target_os="android",test))]
+pub(crate) fn composed_prefix_layout(bytes:&[u8],total:usize,track:TrackContext)
+    ->Result<Option<FragmentLayout>,Error>{
+    prefix_layout_bounded(bytes,total,track,crate::bmff::MAX_ATLAS_BYTES)
+}
+
+fn prefix_layout_bounded(bytes:&[u8],total:usize,track:TrackContext,limit:usize)
+    ->Result<Option<FragmentLayout>,Error>{
+    if total==0||total>limit||bytes.len()>total{return Err(Error::Limit);}
     let mut at=0usize;
     let mut moof=None;
     let mut count=0usize;
@@ -592,6 +606,47 @@ mod tests {
             parsed.samples[0].bytes.as_ptr(),
             data[data.len() - 9..].as_ptr()
         );
+    }
+
+    #[test]
+    fn local_split_headers_preserve_every_sample_and_timestamp_once() {
+        let init_bytes=initialization();
+        let init=Initialization::parse(&init_bytes).unwrap();
+        let data=fragment(90_000);
+        let full=Fragment::parse(&data,&init).unwrap();
+        let original_header=u32::from_be_bytes(data[..4].try_into().unwrap()) as usize+8;
+        let plan=clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header],data.len(),42).unwrap();
+        let field=|n:usize|u32::from_be_bytes(plan[n..n+4].try_into().unwrap()) as usize;
+        let (first_header,tail_header,offset,first_payload)=(field(0),field(4),field(8),field(12));
+        assert_eq!((first_header,tail_header,offset,first_payload),(116,116,original_header,3));
+        let first=[&plan[16..16+first_header],&data[offset..offset+first_payload]].concat();
+        let tail=[&plan[16+first_header..],&data[offset+first_payload..]].concat();
+        let a=Fragment::parse(&first,&init).unwrap();
+        let b=Fragment::parse(&tail,&init).unwrap();
+        assert_eq!((a.sequence,b.sequence),(83,84));
+        assert_eq!(a.samples,full.samples[..1]);
+        assert_eq!(b.samples,full.samples[1..]);
+        assert_eq!(a.decode_time,full.decode_time);
+        assert_eq!(b.decode_time,full.samples[1].decode_time);
+        assert_eq!(first_header+tail_header,plan.len()-16);
+        assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header-1],data.len(),42).is_none());
+        assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header],data.len()+1,42).is_none());
+        assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..original_header],data.len(),u32::MAX).is_none());
+    }
+
+    #[test]
+    fn composed_header_extent_uses_atlas_ceiling_without_relaxing_source_limit(){
+        let init_bytes=initialization();
+        let init=Initialization::parse(&init_bytes).unwrap();
+        let large=vec![7u8;crate::bmff::MAX_BYTES];
+        let samples=[clear_cmaf::Sample{data:&large,duration:3600,cto:0,flags:0x0200_0000}];
+        let mut data=vec![0;clear_cmaf::size(&samples).unwrap()];
+        clear_cmaf::write(7,42,90_000,&samples,&mut data).unwrap();
+        let header=116;
+        assert!(prefix_layout(&data[..header],data.len(),init.fragment_context()).is_err());
+        let layout=composed_prefix_layout(&data[..header],data.len(),init.fragment_context()).unwrap().unwrap();
+        assert_eq!(layout.samples[0].range,header..data.len());
+        assert!(clear_cmaf::split_parent_headers(&init_bytes,&data[..header],data.len(),42).is_some());
     }
 
     #[test]

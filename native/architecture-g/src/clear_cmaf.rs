@@ -147,9 +147,20 @@ fn start_fragment<'a>(
     total: usize,
     output: &'a mut [u8],
 ) -> Option<Writer<'a>> {
-    if track == 0 || sequence == 0 || decode_time > i64::MAX as u64 || output.len() < total {
-        return None;
-    }
+    if output.len() < total { return None; }
+    start_fragment_header(track, sequence, decode_time, layout, total, output)
+}
+
+// Header-only form is used by the local progressive DataSource. The
+// validated parent retains the actual sample payload; do not copy its tail.
+fn start_fragment_header<'a>(
+    track: u32, sequence: u32, decode_time: u64,
+    layout: impl ExactSizeIterator<Item = Option<Layout>>,
+    total: usize, output: &'a mut [u8],
+) -> Option<Writer<'a>> {
+    let header_size = 100usize.checked_add(16usize.checked_mul(layout.len())?)?;
+    if track == 0 || sequence == 0 || decode_time > i64::MAX as u64 ||
+        total < header_size || output.len() < header_size { return None; }
     let count = layout.len() as u32;
     let moof = 92 + 16 * count;
     let mut w = Writer {
@@ -177,6 +188,61 @@ fn start_fragment<'a>(
     }
     w.header((total - moof as usize) as u32, b"mdat");
     Some(w)
+}
+
+/// Deterministic sequence numbers for the first sample and the remaining
+/// samples of the same parent. Both initial reads and range retries use
+/// the same representation, regardless of when the input arrived.
+#[cfg(any(target_os="android",test))]
+pub(crate) fn split_sequence(parent: u32) -> Option<u32> {
+    parent.checked_mul(2)?.checked_sub(1).filter(|v| *v > 0)
+}
+
+#[cfg(any(target_os="android",test))]
+fn extent_header(track:u32, sequence:u32, decode_time:i64,
+                 extents:&[crate::cmaf_input::SampleExtent])->Option<Vec<u8>> {
+    let layouts=extents.iter().map(|s| Some(Layout{
+        size:s.range.end.checked_sub(s.range.start)?,
+        duration:s.duration,cto:i32::try_from(s.composition_offset).ok()?,flags:s.flags,
+    })).collect::<Option<Vec<_>>>()?;
+    let total=total_size(layouts.iter().copied().map(Some))?;
+    let mut header=vec![0;100+16*layouts.len()];
+    let writer=start_fragment_header(track,sequence,u64::try_from(decode_time).ok()?,
+        layouts.iter().copied().map(Some),total,&mut header)?;
+    if writer.pos!=100+16*layouts.len(){return None;}
+    Some(header)
+}
+
+/// The input is ONLY the canonical, already validated parent's moof+mdat
+/// header. All sample ranges must exactly partition its immutable payload.
+/// Returns [firstHeaderSize, tailHeaderSize, firstPayloadOffset,
+/// firstPayloadSize, firstHeader, tailHeader]. No media payload is copied.
+#[cfg(any(target_os="android",test))]
+pub(crate) fn split_parent_headers(init:&[u8], header:&[u8], total:usize,
+                                   parent_sequence:u32)->Option<Vec<u8>> {
+    if header.len()>100+16*MAX_SAMPLES || total>MAX_ATLAS_BYTES {return None;}
+    let init=crate::cmaf_input::Initialization::parse(init).ok()?;
+    let layout=crate::cmaf_input::composed_prefix_layout(header,total,init.fragment_context()).ok()??;
+    if !layout.terminal_mdat || layout.samples.is_empty() {return None;}
+    let mut next=header.len();
+    for s in &layout.samples {
+        if s.range.start!=next || s.range.end<=next || s.duration==0{return None;}
+        next=s.range.end;
+    }
+    if next!=total{return None;}
+    let first=&layout.samples[0];
+    let seq=split_sequence(parent_sequence)?;
+    let a=extent_header(init.track_id,seq,layout.decode_time,&layout.samples[..1])?;
+    let b=if layout.samples.len()==1 {Vec::new()} else {
+        extent_header(init.track_id,seq.checked_add(1)?,layout.samples[1].decode_time,&layout.samples[1..])?
+    };
+    let mut result=Vec::with_capacity(16+a.len()+b.len());
+    for n in [a.len(),b.len(),first.range.start,first.range.len()] {
+        result.extend_from_slice(&u32::try_from(n).ok()?.to_be_bytes());
+    }
+    result.extend_from_slice(&a);
+    result.extend_from_slice(&b);
+    Some(result)
 }
 
 pub fn write(

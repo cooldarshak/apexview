@@ -6,6 +6,14 @@ def box(kind, content=b''):
     return struct.pack(">I4s",len(content)+8,kind)+content
 
 class NativeFixtureTests(unittest.TestCase):
+    def test_reference_compilation_includes_rap_and_strict_native_contract(self):
+        from m75_jvm_reference import SOURCES
+        from pathlib import Path
+        self.assertIn("PlanSRapEvidence", SOURCES)
+        shim = (Path(__file__).parent / "M75HostUnreachableNativeShim.kt").read_text()
+        self.assertIn('val requireNativeOutput: Boolean get() = error(', shim)
+        self.assertIn('val direct: Boolean get() = error(', shim)
+
     def test_split_independent_gops(self):
         init = box(b'ftyp')+box(b'moov',b'cfg')
         a = box(b'moof',b'a')+box(b'mdat',b'1')

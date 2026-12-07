@@ -65,6 +65,9 @@ class RecoveryTests(unittest.TestCase):
                 self.assertIn("Restore exact original APKs",block)
                 self.assertNotIn("gradlew",block)
                 self.assertEqual(1,block.count("uses: reactivecircus/android-emulator-runner@v2"))
+            elif name=="plan_s_device_diagnostic":
+                self.assertIn("inputs.plan_i_phase == 'plan-s-device-diagnostic'",block)
+                self.assertNotIn("inputs.plan_i_phase == 'campaign-focus-recovery'",block)
             else:self.assertIn("inputs.plan_i_phase != 'campaign-focus-recovery'",block,name)
         runner=(ROOT/"scripts/plan_i_continuous.py").read_text()
         self.assertLess(runner.index('ci_resume.dump(directory/"execution-provenance.json"'),runner.rindex("measured=parse_session(directory,session,lookup)"))
