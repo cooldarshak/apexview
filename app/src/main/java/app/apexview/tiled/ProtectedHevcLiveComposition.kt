@@ -276,6 +276,22 @@ internal object ProtectedHevcLiveComposition {
     }
 
     @Synchronized
+    /** Production entry point: a missing memory-admission context can never
+     * accidentally select the JVM-only differential fixture route. */
+    fun selectProductionFeeds(
+        group: String, labels: List<String>, nativeContext: android.content.Context,
+        sourceTileIndices: List<Int> = List(labels.size) { 0 },
+        fullPictures: Boolean = false, localNativeHeader: Boolean = false,
+        castNativeHeader: Boolean = false,
+    ) {
+        require(localNativeHeader || castNativeHeader)
+        selectFeeds(group, labels, sourceTileIndices, fullPictures, localNativeHeader,
+            nativeHeaderRequested = true, castNativeHeader = castNativeHeader,
+            nativeContext = nativeContext.applicationContext)
+    }
+
+    // Explicit reference-only fixture entry point when context is absent.
+    @Synchronized
     fun selectFeeds(
         group: String,
         labels: List<String>,

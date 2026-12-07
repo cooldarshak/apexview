@@ -44,6 +44,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var asyncLatchDisabled = !independentLatchEnabled
     private var lastAsyncSubmitted = 0L
     private var lastSyncLatchNs = 0L
+    private var lastSyncSubmitted = 0L
     @Volatile private var latestAsyncLatchNs = 0L
     private var duplicateAsyncSignals = 0L
     private var lastQualifiedPresentationGeneration = Long.MIN_VALUE
@@ -486,6 +487,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     // Shared by clear archive, authorized Widevine and the TV Cast receiver.
     // Reuses small native vertex buffers during dragging and layout transitions.
     private val quadBuffers = SceneQuadBufferCache()
+    private val triangleBatch = SceneTriangleBatch()
+    private var trianglesAvailable = false
     private var cachedQuads: List<Pair<java.nio.FloatBuffer, java.nio.FloatBuffer>> = emptyList()
     @Volatile private var failed = false
     private var rendered = 0L
@@ -525,8 +528,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             // was submitted by a previous coalesced draw. Never skip geometry.
             val explicitDraw = frameDemand.hasExplicitDraw()
             val newVideo = frameDemand.beginFrame()
-            if (!explicitDraw && !suppressLocalPreview() && asyncInput != null &&
-                latestAsyncLatchNs <= lastAsyncSubmitted) {
+            if (!explicitDraw && !suppressLocalPreview() &&
+                (if (asyncInput != null) latestAsyncLatchNs <= lastAsyncSubmitted
+                 else lastSyncLatchNs > 0L && lastSyncLatchNs <= lastSyncSubmitted)) {
                 duplicateAsyncSignals++
                 frameDemand.onDrawCompleted()
                 return@guarded
@@ -647,6 +651,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     asyncInput?.discard()
                     lastAsyncSubmitted = 0L
                     lastSyncLatchNs = 0L
+                    lastSyncSubmitted = 0L
                     latestAsyncLatchNs = 0L
                     lastQualifiedPresentationGeneration = Long.MIN_VALUE
                     frameDemand.discardPendingVideo()
@@ -1054,6 +1059,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L)
         val newAsyncVideo = if (independent) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
+        if (!independent && submittedVideo) lastSyncSubmitted = lastSyncLatchNs
         if (producerOnly) {
             if (!senderBlankSubmitted) Log.i("PitwallCast", "CAST_LOCAL_PREVIEW_BLANKED owner=$graphicsOwnerId localVideoSubmitted=false")
             senderBlankSubmitted = true
@@ -1180,8 +1186,17 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         GLES20.glUniformMatrix4fv(transformUniform, 1, false, transform, 0)
         GLES20.glEnableVertexAttribArray(positionAttribute); GLES20.glEnableVertexAttribArray(uvAttribute)
         if (cachedModel != model) {
-            cachedQuads = quadBuffers.update(model)
+            trianglesAvailable = triangleBatch.update(model)
+            cachedQuads = if (trianglesAvailable) emptyList() else quadBuffers.update(model)
             cachedModel = model
+        }
+        if (trianglesAvailable) {
+            if (triangleBatch.vertexCount > 0) {
+                GLES20.glVertexAttribPointer(positionAttribute, 2, GLES20.GL_FLOAT, false, 0, triangleBatch.positions)
+                GLES20.glVertexAttribPointer(uvAttribute, 2, GLES20.GL_FLOAT, false, 0, triangleBatch.uv)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, triangleBatch.vertexCount)
+            }
+            return
         }
         for ((positions, coordinates) in cachedQuads) {
             GLES20.glVertexAttribPointer(positionAttribute, 2, GLES20.GL_FLOAT, false, 0, positions)
@@ -1267,6 +1282,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         steps.run("decoder-async-latch") { independent?.close(); latchRetired = true }
         lastAsyncSubmitted = 0L
         lastSyncLatchNs = 0L
+        lastSyncSubmitted = 0L
         latestAsyncLatchNs = 0L
         duplicateAsyncSignals = 0L
         lastQualifiedPresentationGeneration = Long.MIN_VALUE
@@ -1324,6 +1340,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         cachedModel = null
         cachedQuads = emptyList()
         quadBuffers.clear()
+        triangleBatch.clear()
+        trianglesAvailable = false
         texture = 0; program = 0
         imageUniform = -1; transformUniform = -1; positionAttribute = -1; uvAttribute = -1
         graphicsLifetime = -1L

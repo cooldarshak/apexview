@@ -3749,8 +3749,8 @@ class AppState(
             }
             val compositionGroup = "content-${sheet.contentId}"
             HevcFeedProfileCapture.selectTileTestFeeds(compositionGroup, labels)
-            ProtectedHevcLiveComposition.selectFeeds(compositionGroup, labels, localNativeHeader = true,
-                nativeHeaderRequested = true, nativeContext = context)
+            ProtectedHevcLiveComposition.selectProductionFeeds(compositionGroup, labels, localNativeHeader = true,
+                nativeContext = context)
             if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) {
                 if (isTv) startRealF1DashCapture(sheet.contentId, labels)
                 picker = null
@@ -4784,7 +4784,6 @@ class AppState(
         playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
-        val nativeRequestedAtStart=settings.nativeRustStitching&&!castingActive
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
             android.util.Log.i("ApexviewSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
         })
@@ -4951,9 +4950,8 @@ class AppState(
                         // Registration shares the protected composition monitor.
                         // It must occur after the previous capture drains, off UI.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-                            ProtectedHevcLiveComposition.selectFeeds(group, labels, fullPictures = mixedRequested,
-                                localNativeHeader = true, nativeHeaderRequested = nativeRequestedAtStart,
-                                nativeContext = context)
+                            ProtectedHevcLiveComposition.selectProductionFeeds(group, labels, fullPictures = mixedRequested,
+                                localNativeHeader = true, nativeContext = context)
                         }
                         validateSelection()
                         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
@@ -5459,7 +5457,6 @@ class AppState(
         playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
-        val nativeRequestedAtStart=settings.nativeRustStitching&&!castingActive
         val selectedTiles = labels.mapNotNull { byLabel[it] }
         val host = retainedHost?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioTile = retainedAudio?:selectedTiles.firstOrNull { it !== host && it.audible }
@@ -5526,8 +5523,8 @@ class AppState(
             try{
                 validateLiveSelection()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-                    ProtectedHevcLiveComposition.selectFeeds(group, labels, localNativeHeader = true,
-                        nativeHeaderRequested = nativeRequestedAtStart, nativeContext = context)
+                    ProtectedHevcLiveComposition.selectProductionFeeds(group, labels, localNativeHeader = true,
+                        nativeContext = context)
                 }
                 while (true) {
                 validateLiveSelection()

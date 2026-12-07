@@ -65,15 +65,18 @@ impl NetworkProgressive {
         Ok(self.stream.pictures_prepared())
     }
     pub(crate) fn finish(self)->Result<Vec<u8>,Error>{
-        let mut result=Vec::new();
-        let n=self.stream.finish_to(FragmentOutput::Owned{packet:&mut result,start:0,ceiling:self.output_limit})?;
-        if n!=result.len(){return Err(Error::Extent);}
-        let len=4usize.checked_add(self.initialization.len()).and_then(|x|x.checked_add(result.len())).ok_or(Error::Limit)?;
-        if len>MAX_ATLAS_BYTES{return Err(Error::Limit);}
-        let mut packet=Vec::new();packet.try_reserve_exact(len).map_err(|_|Error::Limit)?;
-        packet.extend_from_slice(&(self.initialization.len() as u32).to_be_bytes());
-        packet.extend_from_slice(&self.initialization);packet.extend_from_slice(&result);
-        result.fill(0);Ok(packet)
+        // Build the final JNI packet directly. Reserve its initialization
+        // prefix, then write the verified complete media into the same Vec.
+        // finish_to still performs full-input parsing and extent parity.
+        let start=4usize.checked_add(self.initialization.len()).ok_or(Error::Limit)?;
+        let ceiling=start.checked_add(self.output_limit).ok_or(Error::Limit)?.min(MAX_ATLAS_BYTES);
+        if start>=ceiling{return Err(Error::Limit);}
+        let mut packet=Vec::new();
+        let n=self.stream.finish_to(FragmentOutput::Owned{packet:&mut packet,start,ceiling})?;
+        if start.checked_add(n)!=Some(packet.len()){return Err(Error::Extent);}
+        packet[..4].copy_from_slice(&u32::try_from(self.initialization.len()).map_err(|_|Error::Limit)?.to_be_bytes());
+        packet[4..start].copy_from_slice(&self.initialization);
+        Ok(packet)
     }
 }
 

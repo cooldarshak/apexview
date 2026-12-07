@@ -11,7 +11,7 @@ internal class F1ArchiveFeedCapture(
     userAgent: String, ascendon: String, entitlement: String,
     dataSourceFactory: DataSource.Factory? = null,
     private val minimumHeight: Int = 0, private val maximumHeight: Int = 2160, fullPictures: Boolean = minimumHeight > 0,
-    nativeContext: android.content.Context? = null,
+    private val nativeContext: android.content.Context? = null,
     nativeRequested: () -> Boolean = { false },
     autoPreferredHeight: Int? = null,
     autoBandwidthBps: Long? = null,
@@ -47,7 +47,10 @@ internal class F1ArchiveFeedCapture(
         // A cancellation/reset of an older capture cannot zero an in-flight preparation's maps.
         val worker = F1HlsFeedCapture(factory, autoBandwidthBps = autoBandwidthBps,
             finiteReuse = finiteReuseScope)
-        return try { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight, preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, startupContext) }
+        // A context-backed production capture stays strict even when a
+        // new caller omits the optional startup/cold-probe context.
+        val productionContext = startupContext ?: nativeContext
+        return try { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight, preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, productionContext) }
         finally { finiteOffers = worker.offeredSourceDimensions; worker.reset() }
     }
 

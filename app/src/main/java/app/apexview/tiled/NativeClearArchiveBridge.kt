@@ -390,7 +390,11 @@ internal class NativeClearArchiveBridge(
                     val old = active.budget.outputBytes.toLong()
                     if (growth >= 2 || old >= cap) throw failure
                     growth++
-                    required = minOf(cap, old + maxOf(old / 4, 256L * 1024)).toInt()
+                    // A 25% retry twice can still miss a valid <=32 MiB
+                    // fragment. The last attempt may reach the packet ceiling,
+                    // but always passes the same device/arena admission.
+                    required = if (growth == 2) cap.toInt()
+                        else minOf(cap, old + maxOf(old / 2, 256L * 1024)).toInt()
                     closeOwned()
                 } catch (failure: NativeClearArchiveJob.MediaRejectedException) {
                     if (progressive) {

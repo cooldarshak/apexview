@@ -47,3 +47,37 @@ internal class SceneQuadBufferCache {
         return active
     }
 }
+
+/** One ordered triangle batch for the normal local composed scene. No decoded
+ * pixels are copied; the original source crop and z order remain unchanged.
+ * The existing per-quad renderer is retained for oversized caller layouts. */
+internal class SceneTriangleBatch {
+    private var positionsBuffer: FloatBuffer? = null
+    private var uvBuffer: FloatBuffer? = null
+    var vertexCount: Int = 0
+        private set
+    val positions: FloatBuffer get() = checkNotNull(positionsBuffer)
+    val uv: FloatBuffer get() = checkNotNull(uvBuffer)
+    private val order = intArrayOf(0, 1, 2, 2, 1, 3)
+    private fun allocate() = ByteBuffer.allocateDirect(MAX_WINDOWS * 12 * Float.SIZE_BYTES)
+        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    fun update(model: VideoScene): Boolean {
+        vertexCount = 0
+        if (model.windows.size > MAX_WINDOWS) return false
+        val quads = model.quads()
+        if (positionsBuffer == null) positionsBuffer = allocate()
+        if (uvBuffer == null) uvBuffer = allocate()
+        val p = positions
+        val t = uv
+        p.clear(); t.clear()
+        for (quad in quads) for (i in order) {
+            p.put(quad.positions[i * 2]); p.put(quad.positions[i * 2 + 1])
+            t.put(quad.texture[i * 2]); t.put(quad.texture[i * 2 + 1])
+        }
+        p.flip(); t.flip()
+        vertexCount = quads.size * 6
+        return true
+    }
+    fun clear() { positionsBuffer = null; uvBuffer = null; vertexCount = 0 }
+    private companion object { const val MAX_WINDOWS = 24 }
+}

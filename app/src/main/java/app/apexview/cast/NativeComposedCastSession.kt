@@ -97,8 +97,10 @@ internal class NativeComposedCastSession(
         // Registration can wait for another HEVC owner; do it on IO under
         // the same gate that serializes capture and retirement.
         if(!registered){
-            ProtectedHevcLiveComposition.selectFeeds(group, sourceLabels, fullPictures = true,
-                castNativeHeader = true, nativeHeaderRequested = nativeRequested, nativeContext = nativeContext)
+            ProtectedHevcLiveComposition.selectProductionFeeds(group, sourceLabels, fullPictures = true,
+                castNativeHeader = true, nativeContext = requireNotNull(nativeContext) {
+                    "Production cast composition requires native memory admission"
+                })
             registered=true
             coroutineContext.ensureActive()
             check(!closed)

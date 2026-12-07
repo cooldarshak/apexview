@@ -38,6 +38,32 @@ class SceneQuadBufferCacheTest {
         assertEquals(8, buffers[0].first.limit())
     }
 
+    @Test fun triangleBatchPreservesExactCropAndOverlapOrder() {
+        val original = scene()
+        val model = original.copy(windows = original.windows.mapIndexed { i, w ->
+            w.copy(x=0f,z=(1-i).toFloat())
+        })
+        val batch = SceneTriangleBatch()
+        assertTrue(batch.update(model))
+        assertEquals(12,batch.vertexCount)
+        val order = intArrayOf(0,1,2,2,1,3)
+        model.quads().forEachIndexed { i, q ->
+            order.forEachIndexed { j, vertex ->
+                for (k in 0..1) {
+                    assertEquals(q.positions[vertex*2+k],batch.positions.get(i*12+j*2+k),0f)
+                    assertEquals(q.texture[vertex*2+k],batch.uv.get(i*12+j*2+k),0f)
+                }
+            }
+        }
+        val positions = batch.positions
+        repeat(100) { assertTrue(batch.update(scene(x=it.toFloat()))) }
+        assertSame(positions,batch.positions)
+        assertTrue(batch.update(scene(feeds=1)))
+        assertEquals(6,batch.vertexCount)
+        batch.clear()
+        assertEquals(0,batch.vertexCount)
+    }
+
     @Test fun feedCountChangesAllocateOnlyForNewWindows() {
         val cache = SceneQuadBufferCache()
         cache.update(scene(feeds = 1))

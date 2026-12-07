@@ -15,6 +15,24 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_revised_scope_strict_entry_points_and_batched_scene(self):
+        b = "app/src/main/java/app/apexview/"
+        state = contents(b + "AppState.kt")
+        cast = contents(b + "cast/NativeComposedCastSession.kt")
+        capture = contents(b + "tiled/F1ArchiveFeedCapture.kt")
+        protected = contents(b + "tiled/ProtectedHevcLiveComposition.kt")
+        scene = contents(b + "scene/SingleDecoderSceneView.kt")
+        progressive = contents("native/architecture-g/src/progressive_network.rs")
+        self.assertNotIn("ProtectedHevcLiveComposition.selectFeeds(", state)
+        self.assertNotIn("ProtectedHevcLiveComposition.selectFeeds(", cast)
+        self.assertIn("nativeContext: android.content.Context,", protected.split("fun selectProductionFeeds(",1)[1].split("fun selectFeeds(",1)[0])
+        self.assertIn("startupContext ?: nativeContext", capture)
+        self.assertIn("GL_TRIANGLES, 0, triangleBatch.vertexCount", scene)
+        self.assertIn("lastSyncLatchNs <= lastSyncSubmitted", scene)
+        self.assertIn("packet:&mut packet,start,ceiling", progressive)
+        self.assertIn("finish_to", progressive)
+        self.assertNotIn("result.fill(0);Ok(packet)", progressive)
+
     def test_plan_s_independent_parts_are_native_and_authorized(self):
         base = "app/src/main/java/app/apexview/"
         session = contents(base + "tiled/HevcArchiveVodSession.kt")
@@ -931,7 +949,7 @@ class ProductionWiringTests(unittest.TestCase):
     def test_plan_r_detached_protected_retirement_and_surface_watchdog(self):
         prefix="app/src/main/java/app/apexview/"
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
-        retire=protected.split("fun retireExcept(",1)[1].split("fun selectFeeds(",1)[0]
+        retire=protected.split("fun retireExcept(",1)[1].split("fun selectProductionFeeds(",1)[0]
         self.assertIn("it.retired=true",retire)
         self.assertIn("sessions[group]===old",retire)
         self.assertIn("current[label]===old",retire)
@@ -1000,7 +1018,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("tiles.map{it.id to it.feed}==sourceOwners",clear)
         self.assertIn("if(!ownsPreparation())throw",clear)
         native=contents(prefix+"cast/NativeComposedCastSession.kt")
-        self.assertLess(native.index("suspend fun update("),native.index("ProtectedHevcLiveComposition.selectFeeds("))
+        self.assertLess(native.index("suspend fun update("),native.index("ProtectedHevcLiveComposition.selectProductionFeeds("))
         self.assertIn("if(registered) release(\"composition\")",native)
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
         self.assertIn("fun nativeEnabled() = !session.retired",protected)
