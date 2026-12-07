@@ -1,5 +1,6 @@
 """Exercise the actual mandatory runner against deterministic fake adb results."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,6 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run_rendernode_instrumentation.sh"
+SPRITE_TEST_COUNT = len(re.findall(r"@Test\s+fun\s+", (ROOT /
+    "app/src/androidTest/java/app/apexview/OverlaySpriteRendererAndroidTest.kt").read_text()))
 
 class InstrumentationGateCollectionTest(unittest.TestCase):
     def run_runner(self, failures, tls_only=False, missing_map="", missing_long="", minified=False, mode="full", hang_gate="", missing_codec="", emulator_codec=False):
@@ -78,7 +81,7 @@ case "$*" in
       *",$name,"*) echo 'FAILURES!!!'; exit 1 ;;
     esac
     case "$name" in
-      OverlaySpriteRendererAndroidTest) echo 'OK (12 tests)' ;;
+      OverlaySpriteRendererAndroidTest) echo "OK ($SPRITE_TEST_COUNT tests)" ;;
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
       PlanJProductionAndroidTest) echo 'OK (7 tests)' ;;
@@ -248,7 +251,7 @@ exit 0
             calls.touch()
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        RUNNER_TEMP=str(root), PITWALL_G0_BASELINE_APK=str(root/"baseline.apk"),
-                       CALLS=str(calls), FAILURES=",".join(failures), HANG_GATE=hang_gate,
+                       SPRITE_TEST_COUNT=str(SPRITE_TEST_COUNT), CALLS=str(calls), FAILURES=",".join(failures), HANG_GATE=hang_gate,
                        MISSING_MAP=missing_map, MISSING_LONG=missing_long, CURRENT_SCOPE=str(root/"scope"),
                        CURRENT_PROOF=str(root/"proof"), PITWALL_TEST_PROFILE="",
                        PITWALL_MINIFIED_NATIVE_PROOF="1" if minified else "0",
