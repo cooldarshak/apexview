@@ -1653,12 +1653,12 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_push(
         let mut registry=progressive_registry().lock().ok()?;
         let (id,stream)=registry.active.as_mut()?;
         if *id!=handle{return None;}
-        let mut bytes=vec![0u8;count as usize];
-        // SAFETY: the exclusive bounded scratch has identical u8/i8 layout.
-        let dst=unsafe{slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<i8>(),bytes.len())};
-        env.get_byte_array_region(&data,offset,dst).ok()?;
-        let result=stream.push(feed as usize,&bytes);
-        bytes.fill(0);
+        let result=stream.push_with(feed as usize,count as usize,|destination|{
+            // SAFETY: exclusive, initialized, uncommitted native input tail.
+            // u8 and i8 have identical layout; JNI borrows only for this call.
+            let dst=unsafe{slice::from_raw_parts_mut(destination.as_mut_ptr().cast::<i8>(),destination.len())};
+            env.get_byte_array_region(&data,offset,dst).is_ok()
+        });
         jint::try_from(result.ok()?).ok()
     }));
     match result{Ok(Some(value))=>value,Ok(None)=>INVALID,Err(_)=>PANIC}

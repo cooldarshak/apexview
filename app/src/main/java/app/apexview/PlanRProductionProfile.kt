@@ -17,7 +17,7 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     NO_PREFETCH("No speculative prefetch","Compare against bounded startup and subsequent-group prefetch"),
     NO_REUSE("No optional source reuse","Disable cross-session clear replay fragment and metadata reuse"),
     SOURCE_ORDER("Source-order scheduling","Compare measured slow-source-first submission with source order"),
-    FULL_RUST_PROOF("Full native Rust verification","Independent JVM byte comparison on each eligible clear Rust fragment"),
+    FULL_RUST_PROOF("Full native Rust verification","Independent clear CMAF validation of native output; JVM reference composition is not used in production"),
     PROGRESSIVE_NATIVE("Progressive Rust worker","Use real clear network prefixes and verified protected slice candidates when geometry and memory permit; validate every published result"),
     RANGE_2("Two parallel HTTP ranges","Discovery probe plus two simultaneous strong-ETag clear CMAF ranges"),
     RANGE_4("Four parallel HTTP ranges","Discovery probe plus four simultaneous strong-ETag clear CMAF ranges"),
@@ -117,7 +117,8 @@ internal object PlanRProduction {
         private val times=ArrayList<Long>()
         private val firstBytes=ArrayList<Long>()
         @Synchronized fun opened(){opened++}
-        @Synchronized fun record(protocol:String,read:Long,wall:Long,first:Long,done:Boolean,error:Boolean){
+        @Synchronized fun record(protocol:String,read:Long,wall:Long,first:Long,done:Boolean,error:Boolean,
+                                 fallbackRoute:Boolean=false){
             closed++;bytes+=read
             if(error)failed++ else if(done)complete++ else partial++
             val actual=when{
@@ -134,8 +135,11 @@ internal object PlanRProduction {
                 PlanRProductionProfile.HTTP3,PlanRProductionProfile.RUST_HTTP3->"h3"
                 else->null
             }
-            if(expected!=null&&actual!=expected)fallback++
-            if(expected!=null&&actual==expected&&done&&!error&&read>0){matched++;matchedBytes+=read}
+            // Negotiating the same protocol after leaving a requested Rust
+            // provider does not qualify that provider's experiment.
+            val usedFallback = fallbackRoute || actual=="fallback"
+            if(expected!=null&&(usedFallback||actual!=expected))fallback++
+            if(expected!=null&&!usedFallback&&actual==expected&&done&&!error&&read>0){matched++;matchedBytes+=read}
             if(done&&!error&&read>0&&times.size<4096){times.add(wall);if(first>=0)firstBytes.add(first)}
         }
         @Synchronized fun nativeProof(progressive:Boolean,earlyPictures:Int=0,overlapMs:Long=0L){

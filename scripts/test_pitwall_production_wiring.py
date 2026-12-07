@@ -15,6 +15,22 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_screenshot_progressive_direct_input_and_observed_fallback(self):
+        jni=contents("native/architecture-g/src/jni_bridge.rs")
+        push=jni.split("fn Java_app_apexview_tiled_NativeProgressiveDownload_push(",1)[1].split("fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(",1)[0]
+        self.assertIn("stream.push_with",push)
+        self.assertIn("get_byte_array_region(&data,offset,dst)",push)
+        self.assertNotIn("vec![0u8;count as usize]",push)
+        atlas=contents("native/architecture-g/src/clear_atlas.rs")
+        self.assertIn("self.bytes.truncate(start)",atlas)
+        self.assertIn("if end>self.total || end>self.bytes.capacity()",atlas)
+        self.assertIn("input.append_with(count,fill)?",atlas)
+        transport=contents("app/src/main/java/app/apexview/PlanRMediaTransport.kt")
+        self.assertIn("marker.fallback=true;observedOrdinary()",transport)
+        self.assertIn("fallbackRoute=${marker.fallback}",transport)
+        profile=contents("app/src/main/java/app/apexview/PlanRProductionProfile.kt")
+        self.assertIn("!usedFallback&&actual==expected",profile)
+
     def test_strict_progressive_rejection_recovers_using_complete_rust(self):
         bridge = contents("app/src/main/java/app/apexview/tiled/NativeClearArchiveBridge.kt")
         strict = bridge.split("private fun composeNativeOnly(",1)[1].split("private fun detachEngineForReplacement()",1)[0]

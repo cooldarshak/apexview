@@ -531,6 +531,20 @@ fn reserve_progressive_payload(payload: &mut Vec<u8>, required: usize, limit: us
 struct ProgressiveFeed{
     bytes:Vec<u8>,total:usize,layout:Option<FragmentLayout>,
 }
+impl ProgressiveFeed {
+    fn append_with(&mut self,count:usize,fill:impl FnOnce(&mut [u8])->bool)->Result<(),Error>{
+        let start=self.bytes.len();
+        let end=start.checked_add(count).ok_or(Error::Extent)?;
+        if end>self.total || end>self.bytes.capacity(){return Err(Error::Extent);}
+        self.bytes.resize(end,0);
+        if !fill(&mut self.bytes[start..end]){
+            self.bytes[start..end].fill(0);
+            self.bytes.truncate(start);
+            return Err(Error::Extent);
+        }
+        Ok(())
+    }
+}
 struct StagedSample{
     range:std::ops::Range<usize>,duration:u32,flags:u32,cto:i32,
 }
@@ -544,15 +558,24 @@ impl ProgressiveAtlas<'_>{
     /// One feed's next bytes. Source bytes are append-only; never allow a
     /// caller to replace already inspected samples or append beyond the entity.
     pub fn push(&mut self,feed:usize,bytes:&[u8])->Result<(),Error>{
+        self.push_with(feed,bytes.len(),|destination|{
+            destination.copy_from_slice(bytes);true
+        })
+    }
+
+    /// Fill the already reserved, uncommitted native input tail directly.
+    /// A failed JNI transfer invalidates the whole candidate and never
+    /// advances its parsed prefix. The closure cannot retain the slice.
+    pub(crate) fn push_with(&mut self,feed:usize,count:usize,
+                           fill:impl FnOnce(&mut [u8])->bool)->Result<(),Error>{
         if self.failed{return Err(Error::Metadata);}
-        let result=self.push_inner(feed,bytes);
+        let result=self.push_inner(feed,count,fill);
         if result.is_err(){self.failed=true;}
         result
     }
-    fn push_inner(&mut self,feed:usize,bytes:&[u8])->Result<(),Error>{
+    fn push_inner(&mut self,feed:usize,count:usize,fill:impl FnOnce(&mut [u8])->bool)->Result<(),Error>{
         let input=self.feeds.get_mut(feed).ok_or(Error::Metadata)?;
-        if bytes.len()>input.total-input.bytes.len(){return Err(Error::Extent);}
-        input.bytes.extend_from_slice(bytes);
+        input.append_with(count,fill)?;
         if input.layout.is_none(){
             input.layout=prefix_layout(&input.bytes,input.total,self.atlas.sources[feed].context)?;
         }
@@ -758,7 +781,22 @@ fn require_bounded_bytes(chunks: &[&[u8]]) -> Result<(), Error> {
 
 #[cfg(test)]
 mod progressive_payload_tests {
-    use super::reserve_progressive_payload;
+    use super::{reserve_progressive_payload,ProgressiveFeed};
+
+    #[test]
+    fn direct_fill_preserves_prefix_and_never_grows_reserved_owner() {
+        let mut feed=ProgressiveFeed{bytes:Vec::with_capacity(8),total:8,layout:None};
+        let address=feed.bytes.as_ptr();
+        feed.append_with(3,|dst|{dst.copy_from_slice(b"abc");true}).unwrap();
+        assert_eq!(feed.bytes,b"abc");
+        assert!(feed.append_with(6,|_|panic!("unadmitted fill")).is_err());
+        assert!(feed.append_with(4,|dst|{dst.fill(0xff);false}).is_err());
+        assert_eq!(feed.bytes,b"abc");
+        feed.append_with(5,|dst|{dst.copy_from_slice(b"defgh");true}).unwrap();
+        assert_eq!(feed.bytes,b"abcdefgh");
+        assert_eq!(address,feed.bytes.as_ptr());
+        assert!(feed.append_with(1,|_|panic!("full owner")).is_err());
+    }
 
     #[test]
     fn staging_growth_preserves_bytes_and_respects_ceiling() {

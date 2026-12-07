@@ -60,8 +60,14 @@ impl NetworkProgressive {
         Ok(Self{stream,output_limit,initialization})
     }
     pub(crate) fn push(&mut self,feed:usize,bytes:&[u8])->Result<usize,Error>{
-        if bytes.is_empty()||bytes.len()>64*1024{return Err(Error::Limit);}
-        self.stream.push(feed,bytes)?;
+        self.push_with(feed,bytes.len(),|destination|{
+            destination.copy_from_slice(bytes);true
+        })
+    }
+    pub(crate) fn push_with(&mut self,feed:usize,count:usize,
+                            fill:impl FnOnce(&mut [u8])->bool)->Result<usize,Error>{
+        if count==0||count>64*1024{return Err(Error::Limit);}
+        self.stream.push_with(feed,count,fill)?;
         Ok(self.stream.pictures_prepared())
     }
     pub(crate) fn finish(self)->Result<Vec<u8>,Error>{

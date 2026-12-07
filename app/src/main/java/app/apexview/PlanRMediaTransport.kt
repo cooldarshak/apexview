@@ -34,7 +34,10 @@ internal object PlanRMediaTransport {
     @Volatile private var context:Context?=null
     fun configure(value:Context?){if(value!=null)context=value.applicationContext}
     fun context()=context
-    private class Marker{ @Volatile var protocol="unknown" }
+    private class Marker{
+        @Volatile var protocol="unknown"
+        @Volatile var fallback=false
+    }
     private val diagnosticSequence=java.util.concurrent.atomic.AtomicLong(0L)
     private val http1 by lazy{client(listOf(Protocol.HTTP_1_1))}
     private val http2 by lazy{client(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1))}
@@ -146,6 +149,15 @@ internal object PlanRMediaTransport {
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
                 (dataSpec.httpMethod==DataSpec.HTTP_METHOD_GET||dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
             trial?.opened()
+            // Use the observed ordinary HTTP pool for an eligible admission
+            // fallback. Keep route fallback distinct from negotiated protocol.
+            fun observedOrdinary():DataSource {
+                val requestMarker=marker
+                val calls=Call.Factory{request->http2.newCall(request.newBuilder()
+                    .tag(Marker::class.java,requestMarker).build())}
+                return OkHttpDataSource.Factory(calls).setUserAgent(userAgent)
+                    .setDefaultRequestProperties(headers).createDataSource()
+            }
             try{
                 val selected=if(eligible)when(profile){
                     PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2->{
@@ -156,7 +168,7 @@ internal object PlanRMediaTransport {
                     }
                     PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->{
                         if(!NativePlanRMediaSource.eligible(dataSpec,profile.rustProtocol)){
-                            marker.protocol="fallback";baseline.createDataSource()
+                            marker.fallback=true;observedOrdinary()
                         }else{
                             val requestMarker=marker
                             val requestTrial=trial
@@ -166,7 +178,7 @@ internal object PlanRMediaTransport {
                     }
                     PlanRProductionProfile.HTTP3->{
                         val owner=acquire()
-                        if(owner==null){marker.protocol="fallback";baseline.createDataSource()}else{
+                        if(owner==null){marker.fallback=true;observedOrdinary()}else{
                             provider=owner
                             val requestMarker=marker
                             CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty()},owner.callbacks)
@@ -178,13 +190,10 @@ internal object PlanRMediaTransport {
                         // Standard media GET/HEAD uses the same persistent
                         // HTTP/2+HTTP/1.1 pool. Actual ALPN, never the requested
                         // profile name, is recorded by the interceptor.
-                        val requestMarker=marker
-                        val calls=Call.Factory{request->http2.newCall(request.newBuilder()
-                            .tag(Marker::class.java,requestMarker).build())}
-                        OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()
+                        observedOrdinary()
                     }
                 }else{
-                    if(profile.transportTrial)marker.protocol="fallback"
+                    if(profile.transportTrial)marker.fallback=true
                     baseline.createDataSource()
                 }
                 source=selected
@@ -197,8 +206,9 @@ internal object PlanRMediaTransport {
                     trial?.nativeAdmissionFailure(admission.code)
                     selected.close()
                     source=null
-                    marker.protocol="fallback"
-                    val ordinary=baseline.createDataSource()
+                    marker.fallback=true
+                    marker.protocol="unknown"
+                    val ordinary=observedOrdinary()
                     source=ordinary
                     listeners.forEach(ordinary::addTransferListener)
                     ordinary.open(dataSpec)
@@ -247,12 +257,12 @@ internal object PlanRMediaTransport {
                 val complete=eof||expected>=0&&bytes==expected
                 if (!responseRecorded) {
                 responseRecorded=true
-                observed?.record(marker.protocol,bytes,duration,first,complete,failed)
+                observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback)
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
                     if (failed || sequence <= 16L || sequence % 16L == 0L)
                         android.util.Log.i("PitwallPlanS", "S_NETWORK_RESPONSE protocol=${marker.protocol} " +
-                            "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed " +
+                            "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed fallbackRoute=${marker.fallback} " +
                             "sample=ONE_IN_SIXTEEN_AFTER_INITIAL")
                 }
                 }

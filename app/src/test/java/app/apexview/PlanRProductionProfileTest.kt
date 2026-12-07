@@ -13,6 +13,18 @@ class PlanRProductionProfileTest {
         assertFalse(PlanRProductionProfile.PROGRESSIVE_NATIVE.requiresFiniteClear)
         assertFalse(PlanRProductionProfile.NO_EARLY_INSPECTION.requiresFiniteClear)
     }
+    @Test fun observedFallbackCannotQualifyRequestedProvider(){
+        val trial=PlanRProduction.Trial(1,PlanRProductionProfile.RUST_HTTP2)
+        trial.opened()
+        trial.record("h2",1024,10,1,true,false,fallbackRoute=true)
+        val fallback=trial.snapshot()
+        assertEquals(0L,fallback.getLong("protocolMatchedRequests"))
+        assertEquals(1L,fallback.getLong("protocolFallbackOrUnknown"))
+        assertEquals(1L,fallback.getJSONObject("actualProtocols").getLong("h2"))
+        trial.opened()
+        trial.record("h2",1024,10,1,true,false)
+        assertEquals(1L,trial.snapshot().getLong("protocolMatchedRequests"))
+    }
     @Test fun transportTrialIsBoundToExactSourceOwner(){
         try {
             val first=PlanRProduction.select(PlanRProductionProfile.HTTP1)
