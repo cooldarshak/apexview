@@ -16,11 +16,16 @@ internal object PlanRBenchmarkQualification {
                        throughSteadyFallbacks:Long,throughSteadyFailures:Long,
                        startupFallbacks:Long,startupFailures:Long):String = when {
         steadyMatches>0L&&throughSteadyFallbacks==0L&&throughSteadyFailures==0L -> "MEASURED"
+        steadyMatches>0L&&throughSteadyFallbacks==startupFallbacks&&throughSteadyFailures==startupFailures ->
+            "MEASURED_STEADY_ONLY_STARTUP_UNQUALIFIED"
         startupMatches>0L&&startupFallbacks==0L&&startupFailures==0L -> "MEASURED_STARTUP_ONLY"
         else -> "INCONCLUSIVE_PROTOCOL"
     }
-    fun nativeStatus(steadyProofs:Long,startupProofs:Long,throughSteadyFallbacks:Long):String = when {
-        throughSteadyFallbacks!=0L -> "INCONCLUSIVE_NATIVE"
+    fun nativeStatus(steadyProofs:Long,startupProofs:Long,throughSteadyFallbacks:Long,
+                     startupFallbacks:Long=0L):String = when {
+        throughSteadyFallbacks<startupFallbacks||throughSteadyFallbacks>startupFallbacks -> "INCONCLUSIVE_NATIVE"
+        steadyProofs>0L&&startupFallbacks>0L -> "MEASURED_STEADY_ONLY_STARTUP_UNQUALIFIED"
+        startupFallbacks>0L -> "INCONCLUSIVE_NATIVE"
         steadyProofs>0L -> "MEASURED"
         startupProofs>0L -> "MEASURED_STARTUP_ONLY"
         else -> "INCONCLUSIVE_NATIVE"
@@ -30,8 +35,8 @@ internal object PlanRBenchmarkQualification {
      * publications. Only the two captured window boundaries qualify a
      * trial; later seek/resume cannot supply missing progressive evidence. */
     fun progressiveStatus(steady:(String)->Long,startup:(String)->Long,
-                          nativeFallbacks:Long):String {
-        if(nativeFallbacks>0L)return "INCONCLUSIVE_NATIVE_FALLBACK"
+                          nativeFallbacks:Long,startupFallbacks:Long=0L):String {
+        if(nativeFallbacks!=startupFallbacks)return "INCONCLUSIVE_NATIVE_FALLBACK"
         val evidence=listOf(
             "networkProgressiveProofs" to "MEASURED_NETWORK_PREFIX",
             "protectedProgressivePictures" to "MEASURED_PROTECTED_NATIVE_PICTURES",
@@ -40,11 +45,20 @@ internal object PlanRBenchmarkQualification {
             "protectedColdProgressiveFragments" to "MEASURED_PROTECTED_COLD_DIFFERENTIAL_PREFIX",
             "progressiveExactProofs" to "MEASURED_COMPLETE_INPUT_ONLY"
         )
-        for((key,label) in evidence)if(steady(key)>0L)return label
+        for((key,label) in evidence)if(steady(key)>0L)return if(startupFallbacks>0L)
+            label+"_STEADY_ONLY_STARTUP_UNQUALIFIED" else label
+        if(startupFallbacks>0L)return "INCONCLUSIVE_NATIVE_FALLBACK"
         for((key,label) in evidence)if(startup(key)>0L)
             return if(key=="progressiveExactProofs")"MEASURED_COMPLETE_INPUT_STARTUP_ONLY"
                 else label+"_STARTUP_ONLY"
         return "INCONCLUSIVE_NATIVE"
+    }
+    /** Network changes are a comparison confound, not a decoder failure. */
+    fun networkStatus(baseline:String?,samples:List<String?>):String = when {
+        samples.isEmpty()||samples.any{it.isNullOrBlank()}||baseline.isNullOrBlank() -> "UNKNOWN"
+        samples.distinct().size!=1 -> "CHANGED_DURING_WINDOW"
+        samples.first()!=baseline -> "DIFFERENT_FROM_BASELINE"
+        else -> "MATCHED_TRANSPORT"
     }
     fun evidenceStatus(steady:Long,startup:Long,absent:String):String = when {
         steady>0L -> "MEASURED"

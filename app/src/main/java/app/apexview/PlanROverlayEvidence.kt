@@ -64,7 +64,7 @@ internal object PlanROverlayEvidence {
                                  changed: Int, mediaTimeMs: Long?, nowMs: Long) {
             if (closed) return
             val entry = entries[identity] ?: run {
-                if (entries.size >= 32) { omittedSamples++; return }
+                if (entries.size >= 128) { omittedSamples++; return }
                 Entry(owner.take(100), entries.size).also { entries[identity] = it }
             }
             val ns = durationNs.coerceAtLeast(0L)

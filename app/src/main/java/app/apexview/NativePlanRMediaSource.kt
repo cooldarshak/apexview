@@ -27,6 +27,7 @@ internal class NativeMediaAdmissionException(val code:Long):IOException(
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NativePlanRMediaSource(
     private val mode:Int,private val userAgent:String,private val defaults:Map<String,String>,
+    private val onFailure:(String)->Unit={},
     private val onProtocol:(String)->Unit
 ):BaseDataSource(true),PlanRHttpStatus {
     companion object{
@@ -76,13 +77,16 @@ internal class NativePlanRMediaSource(
     private fun checkInterrupted(){
         if(Thread.currentThread().isInterrupted)throw InterruptedIOException("Native media request cancelled")
     }
-    private fun failure(code:Long):IOException=when(code){
-        -2L->SocketTimeoutException("Native media timeout")
-        -3L->IOException("Native media transport unavailable")
-        -4L,-7L->NativeMediaAdmissionException(code)
-        -6L->InterruptedIOException("Native media request cancelled")
-        -8L->IOException("Native media runtime panic")
-        else->IOException("Native media response rejected")
+    private fun failure(code:Long):IOException{
+        onFailure(when(code){-2L->"TIMEOUT";-3L->"TRANSPORT_IO";-4L->"SESSION_CAPACITY";-7L->"CLIENT_OR_PROTOCOL_MISMATCH";-6L->"CANCELLED";-8L->"RUNTIME_PANIC";else->"RESPONSE_REJECTED"})
+        return when(code){
+            -2L->SocketTimeoutException("Native media timeout")
+            -3L->IOException("Native media transport unavailable")
+            -4L,-7L->NativeMediaAdmissionException(code)
+            -6L->InterruptedIOException("Native media request cancelled")
+            -8L->IOException("Native media runtime panic")
+            else->IOException("Native media response rejected")
+        }
     }
     private fun packet(spec:DataSpec):ByteArray{
         val all=linkedMapOf<String,String>()

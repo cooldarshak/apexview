@@ -157,7 +157,9 @@ internal object PlanRMediaTransport {
                             marker.protocol="fallback";baseline.createDataSource()
                         }else{
                             val requestMarker=marker
-                            NativePlanRMediaSource(profile.rustProtocol,userAgent,headers){actual->requestMarker.protocol=actual}
+                            val requestTrial=trial
+                            NativePlanRMediaSource(profile.rustProtocol,userAgent,headers,
+                                onFailure={reason->requestTrial?.nativeTransportFailure(reason)}){actual->requestMarker.protocol=actual}
                         }
                     }
                     PlanRProductionProfile.HTTP3->{

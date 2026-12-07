@@ -47,6 +47,14 @@ internal object PlanRProduction {
     val earlyInspection get()=mode!=PlanRProductionProfile.NO_EARLY_INSPECTION
 
     internal class Trial(val id:Long,val profile:PlanRProductionProfile) {
+        @Volatile var terminalStartupFailure:String?=null
+            private set
+        fun failStrictHttp3Startup(reason:String):Boolean{
+            if(profile!=PlanRProductionProfile.RUST_HTTP3||
+                reason !in setOf("Native media transport unavailable","Native media timeout"))return false
+            terminalStartupFailure=reason
+            return true
+        }
         private var opened=0L
         private var closed=0L
         private var complete=0L
@@ -76,6 +84,28 @@ internal object PlanRProduction {
         private val nativeFallbackReasons=linkedMapOf<String,Long>()
         private var rangeProofs=0L
         private var rangeDeclined=0L
+        private var rangeProofDeclines=0
+        private val rangeDeclineReasons=linkedMapOf<String,Long>()
+        private val progressiveDeclineReasons=linkedMapOf<String,Long>()
+        private val nativeTransportFailures=linkedMapOf<String,Long>()
+        @Synchronized fun nativeTransportFailure(reason:String){
+            val key=reason.take(100)
+            if(key in nativeTransportFailures||nativeTransportFailures.size<16)
+                nativeTransportFailures[key]=(nativeTransportFailures[key]?:0L)+1L
+        }
+        @Synchronized fun progressiveDeclined(reason:String){
+            val key=reason.take(100)
+            if(key in progressiveDeclineReasons||progressiveDeclineReasons.size<24)
+                progressiveDeclineReasons[key]=(progressiveDeclineReasons[key]?:0L)+1L
+        }
+        @Synchronized fun rangeProbeAllowed():Boolean=rangeProofDeclines<2
+        @Synchronized fun rangeDeclined(reason:String,proofFailure:Boolean=false){
+            rangeDeclined++
+            if(proofFailure)rangeProofDeclines++
+            val key=reason.take(100)
+            if(key in rangeDeclineReasons||rangeDeclineReasons.size<24)
+                rangeDeclineReasons[key]=(rangeDeclineReasons[key]?:0L)+1L
+        }
         private var fetchGroups=0L
         private var sourceCacheHits=0L
         private var rollingGroups=0L
@@ -145,6 +175,7 @@ internal object PlanRProduction {
         }
         @Synchronized fun snapshot():JSONObject=JSONObject()
             .put("trial",id).put("profile",profile.name).put("opened",opened).put("closed",closed)
+            .put("terminalStartupFailure",terminalStartupFailure?:JSONObject.NULL)
             .put("inFlight",(opened-closed).coerceAtLeast(0)).put("complete",complete)
             .put("partial",partial).put("failed",failed).put("bytes",bytes)
             .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
@@ -161,6 +192,10 @@ internal object PlanRProduction {
             .put("protectedColdProgressivePictures",protectedColdProgressivePictures)
             .put("nativeFallbacks",nativeFallbacks).put("nativeFallbackReasons",JSONObject(nativeFallbackReasons as Map<*,*>))
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
+            .put("rangeProofDeclines",rangeProofDeclines)
+            .put("rangeDeclineReasons",JSONObject(rangeDeclineReasons as Map<*,*>))
+            .put("progressiveDeclineReasons",JSONObject(progressiveDeclineReasons as Map<*,*>))
+            .put("nativeTransportFailures",JSONObject(nativeTransportFailures as Map<*,*>))
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
             .put("rollingGroups",rollingGroups).put("rollingEarlyInspectedFeeds",rollingEarlyInspectedFeeds)
             .put("transferSampleCount",times.size).put("transferP50Ms",percentile(times,.50))

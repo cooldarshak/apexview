@@ -4063,6 +4063,9 @@ class AppState(
         val programmeClockTile = retainedRollingAudio ?: host
         val programmeClockFeed = programmeClockTile.feed
         val retainingPreviousScene = replacingActiveScene || retainingRollingForClear
+        val strictStartupTrial=PlanRProduction.current?.takeIf{
+            PlanRProductionBenchmark.automaticProfileComparison&&it.profile==PlanRProductionProfile.RUST_HTTP3
+        }
         fun ownsRetainedRolling(): Boolean = retainingRollingForClear &&
             protectedCompositionHost === host && protectedRollingScene === retainedRollingScene &&
             protectedCompositionAudioMaster === retainedRollingAudio && retainedRollingAudio?.audible == true &&
@@ -4230,6 +4233,8 @@ class AppState(
                                 autoBandwidthBps = compositionBandwidthBudget(selected.map(::qualityFor)),
                                 coldNativeProbe = context.takeIf { settings.nativeRustStitching &&
                                     !retainingPreviousScene && !castingActive && !castPlaybackHandedOff },
+                                nativeProbeDeferred = settings.nativeRustStitching && retainingPreviousScene &&
+                                    !castingActive && !castPlaybackHandedOff,
                                 primaryProgramme = selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
                                     ?: host.feed.sourceStream.profileLabel,
                                 compactTrialBaseline = compactTrialBaseline,
@@ -4492,6 +4497,14 @@ class AppState(
                 retryableFailure = when (error) {
                     is app.apexview.tiled.ArchiveVodMediaException -> error.retryable
                     else -> app.apexview.tiled.CaptureFailure.from(error).retryable
+                }
+                // Strict HTTP/3 cannot silently switch transport. A failed
+                // experiment on a retained scene restores STANDARD promptly
+                // rather than retrying the same unavailable QUIC path for 60s.
+                if(failedAt=="PREFLIGHT"&&retainingPreviousScene&&!clearHandoff.decoderReleaseStarted&&
+                    strictStartupTrial!=null&&PlanRProduction.current===strictStartupTrial&&
+                    strictStartupTrial.failStrictHttp3Startup(failure.orEmpty())){
+                    retryableFailure=false
                 }
                 decoderMode = settings.decoderMode
                 singleDecoderFailure = failure

@@ -395,6 +395,7 @@ internal class NativeClearArchiveBridge(
                 streamed.epoch==selected.epoch&&streamed.sequence==request.firstOutputSequenceNumber&&
                 streamed.track==request.outputTrackId&&streamed.geometry==geometry&&streamed.rate==rate&&
                 streamed.matches(expectedInit,referenceOutput().mediaFragments.single())
+            if(progressive&&streamed!=null&&!streamMatches)planRTrial?.progressiveDeclined("NETWORK_REFERENCE_MISMATCH")
             if (needReference&&!streamMatches) {
                 // Retire undersized native storage before asking the reference
                 // composer for the exact size or sampling new headroom.
@@ -440,6 +441,7 @@ internal class NativeClearArchiveBridge(
                         // worker and exact JVM parity, not a relaxed prefix gate.
                         if(!progressivePacket)throw rejected
                         progressivePacket=false
+                        planRTrial?.progressiveDeclined("COMPLETE_PREFIX_REJECTED")
                         closeOwned()
                         checkCurrent(selected.epoch)
                         needReference=true

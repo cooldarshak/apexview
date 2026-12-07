@@ -26,7 +26,7 @@ internal object PlanRRangeReader {
     private const val PROBE=64*1024
     private const val MIN_MEDIA=256*1024
     private val admission=Semaphore(1)
-    private class Unsupported:IOException("Exact strong-ETag range response unavailable")
+    private class Unsupported(val reason:String):IOException("Exact strong-ETag range response unavailable")
     internal data class Extent(val start:Long,val end:Long,val total:Long)
     private data class Part(val bytes:ByteArray,val total:Long,val tag:String,val expiry:Long)
 
@@ -43,7 +43,7 @@ internal object PlanRRangeReader {
     }
     private fun header(headers:Map<String,List<String>>,name:String):String?{
         val values=headers.filterKeys{it.equals(name,true)}.values.flatten()
-        if(values.size>1)throw Unsupported()
+        if(values.size>1)throw Unsupported("DUPLICATE_HEADER")
         return values.singleOrNull()?.trim()
     }
     private fun readPart(factory:DataSource.Factory,spec:DataSpec,offset:Long,length:Int,
@@ -58,28 +58,28 @@ internal object PlanRRangeReader {
             val opened=source.open(request)
             // Do not accept a fabricated Content-Range on a 200 response.
             val status=(source as? PlanRHttpStatus)?.planRResponseCode()?: (source as? HttpDataSource)?.responseCode?:-1
-            if(status!=206)throw Unsupported()
+            if(status!=206)throw Unsupported("STATUS_NOT_206")
             val headers=source.responseHeaders
-            val range=extent(header(headers,"Content-Range"))?:throw Unsupported()
-            val identity=strongTag(header(headers,"ETag"))?:throw Unsupported()
+            val range=extent(header(headers,"Content-Range"))?:throw Unsupported("CONTENT_RANGE_INVALID")
+            val identity=strongTag(header(headers,"ETag"))?:throw Unsupported("STRONG_ETAG_MISSING")
             val encoding=header(headers,"Content-Encoding")
             val declared=header(headers,"Content-Length")
             if(source.uri!=spec.uri||range.start!=offset||range.end!=Math.addExact(offset,length.toLong()-1)||
                 entity!=null&&range.total!=entity||tag!=null&&identity!=tag||
                 encoding!=null&&!encoding.equals("identity",true)||
                 declared!=null&&declared.toLongOrNull()!=length.toLong()||
-                opened>=0&&opened!=length.toLong())throw Unsupported()
+                opened>=0&&opened!=length.toLong())throw Unsupported("ENTITY_OR_EXTENT_MISMATCH")
             val expiry=if(cacheMetadata)SystemClock.elapsedRealtime()+FiniteArchiveMetadataReuse.freshness(headers)else 0L
             val bytes=ByteArray(length);buffer=bytes
             var read=0
             while(read<length){
                 if(Thread.currentThread().isInterrupted)throw InterruptedIOException("Range cancelled")
                 val count=source.read(bytes,read,length-read)
-                if(count<=0||count>length-read)throw Unsupported()
+                if(count<=0||count>length-read)throw Unsupported("EARLY_EOF_OR_EXCESS")
                 read+=count
             }
             // A successful DataSpec range must be exhausted exactly.
-            if(source.read(ByteArray(1),0,1)!=C.RESULT_END_OF_INPUT)throw Unsupported()
+            if(source.read(ByteArray(1),0,1)!=C.RESULT_END_OF_INPUT)throw Unsupported("TRAILING_BYTES")
             source.close();closed=true
             buffer=null
             return Part(bytes,range.total,identity,expiry)
@@ -94,19 +94,22 @@ internal object PlanRRangeReader {
             PlanRProductionProfile.RANGE_4->4
             else->return null
         }
-        fun declined():CmafHttpReader.Response?{trial.ranges(false);return null}
+        fun declined(reason:String):CmafHttpReader.Response?{trial.rangeDeclined(reason);return null}
+        if(!trial.rangeProbeAllowed())return declined("PROBE_BUDGET_EXHAUSTED")
         if(spec.httpMethod!=DataSpec.HTTP_METHOD_GET||spec.httpBody!=null||spec.uri.scheme!="https"||
             spec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP)||spec.httpRequestHeaders.keys.any{
                 it.equals("Range",true)||it.equals("If-Range",true)||it.equals("If-Match",true)||
                     it.equals("If-None-Match",true)||it.equals("If-Modified-Since",true)
             }||spec.length in 1L until MIN_MEDIA.toLong()||limit<MIN_MEDIA||
-            spec.length==C.LENGTH_UNSET.toLong()&&spec.position!=0L)return declined()
-        val context=PlanRMediaTransport.context()?:return declined()
-        val h=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return declined()
-        if(h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h)||!admission.tryAcquire())return declined()
+            spec.length==C.LENGTH_UNSET.toLong()&&spec.position!=0L)return declined("REQUEST_INELIGIBLE")
+        val context=PlanRMediaTransport.context()?:return declined("NO_CONTEXT")
+        val h=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return declined("HEADROOM_UNKNOWN")
+        if(h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h))return declined("DEVICE_PRESSURE")
+        if(!admission.tryAcquire())return declined("RANGE_LANE_BUSY")
+        if(!trial.rangeProbeAllowed()){admission.release();return declined("PROBE_BUDGET_EXHAUSTED")}
         val forecast=2L*(spec.length.takeIf{it>0}?:limit.toLong())+PROBE
         val reservation=SpeculativeMemoryAdmission.process.tryReserve(forecast,SpeculativeMemoryAdmission.limit(h))
-        if(reservation==null){admission.release();return declined()}
+        if(reservation==null){admission.release();return declined("MEMORY_ADMISSION")}
         val retained=ArrayList<Part>()
         val aborted=java.util.concurrent.atomic.AtomicBoolean(false)
         var executor:ThreadPoolExecutor?=null
@@ -118,7 +121,7 @@ internal object PlanRRangeReader {
             retained.add(first)
             val count=spec.length.takeIf{it>0}?:first.total
             if(count !in MIN_MEDIA.toLong()..limit.toLong()||
-                Math.addExact(spec.position,count)>first.total)throw Unsupported()
+                Math.addExact(spec.position,count)>first.total)throw Unsupported("ENTITY_SIZE_INELIGIBLE")
             val remaining=count-PROBE
             // The discovery probe is not a concurrent range. Use exactly
             // two/four independent lanes over the remainder.
@@ -150,7 +153,7 @@ internal object PlanRRangeReader {
             for(part in listOf(first)+result){
                 part.bytes.copyInto(output,offset);offset+=part.bytes.size
             }
-            if(offset!=output.size)throw Unsupported()
+            if(offset!=output.size)throw Unsupported("ASSEMBLED_EXTENT_MISMATCH")
             val framing=CmafStreamingFraming(limit)
             framing.accept(output,0,output.size);framing.finish()
             if(Thread.currentThread().isInterrupted)throw InterruptedIOException("Range cancelled")
@@ -169,8 +172,10 @@ internal object PlanRRangeReader {
             // with an immediate second ordinary download.
             if(causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().any{it.responseCode in setOf(401,403,429,503)}||
                 app.apexview.NetworkRetryBudget.isTransient(error))throw error
-            trial.ranges(false)
-            android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_DECLINED trial=${trial.id} reason=${error.javaClass.simpleName}")
+            val rejected=causes.filterIsInstance<Unsupported>().firstOrNull()
+            val reason=rejected?.reason?:error.javaClass.simpleName
+            trial.rangeDeclined(reason,proofFailure=rejected!=null)
+            android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_DECLINED trial=${trial.id} reason=$reason")
             return null
         }finally{
             aborted.set(true);batch?.cancel();executor?.shutdownNow()

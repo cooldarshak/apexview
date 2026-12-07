@@ -33,7 +33,7 @@ class PlanRBenchmarkQualificationTest {
         assertEquals("MEASURED",q.protocolStatus(3,2,0,0,0,0))
         assertEquals("MEASURED_STARTUP_ONLY",q.protocolStatus(3,2,1,0,0,0))
         assertEquals("MEASURED_STARTUP_ONLY",q.protocolStatus(0,2,0,1,0,0))
-        assertEquals("INCONCLUSIVE_PROTOCOL",q.protocolStatus(3,2,1,1,1,1))
+        assertEquals("MEASURED_STEADY_ONLY_STARTUP_UNQUALIFIED",q.protocolStatus(3,2,1,1,1,1))
         assertEquals("INCONCLUSIVE_PROTOCOL",q.protocolStatus(0,0,0,0,0,0))
         assertEquals("MEASURED",q.nativeStatus(2,1,0))
         assertEquals("MEASURED_STARTUP_ONLY",q.nativeStatus(0,1,0))
@@ -44,5 +44,25 @@ class PlanRBenchmarkQualificationTest {
         assertEquals("MEASURED",PlanRBenchmarkQualification.evidenceStatus(1,0,"ABSENT"))
         assertEquals("MEASURED_STARTUP_ONLY",PlanRBenchmarkQualification.evidenceStatus(0,1,"ABSENT"))
         assertEquals("ABSENT",PlanRBenchmarkQualification.evidenceStatus(0,0,"ABSENT"))
+    }
+
+    @Test fun startupFailuresDoNotEraseCleanSteadyEvidenceOrQualifyStartup(){
+        val q=PlanRBenchmarkQualification
+        assertEquals("MEASURED_STEADY_ONLY_STARTUP_UNQUALIFIED",q.protocolStatus(85,39,2,2,2,2))
+        assertEquals("MEASURED_STEADY_ONLY_STARTUP_UNQUALIFIED",q.protocolStatus(90,41,3,3,3,3))
+        assertEquals("INCONCLUSIVE_PROTOCOL",q.protocolStatus(85,39,3,3,2,2))
+        assertEquals("MEASURED_STEADY_ONLY_STARTUP_UNQUALIFIED",q.nativeStatus(15,1,1,1))
+        assertEquals("INCONCLUSIVE_NATIVE",q.nativeStatus(15,1,2,1))
+        assertEquals("INCONCLUSIVE_NATIVE_FALLBACK",q.progressiveStatus({0L},{0L},1,1))
+        assertEquals("MEASURED_NETWORK_PREFIX_STEADY_ONLY_STARTUP_UNQUALIFIED",
+            q.progressiveStatus({if(it=="networkProgressiveProofs")1L else 0L},{0L},1,1))
+    }
+    @Test fun differentNetworkIsNotMatchedComparison(){
+        val q=PlanRBenchmarkQualification
+        assertEquals("MATCHED_TRANSPORT",q.networkStatus("WIFI",listOf("WIFI","WIFI")))
+        assertEquals("DIFFERENT_FROM_BASELINE",q.networkStatus("WIFI",listOf("CELLULAR","CELLULAR")))
+        assertEquals("CHANGED_DURING_WINDOW",q.networkStatus("WIFI",listOf("WIFI","CELLULAR")))
+        assertEquals("UNKNOWN",q.networkStatus("WIFI",listOf("WIFI",null)))
+        assertEquals("UNKNOWN",q.networkStatus(null,listOf("WIFI")))
     }
 }

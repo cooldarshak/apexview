@@ -43,6 +43,10 @@ internal class ProgressiveNetworkCapture(
     private var reservation:AutoCloseable?=null
     private var handle=0L
     private var retired=false
+    @Synchronized private fun reject(reason:String){
+        if(!retired)trial.progressiveDeclined(reason)
+        close()
+    }
     private var earlyPictures=0
     private var latestPictures=0
     private var firstPictureNs=0L
@@ -67,31 +71,31 @@ internal class ProgressiveNetworkCapture(
             arrived.set(index,offset+count)
             append(index,bytes,offset,count,arrivedAt)
         }
-        override fun decline()=this@ProgressiveNetworkCapture.close()
+        override fun decline()=this@ProgressiveNetworkCapture.reject("SOURCE_PREFIX_UNAVAILABLE")
     }
     fun feed(index:Int):Feed=Feed(index)
 
     @Synchronized private fun register(index:Int,bytes:ByteArray){
         if(retired)return
         try{
-            if(!isCurrent()||buffers[index]!=null||bytes.isEmpty()||bytes.size>inputLimit){close();return}
+            if(!isCurrent()||buffers[index]!=null||bytes.isEmpty()||bytes.size>inputLimit){reject("INVALID_BUFFER_OR_EPOCH");return}
             buffers[index]=bytes
             if(buffers.any{it==null})return
             val sizes=IntArray(buffers.size){checkNotNull(buffers[it]).size}
             val total=sizes.sumOf{it.toLong()}
             val initBytes=inits.sumOf{it.size.toLong()}+expectedInit.size
-            if(total>inputLimit||initBytes>NativeClearArchiveJob.MAX_PACKET){close();return}
+            if(total>inputLimit||initBytes>NativeClearArchiveJob.MAX_PACKET){reject("INPUT_EXTENT_LIMIT");return}
             val h=NativeStitchingDeviceBudget.sample(context)
-            if(h==null||h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h)){close();return}
+            if(h==null||h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h)){reject("DEVICE_PRESSURE");return}
             // Separate admission for the extra network-progressive input,
             // parsed descriptors, staged output and JNI output transfer.
             val charge=4L*total+3L*outputLimit+3L*initBytes+8L*1024*1024
             reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,SpeculativeMemoryAdmission.limit(h))
-            if(reservation==null){close();return}
+            if(reservation==null){reject("MEMORY_ADMISSION");return}
             val packet=encode(sizes)
             try{handle=NativeProgressiveDownload.open(packet,inputLimit,outputLimit)}
             finally{packet.fill(0)}
-            if(handle<=0L){close();return}
+            if(handle<=0L){reject("NATIVE_OPEN_REJECTED");return}
             drain()
         }catch(error:RuntimeException){close();Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
         catch(error:LinkageError){close();Log.i("PitwallPlanR","PLAN_R_STREAM_LIBRARY_UNAVAILABLE")}
@@ -99,7 +103,7 @@ internal class ProgressiveNetworkCapture(
     @Synchronized private fun append(index:Int,bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
         if(retired)return
         try{
-            if(!isCurrent()||buffers[index]!==bytes||committed[index]!=offset||count<=0||count>bytes.size-offset){close();return}
+            if(!isCurrent()||buffers[index]!==bytes||committed[index]!=offset||count<=0||count>bytes.size-offset){reject("NONCONTIGUOUS_PREFIX");return}
             committed[index]+=count
             lastArrivalNs=maxOf(lastArrivalNs,arrivedAt)
             if(handle>0L)drain()
@@ -112,10 +116,10 @@ internal class ProgressiveNetworkCapture(
         for(i in buffers.indices){
             val bytes=checkNotNull(buffers[i])
             while(submitted[i]<committed[i]){
-                if(!isCurrent()||Thread.currentThread().isInterrupted){close();return}
+                if(!isCurrent()||Thread.currentThread().isInterrupted){reject("CANCELLED_OR_STALE");return}
                 val count=minOf(64*1024,committed[i]-submitted[i])
                 val pictures=NativeProgressiveDownload.push(handle,i,bytes,submitted[i],count)
-                if(pictures<0){close();return}
+                if(pictures<0){reject("NATIVE_PUSH_REJECTED");return}
                 submitted[i]+=count
                 if(pictures>latestPictures){
                     latestPictures=pictures
@@ -129,11 +133,11 @@ internal class ProgressiveNetworkCapture(
     }
     @Synchronized fun finish():Result?{
         if(retired||handle<=0L||!isCurrent()||buffers.indices.any{committed[it]!=buffers[it]?.size||submitted[it]!=committed[it]}){
-            close();return null
+            reject("INCOMPLETE_PREFIX");return null
         }
         val owned=handle
         try{
-            val packet=NativeProgressiveDownload.finish(owned)?:return null
+            val packet=NativeProgressiveDownload.finish(owned)?:run{trial.progressiveDeclined("NATIVE_FINISH_REJECTED");return null}
             // A successful finish consumes the native handle. Keep the byte
             // reservation with the returned result until publication or wipe.
             handle=0L

@@ -123,6 +123,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
         startupClock: (suspend () -> ArchiveStartupClock)? = null,
         startupContext: android.content.Context? = null,
+        nativeProbeDeferred: Boolean = false,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         try { return withContext(Dispatchers.IO) {
@@ -241,6 +242,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
                 coldNativeProbe?.let(preparedSession::enableColdProbe)
+                if(coldNativeProbe==null&&nativeProbeDeferred)preparedSession.disableNativeClear("PREVIOUS_SCENE_RETAINED_JVM_BOOTSTRAP",true)
                 startupContext?.let(preparedSession::configureNativeBudget)
                 // Keep all previously selectable programmes, but do not wait
                 // for every optional alternate's playlist before showing video.

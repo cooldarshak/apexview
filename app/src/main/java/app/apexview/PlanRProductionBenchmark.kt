@@ -39,6 +39,7 @@ internal object PlanRProductionBenchmark {
     private var observeOnly=false
     private var observeWithTrace=false
     private var scenariosOnly=false
+    internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
         if(running||PlanJAutoBenchmark.running||!app.settings.diagnosticLogging)return
@@ -249,6 +250,9 @@ internal object PlanRProductionBenchmark {
             while(true){
                 guard()
                 if(predicate())return
+                if(!app.planRPreparationActive){
+                    PlanRProduction.current?.terminalStartupFailure?.let{throw StageTimeout(it)}
+                }
                 if(failOnPlayerError&&!app.planRPreparationActive&&app.benchmarkPlaybackOwner?.player?.playerError!=null)
                     throw StageTimeout("Playback error during $description")
                 if(SystemClock.elapsedRealtime()>=end)throw StageTimeout(description)
@@ -306,6 +310,7 @@ internal object PlanRProductionBenchmark {
             }
         }
         var baselineRoute:String?=null
+        var baselineNetwork:String?=null
         var baselineQualified=false
         var completedProfiles=0
         var qualifiedProfiles=0
@@ -466,6 +471,16 @@ internal object PlanRProductionBenchmark {
                         steadyEnded-steadyStarted,finalPosition-startPosition,
                         counterDelta(startCounters.first,finalCounters.first))
                     row.put("playbackWindowStatus",playbackStatus?:"OBSERVED_ADVANCING")
+                    val networkSamples=(0 until samples.length()).map{sampleIndex->
+                        val evidence=samples.getJSONObject(sampleIndex).optJSONObject("deviceEvidence")
+                        val transports=evidence?.optJSONArray("networkTransports")
+                        if(evidence?.optBoolean("networkValidated")!=true||transports==null||transports.length()==0)null
+                        else (0 until transports.length()).map{transports.getString(it)}.sorted().joinToString("|")
+                    }
+                    if(mode==PlanRProductionProfile.STANDARD)baselineNetwork=networkSamples.distinct().singleOrNull()
+                    val networkMatch=PlanRBenchmarkQualification.networkStatus(baselineNetwork,networkSamples)
+                    row.put("networkComparison",networkMatch)
+                        .put("matchedNetwork",networkMatch=="MATCHED_TRANSPORT")
                     val result=if(!row.optBoolean("matchedRoute"))"INCONCLUSIVE_ROUTE"
                         else if(playbackStatus!=null)playbackStatus
                         else if(mode!=PlanRProductionProfile.STANDARD&&!baselineQualified)"INCONCLUSIVE_BASELINE"
@@ -479,10 +494,10 @@ internal object PlanRProductionBenchmark {
                         PlanRProductionProfile.FULL_RUST_PROOF->
                             PlanRBenchmarkQualification.nativeStatus(
                                 steadyDelta.optLong("nativeExactProofs"),startupNetwork.optLong("nativeExactProofs"),
-                                steady.optLong("nativeFallbacks"))
+                                steady.optLong("nativeFallbacks"),startupNetwork.optLong("nativeFallbacks"))
                         PlanRProductionProfile.PROGRESSIVE_NATIVE->PlanRBenchmarkQualification.progressiveStatus(
                             {key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)},
-                            steady.optLong("nativeFallbacks"))
+                            steady.optLong("nativeFallbacks"),startupNetwork.optLong("nativeFallbacks"))
                         PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4->
                             if(steadyDelta.optLong("rangeAssemblies")>0)"MEASURED_WITH_REPORTED_DECLINES"
                             else if(startupNetwork.optLong("rangeAssemblies")>0)"MEASURED_STARTUP_ONLY"
@@ -495,7 +510,10 @@ internal object PlanRProductionBenchmark {
                         else->PlanRBenchmarkQualification.evidenceStatus(
                             steadyDelta.optLong("fetchGroups"),startupNetwork.optLong("fetchGroups"),"INCONCLUSIVE_CACHE")
                     }
-                    row.put("playbackComparisonResult",result)
+                    row.put("profileExecutionResult",result)
+                    val comparison=if(result.startsWith("MEASURED")&&networkMatch!="MATCHED_TRANSPORT"&&mode!=PlanRProductionProfile.STANDARD)
+                        "INCONCLUSIVE_NETWORK_COMPARISON" else result
+                    row.put("playbackComparisonResult",comparison)
                     // Seal the playback result before running independent
                     // readiness actions. Retain it even if those actions fail.
                     // A separate same-replay seek and buffered pause/resume
@@ -525,10 +543,10 @@ internal object PlanRProductionBenchmark {
                     row.put("transitionStatus","COMPLETED")
                         .put("afterSeekResumeNetwork",trial.snapshot())
                     if(mode==PlanRProductionProfile.STANDARD)
-                        baselineQualified=result=="MEASURED"
-                    publish(row.put("result",result))
+                        baselineQualified=result=="MEASURED"&&networkMatch=="MATCHED_TRANSPORT"
+                    publish(row.put("result",comparison))
                     completedProfiles++
-                    if(result.startsWith("MEASURED"))qualifiedProfiles++
+                    if(comparison.startsWith("MEASURED"))qualifiedProfiles++
                 }catch(error:Exception){
                     val incompleteOverlays=overlayWindow?.let{PlanROverlayEvidence.end(it)}
                     overlayWindow=null

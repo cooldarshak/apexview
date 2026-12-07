@@ -36,4 +36,25 @@ class PlanRProductionProfileTest {
         assertFalse(PlanRProductionProfile.STANDARD.transportTrial)
         assertFalse(PlanRProductionProfile.PROGRESSIVE_NATIVE.transportTrial)
     }
+
+    @Test fun rejectedRangeProofsBoundExtraProbesButBusyLanesDoNotConsumeBudget(){
+        val trial=PlanRProduction.Trial(1,PlanRProductionProfile.RANGE_4)
+        repeat(8){trial.rangeDeclined("RANGE_LANE_BUSY")}
+        assertTrue(trial.rangeProbeAllowed())
+        trial.rangeDeclined("STRONG_ETAG_MISSING",proofFailure=true)
+        assertTrue(trial.rangeProbeAllowed())
+        trial.rangeDeclined("STATUS_NOT_206",proofFailure=true)
+        assertFalse(trial.rangeProbeAllowed())
+        assertTrue(PlanRProduction.Trial(2,PlanRProductionProfile.RANGE_4).rangeProbeAllowed())
+    }
+    @Test fun terminalNativeHttp3FailureIsScopedAndNeverClaimsSuccessfulHttp3(){
+        val trial=PlanRProduction.Trial(1,PlanRProductionProfile.RUST_HTTP3)
+        assertFalse(trial.failStrictHttp3Startup("HTTP 403"))
+        assertNull(trial.terminalStartupFailure)
+        assertTrue(trial.failStrictHttp3Startup("Native media transport unavailable"))
+        assertEquals("Native media transport unavailable",trial.terminalStartupFailure)
+        val other=PlanRProduction.Trial(2,PlanRProductionProfile.RUST_HTTP2)
+        assertFalse(other.failStrictHttp3Startup("Native media timeout"))
+        assertNull(other.terminalStartupFailure)
+    }
 }
