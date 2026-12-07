@@ -263,6 +263,8 @@ fn text_span(p: &mut Parser<'_>) -> Option<i64> {
     Some(((i64::try_from(start).ok()?) << 32) | i64::try_from(end).ok()?)
 }
 fn value_span(p: &mut Parser<'_>) -> Option<i64> {
+    p.ws();
+    if p.bytes.get(p.at) == Some(&b'"') { return text_span(p); }
     let mut mask = 0u8;
     let mut span = ABSENT;
     p.object(|p,key| {
@@ -341,7 +343,7 @@ fn simple_fields(p: &mut Parser<'_>) -> Option<[i64; 4]> {
         Some(())
     })?;
     Some([position, if interval != ABSENT {interval} else {fastest},
-        if fastest != ABSENT {fastest} else {leader},
+        if leader != ABSENT {leader} else {fastest},
         if ahead != ABSENT {ahead} else {interval}])
 }
 pub fn tower_simple(bytes: &[u8], out: &mut [i64]) -> Option<usize> {
@@ -398,12 +400,22 @@ mod tower_tests {
         assert_eq!(tower_simple(record,&mut out),Some(13));
         assert_eq!(&out[..3], &[2,44,2]);
         assert_eq!(read_span(record,out[3]),Some(b"".as_slice()));
-        assert_eq!(read_span(record,out[4]),Some(b"+1.2".as_slice()));
+        assert_eq!(read_span(record,out[4]),Some(b"3".as_slice()));
         assert_eq!(read_span(record,out[5]),Some(b"0.4".as_slice()));
         assert_eq!(out[6], ABSENT);
         assert_eq!(&out[7..10], &[1,NO_POSITION,ABSENT]);
         assert_eq!(read_span(record,out[10]),Some(b"+0.5".as_slice()));
         assert_eq!(&out[11..13], &[ABSENT,ABSENT]);
+    }
+    #[test]
+    fn scalar_race_gaps_are_exact_native_spans() {
+        let record=br#"{"Lines":{"4":{"GapToLeader":"+2.345","IntervalToPositionAhead":"+0.123"},"1":{"GapToLeader":"LEADER"}}}"#;
+        let mut out=[0;TOWER_WORDS];
+        assert_eq!(tower_simple(record,&mut out),Some(13));
+        assert_eq!(read_span(record,out[3]),Some(b"+0.123".as_slice()));
+        assert_eq!(read_span(record,out[4]),Some(b"+2.345".as_slice()));
+        assert_eq!(read_span(record,out[5]),Some(b"+0.123".as_slice()));
+        assert_eq!(read_span(record,out[10]),Some(b"LEADER".as_slice()));
     }
     #[test]
     fn mixed_records_preserve_complex_row_spans_and_simple_rows() {

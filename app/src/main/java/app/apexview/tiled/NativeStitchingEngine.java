@@ -12,7 +12,8 @@ public final class NativeStitchingEngine implements AutoCloseable {
     public static final long INVALID=-1, STALE=-2, PANIC=-3, BACKPRESSURE=-4, DEADLINE=-5, CLOSED=-6, OUTPUT_CAPACITY=-7;
     private static final long MIB=1024L*1024L;
     private static final long RESERVE=576L*1024L;
-    public static final int MAX_ATLAS_PACKET=16*1024*1024;
+    // Aggregate clear atlas packet only; actual admission still charges slots, workspace and staging.
+    public static final int MAX_ATLAS_PACKET=32*1024*1024;
     private static final long MAX_ATLAS_BUDGET=192*MIB;
 
     public static final class Budget {

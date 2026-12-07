@@ -618,6 +618,16 @@ mod tests {
         }
     }
     #[test]
+    fn large_mixed_atlas_budget_retains_exact_workspace_gate() {
+        let input=14_550_000;
+        let output=17_710_000;
+        let proposed=Budget{slots:2,input,output,ceiling:MAX_BUDGET};
+        let required=proposed.reserved_atlas().unwrap()+atlas_job::workspace_reserve(input,output).unwrap();
+        assert!(output>16*1024*1024 && required<=MAX_BUDGET);
+        assert!((Budget{ceiling:required,..proposed}).reserved_atlas().is_some());
+        assert!((Budget{output:MAX_BUFFER+1,..proposed}).reserved_atlas().is_none());
+    }
+    #[test]
     fn build896_tv_exact_native_budget_accepts_workspace_but_not_one_byte_less() {
         for (input,output) in [(5474084,7002945),(5226177,6258463),
                                (5591105,6324612),(5221449,6295460)] {

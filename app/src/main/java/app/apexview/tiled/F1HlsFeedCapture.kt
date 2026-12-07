@@ -125,7 +125,6 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
         startupClock: (suspend () -> ArchiveStartupClock)? = null,
         startupContext: android.content.Context? = null,
-        nativeProbeDeferred: Boolean = false,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         try { return withContext(Dispatchers.IO) {
@@ -239,12 +238,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 session = HevcArchiveVodSession(reader, owned, clockLabel, maximumOutputWidth = maximumOutputWidth,
                     audioUri = audio, audioUris = selectableAudioUris,
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
-                    finiteReuse=finiteReuse)
+                    finiteReuse=finiteReuse, requireNativeOutput = startupContext != null || coldNativeProbe != null)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
-                coldNativeProbe?.let(preparedSession::enableColdProbe)
-                if(coldNativeProbe==null&&nativeProbeDeferred)preparedSession.disableNativeClear("PREVIOUS_SCENE_RETAINED_JVM_BOOTSTRAP",true)
+                // Production preflight uses Rust even with a retained old scene.
+                (coldNativeProbe ?: startupContext)?.let(preparedSession::enableColdProbe)
                 startupContext?.let(preparedSession::configureNativeBudget)
                 // Keep all previously selectable programmes, but do not wait
                 // for every optional alternate's playlist before showing video.
@@ -1128,8 +1127,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         if (!emit) return
         // Sample both the beginning and end of finite media; rolling windows
         // are observed at their current edge. Never copy playlist bodies or URIs.
-        val segments = if (playlist.segments.size <= 6) playlist.segments
-            else playlist.segments.take(3) + playlist.segments.takeLast(3)
+        // Scan the entire ordinary replay playlist when bounded. Larger
+        // playlists retain both ends, and explicitly disclose sampling.
+        val segments = if (playlist.segments.size <= 4096) playlist.segments
+            else playlist.segments.take(2048) + playlist.segments.takeLast(2048)
         val sample = PlanSPartCapabilityAccumulator()
         fun inspect(parts: List<HlsMediaPlaylist.Part>) {
             for (part in parts.take(64)) sample.observe(

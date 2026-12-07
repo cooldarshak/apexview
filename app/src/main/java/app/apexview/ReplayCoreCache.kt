@@ -631,8 +631,9 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         val coreWriter = java.util.concurrent.locks.ReentrantLock()
         val previewWriter = java.util.concurrent.locks.ReentrantLock()
         const val MAX_PREVIEW_BYTES = 16L * 1024 * 1024
-        const val VERSION = 6
-        const val PREVIEW_VERSION = 7
+        // Gap-parser semantics changed; old snapshots may retain missing LDR.
+        const val VERSION = 8
+        const val PREVIEW_VERSION = 9
         const val PREVIEW_REUSE_MS = 45_000L
         const val TRACK_BLOCK_SAMPLES = 4096
         const val TRACK_SAMPLE_BYTES = Long.SIZE_BYTES + 2 * Int.SIZE_BYTES

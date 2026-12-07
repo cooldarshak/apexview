@@ -92,6 +92,21 @@ class HevcMixedArchiveAtlasPlanTest {
             maximumWidth = ctb, maximumHeight = ctb))
     }
 
+    @Test fun nonZeroConformanceOriginUsesChromaCropUnits() {
+        val first = source()
+        val sps = first.sps
+        assertEquals(1, sps.chromaFormatIdc)
+        assertFalse(sps.separateColourPlane)
+        val cropped = sps.copy(conformanceWindowLeft = sps.conformanceWindowLeft + 2,
+            conformanceWindowTop = sps.conformanceWindowTop + 1,
+            displayWidth = sps.displayWidth - 4, displayHeight = sps.displayHeight - 2)
+        val rect = HevcMixedArchiveAtlasPlan.visibleRect(1920, 1088, cropped)
+        assertEquals(1920 + 2 * cropped.conformanceWindowLeft, rect.x)
+        assertEquals(1088 + 2 * cropped.conformanceWindowTop, rect.y)
+        assertEquals(cropped.displayWidth, rect.width)
+        assertEquals(cropped.displayHeight, rect.height)
+    }
+
     @Test fun invalidOrOverflowingBoundsAreRejectedWithoutThrowing() {
         val first = source()
         assertNull(HevcMixedArchiveAtlasPlan.choose(listOf(first, first), maximumWidth = 0))

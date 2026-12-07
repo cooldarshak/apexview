@@ -10,6 +10,24 @@ internal object HevcMixedArchiveAtlasPlan {
     )
 
     data class SourceRect(val x: Int, val y: Int, val width: Int, val height: Int)
+
+    /** SPS crop offsets are in chroma-dependent units, not coded pixels. */
+    internal fun visibleRect(x: Int, y: Int, sps: HevcParameterSets.SpsMetadata): SourceRect {
+        val unitX = if (!sps.separateColourPlane && sps.chromaFormatIdc in 1..2) 2 else 1
+        val unitY = if (!sps.separateColourPlane && sps.chromaFormatIdc == 1) 2 else 1
+        val left = Math.multiplyExact(sps.conformanceWindowLeft, unitX)
+        val right = Math.multiplyExact(sps.conformanceWindowRight, unitX)
+        val top = Math.multiplyExact(sps.conformanceWindowTop, unitY)
+        val bottom = Math.multiplyExact(sps.conformanceWindowBottom, unitY)
+        require(x >= 0 && y >= 0 && minOf(left, right, top, bottom) >= 0 &&
+            sps.displayWidth > 0 && sps.displayHeight > 0 &&
+            left.toLong() + sps.displayWidth + right == sps.width.toLong() &&
+            top.toLong() + sps.displayHeight + bottom == sps.height.toLong()) {
+            "Invalid source conformance window"
+        }
+        return SourceRect(Math.addExact(x, left), Math.addExact(y, top),
+            sps.displayWidth, sps.displayHeight)
+    }
     data class Plan(
         val grid: HevcOutputGridDimensions,
         val cells: List<HevcTizenGridComposer.CellSelection>,
@@ -153,8 +171,7 @@ internal object HevcMixedArchiveAtlasPlan {
                 }
                 val rects = sources.indices.map { feed ->
                     val (x, y) = origin[feed] ?: return null
-                    SourceRect(colCtbs.take(x).sum() * ctb, rowCtbs.take(y).sum() * ctb,
-                        sources[feed].sps.displayWidth, sources[feed].sps.displayHeight)
+                    visibleRect(colCtbs.take(x).sum() * ctb, rowCtbs.take(y).sum() * ctb, sources[feed].sps)
                 }
                 return Plan(grid, selected, rects, width, height,
                     fillerSlots = placed.indices.filter { placed[it] == null })

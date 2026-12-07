@@ -19,6 +19,7 @@ internal class NativeClearArchiveBridge(
     // Production shares only exact byte certificates. Independent correctness
     // fixtures can supply a fresh cache without mutating process-global state.
     private val certificates: ClearCompositionCertificates = ClearCompositionCertificates.process,
+    private val requireNativeOutput: Boolean = false,
     private val openEngine: (Context, Int, Int) -> NativeStitchingEngine = { context, input, output ->
       NativeStitchingDeviceBudget.admit {
         val h = NativeStitchingDeviceBudget.sample(context) ?: throw MemoryAdmissionException(input, output)
@@ -105,8 +106,11 @@ internal class NativeClearArchiveBridge(
     val requested: Boolean get() = state.requested
     val candidate: Boolean get() = state.context != null
     val decision: NativeStitchingSelection.Decision get() = state.let {
-        NativeStitchingSelection.resolve(it.requested, NativeStitchingSelection.Path.VERIFIED_CLEAR,
+        val result = NativeStitchingSelection.resolve(it.requested, NativeStitchingSelection.Path.VERIFIED_CLEAR,
             it.published && it.context != null, it.reason)
+        if (requireNativeOutput && result.actual != NativeStitchingSelection.Route.RUST)
+            result.copy(requested = true, actual = NativeStitchingSelection.Route.NOT_PUBLISHED)
+        else result
     }
 
     fun enable(context: Context) {
@@ -139,7 +143,10 @@ internal class NativeClearArchiveBridge(
     /** Caller holds the archive cache lock also used by seek/retirement.
      * Fence the cache mutation itself, not just the preceding JNI read. */
     fun <T> publish(epoch: Long?, action: () -> T): T {
-        if (epoch == null) return action()
+        if (epoch == null) {
+            check(!requireNativeOutput) { "Rust-only bridge cannot publish a JVM result" }
+            return action()
+        }
         return synchronized(control) {
             checkCurrent(epoch)
             val result = action()
@@ -211,6 +218,37 @@ internal class NativeClearArchiveBridge(
                 foreground:Boolean,timeoutMs:Long,retainNativeArchiveMedia:Boolean,
                 streamed:ProgressiveNetworkCapture.Result?,
                 reference:()->HevcClearCmafGridComposer.Output):Produced{
+        if (!requireNativeOutput) return composeOnWorker(request, priorInitialization, foreground,
+            timeoutMs, retainNativeArchiveMedia, streamed, reference)
+        // The JNI registry admits ONE atlas engine process-wide. Transfer idle
+        // engine ownership on workers; independent published fragment leases
+        // stay valid and can continue feeding the old decoder.
+        strictWork.lockInterruptibly()
+        try {
+            val previous = strictOwner?.get()
+            if (previous !== this) {
+                previous?.retireForReplacement()
+                strictOwner = java.lang.ref.WeakReference(this)
+            }
+            return composeOnWorker(request, priorInitialization, foreground, timeoutMs,
+                retainNativeArchiveMedia, streamed, reference)
+        } finally { strictWork.unlock() }
+    }
+
+    private fun retireForReplacement() {
+        work.lockInterruptibly()
+        try {
+            if (engine != null) {
+                closeOwned()
+                Log.i("ApexviewSingleDecoder", "S_NATIVE_ENGINE_TRANSFER retired=true publishedLeasesUnchanged=true")
+            }
+        } finally { work.unlock() }
+    }
+
+    private fun composeOnWorker(request: HevcClearCmafGridComposer.Request, priorInitialization: ByteArray?,
+                                foreground: Boolean, timeoutMs: Long, retainNativeArchiveMedia: Boolean,
+                                streamed: ProgressiveNetworkCapture.Result?,
+                                reference: () -> HevcClearCmafGridComposer.Output): Produced {
         work.lockInterruptibly()
         // Re-read after acquiring the producer lock: another request may have
         // deferred admission while this one was waiting on the same archive.
@@ -223,6 +261,7 @@ internal class NativeClearArchiveBridge(
             // caller was taking the JVM-only path. Complete retirement
             // before starting unrelated reference work.
             retireDisabled()
+            if (requireNativeOutput) throw java.io.IOException("Rust composition unavailable: no admitted native owner")
             return Produced(reference())
         }
         var baseline: HevcClearCmafGridComposer.Output? = null
@@ -246,7 +285,9 @@ internal class NativeClearArchiveBridge(
             checkCurrent(selected.epoch)
             synchronized(control) {
                 checkCurrent(selected.epoch)
-                state = state.copy(context = null, published = false, reason = failureReason, retryAdmission = null)
+                state = if (requireNativeOutput)
+                    state.copy(published = false, reason = failureReason, retryAdmission = null)
+                else state.copy(context = null, published = false, reason = failureReason, retryAdmission = null)
             }
             logDecision()
             // Retire and join the failed native owner before computing JVM
@@ -254,8 +295,11 @@ internal class NativeClearArchiveBridge(
             try { closeOwned() }
             catch (_: RuntimeException) { Log.w("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_CLOSE_FAILED") }
             catch (_: LinkageError) { Log.w("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_CLOSE_FAILED") }
-            // The existing authorized JVM composer independently enforces all
-            // compatibility checks. Its exceptions are never swallowed.
+            if (requireNativeOutput) {
+                Log.w("ApexviewSingleDecoder", "S_NATIVE_OUTPUT_BLOCKED reason=$failureReason generation=${selected.epoch} jvmPublished=false")
+                throw java.io.IOException("Rust composition unavailable: $failureReason")
+            }
+            // Explicit legacy/test callers retain independent reference delivery.
             val result = referenceOutput()
             baseline = null
             return Produced(result)
@@ -273,6 +317,7 @@ internal class NativeClearArchiveBridge(
             // Do not resubmit the exact failed sequence. A different fragment
             // can independently re-prove native output after a media-only rejection.
             if(retainNativeArchiveMedia && rejectedMedia.skip(selected.epoch,request.firstOutputSequenceNumber)) {
+                if (requireNativeOutput) return fallback("NATIVE_CLEAR_PREVIOUS_MEDIA_REJECTED")
                 val result=referenceOutput()
                 // Revisited rejected fragments obey the original installed-init fence.
                 require(priorInitialization==null||result.initializationSegment.contentEquals(priorInitialization)){
@@ -285,7 +330,7 @@ internal class NativeClearArchiveBridge(
             // A denied device budget is not a syntax or byte-parity failure.
             // Poll on the existing producer only, with no extra thread, engine,
             // or reference probe until the same planner admits the rejected size.
-            selected.retryAdmission?.let { retry ->
+            selected.retryAdmission?.takeUnless { requireNativeOutput }?.let { retry ->
                 if (android.os.SystemClock.elapsedRealtime() < retry.nextCheckMs) {
                     val result = referenceOutput()
                     checkCurrent(selected.epoch)
@@ -351,7 +396,12 @@ internal class NativeClearArchiveBridge(
             require(geometry.columns.size == request.outputGrid.columns && geometry.rows.size == request.outputGrid.rows)
             val inits = request.feeds.map { it.initializationSegment }
             val media = sources.map { it.first }
-            val inputSize = NativeClearArchiveJob.windowSize(geometry, inits, media)
+            val inputSize = try {
+                NativeClearArchiveJob.windowSize(geometry, inits, media)
+            } catch (failure: IllegalArgumentException) {
+                if (failure.message == "Native clear packet exceeds bound") reason = "NATIVE_CLEAR_INPUT_PACKET_LIMIT"
+                throw failure
+            }
             val generationChanged = engine != null && engineEpoch != selected.epoch
             if (generationChanged) {
                 check(requireNotNull(engine).seek() > 0)
@@ -379,14 +429,31 @@ internal class NativeClearArchiveBridge(
                 val required = 8L + expectedInit.size + ref.mediaFragments.sumOf {
                     it.size.toLong() + if (count > 1) 4L else 0L
                 }
-                require(required in 1..NativeClearArchiveJob.MAX_PACKET.toLong())
+                if (required !in 1..NativeClearArchiveJob.MAX_PACKET.toLong()) {
+                    reason = "NATIVE_CLEAR_OUTPUT_PACKET_LIMIT"
+                    throw IllegalArgumentException("Required native output $required exceeds bounded packet ${NativeClearArchiveJob.MAX_PACKET}")
+                }
                 return required.toInt()
             }
             fun openSized(required: Int) {
                 closeOwned()
                 checkCurrent(selected.epoch)
                 reason = "NATIVE_CLEAR_MEMORY_OR_ENGINE_ADMISSION"
-                engine = openEngine(requireNotNull(selected.context), inputSize, required)
+                var retries = 0
+                while (true) {
+                    checkCurrent(selected.epoch)
+                    try {
+                        engine = openEngine(requireNotNull(selected.context), inputSize, required)
+                        break
+                    } catch (failure: RuntimeException) {
+                        if (!requireNativeOutput || retries >= 3 ||
+                            (failure !is MemoryAdmissionException && failure !is NativeClearArchiveJob.BackpressureException)) throw failure
+                        val delayMs = 50L shl retries
+                        retries++
+                        Log.i("ApexviewSingleDecoder", "S_NATIVE_ADMISSION_RETRY attempt=$retries delayMs=$delayMs")
+                        Thread.sleep(delayMs)
+                    }
+                }
                 engineEpoch = selected.epoch
                 clearProof()
             }
@@ -576,6 +643,10 @@ internal class NativeClearArchiveBridge(
             throw cancelled
         } catch (error: NativeClearArchiveJob.MediaRejectedException) {
             if (computingReference) throw error
+            if (requireNativeOutput) {
+                rejectedMedia.reject(selected.epoch, request.firstOutputSequenceNumber)
+                return fallback("NATIVE_CLEAR_MEDIA_REJECTED")
+            }
             // Only the finite clear path with a proven installed init may
             // recover from a media-local rejection. Retire the failed worker
             // before the independent JVM proof. No unverified native bytes.
@@ -598,6 +669,7 @@ internal class NativeClearArchiveBridge(
             return Produced(result)
         } catch (error: NativeClearArchiveJob.BackpressureException) {
             if (computingReference) throw error
+            if (requireNativeOutput) return fallback("NATIVE_CLEAR_WORKER_BACKPRESSURE")
             deferAdmission(error.input, error.output, "NATIVE_CLEAR_WORKER_BACKPRESSURE_DEFERRED")
             try { closeOwned() }
             catch (_: RuntimeException) { Log.w("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_CLOSE_FAILED") }
@@ -609,6 +681,7 @@ internal class NativeClearArchiveBridge(
             return Produced(result)
         } catch (error: MemoryAdmissionException) {
             if (computingReference) throw error
+            if (requireNativeOutput) return fallback("NATIVE_CLEAR_MEMORY_ADMISSION")
             deferAdmission(error.input, error.output)
             try { closeOwned() }
             catch (_: RuntimeException) { Log.w("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_CLOSE_FAILED") }
@@ -708,6 +781,8 @@ internal class NativeClearArchiveBridge(
     }
 
     companion object {
+        private val strictWork = ReentrantLock(true)
+        private var strictOwner: java.lang.ref.WeakReference<NativeClearArchiveBridge>? = null
         private const val MAX_ARCHIVE_WORKER_WAIT_MS = 5_000L
         private const val ADMISSION_RECHECK_MS = 10_000L
         private val retirement by lazy {

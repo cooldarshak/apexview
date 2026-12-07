@@ -473,6 +473,32 @@ internal object HevcClearCmafGridComposer {
         }
     }
 
+    /** Passive S37 observation over already fetched, independently inspected
+     * clear samples. Only sync-flagged access units are inspected, never
+     * decrypted or re-requested. IDR candidates still need cross-feed proof. */
+    internal fun rapCandidates(bytes: ByteArray, metadata: CmafBoxInspector.FragmentMetadata,
+                               init: CmafBoxInspector.Report): PlanSRapEvidence.Source {
+        val config = requireNotNull(init.tracks.single().hevcConfiguration)
+        val parsed = parseFragmentSamples(bytes, metadata)
+        val syncCount = parsed.samples.count { (it.flags and 0x00010000L) == 0L }
+        val idr = mutableListOf<PlanSRapEvidence.Candidate>()
+        var inspected = 0
+        parsed.samples.forEachIndexed { index, sample ->
+            if ((sample.flags and 0x00010000L) != 0L || inspected >= 32) return@forEachIndexed
+            inspected++
+            val report = HevcAccessUnitInspector.inspectLengthPrefixedSample(
+                sample.bytes, config.nalLengthSize, config.sps.single(), config.pps.single(),
+                config.vps.single(), context = "S37 clear RAP", sampleOffset = sample.offset,
+                sampleLength = sample.length, retainNalUnits = false)
+            val time = metadata.sampleTimings[index]
+            if (report.isIdrPicture && report.independentSliceEligible)
+                idr += PlanSRapEvidence.Candidate(index, requireNotNull(time.decodeTimeTicks),
+                    requireNotNull(time.presentationTimeTicks))
+        }
+        return PlanSRapEvidence.Source(requireNotNull(metadata.timescale), parsed.baseDecodeTime,
+            syncCount, inspected, idr)
+    }
+
     private fun exactAnnexBSize(
         parameterSets: List<ByteArray>,
         fragments: List<SourceFragment>,

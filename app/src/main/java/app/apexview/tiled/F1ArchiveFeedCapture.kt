@@ -43,11 +43,11 @@ internal class F1ArchiveFeedCapture(
                            compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
                            startupClock: (suspend () -> ArchiveStartupClock)? = null,
                            startupContext: android.content.Context? = null,
-                           nativeProbeDeferred: Boolean = false): HevcArchiveVodSession {
+                           ): HevcArchiveVodSession {
         // A cancellation/reset of an older capture cannot zero an in-flight preparation's maps.
         val worker = F1HlsFeedCapture(factory, autoBandwidthBps = autoBandwidthBps,
             finiteReuse = finiteReuseScope)
-        return try { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight, preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, startupContext, nativeProbeDeferred) }
+        return try { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight, preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, startupContext) }
         finally { finiteOffers = worker.offeredSourceDimensions; worker.reset() }
     }
 

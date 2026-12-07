@@ -47,6 +47,7 @@ internal class HevcArchiveVodSession(
     val offeredSourceDimensions: Map<String, List<Pair<Int, Int>>> = emptyMap(),
     private val compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
     private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null,
+    private val requireNativeOutput: Boolean = false,
 ) : AutoCloseable {
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
@@ -110,7 +111,8 @@ internal class HevcArchiveVodSession(
     private val sourceInputs = inputs.map { SourceInput(it.label, it.playlist, it.format, it.initializationMap) }
     private val atlasDiagnosticSession = nextAtlasDiagnosticSession.incrementAndGet()
     private var fillerDiagnosticAttempted = false // serialized archive producer
-    private val nativeClear = NativeClearArchiveBridge()
+    private var lastRapEvidenceMs = Long.MIN_VALUE // serialized archive producer
+    private val nativeClear = NativeClearArchiveBridge(requireNativeOutput = requireNativeOutput && sourceInputs.size > 1)
     private val nativeBudgetObservation = NativeStitchingBudgetObservation()
     internal val bufferProduction = app.apexview.ArchiveForwardBufferPolicy.ProductionWindow()
     @Volatile private var nativeBudgetContext: android.content.Context? = null
@@ -153,6 +155,10 @@ internal class HevcArchiveVodSession(
     }
 
     fun disableNativeClear(reason: String, requested: Boolean) {
+        if (requireNativeOutput && sourceInputs.size > 1) {
+            android.util.Log.i("ApexviewSingleDecoder", "S_NATIVE_REQUIRED routeChange=$reason preference=$requested")
+            return
+        }
         synchronized(cacheLock) { nativeClear.disable(reason, requested) }
         // Memory pressure policy applies to Kotlin as well as Rust. Keep the
         // application context until the archive owner retires.
@@ -937,6 +943,26 @@ internal class HevcArchiveVodSession(
                 report.fragments.single()
             }
             val preflightInspectMs = fetched.sumOf { it.inspectMs }
+            val rapNow = android.os.SystemClock.elapsedRealtime()
+            if (app.apexview.DiagnosticLogs.recording &&
+                (lastRapEvidenceMs == Long.MIN_VALUE || rapNow - lastRapEvidenceMs >= 30_000L)) {
+                lastRapEvidenceMs = rapNow
+                try {
+                    val candidates = inspected.mapIndexed { i, fragment ->
+                        HevcClearCmafGridComposer.rapCandidates(batches.single()[i], fragment, validatedInitializations[i])
+                    }
+                    android.util.Log.i("PitwallPlanS", "S37_CMAF_RAP_CANDIDATES atlasSession=$atlasDiagnosticSession " +
+                        "segment=$number " + PlanSRapEvidence.describe(candidates))
+                } catch (cancelled: InterruptedException) {
+                    throw cancelled
+                } catch (cancelled: java.io.InterruptedIOException) {
+                    throw cancelled
+                } catch (cancelled: java.util.concurrent.CancellationException) {
+                    throw cancelled
+                } catch (invalid: RuntimeException) {
+                    android.util.Log.w("PitwallPlanS", "S37_CMAF_RAP_UNAVAILABLE type=${invalid.javaClass.simpleName}")
+                }
+            }
             require(inspected.all { fragment ->
                 fragment.sampleTimings.first().sampleFlags?.let { (it and 0x00010000L) == 0L } == true
             }) {
@@ -999,8 +1025,10 @@ internal class HevcArchiveVodSession(
                         checkOpen(); initialization?.retain()
                     } else null
                     try {
-                        if (!nativeClear.candidate) NativeClearArchiveBridge.Produced(HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs))
-                        else {
+                        if (!nativeClear.candidate) {
+                            if (requireNativeOutput) throw java.io.IOException("Rust composition unavailable: native owner not admitted")
+                            NativeClearArchiveBridge.Produced(HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs))
+                        } else {
                             val timeout = ArchiveBufferPolicy.nativeJobTimeoutMs(groups[number].startUs / 1_000L,
                                 groups[number].durationUs / 1_000L, nativeDemand, android.os.SystemClock.elapsedRealtime())
                             fun compose(prior: ByteArray?): NativeClearArchiveBridge.Produced =
@@ -1120,6 +1148,9 @@ internal class HevcArchiveVodSession(
                 val (cacheEntries, cachedByteCount) = synchronized(cacheLock) {
                     checkOpen()
                     if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
+                    check(!requireNativeOutput || sourceInputs.size == 1 || produced.nativeEpoch != null) {
+                        "Production clear multiview must publish verified Rust output"
+                    }
                     nativeClear.publish(produced.nativeEpoch) {
                     if (initialization == null) {
                         compactProof?.let { ClearCompactAtlasTrial.register(atlasDiagnosticSession,it) }
@@ -1136,7 +1167,16 @@ internal class HevcArchiveVodSession(
                         atlasRows = atlas?.rows ?: mixedAtlas!!.grid.rows
                         sourceCodedWidth = sourceSps.width; sourceCodedHeight = sourceSps.height
                         sourceDisplayWidth = sourceSps.displayWidth; sourceDisplayHeight = sourceSps.displayHeight
-                        mixedSourceRects = mixedAtlas?.sourceRects.orEmpty()
+                        // Equal coded sizes may contain different visible pictures.
+                        mixedSourceRects = mixedAtlas?.sourceRects ?: if (sourceInputs.size > 1 &&
+                            mixedInputs.any { it.sps.displayWidth != sourceSps.displayWidth ||
+                                it.sps.displayHeight != sourceSps.displayHeight ||
+                                it.sps.conformanceWindowLeft != 0 || it.sps.conformanceWindowTop != 0 }) {
+                            mixedInputs.mapIndexed { i, source ->
+                                HevcMixedArchiveAtlasPlan.visibleRect((i % atlasColumns) * sourceSps.width,
+                                    (i / atlasColumns) * sourceSps.height, source.sps)
+                            }
+                        } else emptyList()
                         val uniqueSourcePixels = mixedInputs.sumOf { it.sps.width.toLong() * it.sps.height }
                         val decodedPixels = composed.codedWidth.toLong() * composed.codedHeight
                         val areaEvidence = HevcAtlasAreaEvidence.classify(decodedPixels, uniqueSourcePixels,
@@ -1162,11 +1202,16 @@ internal class HevcArchiveVodSession(
                             "$i:${sp.profileTierLevel.profileIdc}:${sp.profileTierLevel.levelIdc}:" +
                                 "${sp.bitDepthLuma}:${sp.bitDepthChroma}:${sp.chromaFormatIdc}"
                         }.joinToString(",")
+                        val sourceCrops = mixedInputs.joinToString(",") { source ->
+                            source.sps.let { "${it.conformanceWindowLeft}:${it.conformanceWindowRight}:${it.conformanceWindowTop}:${it.conformanceWindowBottom}" }
+                        }
+                        val visibleRects = mixedSourceRects.joinToString(",") { "${it.x}:${it.y}:${it.width}:${it.height}" }
                         atlasDiagnostic = "ARCHIVE_VOD_ATLAS atlasSession=$atlasDiagnosticSession atlasEpoch=$epoch " +
                             "atlasPublicationElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
                             "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
                             "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
                             "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
+                            "sourceCrops=$sourceCrops visibleRects=$visibleRects " +
                             "atlasParameterSets=$outputIdentity sourceParameterSets=$sourceParameterSets " +
                             "feeds=${sourceInputs.size} cells=${atlasColumns}x${atlasRows} " +
                             "compactTrial=${compact != null} mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +

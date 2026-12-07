@@ -89,9 +89,15 @@ class NativeStitchingFoundationTest {
         val bigger = NativeStitchingEngine.planClearAtlas(false,4096*mib,128*mib,256*mib,10*1024*1024,11*1024*1024)
         assertNotNull(bigger)
         val maxPacket = NativeStitchingEngine.MAX_ATLAS_PACKET
-        val maximum = NativeStitchingEngine.planClearAtlas(false,4096*mib,128*mib,256*mib,maxPacket,maxPacket)!!
-        assertTrue(maximum.reservedBytes + NativeStitchingEngine.atlasWorkspaceBytes(maxPacket,maxPacket) <= maximum.ceilingBytes)
-        assertTrue(maximum.ceilingBytes <= 192*mib)
+        // Packet syntax ceiling is not a promise to reserve that much for
+        // both directions at once. Keep the full 192 MiB engine ceiling.
+        assertEquals(32*1024*1024, maxPacket)
+        assertNull(NativeStitchingEngine.planClearAtlas(false,4096*mib,128*mib,256*mib,maxPacket,maxPacket))
+        val realEight = NativeStitchingEngine.planClearAtlas(false,4096*mib,128*mib,256*mib,14_550_000,17_710_000)!!
+        assertTrue(realEight.inputBytes >= 14_550_000 && realEight.outputBytes >= 17_710_000)
+        assertTrue(realEight.reservedBytes + NativeStitchingEngine.atlasWorkspaceBytes(realEight.inputBytes,realEight.outputBytes) <= realEight.ceilingBytes)
+        assertTrue(realEight.ceilingBytes <= 192*mib)
+        assertNull(NativeStitchingEngine.planClearAtlas(true,512*mib,128*mib,128*mib,14_550_000,17_710_000))
         assertNull(NativeStitchingEngine.planClearAtlas(false,4096*mib,128*mib,256*mib,maxPacket+1,output))
     }
     @Test fun build896TvForegroundAtlasAdmissionKeepsNativeAndJavaReserves() {

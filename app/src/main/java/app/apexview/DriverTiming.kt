@@ -414,6 +414,21 @@ object DriverTimingParser {
         var gap: String? = null
         var toLeader: String? = null
         var ahead: String? = null
+        private var primaryGapAt = Long.MIN_VALUE
+        private var primaryLeaderAt = Long.MIN_VALUE
+        private var primaryAheadAt = Long.MIN_VALUE
+        fun updateGap(value: String?, time: Long, source: Int) {
+            if (source == 0 || primaryGapAt != time) gap = value
+            if (source == 0) primaryGapAt = time
+        }
+        fun updateLeader(value: String?, time: Long, source: Int) {
+            if (source == 0 || primaryLeaderAt != time) toLeader = value
+            if (source == 0) primaryLeaderAt = time
+        }
+        fun updateAhead(value: String?, time: Long, source: Int) {
+            if (source == 0 || primaryAheadAt != time) ahead = value
+            if (source == 0) primaryAheadAt = time
+        }
         var inPit = false
         var retired = false
         var retirementAssertedAt = Long.MIN_VALUE
@@ -514,9 +529,9 @@ object DriverTimingParser {
                         DriverTimingParser.apply(live, row, time, statusPolicy, source)
                     } else {
                         if (out[at + 1] != Long.MIN_VALUE) live.position = out[at + 1].toInt()
-                        if (out[at + 2] != -1L) live.gap = text(out[at + 2])
-                        if (out[at + 3] != -1L) live.toLeader = text(out[at + 3])
-                        if (out[at + 4] != -1L) live.ahead = text(out[at + 4])
+                        if (out[at + 2] != -1L) live.updateGap(text(out[at + 2]), time, source)
+                        if (out[at + 3] != -1L) live.updateLeader(text(out[at + 3]), time, source)
+                        if (out[at + 4] != -1L) live.updateAhead(text(out[at + 4]), time, source)
                     }
                     live.snap(time)
                 }
@@ -777,6 +792,21 @@ object DriverTimingParser {
         return materialize(drivers, nativeRequested)
     }
 
+    private data class GapDelta(val value: String?)
+
+    private fun gapDelta(d: ReplayTimingFields, name: String): GapDelta? {
+        if (!d.has(name)) return null
+        if (d.isNull(name)) return GapDelta(null)
+        val child = d.opt(name)
+        if (child != null) {
+            if (child.isArray || !child.has("Value")) return null
+            if (child.isNull("Value")) return GapDelta(null)
+            if (child.opt("Value") != null) return null
+            return GapDelta(child.optString("Value").ifEmpty { null })
+        }
+        return GapDelta(d.optString(name).ifEmpty { null })
+    }
+
     private fun apply(l: Live, d: ReplayTimingFields, t: Long, statusPolicy: RetirementStatusPolicy, source: Int = 0) {
         d.optString("Position").toIntOrNull()?.let { l.position = it }
         val rawCompleted = d.optInt("NumberOfLaps", -1).takeIf { it >= 0 }
@@ -806,18 +836,13 @@ object DriverTimingParser {
         if (stoppedAllowed && d.has("Stopped")) l.stopped = d.optBoolean("Stopped")
         val asserted = retiredAllowed && d.optBoolean("Retired")
         if (asserted) l.retirementAssertedAt = t
-        // Qualifying gives the gap to the fastest; races the interval to the car ahead.
-        d.optString("TimeDiffToFastest").takeIf { d.has("TimeDiffToFastest") }?.let { l.gap = it.ifEmpty { null } }
-        d.optJSONObject("IntervalToPositionAhead")?.let { o ->
-            if (o.has("Value")) l.gap = o.optString("Value").ifEmpty { null }
-        }
-        // For the tower: both gaps, under whichever names this session uses.
-        d.optJSONObject("GapToLeader")?.let { o ->
-            if (o.has("Value")) l.toLeader = o.optString("Value").ifEmpty { null }
-        }
-        if (d.has("TimeDiffToFastest")) l.toLeader = d.optString("TimeDiffToFastest").ifEmpty { null }
-        d.optJSONObject("IntervalToPositionAhead")?.let { o -> if (o.has("Value")) l.ahead = o.optString("Value").ifEmpty { null } }
-        if (d.has("TimeDiffToPositionAhead")) l.ahead = d.optString("TimeDiffToPositionAhead").ifEmpty { null }
+        val fastest = gapDelta(d, "TimeDiffToFastest")
+        val interval = gapDelta(d, "IntervalToPositionAhead")
+        val directLeader = gapDelta(d, "GapToLeader") ?: fastest
+        val directAhead = gapDelta(d, "TimeDiffToPositionAhead") ?: interval
+        (interval ?: fastest)?.let { l.updateGap(it.value, t, source) }
+        directLeader?.let { l.updateLeader(it.value, t, source) }
+        directAhead?.let { l.updateAhead(it.value, t, source) }
 
         val crossing = if (nativeGate >= 0) nativeGate and 32 != 0
             else completed != null && previousLaps != null && completed > previousLaps
@@ -863,9 +888,9 @@ object DriverTimingParser {
             }
         }
         latestObject(d.opt("Stats"))?.let { stats ->
-            if (stats.has("TimeDiffToFastest")) l.toLeader = stats.optString("TimeDiffToFastest").ifEmpty { null }
+            if (directLeader == null) gapDelta(stats, "TimeDiffToFastest")?.let { l.updateLeader(it.value, t, source) }
             // F1's field name has a lowercase "t" in "to".
-            if (stats.has("TimeDifftoPositionAhead")) l.ahead = stats.optString("TimeDifftoPositionAhead").ifEmpty { null }
+            if (directAhead == null) gapDelta(stats, "TimeDifftoPositionAhead")?.let { l.updateAhead(it.value, t, source) }
         }
         latestObject(d.opt("BestLapTimes"))?.let { o ->
             if (o.has("Value")) l.bestLapValue = o.optString("Value")

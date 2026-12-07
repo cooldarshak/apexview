@@ -4,7 +4,7 @@ package app.apexview.tiled
  * verified clear, and never silently change DRM or decoder mode. */
 internal object NativeStitchingSelection {
     const val LABEL = "Native stitching engine (Rust)"
-    enum class Route { JVM, RUST }
+    enum class Route { JVM, RUST, NOT_PUBLISHED }
     enum class Path { CLEAR_CANDIDATE, VERIFIED_CLEAR, PROTECTED, LIVE, CAST, NON_COMPOSED }
     data class Decision(val requested: Boolean, val actual: Route, val reason: String) {
         fun diagnostic(path: Path) = "STITCHING_ENGINE requested=${if(requested) "RUST" else "JVM"} actual=$actual path=$path reason=$reason"

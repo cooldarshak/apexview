@@ -107,6 +107,23 @@ class DriverTimingTest {
     }
 
     @Test
+    fun scalarRaceLeaderGapSurvivesMissingAndNestedDeltas() {
+        val stream = listOf(
+            """00:00:01.000{"Lines":{"4":{"GapToLeader":"+5.234","IntervalToPositionAhead":"+1.234","TimeDiffToFastest":"","Position":"2"}}}""",
+            """00:00:02.000{"Lines":{"4":{"IntervalToPositionAhead":{"Value":"+1.100"},"GapToLeader":{}}}}""",
+            """00:00:03.000{"Lines":{"4":{"GapToLeader":{"Value":"+5.678"},"Stats":{"0":{"TimeDiffToFastest":""}}}}}""",
+            """00:00:04.000{"Lines":{"4":{"GapToLeader":null}}}"""
+        ).joinToString("\n")
+        val laps = DriverTimingParser.parse(stream, t0).getValue("4")
+        assertEquals("+5.234", laps.at(t0 + 1_000)!!.toLeader)
+        assertEquals("+5.234", laps.at(t0 + 2_000)!!.toLeader)
+        assertEquals("+1.100", laps.at(t0 + 2_000)!!.ahead)
+        assertEquals("+5.678", laps.at(t0 + 3_000)!!.toLeader)
+        assertNull(laps.at(t0 + 4_000)!!.toLeader)
+        assertEquals("+1.100", laps.at(t0 + 4_000)!!.ahead)
+    }
+
+    @Test
     fun retiredStatusStaysLatchedWhenLaterDeltasClearTheFlag() {
         val stream = listOf(
             "00:00:01.000{\"Lines\":{\"4\":{\"Position\":\"12\",\"Retired\":true}}}",

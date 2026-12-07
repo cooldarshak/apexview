@@ -4231,10 +4231,7 @@ class AppState(
                             capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel,
                                 preferredHeight, settings.commentary, minimumHeight, desired,
                                 autoBandwidthBps = compositionBandwidthBudget(selected.map(::qualityFor)),
-                                coldNativeProbe = context.takeIf { settings.nativeRustStitching &&
-                                    !retainingPreviousScene && !castingActive && !castPlaybackHandedOff },
-                                nativeProbeDeferred = settings.nativeRustStitching && retainingPreviousScene &&
-                                    !castingActive && !castPlaybackHandedOff,
+                                coldNativeProbe = context,
                                 primaryProgramme = selected.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel
                                     ?: host.feed.sourceStream.profileLabel,
                                 compactTrialBaseline = compactTrialBaseline,

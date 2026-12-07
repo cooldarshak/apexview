@@ -1122,7 +1122,37 @@ class ArchitectureGBAndroidTest {
             assertEquals("NATIVE_CLEAR_MEMORY_OR_ENGINE_ADMISSION", bridge.decision.reason)
             assertTrue(bridge.decision.requested)
         }
-        Log.i("PitwallGB", "GB archive route exact parity, native-only next fragment, seek publication fence and explicit fallback PASS")
+        // Production strict mode must never return a JVM fragment after
+        // transient admission failure. A later valid request re-proves Rust.
+        var strictOpens = 0
+        var blocked = true
+        NativeClearArchiveBridge(certificates = ClearCompositionCertificates(), requireNativeOutput = true) { _, i, o ->
+            strictOpens++
+            if (blocked) throw NativeClearArchiveJob.BackpressureException(i, o)
+            val budget = requireNotNull(NativeStitchingEngine.planClearAtlas(false,
+                1024L*1024*1024,32L*1024*1024,128L*1024*1024,i,o))
+            NativeStitchingEngine.open(budget)
+        }.use { bridge ->
+            bridge.enable(context)
+            try {
+                bridge.compose(request, expectedInit, true, 5_000, ::reference)
+                throw AssertionError("Strict bridge returned fallback media")
+            } catch (_: java.io.IOException) { }
+            assertEquals(4, strictOpens)
+            assertTrue(bridge.candidate)
+            assertEquals(NativeStitchingSelection.Route.NOT_PUBLISHED, bridge.decision.actual)
+            var published = false
+            try {
+                bridge.publish(null) { published = true }
+                throw AssertionError("Null native epoch was published")
+            } catch (_: IllegalStateException) { assertFalse(published) }
+            blocked = false
+            val recovered = bridge.compose(request, expectedInit, true, 5_000, ::reference)
+            assertNotNull(recovered.nativeEpoch)
+            bridge.publish(recovered.nativeEpoch) { verify(recovered) }
+            assertEquals(NativeStitchingSelection.Route.RUST, bridge.decision.actual)
+        }
+        Log.i("PitwallGB", "GB archive parity, strict native recovery, native-only publication and seek fence PASS")
     }
 
     /** Use distinct logical source slots populated from the two independent
@@ -1226,10 +1256,11 @@ class ArchitectureGBAndroidTest {
                 try {
                     rolling.compose(inputs)
                     val decision = rolling.lastRoute
-                    val expectedRoute = if (index in 1..2) NativeStitchingSelection.Route.RUST
-                        else NativeStitchingSelection.Route.JVM
-                    assertEquals("Rolling route index=$index reason=${decision.reason}", expectedRoute, decision.actual)
-                    assertEquals(requested, decision.requested)
+                    // Context-backed production rolling remains Rust from the
+                    // first fragment even if the legacy preference is off.
+                    assertEquals("Rolling route index=$index reason=${decision.reason}",
+                        NativeStitchingSelection.Route.RUST, decision.actual)
+                    assertTrue(decision.requested)
                     val window = requireNotNull(rolling.outputWindow())
                     try {
                         assertArrayEquals(expected.initializationSegment, window.initializationSegment)

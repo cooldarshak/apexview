@@ -5,7 +5,7 @@ internal class ClearCmafArchiveComposition(
     private val fullPictures: Boolean = false,
     private val nativeContext: android.content.Context? = null,
     private val nativeRequested: () -> Boolean = { false },
-    private val nativeClear: NativeClearArchiveBridge = NativeClearArchiveBridge(),
+    private val nativeClear: NativeClearArchiveBridge = NativeClearArchiveBridge(requireNativeOutput = nativeContext != null),
 ) {
     private var configured = false
     private val routeChanges = BoundedChangeLog()
@@ -15,7 +15,11 @@ internal class ClearCmafArchiveComposition(
 
     private fun reportRoute(requested: Boolean, actual: String, reason: String) {
         lastRoute = NativeStitchingSelection.Decision(requested,
-            if (actual == "RUST") NativeStitchingSelection.Route.RUST else NativeStitchingSelection.Route.JVM,
+            when (actual) {
+                "RUST" -> NativeStitchingSelection.Route.RUST
+                "NONE" -> NativeStitchingSelection.Route.NOT_PUBLISHED
+                else -> NativeStitchingSelection.Route.JVM
+            },
             reason)
         val evidence = "GB_CLEAR_ROLLING requested=${if (requested) "RUST" else "JVM"} " +
             "actual=$actual reason=$reason"
@@ -80,7 +84,8 @@ internal class ClearCmafArchiveComposition(
             firstOutputSequenceNumber = sequence - previous,
             frameRateNumerator = frameRateNumerator, frameRateDenominator = frameRateDenominator
         )
-        val requested = nativeRequested()
+        val productionNative = nativeContext != null
+        val requested = productionNative || nativeRequested()
         if (requested != configured) {
             configured = requested
             if (requested && nativeContext != null) nativeClear.enable(nativeContext)
@@ -90,7 +95,7 @@ internal class ClearCmafArchiveComposition(
         val windowCount = request.feeds.first().mediaFragments.size
         val eligible = (independentlyDecodable && previous == 0 || previous > 0) &&
             windowCount in 1..NativeClearArchiveJob.MAX_WINDOW &&
-            request.feeds.all { it.mediaFragments.size == windowCount } && expectedInit != null
+            request.feeds.all { it.mediaFragments.size == windowCount } && (productionNative || expectedInit != null)
         val produced = if (requested && nativeClear.candidate && eligible) {
             val validated = request.copy(feeds = request.feeds.map { feed ->
                 val init = CmafBoxInspector.inspect(feed.initializationSegment)
@@ -99,11 +104,14 @@ internal class ClearCmafArchiveComposition(
                         HevcClearCmafGridComposer.InspectedMedia.inspect(bytes, init)
                     })
             })
-            nativeClear.compose(validated, requireNotNull(expectedInit), foreground = true,
-                timeoutMs = 5_000L) { HevcClearCmafGridComposer.compose(validated) }
+            nativeClear.compose(validated, expectedInit, foreground = true,
+                timeoutMs = 5_000L, retainNativeArchiveMedia = false) { HevcClearCmafGridComposer.compose(validated) }
         } else {
-            // An unanchored or oversized window must not reuse a native proof.
-            // Keep the original full JVM checks and explicit fallback.
+            if (productionNative) {
+                reportRoute(true, "NONE", "CLEAR_WINDOW_UNANCHORED_OR_OUTSIDE_NATIVE_BOUND")
+                throw java.io.IOException("Rust rolling composition unavailable: unanchored or oversized window")
+            }
+            // Explicit legacy/test callers retain independent reference delivery.
             if (requested && nativeClear.candidate && expectedInit != null && !eligible)
                 nativeClear.invalidateForSeek()
             reportRoute(requested, "JVM", when {
@@ -120,6 +128,7 @@ internal class ClearCmafArchiveComposition(
         val newOwned = mutableListOf<HeapFragmentLease>()
         try {
         checkCurrent()
+        check(!productionNative || produced.nativeEpoch != null) { "Production rolling clear output must be native" }
         val initReport = CmafBoxInspector.inspect(output.initializationSegment)
         require(initReport.errors.isEmpty())
         val outputTrack = initReport.tracks.single()
