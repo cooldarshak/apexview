@@ -327,6 +327,16 @@ internal class HevcArchiveVodSession(
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
     }
     internal fun finishPreparedHandoff() = synchronized(cacheLock) { preparedHandoff.clear() }
+    /** S-25: a cache presence test is insufficient; the decoder must own a pinned exact lease. */
+    internal fun hasRetainedHandoffAt(positionMs: Long): Boolean = synchronized(cacheLock) {
+        !closed && !baseReleased.get() && owners.get() == 1 &&
+            preparedHandoff.matches(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), productionEpoch)
+    }
+
+    // S-26: the preflight already parses the exact immutable finite video MPD.
+    // Never sideload a dynamic or unvalidated manifest, or reuse across sessions.
+    private var validatedStaticManifest: androidx.media3.exoplayer.dash.manifest.DashManifest? = null
+    internal fun preparedStaticManifest() = synchronized(cacheLock) { checkOpen(); validatedStaticManifest }
     private val production = ArchiveSegmentSingleFlight()
     private val delivery = ArchiveSegmentDelivery(
         cache = cache, cacheLock = cacheLock, production = production,
@@ -611,6 +621,8 @@ internal class HevcArchiveVodSession(
             }
         }
         require(!parsed.dynamic && parsed.periodCount == 1) { "Archive MPD must have one finite period" }
+        synchronized(cacheLock) { checkOpen(); validatedStaticManifest = parsed }
+        startupStage("STATIC_MPD_VALIDATED")
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_PREPARED feeds=${sourceInputs.size} segments=$segmentCount " +
             "sourceHeight=$selectedHeight output=${width}x$height probe=$probe fullFrames=true clock=ONE_PLAYER " +
             "probeReadyMs=$mediaReadyMs preparedMs=${(System.nanoTime() - started) / 1_000_000L} " +
@@ -1543,6 +1555,7 @@ internal class HevcArchiveVodSession(
             retirement.run { initOwner?.close() }
             val manifestOwner = manifestBacking
             manifestBacking = null
+            validatedStaticManifest = null
             retirement.run { manifestOwner?.close() }
             retirement.run { preparedHandoff.clear() }
             retirement.run { cache.clear() }
@@ -1568,8 +1581,8 @@ internal class HevcArchiveVodSession(
         override fun open(spec: DataSpec): Long {
             close(); uri = spec.uri
             val body = when (val name = spec.uri.lastPathSegment) {
-                "manifest.mpd" -> session.manifestLease()
-                "init.mp4" -> session.initializationLease()
+                "manifest.mpd" -> session.manifestLease().also { session.startupStage("MEDIA3_MPD_OPEN") }
+                "init.mp4" -> session.initializationLease().also { session.startupStage("MEDIA3_INIT_OPEN") }
                 else -> {
                     val number = name?.let { Regex("s-(\\d+)\\.m4s").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
                         ?: throw IOException("Unknown archive resource")

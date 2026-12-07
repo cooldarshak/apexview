@@ -22,6 +22,23 @@ class ArchivePreparedHandoffTest {
         assertEquals(1, closed)
     }
 
+    @Test fun handoffReadinessRequiresExactUnexpiredPinnedLeaseWithoutConsumingIt() {
+        var now = 100L
+        var closed = 0
+        val slot = ArchivePreparedHandoff({ now }, 50)
+        val lease = ArchiveFragmentLease(byteArrayOf(7)) { closed++ }
+        assertFalse(slot.matches(4, 2))
+        slot.install(4, 2, lease)
+        assertTrue(slot.matches(4, 2))
+        assertFalse(slot.matches(5, 2))
+        assertFalse(slot.matches(4, 3))
+        assertEquals(0, closed)
+        now = 150L
+        assertFalse(slot.matches(4, 2))
+        assertNull(slot.take(4, 2))
+        assertEquals(1, closed)
+    }
+
     @Test fun replacementWrongSegmentSeekAndExpiryNeverTransferStaleLease() {
         var now = 0L
         var closed = 0

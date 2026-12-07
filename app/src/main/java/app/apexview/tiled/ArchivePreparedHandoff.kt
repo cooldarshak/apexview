@@ -15,6 +15,11 @@ internal class ArchivePreparedHandoff(private val nowMs: () -> Long, private val
         if (entry?.let { nowMs() >= it.expires } == true) clear()
     }
 
+    /** Non-consuming check: only an unexpired exact retained lease can authorize a handoff. */
+    fun matches(number: Int, epoch: Long): Boolean = entry?.let {
+        it.number == number && it.epoch == epoch && nowMs() < it.expires
+    } == true
+
     fun take(number: Int, epoch: Long): ArchiveFragmentLease? {
         expire()
         val current = entry ?: return null

@@ -674,8 +674,10 @@ internal object PlanRProductionBenchmark {
                 delay(50L)
             }
         }
+        var scenarioResumeDispatchMs: Long? = null
         suspend fun action(name:String,body:suspend ()->Unit){
             guard()
+            scenarioResumeDispatchMs = null
             status=name
             val start=SystemClock.elapsedRealtime()
             val before=app.planRObservationFields()
@@ -684,9 +686,22 @@ internal object PlanRProductionBenchmark {
                 outcome=if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName
                 throw error
             }finally{
+                val end = SystemClock.elapsedRealtime()
+                val after = app.planRObservationFields()
+                val resumeDispatch = scenarioResumeDispatchMs
+                val codecAt = after.optLong("codecFirstFrameAtMs", -1L)
+                val newCodec = codecAt >= start && (after.optLong("codecFirstFrameSerial",-1L) !=
+                    before.optLong("codecFirstFrameSerial",-1L) || after.optLong("hostGeneration",-1L) !=
+                    before.optLong("hostGeneration",-1L))
                 actions.put(JSONObject().put("action",name).put("result",outcome)
-                    .put("elapsedMs",SystemClock.elapsedRealtime()-start)
-                    .put("before",before).put("after",app.planRObservationFields()))
+                    .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
+                    .put("actionTotalMs",end-start)
+                    .put("intentAtElapsedMs",start).put("readinessObservedAtElapsedMs",end)
+                    .put("resumeDispatchAtElapsedMs",resumeDispatch ?: JSONObject.NULL)
+                    .put("readinessPollingIntervalMs",50)
+                    .put("newCodecCallbackLatencyMs",if(newCodec) codecAt-start else JSONObject.NULL)
+                    .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+                    .put("before",before).put("after",after))
             }
         }
         suspend fun select(channels:List<Channel>,name:String){
@@ -741,6 +756,7 @@ internal object PlanRProductionBenchmark {
                 app.togglePlay();expectedPlaying=false;pausedByRunner=true
                 await("Pause not acknowledged",10_000L){app.benchmarkPlaybackOwner?.player?.isPlaying==false}
                 delay(300L);guard()
+                scenarioResumeDispatchMs = SystemClock.elapsedRealtime()
                 app.togglePlay();expectedPlaying=true;pausedByRunner=false
                 await("Buffered resume not ready",15_000L){app.planRScenarioPlaybackReady(expected.size)}
             }

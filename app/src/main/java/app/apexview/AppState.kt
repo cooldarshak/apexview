@@ -4307,23 +4307,47 @@ class AppState(
                                 kotlinx.coroutines.delay(boundaryWait)
                                 validateSelection()
                             }
-                            // The actual observed position remains authoritative, even
-                            // if a pause/buffer happened during the single boundary wait.
-                            val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                            // S-25: acquire the exact replacement lease while the old clock
+                            // is still advancing. Bounded retries may cross a group boundary;
+                            // never freeze a working owner to download missing media.
+                            val prepareStarted = android.os.SystemClock.elapsedRealtime()
+                            var readyPosition: Long? = null
+                            var attempts = 0
+                            while (attempts < 3 && readyPosition == null) {
+                                validateSelection()
+                                val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                val remaining = 30_000L - (android.os.SystemClock.elapsedRealtime() - prepareStarted)
+                                if (remaining <= 0L) break
+                                attempts++
+                                val completed = kotlinx.coroutines.withTimeoutOrNull(remaining) {
+                                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                                        session.prepareHandoffAt(target, retainForDecoder = true)
+                                    }
+                                    true
+                                } ?: false
+                                validateSelection()
+                                if (!completed) break
+                                val observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                if (session.hasRetainedHandoffAt(observed)) readyPosition = observed
+                                else {
+                                    val wait = session.readyHandoffBoundaryWaitMs(
+                                        app.apexview.tiled.ArchiveStartupClock(observed, playbackSpeed,
+                                            playing && programmeClockFeed.player.isPlaying))
+                                    if (wait > 0L) kotlinx.coroutines.delay(wait)
+                                }
+                            }
+                            val target = readyPosition ?: throw IOException("Replacement fragment not ready at moving playback position")
+                            validateSelection()
+                            check(session.hasRetainedHandoffAt(target)) { "Prepared handoff lease expired" }
                             val freezeStarted = android.os.SystemClock.elapsedRealtime()
+                            session.startupStage("HANDOFF_LEASE_CONFIRMED")
                             clearHandoff.freezeClock()
                             programmeClockFeed.player.playWhenReady = false
                             host.feed.player.playWhenReady = false
-                            try {
-                                kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                    session.prepareHandoffAt(target, retainForDecoder = true)
-                                }
-                                validateSelection()
-                                preparedHandoffPosition = target
-                            } finally {
-                                android.util.Log.i("ApexviewSingleDecoder",
-                                    "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted}")
-                            }
+                            preparedHandoffPosition = target
+                            android.util.Log.i("ApexviewSingleDecoder",
+                                "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted} " +
+                                    "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts proof=RETAINED_LEASE")
                         }
                         if (bakedQualityReplacement && bakedCastSession != null)
                             releaseCastRelay(preserveQualityRestart = true)
@@ -9998,6 +10022,8 @@ class AppState(
             .put("receiverConfirmed",castSceneConfirmed).put("receiverHandedOff",castPlaybackHandedOff)
             .put("buffering",if(castingActive||castPlaybackHandedOff)castRemoteBuffering else owner?.buffering==true)
             .put("codecFirstFrameAtMs",owner?.planRFirstFrameAtMs?:-1L).put("codecFirstFrameSerial",owner?.planRFirstFrameSerial?:-1L)
+            .put("codecFirstFrameMediaPositionMs",owner?.planRFirstFrameMediaPositionMs?:-1L)
+            .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
             .put("localRenderedBuffers",counters?.renderedOutputBufferCount?:-1).put("localDroppedBuffers",counters?.droppedBufferCount?:-1)
             .put("localWidth",format?.width?:-1).put("localHeight",format?.height?:-1)
             .put("localFrameRate",format?.frameRate?:-1f).put("softwareDrm",settings.softwareDrm)

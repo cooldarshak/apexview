@@ -499,6 +499,8 @@ class FeedPlayer(
         private set
     internal var planRFirstFrameAtMs=0L
         private set
+    internal var planRFirstFrameMediaPositionMs=-1L
+        private set
     internal fun restartForPlanR(positionMs:Long) {
         // Stop the old source, then construct a new immutable transport owner.
         // The same player, DRM manager, track selector, allocator and surface
@@ -1012,6 +1014,7 @@ class FeedPlayer(
                 firstFrameRendered = true
                 planRFirstFrameSerial++
                 planRFirstFrameAtMs=renderTimeMs
+                planRFirstFrameMediaPositionMs=eventTime.eventPlaybackPositionMs
                 fit.fastStart = false
                 val seekAt = pendingSeekAtMs
                 if (seekAt != null && renderTimeMs >= seekAt) {
@@ -1432,10 +1435,15 @@ class FeedPlayer(
         val audioUri = requireNotNull(session.audioUris[programme] ?: session.audioUri.takeIf { programme == session.clockLabel }) {
             "Archive native audio was not validated"
         }
-        val video = sourceAllocations.source(DashMediaSource.Factory(session.dataSourceFactory()).setDrmSessionManagerProvider { drmManager }
+        val videoFactory = DashMediaSource.Factory(session.dataSourceFactory()).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(app.apexview.tiled.ArchiveVodLoadErrorPolicy())
-            .createMediaSource(MediaItem.Builder().setUri(HevcArchiveVodSession.MANIFEST_URI).setMimeType(MimeTypes.APPLICATION_MPD).build()),
+        val videoItem = MediaItem.Builder().setUri(HevcArchiveVodSession.MANIFEST_URI).setMimeType(MimeTypes.APPLICATION_MPD).build()
+        val validatedManifest = session.preparedStaticManifest()
+        val video = sourceAllocations.source(
+            if (validatedManifest != null) videoFactory.createMediaSource(validatedManifest, videoItem)
+            else videoFactory.createMediaSource(videoItem),
             Media3SourceAllocationLedger.Kind.ARCHIVE_VIDEO)
+        session.startupStage(if (validatedManifest != null) "MEDIA3_STATIC_MPD_SIDELOADED" else "MEDIA3_MPD_RELOAD_REQUIRED")
         // Keep native audio AND F1-provided text renditions while replacing only video
         // with the composed HEVC atlas. This does not add any video decoder.
         val offers = session.trackOffersSnapshot()
@@ -1512,6 +1520,7 @@ class FeedPlayer(
             archiveCaptionChildren = captionIndexes
             player.playWhenReady = playWhenReady && !remotePlaybackSuspended
             player.prepare()
+            session.startupStage("MEDIA3_PREPARE_DISPATCHED")
             Log.i("PitwallPlayback", "ARCHIVE_AUDIO_SOURCE_READY stableChildren=${audioChildren.size}")
         } catch (failure: Throwable) {
             session.finishPreparedHandoff()
