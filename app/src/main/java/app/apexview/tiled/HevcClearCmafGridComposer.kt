@@ -493,10 +493,11 @@ internal object HevcClearCmafGridComposer {
             val time = metadata.sampleTimings[index]
             if (report.isIdrPicture && report.independentSliceEligible)
                 idr += PlanSRapEvidence.Candidate(index, requireNotNull(time.decodeTimeTicks),
-                    requireNotNull(time.presentationTimeTicks))
+                    requireNotNull(time.presentationTimeTicks), sample.offset,
+                    Math.addExact(sample.offset,sample.length))
         }
         return PlanSRapEvidence.Source(requireNotNull(metadata.timescale), parsed.baseDecodeTime,
-            syncCount, inspected, idr)
+            syncCount, inspected, idr, bytes.size)
     }
 
     private fun exactAnnexBSize(

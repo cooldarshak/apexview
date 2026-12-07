@@ -421,6 +421,17 @@ pub(crate) fn adopt(capacity:usize,packet_len:usize,offset:usize,size:usize,
     a.set_atlas_idle_limit(if cache_allowed {incremental} else {0});
     a.adopt(capacity,packet_len,offset,size,incremental,take)
 }
+/// Move completed progressive output into the same bounded arena without
+/// changing the independent persistent atlas worker's idle-cache policy.
+#[cfg(target_os = "android")]
+pub(crate) fn adopt_progressive(packet: Vec<u8>, offset: usize, incremental: usize) -> Option<i64> {
+    let size = packet.len().checked_sub(offset)?;
+    let capacity = packet.capacity();
+    let len = packet.len();
+    let mut a = arena().lock().ok()?;
+    a.adopt(capacity, len, offset, size, incremental, || Some(packet))
+}
+
 pub(crate) fn output_buffer(size:usize,ceiling:usize)->Option<Vec<u8>> {
     if size==0 || size>ceiling {return None;}
     #[cfg(target_os = "android")]

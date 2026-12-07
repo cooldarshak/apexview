@@ -1,9 +1,23 @@
 package app.apexview.tiled
 
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlanSRapEvidenceTest {
+    @Test fun prefixEvidenceRequiresExactAbsoluteClockAndBoundedByteExtents() {
+        val a = PlanSRapEvidence.Source(1000,10000,1,1,listOf(
+            PlanSRapEvidence.Candidate(0,10000,10000,100,501)),1000)
+        val b = PlanSRapEvidence.Source(90000,900000,1,1,listOf(
+            PlanSRapEvidence.Candidate(0,900000,900000,100,400)),1000)
+        assertEquals(listOf(51),PlanSRapEvidence.alignedPrefixEvidence(listOf(a,b)))
+        assertTrue(PlanSRapEvidence.alignedPrefixEvidence(listOf(a,b.copy(
+            idrs=b.idrs.map{it.copy(dts=900001)}))).isEmpty())
+        assertTrue(PlanSRapEvidence.alignedPrefixEvidence(listOf(a,b.copy(
+            idrs=b.idrs.map{it.copy(byteEnd=1001)}))).isEmpty())
+        assertTrue(PlanSRapEvidence.alignedPrefixEvidence(listOf(a,b.copy(sourceBytes=-1))).isEmpty())
+    }
+
     @Test fun exactRationalAlignmentRequiresDtsPtsAndIndex() {
         val a = PlanSRapEvidence.Source(1000, 10000, 2, 2, listOf(
             PlanSRapEvidence.Candidate(0,10000,10000), PlanSRapEvidence.Candidate(50,11000,11000)))

@@ -73,6 +73,25 @@ internal class NativeFragmentLease private constructor(private val shared: Share
         }
     }
 
+    /** Exact native/native parity without a full media heap allocation.
+     * Retain both readers first. Shared locks are always ordered by id, so
+     * comparison cannot deadlock with a reversed concurrent comparison. */
+    fun matches(other: NativeFragmentLease): Boolean {
+        if (size != other.size) return false
+        return retain().use { a -> other.retain().use { b ->
+            if (a.shared === b.shared) true
+            else {
+                val first = if (a.shared.id < b.shared.id) a.shared else b.shared
+                val second = if (first === a.shared) b.shared else a.shared
+                synchronized(first) { synchronized(second) {
+                    val left = requireNotNull(a.shared.buffer).asReadOnlyBuffer().apply { position(0) }
+                    val right = requireNotNull(b.shared.buffer).asReadOnlyBuffer().apply { position(0) }
+                    left == right
+                } }
+            }
+        } }
+    }
+
     /** Hash the private immutable native view without copying the fragment. */
     @Synchronized fun sha256(): String {
         check(!closed)
@@ -103,6 +122,22 @@ internal class NativeFragmentLease private constructor(private val shared: Share
 
         fun build(size: Int, context: android.content.Context?, writer: (ByteBuffer) -> Unit): NativeFragmentLease? =
             buildOwned(size, context) { _, buffer -> writer(buffer) }
+
+        /** Takes ownership of an already admitted immutable Rust allocation.
+         * Failure releases the transferred handle exactly once. */
+        fun fromProgressive(id: Long, size: Int): NativeFragmentLease {
+            require(id > 0)
+            var transferred = false
+            try {
+                require(size in 1..NativeStitchingEngine.MAX_ATLAS_PACKET)
+                val buffer = requireNotNull(NativeStitchingEngine.fragmentView(id))
+                require(buffer.isDirect && buffer.capacity() == size)
+                buffer.clear()
+                return NativeFragmentLease(Shared(id, buffer.asReadOnlyBuffer(), size)).also { transferred = true }
+            } finally {
+                if (!transferred) NativeStitchingEngine.releaseFragment(id)
+            }
+        }
 
         fun fromEngine(size: Int, context: android.content.Context?, engine: NativeStitchingEngine,
                        token: Long, offset: Int): NativeFragmentLease? {

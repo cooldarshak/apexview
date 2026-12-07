@@ -383,9 +383,9 @@ internal class NativeClearArchiveBridge(
                 verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
                 verifiedWindowCount == count && verifiedInits.size == inits.size &&
                 verifiedInits.zip(inits).all { (a,b) -> a.contentEquals(b) }
-            val reusedProgressive = matchingStream && trial != null &&
+            val reusedProgressive = matchingStream && trial != null && streamed != null &&
                 progressiveReuse.allows(trial,selected.epoch,exactPrior) &&
-                checkNotNull(streamed).earlyPictures > 0 && streamed.overlapMs > 0L
+                streamed.earlyPictures > 0 && streamed.overlapMs > 0L
             if (reusedProgressive) {
                 checkCurrent(selected.epoch)
                 // finish() already reparsed the complete native sources and
@@ -497,6 +497,7 @@ internal class NativeClearArchiveBridge(
             verifiedOutputBytes = actual.toInt()
             if (reusedProgressive) progressiveReuse.direct()
             else if (streamed != null && trial != null) progressiveReuse.compared(trial,selected.epoch,networkMatch)
+            else progressiveReuse.reset()
             val statsEngine = engine.takeUnless { reusedProgressive }
             val stats = statsEngine?.copyStats()
             Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +

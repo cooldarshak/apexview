@@ -15,6 +15,26 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_progressive_owned_finish_does_not_copy_full_media_through_jni(self):
+        base = "app/src/main/java/app/apexview/tiled/"
+        stream = contents(base + "ProgressiveNetworkCapture.kt")
+        lease = contents(base + "NativeFragmentLease.kt")
+        jni = contents("native/architecture-g/src/jni_bridge.rs")
+        arena = contents("native/architecture-g/src/fragment_storage.rs")
+        owned = jni.split("fn Java_app_apexview_tiled_NativeProgressiveDownload_finishOwned(",1)[1].split("fn Java_app_apexview_tiled_NativeProgressiveDownload_close(",1)[0]
+        self.assertIn("stream.finish()",owned)
+        self.assertIn("adopt_progressive(packet,offset",owned)
+        self.assertIn("incremental.saturating_sub(committed)",owned)
+        self.assertIn("byte_array_from_slice(&descriptor)",owned)
+        self.assertNotIn("byte_array_from_slice(&packet)",owned)
+        self.assertIn("fragment_storage::release(id)",owned)
+        self.assertIn("NativeProgressiveDownload.finishOwned(owned,incremental)",stream)
+        self.assertIn("WindowOutput(init,emptyList(),nativeMedia=owned)",stream)
+        self.assertIn("NativeFragmentLease.fromProgressive(id,mediaSize)",stream)
+        self.assertIn("fun matches(other: NativeFragmentLease)",lease)
+        self.assertIn("a.adopt(capacity, len, offset, size, incremental",arena)
+        self.assertNotIn("NativeProgressiveDownload.finish(owned)",stream)
+
     def test_no_new_direct_reference_stitching_entry_points(self):
         # Scan all production Kotlin/Java files, not merely the current player.
         # Reference implementations remain available for explicit differential tests.

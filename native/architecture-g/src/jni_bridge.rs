@@ -1678,6 +1678,47 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(
     }));
     match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
 }
+/// Complete the same full-input proof, then transfer the immutable native
+/// packet backing. JNI returns only an opaque lease id, media extent and init.
+/// On admission refusal the stream is consumed; normal Rust composition
+/// remains the recovery path, never reference/JVM stitching.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_finishOwned(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,incremental:jlong)->jni::sys::jbyteArray {
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
+        let incremental=usize::try_from(incremental).ok()?;
+        let mut progressive=progressive_registry().lock().ok()?;
+        if progressive.active.as_ref()?.0!=handle{return None;}
+        let (_,stream)=progressive.active.take()?;
+        if incremental==0{return None;}
+        let packet=stream.finish().ok()?;
+        let init_size=u32::from_be_bytes(packet.get(..4)?.try_into().ok()?) as usize;
+        let offset=4usize.checked_add(init_size)?;
+        let media_size=packet.len().checked_sub(offset)?;
+        if init_size==0 || init_size>2*1024*1024 || media_size==0{return None;}
+        let mut descriptor=Vec::new();
+        descriptor.try_reserve_exact(12usize.checked_add(init_size)?).ok()?;
+        descriptor.extend_from_slice(&0i64.to_be_bytes());
+        descriptor.extend_from_slice(&u32::try_from(media_size).ok()?.to_be_bytes());
+        descriptor.extend_from_slice(packet.get(4..offset)?);
+        // The existing engine may have committed capacity not yet resident.
+        // Keep exactly the same headroom fence as ordinary output adoption.
+        let r=registry().lock().ok()?;
+        let committed=r.active.as_ref().map_or(0,|s| {
+            let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
+            s.engine.future_commitment(bridge)
+        });
+        let id=crate::fragment_storage::adopt_progressive(packet,offset,incremental.saturating_sub(committed))?;
+        descriptor[..8].copy_from_slice(&id.to_be_bytes());
+        let result=env.byte_array_from_slice(&descriptor);
+        descriptor.fill(0);
+        match result {
+            Ok(value)=>Some(value.into_raw()),
+            Err(_)=>{crate::fragment_storage::release(id);None}
+        }
+    }));
+    match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
+}
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_close(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jboolean{

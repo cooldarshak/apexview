@@ -8,5 +8,6 @@ final class NativeProgressiveDownload {
     static native long open(byte[] config, int inputLimit, int outputLimit);
     static native int push(long handle, int feed, byte[] data, int offset, int count);
     static native byte[] finish(long handle);
+    static native byte[] finishOwned(long handle, long incrementalHeadroom);
     static native boolean close(long handle);
 }

@@ -55,7 +55,7 @@ internal class ProgressiveNetworkCapture(
     internal class Result(
         val epoch:Long,val sequence:Long,val track:Long,val rate:Pair<Int,Int>,
         val geometry:NativeClearArchiveJob.Geometry,val trial:PlanRProduction.Trial,
-        val earlyPictures:Int,val overlapMs:Long,private var initialization:ByteArray?,private var bytes:ByteArray?,
+        val earlyPictures:Int,val overlapMs:Long,private var initialization:ByteArray?,private var media:NativeFragmentLease?,
         private var reservation:AutoCloseable?,
         private val sourceInits:List<ByteArray>,
         private var sourceBuffers:List<ByteArray>
@@ -70,17 +70,19 @@ internal class ProgressiveNetworkCapture(
 
         fun takeWindow():NativeClearArchiveJob.WindowOutput {
             val init=checkNotNull(initialization)
-            val media=checkNotNull(bytes)
-            initialization=null;bytes=null
-            return NativeClearArchiveJob.WindowOutput(init,listOf(media))
+            val owned=checkNotNull(media)
+            initialization=null;media=null
+            return NativeClearArchiveJob.WindowOutput(init,emptyList(),nativeMedia=owned)
         }
-        fun matches(init:ByteArray,value:ByteArray)=initialization?.contentEquals(init)==true&&bytes?.contentEquals(value)==true
+        fun matches(init:ByteArray,value:ByteArray)=initialization?.contentEquals(init)==true&&media?.matches(value)==true
         fun matchesNative(init:ByteArray, output:NativeClearArchiveJob.WindowOutput):Boolean =
-            initialization?.contentEquals(init)==true && bytes?.let { output.matches(listOf(it)) }==true
-        fun take():ByteArray=checkNotNull(bytes).also{bytes=null}
+            initialization?.contentEquals(init)==true && media?.let { own ->
+                output.nativeMedia?.let { own.matches(it) }
+                    ?: (output.media.size==1 && own.matches(output.media.single()))
+            }==true
         override fun close(){
             try{
-                initialization?.fill(0);initialization=null;bytes?.fill(0);bytes=null
+                initialization?.fill(0);initialization=null;media?.close();media=null
                 sourceInits.forEach{it.fill(0)}
                 // The fetch owner alone wipes source media; release only our references.
                 sourceBuffers=emptyList()
@@ -166,19 +168,30 @@ internal class ProgressiveNetworkCapture(
         }
         val owned=handle
         try{
-            val packet=NativeProgressiveDownload.finish(owned)?:run{trial.progressiveDeclined("NATIVE_FINISH_REJECTED");return null}
-            // A successful finish consumes the native handle. Keep the byte
-            // reservation with the returned result until publication or wipe.
+            val descriptor=NativeStitchingDeviceBudget.admit {
+                val h=NativeStitchingDeviceBudget.sample(context)
+                val incremental=NativeStitchingDeviceBudget.fragmentHeadroom(h)
+                if (h==null || h.lowRam || h.lowMemory || incremental<=0L) null
+                else NativeProgressiveDownload.finishOwned(owned,incremental)
+            }?:run{trial.progressiveDeclined("NATIVE_OWNED_FINISH_OR_ADMISSION_REJECTED");return null}
             handle=0L
+            // A native handle is transferred even if this generation expired
+            // during finish. Adopt it first, then release on every rejection.
+            var lease:NativeFragmentLease?=null
             try{
-                if(!isCurrent()||packet.size<5)return null
-                val initSize=ByteBuffer.wrap(packet).int
-                if(initSize<=0||initSize>=packet.size-4)return null
+                require(descriptor.size>=12)
+                val header=ByteBuffer.wrap(descriptor).order(ByteOrder.BIG_ENDIAN)
+                val id=header.long
+                val mediaSize=header.int
+                lease=NativeFragmentLease.fromProgressive(id,mediaSize)
+                if(!isCurrent()||descriptor.size<=12)return null
                 val overlap=if(firstPictureNs>0L&&lastArrivalNs>firstPictureNs)(lastArrivalNs-firstPictureNs)/1_000_000L else 0L
-                return Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,
-                    packet.copyOfRange(4,4+initSize),packet.copyOfRange(4+initSize,packet.size),reservation,
-                    inits.map{it.copyOf()},buffers.map{checkNotNull(it)}).also{reservation=null}
-            }finally{packet.fill(0)}
+                val result=Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,
+                    descriptor.copyOfRange(12,descriptor.size),lease,reservation,
+                    inits.map{it.copyOf()},buffers.map{checkNotNull(it)})
+                lease=null;reservation=null
+                return result
+            }finally{try{lease?.close()}finally{descriptor.fill(0)}}
         }catch(error:RuntimeException){return null}
         catch(error:LinkageError){return null}
         finally{close()}
