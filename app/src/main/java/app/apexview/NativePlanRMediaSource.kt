@@ -81,6 +81,7 @@ internal class NativePlanRMediaSource(
         -3L->IOException("Native media transport unavailable")
         -4L,-7L->NativeMediaAdmissionException(code)
         -6L->InterruptedIOException("Native media request cancelled")
+        -8L->IOException("Native media runtime panic")
         else->IOException("Native media response rejected")
     }
     private fun packet(spec:DataSpec):ByteArray{

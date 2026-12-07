@@ -103,12 +103,10 @@ internal object PlanRMediaTransport {
         if(disposeNow)dispose(value)
     }
 
-    /** A factory is pinned at media-source creation. A direct diagnostic restart
-     * explicitly rebinds its own source after stop; unrelated sources cannot
-     * inherit an experimental transport merely because a trial changes. */
+    /** Immutable factory identity, including direct diagnostic restarts.
+     * A stopped asynchronous loader cannot inherit its replacement's trial. */
     class SourceSession {
-        @Volatile private var owner=PlanRProduction.current
-        fun rebindForRestart(){owner=PlanRProduction.current}
+        private val owner=PlanRProduction.current
         fun trial()=PlanRProduction.mediaTrial(owner)
     }
     fun factory(userAgent:String,headers:Map<String,String> = emptyMap(),session:SourceSession=SourceSession()):DataSource.Factory{

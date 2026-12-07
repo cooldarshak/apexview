@@ -42,6 +42,9 @@ class PitwallTlsAndroidTest {
     }
 
     @Test fun realAndroidKeyStoreMutualTlsAndPinnedMediaOnBothVersions() {
+        // Native client regressions use only a closed loopback port, no
+        // external media, credentials or changes to TLS trust.
+        app.apexview.NativePlanRTransportRegression.verify()
         val prefix = "pitwall_tls_test_" + UUID.randomUUID()
         val aliases = listOf(prefix + "_phone", prefix + "_tv", prefix + "_wrong")
         val worker = Executors.newSingleThreadExecutor()

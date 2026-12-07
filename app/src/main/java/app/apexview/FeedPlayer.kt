@@ -270,7 +270,7 @@ class FeedPlayer(
     private var archiveProgrammeLabel: String? = null
     private var archiveCaptionSelected by mutableStateOf(false)
     internal val captionOutputReady: Boolean get() = archiveVodSession == null || archiveCaptionSelected
-    private val planRMediaSession=PlanRMediaTransport.SourceSession()
+    private lateinit var directSources: () -> androidx.media3.exoplayer.source.MediaSource.Factory
     private lateinit var archiveAudioSources: () -> DefaultMediaSourceFactory
     internal val isArchiveVodPlayback: Boolean get() = archiveVodSession != null
     internal val archiveSceneLabels: List<String> get() = archiveVodSession?.sourceLabels.orEmpty()
@@ -500,10 +500,12 @@ class FeedPlayer(
     internal var planRFirstFrameAtMs=0L
         private set
     internal fun restartForPlanR(positionMs:Long) {
+        // Stop the old source, then construct a new immutable transport owner.
+        // The same player, DRM manager, track selector, allocator and surface
+        // remain in use. Old asynchronous opens cannot adopt the new profile.
         player.stop()
-        planRMediaSession.rebindForRestart()
-        firstFrameRendered=false
-        seekFromControls(positionMs)
+        firstFrameRendered=false;error=null;problem=null
+        player.setMediaSource(directSources().createMediaSource(originalMediaItem),positionMs.coerceAtLeast(0L))
         player.prepare()
         player.playWhenReady=true
     }
@@ -606,8 +608,6 @@ class FeedPlayer(
             .setAllowCrossProtocolRedirects(false)
 
         MediaOriginRecovery.configure(context.applicationContext)
-        val recoveryMedia = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent,session=planRMediaSession))
-        val directMedia=mediaSourceDecorator?.invoke(recoveryMedia)?:recoveryMedia
         val licenseCallback = HttpMediaDrmCallback(stream.licenseUrl, http).apply {
             setKeyRequestProperty("ascendontoken", ascendon)
             setKeyRequestProperty("entitlementtoken", entitlement)
@@ -649,6 +649,9 @@ class FeedPlayer(
         // Observe bounded init metadata for registered F1 feeds so an already-playing feed can
         // be compared later. Capture media-fragment metadata only for the two user-selected feeds.
         // The byte stream passed to Media3, Widevine and the decoder is unchanged.
+        directSources = {
+        val recoveryMedia = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent))
+        val directMedia=mediaSourceDecorator?.invoke(recoveryMedia)?:recoveryMedia
         val mediaDataSourceFactory: DataSource.Factory = if (stream.allowHevcProfileProbe) {
             DataSource.Factory {
                 CmafMetadataInspectingDataSource(
@@ -681,9 +684,11 @@ class FeedPlayer(
         } else {
             directMedia
         }
-        val sources = sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager }
+        sourceAllocations.factory(DefaultMediaSourceFactory(mediaDataSourceFactory).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext)),
             Media3SourceAllocationLedger.Kind.SOURCE_MIXED)
+        }
+        val sources=directSources()
         // Each newly installed archive owns its audio/caption transport; old
         // children retain their original factory during decoder handoff.
         archiveAudioSources = {

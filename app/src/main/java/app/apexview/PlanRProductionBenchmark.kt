@@ -244,11 +244,13 @@ internal object PlanRProductionBenchmark {
                 app.decoderMode.name!="SINGLE"||signature(app)!=identity||(!allowPaused&&!app.playing))
                 throw Stopped("Playback, workload or diagnostics changed")
         }
-        suspend fun awaitReady(limit:Long,description:String,predicate:()->Boolean){
+        suspend fun awaitReady(limit:Long,description:String,failOnPlayerError:Boolean=false,predicate:()->Boolean){
             val end=SystemClock.elapsedRealtime()+limit
             while(true){
                 guard()
                 if(predicate())return
+                if(failOnPlayerError&&!app.planRPreparationActive&&app.benchmarkPlaybackOwner?.player?.playerError!=null)
+                    throw StageTimeout("Playback error during $description")
                 if(SystemClock.elapsedRealtime()>=end)throw StageTimeout(description)
                 app.chromeVisible=false
                 delay(40)
@@ -290,14 +292,14 @@ internal object PlanRProductionBenchmark {
         }
         var baselineRoute:String?=null
         var baselineQualified=false
+        var completedProfiles=0
         try{
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
             for((index,mode) in modes.withIndex()){
                 guard()
                 status="${index+1}/${modes.size}: ${mode.title}"
-                if(initialFeeds>1&&mode!=PlanRProductionProfile.STANDARD&&!mode.transportTrial&&
-                    mode!=PlanRProductionProfile.NO_EARLY_INSPECTION&&
+                if(initialFeeds>1&&mode.requiresFiniteClear&&
                     app.benchmarkPlaybackOwner?.archiveSceneSession==null){
                     publish(JSONObject().put("profile",mode.name).put("result","INAPPLICABLE")
                         .put("reason","Requires the verified finite clear archive compositor"))
@@ -335,7 +337,7 @@ internal object PlanRProductionBenchmark {
                 try{
                     check(app.restartPlanRPlayback(anchor)){"Playback restart not admitted"}
                     app.chromeVisible=false
-                    awaitReady(60_000L,"Real playback restart did not produce a new frame"){
+                    awaitReady(60_000L,"Real playback restart did not produce a new frame",failOnPlayerError=true){
                         val owner=app.benchmarkPlaybackOwner
                         owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
                             owner.planRFirstFrameAtMs>=started&&app.observedActiveVideoDecoders==1&&
@@ -485,7 +487,7 @@ internal object PlanRProductionBenchmark {
                     val seekDispatch=app.benchmarkSeekDispatch
                     val seekTarget=(anchor+15_000L).coerceAtMost(app.durationMs-1_000L)
                     app.seekTo(seekTarget);app.chromeVisible=false
-                    awaitReady(45_000L,"Replay seek did not become ready"){
+                    awaitReady(45_000L,"Replay seek did not become ready",failOnPlayerError=true){
                         val active=app.benchmarkPlaybackOwner
                         app.benchmarkSeekDispatch>seekDispatch&&!app.benchmarkSeekPending&&!app.planRPreparationActive&&
                             active?.player?.isPlaying==true&&app.castFramePositionMs in (seekTarget-1_000L)..(seekTarget+10_000L)
@@ -497,7 +499,7 @@ internal object PlanRProductionBenchmark {
                     delay(300);guard(allowPaused=true)
                     val resumeStart=SystemClock.elapsedRealtime()
                     app.togglePlay();pausedByRunner=false
-                    awaitReady(15_000L,"Buffered resume did not become ready"){
+                    awaitReady(15_000L,"Buffered resume did not become ready",failOnPlayerError=true){
                         app.benchmarkPlaybackOwner?.player?.isPlaying==true
                     }
                     val resumeReady=SystemClock.elapsedRealtime()-resumeStart
@@ -505,8 +507,9 @@ internal object PlanRProductionBenchmark {
                     row.put("transitionStatus","COMPLETED")
                         .put("afterSeekResumeNetwork",trial.snapshot())
                     if(mode==PlanRProductionProfile.STANDARD)
-                        baselineQualified=result=="MEASURED"
+                        baselineQualified=result=="MEASURED"||result=="MEASURED_STARTUP_ONLY"
                     publish(row.put("result",result))
+                    completedProfiles++
                 }catch(error:Exception){
                     val incompleteOverlays=overlayWindow?.let{PlanROverlayEvidence.end(it)}
                     overlayWindow=null
@@ -534,7 +537,7 @@ internal object PlanRProductionBenchmark {
                     if(pausedByRunner&&!app.playing){app.togglePlay();pausedByRunner=false}
                     awaitReady(60_000L,"Previous stage did not retire safely"){!app.planRPreparationActive}
                     check(app.restartPlanRPlayback(anchor)){"Standard recovery restart not admitted"}
-                    awaitReady(60_000L,"Standard playback recovery failed"){
+                    awaitReady(60_000L,"Standard playback recovery failed",failOnPlayerError=true){
                         val owner=app.benchmarkPlaybackOwner
                         owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
                             app.observedActiveVideoDecoders==1&&app.castFramePositionMs in (anchor-1000L)..(anchor+60_000L)
@@ -544,6 +547,7 @@ internal object PlanRProductionBenchmark {
                 }
             }
             completedNormally=true
+            if(completedProfiles<modes.size)finish="COMPLETE_WITH_UNAVAILABLE_OR_INCOMPLETE_PROFILES"
         }catch(stopped:Stopped){finish="PARTIAL: "+stopped.message.orEmpty()}
         catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
         catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
@@ -556,6 +560,7 @@ internal object PlanRProductionBenchmark {
                 rows.put(JSONObject().put("profile",mode.name).put("result","NOT_RUN").put("reason",finish))
             }
             report.put("result",finish).put("requestedProfiles",modes.size).put("reportedProfiles",rows.length())
+                .put("completedPlaybackAndTransitions",completedProfiles)
             status=finish
             DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
             withContext(NonCancellable+Dispatchers.IO){

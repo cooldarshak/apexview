@@ -2,7 +2,8 @@
 use crate::bmff::Reader;
 use reqwest::{Client,Response,Version,Url,Certificate};
 use reqwest::header::{HeaderMap,HeaderName,HeaderValue,ACCEPT_ENCODING,RANGE,CONTENT_LENGTH,CONTENT_RANGE,CONTENT_ENCODING};
-use std::{collections::HashMap,sync::{Arc,Mutex,OnceLock},time::Duration};
+use std::{collections::HashMap,sync::{Arc,Condvar,Mutex,OnceLock},time::{Duration,Instant}};
+use std::panic::{catch_unwind,AssertUnwindSafe};
 use sha2::{Digest,Sha256};
 
 const MAX_CONFIG:usize=1024*1024;
@@ -16,6 +17,8 @@ const BUSY:i64=-4;
 const EOF:i64=-5;
 const CANCELLED:i64=-6;
 const CLIENT_MISSING:i64=-7;
+const PANIC:i64=-8;
+const ADMISSION_WAIT:Duration=Duration::from_millis(1500);
 type Result<T>=std::result::Result<T,i64>;
 
 struct State{
@@ -31,6 +34,7 @@ struct Body{
     remaining:Option<u64>,
 }
 static STATE:OnceLock<Mutex<State>>=OnceLock::new();
+static SLOT_READY:Condvar=Condvar::new();
 static RUNTIME:OnceLock<Option<tokio::runtime::Runtime>>=OnceLock::new();
 fn state()->&'static Mutex<State>{
     STATE.get_or_init(||Mutex::new(State{serial:0,client:None,active:HashMap::new()}))
@@ -109,9 +113,10 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     let rt=runtime()?;
     let _guard=rt.enter();
     let client=builder.build().map_err(request_error)?;
-    state().lock().map_err(|_|IO)?.client=Some((mode,hash,client));Ok(())
+    state().lock().map_err(|_|IO)?.client=Some((mode,hash,client));
+    SLOT_READY.notify_all();Ok(())
 }
-pub(crate) fn retire(){if let Ok(mut s)=state().lock(){s.client=None;}}
+pub(crate) fn retire(){if let Ok(mut s)=state().lock(){s.client=None;SLOT_READY.notify_all();}}
 fn decode_request(packet:&[u8])->Result<(Url,HeaderMap)>{
     if packet.len()>MAX_REQUEST{return Err(INVALID);}
     let mut reader=Reader::new(packet);
@@ -172,7 +177,10 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
         };
         request=request.header(RANGE,range);
     }
-    let response=interruptible(request.send(),cancelled)?;
+    // reqwest 0.12.28 constructs its read-timeout Sleep in send(),
+    // before the returned future is polled. Defer construction into the
+    // Tokio runtime: calling send() on the JNI loader thread panics.
+    let response=interruptible(async move {request.send().await},cancelled)?;
     let status=response.status().as_u16();
     let remaining=if head{Some(0)}else{strict_range(&response,start,length)?};
     let mut metadata=Vec::new();
@@ -186,21 +194,49 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
     for (name,value) in response.headers(){append(&mut metadata,name.as_str().as_bytes())?;append(&mut metadata,value.as_bytes())?;}
     Ok(Body{response,metadata,pending:Vec::new(),offset:0,remaining})
 }
-pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,cancelled:impl FnMut()->bool)->Result<i64>{
-    if start<0||length==0||length< -1{return Err(INVALID);}
-    let (id,client)={
-        let mut s=state().lock().map_err(|_|IO)?;
-        if s.active.len()>=MAX_SESSIONS{return Err(BUSY);}
-        let client=s.client.as_ref().filter(|(m,_,_)|*m==mode).ok_or(CLIENT_MISSING)?.2.clone();
-        let id=s.serial.checked_add(1).ok_or(INVALID)?;
-        s.serial=id;s.active.insert(id,None);(id,client)
-    };
-    let result=make_body(client,mode,packet,head,start as u64,u64::try_from(length).ok(),cancelled);
-    let mut s=state().lock().map_err(|_|IO)?;
-    match result{
-        Ok(body)=>{let slot=s.active.get_mut(&id).ok_or(INVALID)?;*slot=Some(Arc::new(Mutex::new(body)));Ok(id)}
-        Err(e)=>{s.active.remove(&id);Err(e)}
+// A reserved slot must retire even on unwind, early validation failure,
+// timeout, cancellation or failure after response creation. An unfinished
+// reservation is never visible as an opened media body.
+struct Reservation {id:i64,committed:bool}
+impl Drop for Reservation{
+    fn drop(&mut self){
+        if !self.committed {
+            if let Ok(mut s)=state().lock(){s.active.remove(&self.id);}
+            SLOT_READY.notify_all();
+        }
     }
+}
+fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Client)>{
+    let deadline=Instant::now()+ADMISSION_WAIT;
+    loop{
+        // JNI cancellation callback runs outside the registry mutex.
+        if cancelled(){return Err(CANCELLED);}
+        let mut s=state().lock().map_err(|_|IO)?;
+        let client=s.client.as_ref().filter(|(m,_,_)|*m==mode).ok_or(CLIENT_MISSING)?.2.clone();
+        if s.active.len()<MAX_SESSIONS {
+            let id=s.serial.checked_add(1).ok_or(INVALID)?;
+            s.serial=id;s.active.insert(id,None);
+            return Ok((Reservation{id,committed:false},client));
+        }
+        let remaining=deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero(){return Err(BUSY);}
+        let (guard,_)=SLOT_READY.wait_timeout(s,remaining.min(Duration::from_millis(20))).map_err(|_|IO)?;
+        drop(guard);
+    }
+}
+pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,mut cancelled:impl FnMut()->bool)->Result<i64>{
+    if start<0||length==0||length< -1{return Err(INVALID);}
+    let (mut reservation,client)=reserve(mode,&mut cancelled)?;
+    let response=catch_unwind(AssertUnwindSafe(||make_body(client,mode,packet,head,start as u64,
+        u64::try_from(length).ok(),&mut cancelled))).map_err(|_|PANIC)??;
+    if cancelled(){return Err(CANCELLED);}
+    {
+        let mut s=state().lock().map_err(|_|IO)?;
+        let slot=s.active.get_mut(&reservation.id).ok_or(INVALID)?;
+        *slot=Some(Arc::new(Mutex::new(response)));
+    }
+    reservation.committed=true;
+    Ok(reservation.id)
 }
 fn body(id:i64)->Result<Arc<Mutex<Body>>>{
     state().lock().map_err(|_|IO)?.active.get(&id).and_then(|x|x.clone()).ok_or(INVALID)
@@ -218,7 +254,7 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
     if b.remaining==Some(0){return Err(EOF);}
     while b.offset==b.pending.len(){
         b.pending.fill(0);b.pending.clear();b.offset=0;
-        let chunk=interruptible(b.response.chunk(),&mut cancelled)?;
+        let chunk=interruptible(async {b.response.chunk().await},&mut cancelled)?;
         match chunk{
             Some(bytes) if bytes.is_empty()=>continue,
             Some(bytes)=>{
@@ -236,6 +272,7 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
 }
 pub(crate) fn close(id:i64)->bool{
     let owned=match state().lock(){Ok(mut s)=>s.active.remove(&id),Err(_)=>return false};
+    SLOT_READY.notify_all();
     if let Some(Some(owner))=owned{
         match owner.lock(){Ok(mut b)=>{b.pending.fill(0);b.metadata.fill(0);},Err(_)=>return false}
     }

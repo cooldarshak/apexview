@@ -25,6 +25,9 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
 
     val rustProtocol:Int get()=when(this){RUST_HTTP1->1;RUST_HTTP2->2;RUST_HTTP3->3;else->0}
     val transportTrial:Boolean get()=this==HTTP1||this==HTTP2||this==HTTP3||rustProtocol>0
+    /** Rolling/protected prefix work is supported; finite-clear-only trials
+     * must not claim a result on a different backend. */
+    val requiresFiniteClear:Boolean get()=this in setOf(NO_PREFETCH,NO_REUSE,SOURCE_ORDER,FULL_RUST_PROOF,RANGE_2,RANGE_4)
 }
 
 internal object PlanRProduction {
