@@ -48,8 +48,10 @@ class ArchivePreparedHandoffTest {
         slot.install(2, 0, lease())
         assertEquals(1, closed)
         assertNull(slot.take(1, 0))
-        assertEquals(2, closed)
+        assertEquals(1, closed)
+        assertTrue(slot.matches(2, 0))
         slot.install(2, 0, lease())
+        assertEquals(2, closed)
         assertNull(slot.take(2, 1))
         slot.install(2, 1, lease())
         now = 50

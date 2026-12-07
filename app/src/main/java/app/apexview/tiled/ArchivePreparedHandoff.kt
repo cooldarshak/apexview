@@ -23,10 +23,13 @@ internal class ArchivePreparedHandoff(private val nowMs: () -> Long, private val
     fun take(number: Int, epoch: Long): ArchiveFragmentLease? {
         expire()
         val current = entry ?: return null
-        if (current.epoch != epoch || current.number != number) {
+        if (current.epoch != epoch) {
             clear()
             return null
         }
+        // Media3 may ask for an adjacent segment before the pinned target.
+        // Keep the exact target lease until its own read, expiry or new epoch.
+        if (current.number != number) return null
         entry = null
         return current.lease
     }

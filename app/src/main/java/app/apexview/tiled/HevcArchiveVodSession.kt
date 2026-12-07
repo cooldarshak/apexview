@@ -53,7 +53,8 @@ internal class HevcArchiveVodSession(
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
                 val initializationMap: HlsMediaPlaylist.Segment)
-    private data class Group(val startUs: Long, val durationUs: Long, val indexes: List<Int>)
+    private data class Group(val startUs: Long, val durationUs: Long, val indexes: List<Int>,
+                             val partIndex: Int? = null)
     internal data class TrackOffers(val stableAudioUris: Set<Uri>, val captions: Map<String, ArchiveCaptionSource>)
     internal data class ProgrammeOffer(val stableAudio: Uri?, val captions: ArchiveCaptionSource?)
     @Volatile private var preparedTracks = TrackOffers(stableAudioUris.toSet(), captionSources.toMap())
@@ -99,7 +100,17 @@ internal class HevcArchiveVodSession(
     private data class SourceInput(val label: String, val playlist: HlsMediaPlaylist,
                                    val format: Format?, val initializationMap: HlsMediaPlaylist.Segment)
 
-    private val groups = align(inputs, clockLabel)
+    // The actual-media progressive profile may consume explicitly advertised
+    // independently decodable units. Ordinary playback remains on the proven
+    // whole-segment route until the part route is physically qualified.
+    private val groups = align(inputs, clockLabel, requireNativeOutput && inputs.size > 1 &&
+        app.apexview.PlanRProduction.current?.profile == app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE)
+
+    private fun sourceUnit(number: Int, index: Int): HlsMediaPlaylist.SegmentBase {
+        val group = groups[number]
+        val parent = sourceInputs[index].playlist.segments[group.indexes[index]]
+        return group.partIndex?.let { parent.parts[it] } ?: parent
+    }
     // Re-parse each exact owned initialization ONCE, not once per 5.76-second segment.
     // The initial read also checks that these immutable reports correspond to the bytes we own.
     private val validatedInitializations = inputs.map { input -> CmafBoxInspector.inspect(input.initialization).also {
@@ -660,6 +671,9 @@ internal class HevcArchiveVodSession(
         require(!parsed.dynamic && parsed.periodCount == 1) { "Archive MPD must have one finite period" }
         synchronized(cacheLock) { checkOpen(); validatedStaticManifest = parsed }
         startupStage("STATIC_MPD_VALIDATED")
+        if (app.apexview.DiagnosticLogs.recording)
+            android.util.Log.i("PitwallPlanS", "S37_PART_TIMELINE units=${groups.size} advertisedPartUnits=${groups.count { it.partIndex != null }} " +
+                "scope=SELECTED_AUTHORIZED_FINITE_HLS_PARTS completeNativeProof=MANDATORY")
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_PREPARED feeds=${sourceInputs.size} segments=$segmentCount " +
             "sourceHeight=$selectedHeight output=${width}x$height probe=$probe fullFrames=true clock=ONE_PLAYER " +
             "probeReadyMs=$mediaReadyMs preparedMs=${(System.nanoTime() - started) / 1_000_000L} " +
@@ -998,6 +1012,21 @@ internal class HevcArchiveVodSession(
                 require(report.errors.isEmpty()) { "Invalid source CMAF fragment" }
                 report.fragments.single()
             }
+            if (groups[number].partIndex != null) {
+                val candidates = inspected.mapIndexed { i, fragment ->
+                    HevcClearCmafGridComposer.rapCandidates(batches.single()[i], fragment, validatedInitializations[i])
+                }
+                require(PlanSRapEvidence.hasAlignedInitialIdr(candidates)) {
+                    "Advertised HLS part lacks independently aligned IDR proof"
+                }
+                inspected.forEach { fragment ->
+                    val scale = requireNotNull(fragment.timescale)
+                    val expected = scaleUs(groups[number].durationUs, scale)
+                    require(abs(requireNotNull(fragment.totalDurationTicks) - expected) <= 1L) {
+                        "Advertised HLS part duration disagrees with its CMAF samples"
+                    }
+                }
+            }
             val preflightInspectMs = fetched.sumOf { it.inspectMs }
             val rapNow = android.os.SystemClock.elapsedRealtime()
             if (app.apexview.DiagnosticLogs.recording &&
@@ -1304,6 +1333,10 @@ internal class HevcArchiveVodSession(
                     cache.size to cache.bytesRetained
                     }
                 }
+                if (groups[number].partIndex != null && produced.nativeEpoch != null)
+                    android.util.Log.i("PitwallPlanS", "S37_PART_PLAYABLE_NATIVE atlasSession=$atlasDiagnosticSession " +
+                        "unit=$number part=${groups[number].partIndex} durationUs=${groups[number].durationUs} " +
+                        "parentRequestIssued=false proof=ALIGNED_IDR_AND_NATIVE_OUTPUT scope=CACHE_PUBLICATION_NOT_SCANOUT")
                 // The counter proves accepted cache publication, not merely a
                 // native worker completion subsequently rejected by the epoch.
                 if (produced.nativeIndependent)
@@ -1415,17 +1448,17 @@ internal class HevcArchiveVodSession(
             "worker=${if (lane === prefetchFetchers) "PREFETCH" else "PLAYBACK"} " +
             "waitMs=${(System.nanoTime() - fetchStartedNs) / 1_000_000L} queued=${lane.queue.size} active=${lane.activeCount}")
         val discontinuities = sourceInputs.mapIndexed { i, input ->
-            val segment = input.playlist.segments[groups[number].indexes[i]]
+            val segment = sourceUnit(number, i)
             input.playlist.discontinuitySequence + segment.relativeDiscontinuitySequence
         }
         require(discontinuities.distinct().size == 1) {
             "Archive segment $number crosses incompatible feed discontinuities"
         }
         require(sourceInputs.indices.all { i ->
-            abs(sourceInputs[i].playlist.segments[groups[number].indexes[i]].durationUs - groups[number].durationUs) <= 1_000L
+            abs(sourceUnit(number, i).durationUs - groups[number].durationUs) <= 1_000L
         }) { "Archive segment $number has incompatible source durations" }
         val order=if(planRTrial?.profile==app.apexview.PlanRProductionProfile.SOURCE_ORDER)sourceInputs.indices.toList() else fetchOrder.order(
-            LongArray(sourceInputs.size){i->sourceInputs[i].playlist.segments[groups[number].indexes[i]].byteRangeLength},
+            LongArray(sourceInputs.size){i->sourceUnit(number, i).byteRangeLength},
             IntArray(sourceInputs.size){i->sourceInputs[i].format?.bitrate?:0},groups[number].durationUs)
         for(i in order){
             val input=sourceInputs[i]
@@ -1433,7 +1466,7 @@ internal class HevcArchiveVodSession(
             batch.submit(i) {
             queueMs[i] = (System.nanoTime() - enqueuedNs) / 1_000_000L
             checkOpen()
-            val segment = input.playlist.segments[groups[number].indexes[i]]
+            val segment = sourceUnit(number, i)
             require(!segment.hasGapTag && segment.fullSegmentEncryptionKeyUri == null) { "Unsupported HLS gap or full-segment encryption" }
             val map = requireNotNull(segment.initializationSegment) { "Archive segment has no CMAF map" }
             require(map.fullSegmentEncryptionKeyUri == null) { "Encrypted HLS initialization is unsupported" }
@@ -1755,13 +1788,13 @@ internal class HevcArchiveVodSession(
         val MANIFEST_URI: Uri = Uri.parse("apexview-archive:///manifest.mpd")
         private fun scaleUs(us: Long, scale: Long): Long = scaleHevcMicrosToTicks(us, scale)
 
-        private fun align(inputs: List<Input>, clockLabel: String): List<Group> {
+        private fun align(inputs: List<Input>, clockLabel: String, allowParts: Boolean): List<Group> {
             require(inputs.isNotEmpty())
             val clock = inputs.firstOrNull { it.label == clockLabel } ?: inputs.first()
             val usePdt = inputs.all { it.playlist.hasProgramDateTime }
             val offsets = inputs.map { if (usePdt) it.playlist.startTimeUs - clock.playlist.startTimeUs else 0L }
             val starts = inputs.mapIndexed { i, input -> input.playlist.segments.map { it.relativeStartTimeUs + offsets[i] } }
-            return clock.playlist.segments.mapNotNull { reference ->
+            val parents = clock.playlist.segments.mapNotNull { reference ->
                 val indexes = inputs.indices.map { i ->
                     val found = starts[i].binarySearch(reference.relativeStartTimeUs)
                     if (found >= 0) found else {
@@ -1780,6 +1813,53 @@ internal class HevcArchiveVodSession(
                 require(groups.first().startUs == 0L) { "Archive feeds do not share the audio timeline's beginning" }
                 groups.zipWithNext().forEach { (a, b) -> require(abs(a.startUs + a.durationUs - b.startUs) <= 1_000L) { "Archive timeline has a feed coverage gap" } }
             }
+            if (!allowParts || inputs.any { !it.playlist.hasEndTag || it.playlist.protectionSchemes != null } ||
+                parents.size > 8192) return parents
+            val result = ArrayList<Group>(parents.size)
+            for (parent in parents) {
+                val metadata = inputs.mapIndexed { i, input ->
+                    val segment = input.playlist.segments[parent.indexes[i]]
+                    val parts = segment.parts
+                    if (parts.size !in 2..64) emptyList() else {
+                        // Duplicate URI is valid only with separate, explicit
+                        // nonoverlapping ranges; never interpret the full parent
+                        // resource as a smaller advertised part.
+                        val extents = parts.groupBy { it.url }
+                        parts.map { part ->
+                            val peers = extents.getValue(part.url)
+                            val ranged = part.byteRangeLength > 0L && part.byteRangeOffset >= 0L &&
+                                part.byteRangeOffset <= Long.MAX_VALUE - part.byteRangeLength
+                            val parentRange = segment.byteRangeLength > 0L && segment.byteRangeOffset >= 0L &&
+                                segment.byteRangeOffset <= Long.MAX_VALUE - segment.byteRangeLength
+                            val distinct = (part.url != segment.url || ranged && parentRange &&
+                                part.byteRangeLength < segment.byteRangeLength &&
+                                part.byteRangeOffset >= segment.byteRangeOffset &&
+                                part.byteRangeOffset + part.byteRangeLength <= segment.byteRangeOffset + segment.byteRangeLength) &&
+                                (peers.size == 1 || ranged && peers.all { other ->
+                                    other === part || other.byteRangeLength > 0L && other.byteRangeOffset >= 0L &&
+                                        other.byteRangeOffset <= Long.MAX_VALUE-other.byteRangeLength &&
+                                        (part.byteRangeOffset + part.byteRangeLength <= other.byteRangeOffset ||
+                                            other.byteRangeOffset + other.byteRangeLength <= part.byteRangeOffset)
+                                })
+                            val map = part.initializationSegment
+                            PlanSIndependentParts.Part(part.relativeStartTimeUs + offsets[i], part.durationUs,
+                                part.isIndependent, part.isPreload, part.hasGapTag || segment.hasGapTag ||
+                                    part.relativeDiscontinuitySequence != segment.relativeDiscontinuitySequence,
+                                map != null && part.drmInitData == null && part.fullSegmentEncryptionKeyUri == null &&
+                                    segment.drmInitData == null && segment.fullSegmentEncryptionKeyUri == null &&
+                                    map.drmInitData == null && map.fullSegmentEncryptionKeyUri == null,
+                                distinct)
+                        }
+                    }
+                }
+                val units = PlanSIndependentParts.plan(parent.startUs,parent.durationUs,metadata)
+                if (units == null) result += parent
+                else units.forEachIndexed { index, unit ->
+                    result += Group(unit.startUs, unit.durationUs, parent.indexes, index)
+                }
+                if (result.size > 8192) return parents
+            }
+            return result
         }
     }
 }

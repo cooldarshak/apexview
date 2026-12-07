@@ -20,6 +20,11 @@ internal object PlanSRapEvidence {
         Key(candidate.index, ratio(Math.subtractExact(candidate.dts, source.baseDts), source.scale),
             ratio(Math.subtractExact(candidate.pts, source.baseDts), source.scale))
     }.toSet()
+    fun hasAlignedInitialIdr(sources: List<Source>): Boolean =
+        sources.isNotEmpty() && sources.map(::keys).reduce { a, b -> a.intersect(b) }.any {
+            it.index == 0 && it.dts.n == 0L
+        }
+
     fun describe(sources: List<Source>): String {
         require(sources.isNotEmpty())
         val aligned = sources.map(::keys).reduce { a, b -> a.intersect(b) }

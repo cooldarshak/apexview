@@ -43,10 +43,16 @@ internal class ClearCmafArchiveComposition(
         }
         checkCurrent()
         require(transferSource == null || feeds.all { it.mediaFragments.size == 1 })
-        val source = CmafBoxInspector.inspect(feeds.first().initializationSegment)
+        val reports = feeds.map { feed -> CmafBoxInspector.inspect(feed.initializationSegment).also {
+            require(it.errors.isEmpty() && it.tracks.size == 1 && !it.tracks.single().encrypted)
+        } }
+        val source = reports.first()
         val track = source.tracks.single { it.handler == "vide" }
         require(!track.encrypted) { "Clear runtime rejects encrypted source tracks" }
-        val fragment = CmafBoxInspector.inspect(feeds.first().mediaFragments.first(), source).fragments.single()
+        val firstInspected = HevcClearCmafGridComposer.InspectedMedia.inspect(feeds.first().mediaFragments.first(),source)
+        val fragment = firstInspected.reportFor(feeds.first().mediaFragments.first(),source).also {
+            require(it.errors.isEmpty())
+        }.fragments.single()
         val timescale = requireNotNull(track.timescale)
         val sampleDuration = fragment.sampleTimings.map { requireNotNull(it.durationTicks) }.distinct().single()
         val (frameRateNumerator, frameRateDenominator) = reducePositiveHevcFrameRate(timescale, sampleDuration)
@@ -58,18 +64,26 @@ internal class ClearCmafArchiveComposition(
         } else sps.height
         // A partial bottom CTB cannot become an interior row without changing CABAC data.
         // Keep those feeds in one row; genuinely full source tiles can use the 2x2 grid.
-        val atlas = if (fullPictures) requireNotNull(HevcArchiveAtlasPlan.choose(feeds.size, sps.width, sps.height, 4096, 2160)) {
+        val sourceSets = reports.map { report -> requireNotNull(report.tracks.single().hevcConfiguration).let {
+            HevcMixedArchiveAtlasPlan.Source(it.vps.single(),it.sps.single(),it.pps.single())
+        } }
+        val mixed = if (fullPictures && sourceSets.any { it.sps.width != sps.width || it.sps.height != sps.height ||
+                it.pps.tileColumnWidthsInCtbs != pps.tileColumnWidthsInCtbs ||
+                it.pps.tileRowHeightsInCtbs != pps.tileRowHeightsInCtbs }) {
+            requireNotNull(HevcMixedArchiveAtlasPlan.choose(sourceSets,4096,HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) { w,h ->
+                HevcArchiveDecoderCapability.supportsClearAtlas(w,h,timescale.toDouble()/sampleDuration)
+            }) { "Rolling clear sources have incompatible mixed atlas geometry" }
+        } else null
+        val atlas = if (fullPictures && mixed == null) requireNotNull(HevcArchiveAtlasPlan.choose(feeds.size, sps.width, sps.height, 4096, 2160)) {
             "Complete clear source pictures exceed the HD TV atlas limit"
         } else null
         val sourceColumns = if (pps.tilesEnabled) pps.numTileColumns else 1
         val sourceRows = if (pps.tilesEnabled) pps.numTileRows else 1
-        val columns = atlas?.columns ?: if (feeds.size == 4 && sourceCellHeight % sps.ctbSize == 0) 2 else feeds.size
-        val rows = atlas?.rows ?: feeds.size / columns
+        val columns = mixed?.grid?.columns?.coerceAtMost(feeds.size) ?: atlas?.columns ?: if (feeds.size == 4 && sourceCellHeight % sps.ctbSize == 0) 2 else feeds.size
+        val rows = mixed?.grid?.rows ?: atlas?.rows ?: feeds.size / columns
         val nextGeometry = if (fullPictures) {
-            val sourceSps = feeds.map { feed ->
-                requireNotNull(CmafBoxInspector.inspect(feed.initializationSegment).tracks.single().hevcConfiguration).sps.single()
-            }
-            val rects = if (sourceSps.any { it.displayWidth != sps.displayWidth || it.displayHeight != sps.displayHeight ||
+            val sourceSps = sourceSets.map { it.sps }
+            val rects = mixed?.sourceRects ?: if (sourceSps.any { it.displayWidth != sps.displayWidth || it.displayHeight != sps.displayHeight ||
                     it.conformanceWindowLeft != 0 || it.conformanceWindowTop != 0 }) {
                 sourceSps.mapIndexed { i, actual ->
                     HevcMixedArchiveAtlasPlan.visibleRect((i % columns) * sps.width, (i / columns) * sps.height, actual)
@@ -85,8 +99,8 @@ internal class ClearCmafArchiveComposition(
             feed.copy(mediaFragments = (if (independentlyDecodable) emptyList() else sourceHistory[feed.label].orEmpty()) + feed.mediaFragments)
         }
         val request = HevcClearCmafGridComposer.Request(
-            composingFeeds, HevcOutputGridDimensions(columns * (if (fullPictures) sourceColumns else 1), rows * (if (fullPictures) sourceRows else 1)),
-            if (fullPictures) (0 until columns * rows).flatMap { slot ->
+            composingFeeds, mixed?.grid ?: HevcOutputGridDimensions(columns * (if (fullPictures) sourceColumns else 1), rows * (if (fullPictures) sourceRows else 1)),
+            mixed?.cells ?: if (fullPictures) (0 until columns * rows).flatMap { slot ->
                 (0 until sourceRows).flatMap { y -> (0 until sourceColumns).map { x ->
                     HevcTizenGridComposer.CellSelection(minOf(slot, feeds.lastIndex), y * sourceColumns + x,
                         (slot % columns) * sourceColumns + x, (slot / columns) * sourceRows + y)
@@ -108,11 +122,12 @@ internal class ClearCmafArchiveComposition(
             windowCount in 1..NativeClearArchiveJob.MAX_WINDOW &&
             request.feeds.all { it.mediaFragments.size == windowCount } && (productionNative || expectedInit != null)
         val produced = if (requested && nativeClear.candidate && eligible) {
-            val validated = request.copy(feeds = request.feeds.map { feed ->
-                val init = CmafBoxInspector.inspect(feed.initializationSegment)
+            val validated = request.copy(feeds = request.feeds.mapIndexed { index, feed ->
+                val init = reports[index]
                 feed.copy(validatedInitialization = init,
                     inspectedMedia = feed.mediaFragments.map { bytes ->
-                        HevcClearCmafGridComposer.InspectedMedia.inspect(bytes, init)
+                        if (index == 0 && bytes === feeds.first().mediaFragments.first()) firstInspected
+                        else HevcClearCmafGridComposer.InspectedMedia.inspect(bytes, init)
                     })
             })
             nativeClear.compose(validated, expectedInit, foreground = true,
@@ -144,24 +159,24 @@ internal class ClearCmafArchiveComposition(
         try {
         checkCurrent()
         check(!productionNative || produced.nativeEpoch != null) { "Production rolling clear output must be native" }
-        val initReport = CmafBoxInspector.inspect(output.initializationSegment)
+        val initReport = produced.verifiedInitialization ?: CmafBoxInspector.inspect(output.initializationSegment)
         require(initReport.errors.isEmpty())
         val outputTrack = initReport.tracks.single()
         output.mediaFragments.take(previous).forEach { it.fill(0) }
         val newFragments = if (nativeFragment != null) {
             check(previous == 0 && windowCount == 1 && output.mediaFragments.isEmpty())
-            val inspected = nativeFragment.inspect(initReport)
-            require(inspected.errors.isEmpty())
-            val metadata = inspected.fragments.single()
+            val metadata = produced.verifiedFragments?.single() ?: nativeFragment.inspect(initReport).also {
+                require(it.errors.isEmpty())
+            }.fragments.single()
             listOf(ProtectedHevcLiveComposition.OutputFragment(sequence, ByteArray(0), timescale,
                 requireNotNull(metadata.baseDecodeTimeTicks), requireNotNull(metadata.totalDurationTicks), metadata.sampleCount,
                 requireNotNull(outputTrack.width), requireNotNull(outputTrack.height), feeds.associate { it.label to 0L },
                 nativeMedia = nativeFragment))
         } else output.mediaFragments.drop(previous).mapIndexed { index, bytes ->
             checkCurrent()
-            val inspected = CmafBoxInspector.inspect(bytes, initReport)
-            require(inspected.errors.isEmpty())
-            val metadata = inspected.fragments.single()
+            val metadata = produced.verifiedFragments?.get(previous + index) ?: CmafBoxInspector.inspect(bytes, initReport).also {
+                require(it.errors.isEmpty())
+            }.fragments.single()
             val retained = HeapFragmentLease.take(bytes).also { newOwned += it }
             ProtectedHevcLiveComposition.OutputFragment(sequence + index, ByteArray(0), timescale,
                 requireNotNull(metadata.baseDecodeTimeTicks), requireNotNull(metadata.totalDurationTicks), metadata.sampleCount,

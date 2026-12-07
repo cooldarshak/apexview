@@ -15,6 +15,19 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_plan_s_independent_parts_are_native_and_authorized(self):
+        base = "app/src/main/java/app/apexview/"
+        session = contents(base + "tiled/HevcArchiveVodSession.kt")
+        rolling = contents(base + "tiled/ClearCmafArchiveComposition.kt")
+        bridge = contents(base + "tiled/NativeClearArchiveBridge.kt")
+        self.assertIn("PlanSIndependentParts.plan(parent.startUs,parent.durationUs,metadata)", session)
+        self.assertIn("PlanSRapEvidence.hasAlignedInitialIdr(candidates)", session)
+        self.assertIn("if (units == null) result += parent", session)
+        self.assertIn("parentRequestIssued=false", session)
+        self.assertIn("mixed?.cells ?: if (fullPictures)", rolling)
+        self.assertIn("produced.verifiedInitialization ?: CmafBoxInspector.inspect", rolling)
+        self.assertIn("if (requireNativeOutput) return", bridge.split("fun disable(",1)[1].split("fun invalidateForSeek",1)[0])
+
     def test_plan_s_actual_position_cache_and_first_read_fast_path(self):
         base = "app/src/main/java/app/apexview/"
         session = contents(base + "tiled/HevcArchiveVodSession.kt")

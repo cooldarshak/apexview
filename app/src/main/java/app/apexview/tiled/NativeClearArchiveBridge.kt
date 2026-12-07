@@ -127,6 +127,9 @@ internal class NativeClearArchiveBridge(
         synchronized(control) {
             val old = state
             if (old.closed) return
+            // Context-backed production is Rust-only. A preference or cast
+            // route change cannot silently turn it into a reference session.
+            if (requireNativeOutput) return
             state = State(old.epoch + 1, requested, reason = reason)
         }
         retireDisabled()

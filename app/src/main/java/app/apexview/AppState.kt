@@ -2366,7 +2366,10 @@ class AppState(
             session.frameRate)
     }
     private fun logStitchingEngine(path: NativeStitchingSelection.Path) {
-        val choice = NativeStitchingSelection.resolve(settings.nativeRustStitching,path)
+        // A production candidate is not yet a published Rust fragment.
+        // Do not report the JVM reference route for pending validation.
+        val choice = NativeStitchingSelection.Decision(true, NativeStitchingSelection.Route.NOT_PUBLISHED,
+            if (path == NativeStitchingSelection.Path.NON_COMPOSED) "NO_STITCHING_REQUIRED" else "AWAITING_NATIVE_PROOF")
         android.util.Log.i("ApexviewSingleDecoder",choice.diagnostic(path))
     }
 
