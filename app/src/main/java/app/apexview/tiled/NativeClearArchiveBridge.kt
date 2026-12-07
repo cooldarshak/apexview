@@ -85,6 +85,7 @@ internal class NativeClearArchiveBridge(
     private var verifiedGeometry: NativeClearArchiveJob.Geometry? = null
     private var verifiedRate: Pair<Int, Int>? = null
     private var verifiedTrack: Long = 0L
+    private val progressiveReuse = ProgressiveReuseGate()
     private var verifiedInputBytes=0
     private var verifiedOutputBytes=0
     // A single exact initialization certificate avoids reparsing the same
@@ -94,6 +95,7 @@ internal class NativeClearArchiveBridge(
     private val outputInspection = ExactInitializationInspection<CmafBoxInspector.Report>()
 
     private fun clearProof() {
+        progressiveReuse.reset()
         verifiedEpoch = -1
         verifiedWindowCount = 0
         verifiedInits.forEach { it.fill(0) }
@@ -329,8 +331,9 @@ internal class NativeClearArchiveBridge(
             val inputSize = NativeClearArchiveJob.windowSize(geometry, inits, media)
             val rate = request.frameRateNumerator to request.frameRateDenominator
             val trial = app.apexview.PlanRProduction.current
-            // Compare a network-prefix result to the ordinary complete
-            // native worker, not itself or a JVM reference.
+            // Qualify a completed network-prefix result against a separate
+            // native worker, never against itself or JVM stitching. Reuse
+            // only exact source owners after parity, with periodic rechecks.
             var progressive = streamed == null && trial?.profile == app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE && count == 1
             val cap = NativeClearArchiveJob.MAX_PACKET.toLong()
             // The actual native worker reports capacity exhaustion; growth
@@ -372,7 +375,25 @@ internal class NativeClearArchiveBridge(
             var filterRetry = false
             val started = System.nanoTime()
             val hardTimeout = if (retainMedia) maxOf(timeoutMs, MAX_ARCHIVE_WORKER_WAIT_MS) else timeoutMs
-            while (true) {
+            val matchingStream = streamed != null && count == 1 && trial === streamed.trial &&
+                streamed.epoch == selected.epoch && streamed.sequence == request.firstOutputSequenceNumber &&
+                streamed.track == request.outputTrackId && streamed.rate == rate &&
+                streamed.geometry == geometry && streamed.matchesSources(inits,media)
+            val exactPrior = prior != null && verifiedEpoch == selected.epoch &&
+                verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
+                verifiedWindowCount == count && verifiedInits.size == inits.size &&
+                verifiedInits.zip(inits).all { (a,b) -> a.contentEquals(b) }
+            val reusedProgressive = matchingStream && trial != null &&
+                progressiveReuse.allows(trial,selected.epoch,exactPrior) &&
+                checkNotNull(streamed).earlyPictures > 0 && streamed.overlapMs > 0L
+            if (reusedProgressive) {
+                checkCurrent(selected.epoch)
+                // finish() already reparsed the complete native sources and
+                // proved every staged sample extent. The common independent
+                // CMAF inspection below still validates all output metadata.
+                output = checkNotNull(streamed).takeWindow()
+            }
+            while (output == null) {
                 checkCurrent(selected.epoch)
                 reason = "NATIVE_CLEAR_MEMORY_OR_ENGINE_ADMISSION"
                 ensureEngine(required)
@@ -449,14 +470,14 @@ internal class NativeClearArchiveBridge(
                 fragment
             }
             checkCurrent(selected.epoch)
-            val networkMatch = streamed != null && count == 1 && trial === streamed.trial &&
-                streamed.epoch == selected.epoch && streamed.sequence == request.firstOutputSequenceNumber &&
-                streamed.track == request.outputTrackId && streamed.rate == rate &&
+            val networkMatch = !reusedProgressive && matchingStream && streamed != null &&
                 streamed.geometry == geometry && streamed.earlyPictures > 0 && streamed.overlapMs > 0L &&
                 streamed.matchesNative(out.initialization, out)
-            if (streamed != null && !networkMatch) trial?.progressiveDeclined("NATIVE_COMPLETE_REFERENCE_MISMATCH")
-            // The independently validated complete native output remains
-            // authoritative. Exact prefix work does not prove early playback.
+            if (streamed != null && !networkMatch && !reusedProgressive)
+                trial?.progressiveDeclined("NATIVE_COMPLETE_REFERENCE_MISMATCH")
+            // Both routes require full source and independent output proof.
+            // Direct reuse is not an exact comparison for this fragment and
+            // neither route proves pre-EOF playback.
             val actual = 8L + out.initialization.size + out.sizes.sumOf { it.toLong() + if (count > 1) 4L else 0L }
             outputInspection.remember(out.initialization, report)
             val sameGeometry = verifiedEpoch == selected.epoch && verifiedGeometry == geometry &&
@@ -474,14 +495,16 @@ internal class NativeClearArchiveBridge(
             }
             verifiedInputBytes = inputSize
             verifiedOutputBytes = actual.toInt()
-            val statsEngine = requireNotNull(engine)
-            val stats = statsEngine.copyStats()
+            if (reusedProgressive) progressiveReuse.direct()
+            else if (streamed != null && trial != null) progressiveReuse.compared(trial,selected.epoch,networkMatch)
+            val statsEngine = engine.takeUnless { reusedProgressive }
+            val stats = statsEngine?.copyStats()
             Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +
-                "nativeInputBytes=${stats.nativeInputBytes} nativeOutputBytes=${stats.nativeOutputBytes} " +
-                "javaInputBytes=${stats.javaInputBytes} javaOutputBytes=${stats.javaOutputBytes} " +
-                "arenaReservedBytes=${statsEngine.budget.reservedBytes} arenaPayloadBytes=${statsEngine.allocatedPayloadBytes()} " +
+                "nativeInputBytes=${stats?.nativeInputBytes ?: -1} nativeOutputBytes=${stats?.nativeOutputBytes ?: -1} " +
+                "javaInputBytes=${stats?.javaInputBytes ?: -1} javaOutputBytes=${stats?.javaOutputBytes ?: -1} " +
+                "arenaReservedBytes=${statsEngine?.budget?.reservedBytes ?: -1} arenaPayloadBytes=${statsEngine?.allocatedPayloadBytes() ?: -1} " +
                 "inputDelivery=COMPLETE_DOWNLOAD progressivePacket=$progressive referenceCompared=false exactCertificate=false " +
-                "proof=INDEPENDENT_NATIVE_VALIDATION networkPrefixExact=$networkMatch " +
+                "proof=INDEPENDENT_NATIVE_VALIDATION networkPrefixExact=$networkMatch networkPrefixReused=$reusedProgressive " +
                 "earlyPictures=${if(networkMatch) streamed?.earlyPictures else 0} " +
                 "overlapMs=${if(networkMatch) streamed?.overlapMs else 0L} earlyPlayback=false " +
                 "sequence=${request.firstOutputSequenceNumber} " +
@@ -491,7 +514,7 @@ internal class NativeClearArchiveBridge(
                 sps.width, sps.height, sps.displayWidth, sps.displayHeight, samples, count, emptyList())
             output = null
             return Produced(result, selected.epoch, out.nativeMedia, report, fragments,
-                planRProof=trial, progressiveProof=progressive || networkMatch,
+                planRProof=trial, progressiveProof=progressive || networkMatch || reusedProgressive,
                 networkPictures=if(networkMatch) checkNotNull(streamed).earlyPictures else 0,
                 networkOverlapMs=if(networkMatch) checkNotNull(streamed).overlapMs else 0L,
                 nativeIndependent=true)

@@ -56,15 +56,35 @@ internal class ProgressiveNetworkCapture(
         val epoch:Long,val sequence:Long,val track:Long,val rate:Pair<Int,Int>,
         val geometry:NativeClearArchiveJob.Geometry,val trial:PlanRProduction.Trial,
         val earlyPictures:Int,val overlapMs:Long,private var initialization:ByteArray?,private var bytes:ByteArray?,
-        private var reservation:AutoCloseable?
+        private var reservation:AutoCloseable?,
+        private val sourceInits:List<ByteArray>,
+        private var sourceBuffers:List<ByteArray>
     ):AutoCloseable {
+        /** All source arrays remain owned by this exact completed fetch until
+         * the caller finishes independent output inspection. Never match a
+         * different cache entry by size, URI or hash alone. */
+        fun matchesSources(inits:List<ByteArray>, media:List<List<ByteArray>>):Boolean =
+            sourceInits.size == inits.size && sourceBuffers.size == media.size &&
+                sourceInits.indices.all { sourceInits[it].contentEquals(inits[it]) } &&
+                sourceBuffers.indices.all { media[it].size == 1 && sourceBuffers[it] === media[it][0] }
+
+        fun takeWindow():NativeClearArchiveJob.WindowOutput {
+            val init=checkNotNull(initialization)
+            val media=checkNotNull(bytes)
+            initialization=null;bytes=null
+            return NativeClearArchiveJob.WindowOutput(init,listOf(media))
+        }
         fun matches(init:ByteArray,value:ByteArray)=initialization?.contentEquals(init)==true&&bytes?.contentEquals(value)==true
         fun matchesNative(init:ByteArray, output:NativeClearArchiveJob.WindowOutput):Boolean =
             initialization?.contentEquals(init)==true && bytes?.let { output.matches(listOf(it)) }==true
         fun take():ByteArray=checkNotNull(bytes).also{bytes=null}
         override fun close(){
-            try{initialization?.fill(0);initialization=null;bytes?.fill(0);bytes=null}
-            finally{reservation?.close();reservation=null}
+            try{
+                initialization?.fill(0);initialization=null;bytes?.fill(0);bytes=null
+                sourceInits.forEach{it.fill(0)}
+                // The fetch owner alone wipes source media; release only our references.
+                sourceBuffers=emptyList()
+            }finally{reservation?.close();reservation=null}
         }
     }
     internal inner class Feed(private val index:Int):ProgressiveReadObserver {
@@ -156,7 +176,8 @@ internal class ProgressiveNetworkCapture(
                 if(initSize<=0||initSize>=packet.size-4)return null
                 val overlap=if(firstPictureNs>0L&&lastArrivalNs>firstPictureNs)(lastArrivalNs-firstPictureNs)/1_000_000L else 0L
                 return Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,
-                    packet.copyOfRange(4,4+initSize),packet.copyOfRange(4+initSize,packet.size),reservation).also{reservation=null}
+                    packet.copyOfRange(4,4+initSize),packet.copyOfRange(4+initSize,packet.size),reservation,
+                    inits.map{it.copyOf()},buffers.map{checkNotNull(it)}).also{reservation=null}
             }finally{packet.fill(0)}
         }catch(error:RuntimeException){return null}
         catch(error:LinkageError){return null}

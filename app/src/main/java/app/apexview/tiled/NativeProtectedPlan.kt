@@ -18,6 +18,9 @@ internal class NativeProtectedPlan(
     val requireNativeOutput: Boolean = false,
     private val generate: (ByteArray, Int) -> ByteArray? = NativeStitchingEngine::protectedPlan
 ) {
+    init {
+        require(!requireNativeOutput || direct) { "Strict protected planning cannot enter reference mode" }
+    }
     var matchedSlices = 0
         private set
     var matchedMaps = 0

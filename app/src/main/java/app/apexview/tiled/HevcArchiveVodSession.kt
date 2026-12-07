@@ -509,7 +509,9 @@ internal class HevcArchiveVodSession(
         val rational=reducePositiveHevcFrameRate(scale,step)
         val sources=sourceTiles
         val first=sources.first()
-        val mixed=sources.any{it.sps.width!=first.sps.width||it.sps.height!=first.sps.height}
+        val mixed=sources.any{it.sps.width!=first.sps.width||it.sps.height!=first.sps.height||
+            it.pps.tileColumnWidthsInCtbs!=first.pps.tileColumnWidthsInCtbs||
+            it.pps.tileRowHeightsInCtbs!=first.pps.tileRowHeightsInCtbs}
         val candidate=if(mixed)HevcMixedArchiveAtlasPlan.choose(sources,maximumOutputWidth,
             HevcArchiveAtlasPlan.MAX_CODED_HEIGHT){w,hg->HevcArchiveDecoderCapability.supportsClearAtlas(w,hg,rate)}?:return null else null
         val atlas=if(candidate==null)uniformAtlasPlan?:return null else null
@@ -1062,7 +1064,9 @@ internal class HevcArchiveVodSession(
             val columns = if (sourcePps.tilesEnabled) sourcePps.numTileColumns else 1
             val rows = if (sourcePps.tilesEnabled) sourcePps.numTileRows else 1
             val mixedInputs = sourceTiles
-            val mixed = mixedInputs.any { it.sps.width != sourceSps.width || it.sps.height != sourceSps.height }
+            val mixed = mixedInputs.any { it.sps.width != sourceSps.width || it.sps.height != sourceSps.height ||
+                it.pps.tileColumnWidthsInCtbs != sourcePps.tileColumnWidthsInCtbs ||
+                it.pps.tileRowHeightsInCtbs != sourcePps.tileRowHeightsInCtbs }
             // Resolve the real per-sample rate before choosing geometry. A smaller
             // atlas that cannot decode at the advertised rate is not eligible.
             val trackScale = requireNotNull(firstTrack.timescale)

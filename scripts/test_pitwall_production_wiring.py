@@ -15,6 +15,51 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_no_new_direct_reference_stitching_entry_points(self):
+        # Scan all production Kotlin/Java files, not merely the current player.
+        # Reference implementations remain available for explicit differential tests.
+        main = ROOT / "app/src/main/java"
+        allowed = {
+            "HevcClearCmafGridComposer.compose": {
+                "app/apexview/tiled/HevcArchiveVodSession.kt",
+                "app/apexview/tiled/ClearCmafArchiveComposition.kt",
+            },
+            "HevcOutputParameterSetWriter.generate": {
+                "app/apexview/tiled/HevcTizenGridComposer.kt",
+                "app/apexview/tiled/ProtectedHevcLiveComposition.kt",
+            },
+            "ProtectedHevcLiveComposition.selectFeeds": set(),
+        }
+        for path in main.rglob("*"):
+            if path.suffix not in {".kt", ".java"}:
+                continue
+            body = path.read_text(encoding="utf-8")
+            relative = path.relative_to(main).as_posix()
+            for entry, files in allowed.items():
+                cls, method = entry.split(".")
+                pattern = r"\b" + re.escape(cls) + r"\s*\.\s*" + re.escape(method) + r"\s*\("
+                if re.search(pattern, body):
+                    self.assertIn(relative, files, msg=f"Unexpected stitching entry: {entry} in {relative}")
+
+    def test_plan_s_completed_progressive_reuse_requires_exact_source_and_periodic_proof(self):
+        base = "app/src/main/java/app/apexview/tiled/"
+        bridge = contents(base + "NativeClearArchiveBridge.kt")
+        stream = contents(base + "ProgressiveNetworkCapture.kt")
+        gate = contents(base + "ProgressiveReuseGate.kt")
+        strict = bridge.split("private fun composeNativeOnly(",1)[1].split("private fun detachEngineForReplacement()",1)[0]
+        self.assertIn("streamed.matchesSources(inits,media)",strict)
+        self.assertIn("progressiveReuse.allows(trial,selected.epoch,exactPrior)",strict)
+        self.assertIn("output = checkNotNull(streamed).takeWindow()",strict)
+        self.assertIn("requireClear(fragment)",strict)
+        self.assertIn("streamed.matchesNative(out.initialization, out)",strict)
+        self.assertIn("networkPrefixReused=$reusedProgressive",strict)
+        self.assertIn("earlyPlayback=false",strict)
+        self.assertIn("sourceBuffers[it] === media[it][0]",stream)
+        self.assertIn("sourceInits[it].contentEquals(inits[it])",stream)
+        self.assertIn("directCount < maxDirect",gate)
+        self.assertIn("progressiveReuse.reset()",bridge)
+        self.assertIn("require(!requireNativeOutput || direct)",contents(base + "NativeProtectedPlan.kt"))
+
     def test_revised_scope_strict_entry_points_and_batched_scene(self):
         b = "app/src/main/java/app/apexview/"
         state = contents(b + "AppState.kt")
