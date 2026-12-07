@@ -16,6 +16,19 @@ def run(args, env, timeout, **kwargs):
     return subprocess.run(args, env=env, timeout=timeout, check=True, **kwargs)
 
 
+def install_sdk(packages, env, runner=run, pause=time.sleep):
+    """Retry SDK transport/archive installation only, never test assertions."""
+    for attempt in range(1, 4):
+        try:
+            runner(["sdkmanager", "--install", *packages], env, 240)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 3:
+                raise
+            print(f"G0_SDK_INSTALL_RETRY attempt={attempt + 1}", flush=True)
+            pause(5 * attempt)
+
+
 def group_alive(pid):
     try:
         os.killpg(pid, 0)
@@ -66,8 +79,7 @@ def main(output, command):
     env["ANDROID_SERIAL"] = "emulator-5554"
     env["EMULATOR_PORT"] = "5554"
     Path(env["ANDROID_AVD_HOME"]).mkdir(parents=True, exist_ok=True)
-    run(["sdkmanager", "--install", "platform-tools", f"platforms;android-{api}",
-         "emulator", image], env, 600)
+    install_sdk(["platform-tools", f"platforms;android-{api}", "emulator", image], env)
     run(["avdmanager", "create", "avd", "--force", "--name", "test",
          "--package", image, "--device", device], env, 120, input="no\n", text=True)
     config = Path(env["ANDROID_AVD_HOME"]) / "test.avd/config.ini"
@@ -80,33 +92,44 @@ def main(output, command):
                "-gpu", "swiftshader_indirect", "-no-metrics"]
     if env.get("RENDERNODE_EMULATOR_ACCEL") == "TCG":
         options += ["-accel", "off"]
-    with (output / "emulator-lifecycle.log").open("w") as log:
-        proc = subprocess.Popen(options, env=env, start_new_session=True,
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-        try:
-            deadline = time.monotonic() + 900
-            while time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    raise RuntimeError("emulator exited before boot")
-                try:
-                    boot = run([adb, "shell", "getprop", "sys.boot_completed"], env, 10,
-                               capture_output=True, text=True)
-                    if boot.stdout.strip() == "1":
+    # Start the server explicitly before the guest. Retry only a failed boot,
+    # on the same ABI/RAM profile with a fresh data partition, not a test failure.
+    run([adb, "start-server"], env, 30)
+    for attempt in (1, 2):
+        booted = False
+        log_path = output / ("emulator-lifecycle.log" if attempt == 1 else "emulator-lifecycle-retry.log")
+        with log_path.open("w") as log:
+            proc = subprocess.Popen(options + ["-wipe-data"], env=env, start_new_session=True,
+                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + (240 if attempt == 1 else 360)
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
                         break
-                except subprocess.SubprocessError:
-                    pass
-                time.sleep(2)
-            else:
-                raise RuntimeError("emulator boot timeout")
-            run([adb, "shell", "input", "keyevent", "82"], env, 15)
-            for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
-                run([adb, "shell", "settings", "put", "global", key, "0.0"], env, 15)
-            # Never reinterpret a failed gate or missing evidence as successful.
-            subprocess.run(command, env=env, check=True)
-        finally:
-            print("G0_EMULATOR_RETIRE_BEGIN", flush=True)
-            retire(proc, adb, env)
-            print("G0_EMULATOR_RETIRE_COMPLETE", flush=True)
+                    try:
+                        boot = run([adb, "shell", "getprop", "sys.boot_completed"], env, 10,
+                                   capture_output=True, text=True)
+                        if boot.stdout.strip() == "1":
+                            booted = True
+                            break
+                    except subprocess.SubprocessError:
+                        pass
+                    time.sleep(2)
+                if booted:
+                    run([adb, "shell", "input", "keyevent", "82"], env, 15)
+                    for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+                        run([adb, "shell", "settings", "put", "global", key, "0.0"], env, 15)
+                    # No retry or success reinterpretation once tests begin.
+                    subprocess.run(command, env=env, check=True)
+                    return
+            finally:
+                print("G0_EMULATOR_RETIRE_BEGIN", flush=True)
+                retire(proc, adb, env)
+                print("G0_EMULATOR_RETIRE_COMPLETE", flush=True)
+        if not booted and attempt == 1:
+            print("G0_EMULATOR_BOOT_RETRY attempt=2", flush=True)
+            time.sleep(3)
+    raise RuntimeError("emulator boot failed after two bounded attempts")
 
 
 def interrupted(signum, _frame):

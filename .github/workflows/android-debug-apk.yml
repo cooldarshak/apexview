@@ -3909,7 +3909,7 @@ jobs:
 
   plan_s_device_diagnostic:
     name: Publish existing exact APK for physical diagnostics (not full release)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id != '47870515345:fixture-repair' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -3935,3 +3935,248 @@ jobs:
       - name: Record deferred performance qualification
         run: |
           echo 'Physical diagnostic APK only: exact previous APK, native/host, correctness, route soak and full actual playback matrix verified. G0 performance gate is NOT waived for release; physical acceptance is pending.' >> "$GITHUB_STEP_SUMMARY"
+
+
+  plan_s_1126_repair_prepare:
+    name: Reuse Build 1126 signed app and rebuild only corrected test harness
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id == '47870515345:fixture-repair' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      stage: ${{ steps.stage.outputs.name }}
+    env:
+      PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Prepare stable target and signature tools
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ ! -s "$sdk/platforms/android-36/android.jar" ] || [ ! -x "$sdk/build-tools/36.0.0/apksigner" ]; then
+            sdkmanager "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
+          fi
+          test -s "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/build-tools/36.0.0/apksigner"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Reuse prior input-keyed compiler outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-gradle-compile-cache
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-47870515345-1
+      - name: Verify original build and restore immutable signed app and fixture assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+        run: python3 scripts/plan_s_1126_fixture_repair.py prepare "$RUNNER_TEMP/repair"
+      - name: Configure original persistent signing
+        env:
+          APK_SIGNING_KEYSTORE_BASE64: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          APK_SIGNING_STORE_PASSWORD: ${{ secrets.APK_SIGNING_STORE_PASSWORD }}
+          APK_SIGNING_KEY_ALIAS: ${{ secrets.APK_SIGNING_KEY_ALIAS }}
+          APK_SIGNING_KEY_PASSWORD: ${{ secrets.APK_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in APK_SIGNING_KEYSTORE_BASE64 APK_SIGNING_STORE_PASSWORD APK_SIGNING_KEY_ALIAS APK_SIGNING_KEY_PASSWORD; do
+            test -n "${!name:-}"
+          done
+          key="$RUNNER_TEMP/apexview-update-key.p12"
+          printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
+          chmod 600 keystore.properties
+      - name: Compile corrected instrumentation APK only
+        env:
+          GITHUB_SHA: 4e28ab3ec1e9dc92fd15364a968019f44e824be9
+          PITWALL_VERIFIED_DEBUG_RUN_NUMBER: '1126'
+          APEXVIEW_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/repair/assets
+          PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/repair/jni
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          GITHUB_SHA=4e28ab3ec1e9dc92fd15364a968019f44e824be9 ./gradlew --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4 :app:assembleDebugAndroidTest
+          python3 scripts/plan_s_1126_fixture_repair.py restore "$RUNNER_TEMP/repair"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          for part in "$RUNNER_TEMP/repair/original-apks/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; do
+            "$tools/apksigner" verify --print-certs "$part" | grep '^Signer #[0-9]* certificate SHA-256 digest:' > "$part.cert"
+          done
+          diff -u "$RUNNER_TEMP/repair/original-apks/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk.cert" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk.cert
+      - name: Seal original app plus repaired harness (internal only)
+        id: stage
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          name="g0-encrypted-stage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python3 scripts/architecture_g0_stage.py pack "$name" "$RUNNER_TEMP/repair/g0-stage.gpg" --baseline g0-baseline.apk
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.stage.outputs.name }}
+          path: ${{ runner.temp }}/repair/g0-stage.gpg
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-s-1126-repair-provenance
+          path: ${{ runner.temp }}/repair/provenance.json
+          if-no-files-found: error
+
+  plan_s_1126_repair_workers:
+    name: Targeted 1126 repair / ${{ matrix.worker }}
+    needs: plan_s_1126_repair_prepare
+    if: ${{ needs.plan_s_1126_repair_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: phone31, worker: phone31-g0critical-w01, kind: g0critical}
+          - {profile: tv31-lowram, worker: tv31-lowram-g0critical-w01, kind: g0critical}
+          - {profile: phone36, worker: phone36-g0critical-w01, kind: g0critical}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan_s_1126_repair_prepare.outputs.stage }}
+          path: ${{ runner.temp }}/repair
+      - name: Verify sealed original app and corrected test harness
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.plan_s_1126_repair_prepare.outputs.stage }}
+        run: |
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/repair/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Run only affected worker with bounded SDK retry
+        env:
+          PITWALL_TEST_PROFILE: ${{ matrix.profile }}
+          CI_WORKER: ${{ matrix.worker }}
+          WORKER_KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then export RENDERNODE_EMULATOR_ACCEL=KVM; else export RENDERNODE_EMULATOR_ACCEL=TCG ANDROID_I_WANT_MY_TCG=yes; fi
+          python3 scripts/run_g0_emulator_worker.py "$RUNNER_TEMP/g0-worker" -- python3 scripts/ci_workers.py run "$WORKER_KIND" "$CI_WORKER" "$RUNNER_TEMP/g0-worker" 4e28ab3ec1e9dc92fd15364a968019f44e824be9 "$RUNNER_TEMP/repair/g0-stage.gpg" parallel 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repaired-1126-${{ matrix.worker }}
+          path: ${{ runner.temp }}/g0-worker
+          if-no-files-found: error
+
+  plan_s_1126_repair_performance:
+    name: Infrastructure retry 1126 / ${{ matrix.worker }}
+    needs: plan_s_1126_repair_prepare
+    if: ${{ needs.plan_s_1126_repair_prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: tv31-lowram, worker: tv31-lowram-g0perf-w05, kind: g0perf}
+          - {profile: tv31-lowram, worker: tv31-lowram-g0perf-w06, kind: g0perf}
+          - {profile: tv31-lowram, worker: tv31-lowram-g0perf-w08, kind: g0perf}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan_s_1126_repair_prepare.outputs.stage }}
+          path: ${{ runner.temp }}/repair
+      - name: Verify sealed original app and corrected test harness
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.plan_s_1126_repair_prepare.outputs.stage }}
+        run: |
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/repair/g0-stage.gpg"
+          echo "PITWALL_G0_BASELINE_APK=$GITHUB_WORKSPACE/g0-baseline.apk" >> "$GITHUB_ENV"
+      - name: Run only affected worker with bounded SDK retry
+        env:
+          PITWALL_TEST_PROFILE: ${{ matrix.profile }}
+          CI_WORKER: ${{ matrix.worker }}
+          WORKER_KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then export RENDERNODE_EMULATOR_ACCEL=KVM; else export RENDERNODE_EMULATOR_ACCEL=TCG ANDROID_I_WANT_MY_TCG=yes; fi
+          python3 scripts/run_g0_emulator_worker.py "$RUNNER_TEMP/g0-worker" -- python3 scripts/ci_workers.py run "$WORKER_KIND" "$CI_WORKER" "$RUNNER_TEMP/g0-worker" 4e28ab3ec1e9dc92fd15364a968019f44e824be9 "$RUNNER_TEMP/repair/g0-stage.gpg" parallel 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repaired-1126-${{ matrix.worker }}
+          path: ${{ runner.temp }}/g0-worker
+          if-no-files-found: error
+
+  plan_s_1126_repair_diagnostic:
+    name: Publish exact repaired-test Build 1126 diagnostic APK (not release)
+    needs: [plan_s_1126_repair_prepare, plan_s_1126_repair_workers]
+    if: ${{ needs.plan_s_1126_repair_prepare.result == 'success' && needs.plan_s_1126_repair_workers.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan_s_1126_repair_prepare.outputs.stage }}
+          path: ${{ runner.temp }}/repair
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-s-1126-repair-provenance
+          path: ${{ runner.temp }}/repair
+      - name: Restore and verify exact original app for explicit physical diagnostic only
+        env:
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          STAGE_NAME: ${{ needs.plan_s_1126_repair_prepare.outputs.stage }}
+        run: |
+          set -euo pipefail
+          python3 scripts/architecture_g0_stage.py unpack "$STAGE_NAME" "$RUNNER_TEMP/repair/g0-stage.gpg"
+          python3 - <<'PY'
+          import json, hashlib, os
+          from pathlib import Path
+          path=Path(os.environ["RUNNER_TEMP"])/"repair/provenance.json"
+          p=json.loads(path.read_text())
+          with open("app/build/outputs/apk/debug/app-debug.apk","rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest()==p["originalDebugSha256"]==p["appSha256"]
+          p.update(qualification="TARGETED_REPAIR_DIAGNOSTIC_ONLY_NOT_RELEASE",
+                   targetedCriticalWorkers="PASSED", performanceRetry="SEPARATE_JOB_NOT_A_RELEASE_GATE_PASS", fullReleaseGate="NOT_PASSED",
+                   broaderPerformanceAndPhysical="NOT_QUALIFIED_BY_THIS_RUN")
+          path.write_text(json.dumps(p,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-build-1126-physical-diagnostic-NOT-RELEASE
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/repair/provenance.json
+          if-no-files-found: error
+          retention-days: 14

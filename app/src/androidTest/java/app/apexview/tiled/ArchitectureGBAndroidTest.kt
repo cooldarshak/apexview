@@ -1112,9 +1112,15 @@ class ArchitectureGBAndroidTest {
             assertNull(fallback.nativeEpoch)
             verify(fallback)
             assertEquals(3, references)
-            // The failed native worker was joined before fallback; reuse the
-            // same disabled bridge for the real rolling clear capture adapter.
-            verifyRollingClearBridge(context, bridge, request, inits, media)
+            // This reference-enabled owner deliberately exercised JVM fallback.
+            // It is not a valid dependency for the strict production adapter.
+        }
+        NativeClearArchiveBridge(certificates = ClearCompositionCertificates(), requireNativeOutput = true) { _, i, o ->
+            val budget = requireNotNull(NativeStitchingEngine.planClearAtlas(false,
+                1024L*1024*1024,32L*1024*1024,128L*1024*1024,i,o))
+            NativeStitchingEngine.open(budget)
+        }.use { strictRolling ->
+            verifyRollingClearBridge(context, strictRolling, request, inits, media)
         }
         var attempts = 0
         NativeClearArchiveBridge(certificates = ClearCompositionCertificates()) { _, _, _ ->
