@@ -86,7 +86,9 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn('OverlayPerformanceProbe("edge-flag-pulse-draw")', track)
         # Both real map variants now use the allocation-bounded draw-only cursor.
         # UI hit targets and Cast sender must continue publishing immutable snapshots.
-        self.assertEqual(track.count("OverlayMotionSource(drawClock, drawSampler::sampleForDraw)"), 2)
+        self.assertEqual(track.count("OverlayMotionSource(drawClock){at->"), 2)
+        self.assertEqual(track.count("hitSampler?.cachedSnapshot(at)?:drawSampler.sampleForDraw(at)"), 2)
+        self.assertEqual(track.count("sampler.sample(now,drawSampler)"), 2)
         self.assertEqual(track.count("timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,"), 2)
         self.assertEqual(track.count("rememberOverlayDrawClock(motionOwner,"), 2)
         self.assertNotIn("rememberOverlayDrawClock(timing,", track)
@@ -304,7 +306,13 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("NativeCircuitProjection(timing.geometry)", track)
         self.assertIn("app.settings.nativeRustStitching", sender)
         self.assertIn("towerSampler?.updateSource(activeTowerTiming)", sender)
-        self.assertEqual(track.count("app.settings.mapDriverSelection || app.pitDriver != null"), 2)
+        self.assertEqual(track.count("val needsHits=app.settings.mapDriverSelection||app.pitDriver!=null"), 2)
+        self.assertEqual(track.count("if(needsHits&&!app.isTv)remember("), 2)
+        self.assertEqual(track.count("val cars = if(needsHits)"), 2)
+        sampler = source("OverlayPositionSampler.kt")
+        self.assertIn("lastMs==atMs&&lastBeforePositions==timing.beforePositions(atMs)", sampler)
+        self.assertIn("timing===source&&lastDrawMs==atMs", sampler)
+        self.assertIn("val shared=drawPeer?.cachedDraw(atMs,timing)", sampler)
 
     def test_gc_native_transport_sector_and_exact_forecast(self):
         self.assertIn("NativeHotPath.transport", source("cast/BakedCastTransportStream.kt"))

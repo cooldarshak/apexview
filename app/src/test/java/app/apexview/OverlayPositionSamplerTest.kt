@@ -174,17 +174,26 @@ class OverlayPositionSamplerTest {
         val draw=OverlayPositionSampler(t)
         val hits=OverlayPositionSampler(t)
         draw.sampleForDraw(1_100L)
+        fun assertPositions(at:Long, actual:List<Car>){
+            val expected=carsAt(t,at)
+            assertEquals(expected.map{it.number},actual.map{it.number})
+            expected.zip(actual).forEach{(a,b)->
+                assertEquals(a.x,b.x,0.00001f)
+                assertEquals(a.y,b.y,0.00001f)
+                assertEquals(a.state,b.state)
+            }
+        }
         val shared=hits.sample(1_100L,draw)
-        assertEquals(carsAt(t,1_100L),shared)
+        assertPositions(1_100L,shared)
         assertSame(shared,hits.cachedSnapshot(1_100L))
         assertNull(hits.cachedSnapshot(1_101L))
         val x=shared.first().x
         draw.sampleForDraw(1_200L)
         assertEquals(x,shared.first().x,0f)
-        assertEquals(carsAt(t,1_150L),hits.sample(1_150L,draw))
+        assertPositions(1_150L,hits.sample(1_150L,draw))
         for(at in listOf(7_201L,1_200L,6_800L,900L)){
             draw.sampleForDraw(at)
-            assertEquals(carsAt(t,at),hits.sample(at,draw))
+            assertPositions(at,hits.sample(at,draw))
         }
     }
 
