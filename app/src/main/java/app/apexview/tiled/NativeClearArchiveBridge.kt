@@ -863,8 +863,9 @@ internal class NativeClearArchiveBridge(
             var deadlineRetried = false
             var capacityRetried = false
             val out = if(streamMatches){
-                val init=expectedInit.copyOf()
-                NativeClearArchiveJob.WindowOutput(init,listOf(checkNotNull(streamed).take()))
+                // The fixture/reference path also adopts the already verified
+                // native owner; it must not resurrect the retired heap API.
+                checkNotNull(streamed).takeWindow()
             } else run {
                 while (true) {
                     checkCurrent(selected.epoch)
@@ -966,7 +967,7 @@ internal class NativeClearArchiveBridge(
             checkCurrent(selected.epoch)
             val actualOutput = 8L + out.initialization.size + out.sizes.sumOf { it.toLong() + if (count > 1) 4L else 0L }
             if(streamMatches){
-                Log.i("ApexviewSingleDecoder","GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} progressivePacket=true inputDelivery=NETWORK_PREFIX referenceCompared=true exactCertificate=false sequence=${request.firstOutputSequenceNumber} inputBytes=$inputSize outputBytes=${out.sizes.sumOf{it.toLong()}} fragments=$count storage=HEAP earlyPictures=${streamed?.earlyPictures?:0} overlapMs=${streamed?.overlapMs?:0L}")
+                Log.i("ApexviewSingleDecoder","GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} progressivePacket=true inputDelivery=NETWORK_PREFIX referenceCompared=true exactCertificate=false sequence=${request.firstOutputSequenceNumber} inputBytes=$inputSize outputBytes=${out.sizes.sumOf{it.toLong()}} fragments=$count storage=${if(out.nativeMedia!=null) "NATIVE_FRAGMENT" else "HEAP"} earlyPictures=${streamed?.earlyPictures?:0} overlapMs=${streamed?.overlapMs?:0L}")
             }else{
                 val statsEngine=requireNotNull(active)
                 val statsEncoded=requireNotNull(encoded)
