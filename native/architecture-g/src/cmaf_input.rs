@@ -306,6 +306,9 @@ impl SampleExtent {
 pub(crate) struct FragmentLayout {
     pub decode_time:i64,
     pub samples:Vec<SampleExtent>,
+    /// True only when the declared entity has no bytes after this mdat.
+    /// Not an assertion that the HTTP response has reached EOF.
+    pub terminal_mdat:bool,
 }
 
 fn parse_trun<'a>(
@@ -452,7 +455,7 @@ pub(crate) fn prefix_layout(bytes:&[u8],total:usize,track:TrackContext)
             let decode_time=parse_tfdt(children.clone().require(b"tfdt")?)?;
             let trun=children.require(b"trun")?;
             let samples=parse_trun_mapped(trun,moof.offset,payload_at,end,decode_time,defaults,Ok)?;
-            return Ok(Some(FragmentLayout{decode_time,samples}));
+            return Ok(Some(FragmentLayout{decode_time,samples,terminal_mdat:end==total}));
         }
         match &kind{
             b"moof" if moof.is_none()=>(),
@@ -601,6 +604,7 @@ mod tests {
         for end in 0..=data.len(){
             if let Some(layout)=prefix_layout(&data[..end],data.len(),init.fragment_context()).unwrap(){
                 found=true;
+                assert!(layout.terminal_mdat);
                 assert_eq!(layout.decode_time,full.decode_time);
                 assert_eq!(layout.samples.len(),full.samples.len());
                 for (extent,sample) in layout.samples.iter().zip(&full.samples){
@@ -620,6 +624,7 @@ mod tests {
         trailing.extend_from_slice(&8u32.to_be_bytes());
         trailing.extend_from_slice(b"free");
         let layout=prefix_layout(&data,trailing.len(),init.fragment_context()).unwrap().unwrap();
+        assert!(!layout.terminal_mdat);
         for (extent,sample) in layout.samples.iter().zip(&full.samples){
             assert_eq!(extent.borrow(&data).unwrap(),*sample);
         }

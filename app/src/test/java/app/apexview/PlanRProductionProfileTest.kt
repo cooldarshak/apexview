@@ -13,6 +13,18 @@ class PlanRProductionProfileTest {
         assertFalse(PlanRProductionProfile.PROGRESSIVE_NATIVE.requiresFiniteClear)
         assertFalse(PlanRProductionProfile.NO_EARLY_INSPECTION.requiresFiniteClear)
     }
+    @Test fun independentPrefixProofProbeIsBoundedAndProfileScoped(){
+        val trial=PlanRProduction.Trial(1,PlanRProductionProfile.PROGRESSIVE_NATIVE)
+        repeat(3){assertTrue(trial.claimPrefixUnitProbe());trial.recordPrefixUnitProbe(0)}
+        assertFalse(trial.claimPrefixUnitProbe())
+        val passed=PlanRProduction.Trial(2,PlanRProductionProfile.PROGRESSIVE_NATIVE)
+        assertTrue(passed.claimPrefixUnitProbe())
+        passed.recordPrefixUnitProbe(512)
+        assertFalse(passed.claimPrefixUnitProbe())
+        assertEquals(1L,passed.snapshot().getLong("prefixIndependentUnitProofs"))
+        assertEquals(512L,passed.snapshot().getLong("prefixIndependentUnitBytes"))
+        assertFalse(PlanRProduction.Trial(3,PlanRProductionProfile.STANDARD).claimPrefixUnitProbe())
+    }
     @Test fun observedFallbackCannotQualifyRequestedProvider(){
         val trial=PlanRProduction.Trial(1,PlanRProductionProfile.RUST_HTTP2)
         trial.opened()

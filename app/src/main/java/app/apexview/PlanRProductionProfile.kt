@@ -75,6 +75,17 @@ internal object PlanRProduction {
         private var nativePrefixComparedProofs=0L
         private var progressiveProofs=0L
         private var networkProgressiveProofs=0L
+        private var prefixUnitAttempts=0
+        private var prefixUnitProofs=0L
+        private var prefixUnitBytes=0L
+        @Synchronized fun claimPrefixUnitProbe():Boolean {
+            if (profile!=PlanRProductionProfile.PROGRESSIVE_NATIVE || prefixUnitAttempts>=3 || prefixUnitProofs>0) return false
+            prefixUnitAttempts++
+            return true
+        }
+        @Synchronized fun recordPrefixUnitProbe(bytes:Int) {
+            if (bytes>0) { prefixUnitProofs++; prefixUnitBytes+=bytes.toLong() }
+        }
         private var networkEarlyPictures=0L
         private var networkOverlapMs=0L
         private var protectedProgressiveFragments=0L
@@ -203,6 +214,8 @@ internal object PlanRProduction {
             .put("nativePrefixComparedProofs",nativePrefixComparedProofs)
             .put("networkProgressiveProofs",networkProgressiveProofs)
             .put("networkEarlyPictures",networkEarlyPictures).put("networkOverlapMs",networkOverlapMs)
+            .put("prefixIndependentUnitAttempts",prefixUnitAttempts)
+            .put("prefixIndependentUnitProofs",prefixUnitProofs).put("prefixIndependentUnitBytes",prefixUnitBytes)
             .put("protectedProgressiveFragments",protectedProgressiveFragments)
             .put("protectedProgressiveSlices",protectedProgressiveSlices)
             .put("protectedProgressivePictures",protectedProgressivePictures)

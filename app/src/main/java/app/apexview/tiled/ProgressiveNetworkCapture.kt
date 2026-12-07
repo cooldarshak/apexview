@@ -11,6 +11,9 @@ import java.nio.ByteOrder
  * can be zeroed or replaced by the complete-response fallback. */
 internal interface ProgressiveReadObserver {
     fun buffer(bytes:ByteArray)
+    // Backward compatible for ordinary observers; provisional framing-only
+    // allocations are never mistaken for an exact response declaration.
+    fun declaredBuffer(bytes:ByteArray,exactExtent:Boolean){buffer(bytes)}
     fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long)
     fun decline()
 }
@@ -37,6 +40,8 @@ internal class ProgressiveNetworkCapture(
     private val isCurrent:()->Boolean
 ):AutoCloseable {
     private val buffers=arrayOfNulls<ByteArray>(inits.size)
+    private val exactExtents=BooleanArray(inits.size)
+    private var firstUnitProbeAttempted=false
     private val committed=IntArray(inits.size)
     private val arrived=java.util.concurrent.atomic.AtomicIntegerArray(inits.size)
     private val submitted=IntArray(inits.size)
@@ -90,7 +95,8 @@ internal class ProgressiveNetworkCapture(
         }
     }
     internal inner class Feed(private val index:Int):ProgressiveReadObserver {
-        override fun buffer(bytes:ByteArray)=register(index,bytes)
+        override fun buffer(bytes:ByteArray)=register(index,bytes,false)
+        override fun declaredBuffer(bytes:ByteArray,exactExtent:Boolean)=register(index,bytes,exactExtent)
         override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
             arrived.set(index,offset+count)
             append(index,bytes,offset,count,arrivedAt)
@@ -99,18 +105,19 @@ internal class ProgressiveNetworkCapture(
         // as complete before any drain so it cannot invent network overlap.
         fun cached(bytes: ByteArray) {
             arrived.set(index,bytes.size)
-            register(index,bytes)
+            register(index,bytes,true)
             append(index,bytes,0,bytes.size,0L)
         }
         override fun decline()=this@ProgressiveNetworkCapture.reject("SOURCE_PREFIX_UNAVAILABLE")
     }
     fun feed(index:Int):Feed=Feed(index)
 
-    @Synchronized private fun register(index:Int,bytes:ByteArray){
+    @Synchronized private fun register(index:Int,bytes:ByteArray,exactExtent:Boolean){
         if(retired)return
         try{
             if(!isCurrent()||buffers[index]!=null||bytes.isEmpty()||bytes.size>inputLimit){reject("INVALID_BUFFER_OR_EPOCH");return}
             buffers[index]=bytes
+            exactExtents[index]=exactExtent
             if(buffers.any{it==null})return
             val sizes=IntArray(buffers.size){checkNotNull(buffers[it]).size}
             val total=sizes.sumOf{it.toLong()}
@@ -157,6 +164,18 @@ internal class ProgressiveNetworkCapture(
                     if(buffers.indices.any{arrived.get(it)<checkNotNull(buffers[it]).size}){
                         earlyPictures=pictures
                         if(firstPictureNs==0L)firstPictureNs=System.nanoTime()
+                        if (!firstUnitProbeAttempted && exactExtents.all{it} && trial.claimPrefixUnitProbe()) {
+                            firstUnitProbeAttempted=true
+                            // This optional proof never changes the published
+                            // parent, timeline, entitlement or error recovery.
+                            val unitBytes=try {
+                                NativeProgressiveDownload.proveFirstIndependentUnit(handle,1024*1024)
+                            } catch (_: RuntimeException) { 0 }
+                              catch (_: LinkageError) { 0 }
+                            trial.recordPrefixUnitProbe(unitBytes)
+                            if (unitBytes>0 && app.apexview.DiagnosticLogs.recording)
+                                Log.i("PitwallPlanS","S37_PREFIX_INDEPENDENT_UNIT bytes=$unitBytes scope=PACKAGED_AND_REPARSED_IDR_NOT_PLAYBACK")
+                        }
                     }
                 }
             }

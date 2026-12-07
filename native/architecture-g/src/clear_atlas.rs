@@ -625,6 +625,49 @@ impl ProgressiveAtlas<'_>{
         Ok(())
     }
 
+    /// Construct a complete independent first-picture CMAF unit from the
+    /// staged prefix. Only exact terminal-mdat layouts and fully received IDR
+    /// samples qualify. This is a bounded capability probe, not permission
+    /// to publish a parent segment with missing samples to Media3.
+    pub(crate) fn first_independent_unit(&self, max_bytes:usize)->Result<Vec<u8>,Error>{
+        if self.failed || self.samples.is_empty() || max_bytes==0 ||
+            self.feeds.iter().all(|f|f.bytes.len()==f.total) ||
+            self.atlas.output.pps.loop_across_tiles!=self.can_gate_filter{
+            return Err(Error::Metadata);
+        }
+        for (feed,source) in self.feeds.iter().zip(&self.atlas.sources){
+            let layout=feed.layout.as_ref().ok_or(Error::Metadata)?;
+            if !layout.terminal_mdat{return Err(Error::Unsupported);}
+            let first=layout.samples.first().ok_or(Error::Metadata)?.borrow(&feed.bytes)?;
+            if first.flags&0x1_0000!=0 || !independent_idr(first.bytes,source.nal_prefix)?{
+                return Err(Error::Unsupported);
+            }
+        }
+        let first=self.samples.first().ok_or(Error::Metadata)?;
+        let data=self.payload.get(first.range.clone()).ok_or(Error::Extent)?;
+        if !independent_idr(data,self.atlas.output_nal_prefix)?{return Err(Error::Unsupported);}
+        let clock=self.feeds[0].layout.as_ref().ok_or(Error::Metadata)?.decode_time;
+        let samples=[clear_cmaf::Sample{data,duration:first.duration,flags:first.flags,cto:first.cto}];
+        let size=clear_cmaf::size(&samples).ok_or(Error::Limit)?;
+        if size>max_bytes || size>self.limit{return Err(Error::Capacity);}
+        let mut unit=Vec::new();
+        unit.try_reserve_exact(size).map_err(|_|Error::Limit)?;
+        unit.resize(size,0);
+        if clear_cmaf::write(self.atlas.track,self.sequence,clock as u64,&samples,&mut unit)!=Some(size){
+            return Err(Error::Metadata);
+        }
+        // Reparse the separately packaged unit with the actual output init.
+        let init=Initialization::parse(self.atlas.initialization())?;
+        let proof=Fragment::parse(&unit,&init)?;
+        let parsed=proof.samples.first().ok_or(Error::Metadata)?;
+        if proof.samples.len()!=1 || proof.decode_time!=clock ||
+            parsed.bytes!=data || parsed.duration!=first.duration ||
+            parsed.flags!=first.flags || parsed.composition_offset!=i64::from(first.cto){
+            return Err(Error::Metadata);
+        }
+        Ok(unit)
+    }
+
     /// Full input proof remains mandatory, even though picture work happened
     /// earlier. Invalid/truncated input leaves the caller output untouched.
     pub fn finish(self,output:&mut [u8])->Result<usize,Error>{
@@ -708,6 +751,21 @@ impl Source {
     }
 }
 
+/// A sync flag is not enough: every VCL NAL must be an actual IDR, and
+/// at least one VCL NAL must exist. CRA/BLA and ordinary pictures cannot
+/// qualify this independent single-picture probe.
+fn independent_idr(bytes:&[u8],prefix:usize)->Result<bool,Error>{
+    let mut found=false;
+    for unit in NalUnits::new(bytes,prefix)?{
+        let (_,header)=unit?;
+        if header.unit_type<=31{
+            if !matches!(header.unit_type,19|20){return Ok(false);}
+            found=true;
+        }
+    }
+    Ok(found)
+}
+
 /// JVM's Annex-B-equivalent composition strips terminal zero bytes before
 /// rewriting a clear NAL. Do so on a borrowed range, not a full sample copy.
 fn trim_terminal_zeros(nal: &[u8]) -> Result<&[u8], Error> {
@@ -781,7 +839,21 @@ fn require_bounded_bytes(chunks: &[&[u8]]) -> Result<(), Error> {
 
 #[cfg(test)]
 mod progressive_payload_tests {
-    use super::{reserve_progressive_payload,ProgressiveFeed};
+    use super::{reserve_progressive_payload,ProgressiveFeed,independent_idr};
+
+    #[test]
+    fn independent_unit_requires_actual_idr_not_only_a_sync_flag(){
+        let idr=[0,0,0,3,38,1,0x80];
+        let cra=[0,0,0,3,42,1,0x80];
+        let non_idr=[0,0,0,3,2,1,0x80];
+        let vps=[0,0,0,3,64,1,0x80];
+        assert_eq!(independent_idr(&idr,4),Ok(true));
+        assert_eq!(independent_idr(&cra,4),Ok(false));
+        assert_eq!(independent_idr(&non_idr,4),Ok(false));
+        assert_eq!(independent_idr(&vps,4),Ok(false));
+        assert_eq!(independent_idr(&[idr,non_idr].concat(),4),Ok(false));
+        assert!(independent_idr(&idr[..6],4).is_err());
+    }
 
     #[test]
     fn direct_fill_preserves_prefix_and_never_grows_reserved_owner() {

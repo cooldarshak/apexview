@@ -83,7 +83,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             if (expectedSize >= 0L) {
                 val exact = ByteArray(expectedSize.toInt())
                 try {
-                    progressive?.buffer(exact)
+                    progressive?.declaredBuffer(exact, size >= 0L || length != C.LENGTH_UNSET.toLong())
                     var readAt = 0
                     while (readAt < exact.size) {
                         if (Thread.currentThread().isInterrupted) {
@@ -188,7 +188,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         check(copied==total)
                         provisionalCopyBytes+=copied.toLong()
                         val arrivedAt=System.nanoTime()
-                        progressive?.buffer(candidate)
+                        progressive?.declaredBuffer(candidate,false)
                         progressive?.read(candidate,0,total,arrivedAt)
                         protectedPrefix?.invoke(candidate,total)
                         while(total<candidate.size){

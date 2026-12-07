@@ -130,8 +130,10 @@ internal class ClearCmafArchiveComposition(
                         else HevcClearCmafGridComposer.InspectedMedia.inspect(bytes, init)
                     })
             })
-            nativeClear.compose(validated, expectedInit, foreground = true,
-                timeoutMs = 5_000L, retainNativeArchiveMedia = productionNative && windowCount == 1) {
+            if (productionNative) nativeClear.composeProduction(validated, expectedInit, foreground = true,
+                timeoutMs = 5_000L, retainNativeArchiveMedia = windowCount == 1)
+            else nativeClear.compose(validated, expectedInit, foreground = true,
+                timeoutMs = 5_000L, retainNativeArchiveMedia = false) {
                     check(!productionNative) { "JVM reference stitching is not permitted in production" }
                     HevcClearCmafGridComposer.compose(validated)
                 }

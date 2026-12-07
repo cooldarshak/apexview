@@ -70,6 +70,12 @@ impl NetworkProgressive {
         self.stream.push_with(feed,count,fill)?;
         Ok(self.stream.pictures_prepared())
     }
+    pub(crate) fn prove_first_independent_unit(&self,max_bytes:usize)->Result<usize,Error>{
+        let mut unit=self.stream.first_independent_unit(max_bytes)?;
+        let len=unit.len();
+        unit.fill(0);
+        Ok(len)
+    }
     pub(crate) fn finish(self)->Result<Vec<u8>,Error>{
         // Build the final JNI packet directly. Reserve its initialization
         // prefix, then write the verified complete media into the same Vec.

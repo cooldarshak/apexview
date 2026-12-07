@@ -40,7 +40,7 @@ private suspend fun <T, R> mapArchiveFeedsBounded(
 /** Reads the HLS/CMAF actually supplied by player_tm, without another PLAY or media player. */
 internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximumHeight: Int = 2160,
                                 private val maximumOutputWidth: Int = 4096, private val minimumCaptureHeight: Int = 0, fullPictures: Boolean = minimumCaptureHeight > 0,
-                                nativeContext: android.content.Context? = null,
+                                private val nativeContext: android.content.Context? = null,
                                 nativeRequested: () -> Boolean = { false },
                                 private val autoPreferredHeight: Int? = null,
                                 private val autoBandwidthBps: Long? = null,
@@ -130,13 +130,14 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         var acquired: HevcArchiveVodSession? = null
         // A one-owner cache of exact, fresh authorized HLS bytes. Never
         // global and never shared with a later account/session.
-        val programmePlaylists = if (startupContext != null || coldNativeProbe != null)
+        val productionContext = startupContext ?: coldNativeProbe ?: nativeContext
+        val programmePlaylists = if (productionContext != null)
             PreparedArchivePlaylistStore() else null
         preparedProgrammePlaylists = programmePlaylists
         try { return withContext(Dispatchers.IO) {
             require(feeds.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS && feeds.map { it.label }.distinct().size == feeds.size)
             val prepareStartedMs = android.os.SystemClock.elapsedRealtime()
-            val startupWorkers=ArchiveNetworkParallelism.measured(startupContext,feeds.size)
+            val startupWorkers=ArchiveNetworkParallelism.measured(productionContext,feeds.size)
             val perFeed = mapArchiveFeedsBounded(feeds,concurrency=startupWorkers) { feed ->
                 runInterruptible { authorizedOffers(feed) }
             }
@@ -244,14 +245,14 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 session = HevcArchiveVodSession(reader, owned, clockLabel, maximumOutputWidth = maximumOutputWidth,
                     audioUri = audio, audioUris = selectableAudioUris,
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
-                    finiteReuse=finiteReuse, requireNativeOutput = startupContext != null || coldNativeProbe != null,
+                    finiteReuse=finiteReuse, requireNativeOutput = productionContext != null,
                     preparedProgrammePlaylists = programmePlaylists)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
                 // Production preflight uses Rust even with a retained old scene.
-                (coldNativeProbe ?: startupContext)?.let(preparedSession::enableColdProbe)
-                startupContext?.let(preparedSession::configureNativeBudget)
+                productionContext?.let(preparedSession::enableColdProbe)
+                productionContext?.let(preparedSession::configureNativeBudget)
                 // Keep all previously selectable programmes, but do not wait
                 // for every optional alternate's playlist before showing video.
                 // Primary audio and primary CC are independently validated so

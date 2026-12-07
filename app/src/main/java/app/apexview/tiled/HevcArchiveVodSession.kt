@@ -1120,13 +1120,18 @@ internal class HevcArchiveVodSession(
                         } else {
                             val timeout = ArchiveBufferPolicy.nativeJobTimeoutMs(groups[number].startUs / 1_000L,
                                 groups[number].durationUs / 1_000L, nativeDemand, android.os.SystemClock.elapsedRealtime())
-                            fun compose(prior: ByteArray?): NativeClearArchiveBridge.Produced =
-                                nativeClear.compose(request, prior,
-                                    foreground = Thread.currentThread().name != "ApexviewVodWarm",
-                                    timeoutMs = timeout, retainNativeArchiveMedia = true, streamed=streamedResult) {
+                            fun compose(prior: ByteArray?): NativeClearArchiveBridge.Produced {
+                                val foreground = Thread.currentThread().name != "ApexviewVodWarm"
+                                if (requireNativeOutput) return nativeClear.composeProduction(request, prior,
+                                    foreground = foreground, timeoutMs = timeout,
+                                    retainNativeArchiveMedia = true, streamed = streamedResult)
+                                // Only explicit legacy/differential fixtures reach reference computation.
+                                return nativeClear.compose(request, prior, foreground = foreground,
+                                    timeoutMs = timeout, retainNativeArchiveMedia = true, streamed = streamedResult) {
                                     check(!requireNativeOutput) { "JVM reference stitching is not permitted in production" }
                                     HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs)
                                 }
+                            }
                             if (expectedInit == null) compose(null)
                             else expectedInit.withReadOnlyBytes { compose(it) }
                         }

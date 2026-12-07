@@ -1663,6 +1663,21 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_push(
     }));
     match result{Ok(Some(value))=>value,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
+/// Returns only the byte count of a separately packaged and reparsed
+/// first-picture unit; never transfers incomplete parent media to Java.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_proveFirstIndependentUnit(
+    _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,max_bytes:jint)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
+        let cap=usize::try_from(max_bytes).ok()?;
+        if cap==0 || cap>1024*1024{return None;}
+        let registry=progressive_registry().lock().ok()?;
+        let (id,stream)=registry.active.as_ref()?;
+        if *id!=handle{return None;}
+        jint::try_from(stream.prove_first_independent_unit(cap).ok()?).ok()
+    }));
+    match result{Ok(Some(value))=>value,Ok(None)=>0,Err(_)=>PANIC}
+}
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jni::sys::jbyteArray {

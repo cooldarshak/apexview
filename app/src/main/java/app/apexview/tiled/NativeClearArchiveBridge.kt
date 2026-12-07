@@ -224,8 +224,19 @@ internal class NativeClearArchiveBridge(
                 foreground:Boolean,timeoutMs:Long,retainNativeArchiveMedia:Boolean,
                 streamed:ProgressiveNetworkCapture.Result?,
                 reference:()->HevcClearCmafGridComposer.Output):Produced{
-        if (!requireNativeOutput) return composeOnWorker(request, priorInitialization, foreground,
+        if (requireNativeOutput) return composeProduction(request, priorInitialization, foreground,
+            timeoutMs, retainNativeArchiveMedia, streamed)
+        return composeOnWorker(request, priorInitialization, foreground,
             timeoutMs, retainNativeArchiveMedia, streamed, reference)
+    }
+
+    /** The only production composition API. No JVM reference callback is
+     * accepted or captured, even for cold admission, recovery or seek. */
+    fun composeProduction(request: HevcClearCmafGridComposer.Request,
+                          priorInitialization: ByteArray?, foreground: Boolean, timeoutMs: Long,
+                          retainNativeArchiveMedia: Boolean,
+                          streamed: ProgressiveNetworkCapture.Result? = null): Produced {
+        check(requireNativeOutput) { "Production composition requires a strict Rust owner" }
         // The JNI registry admits ONE atlas engine process-wide. Transfer idle
         // engine ownership on workers; independent published fragment leases
         // stay valid and can continue feeding the old decoder.
@@ -607,6 +618,7 @@ internal class NativeClearArchiveBridge(
                                 foreground: Boolean, timeoutMs: Long, retainNativeArchiveMedia: Boolean,
                                 streamed: ProgressiveNetworkCapture.Result?,
                                 reference: () -> HevcClearCmafGridComposer.Output): Produced {
+        check(!requireNativeOutput) { "Reference worker is fixture-only" }
         work.lockInterruptibly()
         // Re-read after acquiring the producer lock: another request may have
         // deferred admission while this one was waiting on the same archive.

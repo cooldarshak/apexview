@@ -15,6 +15,39 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_screenshot_independent_native_prefix_unit_never_publishes_incomplete_parent(self):
+        base = "app/src/main/java/app/apexview/tiled/"
+        atlas = contents("native/architecture-g/src/clear_atlas.rs")
+        prefix = atlas.split("pub(crate) fn first_independent_unit(",1)[1].split("pub fn finish(",1)[0]
+        self.assertIn("!layout.terminal_mdat",prefix)
+        self.assertIn("independent_idr(first.bytes,source.nal_prefix)",prefix)
+        self.assertIn("Fragment::parse(&unit,&init)",prefix)
+        self.assertIn("parsed.bytes!=data",prefix)
+        self.assertIn("self.feeds.iter().all(|f|f.bytes.len()==f.total)",prefix)
+        self.assertIn("size>max_bytes || size>self.limit",prefix)
+        stream = contents(base + "ProgressiveNetworkCapture.kt")
+        self.assertIn("exactExtents.all{it}",stream)
+        self.assertIn("NativeProgressiveDownload.proveFirstIndependentUnit(handle,1024*1024)",stream)
+        self.assertIn("PACKAGED_AND_REPARSED_IDR_NOT_PLAYBACK",stream)
+        self.assertIn("NativeProgressiveDownload.finishOwned(owned,incremental)",stream)
+        reader = contents(base + "CmafHttpReader.kt")
+        self.assertIn("progressive?.declaredBuffer(candidate,false)",reader)
+        self.assertIn("progressive?.declaredBuffer(exact,",reader)
+
+    def test_screenshot_production_composition_api_has_no_reference_callback(self):
+        base = "app/src/main/java/app/apexview/tiled/"
+        bridge = contents(base + "NativeClearArchiveBridge.kt")
+        production = bridge.split("fun composeProduction(",1)[1].split("private fun nativeGeometry(",1)[0]
+        self.assertNotIn("reference:",production)
+        self.assertNotIn("composeOnWorker(",production)
+        self.assertIn("check(requireNativeOutput)",production)
+        self.assertIn("composeNativeOnly(",production)
+        fixture = bridge.split("private fun composeOnWorker(",1)[1]
+        self.assertIn('check(!requireNativeOutput) { "Reference worker is fixture-only" }',fixture)
+        archive = contents(base + "HevcArchiveVodSession.kt")
+        rolling = contents(base + "ClearCmafArchiveComposition.kt")
+        self.assertIn("if (requireNativeOutput) return nativeClear.composeProduction",archive)
+        self.assertIn("if (productionNative) nativeClear.composeProduction",rolling)
     def test_screenshot_progressive_direct_input_and_observed_fallback(self):
         jni=contents("native/architecture-g/src/jni_bridge.rs")
         push=jni.split("fn Java_app_apexview_tiled_NativeProgressiveDownload_push(",1)[1].split("fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(",1)[0]
@@ -176,7 +209,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if(cachedSource!=null)progressiveFeed?.cached(bytes)", archive)
         self.assertNotIn("if(cachedSource!=null)progressiveFeed?.decline()", archive)
         self.assertIn("arrived.set(index,bytes.size)", capture)
-        self.assertIn("retainNativeArchiveMedia = productionNative && windowCount == 1", rolling)
+        self.assertIn("retainNativeArchiveMedia = windowCount == 1", rolling)
         self.assertIn("nativeMedia = nativeFragment", rolling)
         self.assertIn("nativeFragment?.close()", rolling)
         self.assertIn("oldInit.contentEquals(newInit)", player)
@@ -935,8 +968,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("requestTrial?.nativeTransportFailure(reason)",transport)
         capture=contents(prefix+"tiled/F1HlsFeedCapture.kt")
         self.assertNotIn('PREVIOUS_SCENE_RETAINED_JVM_BOOTSTRAP',capture)
-        self.assertIn('requireNativeOutput = startupContext != null || coldNativeProbe != null',capture)
-        self.assertIn('(coldNativeProbe ?: startupContext)?.let(preparedSession::enableColdProbe)',capture)
+        self.assertIn('requireNativeOutput = productionContext != null',capture)
+        self.assertIn('startupContext ?: coldNativeProbe ?: nativeContext',capture)
+        self.assertIn('productionContext?.let(preparedSession::enableColdProbe)',capture)
         self.assertIn('coldNativeProbe = context,',state)
         bridge=contents(prefix+"tiled/NativeClearArchiveBridge.kt")
         self.assertIn('strictWork.lockInterruptibly()',bridge)
@@ -1275,7 +1309,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("for((key,label) in evidence)if(steady(key)>0L)return if(startupFallbacks>0L)",qualification)
         self.assertIn('{key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)}',benchmark)
         self.assertIn("(protectedPrefix!=null||progressive!=null&&validateClearFraming)",reader)
-        self.assertIn("progressive?.buffer(candidate)",reader)
+        self.assertIn("progressive?.declaredBuffer(candidate,false)",reader)
         self.assertIn("progressive?.read(candidate,total,count,readAt)",reader)
         self.assertIn("provisionalTransferred=true",reader)
         self.assertLess(reader.index("if(!provisionalTransferred)progressive?.decline()"),reader.index("active?.fill(0)"))
@@ -1871,7 +1905,7 @@ class ProductionWiringTests(unittest.TestCase):
         capture = contents(base + "F1HlsFeedCapture.kt")
         archive = contents(base + "F1ArchiveFeedCapture.kt")
         app = contents("app/src/main/java/app/apexview/AppState.kt")
-        self.assertIn("nativeClear.compose(validated", rolling)
+        self.assertIn("nativeClear.composeProduction(validated", rolling)
         self.assertIn("nativeClear.publish(produced.nativeEpoch)", rolling)
         self.assertIn("independentlyDecodable && previous == 0", rolling)
         self.assertIn("previous > 0", rolling)
