@@ -200,6 +200,16 @@ internal object PlanRProductionBenchmark {
             sticky?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Int.MIN_VALUE)?:Int.MIN_VALUE,
             runCatching{context.getSystemService(PowerManager::class.java)?.currentThermalStatus?:-1}.getOrDefault(-1),evidence)
     }
+    private fun powerStatus(samples:JSONArray):String {
+        if(samples.length()<2)return "INSUFFICIENT_SAMPLES"
+        for(i in 0 until samples.length()){
+            val sample=samples.getJSONObject(i)
+            if(sample.optJSONObject("deviceEvidence")?.optInt("batteryPlugged",-1)!=0)return "CHARGING_OR_UNKNOWN"
+            if(sample.isNull("energyNwh"))return "ENERGY_COUNTER_UNAVAILABLE"
+        }
+        return if(samples.getJSONObject(0).optLong("energyNwh")>=samples.getJSONObject(samples.length()-1).optLong("energyNwh"))
+            "DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION" else "COUNTER_INCREASED"
+    }
     private fun signature(app:AppState)=listOf(
         app.tiles.joinToString("|"){"${it.id}:${it.contentId}:${it.feed.sourceStream.profileLabel}:${app.settings.videoQualityForFeed(it.feed.sourceStream.profileLabel)}:${it.audible}"},
         app.settings.planJSelection.canonicalized().id,app.layoutMode,app.towerOpen,app.mapMode,app.settings.softwareDrm,
@@ -428,7 +438,8 @@ internal object PlanRProductionBenchmark {
                         .put("advancedMs",finalPosition-startPosition).put("bufferEpisodes",bufferEpisodes)
                         .put("bufferingMs",bufferingMs).put("systemSamples",samples)
                         .put("cpuMs",lastSample.cpu-first.cpu)
-                        .put("energyMwh",if(first.energyNwh!=Long.MIN_VALUE&&lastSample.energyNwh!=Long.MIN_VALUE)
+                        .put("energyStatus",powerStatus(samples))
+                        .put("energyMwh",if(powerStatus(samples)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&lastSample.energyNwh!=Long.MIN_VALUE)
                             (first.energyNwh-lastSample.energyNwh)/1_000_000.0 else JSONObject.NULL)
                         .put("physicalPresentation","NOT_MEASURED")
                     val playbackStatus=PlanRBenchmarkQualification.playbackStatus(
@@ -792,7 +803,8 @@ internal object PlanRProductionBenchmark {
                             .put("systemSamples",system).put("samples",frames).put("overlayWork",overlay)
                             .put("networkStart",networkStart).put("networkEndCumulative",networkEnd)
                             .put("cpuMs",last.cpu-first.cpu)
-                            .put("energyMwh",if(first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
+                            .put("energyStatus",powerStatus(system))
+                            .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
                                 (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
                         if(group==PlanRScenarioSchedule.overlays.first())
                             qualityTransition(count)
@@ -891,6 +903,7 @@ internal object PlanRProductionBenchmark {
             if(traceStarted&&result!="COMPLETE"&&ShizukuDiagnostics.traceActive)ShizukuDiagnostics.cancelTrace()
             val finalNow=SystemClock.elapsedRealtime()
             report.put("result",result).put("endElapsedMs",finalNow).put("network",trial.snapshot())
+                .put("energyStatus",powerStatus(device))
                 .put("traceState",if(traceStarted)"SEPARATE_SHIZUKU_EXPORT" else "NOT_STARTED")
             if(PlanRProduction.current===trial){
                 if(chosen==PlanRProductionProfile.STANDARD)PlanRProduction.reset()

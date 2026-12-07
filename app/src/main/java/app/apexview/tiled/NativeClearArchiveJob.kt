@@ -13,6 +13,9 @@ internal object NativeClearArchiveJob {
     const val MAX_PACKET = NativeStitchingEngine.MAX_ATLAS_PACKET
     class DeadlineException : IllegalStateException("Native clear worker deadline")
     class OutputCapacityException : IllegalStateException("Native clear output capacity exceeded")
+    /** A rejected complete media job is different from allocation, timeout,
+     * cancellation or a byte-parity failure. Never publish its output. */
+    class MediaRejectedException : IllegalStateException("Native clear media validation rejected")
     class BackpressureException(val input: Int, val output: Int) :
         IllegalStateException("Native clear worker backpressure")
     const val MAX_WINDOW = 4
@@ -178,6 +181,7 @@ internal object NativeClearArchiveJob {
             if (length == NativeStitchingEngine.OUTPUT_CAPACITY) throw OutputCapacityException()
             if (length == NativeStitchingEngine.BACKPRESSURE)
                 throw BackpressureException(engine.budget.inputBytes, engine.budget.outputBytes)
+            if (length == NativeStitchingEngine.INVALID) throw MediaRejectedException()
             check(length in 10L..engine.budget.outputBytes.toLong()) { "Native clear result: $length" }
             val readyAt = System.nanoTime()
             val header = ByteArray(8)

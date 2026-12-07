@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HudPresentationProbeTest {
+    @Test fun failedTimestampQueriesBackOffWithoutPretendingPresentation(){
+        var now=100L;var ids=0L;var result=-4L
+        val probe=HudPresentationProbe(1,{++ids},{result},{now},{})
+        repeat(3){probe.afterSwap(probe.beforeSwap(),null)}
+        assertEquals(3L,probe.take().presentQueryFailed)
+        assertNull(probe.beforeSwap())
+        now+=100_000_000L
+        result=now+1L
+        probe.afterSwap(probe.beforeSwap(),null)
+        assertEquals(1L,probe.take().presentCompleted)
+        assertNotNull(probe.beforeSwap())
+    }
     @Test fun pendingInvalidAndCompletedAreSeparate(){
         var now=100L
         var next=0L

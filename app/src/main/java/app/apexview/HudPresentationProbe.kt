@@ -21,6 +21,8 @@ internal class HudPresentationProbe(private val owner:Long,
     private var expired=0L
     private var idFailed=0L
     private var consecutiveIdFailures=0
+    private var consecutiveQueryFailures=0
+    private var nextQueryAttemptNs=Long.MIN_VALUE
     private var nextIdAttemptNs=Long.MIN_VALUE
     private var maxDelay=0L
     private var allCompleted=0L
@@ -30,7 +32,7 @@ internal class HudPresentationProbe(private val owner:Long,
         if(closed)return null
         poll()
         start=now()
-        if(start<nextIdAttemptNs)return null
+        if(start<nextIdAttemptNs||start<nextQueryAttemptNs)return null
         val id=nextId()
         if(id<0){
             idFailed++
@@ -62,11 +64,19 @@ internal class HudPresentationProbe(private val owner:Long,
                 value==-2L && now()-frame.submitted<500_000_000L -> pending.addLast(frame)
                 value==-2L -> expired++
                 value==-1L -> invalid++
-                value<0L -> failed++
+                value<0L -> {
+                    failed++
+                    consecutiveQueryFailures=(consecutiveQueryFailures+1).coerceAtMost(8)
+                    // EGL frame IDs can succeed while every timestamp query
+                    // fails. Stop issuing new diagnostic IDs temporarily.
+                    if(consecutiveQueryFailures>=3)nextQueryAttemptNs=now()+
+                        (100_000_000L shl (consecutiveQueryFailures-3))
+                }
                 // These times share Android CLOCK_MONOTONIC. A timestamp
                 // before the swap request is inconsistent with this frame.
                 value<frame.submitted -> failed++
                 else -> {
+                    consecutiveQueryFailures=0;nextQueryAttemptNs=Long.MIN_VALUE
                     completed++;allCompleted++
                     observed?.invoke(frame.submitted,value)
                     maxDelay=maxOf(maxDelay,value-frame.submitted)

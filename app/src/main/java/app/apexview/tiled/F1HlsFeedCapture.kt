@@ -128,12 +128,13 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         try { return withContext(Dispatchers.IO) {
             require(feeds.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS && feeds.map { it.label }.distinct().size == feeds.size)
             val prepareStartedMs = android.os.SystemClock.elapsedRealtime()
-            val perFeed = mapArchiveFeedsBounded(feeds) { feed ->
+            val startupWorkers=ArchiveNetworkParallelism.measured(startupContext,feeds.size)
+            val perFeed = mapArchiveFeedsBounded(feeds,concurrency=startupWorkers) { feed ->
                 runInterruptible { authorizedOffers(feed) }
             }
             val offersReadyMs = android.os.SystemClock.elapsedRealtime()
             val (selected, playlists, inits) = loadFittingVod(perFeed, preferredHeight, minimumHeight,
-                positionMs, clockLabel, preferredHeights)
+                positionMs, clockLabel, preferredHeights,startupWorkers)
             val videoReadyMs = android.os.SystemClock.elapsedRealtime()
             val probeIndexes = probeSegmentIndexes(selected, playlists, positionMs, clockLabel)
             playlists.forEachIndexed { index, playlist ->
@@ -297,7 +298,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_STARTUP_PHASES feeds=${feeds.size} " +
                         "offersMs=${offersReadyMs - prepareStartedMs} videoInitMs=${videoReadyMs - offersReadyMs} " +
                         "audioMs=${audioReadyMs - sidecarsStartedMs} captionsMs=${captionReadyMs - sidecarsStartedMs} " +
-                        "probeMs=${probeReadyMs - probeStartedMs} totalMs=${preparedMs - prepareStartedMs} overlap=true optionalPending=${optionalOffers.keys.count(preparedSession::programmePending)}")
+                        "probeMs=${probeReadyMs - probeStartedMs} totalMs=${preparedMs - prepareStartedMs} overlap=true startupWorkers=$startupWorkers optionalPending=${optionalOffers.keys.count(preparedSession::programmePending)}")
                 }
                 coroutineContext.ensureActive()
                 // Only a fully validated finite video session may promote the
@@ -326,6 +327,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         perFeed: List<List<Offer>>, preferredHeight: Int, minimumHeight: Int,
         positionMs: Long, clockLabel: String,
         preferredHeights: Map<String, Int> = emptyMap(),
+        startupWorkers:Int=4,
     ): Triple<List<Offer>, List<HlsMediaPlaylist>, List<Init>> {
         var offers = perFeed
         val independent = preferredHeights.values.distinct().size > 1
@@ -335,7 +337,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         while (true) {
             val selected = if (independent) chooseIndividual(offers, preferredHeights, preferredHeight, minimumHeight)
                 else chooseCommon(offers, preferredHeight, perFeed.size, minimumHeight, manualHeight)
-            val playlists = mapArchiveFeedsBounded(selected) { offer ->
+            val playlists = mapArchiveFeedsBounded(selected,concurrency=startupWorkers) { offer ->
                 runInterruptible {
                     val playlist = loadMedia(offer)
                     val first = playlist.segments.firstOrNull()
@@ -379,7 +381,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
             }
             val probes = probeSegmentIndexes(selected, playlists, positionMs, clockLabel)
-            val inits = mapArchiveFeedsBounded(selected.indices.toList()) { i ->
+            val inits = mapArchiveFeedsBounded(selected.indices.toList(),concurrency=startupWorkers) { i ->
                 runInterruptible { loadInit(selected[i], playlists[i], playlists[i].segments[probes[i]]) }
             }
             val tracks = inits.map { it.report.tracks.singleOrNull { track -> track.handler == "vide" }

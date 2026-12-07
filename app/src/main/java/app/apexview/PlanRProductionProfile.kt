@@ -70,6 +70,7 @@ internal object PlanRProduction {
         private var protectedColdProgressiveSlices=0L
         private var protectedColdProgressivePictures=0L
         private var nativeFallbacks=0L
+        private val nativeFallbackReasons=linkedMapOf<String,Long>()
         private var rangeProofs=0L
         private var rangeDeclined=0L
         private var fetchGroups=0L
@@ -122,7 +123,12 @@ internal object PlanRProduction {
                 protectedColdProgressivePictures+=pictures
             }
         }
-        @Synchronized fun nativeFallback(){nativeFallbacks++}
+        @Synchronized fun nativeFallback(reason:String="UNCLASSIFIED"){
+            nativeFallbacks++
+            val key=reason.take(100)
+            if(key in nativeFallbackReasons||nativeFallbackReasons.size<32)
+                nativeFallbackReasons[key]=(nativeFallbackReasons[key]?:0L)+1L
+        }
         @Synchronized fun ranges(success:Boolean){if(success)rangeProofs++ else rangeDeclined++}
         @Synchronized fun group(hits:Int){fetchGroups++;sourceCacheHits+=hits}
         @Synchronized fun rollingGroup(earlyInspected:Int){
@@ -150,7 +156,7 @@ internal object PlanRProduction {
             .put("protectedColdProgressiveFragments",protectedColdProgressiveFragments)
             .put("protectedColdProgressiveSlices",protectedColdProgressiveSlices)
             .put("protectedColdProgressivePictures",protectedColdProgressivePictures)
-            .put("nativeFallbacks",nativeFallbacks)
+            .put("nativeFallbacks",nativeFallbacks).put("nativeFallbackReasons",JSONObject(nativeFallbackReasons as Map<*,*>))
             .put("rangeAssemblies",rangeProofs).put("rangeDeclined",rangeDeclined)
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
             .put("rollingGroups",rollingGroups).put("rollingEarlyInspectedFeeds",rollingEarlyInspectedFeeds)

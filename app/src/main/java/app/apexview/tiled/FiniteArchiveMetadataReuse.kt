@@ -99,7 +99,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     @Synchronized private fun rememberFragment(epoch:Long,key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?){
         if(epoch!=generation||!mediaAllowed||ticket!=mediaEpoch||ttl<=0||bytes.isEmpty())return
         val cap=budget.coerceIn(0L,MAX_FRAGMENT_BYTES)
-        if(bytes.size.toLong()>cap)return
+        if(bytes.size.toLong()>cap||bytes.size>8*1024*1024)return
         prune()
         // Replace the same response; never renew its lifetime on a cache hit.
         fragments.remove(key)?.let{fragmentBytes-=it.bytes.size;it.bytes.fill(0)}
@@ -165,7 +165,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     companion object {
         private const val MAX_PLAYLIST_WEIGHT=12_000
         const val MAX_TTL=30_000L
-        const val MAX_FRAGMENT_BYTES=8L*1024*1024
+        const val MAX_FRAGMENT_BYTES=16L*1024*1024
         /** Only explicitly cacheable metadata; no-store/no-cache and absent
          * freshness stay on the original network path. Respect Age. */
         fun freshness(headers:Map<String,List<String>>):Long{

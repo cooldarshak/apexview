@@ -163,10 +163,12 @@ internal class HevcArchiveVodSession(
         sourceInitialization.read { inits -> inits.map(ClearCompositionCertificates::digest) }
     }
     private fun reuseBudget():Long{
-        if(finiteReuse==null||warmLimit<=0||!app.apexview.PlanRProduction.reuse)return 0L
+        if(finiteReuse==null||!app.apexview.PlanRProduction.reuse)return 0L
         val context=nativeBudgetContext?:return 0L
         val headroom=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return 0L
         if(headroom.lowRam||headroom.lowMemory||NativeStitchingDeviceBudget.observePressure(headroom))return 0L
+        // Reuse is demand-driven, not speculative warmup. The bounded
+        // budget may retain one larger group only on high-headroom devices.
         return minOf(FiniteArchiveMetadataReuse.MAX_FRAGMENT_BYTES,
             (headroom.available-headroom.threshold).coerceAtLeast(0L)/32,
             headroom.jvmHeadroom/16)
@@ -421,7 +423,8 @@ internal class HevcArchiveVodSession(
     private val prefetchAdmission = ArchiveWorkAdmission(maxWaiters = 1)
     private fun boundedFetchPool(name: String): ThreadPoolExecutor {
         val workers = sourceInputs.size.coerceIn(1, 4)
-        return ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+        val maximum=if(name=="ApexviewVodFetch")sourceInputs.size.coerceIn(1,8)else workers
+        return ThreadPoolExecutor(workers, maximum, 15L, TimeUnit.SECONDS,
             ArrayBlockingQueue<Runnable>(sourceInputs.size.coerceAtLeast(1)),
             java.util.concurrent.ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } })
     }
@@ -1189,7 +1192,7 @@ internal class HevcArchiveVodSession(
                 // The counter proves accepted cache publication, not merely a
                 // native worker completion subsequently rejected by the epoch.
                 produced.planRProof?.nativeProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
-                if(sourceInputs.size>1&&produced.nativeEpoch==null)planRTrial?.nativeFallback()
+                if(sourceInputs.size>1&&produced.nativeEpoch==null)planRTrial?.nativeFallback(nativeClear.decision.reason)
                 if (produced.nativeEpoch != null) android.util.Log.i("ApexviewSingleDecoder",
                     nativeClear.decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))
                 atlasDiagnostic?.let { android.util.Log.i("ApexviewSingleDecoder", it) }
@@ -1276,9 +1279,12 @@ internal class HevcArchiveVodSession(
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
         val batch = ArchiveFetchBatch<FetchedFeed>(lane, sourceInputs.size)
-        val fragmentBudget=if(lane===fetchers)reuseBudget()else 0L
+        if(lane===fetchers)lane.corePoolSize=ArchiveNetworkParallelism.measured(nativeBudgetContext,sourceInputs.size)
+        val fragmentBudget=reuseBudget()
         if(fragmentBudget==0L&&lane===fetchers)finiteReuse?.trimFragments()
-        val cacheTicket=if(fragmentBudget>0L)finiteReuse?.fragmentTicket()else null
+        // Speculation may read a previously verified fresh cache entry, but
+        // cannot extend its lifetime or publish new cross-session copies.
+        val cacheTicket=if(fragmentBudget>0L&&lane===fetchers)finiteReuse?.fragmentTicket()else null
         val cacheHits=BooleanArray(sourceInputs.size)
         val queueMs = LongArray(sourceInputs.size)
         val readMs = LongArray(sourceInputs.size)
@@ -1346,7 +1352,7 @@ internal class HevcArchiveVodSession(
             if(cachedSource!=null)progressiveFeed?.decline()
             val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
                 segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
-                cacheMetadata=reuseKey!=null,validateClearFraming=true,progressive=progressiveFeed)else null
+                cacheMetadata=reuseKey!=null&&cacheTicket!=null,validateClearFraming=true,progressive=progressiveFeed)else null
             val bytes=cachedSource?:requireNotNull(response).bytes
             val freshUntil=android.os.SystemClock.elapsedRealtime()+(response?.metadataTtlMs?:0L)
             cacheHits[i]=cachedSource!=null
@@ -1371,7 +1377,7 @@ internal class HevcArchiveVodSession(
                 val report=inspected.reportFor(bytes,validatedInitializations[i])
                 require(report.errors.isEmpty()&&report.fragments.size==1){"Invalid source CMAF fragment"}
                 val f=report.fragments.single()
-                if(reuseKey!=null&&response!=null&&response.metadataTtlMs>0L&&
+                if(reuseKey!=null&&cacheTicket!=null&&response!=null&&response.metadataTtlMs>0L&&
                     report.tracks.none{it.encrypted}&&!f.sampleEncryptionBoxPresent&&
                     !f.sampleAuxiliarySizesPresent&&!f.sampleAuxiliaryOffsetsPresent&&
                     !f.sampleGroupEncryptionPresent&&f.timingComplete&&
@@ -1417,7 +1423,7 @@ internal class HevcArchiveVodSession(
             if (app.apexview.DiagnosticLogs.recording) android.util.Log.i("ApexviewSingleDecoder",
                 "ARCHIVE_VOD_FETCH_DETAIL segment=$number worker=${if (lane === prefetchFetchers) "PREFETCH" else "PLAYBACK"} " +
                     "feedQueueMs=${queueMs.joinToString(",")} feedReadMs=${readMs.joinToString(",")} " +
-                    "feedBytes=${readBytes.joinToString(",")} sourceCacheHits=${cacheHits.count{it}} submitOrder=${order.joinToString(",")} feedOrder=SOURCE_INDEX " +
+                    "feedBytes=${readBytes.joinToString(",")} sourceCacheHits=${cacheHits.count{it}} sourceReuseBudget=$fragmentBudget workers=${lane.corePoolSize} submitOrder=${order.joinToString(",")} feedOrder=SOURCE_INDEX " +
                     "groupElapsedMs=${(System.nanoTime() - fetchStartedNs) / 1_000_000L}")
             planRTrial?.group(cacheHits.count{it})
             return result

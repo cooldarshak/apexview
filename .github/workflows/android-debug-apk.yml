@@ -356,6 +356,9 @@ jobs:
             --tests app.apexview.PlanRNativeFallbackPolicyTest \
             --tests app.apexview.tiled.ClearHandoffBoundaryTest \
             --tests app.apexview.PlanRProductionProfileTest \
+            --tests app.apexview.HudPresentationProbeTest \
+            --tests app.apexview.tiled.NativeClearRecoveryPolicyTest \
+            --tests app.apexview.tiled.ArchiveNetworkParallelismTest \
             --tests app.apexview.ArchiveCompositionSourcePolicyTest \
             --tests app.apexview.cast.PreparedCastClockTest \
             --tests app.apexview.cast.local.FcastProtocolTest.rejectedOrClosedPlaybackLoadCannotBeReportedAsAdmitted \

@@ -76,6 +76,7 @@ internal class NativeClearArchiveBridge(
     private var engine: NativeStitchingEngine? = null
     private var engineEpoch = -1L
     private var smallerJobs = 0
+    private val rejectedMedia = NativeClearRecoveryPolicy()
     private var verifiedEpoch = -1L
     private var verifiedWindowCount = 0
     private var verifiedInits: List<ByteArray> = emptyList()
@@ -269,6 +270,14 @@ internal class NativeClearArchiveBridge(
         }
         try {
             checkCurrent(selected.epoch)
+            // Do not resubmit the exact failed sequence. A different fragment
+            // can independently re-prove native output after a media-only rejection.
+            if(retainNativeArchiveMedia && rejectedMedia.skip(selected.epoch,request.firstOutputSequenceNumber)) {
+                val result=referenceOutput()
+                checkCurrent(selected.epoch)
+                baseline=null
+                return Produced(result)
+            }
             // A denied device budget is not a syntax or byte-parity failure.
             // Poll on the existing producer only, with no extra thread, engine,
             // or reference probe until the same planner admits the rejected size.
@@ -517,6 +526,7 @@ internal class NativeClearArchiveBridge(
             // validation; never certify a rejected or speculative result.
             baseline?.let { certificates.remember(proofKey, it.initializationSegment, it.mediaFragments) }
             outputInspection.remember(expectedInit, outputReport)
+            rejectedMedia.accepted(selected.epoch,request.firstOutputSequenceNumber)
             if (needReference) {
                 clearProof()
                 verifiedInits = inits.map { it.copyOf() }
@@ -541,6 +551,28 @@ internal class NativeClearArchiveBridge(
         } catch (cancelled: InterruptedIOException) {
             clearProof()
             throw cancelled
+        } catch (error: NativeClearArchiveJob.MediaRejectedException) {
+            if (computingReference) throw error
+            // Only the finite clear path with a proven installed init may
+            // recover from a media-local rejection. Retire the failed worker
+            // before the independent JVM proof. No unverified native bytes.
+            if (!retainNativeArchiveMedia || priorInitialization == null ||
+                !rejectedMedia.reject(selected.epoch,request.firstOutputSequenceNumber))
+                return fallback("NATIVE_CLEAR_MEDIA_REJECTED")
+            closeOwned()
+            checkCurrent(selected.epoch)
+            val result=referenceOutput()
+            require(result.initializationSegment.contentEquals(priorInitialization)) {
+                "Rejected native fragment changed the installed initialization"
+            }
+            checkCurrent(selected.epoch)
+            synchronized(control) {
+                checkCurrent(selected.epoch)
+                state=state.copy(published=false,reason="NATIVE_CLEAR_MEDIA_REJECTED_REPROVE_NEXT",retryAdmission=null)
+            }
+            Log.w("ApexviewSingleDecoder","GB_CLEAR_MEDIA_REPROVE generation=${selected.epoch} sequence=${request.firstOutputSequenceNumber} referenceVerified=true")
+            baseline=null
+            return Produced(result)
         } catch (error: NativeClearArchiveJob.BackpressureException) {
             if (computingReference) throw error
             deferAdmission(error.input, error.output, "NATIVE_CLEAR_WORKER_BACKPRESSURE_DEFERRED")
