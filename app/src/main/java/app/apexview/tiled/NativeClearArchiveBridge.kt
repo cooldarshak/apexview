@@ -274,6 +274,10 @@ internal class NativeClearArchiveBridge(
             // can independently re-prove native output after a media-only rejection.
             if(retainNativeArchiveMedia && rejectedMedia.skip(selected.epoch,request.firstOutputSequenceNumber)) {
                 val result=referenceOutput()
+                // Revisited rejected fragments obey the original installed-init fence.
+                require(priorInitialization==null||result.initializationSegment.contentEquals(priorInitialization)){
+                    "Previously rejected native fragment changed installed initialization"
+                }
                 checkCurrent(selected.epoch)
                 baseline=null
                 return Produced(result)

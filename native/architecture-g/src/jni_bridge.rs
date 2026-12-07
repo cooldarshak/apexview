@@ -38,6 +38,26 @@ impl Drop for NativeTrace {
     }
 }
 
+#[link(name="log")]
+unsafe extern "C" {
+    fn __android_log_write(priority:std::ffi::c_int,tag:*const std::ffi::c_char,text:*const std::ffi::c_char)->std::ffi::c_int;
+}
+pub(crate) fn log_clear_atlas_rejection(error:crate::bmff::Error){
+    use crate::bmff::Error;
+    let reason=match error{
+        Error::Extent=>c"GB_CLEAR_REJECT category=EXTENT",
+        Error::Unsupported=>c"GB_CLEAR_REJECT category=UNSUPPORTED",
+        Error::Protected=>c"GB_CLEAR_REJECT category=PROTECTED",
+        Error::Metadata=>c"GB_CLEAR_REJECT category=METADATA",
+        Error::Limit=>c"GB_CLEAR_REJECT category=LIMIT",
+        Error::Capacity=>c"GB_CLEAR_REJECT category=CAPACITY",
+        Error::Timing=>c"GB_CLEAR_REJECT category=TIMING",
+        Error::Nal=>c"GB_CLEAR_REJECT category=NAL",
+    };
+    // SAFETY: liblog receives only static NUL-terminated literals, no media bytes.
+    unsafe{__android_log_write(5,c"PitwallNativeAtlas".as_ptr(),reason.as_ptr());}
+}
+
 const INVALID: jint = -1;
 const PANIC: jint = -3;
 

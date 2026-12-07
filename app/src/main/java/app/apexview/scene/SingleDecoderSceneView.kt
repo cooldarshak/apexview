@@ -475,6 +475,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     @Volatile private var codecCorrelation: SceneCodecTimestampCorrelation? = null
     private val frameDemand = SceneFrameDemand()
     private var latchContended=false
+    private var latchContentionDraws=0L
     private val pacing = SceneFramePacing()
     private val cadenceGate = SceneFrameCadenceGate()
     private var senderBlankSubmitted = false
@@ -510,6 +511,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 // Never spin Choreographer while EGL output is unavailable.
                 frameDemand.onDrawUnavailable(newVideo)
                 pacing.onDrawUnavailable()
+                if(latchContended)latchContentionDraws++
                 if(latchContended&&frameDemand.retryLatchContention())displayClock?.postFrameCallback(this)
             }
         }
@@ -940,13 +942,22 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         requestLocalBuffer(producerOnly)
         val drawStarted = System.nanoTime()
         Trace.beginSection("PitwallGlDraw")
-        GLES20.glViewport(0, 0, outputWidth, outputHeight)
-        GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        fun clearOutput(){
+            GLES20.glViewport(0, 0, outputWidth, outputHeight)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        }
         val sampledAt = try {
-            if(!hasFrame||producerOnly)0L else {
+            if(!hasFrame||producerOnly){clearOutput();0L} else {
                 val independent=asyncInput
-                if(independent!=null)independent.trySample(transform){drawVideoGl(model)}?:run{latchContended=true;return null}
-                else{drawVideoGl(model);0L}
+                if(independent!=null){
+                    // Keep the front buffer if the latch owns the texture.
+                    // Do not submit an unused full-window GPU clear.
+                    val sampled=independent.trySample(transform){clearOutput();drawVideoGl(model)}
+                        ?:run{latchContended=true;return null}
+                    if(sampled==0L)clearOutput()
+                    sampled
+                }else{clearOutput();drawVideoGl(model);0L}
             }
         } finally { Trace.endSection() }
         // Only the authorized clear local window, never protected video or
@@ -1042,7 +1053,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 "drawsWithoutNewVideo=${metrics.noNewVideoDraws} " +
                 "videoDrawPacingDeferrals=${metrics.pacingDeferrals} " +
                 "coalescedTextureLatches=${frameDemand.takeCoalescedVideoArrivals()} " +
-                "unavailableSurfaceDraws=${metrics.unavailableDraws} " +
+                "unavailableSurfaceDraws=${metrics.unavailableDraws} latchContentionDraws=$latchContentionDraws " +
                 "callbackIntervalsBins13_19_23_30_45_100=${metrics.callbackIntervals.compact()} " +
                 "sourceTimestampBins13_19_23_30_45_100=${metrics.textureTimestampIntervals.compact()} " +
                 "videoVsyncBins13_19_23_30_45_100=${metrics.displayIntervals.compact()} " +
@@ -1076,7 +1087,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 "decoderAtlas=${scene?.atlasWidth ?: 0}x${scene?.atlasHeight ?: 0} " +
                 SceneBufferQueueEvidence.cadenceFields(metrics.latched, metrics.presented,
                     if (lastLogNs > 0L) now - lastLogNs else 0L, selectedDisplayHz, expectedFps) + " " +
-                "bufferQueueStage=${SceneBufferQueueEvidence.stage(metrics.latched, metrics.presented, metrics.callbackGaps, metrics.slowSwaps, metrics.unavailableDraws)} " +
+                "bufferQueueStage=${SceneBufferQueueEvidence.stage(metrics.latched, metrics.presented, metrics.callbackGaps, metrics.slowSwaps, metrics.unavailableDraws,latchContentionDraws)} " +
                 "bufferQueuePlatformDepth=NOT_MEASURED " +
                 "gpuSubmitNotGpuCompletion=true physicalPresentation=NOT_MEASURED")
             val captureId=app.apexview.PlanJCaptureScope.id
@@ -1093,6 +1104,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     "swapP95Ms=${metrics.eglSwapDurations.percentileUpperMs(95)} physicalPresentation=UNKNOWN")
             }
             lastPlanJStageCaptureId=captureId
+            latchContentionDraws=0L
             lastLogNs = now
         }
         return DrawTiming(swapStarted - drawStarted, swapCompleted - swapStarted, newAsyncVideo)
@@ -1190,6 +1202,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         steps.run("decoder-async-latch") { independent?.close(); latchRetired = true }
         lastAsyncSubmitted = 0L
         pacing.reset()
+        latchContentionDraws=0L
         steps.run("decoder-texture") { if (independent == null) oldTexture?.release() }
         firstFrameReported = false
         renderEpoch = -1L

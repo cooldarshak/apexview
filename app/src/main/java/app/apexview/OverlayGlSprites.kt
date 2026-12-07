@@ -425,8 +425,9 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         vertices.clear()
         for (sprite in frame.sprites) {
             var x = sprite.x; var y = sprite.y
-            val angle = Math.toRadians(sprite.rotationDegrees.toDouble())
-            val c = kotlin.math.cos(angle).toFloat(); val s = kotlin.math.sin(angle).toFloat()
+            val angle = if(sprite.rotationDegrees==0f)0.0 else Math.toRadians(sprite.rotationDegrees.toDouble())
+            val c = if(angle==0.0)1f else kotlin.math.cos(angle).toFloat()
+            val s = if(angle==0.0)0f else kotlin.math.sin(angle).toFloat()
             var w = sprite.asset.width * sprite.scaleX; var h = sprite.asset.height * sprite.scaleY
             val region = if (lastUsedAtlas) checkNotNull(atlasRegions[sprite.asset.damageId]) else null
             var u0 = region?.let { it.x.toFloat()/atlasSide } ?: 0f

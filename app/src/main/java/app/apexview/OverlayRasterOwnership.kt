@@ -23,7 +23,7 @@ internal object OverlayRasterOwnership {
         override fun close(){if(closed.compareAndSet(false,true))release()}
     }
 
-    @Synchronized fun acquire(asset:OverlaySpriteAsset):Lease {
+    private fun pin(asset:OverlaySpriteAsset):Entry {
         val key=asset.damageId
         val entry=entries[key]?:run {
             val need=asset.bytes
@@ -46,12 +46,42 @@ internal object OverlayRasterOwnership {
             }catch(failure:Throwable){bitmap.recycle();throw failure}
         }
         if(entry.readers++==0){pinned+=entry.bytes;peakPinned=maxOf(peakPinned,pinned)}
-        return Lease(entry.bitmap){
-            synchronized(this){
-                check(entry.readers>0)
-                if(--entry.readers==0)pinned-=entry.bytes
+        return entry
+    }
+    private fun unpin(entry:Entry){
+        check(entry.readers>0)
+        if(--entry.readers==0)pinned-=entry.bytes
+    }
+    @Synchronized fun acquire(asset:OverlaySpriteAsset):Lease {
+        val entry=pin(asset)
+        return Lease(entry.bitmap){synchronized(this){unpin(entry)}}
+    }
+    // One immutable frame lease instead of a lease, closure and atomic flag
+    // per glyph. Pin and release under a single cache monitor.
+    @Synchronized fun acquireFrame(frame:OverlaySpriteFrame):FrameLease {
+        val owned=LinkedHashMap<Long,Entry>()
+        var size=0L
+        try{
+            for(sprite in frame.sprites){
+                val asset=sprite.asset
+                if(asset.damageId in owned)continue
+                size=Math.addExact(size,asset.bytes)
+                check(owned.size<128&&size<=OVERLAY_SPRITE_BYTE_BUDGET)
+                owned[asset.damageId]=pin(asset)
             }
+            return FrameLease({asset->checkNotNull(owned[asset.damageId]).bitmap}){
+                synchronized(this){owned.values.forEach{unpin(it)}}
+            }
+        }catch(error:Throwable){owned.values.forEach{unpin(it)};throw error}
+    }
+    class FrameLease internal constructor(private val lookup:(OverlaySpriteAsset)->Bitmap,
+        private val release:()->Unit):AutoCloseable{
+        private val closed=AtomicBoolean()
+        fun bitmap(asset:OverlaySpriteAsset):Bitmap{
+            check(!closed.get())
+            return lookup(asset)
         }
+        override fun close(){if(closed.compareAndSet(false,true))release()}
     }
     @Synchronized fun trimIdle(){
         val iterator=entries.entries.iterator()
@@ -64,30 +94,12 @@ internal object OverlayRasterOwnership {
 }
 
 internal class OverlayRasterFrame private constructor(val frame:OverlaySpriteFrame,
-    private val rasters:Map<Long,OverlayRasterOwnership.Lease>):AutoCloseable {
-    private val closed=AtomicBoolean()
-    fun bitmap(asset:OverlaySpriteAsset):Bitmap {
-        check(!closed.get())
-        return checkNotNull(rasters[asset.damageId]).bitmap
-    }
-    override fun close(){
-        if(closed.compareAndSet(false,true))rasters.values.forEach{it.close()}
-    }
+    private val lease:OverlayRasterOwnership.FrameLease):AutoCloseable {
+    fun bitmap(asset:OverlaySpriteAsset):Bitmap=lease.bitmap(asset)
+    override fun close(){lease.close()}
     companion object {
-        fun acquire(frame:OverlaySpriteFrame):OverlayRasterFrame {
-            val owned=LinkedHashMap<Long,OverlayRasterOwnership.Lease>()
-            var bytes=0L
-            try{
-                for(sprite in frame.sprites){
-                    val asset=sprite.asset
-                    if(asset.damageId in owned)continue
-                    bytes=Math.addExact(bytes,asset.bytes)
-                    check(owned.size<128&&bytes<=OVERLAY_SPRITE_BYTE_BUDGET)
-                    owned[asset.damageId]=OverlayRasterOwnership.acquire(asset)
-                }
-                return OverlayRasterFrame(frame,owned)
-            }catch(error:Throwable){owned.values.forEach{it.close()};throw error}
-        }
+        fun acquire(frame:OverlaySpriteFrame):OverlayRasterFrame =
+            OverlayRasterFrame(frame,OverlayRasterOwnership.acquireFrame(frame))
     }
 }
 

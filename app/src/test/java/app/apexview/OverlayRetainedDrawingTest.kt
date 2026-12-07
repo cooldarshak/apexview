@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayRetainedDrawingTest {
+    @Test fun driverLabelVisualIdentityDependsOnlyOnDimmedState(){
+        for(state in LapState.entries){
+            val dim=state==LapState.PIT||state==LapState.KNOCKED_OUT
+            assertEquals(dim,mapLabelDimmed(state))
+            assertEquals(if(dim)LapState.PIT else LapState.UNKNOWN,mapLabelVisualState(state))
+        }
+    }
+
     @Test fun retainedProducerSkipsOnlyRedundantHighRefreshWakeups(){
         val frame=1_000_000_000L
         assertEquals(9L,overlayProducerRearmDelayMs(frame,frame,frame,0,false))

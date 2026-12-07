@@ -574,7 +574,14 @@ fn run_worker(shared:Shared,output_ceiling:usize) {
                     let result=if matches!(work.command,Command::ClearAtlasOwned) {
                         atlas.run_owned_single(work.generation,input,&mut buffers.output,output_ceiling)
                     } else {atlas.run(work.generation,input,&mut buffers.output)};
-                    result.map_err(|error| if error == crate::bmff::Error::Capacity { OUTPUT_CAPACITY } else { INVALID })
+                    result.map_err(|error| {
+                        if error==crate::bmff::Error::Capacity {OUTPUT_CAPACITY}
+                        else{
+                            #[cfg(target_os="android")]
+                            crate::jni_bridge::log_clear_atlas_rejection(error);
+                            INVALID
+                        }
+                    })
                 },
             }
         }));

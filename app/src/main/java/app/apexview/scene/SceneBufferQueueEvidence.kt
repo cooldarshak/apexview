@@ -8,7 +8,7 @@ package app.apexview.scene
  */
 internal object SceneBufferQueueEvidence {
     enum class Stage { NO_LATCH_OBSERVED, GL_OUTPUT_UNAVAILABLE, EGL_SWAP_DELAY_OBSERVED,
-        CALLBACK_GAP_OBSERVED, GL_FLOW_OBSERVED }
+        CALLBACK_GAP_OBSERVED, LATCH_CONTENTION_OBSERVED, GL_FLOW_OBSERVED }
 
     fun cadenceFields(latched: Long, submitted: Long, windowNs: Long, refreshHz: Float,
                       expectedFps: Float): String {
@@ -24,8 +24,9 @@ internal object SceneBufferQueueEvidence {
     }
 
     fun stage(latched: Long, submitted: Long, callbackGaps: Long, slowSwaps: Long,
-              unavailableDraws: Long): Stage = when {
-        unavailableDraws > 0L -> Stage.GL_OUTPUT_UNAVAILABLE
+              unavailableDraws: Long,latchContentionDraws:Long=0L): Stage = when {
+        unavailableDraws > latchContentionDraws -> Stage.GL_OUTPUT_UNAVAILABLE
+        latchContentionDraws > 0L -> Stage.LATCH_CONTENTION_OBSERVED
         latched == 0L -> Stage.NO_LATCH_OBSERVED
         slowSwaps > 0L -> Stage.EGL_SWAP_DELAY_OBSERVED
         callbackGaps > 0L -> Stage.CALLBACK_GAP_OBSERVED

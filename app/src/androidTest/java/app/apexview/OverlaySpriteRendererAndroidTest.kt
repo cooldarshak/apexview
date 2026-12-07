@@ -67,6 +67,23 @@ class OverlaySpriteRendererAndroidTest {
 
     @Test fun dedicatedGlesThreadDrawsPixelsAndReusesTextures() {
         val assets = List(22) { sprite().also { it.rasterLease().close() } }
+        // Two pending/in-flight frames must pin the same immutable bitmap
+        // independently, including duplicate placements in the first frame.
+        val asset=assets.first()
+        val placement=OverlaySpritePlacement(asset,0f,0f)
+        val firstLease=OverlayRasterFrame.acquire(OverlaySpriteFrame(128,128,listOf(placement,placement)))
+        val nextLease=OverlayRasterFrame.acquire(OverlaySpriteFrame(128,128,listOf(placement.copy(x=10f))))
+        val raster=firstLease.bitmap(asset)
+        try{
+            assertSame(raster,nextLease.bitmap(asset))
+            firstLease.close();firstLease.close()
+            OverlayRasterOwnership.trimIdle()
+            assertFalse(raster.isRecycled)
+            assertSame(raster,nextLease.bitmap(asset))
+            assertTrue(runCatching{firstLease.bitmap(asset)}.isFailure)
+        }finally{firstLease.close();nextLease.close()}
+        OverlayRasterOwnership.trimIdle()
+        assertTrue(raster.isRecycled)
         val task = FutureTask {
             OverlayGlSprites(null, 128, 128).use { gl ->
                 val first = OverlaySpriteFrame(128, 128, assets.mapIndexed { i, a ->

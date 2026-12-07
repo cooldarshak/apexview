@@ -1111,7 +1111,13 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
         if (foregroundMode != TrackForegroundMode.STATIC_ONLY && markerScene != null) {
-            val source = OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
+            // Retain the owner across hit-target-only metadata updates.
+            val source = remember(markerScene,motion,fit,dotMotion,density,background,pulse,sharedClock,
+                names,exteriorLabels,auditOutline,timing.geometry,nativeGeometry,stop?.number,
+                flags.track.safetyCar,currentSafetyLeader,
+                if(motion==null)now else null,if(motion==null)cars else null,
+                if(motion==null)safetyCar else null) {
+            OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
                 val moving = motion?.carsAt(mediaTime)
                 dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
                 val maxLag = with(density) { 1.5.dp.toPx() }
@@ -1145,6 +1151,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
                     ?: (sharedClock?.epoch?.value?:0L)
             }.withMediaTime{it}
+            }
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
             // TextureView (which changes overlap transparency).
@@ -1318,14 +1325,18 @@ internal class RetainedMapMarkerScene(
         val h = (ceil(pad) - top).toInt().coerceAtLeast(1)
         val origin = Offset(-left, -top)
         val color = Color(colors[number] ?: android.graphics.Color.WHITE)
-        val alpha = (if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) * opacity
+        val alpha = (if (mapLabelDimmed(state)) .4f else 1f) * opacity
         val marker = Mark(asset(w, h) {
             drawCarVisual(color, showsPushLaps, state, origin, radius, opacity)
             if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, alpha = opacity, style = Stroke(2.dp.toPx()))
             if (cell != null) drawFixedMapCallout(origin, cell.copy(x = cell.x + origin.x, y = cell.y + origin.y),
                 cells, radius, color, alpha)
         }, left, top)
-        val label = if (cell != null && text != null) {
+        // Label pixels are independent of push-lap state and pit ring.
+        val previousLabel=assets.entries.firstOrNull{(k,v)->
+            k.number==number&&mapLabelDimmed(k.state)==mapLabelDimmed(state)&&v.label!=null
+        }?.value?.label
+        val label = previousLabel ?: if (cell != null && text != null) {
             val padding = ceil(px).toInt().coerceAtLeast(1)
             val y = cell.y + cell.h - cells.underlineInset - text.size.height - .5f * px
             Mark(asset(text.size.width + padding * 2, text.size.height + padding * 2) {
@@ -1934,7 +1945,12 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             eventProbe.record(System.nanoTime() - start, timing.marshalSectors.size, changed)
         }
         if (markerScene != null) {
-            val source = OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
+            // Retain the source while only hit-target metadata changes.
+            val source = remember(markerScene,motion,ribbon,density,background,pulse,sharedClock,
+                names,timing.geometry,nativeGeometry,taken,movingProjection,reusedCollisionRows,
+                stop?.number,flags.track.safetyCar,currentSafetyLeader,safetyCar,
+                if(motion==null)now else null,if(motion==null)cars else null) {
+            OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
                 val sprites = ArrayList<OverlaySpritePlacement>(48)
                 foreground(mediaTime,
                     { number, state, point, stopped -> markerScene.marker(number, state, point, stopped, sprites) },
@@ -1948,6 +1964,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
                     ?: (sharedClock?.epoch?.value?:0L)
             }.withMediaTime{it}
+            }
             if(edgeNodes!=null){
                 Canvas(Modifier.fillMaxSize()){
                     val start=System.nanoTime();val media=source.clock()
@@ -1986,6 +2003,10 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     }
     if (targets != null) targets(remember(cars, ribbon) { cars.map { (car, f) -> car.number to ribbon.point(f) } })
 }
+
+/** Label identity is independent of marker state except for dimming. */
+internal fun mapLabelDimmed(state:LapState)=state==LapState.PIT||state==LapState.KNOCKED_OUT
+internal fun mapLabelVisualState(state:LapState)=if(mapLabelDimmed(state))LapState.PIT else LapState.UNKNOWN
 
 /** Translation-only Edge glyphs. Cache keys are visible style fields, never position. */
 internal class RetainedEdgeMarkerScene(
@@ -2026,8 +2047,8 @@ internal class RetainedEdgeMarkerScene(
     fun label(number: String, state: LapState, point: Offset, out: MutableList<OverlaySpritePlacement>) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
         val text = names[number] ?: return
-        val alpha = (if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) * opacity
-        val asset = cached(Key(number, state, false, true), text.size.width + textPad * 2, text.size.height + textPad * 2) {
+        val alpha = (if (mapLabelDimmed(state)) .4f else 1f) * opacity
+        val asset = cached(Key(number, mapLabelVisualState(state), false, true), text.size.width + textPad * 2, text.size.height + textPad * 2) {
             drawText(text, topLeft = Offset(textPad.toFloat(), textPad.toFloat()), alpha = alpha)
         }
         out.add(OverlaySpritePlacement(asset, point.x - textPad, point.y - textPad))
