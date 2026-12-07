@@ -95,6 +95,17 @@ internal object HevcSliceHeaderRewriter {
             }
         }
 
+        /** Internal borrowed spans, valid only during synchronous assembly. */
+        internal fun appendNativeSpans(arrays: Array<ByteArray>, ranges: IntArray, index: Int) {
+            check(!closed)
+            arrays[index * 2] = prefix
+            arrays[index * 2 + 1] = backing
+            ranges[index * 4] = 0
+            ranges[index * 4 + 1] = prefix.size
+            ranges[index * 4 + 2] = tailStart
+            ranges[index * 4 + 3] = copiedTailBytes
+        }
+
         fun writeTo(output: java.nio.ByteBuffer) {
             check(!closed)
             output.put(prefix)

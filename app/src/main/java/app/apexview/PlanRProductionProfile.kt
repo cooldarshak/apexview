@@ -70,6 +70,9 @@ internal object PlanRProduction {
             nativeAdmissionFailures[reason]=(nativeAdmissionFailures[reason]?:0L)+1L
         }
         private var nativeProofs=0L
+        private var nativeIndependentProofs=0L
+        private var nativeIndependentProgressiveProofs=0L
+        private var nativePrefixComparedProofs=0L
         private var progressiveProofs=0L
         private var networkProgressiveProofs=0L
         private var networkEarlyPictures=0L
@@ -142,6 +145,15 @@ internal object PlanRProduction {
                 networkProgressiveProofs++;networkEarlyPictures+=earlyPictures;networkOverlapMs+=overlapMs
             }
         }
+        @Synchronized fun nativeIndependentProof(progressive:Boolean,earlyPictures:Int,overlapMs:Long){
+            nativeIndependentProofs++
+            if(progressive)nativeIndependentProgressiveProofs++
+            if(progressive&&earlyPictures>0&&overlapMs>0L){
+                nativePrefixComparedProofs++
+                networkEarlyPictures+=earlyPictures
+                networkOverlapMs+=overlapMs
+            }
+        }
         @Synchronized fun protectedProgressive(slices:Int,pictures:Int=0){
             if(slices>0&&pictures>=0){
                 protectedProgressiveFragments++
@@ -182,6 +194,9 @@ internal object PlanRProduction {
             .put("protocolFallbackOrUnknown",fallback).put("actualProtocols",JSONObject(protocols as Map<*,*>))
             .put("nativeAdmissionFailures",JSONObject(nativeAdmissionFailures as Map<*,*>))
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
+            .put("nativeIndependentProofs",nativeIndependentProofs)
+            .put("nativeIndependentProgressiveProofs",nativeIndependentProgressiveProofs)
+            .put("nativePrefixComparedProofs",nativePrefixComparedProofs)
             .put("networkProgressiveProofs",networkProgressiveProofs)
             .put("networkEarlyPictures",networkEarlyPictures).put("networkOverlapMs",networkOverlapMs)
             .put("protectedProgressiveFragments",protectedProgressiveFragments)

@@ -894,7 +894,17 @@ class ArchitectureGBAndroidTest {
         assertNull(NativeProtectedPlan.matchingOutputParameters(sets, request, reference) { _, _ ->
             byteArrayOf(0, 0, 0, 1, 0)
         })
-        Log.i("PitwallGB", "GB protected clear output parameter native/JVM exact parity PASS")
+        val nativeOnly = requireNotNull(NativeProtectedPlan.matchingOutputParameters(sets, request, null))
+        assertArrayEquals(native.vps,nativeOnly.vps)
+        assertArrayEquals(native.sps,nativeOnly.sps)
+        assertArrayEquals(native.pps,nativeOnly.pps)
+        val synthetic = syntheticProtectedInit(sourceInit,16)
+        val referenceInit=ProtectedHevcCmafInitSegmentWriter.rewrite(synthetic,reference)
+        val rustInit=ProtectedHevcCmafInitSegmentWriter.rewrite(synthetic,nativeOnly,requireNativeOutput=true)
+        assertArrayEquals(referenceInit,rustInit)
+        ProtectedHevcCmafInitSegmentWriter.requireProtectedSignallingPreserved(synthetic,rustInit,"native init parity")
+        synthetic.fill(0);referenceInit.fill(0);rustInit.fill(0)
+        Log.i("PitwallGB", "GB protected native parameter generation and native initialization exact parity PASS")
     }
 
     private fun verifyFrameRateArithmetic() {
@@ -1880,7 +1890,7 @@ class ArchitectureGBAndroidTest {
         // Exercise the real borrowed plan -> Rust allocation -> local DASH
         // builder -> Media3 data-source path, not a materialized test sample.
         val nativePublicationPlanner = NativeProtectedPlan(outSets, { true },
-            { error("Native publication plan rejected") }, direct = true)
+            { error("Native publication plan rejected") }, direct = true, requireNativeOutput = true)
         ProtectedHevcPictureComposer.plan(fresh(), outSps, outPps,
             fullPictureColumns = 2, nativePlan = nativePublicationPlanner).use { picture ->
             val request = ProtectedHevcCmafFragmentWriter.Request(trackId, picture.decodeTimeTicks, 1, 16,
@@ -1889,7 +1899,7 @@ class ArchitectureGBAndroidTest {
                     picture.sampleFlags, picture.compositionOffsetTicks, plannedPayload = picture.payload)))
             ProtectedHevcCmafFragmentWriter.writeOwned(protectedInit, request,
                 preferNativeHeader = true, onNativeHeaderResult = { assertTrue(it) },
-                directNativeHeader = true, preferNativeStorage = true).use { owned ->
+                directNativeHeader = true, preferNativeStorage = true, requireNativeHeader = true).use { owned ->
                 assertNull(owned.heap)
                 val memory = requireNotNull(owned.native)
                 assertEquals(1, nativePublicationPlanner.matchedBatches)

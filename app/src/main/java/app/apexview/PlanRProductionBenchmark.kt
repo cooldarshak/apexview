@@ -434,6 +434,7 @@ internal object PlanRProductionBenchmark {
                     for (key in listOf("opened", "closed", "complete", "partial", "failed", "bytes",
                         "protocolMatchedRequests", "protocolMatchedBytes", "protocolFallbackOrUnknown",
                         "nativeExactProofs", "progressiveExactProofs", "networkProgressiveProofs",
+                        "nativeIndependentProofs", "nativeIndependentProgressiveProofs", "nativePrefixComparedProofs",
                         "networkEarlyPictures", "networkOverlapMs", "protectedProgressiveFragments",
                         "protectedProgressiveSlices", "protectedProgressivePictures",
                         "protectedColdProgressiveFragments", "protectedColdProgressiveSlices",
@@ -493,7 +494,8 @@ internal object PlanRProductionBenchmark {
                                 startupNetwork.optLong("protocolFallbackOrUnknown"),startupNetwork.optLong("failed"))
                         PlanRProductionProfile.FULL_RUST_PROOF->
                             PlanRBenchmarkQualification.nativeStatus(
-                                steadyDelta.optLong("nativeExactProofs"),startupNetwork.optLong("nativeExactProofs"),
+                                steadyDelta.optLong("nativeExactProofs")+steadyDelta.optLong("nativeIndependentProofs"),
+                                startupNetwork.optLong("nativeExactProofs")+startupNetwork.optLong("nativeIndependentProofs"),
                                 steady.optLong("nativeFallbacks"),startupNetwork.optLong("nativeFallbacks"))
                         PlanRProductionProfile.PROGRESSIVE_NATIVE->PlanRBenchmarkQualification.progressiveStatus(
                             {key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)},
@@ -752,6 +754,7 @@ internal object PlanRProductionBenchmark {
             scenarioSeekTargetMs = null
             status=name
             val start=SystemClock.elapsedRealtime()
+            val intentNs=System.nanoTime()
             val before=app.planRObservationFields()
             val beforeOwner=app.benchmarkPlaybackOwner
             val traceCookie=++actionTraceCookie
@@ -773,6 +776,13 @@ internal object PlanRProductionBenchmark {
                     before.optLong("codecFirstFrameSerial",-1L) || after.optLong("hostGeneration",-1L) !=
                     before.optLong("hostGeneration",-1L))
                 val framePosition=after.optLong("codecFirstFrameMediaPositionMs",-1L)
+                val presentedNs=after.optLong("presentationNs",-1L)
+                val callbackNs=after.optLong("presentationCodecCallbackNs",-1L)
+                val exactNewPresentation=after.optString("physicalPresentation")=="EXACT_CODEC_TEXTURE_EGL_TIMESTAMP" &&
+                    presentedNs in intentNs..System.nanoTime() && callbackNs in intentNs..presentedNs &&
+                    (beforeOwner !== app.benchmarkPlaybackOwner ||
+                        after.optLong("presentationGeneration",-1L)!=before.optLong("presentationGeneration",-1L) ||
+                        after.optLong("presentationSequence",-1L)>before.optLong("presentationSequence",-1L))
                 actions.put(JSONObject().put("action",name).put("result",outcome)
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
@@ -784,7 +794,8 @@ internal object PlanRProductionBenchmark {
                     .put("seekCodecPositionEvidence",if(seekTarget != null)
                         PlanSTransitionEvidence.seekPositionStatus(seekTarget,framePosition,codecLatency) else "NOT_A_SEEK")
                     .put("resumeMeasurement",if(resumeDispatch != null) "PLAYBACK_READINESS_NOT_NEW_FRAME" else JSONObject.NULL)
-                    .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+                    .put("physicalPresentation",if(exactNewPresentation) "EXACT_NEW_CODEC_EGL_TIMESTAMP_NOT_SCANOUT_SENSOR" else "UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+                    .put("intentToObservedEglPresentationMs",if(exactNewPresentation)(presentedNs-intentNs)/1_000_000.0 else JSONObject.NULL)
                     .put("before",before).put("after",after))
             }
         }

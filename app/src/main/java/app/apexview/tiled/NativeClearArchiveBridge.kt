@@ -68,7 +68,8 @@ internal class NativeClearArchiveBridge(
                         val planRProof:app.apexview.PlanRProduction.Trial?=null,
                         val progressiveProof:Boolean=false,
                         val networkPictures:Int=0,
-                        val networkOverlapMs:Long=0)
+                        val networkOverlapMs:Long=0,
+                        val nativeIndependent:Boolean=false)
 
     private val control = Any()
     @Volatile private var state = State()
@@ -325,10 +326,9 @@ internal class NativeClearArchiveBridge(
             val inputSize = NativeClearArchiveJob.windowSize(geometry, inits, media)
             val rate = request.frameRateNumerator to request.frameRateDenominator
             val trial = app.apexview.PlanRProduction.current
-            // A prefix result cannot be promoted without an independent
-            // complete native proof. Do not use a JVM oracle in production.
-            if (streamed != null) trial?.progressiveDeclined("NATIVE_COMPLETE_PROOF_REQUIRED")
-            var progressive = trial?.profile == app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE && count == 1
+            // Compare a network-prefix result to the ordinary complete
+            // native worker, not itself or a JVM reference.
+            var progressive = streamed == null && trial?.profile == app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE && count == 1
             val cap = NativeClearArchiveJob.MAX_PACKET.toLong()
             // The actual native worker reports capacity exhaustion; growth
             // stays bounded by the original OS/heap/workspace admission gate.
@@ -442,6 +442,14 @@ internal class NativeClearArchiveBridge(
                 fragment
             }
             checkCurrent(selected.epoch)
+            val networkMatch = streamed != null && count == 1 && trial === streamed.trial &&
+                streamed.epoch == selected.epoch && streamed.sequence == request.firstOutputSequenceNumber &&
+                streamed.track == request.outputTrackId && streamed.rate == rate &&
+                streamed.geometry == geometry && streamed.earlyPictures > 0 && streamed.overlapMs > 0L &&
+                streamed.matchesNative(out.initialization, out)
+            if (streamed != null && !networkMatch) trial?.progressiveDeclined("NATIVE_COMPLETE_REFERENCE_MISMATCH")
+            // The independently validated complete native output remains
+            // authoritative. Exact prefix work does not prove early playback.
             val actual = 8L + out.initialization.size + out.sizes.sumOf { it.toLong() + if (count > 1) 4L else 0L }
             outputInspection.remember(out.initialization, report)
             val sameGeometry = verifiedEpoch == selected.epoch && verifiedGeometry == geometry &&
@@ -466,14 +474,20 @@ internal class NativeClearArchiveBridge(
                 "javaInputBytes=${stats.javaInputBytes} javaOutputBytes=${stats.javaOutputBytes} " +
                 "arenaReservedBytes=${statsEngine.budget.reservedBytes} arenaPayloadBytes=${statsEngine.allocatedPayloadBytes()} " +
                 "inputDelivery=COMPLETE_DOWNLOAD progressivePacket=$progressive referenceCompared=false exactCertificate=false " +
-                "proof=INDEPENDENT_NATIVE_VALIDATION sequence=${request.firstOutputSequenceNumber} " +
+                "proof=INDEPENDENT_NATIVE_VALIDATION networkPrefixExact=$networkMatch " +
+                "earlyPictures=${if(networkMatch) streamed?.earlyPictures else 0} " +
+                "overlapMs=${if(networkMatch) streamed?.overlapMs else 0L} earlyPlayback=false " +
+                "sequence=${request.firstOutputSequenceNumber} " +
                 "inputBytes=$inputSize outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count " +
                 "wallMs=${(System.nanoTime()-started)/1_000_000L} capacityRetries=$growth storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"}")
             val result = HevcClearCmafGridComposer.Output(out.initialization, out.media,
                 sps.width, sps.height, sps.displayWidth, sps.displayHeight, samples, count, emptyList())
             output = null
             return Produced(result, selected.epoch, out.nativeMedia, report, fragments,
-                progressiveProof = progressive)
+                planRProof=trial, progressiveProof=progressive || networkMatch,
+                networkPictures=if(networkMatch) checkNotNull(streamed).earlyPictures else 0,
+                networkOverlapMs=if(networkMatch) checkNotNull(streamed).overlapMs else 0L,
+                nativeIndependent=true)
         } catch (cancelled: InterruptedException) {
             closeOwned()
             throw cancelled

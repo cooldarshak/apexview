@@ -58,6 +58,20 @@ internal object ProtectedHevcSampleComposer {
             check(output.position()-start == size)
         }
 
+        /** Native copies the exact validated length-prefixed picture, with
+         * bounded private direct output and no full-sample JVM allocation. */
+        fun writeNativeTo(output: java.nio.ByteBuffer) {
+            check(!closed)
+            val empty = ByteArray(0)
+            val arrays = Array(slices.size * 2) { empty }
+            val ranges = IntArray(slices.size * 4)
+            slices.forEachIndexed { index, slice ->
+                requireNotNull(slice.nativeParts).appendNativeSpans(arrays, ranges, index)
+            }
+            check(NativeStitchingEngine.writeProtectedSample(output, size, nalLengthSize,
+                arrays, ranges)) { "Native protected payload assembly rejected" }
+        }
+
         fun materialize(): Result {
             val output = ByteArray(size)
             try {
@@ -79,7 +93,8 @@ internal object ProtectedHevcSampleComposer {
         val header: () -> HevcBitstream.NalHeader,
         val copyInto: (ByteArray, Int) -> Unit,
         val close: () -> Unit,
-        val writeTo: ((java.nio.ByteBuffer) -> Unit)? = null
+        val writeTo: ((java.nio.ByteBuffer) -> Unit)? = null,
+        val nativeParts: HevcSliceHeaderRewriter.Parts? = null
     )
 
     fun compose(
@@ -101,7 +116,7 @@ internal object ProtectedHevcSampleComposer {
         nativePlan: NativeProtectedPlan? = null
     ): Plan = plan(slices.map { slice ->
         Slice(slice.size, slice.protectionRanges, slice.encryptedByteCount,
-            { slice.parts.header() }, slice::copyInto, slice::close, slice.parts::writeVerifiedTo)
+            { slice.parts.header() }, slice::copyInto, slice::close, slice.parts::writeVerifiedTo, slice.parts)
     }, nalLengthSize, context, nativePlan)
 
     private fun plan(slices: List<Slice>, nalLengthSize: Int, context: String,

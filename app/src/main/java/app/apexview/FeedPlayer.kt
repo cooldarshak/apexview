@@ -234,6 +234,8 @@ class FeedPlayer(
     /** Distance from the leading tile in ms, set by the sync loop. Null for the leader. */
     var driftMs: Long? = null
 
+    internal fun planSPresentation() = sceneCodecCorrelation.latestPresentation()
+
     private val createdAt = android.os.SystemClock.elapsedRealtime()
     // Per-player controller. Never promotes a MULTIPLE-decoder source feed to
     // accelerated full-rate output or creates another decoder/DRM session.
@@ -1445,6 +1447,20 @@ class FeedPlayer(
         session: HevcArchiveVodSession, positionMs: Long, playWhenReady: Boolean,
         programme: String = session.clockLabel,
     ) {
+        // Identical installed source only. Different atlas/DRM/track owners
+        // still use the existing validated release/handoff.
+        if (archiveVodSession === session && archiveProgrammeLabel == programme &&
+            !parkedForArchive && !remotePlaybackSuspended && !videoSuppressedByProtectedComposition &&
+            player.playerError == null && player.playbackState == Player.STATE_READY &&
+            activeVideoDecoderCount == 1 && hasRenderedFirstFrame &&
+            (programme !in session.trackOffersSnapshot().captions || programme in archiveCaptionChildren)) {
+            if (kotlin.math.abs(player.currentPosition - positionMs) > 100L)
+                player.seekTo(positionMs.coerceAtLeast(0L))
+            player.playWhenReady = playWhenReady
+            session.finishPreparedHandoff()
+            session.startupStage("HOST_EXACT_INSTALLED_SOURCE_REUSED")
+            return
+        }
         val audioUri = requireNotNull(session.audioUris[programme] ?: session.audioUri.takeIf { programme == session.clockLabel }) {
             "Archive native audio was not validated"
         }

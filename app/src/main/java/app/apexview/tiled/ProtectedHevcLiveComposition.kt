@@ -1704,7 +1704,8 @@ internal object ProtectedHevcLiveComposition {
                 ProtectedHevcCmafInitSegmentWriter.rewrite(
                     source = requireNotNull(firstState.initializationSegment),
                     output = outputParameters,
-                    context = "Live protected F1 composed initialization"
+                    context = "Live protected F1 composed initialization",
+                    requireNativeOutput = session.requireNativeOutput
                 )
             session.outputRepresentationSignature = outputSignature
             session.lastComposedMasterSequenceOrdinal = -1L

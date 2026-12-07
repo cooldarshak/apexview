@@ -195,6 +195,26 @@ public final class NativeStitchingEngine implements AutoCloseable {
     static void trimFragments() { if (libraryReady) nativeFragmentTrim(); }
 
     private static native byte[] nativeProtectedHeader(byte[] packet);
+    private static native byte[] nativeProtectedInit(byte[] source, byte[] configuration, int[] layout);
+    private static native int nativeProtectedSample(ByteBuffer output, int offset, int size,
+                                                    int nalLengthSize, byte[][] spans, int[] ranges);
+    static byte[] protectedInit(byte[] source, byte[] configuration, int[] layout) {
+        ensureLibraryLoaded();
+        if (nativeAbi() != 2) return null;
+        return nativeProtectedInit(source, configuration, layout);
+    }
+    static boolean writeProtectedSample(ByteBuffer output, int size, int nalLengthSize,
+                                        byte[][] spans, int[] ranges) {
+        if (output == null || !output.isDirect() || output.isReadOnly() ||
+            size <= 0 || size > output.remaining()) return false;
+        ensureLibraryLoaded();
+        if (nativeAbi() != 2) return false;
+        int offset = output.position();
+        if (nativeProtectedSample(output, offset, size, nalLengthSize, spans, ranges) != 1)
+            return false;
+        output.position(offset + size);
+        return true;
+    }
     private static native byte[] nativeProtectedPlan(byte[] packet, int kind);
     static byte[] protectedPlan(byte[] packet, int kind) {
         if (packet == null || packet.length == 0 || packet.length > 2 * MIB ||

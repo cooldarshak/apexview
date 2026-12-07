@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SceneCodecTimestampCorrelationTest {
+    @Test fun qualifiedPresentationRejectsWrongOwnerStaleEpochAndDuplicate() {
+        var now=100L
+        val correlation=SceneCodecTimestampCorrelation { now }
+        val owner=Any()
+        correlation.attach(owner)
+        correlation.onCodecFrame(1000L,1_100_000L,900_000L)
+        correlation.onTextureLatched(owner,1_000_000L,1_200_000L)
+        val identity=requireNotNull(correlation.frameIdentity(owner,1_200_000L))
+        assertEquals(1000L,identity.ptsUs)
+        assertFalse(correlation.recordPresentation(Any(),identity,5L,1_300_000L))
+        assertFalse(correlation.recordPresentation(owner,identity,5L,1_100_000L))
+        assertTrue(correlation.recordPresentation(owner,identity,5L,1_300_000L))
+        assertEquals(1_300_000L,correlation.latestPresentation()!!.presentNs)
+        assertFalse(correlation.recordPresentation(owner,identity,5L,1_400_000L))
+        now=2_000_000L
+        correlation.reset(owner)
+        assertNull(correlation.latestPresentation())
+        assertNull(correlation.frameIdentity(owner,1_200_000L))
+        assertFalse(correlation.recordPresentation(owner,identity,6L,2_200_000L))
+    }
+
     @Test fun correlatesCodecPtsToLatchAndEglSubmissionOnly() {
         val timing = SceneCodecTimestampCorrelation { 0L }.apply { active = true }
         timing.onCodecFrame(1_000_000, 1_001_000_000, 1_000_000_000)

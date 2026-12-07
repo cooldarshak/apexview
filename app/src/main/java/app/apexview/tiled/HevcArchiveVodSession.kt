@@ -1269,7 +1269,9 @@ internal class HevcArchiveVodSession(
                 }
                 // The counter proves accepted cache publication, not merely a
                 // native worker completion subsequently rejected by the epoch.
-                produced.planRProof?.nativeProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
+                if (produced.nativeIndependent)
+                    produced.planRProof?.nativeIndependentProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
+                else produced.planRProof?.nativeProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
                 if(sourceInputs.size>1&&produced.nativeEpoch==null)planRTrial?.nativeFallback(nativeClear.decision.reason)
                 if (produced.nativeEpoch != null) android.util.Log.i("ApexviewSingleDecoder",
                     nativeClear.decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))

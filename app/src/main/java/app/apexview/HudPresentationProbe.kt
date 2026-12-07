@@ -2,7 +2,8 @@ package app.apexview
 
 /** A stamp describes the main-thread source sample of an actual HUD frame.
  * Some producers use a scene revision instead of media UTC as their clock. */
-internal data class HudFrameStamp(val sequence:Long,val sceneClock:Long,val revision:Long,val mediaTimeMs:Long?)
+internal data class HudFrameStamp(val sequence:Long,val sceneClock:Long,val revision:Long,val mediaTimeMs:Long?,
+    val codecIdentity:app.apexview.scene.SceneCodecTimestampCorrelation.FrameIdentity?=null)
 
 /** Bounded, nonwaiting query of compositor-reported presentation for one
  * independent clear window. Frame IDs are never reused across EGL owners.
@@ -14,6 +15,7 @@ internal class HudPresentationProbe(private val owner:Long,
     private val observed:((Long,Long)->Unit)?=null):AutoCloseable {
     private data class Pending(val id:Long,val submitted:Long,val stamp:HudFrameStamp?)
     private val pending=ArrayDeque<Pending>(8)
+    var observedStamped:((HudFrameStamp,Long,Long)->Unit)?=null
     private var requested=0L
     private var completed=0L
     private var invalid=0L
@@ -79,6 +81,7 @@ internal class HudPresentationProbe(private val owner:Long,
                     consecutiveQueryFailures=0;nextQueryAttemptNs=Long.MIN_VALUE
                     completed++;allCompleted++
                     observed?.invoke(frame.submitted,value)
+                    frame.stamp?.let { observedStamped?.invoke(it,frame.submitted,value) }
                     maxDelay=maxOf(maxDelay,value-frame.submitted)
                     // Retain bounded sampled attribution plus full counters.
                     if(allCompleted==1L||allCompleted%32L==0L)

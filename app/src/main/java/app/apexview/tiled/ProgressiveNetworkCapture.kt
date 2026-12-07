@@ -59,6 +59,8 @@ internal class ProgressiveNetworkCapture(
         private var reservation:AutoCloseable?
     ):AutoCloseable {
         fun matches(init:ByteArray,value:ByteArray)=initialization?.contentEquals(init)==true&&bytes?.contentEquals(value)==true
+        fun matchesNative(init:ByteArray, output:NativeClearArchiveJob.WindowOutput):Boolean =
+            initialization?.contentEquals(init)==true && bytes?.let { output.matches(listOf(it)) }==true
         fun take():ByteArray=checkNotNull(bytes).also{bytes=null}
         override fun close(){
             try{initialization?.fill(0);initialization=null;bytes?.fill(0);bytes=null}

@@ -449,6 +449,89 @@ pub extern "system" fn Java_app_apexview_tiled_NativeStitchingEngine_nativeProte
     result.ok().flatten().unwrap_or(std::ptr::null_mut())
 }
 
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeStitchingEngine_nativeProtectedInit(
+    env: JNIEnv<'_>, _class: JClass<'_>, source: JByteArray<'_>, configuration: JByteArray<'_>,
+    layout: JIntArray<'_>,
+) -> jni::sys::jbyteArray {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if env.get_array_length(&layout).ok()? != 27 ||
+            !(1..=2*1024*1024).contains(&env.get_array_length(&source).ok()?) ||
+            !(8..=2*1024*1024).contains(&env.get_array_length(&configuration).ok()?) { return None; }
+        let mut fields=[0i32;27]; env.get_int_array_region(&layout,0,&mut fields).ok()?;
+        let mut input=env.convert_byte_array(&source).ok()?;
+        let config=env.convert_byte_array(&configuration).ok()?;
+        let packed=crate::protected_init::pack(&input,&config,&fields);
+        input.fill(0);
+        let mut packed=packed?;
+        let result=env.byte_array_from_slice(&packed).ok().map(|v|v.into_raw());
+        packed.fill(0);
+        result
+    }));
+    result.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+/// Copy only already validated clear-prefix and opaque-tail spans into an
+/// unpublished private native owner. No encryption/decryption is performed.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeStitchingEngine_nativeProtectedSample(
+    mut env:JNIEnv<'_>,_class:JClass<'_>,output:JByteBuffer<'_>,offset:jint,size:jint,
+    width:jint,parts:JObjectArray<'_>,ranges:JIntArray<'_>,
+)->jint {
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let count=usize::try_from(env.get_array_length(&parts).ok()?).ok()?;
+        let width=usize::try_from(width).ok()?;
+        let size=usize::try_from(size).ok()?;
+        let offset=usize::try_from(offset).ok()?;
+        let cap=env.get_direct_buffer_capacity(&output).ok()?;
+        if count==0||count%2!=0||count>880||!(1..=4).contains(&width)||
+            size==0||size>8*1024*1024||cap>64*1024*1024||
+            offset.checked_add(size)?>cap||env.get_array_length(&ranges).ok()? as usize!=count*2||
+            env.call_method(&output,"isReadOnly","()Z",&[]).ok()?.z().ok()?{return None;}
+        let ptr=env.get_direct_buffer_address(&output).ok()?;
+        if ptr.is_null(){return None;}
+        // SAFETY: caller owns this unpublished writable direct extent for
+        // the synchronous call, and no other writer can access it.
+        let dst=unsafe{slice::from_raw_parts_mut(ptr.add(offset),size)};
+        let mut pos=0usize;
+        let mut verification=[0i8;32*1024];
+        for i in (0..count).step_by(2){
+            let mut pair=[0i32;4];env.get_int_array_region(&ranges,(i*2)as i32,&mut pair).ok()?;
+            let first=usize::try_from(pair[1]).ok()?;
+            let tail=usize::try_from(pair[3]).ok()?;
+            let nal=first.checked_add(tail)?;
+            if pair[0]!=0||first<2||tail==0||nal>u32::MAX as usize||
+                (width<4&&nal >= (1usize<<(width*8))){return None;}
+            let end=pos.checked_add(width)?.checked_add(nal)?;
+            if end>size{return None;}
+            dst[pos..pos+width].copy_from_slice(&(nal as u32).to_be_bytes()[4-width..]);pos+=width;
+            for k in 0..2{
+                let array=JByteArray::from(env.get_object_array_element(&parts,(i+k)as i32).ok()?);
+                let start=usize::try_from(pair[k*2]).ok()?;
+                let len=usize::try_from(pair[k*2+1]).ok()?;
+                let limit=usize::try_from(env.get_array_length(&array).ok()?).ok()?;
+                if start.checked_add(len)?>limit{return None;}
+                // SAFETY: i8 and u8 have the same extent/alignment; JNI
+                // writes directly into the private, bounded destination.
+                let target=unsafe{slice::from_raw_parts_mut(dst.as_mut_ptr().add(pos).cast::<i8>(),len)};
+                env.get_byte_array_region(&array,start as i32,target).ok()?;
+                // Independently compare the exact opaque source range with
+                // the final destination, using bounded scratch, not a NAL copy.
+                let mut checked=0;
+                while checked<len {
+                    let n=(len-checked).min(verification.len());
+                    env.get_byte_array_region(&array,(start+checked)as i32,&mut verification[..n]).ok()?;
+                    if target[checked..checked+n]!=verification[..n]{return None;}
+                    checked+=n;
+                }
+                env.delete_local_ref(array).ok()?;pos+=len;
+            }
+        }
+        if pos!=size{return None;}Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+
 // Private generic fragment memory. Java serializes lifetime of each direct
 // view and never exposes it to Media3 or other callers; only bounded reads
 // are permitted after publication. The handle is not an address.

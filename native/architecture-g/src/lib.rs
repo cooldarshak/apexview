@@ -12,6 +12,7 @@ mod bmff;
 pub mod clear_atlas;
 pub mod cbcs_metadata;
 pub mod protected_header;
+mod protected_init;
 pub mod protected_plan;
 mod fragment_storage;
 pub mod cmaf_input;

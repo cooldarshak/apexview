@@ -16,7 +16,8 @@ internal object ProtectedHevcCmafInitSegmentWriter {
     fun rewrite(
         source: ByteArray,
         output: HevcOutputParameterSetWriter.Output,
-        context: String = "Protected HEVC init rewrite"
+        context: String = "Protected HEVC init rewrite",
+        requireNativeOutput: Boolean = false
     ): ByteArray {
         require(source.isNotEmpty() && source.size <= MAX_INIT_BYTES) {
             "$context: source init is empty or exceeds its size bound"
@@ -97,18 +98,28 @@ internal object ProtectedHevcCmafInitSegmentWriter {
         }
         val length = Math.addExact(source.size.toLong(), delta)
         require(length in 1..MAX_INIT_BYTES.toLong()) { "$context: rewritten init exceeds size limit" }
-        val result = ByteArray(length.toInt())
-        source.copyOfRange(0, hvcC.start).copyInto(result, 0)
-        replacement.copyInto(result, hvcC.start)
-        source.copyOfRange(hvcC.end, source.size).copyInto(result, hvcC.start + replacement.size)
-
-        ancestors.forEach { ancestor ->
-            writeBoxSize(result, ancestor.start, ancestor.header, ancestor.size + delta)
+        val result = if (requireNativeOutput) {
+            val fields = intArrayOf(hvcC.start, hvcC.end, entry.start + entry.header + 24,
+                tkhd.end - 8, outputSps.displayWidth, outputSps.displayHeight) +
+                ancestors.flatMap { listOf(it.start, it.header, Math.toIntExact(it.size + delta)) }.toIntArray()
+            requireNotNull(NativeStitchingEngine.protectedInit(source, replacement, fields)) {
+                "$context: native init packing rejected"
+            }.also { require(it.size == length.toInt()) }
+        } else {
+            ByteArray(length.toInt()).also { result ->
+                source.copyInto(result, 0, 0, hvcC.start)
+                replacement.copyInto(result, hvcC.start)
+                source.copyInto(result, hvcC.start + replacement.size, hvcC.end, source.size)
+                ancestors.forEach { ancestor ->
+                    writeBoxSize(result, ancestor.start, ancestor.header, ancestor.size + delta)
+                }
+                writeU16(result, entry.start + entry.header + 24, outputSps.displayWidth)
+                writeU16(result, entry.start + entry.header + 26, outputSps.displayHeight)
+                val tkhdEnd = if (tkhd.start >= hvcC.end) Math.toIntExact(tkhd.end.toLong() + delta) else tkhd.end
+                writeU32(result, tkhdEnd - 8, outputSps.displayWidth.toLong() shl 16)
+                writeU32(result, tkhdEnd - 4, outputSps.displayHeight.toLong() shl 16)
+            }
         }
-        writeU16(result, entry.start + entry.header + 24, outputSps.displayWidth)
-        writeU16(result, entry.start + entry.header + 26, outputSps.displayHeight)
-        writeU32(result, tkhd.end - 8, outputSps.displayWidth.toLong() shl 16)
-        writeU32(result, tkhd.end - 4, outputSps.displayHeight.toLong() shl 16)
 
         val after = CmafBoxInspector.inspect(result)
         require(after.errors.isEmpty() && after.initializationSegmentPresent) {

@@ -43,6 +43,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     // Rebind through the existing renderer with the same DRM protection.
     private var asyncLatchDisabled = !independentLatchEnabled
     private var lastAsyncSubmitted = 0L
+    private var lastSyncLatchNs = 0L
+    @Volatile private var latestAsyncLatchNs = 0L
+    private var duplicateAsyncSignals = 0L
+    private var lastQualifiedPresentationGeneration = Long.MIN_VALUE
     private var ingressNotifications = 0L
     private var ingressCoalesced = 0L
     private var ingressMaxWaitNs = 0L
@@ -614,6 +618,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     syncDiscardedAtNs=System.nanoTime()
                     asyncInput?.discard()
                     lastAsyncSubmitted = 0L
+                    lastSyncLatchNs = 0L
+                    latestAsyncLatchNs = 0L
+                    lastQualifiedPresentationGeneration = Long.MIN_VALUE
                     frameDemand.discardPendingVideo()
                     firstFrameReported = false
                     cadenceGate.reset()
@@ -807,6 +814,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     pacing.onTextureLatched(event.latchedNs, event.latchedNs - event.startedNs,
                         event.timestampNs, callbackArrivalNs = event.lastNs)
                     codecCorrelation?.onTextureLatched(input, event.timestampNs, event.latchedNs)
+                    latestAsyncLatchNs = event.latchedNs
                 }
             }, signal = { guarded(lifetime) {
                 if (asyncInput === independent && decoderTexture === frames) {
@@ -817,7 +825,12 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                         if (!senderBlankSubmitted) scheduleDisplayFrame()
                     } else {
                         senderBlankSubmitted = false
-                        scheduleDisplayFrame(videoArrived = true)
+                        // A coalesced worker notification may refer to the
+                        // image already submitted. Do not redraw/swap it.
+                        // Geometry/surface requests still use requestDraw().
+                        if (latestAsyncLatchNs > lastAsyncSubmitted)
+                            scheduleDisplayFrame(videoArrived = true)
+                        else duplicateAsyncSignals++
                     }
                 }
             } }, failure = { error -> guarded(lifetime) { throw error } })
@@ -849,6 +862,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     hasFrame = true
                     rendered++
                     val latchedAt = System.nanoTime()
+                    lastSyncLatchNs = latchedAt
                     val sourceTimestampNs = frames.timestamp
                     pacing.onTextureLatched(latchedAt, latchedAt - latchStarted, sourceTimestampNs,
                         eglBindNs, callbackArrivalNs = lastNs)
@@ -970,7 +984,20 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     clearPresentation=app.apexview.HudPresentationProbe(graphicsOwnerId,
                         nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
-                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))})
+                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))}).also { probe ->
+                        probe.observedStamped = observed@{ stamp, submitNs, presentNs ->
+                            val identity = stamp.codecIdentity ?: return@observed
+                            if (stamp.revision != renderEpoch || !outputReadiness.matches(stamp.revision)) return@observed
+                            val correlation = codecCorrelation ?: return@observed
+                            if (correlation.recordPresentation(input,identity,stamp.revision,presentNs) &&
+                                lastQualifiedPresentationGeneration != identity.generation) {
+                                lastQualifiedPresentationGeneration=identity.generation
+                                Log.i("PitwallScenePresent","scope=EXACT_CODEC_TEXTURE_EGL_PRESENTATION owner=$graphicsOwnerId " +
+                                    "generation=${identity.generation} revision=${stamp.revision} ptsUs=${identity.ptsUs} " +
+                                    "codecCallbackNs=${identity.callbackNs} latchNs=${identity.latchNs} submitNs=$submitNs presentNs=$presentNs")
+                            }
+                        }
+                    }
                 }else {
                     EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
                     Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=QUERY_UNSUPPORTED")
@@ -986,7 +1013,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         catch(failure:Exception){presentProbe?.failedSwap();throw failure}
         finally { Trace.endSection() }
         val swapCompleted = System.nanoTime()
-        presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledAt,surfaceEpoch,null))
+        val sampledLatchNs = if (asyncInput != null) sampledAt else lastSyncLatchNs
+        val frameIdentity = if (presentId != null) codecCorrelation?.frameIdentity(input,sampledLatchNs) else null
+        presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledLatchNs,
+            surfaceEpoch,null,frameIdentity))
         observeLocalBuffer()
         val independent = asyncInput != null
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L)
@@ -1021,7 +1051,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             drainAsyncStats()
             if (asyncInput != null) Log.i("PitwallGraphics",
                 "SCENE_ASYNC_FENCE_WAIT owner=$graphicsOwnerId waits=$asyncFenceWaits " +
-                    "maxNs=$asyncFenceMaxNs totalNs=$asyncFenceTotalNs vendorBytes=NOT_MEASURED")
+                    "maxNs=$asyncFenceMaxNs totalNs=$asyncFenceTotalNs duplicateSignalsSkipped=$duplicateAsyncSignals vendorBytes=NOT_MEASURED")
+            duplicateAsyncSignals = 0L
             asyncFenceWaits = 0L; asyncFenceMaxNs = 0L; asyncFenceTotalNs = 0L
             val metrics = pacing.snapshotAndReset()
             Log.i("ApexviewSingleDecoder", "SCENE_DECODER_INGRESS notifications=$ingressNotifications coalesced=$ingressCoalesced maxGlWaitMs=${ingressMaxWaitNs / 1_000_000L}")
@@ -1201,6 +1232,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         var latchRetired = independent == null
         steps.run("decoder-async-latch") { independent?.close(); latchRetired = true }
         lastAsyncSubmitted = 0L
+        lastSyncLatchNs = 0L
+        latestAsyncLatchNs = 0L
+        duplicateAsyncSignals = 0L
+        lastQualifiedPresentationGeneration = Long.MIN_VALUE
         pacing.reset()
         latchContentionDraws=0L
         steps.run("decoder-texture") { if (independent == null) oldTexture?.release() }

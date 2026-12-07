@@ -268,7 +268,10 @@ internal object ProtectedHevcCmafFragmentWriter {
             request.samples.forEach { sample ->
                 checkCurrent()
                 val cursor = output.position()
-                if (result != null) {
+                if (requireNativeHeader) {
+                    check(result == null && output.isDirect)
+                    requireNotNull(sample.plannedPayload).writeNativeTo(output)
+                } else if (result != null) {
                     sample.copyInto(result, cursor)
                     output.position(Math.addExact(cursor, sample.size))
                 } else sample.writeTo(output)
@@ -340,6 +343,7 @@ internal object ProtectedHevcCmafFragmentWriter {
                 }
             }
             if (native == null) {
+                check(!requireNativeHeader) { "Protected native fragment storage not admitted" }
                 val result = ByteArray(totalFragmentBytes.toInt())
                 heap = result
                 val output = ByteBuffer.wrap(result).order(ByteOrder.BIG_ENDIAN)

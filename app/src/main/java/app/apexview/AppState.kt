@@ -10027,6 +10027,7 @@ class AppState(
             protectedRollingSceneActive->if(isLive)"PROTECTED_LIVE" else "PROTECTED_REPLAY"
             else->if(isLive)"DIRECT_LIVE" else "DIRECT_REPLAY"
         }
+        val presentation=if(route=="CLEAR_FINITE")owner?.planSPresentation() else null
         return JSONObject().put("route",route).put("positionMs",castFramePositionMs)
             .put("playing",playing).put("live",isLive).put("feedCount",tiles.size)
             .put("map",mapMode.name).put("tower",towerOpen).put("decoderMode",decoderMode.name)
@@ -10037,7 +10038,12 @@ class AppState(
             .put("buffering",if(castingActive||castPlaybackHandedOff)castRemoteBuffering else owner?.buffering==true)
             .put("codecFirstFrameAtMs",owner?.planRFirstFrameAtMs?:-1L).put("codecFirstFrameSerial",owner?.planRFirstFrameSerial?:-1L)
             .put("codecFirstFrameMediaPositionMs",owner?.planRFirstFrameMediaPositionMs?:-1L)
-            .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+            .put("physicalPresentation",if(presentation!=null)"EXACT_CODEC_TEXTURE_EGL_TIMESTAMP" else "UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+            .put("presentationGeneration",presentation?.identity?.generation?:-1L)
+            .put("presentationSequence",presentation?.sequence?:-1L)
+            .put("presentedCodecPtsUs",presentation?.identity?.ptsUs?:-1L)
+            .put("presentationNs",presentation?.presentNs?:-1L)
+            .put("presentationCodecCallbackNs",presentation?.identity?.callbackNs?:-1L)
             .put("localRenderedBuffers",counters?.renderedOutputBufferCount?:-1).put("localDroppedBuffers",counters?.droppedBufferCount?:-1)
             .put("localWidth",format?.width?:-1).put("localHeight",format?.height?:-1)
             .put("localFrameRate",format?.frameRate?:-1f).put("softwareDrm",settings.softwareDrm)

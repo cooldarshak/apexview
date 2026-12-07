@@ -103,6 +103,32 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     private var duplicate = 0L
     private var lastMatchedTimestamp = Long.MIN_VALUE
     private var lastObservedLatchNs = Long.MIN_VALUE
+    private var presentationGeneration = 0L
+    private val matchedLatchNs = LongArray(CAPACITY)
+    private val matchedPtsUs = LongArray(CAPACITY)
+    private val matchedCallbacksNs = LongArray(CAPACITY)
+    private var matchSequence = 0L
+    data class FrameIdentity(val generation:Long,val latchNs:Long,val ptsUs:Long,val callbackNs:Long)
+    data class Presented(val identity:FrameIdentity,val surfaceRevision:Long,val sequence:Long,val presentNs:Long)
+    private var presented:Presented?=null
+    private var presentationSequence=0L
+    @Synchronized fun frameIdentity(owner:Any?,latchNs:Long):FrameIdentity? {
+        if(owner==null||owner!==surfaceOwner||!active||latchNs<=0L||latchNs<epochStartedNs)return null
+        for(i in 0 until minOf(matchSequence,CAPACITY.toLong()).toInt()){
+            val slot=((matchSequence-1-i)%CAPACITY).toInt()
+            if(matchedLatchNs[slot]==latchNs)return FrameIdentity(presentationGeneration,latchNs,matchedPtsUs[slot],matchedCallbacksNs[slot])
+        }
+        return null
+    }
+    @Synchronized fun recordPresentation(owner:Any?,identity:FrameIdentity,surfaceRevision:Long,presentNs:Long):Boolean{
+        if(owner==null||owner!==surfaceOwner||!active||identity.generation!=presentationGeneration||
+            identity.latchNs<epochStartedNs||presentNs<identity.latchNs||presentNs<identity.callbackNs||
+            presented?.let{presentNs<=it.presentNs||identity.latchNs<=it.identity.latchNs}==true)return false
+        if(frameIdentity(owner,identity.latchNs)!=identity)return false
+        presented=Presented(identity,surfaceRevision,++presentationSequence,presentNs)
+        return true
+    }
+    @Synchronized fun latestPresentation():Presented?=presented
 
     private fun candidate(timestamp: Long, ptsNs: Long, plannedNs: Long, latchNs: Long): Boolean =
         timestamp > 0L && (timestamp == ptsNs || (plannedNs > 0L && timestamp == plannedNs)) &&
@@ -115,6 +141,11 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         if (plannedNs in 1L..latchNs) plannedToLatch.record(latchNs - plannedNs)
         if (callbackNs in 1L..latchNs) callbackToLatch.record(latchNs - callbackNs)
         matched++
+        val slot=(matchSequence%CAPACITY).toInt()
+        matchedLatchNs[slot]=latchNs
+        matchedPtsUs[slot]=ptsNs/1000L
+        matchedCallbacksNs[slot]=callbackNs
+        matchSequence++
     }
     private val plannedToLatch = TimingBuckets()
     private val callbackToLatch = TimingBuckets()
@@ -231,6 +262,9 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     /** A seek, rendition change or EGL epoch must never reuse old PTS mappings. */
     @Synchronized fun reset() {
         epochStartedNs = clockNs()
+        presentationGeneration++
+        matchedLatchNs.fill(0);matchedPtsUs.fill(0);matchedCallbacksNs.fill(0);matchSequence=0L
+        presented=null
         pipelineRevision++
         pipelineHealth.reset()
         pts.fill(Long.MIN_VALUE)

@@ -39,11 +39,13 @@ internal object PlanRBenchmarkQualification {
         if(nativeFallbacks!=startupFallbacks)return "INCONCLUSIVE_NATIVE_FALLBACK"
         val evidence=listOf(
             "networkProgressiveProofs" to "MEASURED_NETWORK_PREFIX",
+            "nativePrefixComparedProofs" to "MEASURED_NATIVE_PREFIX_COMPLETE_COMPARISON_NOT_EARLY_PLAYBACK",
             "protectedProgressivePictures" to "MEASURED_PROTECTED_NATIVE_PICTURES",
             "protectedProgressiveFragments" to "MEASURED_PROTECTED_NATIVE_PREFIX",
             "protectedColdProgressivePictures" to "MEASURED_PROTECTED_COLD_DIFFERENTIAL_PICTURES",
             "protectedColdProgressiveFragments" to "MEASURED_PROTECTED_COLD_DIFFERENTIAL_PREFIX",
-            "progressiveExactProofs" to "MEASURED_COMPLETE_INPUT_ONLY"
+            "progressiveExactProofs" to "MEASURED_COMPLETE_INPUT_ONLY",
+            "nativeIndependentProgressiveProofs" to "MEASURED_NATIVE_VALIDATED_COMPLETE_INPUT_ONLY"
         )
         for((key,label) in evidence)if(steady(key)>0L)return if(startupFallbacks>0L)
             label+"_STEADY_ONLY_STARTUP_UNQUALIFIED" else label
