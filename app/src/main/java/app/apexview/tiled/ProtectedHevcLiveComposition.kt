@@ -668,9 +668,20 @@ internal object ProtectedHevcLiveComposition {
             outputRows.sum() * ctbSize == outputHeight) {
             "Protected mixed atlas coded dimensions differ from its tile grid"
         }
-        val sourceGeometry = if (session.fullPictures) SourceGeometry(cellWidthInCtbs * ctbSize,
-            cellHeightInCtbs * ctbSize, spsMetadata.displayWidth, spsMetadata.displayHeight, gridColumns, gridRows,
-            mixedPlan?.sourceRects.orEmpty()) else null
+        val sourceGeometry = if (session.fullPictures) {
+            val strideX = cellWidthInCtbs * ctbSize
+            val strideY = cellHeightInCtbs * ctbSize
+            val sourceSps = configs.map { it.sps.single() }
+            val rects = mixedPlan?.sourceRects ?: if (sourceSps.any {
+                    it.displayWidth != spsMetadata.displayWidth || it.displayHeight != spsMetadata.displayHeight ||
+                    it.conformanceWindowLeft != 0 || it.conformanceWindowTop != 0 }) {
+                sourceSps.mapIndexed { i, actual ->
+                    HevcMixedArchiveAtlasPlan.visibleRect((i % gridColumns) * strideX, (i / gridColumns) * strideY, actual)
+                }
+            } else emptyList()
+            SourceGeometry(strideX, strideY, spsMetadata.displayWidth, spsMetadata.displayHeight,
+                gridColumns, gridRows, rects)
+        } else null
         val frameRate = deriveFrameRate(firstHevc, spsMetadata)
         val outputRequest = HevcOutputParameterSetWriter.Request(
                 vpsId = firstHevc.vps.single().vpsId,

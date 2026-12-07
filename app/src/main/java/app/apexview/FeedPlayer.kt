@@ -1442,6 +1442,28 @@ class FeedPlayer(
                 archiveForwardBuffers.diagnosticFields())
     }
 
+    /** Exact clear initialization compatibility is necessary but not proof
+     * that Media3 will actually reuse its codec. Let its single renderer
+     * make that decision instead of forcing stop/clearMediaItems up front.
+     * No protected session, external route or second player is admitted. */
+    internal fun canRetainArchiveDecoder(next: HevcArchiveVodSession, programme: String): Boolean {
+        val current = archiveVodSession ?: return false
+        if (current === next || archiveProgrammeLabel != programme || parkedForArchive ||
+            remotePlaybackSuspended || videoSuppressedByProtectedComposition ||
+            protectedLiveDashSource != null || player.playerError != null ||
+            player.playbackState != Player.STATE_READY || !hasRenderedFirstFrame ||
+            activeVideoDecoderCount != 1 || activeVideoDecoderHardware != "hardware YES" ||
+            current.codedWidth != next.codedWidth || current.codedHeight != next.codedHeight ||
+            current.frameRate != next.frameRate) return false
+        return try {
+            val oldInit = current.initialization()
+            try {
+                val newInit = next.initialization()
+                try { oldInit.contentEquals(newInit) } finally { newInit.fill(0) }
+            } finally { oldInit.fill(0) }
+        } catch (_: RuntimeException) { false }
+    }
+
     /** One static composed video track plus native audio, on this same ExoPlayer and surface. */
     internal fun startArchiveVodPlayback(
         session: HevcArchiveVodSession, positionMs: Long, playWhenReady: Boolean,

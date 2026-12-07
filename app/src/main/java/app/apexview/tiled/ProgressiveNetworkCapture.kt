@@ -20,7 +20,7 @@ internal interface ProgressiveReadObserver {
  * only a complete, independently matched fragment may reach the cache.
  * An unknown transfer length may use a bounded explicit terminal mdat
  * extent; actual EOF and complete independent byte proof remain mandatory.
- * Other unknown extents, cache hits, cancellation or insufficient headroom
+ * Other unknown extents, cancellation or insufficient headroom
  * retire this optional path without changing mandatory playback. */
 internal class ProgressiveNetworkCapture(
     private val context:Context,
@@ -72,6 +72,13 @@ internal class ProgressiveNetworkCapture(
         override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
             arrived.set(index,offset+count)
             append(index,bytes,offset,count,arrivedAt)
+        }
+        // A validated cache hit already owns a complete entity. Register it
+        // as complete before any drain so it cannot invent network overlap.
+        fun cached(bytes: ByteArray) {
+            arrived.set(index,bytes.size)
+            register(index,bytes)
+            append(index,bytes,0,bytes.size,0L)
         }
         override fun decline()=this@ProgressiveNetworkCapture.reject("SOURCE_PREFIX_UNAVAILABLE")
     }

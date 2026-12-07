@@ -15,6 +15,24 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_plan_s_progressive_rolling_storage_and_compatible_host(self):
+        base = "app/src/main/java/app/apexview/"
+        archive = contents(base + "tiled/HevcArchiveVodSession.kt")
+        capture = contents(base + "tiled/ProgressiveNetworkCapture.kt")
+        rolling = contents(base + "tiled/ClearCmafArchiveComposition.kt")
+        player = contents(base + "FeedPlayer.kt")
+        state = contents(base + "AppState.kt")
+        self.assertIn("if(cachedSource!=null)progressiveFeed?.cached(bytes)", archive)
+        self.assertNotIn("if(cachedSource!=null)progressiveFeed?.decline()", archive)
+        self.assertIn("arrived.set(index,bytes.size)", capture)
+        self.assertIn("retainNativeArchiveMedia = productionNative && windowCount == 1", rolling)
+        self.assertIn("nativeMedia = nativeFragment", rolling)
+        self.assertIn("nativeFragment?.close()", rolling)
+        self.assertIn("oldInit.contentEquals(newInit)", player)
+        self.assertIn("if (!retainCompatibleHostDecoder || it !== host)", state)
+        self.assertIn("observedActiveVideoDecoders != 0", state)
+        self.assertIn("actualReuse=UNVERIFIED", state)
+
     def test_m53_all_current_player_construction_paths_use_named_policy(self):
         root = ROOT / "app/src/main/java"
         found = {}

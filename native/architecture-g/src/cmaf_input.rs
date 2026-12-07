@@ -405,9 +405,10 @@ fn parse_trun_mapped<T>(
     Ok(samples)
 }
 
-/// Progressive experiment admits only a bounded complete moof followed by
-/// one final, explicitly sized mdat. No size-zero, trailing boxes, encryption
-/// metadata or speculative sample extents. The caller retains exact input.
+/// Stage samples from a bounded complete moof and explicitly sized mdat.
+/// Later top-level bytes are not trusted by this prefix parser: the complete
+/// fragment parser must still validate them before any output can be published.
+/// No size-zero, encryption metadata or speculative sample extents are admitted.
 pub(crate) fn prefix_layout(bytes:&[u8],total:usize,track:TrackContext)
     ->Result<Option<FragmentLayout>,Error>{
     if total==0||total>MAX_BYTES||bytes.len()>total{return Err(Error::Limit);}
@@ -436,7 +437,9 @@ pub(crate) fn prefix_layout(bytes:&[u8],total:usize,track:TrackContext)
         let payload_at=at+header;
         if &kind==b"mdat"{
             let moof:BoxView<'_>=moof.ok_or(Error::Metadata)?;
-            if end!=total{return Err(Error::Unsupported);}
+            // The ordinary parser permits trailing clear metadata. Stage
+            // only the declared mdat's exact samples, never the trailing
+            // bytes, and leave their validation to the mandatory EOF proof.
             let traf=moof.children().require(b"traf")?;
             // Validate optional source sequence as in the full parser.
             if let Some(mfhd)=moof.children().optional(b"mfhd")?{
@@ -610,15 +613,20 @@ mod tests {
         }
         assert!(found);
         assert!(prefix_layout(&data[..data.len()-1],data.len()-1,init.fragment_context()).is_err());
-        assert!(prefix_layout(&data,data.len()+1,init.fragment_context()).is_err());
-        // Ordinary Rust accepts valid trailing clear CMAF metadata. The
-        // strict prefix path must still reject it; bridge retries complete
-        // composition without misreporting an incremental proof.
+        assert!(prefix_layout(&data,data.len()+1,init.fragment_context()).unwrap().is_some());
+        // Stage exact media extents before the trailing bytes arrive.
+        // The complete parser remains authoritative at EOF.
         let mut trailing=data.to_vec();
         trailing.extend_from_slice(&8u32.to_be_bytes());
         trailing.extend_from_slice(b"free");
-        assert!(prefix_layout(&trailing,trailing.len(),init.fragment_context()).is_err());
+        let layout=prefix_layout(&data,trailing.len(),init.fragment_context()).unwrap().unwrap();
+        for (extent,sample) in layout.samples.iter().zip(&full.samples){
+            assert_eq!(extent.borrow(&data).unwrap(),*sample);
+        }
         assert!(Fragment::parse_with_context(&trailing,init.fragment_context()).is_ok());
+        let len=trailing.len();
+        trailing[len-4..].copy_from_slice(b"senc");
+        assert!(Fragment::parse_with_context(&trailing,init.fragment_context()).is_err());
     }
 
     #[test]

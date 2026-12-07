@@ -65,8 +65,19 @@ internal class ClearCmafArchiveComposition(
         val sourceRows = if (pps.tilesEnabled) pps.numTileRows else 1
         val columns = atlas?.columns ?: if (feeds.size == 4 && sourceCellHeight % sps.ctbSize == 0) 2 else feeds.size
         val rows = atlas?.rows ?: feeds.size / columns
-        val nextGeometry = if (fullPictures) ProtectedHevcLiveComposition.SourceGeometry(sps.width, sps.height,
-            sps.displayWidth, sps.displayHeight, columns, rows) else null
+        val nextGeometry = if (fullPictures) {
+            val sourceSps = feeds.map { feed ->
+                requireNotNull(CmafBoxInspector.inspect(feed.initializationSegment).tracks.single().hevcConfiguration).sps.single()
+            }
+            val rects = if (sourceSps.any { it.displayWidth != sps.displayWidth || it.displayHeight != sps.displayHeight ||
+                    it.conformanceWindowLeft != 0 || it.conformanceWindowTop != 0 }) {
+                sourceSps.mapIndexed { i, actual ->
+                    HevcMixedArchiveAtlasPlan.visibleRect((i % columns) * sps.width, (i / columns) * sps.height, actual)
+                }
+            } else emptyList()
+            ProtectedHevcLiveComposition.SourceGeometry(sps.width, sps.height,
+                sps.displayWidth, sps.displayHeight, columns, rows, rects)
+        } else null
         val independentlyDecodable = fragment.sampleTimings.first().sampleFlags?.let { (it and 0x00010000L) == 0L } == true
         val previous = if (independentlyDecodable) 0 else sourceHistory[feeds.first().label]?.size ?: 0
         require(previous < 3) { "Clear HLS archive did not provide a random-access picture within the bounded source window" }
@@ -105,7 +116,7 @@ internal class ClearCmafArchiveComposition(
                     })
             })
             nativeClear.compose(validated, expectedInit, foreground = true,
-                timeoutMs = 5_000L, retainNativeArchiveMedia = false) {
+                timeoutMs = 5_000L, retainNativeArchiveMedia = productionNative && windowCount == 1) {
                     check(!productionNative) { "JVM reference stitching is not permitted in production" }
                     HevcClearCmafGridComposer.compose(validated)
                 }
@@ -129,6 +140,7 @@ internal class ClearCmafArchiveComposition(
         val output = produced.output
         var published = false
         val newOwned = mutableListOf<HeapFragmentLease>()
+        val nativeFragment = produced.nativeMedia
         try {
         checkCurrent()
         check(!productionNative || produced.nativeEpoch != null) { "Production rolling clear output must be native" }
@@ -136,7 +148,16 @@ internal class ClearCmafArchiveComposition(
         require(initReport.errors.isEmpty())
         val outputTrack = initReport.tracks.single()
         output.mediaFragments.take(previous).forEach { it.fill(0) }
-        val newFragments = output.mediaFragments.drop(previous).mapIndexed { index, bytes ->
+        val newFragments = if (nativeFragment != null) {
+            check(previous == 0 && windowCount == 1 && output.mediaFragments.isEmpty())
+            val inspected = nativeFragment.inspect(initReport)
+            require(inspected.errors.isEmpty())
+            val metadata = inspected.fragments.single()
+            listOf(ProtectedHevcLiveComposition.OutputFragment(sequence, ByteArray(0), timescale,
+                requireNotNull(metadata.baseDecodeTimeTicks), requireNotNull(metadata.totalDurationTicks), metadata.sampleCount,
+                requireNotNull(outputTrack.width), requireNotNull(outputTrack.height), feeds.associate { it.label to 0L },
+                nativeMedia = nativeFragment))
+        } else output.mediaFragments.drop(previous).mapIndexed { index, bytes ->
             checkCurrent()
             val inspected = CmafBoxInspector.inspect(bytes, initReport)
             require(inspected.errors.isEmpty())
@@ -181,7 +202,10 @@ internal class ClearCmafArchiveComposition(
                     if (produced.nativeEpoch != null) "VALIDATED_CLEAR_ROLLING" else nativeClear.decision.reason)
         } finally {
             output.initializationSegment.fill(0)
-            if (!published) { newOwned.forEach { it.close() }; output.mediaFragments.forEach { it.fill(0) } }
+            if (!published) {
+                try { nativeFragment?.close() }
+                finally { newOwned.forEach { it.close() }; output.mediaFragments.forEach { it.fill(0) } }
+            }
         }
     }
 

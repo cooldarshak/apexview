@@ -1430,7 +1430,6 @@ internal class HevcArchiveVodSession(
             val readStarted = System.nanoTime()
             val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget)}
             val progressiveFeed=networkCapture?.feed(i)
-            if(cachedSource!=null)progressiveFeed?.decline()
             val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
                 segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
                 cacheMetadata=reuseKey!=null&&cacheTicket!=null,validateClearFraming=true,progressive=progressiveFeed)else null
@@ -1458,6 +1457,9 @@ internal class HevcArchiveVodSession(
                 val report=inspected.reportFor(bytes,validatedInitializations[i])
                 require(report.errors.isEmpty()&&report.fragments.size==1){"Invalid source CMAF fragment"}
                 val f=report.fragments.single()
+                // Cache bytes enter the progressive owner only after normal
+                // independent source inspection, and never count as a read.
+                if(cachedSource!=null)progressiveFeed?.cached(bytes)
                 if(reuseKey!=null&&cacheTicket!=null&&response!=null&&response.metadataTtlMs>0L&&
                     report.tracks.none{it.encrypted}&&!f.sampleEncryptionBoxPresent&&
                     !f.sampleAuxiliarySizesPresent&&!f.sampleAuxiliaryOffsetsPresent&&

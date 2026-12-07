@@ -4109,6 +4109,7 @@ class AppState(
         var released = 0
         var prepared: app.apexview.tiled.HevcArchiveVodSession? = null
         var preparedHandoffPosition: Long? = null
+        var retainCompatibleHostDecoder = false
         var preparedProgramme:String?=null
         var phase = "PREFLIGHT"
         var failure: String? = null
@@ -4365,6 +4366,20 @@ class AppState(
                         }
                         if (bakedQualityReplacement && bakedCastSession != null)
                             releaseCastRelay(preserveQualityRestart = true)
+                        retainCompatibleHostDecoder = replacingActiveScene && previousScene != null &&
+                            host.feed.archiveSceneSession === previousScene && compactTrialBaseline == null &&
+                            !bakedQualityReplacement && !castingActive && !castBusy && !castPlaybackHandedOff &&
+                            !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
+                            !replayClipRequested && !browsing && preparedHandoffPosition != null &&
+                            observedActiveVideoDecoders == 1 && selected.all { it === host || it.feed.activeVideoDecoderCount == 0 } &&
+                            host.feed.canRetainArchiveDecoder(session,requireNotNull(preparedProgramme))
+                        if (retainCompatibleHostDecoder) {
+                            // No suspend point between admission and replacement:
+                            // the single existing player is the sole video owner.
+                            session.startupStage("COMPATIBLE_HOST_DECODER_RETAIN_CANDIDATE")
+                            android.util.Log.i("ApexviewSingleDecoder",
+                                "S_DECODER_HANDOFF candidate=EXACT_INIT_SAME_HOST activeVideoDecoders=1 actualReuse=UNVERIFIED")
+                        } else {
                         compositionReleaseGateOwner=capture
                         clearHandoff.beginDecoderRelease()
                         val before = selected.sumOf { it.feed.activeVideoDecoderCount }
@@ -4375,12 +4390,18 @@ class AppState(
                         if (results.any { !it } || observedActiveVideoDecoders != 0) throw IOException("Source video decoder release was not confirmed")
                         session.startupStage("SOURCE_DECODERS_RELEASED")
                         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_VOD_HANDOFF preflight=PASS observedReleases=$released activeVideoDecoders=0")
+                        }
                     },
                     replaceHost = { session ->
                         val programme=requireNotNull(preparedProgramme)
                         validateSelection()
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
+                        if (retainCompatibleHostDecoder) {
+                            check(observedActiveVideoDecoders == 1 && host.feed.archiveSceneSession === previousScene &&
+                                host.feed.canRetainArchiveDecoder(session,programme)) { "Compatible decoder owner changed before installation" }
+                            clearHandoff.beginDecoderRelease()
+                        }
                         val handoffPositionMs = preparedHandoffPosition ?: programmeClockFeed.player.currentPosition.coerceAtLeast(0)
                         sceneOutputSize = 0 to 0
                         // Register the observable host before advertising the
@@ -4411,7 +4432,10 @@ class AppState(
                                 "view=FULL_CANVAS windowMapping=SOURCE_RECTS")
                         // One Media3 player now loads both the composed video and selected audio.
                         // Stopped originals perform no downloads and cannot move its clock.
-                        selected.forEach { it.feed.suspendForArchiveComposition(); it.feed.setAudible(false) }
+                        selected.forEach {
+                            if (!retainCompatibleHostDecoder || it !== host) it.feed.suspendForArchiveComposition()
+                            it.feed.setAudible(false)
+                        }
                         if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff)
                             session.configureNativeClear(context)
                         else session.disableNativeClear("PREFERENCE_OR_CAST_ROUTE", settings.nativeRustStitching)
