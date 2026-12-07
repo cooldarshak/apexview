@@ -510,7 +510,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private val displayFrame: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNs: Long) = guarded {
             val callbackStarted = System.nanoTime()
-            if (!suppressLocalPreview() && frameDemand.hasPendingVideo() && cadenceGate.shouldDefer(
+            if (!suppressLocalPreview() && !frameDemand.hasExplicitDraw() &&
+                frameDemand.hasPendingVideo() && cadenceGate.shouldDefer(
                     frameTimeNs, scene?.sourceFrameRate ?: 0.0, selectedDisplayHz,
                     playbackSpeed, thermalForOutput(), pipelineHealthy(),
                 pendingAgeNs = frameDemand.pendingAgeNs(callbackStarted),

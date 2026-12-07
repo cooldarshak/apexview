@@ -4315,10 +4315,14 @@ class AppState(
                             while (attempts < 3 && readyPosition == null) {
                                 validateSelection()
                                 val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                if (session.tryRetainCachedHandoffAt(target)) {
+                                    readyPosition = target
+                                    break
+                                }
                                 val remaining = 30_000L - (android.os.SystemClock.elapsedRealtime() - prepareStarted)
                                 if (remaining <= 0L) break
                                 // Reuse a currently cached group first, otherwise forecast
-                                // at most the next group from actual observed preparation time.
+                                // at most two groups forward from measured preparation time.
                                 val predictedTarget = session.predictedHandoffPositionMs(
                                     app.apexview.tiled.ArchiveStartupClock(target, playbackSpeed,
                                         playing && programmeClockFeed.player.isPlaying))
@@ -4336,14 +4340,15 @@ class AppState(
                                 // jump to the predicted timestamp to make a lease match.
                                 var observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
                                 val lead = predictedTarget - observed
-                                if (lead in 1L..1_500L && playing && programmeClockFeed.player.isPlaying &&
+                                if (!session.tryRetainCachedHandoffAt(observed) &&
+                                    lead in 1L..1_500L && playing && programmeClockFeed.player.isPlaying &&
                                     session.hasRetainedHandoffAt(predictedTarget)) {
                                     val delayMs = (lead / playbackSpeed.coerceAtLeast(0.5f)).toLong().coerceIn(1L, 1_500L)
                                     kotlinx.coroutines.delay(delayMs)
                                     validateSelection()
                                     observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
                                 }
-                                if (session.hasRetainedHandoffAt(observed)) readyPosition = observed
+                                if (session.tryRetainCachedHandoffAt(observed)) readyPosition = observed
                                 else {
                                     val wait = session.readyHandoffBoundaryWaitMs(
                                         app.apexview.tiled.ArchiveStartupClock(observed, playbackSpeed,
@@ -4441,7 +4446,8 @@ class AppState(
                         else session.disableNativeClear("PREFERENCE_OR_CAST_ROUTE", settings.nativeRustStitching)
                         if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                         val planRInstalledAt=android.os.SystemClock.elapsedRealtime()
-                        host.feed.startArchiveVodPlayback(session, handoffPositionMs, playing, programme)
+                        host.feed.startArchiveVodPlayback(session, handoffPositionMs, playing, programme,
+                            compatibleDecoderCandidate = retainCompatibleHostDecoder)
                         planRHostInstalledAtMs=planRInstalledAt;planRHostGeneration++
                         singleDecoderFallbackTileId = null
                         transferred = true

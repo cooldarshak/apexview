@@ -15,6 +15,26 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_plan_s_actual_position_cache_and_first_read_fast_path(self):
+        base = "app/src/main/java/app/apexview/"
+        session = contents(base + "tiled/HevcArchiveVodSession.kt")
+        state = contents(base + "AppState.kt")
+        player = contents(base + "FeedPlayer.kt")
+        benchmark = contents(base + "PlanRProductionBenchmark.kt")
+        transport = contents(base + "PlanRMediaTransport.kt")
+        pin = session.split("internal fun tryRetainCachedHandoffAt", 1)[1].split("// S-26:", 1)[0]
+        self.assertIn("cache.readLease(number)", pin)
+        self.assertNotIn("delivery.obtain", pin)
+        self.assertIn("session.tryRetainCachedHandoffAt(target)", state)
+        self.assertIn("session.tryRetainCachedHandoffAt(observed)", state)
+        fast = session.split("private fun localSegmentLease", 1)[1].split("private fun <T> requestSegment", 1)[0]
+        self.assertLess(fast.index("return prepared"), fast.index("return requestSegment"))
+        self.assertIn("productionEpoch != epoch", fast)
+        self.assertIn("lifecycleUnchanged=$unchanged", player)
+        self.assertIn("private suspend fun runScenarioMatrix", benchmark)
+        self.assertIn("::guard,::select,::visuals,::seek,::resume,::qualityTransition", benchmark)
+        self.assertIn("if (!responseRecorded)", transport)
+
     def test_plan_s_progressive_rolling_storage_and_compatible_host(self):
         base = "app/src/main/java/app/apexview/"
         archive = contents(base + "tiled/HevcArchiveVodSession.kt")
@@ -834,16 +854,18 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("prefs.edit()",scenario)
         benchmark=contents(prefix+"PlanRProductionBenchmark.kt")
         runner=benchmark.split("private suspend fun executeScenarios(",1)[1].split("private suspend fun executeObservation(",1)[0]
-        self.assertIn("PlanRScenarioSchedule.overlays",runner)
-        self.assertIn("PlanRScenarioSchedule.counts",runner)
+        matrix=benchmark.split("private suspend fun runScenarioMatrix(",1)[1].split("private suspend fun executeScenarios(",1)[0]
+        self.assertIn("PlanRScenarioSchedule.overlays",matrix)
+        self.assertIn("PlanRScenarioSchedule.counts",matrix)
+        self.assertIn("runScenarioMatrix(app,context,trial",runner)
         self.assertIn("app.planRScenarioSelect",runner)
         self.assertIn("app.planRScenarioPlaybackReady",runner)
         self.assertIn("app.seekTo(target)",runner)
-        self.assertIn("COMPOSED_TO_SINGLE_",runner)
-        self.assertIn("INAPPLICABLE_CHANNELS",runner)
+        self.assertIn("COMPOSED_TO_SINGLE_",matrix)
+        self.assertIn("INAPPLICABLE_CHANNELS",matrix)
         self.assertIn("NOT_RUN",runner)
-        sampler=benchmark.split("private suspend fun observeScenarioWindow(",1)[1].split("private suspend fun executeScenarios(",1)[0]
-        self.assertIn("observeScenarioWindow(app,context,trial,cell,row,::guard)",runner)
+        sampler=benchmark.split("private suspend fun observeScenarioWindow(",1)[1].split("private suspend fun runScenarioMatrix(",1)[0]
+        self.assertIn("observeScenarioWindow(app,context,trial,cell,row,guard)",matrix)
         self.assertIn("PlanROverlayEvidence.begin()",sampler)
         self.assertIn("PlanROverlayEvidence.end(overlayWindow)",sampler)
         self.assertIn("startScenarios(app)",contents(prefix+"Sheets.kt"))
@@ -923,7 +945,7 @@ class ProductionWiringTests(unittest.TestCase):
         handoff=finite.split("releaseSources = {",1)[1].split("replaceHost = { session ->",1)[0]
         prepare=handoff.index("session.prepareHandoffAt(predictedTarget, retainForDecoder = true)")
         observed=handoff.index("var observed = programmeClockFeed.player.currentPosition")
-        matching=handoff.index("session.hasRetainedHandoffAt(observed)")
+        matching=handoff.index("session.tryRetainCachedHandoffAt(observed)")
         failure=handoff.index('throw IOException("Replacement fragment not ready at moving playback position")')
         confirmed=handoff.index("check(session.hasRetainedHandoffAt(target))")
         freeze=handoff.index("clearHandoff.freezeClock()")

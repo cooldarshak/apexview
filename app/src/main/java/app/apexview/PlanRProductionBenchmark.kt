@@ -684,6 +684,56 @@ internal object PlanRProductionBenchmark {
         }
     }
 
+    /** Separate the matrix iteration coroutine from the action/restore state
+     * machine. Keep all cells, transitions and cancellation semantics unchanged. */
+    private suspend fun runScenarioMatrix(app: AppState, context: Context, trial: PlanRProduction.Trial,
+        channels: List<Channel>, originalVisual: Triple<LayoutMode,MapMode,Boolean>, anchor: Long,
+        rows: JSONArray, reported: MutableSet<String>, guard: () -> Unit,
+        select: suspend (List<Channel>,String) -> Unit,
+        visuals: suspend (Triple<LayoutMode,MapMode,Boolean>,String) -> Unit,
+        seek: suspend (Long,String) -> Unit, resume: suspend () -> Unit,
+        qualityTransition: suspend (Int) -> Unit, currentVisual: () -> Triple<LayoutMode,MapMode,Boolean>) {
+        for(group in PlanRScenarioSchedule.overlays){
+            guard()
+            select(channels.take(1),"RETURN_TO_ONE_${group.id}")
+            visuals(Triple(originalVisual.first,if(group.map)MapMode.TRACK else MapMode.OFF,group.tower),"OVERLAYS_${group.id}")
+            for(count in PlanRScenarioSchedule.counts){
+                val cell=PlanRScenarioSchedule.Cell(count,group)
+                if(channels.size<count){
+                    rows.put(JSONObject().put("cell",cell.id).put("feeds",count)
+                        .put("result","INAPPLICABLE_CHANNELS").put("availableChannels",channels.size))
+                    reported.add(cell.id)
+                    continue
+                }
+                var outcome="INCOMPLETE"
+                val row=JSONObject().put("cell",cell.id).put("feeds",count)
+                    .put("map",group.map).put("tower",group.tower)
+                try{
+                    select(channels.take(count),"SELECT_${cell.id}")
+                    seek(anchor,"SEEK_${cell.id}")
+                    resume()
+                    outcome=observeScenarioWindow(app,context,trial,cell,row,guard)
+                    if(group==PlanRScenarioSchedule.overlays.first())
+                        qualityTransition(count)
+                    if(group==PlanRScenarioSchedule.overlays.first()&&count==4&&channels.size>=5){
+                        select(channels.take(3)+channels[4],"REPLACE_SILENT_FEED")
+                        select(channels.take(4),"RESTORE_REPLACED_FEED")
+                    }
+                    if(group==PlanRScenarioSchedule.overlays.first()&&count==4){
+                        val alt=if(originalVisual.first==LayoutMode.GRID)LayoutMode.FEATURED else LayoutMode.GRID
+                        visuals(Triple(alt,currentVisual().second,currentVisual().third),"CHANGE_LAYOUT")
+                        visuals(Triple(originalVisual.first,currentVisual().second,currentVisual().third),"RESTORE_LAYOUT")
+                    }
+                }finally{
+                    rows.put(row.put("result",outcome));reported.add(cell.id)
+                }
+            }
+            // Test composed-to-single on every overlay configuration,
+            // retaining the original audible source, not a new session.
+            select(channels.take(1),"COMPOSED_TO_SINGLE_${group.id}")
+        }
+    }
+
     private suspend fun executeScenarios(app:AppState,view:View){
         val context=view.context.applicationContext
         val run=SystemClock.elapsedRealtime()
@@ -905,45 +955,8 @@ internal object PlanRProductionBenchmark {
             val anchor=minOf(originalPosition,(app.durationMs-90_000L).coerceAtLeast(0L))
             report.put("anchorMs",anchor)
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
-            for(group in PlanRScenarioSchedule.overlays){
-                guard()
-                select(channels.take(1),"RETURN_TO_ONE_${group.id}")
-                visuals(Triple(originalVisual.first,if(group.map)MapMode.TRACK else MapMode.OFF,group.tower),"OVERLAYS_${group.id}")
-                for(count in PlanRScenarioSchedule.counts){
-                    val cell=PlanRScenarioSchedule.Cell(count,group)
-                    if(channels.size<count){
-                        rows.put(JSONObject().put("cell",cell.id).put("feeds",count)
-                            .put("result","INAPPLICABLE_CHANNELS").put("availableChannels",channels.size))
-                        reported.add(cell.id)
-                        continue
-                    }
-                    var outcome="INCOMPLETE"
-                    val row=JSONObject().put("cell",cell.id).put("feeds",count)
-                        .put("map",group.map).put("tower",group.tower)
-                    try{
-                        select(channels.take(count),"SELECT_${cell.id}")
-                        seek(anchor,"SEEK_${cell.id}")
-                        resume()
-                        outcome=observeScenarioWindow(app,context,trial,cell,row,::guard)
-                        if(group==PlanRScenarioSchedule.overlays.first())
-                            qualityTransition(count)
-                        if(group==PlanRScenarioSchedule.overlays.first()&&count==4&&channels.size>=5){
-                            select(channels.take(3)+channels[4],"REPLACE_SILENT_FEED")
-                            select(channels.take(4),"RESTORE_REPLACED_FEED")
-                        }
-                        if(group==PlanRScenarioSchedule.overlays.first()&&count==4){
-                            val alt=if(originalVisual.first==LayoutMode.GRID)LayoutMode.FEATURED else LayoutMode.GRID
-                            visuals(Triple(alt,visual.second,visual.third),"CHANGE_LAYOUT")
-                            visuals(Triple(originalVisual.first,visual.second,visual.third),"RESTORE_LAYOUT")
-                        }
-                    }finally{
-                        rows.put(row.put("result",outcome));reported.add(cell.id)
-                    }
-                }
-                // Test composed-to-single on every overlay configuration,
-                // retaining the original audible source, not a new session.
-                select(channels.take(1),"COMPOSED_TO_SINGLE_${group.id}")
-            }
+            runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
+                ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
             seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
             restored=expected==setOf(originalChannel)&&visual==originalVisual

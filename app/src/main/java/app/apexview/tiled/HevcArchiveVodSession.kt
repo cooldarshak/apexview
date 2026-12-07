@@ -320,7 +320,7 @@ internal class HevcArchiveVodSession(
             }
         }
     }
-    /** Predict at most one group forward using measured production cost.
+    /** Predict at most two groups forward using measured production cost.
      * A future group is never allowed to authorize freezing the current clock. */
     internal fun predictedHandoffPositionMs(clock: ArchiveStartupClock): Long {
         if (!clock.advancing || !clock.speed.isFinite() || clock.speed <= 0f) return clock.positionMs
@@ -329,10 +329,11 @@ internal class HevcArchiveVodSession(
         return synchronized(cacheLock) {
             if (closed || cache.contains(current)) return@synchronized clock.positionMs
             val next = groups.getOrNull(current + 1) ?: return@synchronized clock.positionMs
-            val estimatedAdvanceUs = (startupProbeProducerMs.coerceIn(0L, 6_000L) * clock.speed * 1000.0).toLong()
-            if (positionUs + estimatedAdvanceUs >= next.startUs)
-                (next.startUs + 999L) / 1000L
-            else clock.positionMs
+            val estimatedAdvanceUs = (startupProbeProducerMs.coerceIn(0L, 12_000L) * clock.speed * 1000.0).toLong()
+            val forecast = segmentAt(positionUs + estimatedAdvanceUs).coerceIn(current, minOf(groups.lastIndex, current + 2))
+            // Prefer an already-ready imminent group over another download.
+            val candidate = if (cache.contains(current + 1)) current + 1 else forecast
+            if (candidate > current) (groups[candidate].startUs + 999L) / 1000L else clock.positionMs
         }
     }
 
@@ -354,6 +355,18 @@ internal class HevcArchiveVodSession(
     internal fun hasRetainedHandoffAt(positionMs: Long): Boolean = synchronized(cacheLock) {
         !closed && !baseReleased.get() && owners.get() == 1 &&
             preparedHandoff.matches(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), productionEpoch)
+    }
+
+    /** Pin the actual advancing playhead from the already verified cache.
+     * No I/O, composition, speculative cancellation or new byte array. */
+    internal fun tryRetainCachedHandoffAt(positionMs: Long): Boolean = synchronized(cacheLock) {
+        if (closed || baseReleased.get() || owners.get() != 1 || positionMs < 0L) return@synchronized false
+        val number = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
+        val epoch = productionEpoch
+        if (preparedHandoff.matches(number, epoch)) return@synchronized true
+        val lease = cache.readLease(number) ?: return@synchronized false
+        preparedHandoff.install(number, epoch, lease)
+        true
     }
 
     // S-26: the preflight already parses the exact immutable finite video MPD.
@@ -683,6 +696,12 @@ internal class HevcArchiveVodSession(
             synchronized(cacheLock) {
                 if (closed || productionEpoch != epoch || Thread.currentThread().isInterrupted)
                     throw ArchiveWarmupCancelledException()
+                if (cached == null) {
+                    // Feed measured catch-up cost into the next moving-target forecast.
+                    // A cache hit must never train the network/producer estimate.
+                    startupProbeProducerMs = ((System.nanoTime() - started) / 1_000_000L)
+                        .coerceIn(1L, 12_000L)
+                }
                 if (retainForDecoder && owners.get() == 1 && !baseReleased.get()) {
                     preparedHandoff.install(target, epoch, lease)
                     transferred = true
@@ -740,14 +759,31 @@ internal class HevcArchiveVodSession(
 
     // Only the local Media3 loader is seek-fenced. Independent Cast HTTP readers
     // keep their immutable segment contract even if the local clock changes.
-    private fun localSegmentLease(number: Int, epoch: Long): ArchiveFragmentLease =
-        requestSegment(number, {
-            val prepared = synchronized(cacheLock) { checkOpen(); preparedHandoff.take(number, epoch) }
-            if (prepared != null) {
+    private fun localSegmentLease(number: Int, epoch: Long): ArchiveFragmentLease {
+        // The preflight has already admitted this exact immutable resource.
+        // Do not delay its first Media3 read with optional warmup cancellation,
+        // memory sampling or prefetch admission. Later requests use normal policy.
+        val transferStarted = System.nanoTime()
+        val prepared = synchronized(cacheLock) {
+            checkOpen()
+            if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
+            preparedHandoff.take(number, epoch)
+        }
+        if (prepared != null) {
+            try {
+                if (closed || productionEpoch != epoch) throw ArchiveWarmupCancelledException()
                 startupStage("PREPARED_FRAGMENT_TRANSFER")
-                prepared
-            } else delivery.obtainLease(number) { !closed && productionEpoch == epoch }
-        }, { it.close() }, epoch)
+                android.util.Log.i("ApexviewSingleDecoder",
+                    "ARCHIVE_VOD_REQUEST number=$number cached=true waitMs=${(System.nanoTime()-transferStarted)/1_000_000L} epoch=$epoch preparedFastPath=true")
+                return prepared
+            } catch (failure: Throwable) {
+                prepared.close()
+                throw failure
+            }
+        }
+        return requestSegment(number, { delivery.obtainLease(number) { !closed && productionEpoch == epoch } },
+            { it.close() }, epoch)
+    }
 
     private fun <T> requestSegment(number: Int, acquire: () -> T, discard: (T) -> Unit,
                                    localEpoch: Long? = null): T {

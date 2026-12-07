@@ -133,6 +133,7 @@ internal object PlanRMediaTransport {
         private var bytes=0L
         private var eof=false
         private var failed=false
+        private var responseRecorded=false
         override fun addTransferListener(listener:TransferListener){
             if(listener !in listeners){listeners.add(listener);source?.addTransferListener(listener)}
         }
@@ -140,7 +141,7 @@ internal object PlanRMediaTransport {
             check(source==null)
             lastResponseCode = -1
             trial=session.trial()
-            marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false
+            marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;responseRecorded=false
             val profile=trial?.profile?:PlanRProductionProfile.STANDARD
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
                 (dataSpec.httpMethod==DataSpec.HTTP_METHOD_GET||dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
@@ -244,6 +245,8 @@ internal object PlanRMediaTransport {
                 }
                 val duration=SystemClock.elapsedRealtime()-started
                 val complete=eof||expected>=0&&bytes==expected
+                if (!responseRecorded) {
+                responseRecorded=true
                 observed?.record(marker.protocol,bytes,duration,first,complete,failed)
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
@@ -251,6 +254,7 @@ internal object PlanRMediaTransport {
                         android.util.Log.i("PitwallPlanS", "S_NETWORK_RESPONSE protocol=${marker.protocol} " +
                             "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed " +
                             "sample=ONE_IN_SIXTEEN_AFTER_INITIAL")
+                }
                 }
             }
         }

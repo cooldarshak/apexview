@@ -451,6 +451,7 @@ class FeedPlayer(
     private var pendingSeekReadyAtMs: Long? = null
     private var archiveStartupAtMs: Long? = null
     private var archiveStartupSequence = 0L
+    private var archiveReuseCandidateRevision: Long? = null
     private var lastSampleUptimeMs = 0L
     private var lastSamplePositionMs = 0L
     private var lastSampleRendered = -1
@@ -1041,6 +1042,12 @@ class FeedPlayer(
                         playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
                             "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
                         archiveVodSession?.startupStage("DECODER_FIRST_FRAME")
+                        archiveReuseCandidateRevision?.let { before ->
+                            val unchanged = before == decoderReleaseRevision.value && activeVideoDecoderCount == 1
+                            playbackEvent("archive-decoder-handoff", "generation=$archiveStartupSequence lifecycleUnchanged=$unchanged " +
+                                "scope=MEDIA3_CALLBACKS_NOT_PHYSICAL_PRESENTATION")
+                        }
+                        archiveReuseCandidateRevision = null
                         archiveVodSession?.finishPreparedHandoff()
                         archiveStartupAtMs = null
                     }
@@ -1468,6 +1475,7 @@ class FeedPlayer(
     internal fun startArchiveVodPlayback(
         session: HevcArchiveVodSession, positionMs: Long, playWhenReady: Boolean,
         programme: String = session.clockLabel,
+        compatibleDecoderCandidate: Boolean = false,
     ) {
         // Identical installed source only. Different atlas/DRM/track owners
         // still use the existing validated release/handoff.
@@ -1560,6 +1568,7 @@ class FeedPlayer(
             pendingSeekAtMs = null
             pendingSeekReadyAtMs = null
             archiveStartupAtMs = android.os.SystemClock.elapsedRealtime()
+            archiveReuseCandidateRevision = decoderReleaseRevision.value.takeIf { compatibleDecoderCandidate }
             archiveStartupSequence++
             session.startupStage("HOST_MEDIA_SOURCE_INSTALL")
             playbackEvent("archive-startup-begin", "generation=$archiveStartupSequence targetMs=$positionMs children=${children.size + 1}")
@@ -1576,6 +1585,7 @@ class FeedPlayer(
         } catch (failure: Throwable) {
             session.finishPreparedHandoff()
             session.startupStage("HOST_INSTALL_FAILED")
+            archiveReuseCandidateRevision = null
             archiveStartupAtMs = null
             if (archiveVodSession === session) {
                 archiveVodSession = previousArchive
