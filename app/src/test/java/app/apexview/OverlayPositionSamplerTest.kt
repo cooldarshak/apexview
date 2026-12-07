@@ -145,6 +145,7 @@ class OverlayPositionSamplerTest {
         val afterRetirement = sampler.sample(1_500)
         assertEquals(listOf("44"), afterRetirement.map { it.number })
         val unchanged = sampler.sample(1_600)
+        assertSame("identical compacted immutable snapshot should be reused", afterRetirement, unchanged)
         assertSame("stationary B car must not be recreated after A disappears",
             afterRetirement.single(), unchanged.single())
         assertEquals(carsAt(source, 1_600).single().x, unchanged.single().x, 0f)
@@ -173,7 +174,7 @@ class OverlayPositionSamplerTest {
         val sampler = OverlayPositionSampler(t)
         val a = sampler.sample(800)
         val b = sampler.sample(900)
-        assertNotSame(a, b)
+        assertSame("unchanged coordinates and state should reuse the snapshot", a, b)
         assertSame(a[0], b[0])
         assertSame(a[1], b[1])
         assertEquals(2, b.size)

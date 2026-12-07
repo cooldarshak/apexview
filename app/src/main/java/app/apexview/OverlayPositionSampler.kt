@@ -227,7 +227,8 @@ internal class OverlayPositionSampler(
             probe?.record(System.nanoTime() - started, 0, 0, mediaTimeMs=atMs)
             return previous
         }
-        val next = ArrayList<Car>(entries.size)
+        var next: ArrayList<Car>? = null
+        var count = 0
         // Channel order remains identical to SessionTiming.tracks iteration order.
         // Reuse unchanged Car objects so a stationary dot is not invalidated.
         var changed = 0
@@ -250,14 +251,22 @@ internal class OverlayPositionSampler(
                     Car(entry.id, x, y, state)
                 }
             entry.previousCar = car
-            next.add(car)
+            // Allocate a replacement immutable snapshot only at the first
+            // changed index; source order and compacted retirement still win.
+            if (next == null && previous.getOrNull(count) !== car) {
+                next = ArrayList<Car>(entries.size).apply {
+                    for (i in 0 until count) add(previous[i])
+                }
+            }
+            next?.add(car)
+            count++
         }
         val currentSeeks = if (sampledNative) native!!.seekCount() else entries.sumOf { it.cursor.seekCount }
-        probe?.record(System.nanoTime() - started, next.size, changed,
+        probe?.record(System.nanoTime() - started, count, changed,
             max(0L, currentSeeks - seeks), mediaTimeMs=atMs)
         seeks = currentSeeks
-        previous = next
+        previous = next ?: if (count == previous.size) previous else previous.take(count)
         lastMs = atMs
-        return next
+        return previous
     }
 }

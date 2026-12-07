@@ -1636,25 +1636,14 @@ jobs:
           retention-days: 14
       - name: Execute mandatory exact-source Android instrumentation
         if: steps.reused_worker.outputs.reused != 'true'
-        uses: reactivecircus/android-emulator-runner@v2
         env:
           PITWALL_TEST_PROFILE: ${{ matrix.profile_id }}
           CI_WORKER: ${{ matrix.id }}
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
-        with:
-          api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
-          arch: ${{ matrix.arch }}
-          profile: ${{ matrix.device }}
-          cores: 2
-          ram-size: ${{ matrix.ram }}
-          heap-size: 256M
-          disable-animations: true
-          disable-linux-hw-accel: auto
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
-          script: python3 scripts/ci_workers.py run ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releaseperf' || 'g0perf' }} "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
+        run: >-
+          python3 scripts/run_g0_emulator_worker.py "$RUNNER_TEMP/g0-worker" --
+          python3 scripts/ci_workers.py run ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releaseperf' || 'g0perf' }} "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
       - name: Retain per-API instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4

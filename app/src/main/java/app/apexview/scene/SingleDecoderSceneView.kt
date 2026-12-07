@@ -960,8 +960,11 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                         nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
                         trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))})
-                }else EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
-            }
+                }else {
+                    EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
+                    Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=QUERY_UNSUPPORTED")
+                }
+            }else Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=EXTENSION_OR_SURFACE_UNSUPPORTED")
             EGL14.eglGetError()
         }
         val presentProbe=clearPresentation.takeIf{app.apexview.DiagnosticLogs.recording&&!producerOnly&&hasFrame&&(asyncInput==null||sampledAt>0L)}
@@ -1002,7 +1005,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (now - lastLogNs >= 5_000_000_000L) {
             clearPresentation?.let{probe->
                 probe.poll();val present=probe.take()
-                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP")
+                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} idFailed=${present.presentIdFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP")
             }
             drainAsyncStats()
             if (asyncInput != null) Log.i("PitwallGraphics",

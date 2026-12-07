@@ -229,7 +229,7 @@ internal object PlanRProductionBenchmark {
         val rows=JSONArray()
         var finish="COMPLETE"
         var pausedByRunner=false
-        var completedNormally=false
+        var standardRestored=false
         val modes=if(initialFeeds==1)PlanRProductionProfile.entries.filter{it==PlanRProductionProfile.STANDARD||it.transportTrial}
             else PlanRProductionProfile.entries
         val attempted=mutableSetOf<String>()
@@ -290,6 +290,21 @@ internal object PlanRProductionBenchmark {
             }
             return "$route|${format.sampleMimeType}|${format.width}x${format.height}|${format.frameRate}|${actual.joinToString(",")}"
         }
+        suspend fun restartAndProve(target:Long, description:String){
+            val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)
+            val previousFrame=beforeOwner.planRFirstFrameSerial
+            val previousHost=app.planRHostGeneration
+            val started=SystemClock.elapsedRealtime()
+            check(app.restartPlanRPlayback(target)){"Playback restart not admitted: $description"}
+            awaitReady(60_000L,description,failOnPlayerError=true){
+                val owner=app.benchmarkPlaybackOwner
+                owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
+                    owner.planRFirstFrameAtMs>=started&&app.observedActiveVideoDecoders==1&&
+                    app.castFramePositionMs in (target-1000L)..(target+60_000L)&&
+                    if(initialFeeds==1)owner===beforeOwner&&owner.planRFirstFrameSerial>previousFrame
+                    else app.planRHostGeneration>previousHost&&owner.planRFirstFrameAtMs>=app.planRHostInstalledAtMs
+            }
+        }
         var baselineRoute:String?=null
         var baselineQualified=false
         var completedProfiles=0
@@ -307,6 +322,9 @@ internal object PlanRProductionBenchmark {
                     continue
                 }
                 val trial=PlanRProduction.select(mode);profile=mode
+                var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
+                var overlayWindow:PlanROverlayEvidence.Window?=null
+                try{
                 if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
                 if(mode.rustProtocol==0)PlanRMediaTransport.retireNative()
                 if(mode.rustProtocol>0){
@@ -333,9 +351,6 @@ internal object PlanRProductionBenchmark {
                 val previousFrame=beforeOwner.planRFirstFrameSerial
                 val previousHost=app.planRHostGeneration
                 val started=SystemClock.elapsedRealtime()
-                var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
-                var overlayWindow:PlanROverlayEvidence.Window?=null
-                try{
                     check(app.restartPlanRPlayback(anchor)){"Playback restart not admitted"}
                     app.chromeVisible=false
                     awaitReady(60_000L,"Real playback restart did not produce a new frame",failOnPlayerError=true){
@@ -376,6 +391,8 @@ internal object PlanRProductionBenchmark {
                     val end=steadyStarted+WINDOW_MS
                     while(SystemClock.elapsedRealtime()<end){
                         guard()
+                        if(!app.planRPreparationActive&&owner.player.playerError!=null)
+                            throw StageTimeout("Playback error during steady measurement")
                         if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
                             throw Stopped("Playback owner or seek changed during measurement")
                         val now=SystemClock.elapsedRealtime()
@@ -538,33 +555,35 @@ internal object PlanRProductionBenchmark {
                     PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
                     if(pausedByRunner&&!app.playing){app.togglePlay();pausedByRunner=false}
                     awaitReady(60_000L,"Previous stage did not retire safely"){!app.planRPreparationActive}
-                    check(app.restartPlanRPlayback(anchor)){"Standard recovery restart not admitted"}
-                    awaitReady(60_000L,"Standard playback recovery failed",failOnPlayerError=true){
-                        val owner=app.benchmarkPlaybackOwner
-                        owner!=null&&!app.planRPreparationActive&&owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
-                            app.observedActiveVideoDecoders==1&&app.castFramePositionMs in (anchor-1000L)..(anchor+60_000L)
-                    }
+                    restartAndProve(anchor,"Standard playback recovery failed")
                 }finally{
                     overlayWindow?.let{PlanROverlayEvidence.end(it)}
                 }
             }
-            completedNormally=true
+            // Resetting profile selection affects future opens, but is not
+            // evidence that the previous source/decoder generation retired.
+            guard()
+            PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD
+            PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
+            awaitReady(60_000L,"Last stage did not retire safely"){!app.planRPreparationActive}
+            restartAndProve(original,"Final standard playback restoration failed")
+            standardRestored=true
             if(completedProfiles<modes.size)finish="COMPLETE_WITH_UNAVAILABLE_OR_INCOMPLETE_PROFILES"
             else if(qualifiedProfiles<modes.size)finish="COMPLETE_WITH_UNQUALIFIED_PROFILES"
         }catch(stopped:Stopped){finish="PARTIAL: "+stopped.message.orEmpty()}
         catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
         catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
+            try{
             PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
             if(pausedByRunner&&signature(app)==identity&&!app.playing)runCatching{app.togglePlay()}
-            if(completedNormally&&signature(app)==identity&&!stopRequested)runCatching{app.seekTo(original)}
-            running=false;stopRequested=false
             modes.filter{it.name !in attempted}.forEach{mode->
                 rows.put(JSONObject().put("profile",mode.name).put("result","NOT_RUN").put("reason",finish))
             }
             report.put("result",finish).put("requestedProfiles",modes.size).put("reportedProfiles",rows.length())
                 .put("completedPlaybackAndTransitions",completedProfiles)
                 .put("qualifiedEvidenceProfiles",qualifiedProfiles)
+                .put("standardPlaybackRestored",standardRestored)
             status=finish
             DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
             withContext(NonCancellable+Dispatchers.IO){
@@ -572,6 +591,7 @@ internal object PlanRProductionBenchmark {
                 android.util.Log.i("PitwallPlanR","PLAN_R_PROD_REPORT run=$runId saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
             }
+            }finally{running=false;stopRequested=false}
         }
     }
     private suspend fun executeScenarios(app:AppState,view:View){

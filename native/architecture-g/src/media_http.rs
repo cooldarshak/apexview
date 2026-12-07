@@ -4,6 +4,7 @@ use reqwest::{Client,Response,Version,Url,Certificate};
 use reqwest::header::{HeaderMap,HeaderName,HeaderValue,ACCEPT_ENCODING,RANGE,CONTENT_LENGTH,CONTENT_RANGE,CONTENT_ENCODING};
 use std::{collections::HashMap,sync::{Arc,Condvar,Mutex,OnceLock},time::{Duration,Instant}};
 use std::panic::{catch_unwind,AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool,Ordering};
 use sha2::{Digest,Sha256};
 
 const MAX_CONFIG:usize=1024*1024;
@@ -24,7 +25,7 @@ type Result<T>=std::result::Result<T,i64>;
 struct State{
     serial:i64,
     client:Option<(i32,[u8;32],Client)>,
-    active:HashMap<i64,Option<Arc<Mutex<Body>>>>,
+    active:HashMap<i64,Option<Arc<BodyOwner<Body>>>>,
 }
 struct Body{
     response:Response,
@@ -32,6 +33,17 @@ struct Body{
     pending:Vec<u8>,
     offset:usize,
     remaining:Option<u64>,
+}
+struct BodyOwner<T> {
+    closing:AtomicBool,
+    body:Mutex<Option<T>>,
+}
+impl<T> BodyOwner<T>{
+    fn retire(&self,dispose:impl FnOnce(T)){
+        self.closing.store(true,Ordering::Release);
+        let mut guard=self.body.lock().unwrap_or_else(|poison|poison.into_inner());
+        if let Some(body)=guard.take(){dispose(body);}
+    }
 }
 static STATE:OnceLock<Mutex<State>>=OnceLock::new();
 static SLOT_READY:Condvar=Condvar::new();
@@ -233,28 +245,33 @@ pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,mut canc
     {
         let mut s=state().lock().map_err(|_|IO)?;
         let slot=s.active.get_mut(&reservation.id).ok_or(INVALID)?;
-        *slot=Some(Arc::new(Mutex::new(response)));
+        *slot=Some(Arc::new(BodyOwner{closing:AtomicBool::new(false),body:Mutex::new(Some(response))}));
     }
     reservation.committed=true;
     Ok(reservation.id)
 }
-fn body(id:i64)->Result<Arc<Mutex<Body>>>{
+fn body(id:i64)->Result<Arc<BodyOwner<Body>>>{
     state().lock().map_err(|_|IO)?.active.get(&id).and_then(|x|x.clone()).ok_or(INVALID)
 }
 pub(crate) fn metadata(id:i64)->Result<Vec<u8>>{
     let owner=body(id)?;
-    let b=owner.lock().map_err(|_|IO)?;
-    Ok(b.metadata.clone())
+    let guard=owner.body.lock().map_err(|_|IO)?;
+    if owner.closing.load(Ordering::Acquire){return Err(CANCELLED);}
+    Ok(guard.as_ref().ok_or(CANCELLED)?.metadata.clone())
 }
 pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Result<usize>{
     if cancelled(){return Err(CANCELLED);}
     if out.is_empty()||out.len()>MAX_READ{return Err(INVALID);}
     let owner=body(id)?;
-    let mut b=owner.lock().map_err(|_|IO)?;
+    let mut guard=owner.body.lock().map_err(|_|IO)?;
+    if owner.closing.load(Ordering::Acquire){return Err(CANCELLED);}
+    let b=guard.as_mut().ok_or(CANCELLED)?;
+    let mut cancelled=||owner.closing.load(Ordering::Acquire)||cancelled();
+    if cancelled(){return Err(CANCELLED);}
     if b.remaining==Some(0){return Err(EOF);}
     while b.offset==b.pending.len(){
         b.pending.fill(0);b.pending.clear();b.offset=0;
-        let chunk=interruptible(async {b.response.chunk().await},&mut cancelled)?;
+        let chunk=catch_unwind(AssertUnwindSafe(||interruptible(async {b.response.chunk().await},&mut cancelled))).map_err(|_|PANIC)??;
         match chunk{
             Some(bytes) if bytes.is_empty()=>continue,
             Some(bytes)=>{
@@ -264,6 +281,7 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
             None=>return if b.remaining.is_none(){Err(EOF)}else{Err(INVALID)},
         }
     }
+    if cancelled(){return Err(CANCELLED);}
     let count=out.len().min(b.pending.len()-b.offset);
     out[..count].copy_from_slice(&b.pending[b.offset..b.offset+count]);
     b.offset+=count;
@@ -271,17 +289,41 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
     Ok(count)
 }
 pub(crate) fn close(id:i64)->bool{
-    let owned=match state().lock(){Ok(mut s)=>s.active.remove(&id),Err(_)=>return false};
+    // Keep the slot reserved until the actual response and any active read
+    // have retired. Close also cancels polling on a different loader thread.
+    let owner=match state().lock(){
+        Ok(s)=>match s.active.get(&id){Some(Some(owner))=>owner.clone(),Some(None)=>return false,None=>return true},
+        Err(_)=>return false,
+    };
+    owner.retire(|mut b|{b.pending.fill(0);b.metadata.fill(0);drop(b);});
+    if let Ok(mut s)=state().lock(){s.active.remove(&id);}else{return false;}
     SLOT_READY.notify_all();
-    if let Some(Some(owner))=owned{
-        match owner.lock(){Ok(mut b)=>{b.pending.fill(0);b.metadata.fill(0);},Err(_)=>return false}
-    }
     true
 }
 
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+    #[test]
+    fn retirement_waits_for_reader_and_disposes_once(){
+        use std::sync::mpsc;
+        let owner=Arc::new(BodyOwner{closing:AtomicBool::new(false),body:Mutex::new(Some(17))});
+        let guard=owner.body.lock().unwrap();
+        let (tx,rx)=mpsc::channel();
+        let other=owner.clone();
+        let thread=std::thread::spawn(move||other.retire(|n|tx.send(n).unwrap()));
+        let deadline=Instant::now()+Duration::from_secs(2);
+        while !owner.closing.load(Ordering::Acquire) && Instant::now()<deadline{
+            std::thread::yield_now();
+        }
+        assert!(owner.closing.load(Ordering::Acquire));
+        assert!(rx.try_recv().is_err());
+        drop(guard);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(),17);
+        thread.join().unwrap();
+        owner.retire(|_|panic!("double disposal"));
+        assert!(owner.body.lock().unwrap().is_none());
+    }
     #[test]
     fn missing_provider_is_not_session_capacity_or_network_failure() {
         retire();

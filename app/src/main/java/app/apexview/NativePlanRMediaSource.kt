@@ -34,22 +34,22 @@ internal class NativePlanRMediaSource(
         @Synchronized fun prepare(mode:Int):Boolean{
             // Reconfirm the native client even when Java remembers this mode.
             // Native prepare deduplicates the exact root hash and mode itself.
-            return try{
+            val ok=try{
                 val ks=KeyStore.getInstance("AndroidCAStore").apply{load(null)}
                 val roots=ks.aliases().toList().filter{it.startsWith("system:")}
                     .mapNotNull{ks.getCertificate(it)?.encoded}
-                if(roots.isEmpty()||roots.size>512||roots.sumOf{it.size.toLong()+4}>1024*1024-4)return false
+                require(roots.isNotEmpty()&&roots.size<=512&&roots.sumOf{it.size.toLong()+4}<=1024*1024-4)
                 val bytes=ByteArrayOutputStream()
                 DataOutputStream(bytes).use{out->
                     out.writeInt(roots.size)
                     roots.forEach{out.writeInt(it.size);out.write(it)}
                 }
                 val packet=bytes.toByteArray()
-                val ok=try{NativePlanRHttp.prepare(mode,packet)}finally{packet.fill(0)}
-                if(ok)prepared=mode
-                else{prepared=0;runCatching{NativePlanRHttp.retire()}}
-                ok
+                try{NativePlanRHttp.prepare(mode,packet)}finally{packet.fill(0)}
             }catch(_:Exception){false}catch(_:LinkageError){false}
+            if(ok)prepared=mode
+            else{prepared=0;runCatching{NativePlanRHttp.retire()}}
+            return ok
         }
         @Synchronized fun retire(){
             if(prepared==0)return
@@ -130,8 +130,8 @@ internal class NativePlanRMediaSource(
                 code,"Native media HTTP response",null,headers,dataSpec,ByteArray(0))
             opened=true;transferStarted(dataSpec)
             return length
-        }catch(error:Exception){
-            try{close()}catch(closeError:Exception){error.addSuppressed(closeError)}
+        }catch(error:Throwable){
+            try{close()}catch(closeError:Throwable){if(closeError!==error)error.addSuppressed(closeError)}
             throw error
         }
     }
