@@ -325,32 +325,32 @@ internal object PlanRProductionBenchmark {
                 var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
                 var overlayWindow:PlanROverlayEvidence.Window?=null
                 try{
-                if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
-                if(mode.rustProtocol==0)PlanRMediaTransport.retireNative()
-                if(mode.rustProtocol>0){
-                    val providerStart=SystemClock.elapsedRealtime()
-                    val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareNative(mode)}
-                    guard()
-                    if(!ready){
-                        publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","Native Rust transport unavailable")
-                            .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
-                        continue
+                    if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+                    if(mode.rustProtocol==0)PlanRMediaTransport.retireNative()
+                    if(mode.rustProtocol>0){
+                        val providerStart=SystemClock.elapsedRealtime()
+                        val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareNative(mode)}
+                        guard()
+                        if(!ready){
+                            publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","Native Rust transport unavailable")
+                                .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
+                            continue
+                        }
                     }
-                }
-                if(mode==PlanRProductionProfile.HTTP3){
-                    val providerStart=SystemClock.elapsedRealtime()
-                    val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
-                    guard()
-                    if(!ready){
-                        publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","No Cronet QUIC provider")
-                            .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
-                        continue
+                    if(mode==PlanRProductionProfile.HTTP3){
+                        val providerStart=SystemClock.elapsedRealtime()
+                        val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
+                        guard()
+                        if(!ready){
+                            publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","No Cronet QUIC provider")
+                                .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
+                            continue
+                        }
                     }
-                }
-                val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)
-                val previousFrame=beforeOwner.planRFirstFrameSerial
-                val previousHost=app.planRHostGeneration
-                val started=SystemClock.elapsedRealtime()
+                    val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)
+                    val previousFrame=beforeOwner.planRFirstFrameSerial
+                    val previousHost=app.planRHostGeneration
+                    val started=SystemClock.elapsedRealtime()
                     check(app.restartPlanRPlayback(anchor)){"Playback restart not admitted"}
                     app.chromeVisible=false
                     awaitReady(60_000L,"Real playback restart did not produce a new frame",failOnPlayerError=true){
@@ -575,22 +575,22 @@ internal object PlanRProductionBenchmark {
         catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
         finally{
             try{
-            PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
-            if(pausedByRunner&&signature(app)==identity&&!app.playing)runCatching{app.togglePlay()}
-            modes.filter{it.name !in attempted}.forEach{mode->
-                rows.put(JSONObject().put("profile",mode.name).put("result","NOT_RUN").put("reason",finish))
-            }
-            report.put("result",finish).put("requestedProfiles",modes.size).put("reportedProfiles",rows.length())
-                .put("completedPlaybackAndTransitions",completedProfiles)
-                .put("qualifiedEvidenceProfiles",qualifiedProfiles)
-                .put("standardPlaybackRestored",standardRestored)
-            status=finish
-            DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
-            withContext(NonCancellable+Dispatchers.IO){
-                val saved=runCatching{save(context,runId,report)}.isSuccess
-                android.util.Log.i("PitwallPlanR","PLAN_R_PROD_REPORT run=$runId saved=$saved")
-                runCatching{DiagnosticLogs.flushBenchmark(context)}
-            }
+                PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD;PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
+                if(pausedByRunner&&signature(app)==identity&&!app.playing)runCatching{app.togglePlay()}
+                modes.filter{it.name !in attempted}.forEach{mode->
+                    rows.put(JSONObject().put("profile",mode.name).put("result","NOT_RUN").put("reason",finish))
+                }
+                report.put("result",finish).put("requestedProfiles",modes.size).put("reportedProfiles",rows.length())
+                    .put("completedPlaybackAndTransitions",completedProfiles)
+                    .put("qualifiedEvidenceProfiles",qualifiedProfiles)
+                    .put("standardPlaybackRestored",standardRestored)
+                status=finish
+                DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
+                withContext(NonCancellable+Dispatchers.IO){
+                    val saved=runCatching{save(context,runId,report)}.isSuccess
+                    android.util.Log.i("PitwallPlanR","PLAN_R_PROD_REPORT run=$runId saved=$saved")
+                    runCatching{DiagnosticLogs.flushBenchmark(context)}
+                }
             }finally{running=false;stopRequested=false}
         }
     }

@@ -400,3 +400,8 @@ Added exact ordered dirty-range, raster lifetime, geometry upload/hidden retirem
 ### 2026-12-07 — Build 1115 host regression repair
 
 Build 1115 native/host/browser job failed five host assertions (521 tests, five failures), not a demonstrated Rust compositor failure. Align all GLES instrumentation inventories and actual runner footer with the 13 retained tests. Keep the exact test-count gate. Adapt source wiring checks to require both map modes to use exact-timestamp immutable hit snapshots and the draw-only fallback, with the TV worker isolated and existing label checks unchanged. Restore conventional Rust capacity-error formatting, preserving the distinct ABI code and category logging. Correct the new Kotlin shared-sample regression to compare the immutable Car fields (Car is not a data class) rather than object identity; retain identity assertions only for cache reuse. No runtime validation gate removed. New exact-source APK release run required; physical evidence remains pending.
+
+
+### 2026-12-07 — Build 1117 lint-only correction
+
+Build 1117 native kernel/host/browser gate passed. Android main, JVM test, and instrumentation Kotlin compilation ran, and no JVM unit-test failures were reported. The APK build stopped at the sole reported lint error, SuspiciousIndentation in PlanRProductionBenchmark.kt:354. Align the entire per-profile preparation and restart block with its enclosing try and the cleanup block with its nested try. Whitespace-only Kotlin change; no change to execution, no lint suppression, no gate removal. Add host regression for sibling indentation and retain normal release lint/compilation/physical gates.

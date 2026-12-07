@@ -710,6 +710,22 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("--tests app.apexview.FeedSelectionBatchTest",workflow)
         self.assertIn("--tests app.apexview.PlanRWindowFrameAccumulatorTest",workflow)
 
+    def test_plan_r_profile_restart_and_cleanup_block_indentation(self):
+        benchmark = contents("app/src/main/java/app/apexview/PlanRProductionBenchmark.kt")
+        preparation = benchmark.split("var overlayWindow:PlanROverlayEvidence.Window?=null", 1)[1].split("app.chromeVisible=false", 1)[0]
+        # A profile's preparation, timer and restart are sibling statements.
+        for statement in (
+            "try{",
+            "if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()",
+            "val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)",
+            "val previousFrame=beforeOwner.planRFirstFrameSerial",
+            "val previousHost=app.planRHostGeneration",
+            "val started=SystemClock.elapsedRealtime()",
+            'check(app.restartPlanRPlayback(anchor)){"Playback restart not admitted"}',
+        ):
+            indent = 16 if statement == "try{" else 20
+            self.assertIn(" " * indent + statement, preparation.splitlines())
+
     def test_plan_r_rolling_inspection_and_qualified_comparison(self):
         prefix="app/src/main/java/app/apexview/"
         reader=contents(prefix+"tiled/CmafHttpReader.kt")
