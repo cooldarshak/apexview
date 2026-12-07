@@ -19,7 +19,9 @@ class PlanJProfileRegistryTest {
         assertEquals(PlanJProfileRegistry.PanelStrategy.TOWER_ONLY,actual.panel)
         assertFalse(actual.atlas)
         assertFalse(actual.instancing)
-        assertFalse(actual.coordinated)
+        // Hardened standard uses one clock without enabling atlas/instancing
+        // or changing row compositing; Granular retains its separate identity.
+        assertTrue(actual.coordinated)
         assertTrue(actual.rowOffscreen)
         for(base in listOf("planJSelection","planJCustom","planJLastWorking","overlayRendererMode",
             "overlayPerformanceHints","clearSceneSurfaceExperiment","independentTextureLatch")){

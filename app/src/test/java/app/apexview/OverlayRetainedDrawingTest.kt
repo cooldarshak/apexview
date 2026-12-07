@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayRetainedDrawingTest {
+    @Test fun geometryUpdatesOnlyChangedOrderedRangeAndInvalidatesOnAtlasOrResize(){
+        val d=OverlayGeometryDelta<Int>()
+        val a=listOf(1,2,3,4)
+        assertEquals(0..3,d.changed(a,640,480,1))
+        d.commit(a,640,480,1)
+        assertNull(d.changed(a,640,480,1))
+        assertEquals(1..1,d.changed(listOf(1,8,3,4),640,480,1))
+        assertEquals(1..3,d.changed(listOf(1,8,3,9),640,480,1))
+        assertNull(d.changed(listOf(1,2),640,480,1))
+        assertEquals(0..3,d.changed(a,641,480,1))
+        assertEquals(0..3,d.changed(a,640,480,2))
+        d.invalidate()
+        assertEquals(0..3,d.changed(a,640,480,1))
+    }
     @Test fun driverLabelVisualIdentityDependsOnlyOnDimmedState(){
         for(state in LapState.entries){
             val dim=state==LapState.PIT||state==LapState.KNOCKED_OUT

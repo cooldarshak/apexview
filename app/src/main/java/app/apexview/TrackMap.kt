@@ -814,17 +814,19 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     val drawSampler = remember(timing, app.settings.nativeRustStitching) {
         OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-track-draw-position"), app.settings.nativeRustStitching)
     }
-    val cars = if (app.settings.mapDriverSelection || app.pitDriver != null) {
+    val needsHits=app.settings.mapDriverSelection||app.pitDriver!=null
+    val hitSampler=if(needsHits&&!app.isTv)remember(timing,app.settings.nativeRustStitching){
+        OverlayPositionSampler(timing,OverlayPerformanceProbe("phone-track-position"),app.settings.nativeRustStitching)
+    }else null
+    val cars = if(needsHits){
         if(app.isTv)rememberTvMapHitCars(app,timing,now,"tv-track-hit-position") else {
-        val hitSampler = remember(timing, app.settings.nativeRustStitching) {
-            OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-track-position"), app.settings.nativeRustStitching)
+            val sampler=checkNotNull(hitSampler)
+            remember(timing,now,sampler,drawSampler){
+                android.os.Trace.beginSection("PitwallMapCars")
+                try{sampler.sample(now,drawSampler)}finally{android.os.Trace.endSection()}
+            }
         }
-        remember(timing, now, hitSampler) {
-            android.os.Trace.beginSection("PitwallMapCars")
-            try { hitSampler.sample(now) } finally { android.os.Trace.endSection() }
-        }
-        }
-    } else emptyList()
+    }else emptyList()
     // The screen clock is read ONLY by the foreground Canvas draw lambda.
     // Its updates invalidate drawing without recomposing the map subtree.
     // Live snapshots replace coordinate/state data, not the animation clock owner.
@@ -833,8 +835,11 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
         timing.live, timing.startUtcMs)
     val drawClock = LocalHudMediaClock.current?.motion ?: rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
-    val motion = remember(timing, drawSampler, drawClock) {
-        OverlayMotionSource(drawClock, drawSampler::sampleForDraw)
+    val motion = remember(timing, drawSampler, drawClock,hitSampler) {
+        OverlayMotionSource(drawClock){at->
+            // Reuse an exact immutable hit sample, never a nearby timestamp.
+            hitSampler?.cachedSnapshot(at)?:drawSampler.sampleForDraw(at)
+        }
     }
     val stop = app.pitDriver?.let { driver ->
         val projection = remember(timing.geometry, app.settings.nativeRustStitching) {
@@ -1622,25 +1627,30 @@ private fun EdgeMapContents(app:AppState,timing:SessionTiming,width:Float,height
     val drawSampler = remember(timing, app.settings.nativeRustStitching) {
         OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-edge-draw-position"), app.settings.nativeRustStitching)
     }
-    val cars = if (app.settings.mapDriverSelection || app.pitDriver != null) {
+    val needsHits=app.settings.mapDriverSelection||app.pitDriver!=null
+    val hitSampler=if(needsHits&&!app.isTv)remember(timing,app.settings.nativeRustStitching){
+        OverlayPositionSampler(timing,OverlayPerformanceProbe("phone-edge-position"),app.settings.nativeRustStitching)
+    }else null
+    val cars = if(needsHits){
         if(app.isTv)rememberTvMapHitCars(app,timing,now,"tv-edge-hit-position") else {
-        val hitSampler = remember(timing, app.settings.nativeRustStitching) {
-            OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-edge-position"), app.settings.nativeRustStitching)
+            val sampler=checkNotNull(hitSampler)
+            remember(timing,now,sampler,drawSampler){
+                android.os.Trace.beginSection("PitwallEdgeCars")
+                try{sampler.sample(now,drawSampler)}finally{android.os.Trace.endSection()}
+            }
         }
-        remember(timing, now, hitSampler) {
-            android.os.Trace.beginSection("PitwallEdgeCars")
-            try { hitSampler.sample(now) } finally { android.os.Trace.endSection() }
-        }
-        }
-    } else emptyList()
+    }else emptyList()
     // Live snapshots replace coordinate/state data, not the animation clock owner.
     // Keep the clock mounted; the per-snapshot sampler above still sees new data.
     val motionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
         timing.live, timing.startUtcMs)
     val drawClock = LocalHudMediaClock.current?.motion ?: rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
-    val motion = remember(timing, drawSampler, drawClock) {
-        OverlayMotionSource(drawClock, drawSampler::sampleForDraw)
+    val motion = remember(timing, drawSampler, drawClock,hitSampler) {
+        OverlayMotionSource(drawClock){at->
+            // Reuse an exact immutable hit sample, never a nearby timestamp.
+            hitSampler?.cachedSnapshot(at)?:drawSampler.sampleForDraw(at)
+        }
     }
     val stop = app.pitDriver?.let { driver ->
         val projection = remember(timing.geometry, app.settings.nativeRustStitching) {

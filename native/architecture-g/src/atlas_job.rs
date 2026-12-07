@@ -132,12 +132,16 @@ impl Dispatcher {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<usize, Error> {
-        self.run_impl(generation,input,PacketOutput::Fixed(output))
+        let result=self.run_impl(generation,input,PacketOutput::Fixed(output));
+        if result.is_err(){self.trim_workspace();}
+        result
     }
 
     pub(crate) fn run_owned_single(&mut self,generation:i64,input:&[u8],output:&mut Vec<u8>,
                                    ceiling:usize)->Result<usize,Error> {
-        self.run_impl(generation,input,PacketOutput::Owned(output,ceiling))
+        let result=self.run_impl(generation,input,PacketOutput::Owned(output,ceiling));
+        if result.is_err(){self.trim_workspace();}
+        result
     }
 
     fn run_impl(&mut self,generation:i64,input:&[u8],mut output:PacketOutput<'_>)->Result<usize,Error> {
@@ -368,6 +372,22 @@ mod tests {
         assert!(worker.cached.is_none());
         worker.header_slab.extend_from_slice(b"new job");
         assert_eq!(worker.header_slab.as_slice(), b"new job");
+    }
+
+    #[test]
+    fn rejected_packet_retires_parser_workspace_for_next_exact_job() {
+        let mut worker=Dispatcher{header_slab:Vec::with_capacity(128*1024),small_header_jobs:7,..Dispatcher::default()};
+        worker.header_slab.extend_from_slice(b"old scratch");
+        let mut fixed=[0x77;32];
+        assert!(worker.run(1,b"GBC1",&mut fixed).is_err());
+        assert_eq!(fixed,[0x77;32]);
+        assert_eq!(worker.known_workspace_capacity(),0);
+        assert_eq!(worker.small_header_jobs,0);
+        worker.header_slab.reserve(64*1024);
+        let mut owned=Vec::new();
+        assert!(worker.run_owned_single(1,b"GBC4",&mut owned,4096).is_err());
+        assert_eq!(worker.known_workspace_capacity(),0);
+        assert!(owned.is_empty());
     }
 
     #[test]

@@ -195,6 +195,8 @@ impl Atlas {
             }
         }
         let output_tiles = tile_locations(&generated.parameters)?;
+        // zip must not silently discard unmatched cells or tiles.
+        if output_tiles.len()!=grid.cells.len(){return Err(Error::Metadata);}
         let mut placements = Vec::new();
         placements
             .try_reserve_exact(grid.cells.len())

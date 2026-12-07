@@ -57,13 +57,22 @@ internal class TowerRemoteSelection {
     fun reset(){pressed=null}
 }
 
+/** Diagnostic-only stamp. It is not observed by composition/draw invalidation.
+ * A change in one driver's row must not invalidate every other Canvas merely
+ * to carry the tower sample's timestamp. */
+internal class TowerRowDrawClock(initial:Long?){
+    private var stamp=initial
+    fun update(value:Long?){stamp=value}
+    fun read():Long?=stamp
+}
+
 /** A single draw surface and one remote focus target per driver on Android TV. */
 @Composable
 internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, showPitInLast:Boolean=true, preparedText:TowerRowText?=null, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, showPitInLast:Boolean=true, preparedText:TowerRowText?=null, drawClock:TowerRowDrawClock?=null, onClick: () -> Unit,
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
     val context=LocalContext.current
@@ -193,14 +202,15 @@ internal fun TvTowerRow(
         // On hardware, changedRegions=0 means all three RenderNodes were
         // replayed with NO Kotlin text measuring or per-sector draw commands.
         val elapsed=System.nanoTime()-startedNs
-        drawProbe?.record(elapsed, 3, changedRegions,mediaTimeMs=sampleMediaTimeMs)
+        val mediaStamp=drawClock?.read()?:sampleMediaTimeMs
+        drawProbe?.record(elapsed, 3, changedRegions,mediaTimeMs=mediaStamp)
         if(destination.isHardwareAccelerated)hostedProof?.drawn("tower")
         if(planJ?.vector?.tower==PlanJProfileRegistry.TowerBackend.COMPOSE)
             planJ.activate("tower","COMPOSE",if(hardware)"retained_regions" else "direct_draw")
         if(PlanIHudTrace.enabled()){
             PlanIHudTrace.quality("tower-row-dirty-regions",changedRegions.toDouble())
             PlanIHudTrace.quality("tower-row-idle-replay",if(changedRegions==0)1.0 else 0.0)
-            if(changedRegions>0)PlanIHudTrace.record("tower-dirty-row",elapsed,3,changedRegions,sampleMediaTimeMs)
+            if(changedRegions>0)PlanIHudTrace.record("tower-dirty-row",elapsed,3,changedRegions,mediaStamp)
         }
     }
         }

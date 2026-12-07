@@ -406,8 +406,10 @@ internal class NativeClearArchiveBridge(
                 if (existing == null || required > existing.outputBytes || shrink) openSized(required)
             }
             reason = "NATIVE_CLEAR_WORKER_REJECTED"
-            val encoded = if(streamMatches)null else NativeClearArchiveJob.encodeParts(request.outputTrackId, request.firstOutputSequenceNumber,
-                request.frameRateNumerator, request.frameRateDenominator, geometry, inits, media, progressive=progressive)
+            var progressivePacket=progressive
+            fun encodeNative()=NativeClearArchiveJob.encodeParts(request.outputTrackId,request.firstOutputSequenceNumber,
+                request.frameRateNumerator,request.frameRateDenominator,geometry,inits,media,progressive=progressivePacket)
+            var encoded=if(streamMatches)null else encodeNative()
             val started = System.nanoTime()
             var active = engine
             // A media pacing target is not a permanent capability failure.
@@ -431,6 +433,21 @@ internal class NativeClearArchiveBridge(
                     try {
                         return@run NativeClearArchiveJob.executeWindow(requireNotNull(active), requireNotNull(encoded), count, foreground,
                             effectiveTimeout, selected.context.takeIf { retainNativeArchiveMedia }) { checkCurrent(selected.epoch) }
+                    } catch (rejected:NativeClearArchiveJob.MediaRejectedException){
+                        // A strict prefix parser can reject an otherwise valid
+                        // complete CMAF entity (e.g. trailing clear metadata).
+                        // Retry the ordinary Rust compositor once, with a fresh
+                        // worker and exact JVM parity, not a relaxed prefix gate.
+                        if(!progressivePacket)throw rejected
+                        progressivePacket=false
+                        closeOwned()
+                        checkCurrent(selected.epoch)
+                        needReference=true
+                        openSized(referenceSize())
+                        active=requireNotNull(engine)
+                        encoded=encodeNative()
+                        effectiveTimeout=hardTimeout
+                        Log.w("ApexviewSingleDecoder","GB_CLEAR_PROGRESSIVE_RETRY_COMPLETE generation=${selected.epoch} sequence=${request.firstOutputSequenceNumber}")
                     } catch (deadline: NativeClearArchiveJob.DeadlineException) {
                         Log.w("ApexviewSingleDecoder", "GB_CLEAR_WORKER_DEADLINE generation=${selected.epoch} " +
                             "timeoutMs=$effectiveTimeout retried=$deadlineRetried foreground=$foreground")
@@ -518,7 +535,7 @@ internal class NativeClearArchiveBridge(
                 (smallerJobs + 1).coerceAtMost(8) else 0
             val stats = statsEngine.copyStats()
             Log.i("ApexviewSingleDecoder", "GB_CLEAR_NATIVE_FRAGMENT generation=${selected.epoch} " +
-                "progressivePacket=$progressive inputDelivery=${if(streamMatches) "NETWORK_PREFIX" else "COMPLETE_DOWNLOAD"} referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
+                "progressivePacket=$progressivePacket inputDelivery=${if(streamMatches) "NETWORK_PREFIX" else "COMPLETE_DOWNLOAD"} referenceCompared=${baseline != null} exactCertificate=$usedCertificate sequence=${request.firstOutputSequenceNumber} deadlineMs=$timeoutMs hardDeadlineMs=$hardTimeout deadlineRetried=$deadlineRetried wallMs=${(System.nanoTime() - started) / 1_000_000L} " +
                 "inputBytes=${statsEncoded.size} outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count javaInputBytes=${stats.javaInputBytes} " +
                 "nativeInputBytes=${stats.nativeInputBytes} nativeOutputBytes=${stats.nativeOutputBytes} " +
                 "storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"} javaOutputBytes=${stats.javaOutputBytes} rejectedSubmits=${stats.rejectedSubmits} compactAtlas=${statsEngine.budget.compactAtlas} " +
@@ -546,7 +563,7 @@ internal class NativeClearArchiveBridge(
                 sps.width, sps.height, sps.displayWidth, sps.displayHeight, sampleCount, count, emptyList())
             nativeOutput = null // transfer only exact, independently verified clear output
             return Produced(result, selected.epoch, out.nativeMedia, outputReport, verifiedFragments,
-                planRTrial?.takeIf{baseline!=null},progressive,
+                planRTrial?.takeIf{baseline!=null},progressivePacket,
                 if(streamMatches)checkNotNull(streamed).earlyPictures else 0,
                 if(streamMatches)checkNotNull(streamed).overlapMs else 0L)
         } catch (cancelled: InterruptedException) {

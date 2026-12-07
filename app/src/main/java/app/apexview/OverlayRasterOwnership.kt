@@ -94,12 +94,54 @@ internal object OverlayRasterOwnership {
 }
 
 internal class OverlayRasterFrame private constructor(val frame:OverlaySpriteFrame,
-    private val lease:OverlayRasterOwnership.FrameLease):AutoCloseable {
-    fun bitmap(asset:OverlaySpriteAsset):Bitmap=lease.bitmap(asset)
-    override fun close(){lease.close()}
+    private val shared:Shared):AutoCloseable {
+    private val closed=AtomicBoolean()
+    fun bitmap(asset:OverlaySpriteAsset):Bitmap{
+        check(!closed.get())
+        return shared.lease.bitmap(asset)
+    }
+    override fun close(){if(closed.compareAndSet(false,true))shared.release()}
+
+    // The cache owns one reference; each mailbox/in-flight frame owns one.
+    // A new asset set cannot recycle a bitmap still being uploaded by GL.
+    private class Shared(val lease:OverlayRasterOwnership.FrameLease){
+        private var refs=1
+        @Synchronized fun retain(){check(refs>0);refs++}
+        @Synchronized fun release(){check(refs>0);if(--refs==0)lease.close()}
+    }
+    class Cache:AutoCloseable{
+        private var owner:Shared?=null
+        // Keep IDs only: retaining asset painters here would retain old timing data.
+        private val ids=LongArray(OVERLAY_MAX_PLACEMENTS)
+        private var count=0
+        private var closed=false
+        var rebuilds=0L
+            private set
+        @Synchronized fun acquire(frame:OverlaySpriteFrame):OverlayRasterFrame?{
+            if(closed)return null
+            check(frame.sprites.size<=ids.size)
+            val same=owner!=null&&count==frame.sprites.size&&
+                frame.sprites.indices.all{ids[it]==frame.sprites[it].asset.damageId}
+            if(!same){
+                // Retire only the cache's reference before admission. Active
+                // frames retain theirs; keep the original global byte limits.
+                owner?.release();owner=null;count=0
+                val next=Shared(OverlayRasterOwnership.acquireFrame(frame))
+                owner=next
+                count=frame.sprites.size
+                for(i in 0 until count)ids[i]=frame.sprites[i].asset.damageId
+                rebuilds++
+            }
+            val current=checkNotNull(owner)
+            current.retain()
+            return OverlayRasterFrame(frame,current)
+        }
+        @Synchronized fun trim(){owner?.release();owner=null;count=0}
+        @Synchronized override fun close(){closed=true;trim()}
+    }
     companion object {
         fun acquire(frame:OverlaySpriteFrame):OverlayRasterFrame =
-            OverlayRasterFrame(frame,OverlayRasterOwnership.acquireFrame(frame))
+            OverlayRasterFrame(frame,Shared(OverlayRasterOwnership.acquireFrame(frame)))
     }
 }
 

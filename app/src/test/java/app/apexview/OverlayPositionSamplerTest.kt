@@ -169,6 +169,25 @@ class OverlayPositionSamplerTest {
             motion.sample(2_830L), motion.sample(2_830L))
     }
 
+    @Test fun exactSharedSamplesDoNotAliasDrawStorageOrReuseNearbyClocks(){
+        val t=timing()
+        val draw=OverlayPositionSampler(t)
+        val hits=OverlayPositionSampler(t)
+        draw.sampleForDraw(1_100L)
+        val shared=hits.sample(1_100L,draw)
+        assertEquals(carsAt(t,1_100L),shared)
+        assertSame(shared,hits.cachedSnapshot(1_100L))
+        assertNull(hits.cachedSnapshot(1_101L))
+        val x=shared.first().x
+        draw.sampleForDraw(1_200L)
+        assertEquals(x,shared.first().x,0f)
+        assertEquals(carsAt(t,1_150L),hits.sample(1_150L,draw))
+        for(at in listOf(7_201L,1_200L,6_800L,900L)){
+            draw.sampleForDraw(at)
+            assertEquals(carsAt(t,at),hits.sample(at,draw))
+        }
+    }
+
     @Test fun stationaryPositionsReUseCarObjectsWithoutSharingMutableCoordinates() {
         val t = timing()
         val sampler = OverlayPositionSampler(t)

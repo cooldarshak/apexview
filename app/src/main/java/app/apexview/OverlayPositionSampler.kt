@@ -215,7 +215,16 @@ internal class OverlayPositionSampler(
         return drawCars
     }
 
-    fun sample(atMs: Long): List<Car> {
+    /** Same-thread peer only. Never borrow mutable draws from the background
+     * TV hit-target owner or a different timing publication. */
+    fun cachedSnapshot(atMs:Long):List<Car>? =
+        previous.takeIf{lastMs==atMs&&lastBeforePositions==timing.beforePositions(atMs)}
+    private fun cachedDraw(atMs:Long,source:SessionTiming):List<OverlayDrawCar>? =
+        drawCars.takeIf{timing===source&&lastDrawMs==atMs&&lastDrawBeforePositions==timing.beforePositions(atMs)}
+
+    fun sample(atMs: Long): List<Car> = sample(atMs,null)
+
+    fun sample(atMs: Long,drawPeer:OverlayPositionSampler?): List<Car> {
         // Live archive metadata can make previously unavailable positions
         // visible at an unchanged paused playhead. Do not cache them away.
         val before = timing.beforePositions(atMs)
@@ -232,16 +241,26 @@ internal class OverlayPositionSampler(
         // Channel order remains identical to SessionTiming.tracks iteration order.
         // Reuse unchanged Car objects so a stationary dot is not invalidated.
         var changed = 0
-        val sampledNative = native?.sample(atMs) == true
+        val shared=drawPeer?.cachedDraw(atMs,timing)
+        val sampledNative = shared==null&&native?.sample(atMs) == true
         for (index in entries.indices) {
             val entry = entries[index]
-            if (if (sampledNative) native!!.retired(index) else entry.retired(atMs)) continue
-            if (sampledNative) {
-                if (native!!.active[index] == 0) continue
-            } else if (!entry.cursor.sample(atMs)) continue
-            val x = if (sampledNative) native!!.xy[2 * index] else entry.cursor.x
-            val y = if (sampledNative) native!!.xy[2 * index + 1] else entry.cursor.y
-            val state = if (sampledNative) native!!.state(index) else entry.state(atMs)
+            val sharedCar=if(shared!=null){
+                // Both owners iterate the exact same timing track order.
+                // count is the compacted output slot, not the source index.
+                val value=shared.getOrNull(count)
+                if(value?.number!=entry.id)continue
+                value
+            }else null
+            if(shared==null){
+                if (if (sampledNative) native!!.retired(index) else entry.retired(atMs)) continue
+                if (sampledNative) {
+                    if (native!!.active[index] == 0) continue
+                } else if (!entry.cursor.sample(atMs)) continue
+            }
+            val x = sharedCar?.x ?: if (sampledNative) native!!.xy[2 * index] else entry.cursor.x
+            val y = sharedCar?.y ?: if (sampledNative) native!!.xy[2 * index + 1] else entry.cursor.y
+            val state = sharedCar?.state ?: if (sampledNative) native!!.state(index) else entry.state(atMs)
             // The published list is compacted when earlier drivers retire or
             // leave position history, so its indices cannot key source drivers.
             val old = entry.previousCar
@@ -261,7 +280,7 @@ internal class OverlayPositionSampler(
             next?.add(car)
             count++
         }
-        val currentSeeks = if (sampledNative) native!!.seekCount() else entries.sumOf { it.cursor.seekCount }
+        val currentSeeks = if(shared!=null)seeks else if (sampledNative) native!!.seekCount() else entries.sumOf { it.cursor.seekCount }
         probe?.record(System.nanoTime() - started, count, changed,
             max(0L, currentSeeks - seeks), mediaTimeMs=atMs)
         seeks = currentSeeks

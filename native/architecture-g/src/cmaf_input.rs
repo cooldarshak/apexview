@@ -611,6 +611,14 @@ mod tests {
         assert!(found);
         assert!(prefix_layout(&data[..data.len()-1],data.len()-1,init.fragment_context()).is_err());
         assert!(prefix_layout(&data,data.len()+1,init.fragment_context()).is_err());
+        // Ordinary Rust accepts valid trailing clear CMAF metadata. The
+        // strict prefix path must still reject it; bridge retries complete
+        // composition without misreporting an incremental proof.
+        let mut trailing=data.to_vec();
+        trailing.extend_from_slice(&8u32.to_be_bytes());
+        trailing.extend_from_slice(b"free");
+        assert!(prefix_layout(&trailing,trailing.len(),init.fragment_context()).is_err());
+        assert!(Fragment::parse_with_context(&trailing,init.fragment_context()).is_ok());
     }
 
     #[test]

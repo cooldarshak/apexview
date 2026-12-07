@@ -15,12 +15,17 @@ internal class OverlayInstancedSprites private constructor(
     private val attributes = intArrayOf(origin, axes, uv,clip)
     private val counts = intArrayOf(2, 4, 4,4)
     private val offsets = intArrayOf(0, 8, 24,40)
+    private val delta=OverlayGeometryDelta<OverlaySpritePlacement>()
 
     fun draw(frame: OverlaySpriteFrame, texture: Int, side: Int,
-        regions: Map<Long, OverlayAtlasRegion>) {
+        regions: Map<Long, OverlayAtlasRegion>,atlasRevision:Long) {
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS && side > 0)
+        val dirty=delta.changed(frame.sprites,frame.width,frame.height,atlasRevision)
         data.clear()
-        for (sprite in frame.sprites) {
+        if(dirty!=null){
+        data.position(dirty.first*14)
+        for(index in dirty){
+            val sprite=frame.sprites[index]
             val region = checkNotNull(regions[sprite.asset.damageId])
             val angle = if(sprite.rotationDegrees==0f)0.0 else Math.toRadians(sprite.rotationDegrees.toDouble())
             val c = if(angle==0.0)1f else kotlin.math.cos(angle).toFloat()
@@ -36,13 +41,18 @@ internal class OverlayInstancedSprites private constructor(
                 .put((cRect?.right?:frame.width.toFloat())/frame.width)
                 .put((cRect?.bottom?:frame.height.toFloat())/frame.height)
         }
-        data.flip()
+        }
         GL.glUseProgram(program)
         GL.glUniform2f(viewport,frame.width.toFloat(),frame.height.toFloat())
         GL.glActiveTexture(GL.GL_TEXTURE0); GL.glBindTexture(GL.GL_TEXTURE_2D,texture)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER,buffer)
         try {
-            GL.glBufferSubData(GL.GL_ARRAY_BUFFER,0,data.remaining()*4,data)
+            if(dirty!=null){
+                val start=dirty.first*14
+                val end=(dirty.last+1)*14
+                data.limit(end);data.position(start)
+                GL.glBufferSubData(GL.GL_ARRAY_BUFFER,start*4,(end-start)*4,data)
+            }
             for (i in attributes.indices) {
                 val index=attributes[i]
                 GL.glEnableVertexAttribArray(index)
@@ -51,6 +61,7 @@ internal class OverlayInstancedSprites private constructor(
             }
             GL.glDrawArraysInstanced(GL.GL_TRIANGLES,0,6,frame.sprites.size)
             check(GL.glGetError()==GL.GL_NO_ERROR) { "Overlay instanced draw failed" }
+            delta.commit(frame.sprites,frame.width,frame.height,atlasRevision)
         } finally {
             for (index in attributes) {
                 GL.glVertexAttribDivisor(index,0); GL.glDisableVertexAttribArray(index)
@@ -59,7 +70,9 @@ internal class OverlayInstancedSprites private constructor(
         }
     }
 
+    fun invalidateGeometry(){delta.invalidate()}
     override fun close() {
+        delta.invalidate()
         GL.glDeleteBuffers(1,intArrayOf(buffer),0)
         GL.glDeleteProgram(program)
     }

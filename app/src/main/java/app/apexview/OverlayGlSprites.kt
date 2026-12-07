@@ -51,6 +51,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private var bytes = 0L
     private var atlasTexture = 0
     private var atlasSide = 0
+    private var atlasRevision=0L
+    private val legacyDelta=OverlayGeometryDelta<OverlaySpritePlacement>()
+    internal var geometryUploadBytes=0L
+        private set
     private val atlasRegions = LinkedHashMap<Long, OverlayAtlasRegion>()
     internal val logicalTextureBytes get() = bytes + atlasSide.toLong() * atlasSide * 4L
     internal val logicalTextureEntries get() = textures.size + atlasRegions.size
@@ -125,12 +129,20 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             if(es3) {
                 if(recording)fenceProbe=HudGpuFenceProbe()
                 instanced=OverlayInstancedSprites.create()
-                val ids=IntArray(1)
-                android.opengl.GLES30.glGenBuffers(1,ids,0); legacyVbo=ids[0]
-                check(legacyVbo!=0)
-                android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
-                android.opengl.GLES30.glBufferData(GL.GL_ARRAY_BUFFER,vertices.capacity()*4,null,GL.GL_STREAM_DRAW)
-                android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+            }
+            // VBOs are core GLES2. A failed admission retains the existing
+            // client-buffer path; never change the video EGL context.
+            val ids=IntArray(1)
+            GL.glGenBuffers(1,ids,0);legacyVbo=ids[0]
+            if(legacyVbo!=0){
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
+                GL.glBufferData(GL.GL_ARRAY_BUFFER,vertices.capacity()*4,null,GL.GL_STREAM_DRAW)
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+            }
+            if(legacyVbo==0||GL.glGetError()!=GL.GL_NO_ERROR){
+                if(legacyVbo!=0)GL.glDeleteBuffers(1,ids,0)
+                legacyVbo=0
+                repeat(8){GL.glGetError()}
             }
             graphics.record(graphicsId,app.apexview.scene.SceneGraphicsOwners.Owner(
                 "HUD_GLES",graphicsId,0L,1,if(surface==null) 0 else 1,0,0,0,width,height,
@@ -266,6 +278,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         textures.clear(); bytes = 0L
     }
     private fun clearAtlas() {
+        atlasRevision++
         if (atlasTexture != 0) {
             textureId[0] = atlasTexture; GL.glDeleteTextures(1, textureId, 0)
         }
@@ -318,6 +331,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                     for((old,new,region) in replacements) {
                         uploadAtlasAsset(new,region,retained)
                         atlasRegions.remove(old);atlasRegions[new.damageId]=region
+                        atlasRevision++
                         incrementalUploads++
                     }
                     return true
@@ -405,7 +419,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             // If an ES3 draw fails, redraw the complete frame using the original
             // atlas shader. The device is not counted as instanced thereafter.
             try {
-                instanceRenderer.draw(frame,atlasTexture,atlasSide,atlasRegions)
+                instanceRenderer.draw(frame,atlasTexture,atlasSide,atlasRegions,atlasRevision)
                 lastUsedInstancing=true
                 lastDrawCalls=1
             } catch (failure:Exception) {
@@ -421,9 +435,14 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         GL.glUseProgram(program)
         GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv);GL.glEnableVertexAttribArray(aClip)
+        val rev=if(lastUsedAtlas)atlasRevision else -1L
         try {
+        val dirty=legacyDelta.changed(frame.sprites,frame.width,frame.height,rev)
         vertices.clear()
-        for (sprite in frame.sprites) {
+        if(dirty!=null){
+        vertices.position(dirty.first*48)
+        for (index in dirty) {
+            val sprite=frame.sprites[index]
             var x = sprite.x; var y = sprite.y
             val angle = if(sprite.rotationDegrees==0f)0.0 else Math.toRadians(sprite.rotationDegrees.toDouble())
             val c = if(angle==0.0)1f else kotlin.math.cos(angle).toFloat()
@@ -450,16 +469,23 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             vertex(x+ux,y+uy,u1,v0)
             vertex(x+ux+vx,y+uy+vy,u1,v1)
         }
+        }
         if (frame.sprites.isNotEmpty()) {
             if(legacyVbo!=0) {
-                val used=vertices.position()*4
-                vertices.flip()
-                android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
-                android.opengl.GLES30.glBufferSubData(GL.GL_ARRAY_BUFFER,0,used,vertices)
-                android.opengl.GLES30.glVertexAttribPointer(aPosition,2,GL.GL_FLOAT,false,32,0)
-                android.opengl.GLES30.glVertexAttribPointer(aUv,2,GL.GL_FLOAT,false,32,8)
-                android.opengl.GLES30.glVertexAttribPointer(aClip,4,GL.GL_FLOAT,false,32,16)
+                GL.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
+                if(dirty!=null){
+                    val start=dirty.first*48
+                    val end=(dirty.last+1)*48
+                    vertices.limit(end);vertices.position(start)
+                    val used=(end-start)*4
+                    GL.glBufferSubData(GL.GL_ARRAY_BUFFER,start*4,used,vertices)
+                    geometryUploadBytes+=used.toLong()
+                }
+                GL.glVertexAttribPointer(aPosition,2,GL.GL_FLOAT,false,32,0)
+                GL.glVertexAttribPointer(aUv,2,GL.GL_FLOAT,false,32,8)
+                GL.glVertexAttribPointer(aClip,4,GL.GL_FLOAT,false,32,16)
             } else {
+                vertices.limit(frame.sprites.size*48)
                 vertices.position(0)
                 GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 32, vertices)
                 vertices.position(2)
@@ -488,9 +514,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         } finally {
             GL.glDisableVertexAttribArray(aPosition); GL.glDisableVertexAttribArray(aUv);GL.glDisableVertexAttribArray(aClip)
-            if(legacyVbo!=0) android.opengl.GLES30.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
+            if(legacyVbo!=0) GL.glBindBuffer(GL.GL_ARRAY_BUFFER,0)
         }
         check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay GLES draw failed" }
+        legacyDelta.commit(frame.sprites,frame.width,frame.height,rev)
         if (swap) swap()
     }
 
@@ -520,6 +547,17 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             throw error
         }finally{pendingDamage=null}
     }
+    /** Retire hidden glyph textures on the EGL owner; no new surface,
+     * decoder or additional graphics allocation. A later draw uploads again. */
+    fun trimHidden(){
+        check(!closed)
+        clearIndividualTextures();clearAtlas()
+        legacyDelta.invalidate();instanced?.invalidateGeometry()
+        damageHistory?.reset();pendingDamage=null
+        check(GL.glGetError()==GL.GL_NO_ERROR)
+    }
+    internal val geometryVboActive get()=legacyVbo!=0
+
     override fun close() {
         if (closed) return
         closed = true
@@ -540,7 +578,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             steps.run("textures") { clearIndividualTextures() }
             steps.run("atlas") { clearAtlas() }
             steps.run("instancing") { instanced?.close() };instanced=null
-            steps.run("vbo") { if(legacyVbo!=0) android.opengl.GLES30.glDeleteBuffers(1,intArrayOf(legacyVbo),0) }
+            steps.run("vbo") { if(legacyVbo!=0) GL.glDeleteBuffers(1,intArrayOf(legacyVbo),0) }
+            legacyDelta.invalidate()
             steps.run("program") { if(program!=0) GL.glDeleteProgram(program) }
             steps.run("vertex-shader") { if(vertexShader!=0) GL.glDeleteShader(vertexShader) }
             steps.run("fragment-shader") { if(fragmentShader!=0) GL.glDeleteShader(fragmentShader) }

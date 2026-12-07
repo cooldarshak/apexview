@@ -19,6 +19,30 @@ class OverlaySpriteRendererAndroidTest {
         drawRect(Color.Red)
         drawCircle(Color.Blue, 3f, Offset(8f, 8f))
     }
+    @Test fun retainedRasterSetSurvivesMotionAndReleasesOnRetirement(){
+        val a=sprite()
+        val b=sprite()
+        val initial=OverlaySpriteFrame(64,64,listOf(OverlaySpritePlacement(a,0f,0f)))
+        val cache=OverlayRasterFrame.Cache()
+        val first=checkNotNull(cache.acquire(initial))
+        val bitmap=first.bitmap(a)
+        try{
+            repeat(120){i->
+                checkNotNull(cache.acquire(initial.copy(sprites=listOf(OverlaySpritePlacement(a,i.toFloat(),0f))))).use{
+                    assertSame(bitmap,it.bitmap(a))
+                }
+            }
+            assertEquals(1L,cache.rebuilds)
+            checkNotNull(cache.acquire(initial.copy(sprites=listOf(OverlaySpritePlacement(b,0f,0f))))).close()
+            assertEquals(2L,cache.rebuilds)
+            cache.trim();OverlayRasterOwnership.trimIdle()
+            assertFalse(bitmap.isRecycled)
+            first.close();OverlayRasterOwnership.trimIdle()
+            assertTrue(bitmap.isRecycled)
+        }finally{first.close();cache.close();OverlayRasterOwnership.trimIdle()}
+        assertNull(cache.acquire(initial))
+    }
+
     @Test fun nativeRecordingSurvivesTransformOnlyFrames() {
         val retained = OverlayNativeSpriteCache()
         val assets = List(22) { sprite() }
@@ -94,10 +118,22 @@ class OverlaySpriteRendererAndroidTest {
                 GL.glReadPixels(1, 126, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixel)
                 assertTrue((pixel.get(0).toInt() and 255) > 200)
                 assertTrue((pixel.get(3).toInt() and 255) > 200)
+                // Exact same geometry is not uploaded again. One moved
+                // sprite rewrites exactly six 32-byte vertices when VBOs
+                // are admitted; the fallback keeps the original pixel checks.
+                val uploaded=gl.geometryUploadBytes
+                gl.draw(first,swap=false)
+                assertEquals(uploaded,gl.geometryUploadBytes)
+                gl.draw(first.copy(sprites=first.sprites.mapIndexed{i,p->if(i==4)p.copy(x=p.x+1f)else p}),swap=false)
+                if(gl.geometryVboActive)assertEquals(192L,gl.geometryUploadBytes-uploaded)
                 repeat(120) { n ->
                     gl.draw(first.copy(sprites = first.sprites.map { it.copy(x = it.x + n % 8) }), swap = false)
                 }
                 assertEquals(22L, gl.uploads)
+                gl.trimHidden()
+                assertEquals(0L,gl.logicalTextureBytes)
+                gl.draw(first,swap=false)
+                assertEquals(44L,gl.uploads)
                 GL.glReadPixels(127, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixel)
                 assertEquals(0, pixel.get(3).toInt() and 255)
                 // Adjacent identical assets batch; intervening assets never reorder.

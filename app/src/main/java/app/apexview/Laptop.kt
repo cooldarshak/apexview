@@ -366,6 +366,8 @@ internal fun TimingTowerContents(
             LocalDensity provides Density(baseDensity.density * contentScale, baseDensity.fontScale)
         ) {
             val listState = rememberLazyListState()
+            val rowDrawClock=remember{TowerRowDrawClock(sampleMediaTimeMs)}
+            androidx.compose.runtime.SideEffect{rowDrawClock.update(sampleMediaTimeMs)}
             if(proofScrollIdle!=null){
                 val idle=!listState.isScrollInProgress
                 androidx.compose.runtime.SideEffect{proofScrollIdle(idle)}
@@ -477,7 +479,7 @@ internal fun TimingTowerContents(
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
                             speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||((rawComplete||rawMarkers)&&!rawPresented), rowOffscreen = rowOffscreen, showPitInLast=timing.isRace, preparedText=preparedText[number],
-                            onVisualInteraction=if(rawComplete&&!bakedOwned&&planJ==null)({rawInteraction=true})else null, sampleMediaTimeMs=sampleMediaTimeMs) { onDriver(number) }
+                            onVisualInteraction=if(rawComplete&&!bakedOwned&&planJ==null)({rawInteraction=true})else null, drawClock=rowDrawClock) { onDriver(number) }
                     }
                 }
                 }

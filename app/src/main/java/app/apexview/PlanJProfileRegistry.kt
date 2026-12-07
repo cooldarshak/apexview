@@ -65,16 +65,19 @@ internal object PlanJProfileRegistry {
     enum class Kind { LEGACY, FIXED, DESIGN_PENDING, CUSTOM }
     data class Entry(val id: String, val label: String, val canonical: String, val kind: Kind,
         val vector: Vector? = null, val researchId: String? = null)
-    private val glesHwui = Vector(map=MapBackend.GLES,tower=TowerBackend.HWUI,panel=PanelStrategy.TOWER_ONLY)
+    // Shared clock is now part of the hardened standard profile; the former
+    // independent-clock configuration remains available through Custom.
+    private val independentGlesHwui = Vector(map=MapBackend.GLES,tower=TowerBackend.HWUI,panel=PanelStrategy.TOWER_ONLY)
+    private val glesHwui = independentGlesHwui.copy(coordinated=true)
     private val engineHwui = glesHwui.copy(atlas=true,instancing=true,coordinated=true,fineTower=true)
     // Proposed, unmeasured: shared media clock, GLES moving markers over the
     // existing retained circuit, independently hosted dirty rows without the
     // per-row offscreen layer. Not an alias of the plain GLES/HWUI profile.
     private val granular = glesHwui.copy(coordinated=true,rowOffscreen=false)
-    private val composeHwui = glesHwui.copy(map=MapBackend.COMPOSE)
+    private val composeHwui = independentGlesHwui.copy(map=MapBackend.COMPOSE)
     private val atlasPlain = Vector(map=MapBackend.GLES,tower=TowerBackend.NATIVE,atlas=true,plainTower=true)
     private val atlasNative = atlasPlain.copy(instancing=true,plainTower=false)
-    private val nativeHwui = glesHwui.copy(map=MapBackend.NATIVE)
+    private val nativeHwui = independentGlesHwui.copy(map=MapBackend.NATIVE)
 
     val mobile = listOf(
         Entry("J-MOB-00","Current / Original / Standard","legacy",Kind.LEGACY),
@@ -102,7 +105,7 @@ internal object PlanJProfileRegistry {
         "direct-circuit-events" to Vector(retainCircuit=false,retainMapEvents=false,fullTowerRedraw=true,rowOffscreen=false),
         "native-native" to Vector(map=MapBackend.NATIVE,tower=TowerBackend.NATIVE),
         "retained-native" to Vector(map=MapBackend.RETAINED_COMPOSE,tower=TowerBackend.NATIVE),
-        "retained-hwui" to glesHwui.copy(map=MapBackend.RETAINED_COMPOSE),
+        "retained-hwui" to independentGlesHwui.copy(map=MapBackend.RETAINED_COMPOSE),
         "map-host" to Vector(panel=PanelStrategy.MAP_ONLY),
         "separate-hwui" to composeHwui.copy(panel=PanelStrategy.SEPARATE),
         "combined-hwui" to composeHwui.copy(panel=PanelStrategy.COMBINED),
@@ -110,7 +113,7 @@ internal object PlanJProfileRegistry {
         "full-raw" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,raw=true,fullRawMap=true,fullRawTower=true),
         "combined-raw" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,raw=true,fullRawMap=true,fullRawTower=true,combinedRaw=true),
         "gl-extras" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,atlas=true,instancing=true,coordinated=true,fineTower=true,damage=true,swappy=true,adpf=true),
-        "raw-map-hwui-tower" to glesHwui.copy(raw=true),
+        "raw-map-hwui-tower" to independentGlesHwui.copy(raw=true),
         "hwui-map-raw-tower" to Vector(map=MapBackend.RETAINED_COMPOSE,tower=TowerBackend.GLES,panel=PanelStrategy.MAP_ONLY,raw=true)
     )
     // Historical explicit Compose is deliberately not the saved legacy choice.

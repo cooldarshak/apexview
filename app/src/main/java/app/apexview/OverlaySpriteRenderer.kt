@@ -175,6 +175,7 @@ internal class OverlayFrameTicker(private val view: View,
 ) : Choreographer.FrameCallback {
     private var source: OverlaySpriteSource? = null
     private var attached = false
+    private var visible = true
     private var dirty = true
     private var lastTime = Long.MIN_VALUE
     private var lastRevision=Long.MIN_VALUE
@@ -223,7 +224,18 @@ internal class OverlayFrameTicker(private val view: View,
         scheduler?.cancel(this); scheduler=null
         Choreographer.getInstance().removeFrameCallback(this)
     }
+    fun visibilityChanged(shown:Boolean){
+        if(visible==shown)return
+        visible=shown
+        if(!shown){
+            scheduler?.cancel(this)
+            Choreographer.getInstance().removeFrameCallback(this)
+            submissions.invalidate()
+            dirty=true
+        }else invalidateScene()
+    }
     private fun schedule(delayMs:Long) {
+        if(!attached||!visible)return
         val shared=scheduler
         if(shared!=null) shared.schedule(this,delayMs)
         else {
@@ -245,7 +257,7 @@ internal class OverlayFrameTicker(private val view: View,
     }
     fun invalidateScene() { dirty = true; submissions.invalidate(); wake() }
     override fun doFrame(frameTimeNanos: Long) {
-        if (!attached) return
+        if (!attached||!visible) return
         try {
             val current = source
             if (current != null && view.width > 0 && view.height > 0 && view.isShown &&
@@ -351,6 +363,11 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
     fun update(source: OverlaySpriteSource) = ticker.update(source)
     fun release(){ticker.release();retained?.clear();frame=null}
     override fun onAttachedToWindow() { super.onAttachedToWindow(); drew=false; ticker.attach() }
+    override fun onVisibilityAggregated(isVisible:Boolean){
+        super.onVisibilityAggregated(isVisible)
+        ticker.visibilityChanged(isVisible)
+        if(!isVisible){retained?.clear();frame=null}
+    }
     override fun onDetachedFromWindow() {
         ticker.detach(); retained?.clear(); frame = null; drew=false;onInvalidated();super.onDetachedFromWindow()
     }
@@ -420,7 +437,12 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
             surfaceTexture?.let{onSurfaceTextureAvailable(it,width,height)}
         }
     }
-    override fun onDetachedFromWindow() { ticker.detach(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { ticker.detach();worker?.trimHidden();super.onDetachedFromWindow() }
+    override fun onVisibilityAggregated(isVisible:Boolean){
+        super.onVisibilityAggregated(isVisible)
+        ticker.visibilityChanged(isVisible)
+        if(!isVisible)worker?.trimHidden()
+    }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         if (released || width<=0 || height<=0 || activeSurface === surface) return
         // Do not overwrite an owner whose SurfaceTexture has not reached
@@ -512,6 +534,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private val mailbox = OverlayLatestFrame<OverlayRasterFrame>{it.close()}
+    private val rasterCache=OverlayRasterFrame.Cache()
+    private val submittedRevision=java.util.concurrent.atomic.AtomicLong()
     private val scheduled = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private val failureReported = AtomicBoolean(false)
@@ -524,6 +548,22 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private var reportedRevision=-1L
     fun requestEffectiveProof(){proofRevision.incrementAndGet()}
     fun hasFailed():Boolean=failureReported.get()
+    fun trimHidden(){
+        val revision=submittedRevision.get()
+        mailbox.clear();rasterCache.trim();OverlayRasterOwnership.trimIdle()
+        // A producer may have resumed before this command runs. Never evict
+        // its new resources or mutate GL objects from the UI thread.
+        handler.post{
+            if(!closed.get()&&!failureReported.get()&&submittedRevision.get()==revision){
+                try{gl?.trimHidden();OverlayRasterOwnership.trimIdle()}catch(error:Exception){
+                    Log.w("PitwallOverlayPerf","HUD_HIDDEN_TRIM_FAILED role=$role",error)
+                    if(failureReported.compareAndSet(false,true)){
+                        mailbox.close();rasterCache.close();main.post{if(!closed.get())failed()}
+                    }
+                }
+            }
+        }
+    }
     private val pollPresentation=object:Runnable {
         override fun run(){
             if(closed.get()||failureReported.get())return
@@ -541,9 +581,10 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     fun atlasProof(): OverlayAtlasProof = proof.get()
     fun submit(frame: OverlaySpriteFrame) {
         if (!frame.ready || closed.get() || failureReported.get()) return
-        val retained=try { OverlayRasterFrame.acquire(frame) } catch(error:Exception) {
+        submittedRevision.incrementAndGet()
+        val retained=try { rasterCache.acquire(frame) ?: return } catch(error:Exception) {
             Log.w("PitwallOverlayPerf","HUD_RASTER_ADMISSION_FAILED",error)
-            if(failureReported.compareAndSet(false,true)){mailbox.close();main.post{if(!closed.get())failed()}}
+            if(failureReported.compareAndSet(false,true)){mailbox.close();rasterCache.close();main.post{if(!closed.get())failed()}}
             return
         }
         if (mailbox.publish(retained)) overwritten.incrementAndGet()
@@ -624,7 +665,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
             } catch (error: Exception) {
                 if(error is HudEglInitializationRetirementFailure) initializationRetirementFailed=true
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK role=$role " + error.javaClass.simpleName,error)
-                failureReported.set(true); mailbox.close()
+                failureReported.set(true); mailbox.close();rasterCache.close()
                 main.post { if (!closed.get()) failed() }
             } finally {
                 scheduled.set(false)
@@ -633,7 +674,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
         }
         if (!accepted) {
             scheduled.set(false)
-            mailbox.close()
+            mailbox.close();rasterCache.close()
             if (!closed.get() && failureReported.compareAndSet(false,true)) {
                 main.post { if (!closed.get()) failed() }
             }
@@ -647,7 +688,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
      * Other callers request asynchronous teardown and must not release the target. */
     fun close():Boolean {
         if (!closed.compareAndSet(false, true)) return retiredSuccessfully
-        mailbox.close()
+        mailbox.close();rasterCache.close()
         val release=Runnable {
             var safe=!initializationRetirementFailed
             handler.removeCallbacks(pollPresentation)
