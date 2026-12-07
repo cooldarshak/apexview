@@ -865,8 +865,33 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if(!clearHandoff.decoderReleaseStarted)",restore)
         self.assertIn("host.feed.archiveSceneSession===previousScene",restore)
         self.assertIn("host.feed.player.playWhenReady=playing",restore)
-        self.assertLess(finite.index("clearHandoff.freezeClock()"),finite.index("session.prepareHandoffAt(target, retainForDecoder = true)"))
-        self.assertLess(finite.index("clearHandoff.beginDecoderRelease()"),finite.index("val before = selected.sumOf"))
+        # S-25: the old owner keeps playing during catch-up. A pinned,
+        # exact, current lease (not cache presence) is required before freeze.
+        handoff=finite.split("releaseSources = {",1)[1].split("replaceHost = { session ->",1)[0]
+        prepare=handoff.index("session.prepareHandoffAt(target, retainForDecoder = true)")
+        observed=handoff.index("val observed = programmeClockFeed.player.currentPosition")
+        matching=handoff.index("session.hasRetainedHandoffAt(observed)")
+        failure=handoff.index('throw IOException("Replacement fragment not ready at moving playback position")')
+        confirmed=handoff.index("check(session.hasRetainedHandoffAt(target))")
+        freeze=handoff.index("clearHandoff.freezeClock()")
+        pause=handoff.index("programmeClockFeed.player.playWhenReady = false")
+        release=handoff.index("clearHandoff.beginDecoderRelease()")
+        decoder=handoff.index("val before = selected.sumOf")
+        self.assertEqual(sorted([prepare,observed,matching,failure,confirmed,freeze,pause,release,decoder]),
+                         [prepare,observed,matching,failure,confirmed,freeze,pause,release,decoder])
+        self.assertIn("while (attempts < 3 && readyPosition == null)",handoff[:freeze])
+        self.assertIn("kotlinx.coroutines.withTimeoutOrNull(remaining)",handoff[:freeze])
+        self.assertNotIn("prepareHandoffAt(",handoff[freeze:])
+        self.assertNotIn("runInterruptible(",handoff[freeze:release])
+        self.assertNotIn("playWhenReady = false",handoff[:freeze])
+        self.assertIn("observedActiveVideoDecoders != 0",handoff[release:])
+        session=contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
+        gate=session.split("internal fun hasRetainedHandoffAt(",1)[1].split("private val firstMedia3FragmentOpened",1)[0]
+        self.assertIn("owners.get() == 1",gate)
+        self.assertIn("!baseReleased.get()",gate)
+        self.assertIn("preparedHandoff.matches(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), productionEpoch)",gate)
+        lease=contents("app/src/main/java/app/apexview/tiled/ArchivePreparedHandoff.kt")
+        self.assertIn("it.number == number && it.epoch == epoch && nowMs() < it.expires",lease)
         self.assertIn("selected.associate{it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight}==desired",finite)
         rolling=state.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
         self.assertIn("composedQuality.targetHeight.takeIf { it > 0 }\n                ?: if (selectedTiles.size > 4) 540 else 720",rolling)
