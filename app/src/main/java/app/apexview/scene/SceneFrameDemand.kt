@@ -6,6 +6,8 @@ package app.apexview.scene
  */
 internal class SceneFrameDemand {
     private var callbackScheduled = false
+    private var explicitDrawPending = false
+    private var consumedExplicitDraw = false
     private var videoPending = false
     private var pendingSinceNs = 0L
     private var coalescedPending = false
@@ -20,11 +22,16 @@ internal class SceneFrameDemand {
         contentionRetries=0
         if (videoPending) { coalescedVideoArrivals++; coalescedPending = true } else pendingSinceNs = nowNs
         videoPending = true
-        return requestDraw()
+        return schedule()
     }
 
-    /** Returns true only for the first outstanding request. */
+    /** Geometry/surface changes must redraw even when the video was already submitted. */
     fun requestDraw(): Boolean {
+        explicitDrawPending = true
+        return schedule()
+    }
+
+    private fun schedule(): Boolean {
         if (callbackScheduled) return false
         callbackScheduled = true
         return true
@@ -35,6 +42,8 @@ internal class SceneFrameDemand {
 
     fun hasCoalescedPendingVideo(): Boolean = videoPending && coalescedPending
 
+    fun hasExplicitDraw(): Boolean = explicitDrawPending
+
     fun pendingAgeNs(nowNs: Long): Long =
         if (videoPending && pendingSinceNs > 0L && nowNs >= pendingSinceNs) nowNs - pendingSinceNs else 0L
 
@@ -42,6 +51,8 @@ internal class SceneFrameDemand {
     fun beginFrame(): Boolean {
         check(callbackScheduled) { "Scene frame was not requested" }
         callbackScheduled = false
+        consumedExplicitDraw = explicitDrawPending
+        explicitDrawPending = false
         consumedSinceNs = pendingSinceNs
         consumedCoalesced = coalescedPending
         return videoPending.also { discardPendingVideo() }
@@ -55,6 +66,7 @@ internal class SceneFrameDemand {
      */
     fun onDrawUnavailable(hadNewVideo: Boolean) {
         check(!callbackScheduled) { "Unavailable draw must follow beginFrame()" }
+        explicitDrawPending = explicitDrawPending || consumedExplicitDraw
         if (hadNewVideo) {
             videoPending = true
             pendingSinceNs = consumedSinceNs
@@ -69,7 +81,7 @@ internal class SceneFrameDemand {
     fun retryLatchContention():Boolean{
         if(contentionRetries>=2)return false
         contentionRetries++
-        return requestDraw()
+        return schedule()
     }
     fun onDrawCompleted(){contentionRetries=0}
 
@@ -80,6 +92,8 @@ internal class SceneFrameDemand {
 
     fun reset() {
         callbackScheduled = false
+        explicitDrawPending = false
+        consumedExplicitDraw = false
         videoPending = false
         coalescedVideoArrivals = 0L
         discardPendingVideo()

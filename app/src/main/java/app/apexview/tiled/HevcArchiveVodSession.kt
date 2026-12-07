@@ -1055,6 +1055,7 @@ internal class HevcArchiveVodSession(
                                 nativeClear.compose(request, prior,
                                     foreground = Thread.currentThread().name != "ApexviewVodWarm",
                                     timeoutMs = timeout, retainNativeArchiveMedia = true, streamed=streamedResult) {
+                                    check(!requireNativeOutput) { "JVM reference stitching is not permitted in production" }
                                     HevcClearCmafGridComposer.compose(request,preparedFeeds=preparedInputs)
                                 }
                             if (expectedInit == null) compose(null)

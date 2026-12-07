@@ -105,7 +105,10 @@ internal class ClearCmafArchiveComposition(
                     })
             })
             nativeClear.compose(validated, expectedInit, foreground = true,
-                timeoutMs = 5_000L, retainNativeArchiveMedia = false) { HevcClearCmafGridComposer.compose(validated) }
+                timeoutMs = 5_000L, retainNativeArchiveMedia = false) {
+                    check(!productionNative) { "JVM reference stitching is not permitted in production" }
+                    HevcClearCmafGridComposer.compose(validated)
+                }
         } else {
             if (productionNative) {
                 reportRoute(true, "NONE", "CLEAR_WINDOW_UNANCHORED_OR_OUTSIDE_NATIVE_BOUND")

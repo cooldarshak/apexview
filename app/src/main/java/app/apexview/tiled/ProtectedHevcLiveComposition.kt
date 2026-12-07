@@ -894,9 +894,10 @@ internal object ProtectedHevcLiveComposition {
             if(!earlyPictures.hasCapacity||!acceptsPrefixes||!current()||
                 session.nativeEpoch.get()!=g.epoch||
                 session.nativeHeaderRejected||!session.nativeHeaderRequested||!networkPending())return
-            // First-fragment work uses exact reference comparison, never
-            // direct native admission before the epoch has been certified.
-            val direct=session.nativeVerifiedEpoch==g.epoch
+            // Strict production never runs the reference compositor, even
+            // during speculative cold-prefix preparation. Final independent
+            // source/output validation and exact owner checks still apply.
+            val direct=session.requireNativeOutput||session.nativeVerifiedEpoch==g.epoch
             try{
             val windows=session.labels.map{label->
                 val pictures=prepared[label]?.window?.pictures?:prefixes[label]?.builder?.picturesForAlignment()
@@ -909,7 +910,7 @@ internal object ProtectedHevcLiveComposition {
             if(available<MIN_ALIGN_PICTURES||available<lastAlignedCount+MIN_ALIGN_PICTURES)return
             lastAlignedCount=available
             fun active()=current()&&acceptsPrefixes&&session.nativeEpoch.get()==g.epoch&&
-                (session.nativeVerifiedEpoch==g.epoch)==direct&&
+                (session.requireNativeOutput||session.nativeVerifiedEpoch==g.epoch)==direct&&
                 session.nativeHeaderRequested&&!session.nativeHeaderRejected
                 val proof=HevcPictureSequenceAligner.align(windows,MIN_ALIGN_PICTURES,"Protected prefix alignment")
                 if(!proof.compatible||!HevcPictureSequenceAligner.isAuthentic(proof))return
@@ -932,7 +933,8 @@ internal object ProtectedHevcLiveComposition {
                     }
                     attempted++
                     var rejected=false
-                    val native=NativeProtectedPlan(g.outputSets,::active,{rejected=true},direct=direct,earlySlices=earlyNative)
+                    val native=NativeProtectedPlan(g.outputSets,::active,{rejected=true},direct=direct,
+                        earlySlices=earlyNative,requireNativeOutput=session.requireNativeOutput)
                     val picture=ProtectedHevcPictureComposer.plan(inputs,g.outputSps,g.outputPps,
                         context="Protected progressive aligned picture",alignmentProof=proof,
                         fullPictureColumns=g.fullColumns,mixedCells=g.mixedCells,nativePlan=native)

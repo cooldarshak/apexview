@@ -53,7 +53,18 @@ internal object ProtectedHevcCmafInitSegmentWriter {
         require(outputSps.displayWidth in 1..0xffff && outputSps.displayHeight in 1..0xffff) {
             "$context: output display dimensions exceed visual sample-entry limits"
         }
-        val replacement = HevcClearCmafInitSegmentWriter.writeHevcConfiguration(output, outputSps)
+        val replacement = if (requireNativeOutput) {
+            val sets = listOf(output.vps, output.sps, output.pps)
+            require(sets.all { it.size in 3..16 * 1024 }) { "$context: invalid parameter-set extent" }
+            val request = ByteBuffer.allocate(16 + sets.sumOf { it.size }).order(ByteOrder.BIG_ENDIAN)
+            request.putInt(0x47424331) // GBC1
+            sets.forEach { request.putInt(it.size).put(it) }
+            try {
+                requireNotNull(NativeStitchingEngine.protectedPlan(request.array(), 5)) {
+                    "$context: native HEVC configuration rejected"
+                }
+            } finally { request.array().fill(0) }
+        } else HevcClearCmafInitSegmentWriter.writeHevcConfiguration(output, outputSps)
 
         val top = parseBoxes(source, 0, source.size)
         val moov = top.singleOrNull { it.type == "moov" }

@@ -57,6 +57,27 @@ pub fn output_parameters(packet: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(result)
 }
 
+/// GBC1: independently parse the already generated clear parameter sets
+/// and write the complete hvcC box using the shared native atlas writer.
+/// No protected sample or authorization data is accepted.
+pub fn output_configuration(packet: &[u8]) -> Result<Vec<u8>, Error> {
+    if packet.len() > MAX_PACKET { return Err(Error::Limit); }
+    let mut r = Reader::new(packet);
+    if r.take(4)? != b"GBC1" { return Err(Error::Unsupported); }
+    let sets = [read_nal(&mut r)?, read_nal(&mut r)?, read_nal(&mut r)?];
+    r.finish()?;
+    let parameters = Parameters::parse(sets)?;
+    let output = crate::hevc_output::Output { nals: sets.map(|nal| nal.to_vec()), parameters };
+    let record = output.hvcc()?;
+    let size = record.len().checked_add(8).ok_or(Error::Limit)?;
+    let mut boxed = Vec::new();
+    boxed.try_reserve_exact(size).map_err(|_| Error::Limit)?;
+    boxed.extend_from_slice(&u32::try_from(size).map_err(|_| Error::Limit)?.to_be_bytes());
+    boxed.extend_from_slice(b"hvcC");
+    boxed.extend_from_slice(&record);
+    Ok(boxed)
+}
+
 /// GBS1, destination, opaque flag, filter override (0 absent, 1 false,
 /// 2 true), then six length-prefixed parameter sets and a clear NAL prefix.
 /// Independently parse HEVC syntax, never interpret data beyond the prefix.
@@ -325,6 +346,21 @@ mod tests {
             bytes.extend_from_slice(&c.to_be_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn configuration_rejects_bad_magic_truncated_and_invalid_nals() {
+        for packet in [b"GBC1".as_slice(), b"GBO1".as_slice(), b"GBC1\0\0\0\x03\x40\x01\0".as_slice()] {
+            assert!(output_configuration(packet).is_err());
+        }
+        let mut packet = b"GBC1".to_vec();
+        for _ in 0..3 {
+            packet.extend_from_slice(&3u32.to_be_bytes());
+            packet.extend_from_slice(&[0x40, 1, 0]);
+        }
+        assert!(output_configuration(&packet).is_err());
+        packet.push(0);
+        assert!(output_configuration(&packet).is_err());
     }
 
     #[test]

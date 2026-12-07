@@ -233,6 +233,24 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var clearPresentation:app.apexview.HudPresentationProbe?=null
     private var presentationAttempted=false
     private var presentationSequence=0L
+    private var presentationPollScheduled = false
+    // Query an already submitted frame even if playback pauses immediately.
+    // No extra EGL swap is needed. This runs only while diagnostics have pending IDs.
+    private val presentationPoll = object : Runnable {
+        override fun run() {
+            presentationPollScheduled = false
+            val probe = clearPresentation ?: return
+            if (released || failed || !app.apexview.DiagnosticLogs.recording ||
+                window == EGL14.EGL_NO_SURFACE || !probe.hasPending()) return
+            if (!EGL14.eglMakeCurrent(display, window, window, contextGl)) return
+            probe.poll()
+            schedulePresentationPoll()
+        }
+    }
+    private fun schedulePresentationPoll() {
+        if (presentationPollScheduled || clearPresentation?.hasPending() != true) return
+        presentationPollScheduled = gl.postDelayed(presentationPoll, 32L)
+    }
 
     /**
      * The independent encoder receives one rendered clear scene on demand.
@@ -502,7 +520,16 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 try { displayClock?.postFrameCallback(this) } finally { Trace.endSection() }
                 return@guarded
             }
+            // A queued async signal can become obsolete if its latest image
+            // was submitted by a previous coalesced draw. Never skip geometry.
+            val explicitDraw = frameDemand.hasExplicitDraw()
             val newVideo = frameDemand.beginFrame()
+            if (!explicitDraw && !suppressLocalPreview() && asyncInput != null &&
+                latestAsyncLatchNs <= lastAsyncSubmitted) {
+                duplicateAsyncSignals++
+                frameDemand.onDrawCompleted()
+                return@guarded
+            }
             latchContended=false
             val timing = draw()
             if (timing != null) {
@@ -986,9 +1013,12 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                         query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
                         trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))}).also { probe ->
                         probe.observedStamped = observed@{ stamp, submitNs, presentNs ->
-                            val identity = stamp.codecIdentity ?: return@observed
                             if (stamp.revision != renderEpoch || !outputReadiness.matches(stamp.revision)) return@observed
                             val correlation = codecCorrelation ?: return@observed
+                            // Metadata can arrive after the latch but before EGL reports
+                            // presentation. Lookup is fenced by the current codec epoch.
+                            val identity = stamp.codecIdentity ?:
+                                correlation.frameIdentity(input,stamp.sceneClock) ?: return@observed
                             if (correlation.recordPresentation(input,identity,stamp.revision,presentNs) &&
                                 lastQualifiedPresentationGeneration != identity.generation) {
                                 lastQualifiedPresentationGeneration=identity.generation
@@ -1017,6 +1047,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val frameIdentity = if (presentId != null) codecCorrelation?.frameIdentity(input,sampledLatchNs) else null
         presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledLatchNs,
             surfaceEpoch,null,frameIdentity))
+        if (presentProbe != null) schedulePresentationPoll()
         observeLocalBuffer()
         val independent = asyncInput != null
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L)
@@ -1205,6 +1236,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         steps.run("codec-correlation") { input?.let { codecCorrelation?.detach(it) } }
         steps.run("display-clock") { displayClock?.removeFrameCallback(displayFrame) }
         displayClock = null
+        gl.removeCallbacks(presentationPoll)
+        presentationPollScheduled = false
         frameDemand.reset()
         cadenceGate.reset()
         lastLogNs = 0L;lastPlanJStageCaptureId=null

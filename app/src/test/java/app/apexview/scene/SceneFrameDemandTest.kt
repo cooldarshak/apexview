@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SceneFrameDemandTest {
+    @Test fun videoOnlyDemandIsDistinctFromExplicitRedraw() {
+        val demand = SceneFrameDemand()
+        assertTrue(demand.videoArrived(100))
+        assertFalse(demand.hasExplicitDraw())
+        assertFalse(demand.requestDraw())
+        assertTrue(demand.hasExplicitDraw())
+        assertTrue(demand.beginFrame())
+        assertFalse(demand.hasExplicitDraw())
+        demand.onDrawUnavailable(true)
+        assertTrue(demand.hasExplicitDraw())
+        assertTrue(demand.retryLatchContention())
+        assertTrue(demand.beginFrame())
+        demand.onDrawCompleted()
+        assertTrue(demand.videoArrived(200))
+        assertFalse(demand.hasExplicitDraw())
+        demand.reset()
+        assertFalse(demand.hasExplicitDraw())
+    }
+
     @Test fun pendingAgeSurvivesCoalescingAndClearsOnConsumption() {
         val demand = SceneFrameDemand()
         assertTrue(demand.videoArrived(1_000L))
