@@ -18,6 +18,19 @@ class PlanSRapEvidenceTest {
         assertTrue(PlanSRapEvidence.alignedPrefixEvidence(listOf(a,b.copy(sourceBytes=-1))).isEmpty())
     }
 
+    @Test fun advertisedPartAdmissionRequiresAbsoluteClock() {
+        val a = PlanSRapEvidence.Source(1000,10000,1,1,listOf(
+            PlanSRapEvidence.Candidate(0,10000,10020)))
+        val b = PlanSRapEvidence.Source(90000,900000,1,1,listOf(
+            PlanSRapEvidence.Candidate(0,900000,901800)))
+        assertTrue(PlanSRapEvidence.hasAlignedInitialIdr(listOf(a,b)))
+        val shifted = b.copy(baseDts=900001,idrs=b.idrs.map { it.copy(dts=it.dts+1,pts=it.pts+1) })
+        assertTrue(!PlanSRapEvidence.hasAlignedInitialIdr(listOf(a,shifted)))
+        assertTrue(!PlanSRapEvidence.hasAlignedInitialIdr(listOf(a,b.copy(
+            idrs=b.idrs.map { it.copy(index=1) }))))
+        assertTrue(!PlanSRapEvidence.hasAlignedInitialIdr(emptyList()))
+    }
+
     @Test fun exactRationalAlignmentRequiresDtsPtsAndIndex() {
         val a = PlanSRapEvidence.Source(1000, 10000, 2, 2, listOf(
             PlanSRapEvidence.Candidate(0,10000,10000), PlanSRapEvidence.Candidate(50,11000,11000)))

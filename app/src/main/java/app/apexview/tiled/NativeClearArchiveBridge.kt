@@ -301,6 +301,13 @@ internal class NativeClearArchiveBridge(
      * Independently inspect every emitted CMAF sample and the exact installed
      * initialization before publication. Differential reference tests remain
      * off the production path. */
+    private data class ValidatedNativeOutput(
+        val report: CmafBoxInspector.Report,
+        val fragments: List<CmafBoxInspector.FragmentMetadata>,
+        val sps: HevcParameterSets.SpsMetadata,
+        val samples: Int
+    )
+
     private fun composeNativeOnly(request: HevcClearCmafGridComposer.Request, prior: ByteArray?,
                                   foreground: Boolean, timeoutMs: Long, retainMedia: Boolean,
                                   streamed: ProgressiveNetworkCapture.Result?): Produced {
@@ -383,7 +390,47 @@ internal class NativeClearArchiveBridge(
                 verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
                 verifiedWindowCount == count && verifiedInits.size == inits.size &&
                 verifiedInits.zip(inits).all { (a,b) -> a.contentEquals(b) }
-            val reusedProgressive = matchingStream && trial != null && streamed != null &&
+            fun validateOutput(out: NativeClearArchiveJob.WindowOutput): ValidatedNativeOutput {
+            reason = "NATIVE_CLEAR_OUTPUT_VALIDATION"
+            require(prior == null || out.initialization.contentEquals(prior))
+            val report = outputInspection.find(out.initialization) ?: CmafBoxInspector.inspect(out.initialization)
+            require(report.errors.isEmpty())
+            val track = report.tracks.single()
+            requireClear(track)
+            require(track.trackId == request.outputTrackId)
+            val cfg = requireNotNull(track.hevcConfiguration)
+            val sps = cfg.sps.single()
+            val pps = cfg.pps.single()
+            require(sps.width == geometry.width && sps.height == geometry.height &&
+                pps.tileColumnWidthsInCtbs == geometry.columns && pps.tileRowHeightsInCtbs == geometry.rows &&
+                (pps.loopFilterAcrossTiles == true) == geometry.loopAcrossTiles)
+            require(out.sizes.size == count)
+            var samples = 0
+            val fragments = out.sizes.indices.map { index ->
+                val inspected = out.inspect(index, report)
+                require(inspected.errors.isEmpty())
+                val fragment = inspected.fragments.single()
+                requireClear(fragment)
+                val source = sourceReports.first()[index]
+                require(fragment.trackId == request.outputTrackId && fragment.timescale == source.timescale &&
+                    fragment.baseDecodeTimeTicks == source.baseDecodeTimeTicks &&
+                    fragment.totalDurationTicks == source.totalDurationTicks &&
+                    fragment.sampleCount == source.sampleCount &&
+                    fragment.sampleTimings.size == fragment.sampleCount &&
+                    source.sampleTimings.size == source.sampleCount &&
+                    fragment.sampleTimings.zip(source.sampleTimings).all { (a, b) ->
+                        a.decodeTimeTicks == b.decodeTimeTicks && a.presentationTimeTicks == b.presentationTimeTicks &&
+                            a.durationTicks == b.durationTicks && a.compositionOffsetTicks == b.compositionOffsetTicks &&
+                            a.sampleFlags == b.sampleFlags && (a.sampleSizeBytes ?: 0) > 0
+                    })
+                samples = Math.addExact(samples, fragment.sampleCount)
+                fragment
+            }
+            checkCurrent(selected.epoch)
+            return ValidatedNativeOutput(report, fragments, sps, samples)
+            }
+
+            var reusedProgressive = matchingStream && trial != null && streamed != null &&
                 progressiveReuse.allows(trial,selected.epoch,exactPrior) &&
                 streamed.earlyPictures > 0 && streamed.overlapMs > 0L
             if (reusedProgressive) {
@@ -392,6 +439,30 @@ internal class NativeClearArchiveBridge(
                 // proved every staged sample extent. The common independent
                 // CMAF inspection below still validates all output metadata.
                 output = checkNotNull(streamed).takeWindow()
+            }
+            // On a progressive validation failure, discard the candidate and
+            // recover once from the same already-fetched source arrays through
+            // the ordinary Rust worker. No network re-fetch or JVM reference.
+            var validatedReuse: ValidatedNativeOutput? = null
+            var progressiveRejected = false
+            if (reusedProgressive) {
+                try {
+                    validatedReuse = validateOutput(requireNotNull(output))
+                } catch (cancelled: java.io.InterruptedIOException) {
+                    throw cancelled
+                } catch (cancelled: java.util.concurrent.CancellationException) {
+                    throw cancelled
+                } catch (failure: RuntimeException) {
+                    checkCurrent(selected.epoch)
+                    try { output?.wipe() } finally { output = null }
+                    progressiveReuse.reset()
+                    reusedProgressive = false
+                    progressiveRejected = true
+                    progressive = false
+                    trial?.progressiveDeclined("OWNED_PREFIX_VALIDATION_RETRY_COMPLETE_RUST")
+                    Log.w("ApexviewSingleDecoder",
+                        "S_NATIVE_PROGRESSIVE_RECOVERY sameSources=true jvmPublished=false", failure)
+                }
             }
             while (output == null) {
                 checkCurrent(selected.epoch)
@@ -436,44 +507,15 @@ internal class NativeClearArchiveBridge(
                 }
             }
             val out = requireNotNull(output)
-            reason = "NATIVE_CLEAR_OUTPUT_VALIDATION"
-            require(prior == null || out.initialization.contentEquals(prior))
-            val report = outputInspection.find(out.initialization) ?: CmafBoxInspector.inspect(out.initialization)
-            require(report.errors.isEmpty())
-            val track = report.tracks.single()
-            requireClear(track)
-            require(track.trackId == request.outputTrackId)
-            val cfg = requireNotNull(track.hevcConfiguration)
-            val sps = cfg.sps.single()
-            val pps = cfg.pps.single()
-            require(sps.width == geometry.width && sps.height == geometry.height &&
-                pps.tileColumnWidthsInCtbs == geometry.columns && pps.tileRowHeightsInCtbs == geometry.rows &&
-                (pps.loopFilterAcrossTiles == true) == geometry.loopAcrossTiles)
-            require(out.sizes.size == count)
-            var samples = 0
-            val fragments = out.sizes.indices.map { index ->
-                val inspected = out.inspect(index, report)
-                require(inspected.errors.isEmpty())
-                val fragment = inspected.fragments.single()
-                requireClear(fragment)
-                val source = sourceReports.first()[index]
-                require(fragment.trackId == request.outputTrackId && fragment.timescale == source.timescale &&
-                    fragment.baseDecodeTimeTicks == source.baseDecodeTimeTicks &&
-                    fragment.totalDurationTicks == source.totalDurationTicks &&
-                    fragment.sampleCount == source.sampleCount &&
-                    fragment.sampleTimings.zip(source.sampleTimings).all { (a, b) ->
-                        a.decodeTimeTicks == b.decodeTimeTicks && a.presentationTimeTicks == b.presentationTimeTicks &&
-                            a.durationTicks == b.durationTicks && a.compositionOffsetTicks == b.compositionOffsetTicks &&
-                            a.sampleFlags == b.sampleFlags && (a.sampleSizeBytes ?: 0) > 0
-                    })
-                samples = Math.addExact(samples, fragment.sampleCount)
-                fragment
-            }
-            checkCurrent(selected.epoch)
+            val validated = validatedReuse ?: validateOutput(out)
+            val report = validated.report
+            val fragments = validated.fragments
+            val sps = validated.sps
+            val samples = validated.samples
             val networkMatch = !reusedProgressive && matchingStream && streamed != null &&
                 streamed.geometry == geometry && streamed.earlyPictures > 0 && streamed.overlapMs > 0L &&
                 streamed.matchesNative(out.initialization, out)
-            if (streamed != null && !networkMatch && !reusedProgressive)
+            if (streamed != null && !networkMatch && !reusedProgressive && !progressiveRejected)
                 trial?.progressiveDeclined("NATIVE_COMPLETE_REFERENCE_MISMATCH")
             // Both routes require full source and independent output proof.
             // Direct reuse is not an exact comparison for this fragment and

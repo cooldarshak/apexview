@@ -15,6 +15,25 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_strict_progressive_rejection_recovers_using_complete_rust(self):
+        bridge = contents("app/src/main/java/app/apexview/tiled/NativeClearArchiveBridge.kt")
+        strict = bridge.split("private fun composeNativeOnly(",1)[1].split("private fun detachEngineForReplacement()",1)[0]
+        self.assertIn("fun validateOutput(out: NativeClearArchiveJob.WindowOutput)", strict)
+        self.assertIn("fragment.sampleTimings.size == fragment.sampleCount", strict)
+        self.assertIn("source.sampleTimings.size == source.sampleCount", strict)
+        recovery = strict.split("var validatedReuse:",1)[1].split("while (output == null)",1)[0]
+        self.assertIn("validatedReuse = validateOutput(requireNotNull(output))", recovery)
+        self.assertIn("catch (cancelled: java.io.InterruptedIOException)", recovery)
+        self.assertIn("catch (cancelled: java.util.concurrent.CancellationException)", recovery)
+        self.assertIn("output?.wipe()", recovery)
+        self.assertIn("output = null", recovery)
+        self.assertIn("progressiveReuse.reset()", recovery)
+        self.assertIn("progressive = false", recovery)
+        self.assertIn("OWNED_PREFIX_VALIDATION_RETRY_COMPLETE_RUST", recovery)
+        self.assertIn("NativeClearArchiveJob.executeWindow", strict)
+        self.assertIn("validatedReuse ?: validateOutput(out)", strict)
+        self.assertNotIn("reference()", recovery)
+
     def test_progressive_owned_finish_does_not_copy_full_media_through_jni(self):
         base = "app/src/main/java/app/apexview/tiled/"
         stream = contents(base + "ProgressiveNetworkCapture.kt")

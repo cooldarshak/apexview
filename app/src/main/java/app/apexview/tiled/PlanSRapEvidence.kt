@@ -21,10 +21,16 @@ internal object PlanSRapEvidence {
         Key(candidate.index, ratio(Math.subtractExact(candidate.dts, source.baseDts), source.scale),
             ratio(Math.subtractExact(candidate.pts, source.baseDts), source.scale))
     }.toSet()
-    fun hasAlignedInitialIdr(sources: List<Source>): Boolean =
-        sources.isNotEmpty() && sources.map(::keys).reduce { a, b -> a.intersect(b) }.any {
-            it.index == 0 && it.dts.n == 0L
+    /** A playable advertised unit must start at the same absolute media
+     * clock, not merely at zero relative to each feed's own segment. */
+    fun hasAlignedInitialIdr(sources: List<Source>): Boolean {
+        if (sources.isEmpty() || sources.any { it.scale <= 0L }) return false
+        val absolute = sources.map { source ->
+            source.idrs.filter { it.index == 0 && it.dts == source.baseDts }
+                .map { Key(it.index, ratio(it.dts, source.scale), ratio(it.pts, source.scale)) }.toSet()
         }
+        return absolute.reduce { a, b -> a.intersect(b) }.isNotEmpty()
+    }
 
     /** Absolute media-clock compatibility and exact response-byte evidence.
      * This is a potential arrival boundary, not an independently packaged
