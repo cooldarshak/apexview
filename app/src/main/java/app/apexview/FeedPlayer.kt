@@ -795,6 +795,8 @@ class FeedPlayer(
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 manifestObserver?.invoke(player.currentManifest)
+                if (DiagnosticLogs.recording && archiveStartupAtMs != null && !timeline.isEmpty)
+                    archiveVodSession?.startupStage("MEDIA3_MERGED_TIMELINE_CALLBACK")
                 if (DiagnosticLogs.recording && !loggedClock) windowStartMs()?.let { start ->
                     loggedClock = true
                     playbackEvent("clock", "windowStartUtcMs=$start reason=$reason positionMs=${player.currentPosition}")
@@ -808,6 +810,8 @@ class FeedPlayer(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState != Player.STATE_READY) steadyFreeTrim.reset()
                 val now = android.os.SystemClock.elapsedRealtime()
+                if (DiagnosticLogs.recording && archiveStartupAtMs != null && playbackState == Player.STATE_READY)
+                    archiveVodSession?.startupStage("MEDIA3_STATE_READY_CALLBACK")
                 if (playbackState == Player.STATE_READY && pendingSeekAtMs != null && pendingSeekReadyAtMs == null) {
                     pendingSeekReadyAtMs = now
                     playbackEvent("seek-ready", "seek=$seekSequence elapsedMs=${now - requireNotNull(pendingSeekAtMs)} targetMs=$pendingSeekTargetMs")
@@ -1015,6 +1019,10 @@ class FeedPlayer(
                 planRFirstFrameSerial++
                 planRFirstFrameAtMs=renderTimeMs
                 planRFirstFrameMediaPositionMs=eventTime.eventPlaybackPositionMs
+                if (DiagnosticLogs.recording) {
+                    android.os.Trace.beginSection("PitwallPlanS:CodecFirstFrame")
+                    android.os.Trace.endSection()
+                }
                 fit.fastStart = false
                 val seekAt = pendingSeekAtMs
                 if (seekAt != null && renderTimeMs >= seekAt) {
@@ -1370,6 +1378,8 @@ class FeedPlayer(
                 override fun onLoadStarted(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
+                    if (current() && DiagnosticLogs.recording && archiveStartupAtMs != null)
+                        archiveVodSession?.startupStage("MEDIA3_CHILD_${child}_LOAD_TYPE_${mediaLoadData.dataType}_START_CALLBACK")
                     if (current() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                         archiveForwardBuffers.startChild(loadEventInfo.loadTaskId, child, retryCount,
                             loadEventInfo.elapsedRealtimeMs, loadEventInfo.dataSpec.length)
@@ -1380,6 +1390,8 @@ class FeedPlayer(
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
                     if (!current()) return
+                    if (DiagnosticLogs.recording && archiveStartupAtMs != null)
+                        archiveVodSession?.startupStage("MEDIA3_CHILD_${child}_LOAD_TYPE_${mediaLoadData.dataType}_COMPLETE_CALLBACK")
                     if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA &&
                         mediaLoadData.mediaStartTimeMs != C.TIME_UNSET &&
                         mediaLoadData.mediaEndTimeMs != C.TIME_UNSET && loadEventInfo.bytesLoaded > 0)

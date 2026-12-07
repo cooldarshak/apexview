@@ -92,6 +92,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     // Emit source-quality changes immediately, but not the identical rendition
     // snapshot on every 200-300ms rolling capture poll.
     private val renditionDiagnostics = BoundedChangeLog()
+    // S-37A: bounded passive observation of the exact selected authorized media playlist.
+    private val capabilityLogAt = LinkedHashMap<Pair<String, Int>, Long>()
     private val clearComposition = ClearCmafArchiveComposition(fullPictures = fullPictures,
         nativeContext = nativeContext?.applicationContext, nativeRequested = nativeRequested)
     private val compositionDispatcher: ExecutorCoroutineDispatcher = Executors.newSingleThreadExecutor { task ->
@@ -950,6 +952,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         initializations.values.forEach { it.bytes.fill(0) }; initializations.clear()
         synchronized(pendingFiniteMetadata){pendingFiniteMetadata.clear()}
         offers.clear(); advertised.clear(); vodPlaylists.clear(); actual.clear(); previousStartUs = null; discontinuityGate.reset(); growingClock.reset(); mediaToArchiveOffsetUs = null
+        synchronized(capabilityLogAt) { capabilityLogAt.clear() }
         pssh?.fill(0); pssh = null; clearOutput = null; clearComposition.reset()
         compositionDispatcher.close()
     }
@@ -1097,10 +1100,56 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             ?: throw PermanentCaptureException("$label has no available HEVC rendition at or below ${requested}p")
     }
 
-    private fun loadMedia(offer: Offer): HlsMediaPlaylist = vodPlaylists[offer.uri.toString()] ?: run {
-        val playlist = parse(offer.uri, offer.master) as? HlsMediaPlaylist ?: throw PermanentCaptureException("HLS variant did not return a media playlist")
-        if (playlist.hasEndTag) vodPlaylists[offer.uri.toString()] = playlist
-        playlist
+    private fun loadMedia(offer: Offer): HlsMediaPlaylist {
+        val playlist = vodPlaylists[offer.uri.toString()] ?: run {
+            val parsed = parse(offer.uri, offer.master) as? HlsMediaPlaylist ?: throw PermanentCaptureException("HLS variant did not return a media playlist")
+            if (parsed.hasEndTag) vodPlaylists[offer.uri.toString()] = parsed
+            parsed
+        }
+        observeMediaCapability(offer, playlist)
+        return playlist
+    }
+
+    private fun observeMediaCapability(offer: Offer, playlist: HlsMediaPlaylist) {
+        if (!app.apexview.DiagnosticLogs.recording) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val height = offer.format?.height ?: -1
+        val key = offer.feed.label to height
+        val emit = synchronized(capabilityLogAt) {
+            val previous = capabilityLogAt[key]
+            if (previous != null && now - previous < 30_000L) false
+            else {
+                if (previous == null && capabilityLogAt.size >= 24)
+                    capabilityLogAt.remove(capabilityLogAt.keys.first())
+                capabilityLogAt[key] = now
+                true
+            }
+        }
+        if (!emit) return
+        // Sample both the beginning and end of finite media; rolling windows
+        // are observed at their current edge. Never copy playlist bodies or URIs.
+        val segments = if (playlist.segments.size <= 6) playlist.segments
+            else playlist.segments.take(3) + playlist.segments.takeLast(3)
+        val sample = PlanSPartCapabilityAccumulator()
+        fun inspect(parts: List<HlsMediaPlaylist.Part>) {
+            for (part in parts.take(64)) sample.observe(
+                independent = part.isIndependent, preload = part.isPreload,
+                gap = part.hasGapTag, durationUs = part.durationUs,
+                hasMap = part.initializationSegment != null,
+                hasRange = part.byteRangeLength > 0L,
+                encrypted = part.drmInitData != null || part.fullSegmentEncryptionKeyUri != null)
+        }
+        segments.forEach { inspect(it.parts) }
+        inspect(playlist.trailingParts)
+        android.util.Log.i("PitwallPlanS", "S37_HLS_CAPABILITY feed=${offer.feed.label} height=$height " +
+            "finite=${playlist.hasEndTag} segments=${playlist.segments.size} sampledSegments=${segments.size} " +
+            "segmentTargetUs=${playlist.targetDurationUs} partTargetUs=${playlist.partTargetDurationUs} " +
+            "independentSegmentsDeclared=${playlist.hasIndependentSegments} trailingParts=${playlist.trailingParts.size} " +
+            "programDateTime=${playlist.hasProgramDateTime} discontinuitySequence=${playlist.discontinuitySequence} " +
+            "sampledDiscontinuities=${segments.map{it.relativeDiscontinuitySequence}.distinct().size} " +
+            "playlistDrm=${playlist.protectionSchemes != null} blockReload=${playlist.serverControl.canBlockReload} " +
+            "sampleCapped=${segments.size < playlist.segments.size || segments.any{it.parts.size > 64} || playlist.trailingParts.size > 64} " +
+            sample.diagnosticFields() + " rapCompatibility=UNVERIFIED physicalPublication=NOT_TESTED")
     }
 
     private fun loadInit(offer: Offer, playlist: HlsMediaPlaylist, segment: HlsMediaPlaylist.Segment): Init {

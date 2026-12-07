@@ -521,6 +521,8 @@ internal object PlanRProductionBenchmark {
                     row.put("transitionStatus","SEEK_PENDING")
                     val seekStart=SystemClock.elapsedRealtime()
                     val seekDispatch=app.benchmarkSeekDispatch
+                    val seekOwner=app.benchmarkPlaybackOwner
+                    val seekSerial=seekOwner?.planRFirstFrameSerial ?: -1L
                     val seekTarget=(anchor+15_000L).coerceAtMost(app.durationMs-1_000L)
                     app.seekTo(seekTarget);app.chromeVisible=false
                     awaitReady(45_000L,"Replay seek did not become ready",failOnPlayerError=true){
@@ -529,7 +531,18 @@ internal object PlanRProductionBenchmark {
                             active?.player?.isPlaying==true&&app.castFramePositionMs in (seekTarget-1_000L)..(seekTarget+10_000L)
                     }
                     val seekReady=SystemClock.elapsedRealtime()-seekStart
+                    val afterSeekOwner=app.benchmarkPlaybackOwner
+                    val seekEvidence=PlanSTransitionEvidence.codecLatency(
+                        seekStart, SystemClock.elapsedRealtime(), afterSeekOwner?.planRFirstFrameAtMs ?: -1L,
+                        seekOwner !== afterSeekOwner || (afterSeekOwner?.planRFirstFrameSerial ?: -1L) != seekSerial)
+                    val seekFramePosition=afterSeekOwner?.planRFirstFrameMediaPositionMs ?: -1L
                     row.put("seekReadyMs",seekReady)
+                        .put("seekReadinessPollingMs",40)
+                        .put("seekTargetMs",seekTarget)
+                        .put("seekCodecCallbackMs",seekEvidence ?: JSONObject.NULL)
+                        .put("seekCodecEventPositionMs",if(seekEvidence != null) seekFramePosition else JSONObject.NULL)
+                        .put("seekCodecPositionEvidence",PlanSTransitionEvidence.seekPositionStatus(seekTarget,seekFramePosition,seekEvidence))
+                        .put("seekPhysicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
                     row.put("transitionStatus","RESUME_PENDING")
                     app.togglePlay();pausedByRunner=true
                     delay(300);guard(allowPaused=true)
@@ -540,6 +553,8 @@ internal object PlanRProductionBenchmark {
                     }
                     val resumeReady=SystemClock.elapsedRealtime()-resumeStart
                     row.put("resumeReadyMs",resumeReady)
+                        .put("resumeMeasurement","IS_PLAYING_READINESS_NOT_NEW_FRAME")
+                        .put("resumeReadinessPollingMs",40)
                     row.put("transitionStatus","COMPLETED")
                         .put("afterSeekResumeNetwork",trial.snapshot())
                     if(mode==PlanRProductionProfile.STANDARD)
@@ -675,31 +690,46 @@ internal object PlanRProductionBenchmark {
             }
         }
         var scenarioResumeDispatchMs: Long? = null
+        var scenarioSeekTargetMs: Long? = null
+        var actionTraceCookie = 0
         suspend fun action(name:String,body:suspend ()->Unit){
             guard()
             scenarioResumeDispatchMs = null
+            scenarioSeekTargetMs = null
             status=name
             val start=SystemClock.elapsedRealtime()
             val before=app.planRObservationFields()
+            val beforeOwner=app.benchmarkPlaybackOwner
+            val traceCookie=++actionTraceCookie
+            val traceName="PitwallPlanS:$name"
+            android.os.Trace.beginAsyncSection(traceName,traceCookie)
             var outcome="READY"
             try{body()}catch(error:Exception){
                 outcome=if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName
                 throw error
             }finally{
+                android.os.Trace.endAsyncSection(traceName,traceCookie)
                 val end = SystemClock.elapsedRealtime()
                 val after = app.planRObservationFields()
                 val resumeDispatch = scenarioResumeDispatchMs
+                val seekTarget = scenarioSeekTargetMs
                 val codecAt = after.optLong("codecFirstFrameAtMs", -1L)
-                val newCodec = codecAt >= start && (after.optLong("codecFirstFrameSerial",-1L) !=
+                val codecLatency=PlanSTransitionEvidence.codecLatency(resumeDispatch ?: start,end,codecAt,
+                    beforeOwner !== app.benchmarkPlaybackOwner || after.optLong("codecFirstFrameSerial",-1L) !=
                     before.optLong("codecFirstFrameSerial",-1L) || after.optLong("hostGeneration",-1L) !=
                     before.optLong("hostGeneration",-1L))
+                val framePosition=after.optLong("codecFirstFrameMediaPositionMs",-1L)
                 actions.put(JSONObject().put("action",name).put("result",outcome)
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
                     .put("intentAtElapsedMs",start).put("readinessObservedAtElapsedMs",end)
                     .put("resumeDispatchAtElapsedMs",resumeDispatch ?: JSONObject.NULL)
                     .put("readinessPollingIntervalMs",50)
-                    .put("newCodecCallbackLatencyMs",if(newCodec) codecAt-start else JSONObject.NULL)
+                    .put("newCodecCallbackLatencyMs",codecLatency ?: JSONObject.NULL)
+                    .put("seekTargetMs",seekTarget ?: JSONObject.NULL)
+                    .put("seekCodecPositionEvidence",if(seekTarget != null)
+                        PlanSTransitionEvidence.seekPositionStatus(seekTarget,framePosition,codecLatency) else "NOT_A_SEEK")
+                    .put("resumeMeasurement",if(resumeDispatch != null) "PLAYBACK_READINESS_NOT_NEW_FRAME" else JSONObject.NULL)
                     .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
                     .put("before",before).put("after",after))
             }
@@ -740,6 +770,7 @@ internal object PlanRProductionBenchmark {
         }
         suspend fun seek(target:Long,name:String){
             action(name){
+                scenarioSeekTargetMs=target
                 val prior=app.benchmarkSeekDispatch
                 ownSeek=true
                 try{

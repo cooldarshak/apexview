@@ -335,6 +335,7 @@ internal class HevcArchiveVodSession(
 
     // S-26: the preflight already parses the exact immutable finite video MPD.
     // Never sideload a dynamic or unvalidated manifest, or reuse across sessions.
+    private val firstMedia3FragmentOpened = java.util.concurrent.atomic.AtomicBoolean(false)
     private var validatedStaticManifest: androidx.media3.exoplayer.dash.manifest.DashManifest? = null
     internal fun preparedStaticManifest() = synchronized(cacheLock) { checkOpen(); validatedStaticManifest }
     private val production = ArchiveSegmentSingleFlight()
@@ -1589,6 +1590,8 @@ internal class HevcArchiveVodSession(
                     val epoch = session.captureLocalDeliveryEpoch()
                     val production = session.productionEpoch
                     session.localSegmentLease(number, production).also {
+                        if (app.apexview.DiagnosticLogs.recording && !session.firstMedia3FragmentOpened.getAndSet(true))
+                            session.startupStage("MEDIA3_FIRST_FRAGMENT_OPEN")
                         deliveryNumber = number
                         deliveryEpoch = epoch
                     }
