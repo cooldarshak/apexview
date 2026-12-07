@@ -733,6 +733,8 @@ fun SettingsScreen(app: AppState) {
                         if(PlanRProductionBenchmark.running) SettingRow("Stop Plan R benchmark",onClick={PlanRProductionBenchmark.stop()})
                         else {
                             SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
+                            SettingRow("Run automatic progressive Rust playback test",onClick={PlanRProductionBenchmark.startProgressiveScenarios(app)})
+                            SettingsHint("Start with one audible replay feed. Tests stationary cold composition, 1/4/8 feeds, forward/back seeks, feed removal and a controlled app-only media interruption. Run once on Wi-Fi and once on mobile data; Android network settings are not changed.")
                             SettingRow("Run real 1/4/8-feed transition matrix",onClick={PlanRProductionBenchmark.startScenarios(app)})
                             SettingsHint("Start with one feed in an ordinary replay layout. Tests four overlay combinations for 60 seconds each. Stopping retains the current selection.")
                             SettingRow("Observe current live / replay / Cast session",onClick={PlanRProductionBenchmark.startObservation(app)})

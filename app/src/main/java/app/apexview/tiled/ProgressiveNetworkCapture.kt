@@ -16,6 +16,7 @@ internal interface ProgressiveReadObserver {
     fun declaredBuffer(bytes:ByteArray,exactExtent:Boolean){buffer(bytes)}
     fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long)
     fun decline()
+    fun beforeRead() {}
 }
 
 /** An opt-in clear, finite replay producer using the existing decoder's exact
@@ -42,7 +43,8 @@ internal class ProgressiveNetworkCapture(
     private val buffers=arrayOfNulls<ByteArray>(inits.size)
     private val exactExtents=BooleanArray(inits.size)
     private var firstUnitProbeAttempted=false
-    private var deliveryOrdinal=0
+    @Volatile private var deliveryOrdinal=0
+    @Volatile private var diagnosticFaultScope:app.apexview.PlanSProgressiveFault.Scope?=null
     private var attemptedOrdinal=-1
     private var attemptedPictures=-1
     private var deliveryStart=0L
@@ -56,11 +58,14 @@ internal class ProgressiveNetworkCapture(
     /** No heap media crosses JNI. The cold caller must independently admit
      * the exact generated initialization before the first unit is visible. */
     @Synchronized fun enableEarlyDelivery(start:Long,duration:Long,step:Long,
-        capacity:()->Boolean,received:(Long)->Unit={},sink:(Int,NativeFragmentLease,Long,ByteArray)->Boolean){
+        capacity:()->Boolean,received:(Long)->Unit={},
+        faultScope:app.apexview.PlanSProgressiveFault.Scope?=null,
+        sink:(Int,NativeFragmentLease,Long,ByteArray)->Boolean){
         if(retired || start < -1L || duration<=0L || step<=0L ||
             (start<0L)!=expectedInit.isEmpty())return
         deliveryStart=start;deliveryDuration=duration;deliveryStep=step
         deliveryCapacity=capacity;deliverySink=sink;deliveryReceived=received
+        diagnosticFaultScope=faultScope
     }
     private fun publishAvailable(){
         val sink=deliverySink?:return
@@ -154,6 +159,20 @@ internal class ProgressiveNetworkCapture(
         }
     }
     internal inner class Feed(private val index:Int):ProgressiveReadObserver {
+        override fun beforeRead(){
+            val scope=diagnosticFaultScope?:return
+            val run=app.apexview.PlanSProgressiveDiagnostics.forTrial(trial.id)?:return
+            if(app.apexview.PlanRProduction.current!==trial || !isCurrent() ||
+                !run.fault.claim(scope,deliveryOrdinal>0))return
+            // Explicit one-shot app-only transient fault, outside the native
+            // capture lock. Never touch the device's radios or DRM requests.
+            android.util.Log.i("PitwallPlanS","S_AUTO_FAULT_BEGIN segment=${scope.number} epoch=${scope.epoch}")
+            Thread.sleep(app.apexview.PlanSProgressiveFault.STALL_MS)
+            if(app.apexview.PlanRProduction.current===trial && isCurrent() && run.fault.markThrown(scope)){
+                android.util.Log.i("PitwallPlanS","S_AUTO_FAULT_THROW segment=${scope.number} epoch=${scope.epoch} type=SOCKET_TIMEOUT")
+                throw java.net.SocketTimeoutException("Plan S diagnostic media interruption")
+            }
+        }
         override fun buffer(bytes:ByteArray)=register(index,bytes,false)
         override fun declaredBuffer(bytes:ByteArray,exactExtent:Boolean)=register(index,bytes,exactExtent)
         override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
@@ -291,6 +310,7 @@ internal class ProgressiveNetworkCapture(
             deliverySink=null
             deliveryCapacity=null
             deliveryReceived=null
+            diagnosticFaultScope=null
             inits.forEach{it.fill(0)};expectedInit.fill(0)
             if(confirmed){reservation?.close();reservation=null}
             else Log.e("PitwallPlanR","PLAN_R_STREAM_RETIRE_UNCONFIRMED reservationRetained=true")

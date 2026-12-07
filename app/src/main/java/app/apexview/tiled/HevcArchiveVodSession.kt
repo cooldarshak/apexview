@@ -947,7 +947,10 @@ internal class HevcArchiveVodSession(
         }
         if(localProgressivePoison==(number to epoch))
             throw ArchiveVodMediaException("Progressive generation requires fresh preparation",false)
+        val diagnosticRun=app.apexview.PlanRProduction.current?.let{app.apexview.PlanSProgressiveDiagnostics.forTrial(it.id)}
+        val faultScope=app.apexview.PlanSProgressiveFault.Scope(atlasDiagnosticSession,number,epoch)
         val evidence=if(preflight)ProgressiveFirstFrameEvidence { readAt,receivedAt,renderAt,beforeParent ->
+            if(productionEpoch==epoch && !closed)diagnosticRun?.render(beforeParent)
             if(app.apexview.DiagnosticLogs.recording && productionEpoch==epoch && !closed)
                 android.util.Log.i("PitwallPlanS",
                     "S37_PROGRESSIVE_FIRST_RENDER atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch " +
@@ -959,6 +962,7 @@ internal class HevcArchiveVodSession(
             { if(productionEpoch==epoch)localProgressivePoison=number to epoch },
             {
                 evidence?.read(android.os.SystemClock.elapsedRealtime())
+                diagnosticRun?.read(faultScope)
                 if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
                     "S37_LOCAL_MEDIA3_EARLY_READ atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch scope=DATASOURCE_BYTES_BEFORE_PARENT_NOT_SCANOUT")
             },
@@ -995,7 +999,10 @@ internal class HevcArchiveVodSession(
                         ProgressiveCmafView(acquired.size,descriptor,acquired::readInto,acquired::close)
                     }finally{descriptor.fill(0)}
                     parent=null
-                    if(read.finish(view))evidence?.validated()
+                    if(read.finish(view)){
+                        evidence?.validated()
+                        if(read.recovering)diagnosticRun?.fault?.noteRetryVerified(faultScope)
+                    }
                 }catch(failure:Exception){read.fail(failure)}
                 catch(failure:LinkageError){read.fail(failure)}
                 finally{parent?.close()}
@@ -1225,7 +1232,10 @@ internal class HevcArchiveVodSession(
                         }
                     }
                     if(timeline!=null)capture.enableEarlyDelivery(timeline.first,timeline.second,offeredStep,
-                        earlyReader::canOffer){ordinal,unit,_,_->earlyReader.offer(ordinal,unit)}
+                        earlyReader::canOffer,
+                        faultScope=app.apexview.PlanSProgressiveFault.Scope(atlasDiagnosticSession,number,epoch)){
+                            ordinal,unit,_,_->earlyReader.offer(ordinal,unit)
+                        }
                     else if(coldPrepared.get()===earlyReader && scale>0 && offeredStep>0){
                         val proof=coldFrameProof?.takeIf{it.epoch==epoch && it.number==number}
                         capture.enableEarlyDelivery(-1L,scaleUs(groups[number].durationUs,scale),offeredStep,

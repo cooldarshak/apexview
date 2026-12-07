@@ -129,7 +129,7 @@ internal class ProgressiveCmafLocalRead(
     private data class Pending(val start:Int,val lease:FragmentReadLease)
     private val lock=java.lang.Object()
     private val proofs=ArrayList<ProgressiveUnitProof>().apply{addAll(retryProofs)}
-    private val recovering=retryProofs.isNotEmpty()
+    val recovering=retryProofs.isNotEmpty()
     private val pending=ArrayDeque<Pending>()
     private var queuedBytes=0
     private var publishedBytes=0

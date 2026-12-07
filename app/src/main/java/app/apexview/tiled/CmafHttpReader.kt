@@ -89,6 +89,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         if (Thread.currentThread().isInterrupted) {
                             throw java.io.InterruptedIOException("CMAF read cancelled")
                         }
+                        progressive?.beforeRead()
                         val count = source.read(exact, readAt, exact.size - readAt)
                         if (count <= 0) {
                             throw PermanentCaptureException(
@@ -194,6 +195,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         while(total<candidate.size){
                             if(Thread.currentThread().isInterrupted)
                                 throw java.io.InterruptedIOException("CMAF read cancelled")
+                            progressive?.beforeRead()
                             val count=source.read(candidate,total,candidate.size-total)
                             if(count<=0||count>candidate.size-total)
                                 throw PermanentCaptureException("Declared CMAF mdat was truncated or made no progress")

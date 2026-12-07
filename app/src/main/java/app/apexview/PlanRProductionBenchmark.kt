@@ -39,6 +39,7 @@ internal object PlanRProductionBenchmark {
     private var observeOnly=false
     private var observeWithTrace=false
     private var scenariosOnly=false
+    private var progressiveScenarios=false
     internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
@@ -75,11 +76,12 @@ internal object PlanRProductionBenchmark {
     }
     fun disable(){
         if(running)stopRequested=true
+        PlanSProgressiveDiagnostics.disarm()
         PlanRProduction.reset();profile=PlanRProductionProfile.STANDARD
         PlanRMediaTransport.retireHttp3()
         PlanRMediaTransport.retireNative()
     }
-    fun stop(){if(running){stopRequested=true;status="Stopping after current safe playback action"}}
+    fun stop(){if(running){stopRequested=true;PlanSProgressiveDiagnostics.disarm();status="Stopping after current safe playback action"}}
     fun start(app:AppState){
         if(running)return
         val reason=when{
@@ -96,7 +98,7 @@ internal object PlanRProductionBenchmark {
         }
         if(reason!=null){status=reason;return}
         disable();stopRequested=false;running=true
-        observeOnly=false;observeWithTrace=false;scenariosOnly=false
+        observeOnly=false;observeWithTrace=false;scenariosOnly=false;progressiveScenarios=false
         status="Preparing matched production replay"
         request++;app.layoutSheetOpen=false;app.chromeVisible=false
     }
@@ -104,7 +106,9 @@ internal object PlanRProductionBenchmark {
     /** Explicit real-session matrix. No generated feeds, receiver commands
      * or silently persisted layout/quality changes. Start from one feed so
      * ordinary completion can restore the original selection. */
-    fun startScenarios(app:AppState){
+    fun startScenarios(app:AppState)=startScenarios(app,false)
+    fun startProgressiveScenarios(app:AppState)=startScenarios(app,true)
+    private fun startScenarios(app:AppState,progressive:Boolean){
         if(running)return
         val reason=when{
             !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
@@ -115,8 +119,9 @@ internal object PlanRProductionBenchmark {
         }
         if(reason!=null){status=reason;return}
         disable();stopRequested=false;running=true
-        observeOnly=false;observeWithTrace=false;scenariosOnly=true
-        status="Preparing real 1/4/8-feed scenario matrix"
+        observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive
+        if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
+        status=if(progressive)"Preparing automatic progressive Rust playback test" else "Preparing real 1/4/8-feed scenario matrix"
         request++;app.layoutSheetOpen=false;app.chromeVisible=false
     }
 
@@ -132,7 +137,7 @@ internal object PlanRProductionBenchmark {
             else->null
         }
         if(reason!=null){status=reason;return}
-        stopRequested=false;observeOnly=true;observeWithTrace=systemTrace;scenariosOnly=false;running=true
+        stopRequested=false;observeOnly=true;observeWithTrace=systemTrace;scenariosOnly=false;progressiveScenarios=false;running=true
         status="Observing real playback and transitions"
         request++;app.layoutSheetOpen=false;app.chromeVisible=false
     }
@@ -734,6 +739,38 @@ internal object PlanRProductionBenchmark {
         }
     }
 
+    /** Focused suite: real source/decoder actions, no extra player or global
+     * network changes. Keep the matrix loop out of the ART-heavy coordinator. */
+    private suspend fun runProgressiveMatrix(app:AppState,context:Context,trial:PlanRProduction.Trial,
+        channels:List<Channel>,anchor:Long,overlay:PlanRScenarioSchedule.Overlay,
+        rows:JSONArray,reported:MutableSet<String>,actions:JSONArray,guard:()->Unit,
+        select:suspend(List<Channel>,String)->Unit,coldSelect:suspend(List<Channel>,String)->Unit,
+        coldSingle:suspend(Long)->Unit,seek:suspend(Long,String)->Unit,networkFault:suspend(Long)->Unit){
+        for(count in PlanRScenarioSchedule.counts){
+            val cell=PlanRScenarioSchedule.Cell(count,overlay)
+            val row=JSONObject().put("cell",cell.id).put("feeds",count)
+                .put("map",overlay.map).put("tower",overlay.tower)
+            var outcome="INCOMPLETE"
+            try{
+                guard()
+                if(channels.size<count){outcome="INAPPLICABLE_CHANNELS";continue}
+                if(count>1){
+                    select(channels.take(1),"REMOVE_TO_ONE_BEFORE_COLD_$count")
+                    seek(anchor,"COLD_ANCHOR_$count")
+                    coldSelect(channels.take(count),"COLD_COMPOSITION_$count")
+                }else coldSingle(anchor)
+                seek((anchor+30_000L).coerceAtMost(app.durationMs-1L),"SEEK_FORWARD_$count")
+                seek(anchor,"SEEK_BACKWARD_$count")
+                outcome=observeScenarioWindow(app,context,trial,cell,row,guard)
+            }finally{rows.put(row.put("result",outcome));reported.add(cell.id)}
+        }
+        if(channels.size>=4){
+            select(channels.take(4),"REMOVE_TO_FOUR")
+            networkFault((anchor+75_000L).coerceAtMost(app.durationMs-1L))
+        }else actions.put(JSONObject().put("action","CONTROLLED_MEDIA_INTERRUPTION").put("result","INAPPLICABLE_CHANNELS"))
+        select(channels.take(1),"REMOVE_TO_ONE")
+    }
+
     private suspend fun executeScenarios(app:AppState,view:View){
         val context=view.context.applicationContext
         val run=SystemClock.elapsedRealtime()
@@ -748,16 +785,25 @@ internal object PlanRProductionBenchmark {
         fun configurationNow()=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform).joinToString("|")
+        val progressive=progressiveScenarios
+        val selectedOverlay=PlanRScenarioSchedule.Overlay("PROGRESSIVE",originalVisual.second!=MapMode.OFF,originalVisual.third)
+        val plannedCells=if(progressive)PlanRScenarioSchedule.counts.map{PlanRScenarioSchedule.Cell(it,selectedOverlay)}
+            else PlanRScenarioSchedule.cells
         val rows=JSONArray()
         val actions=JSONArray()
         val reported=mutableSetOf<String>()
-        val report=JSONObject().put("schema",3).put("kind","REAL_LOCAL_SCENARIO_MATRIX")
+        val report=JSONObject().put("schema",3).put("kind",if(progressive)"REAL_PROGRESSIVE_PLAYBACK_SUITE" else "REAL_LOCAL_SCENARIO_MATRIX")
             .put("run",run).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
             .put("tv",app.isTv).put("windowMs",WINDOW_MS).put("cells",rows).put("actions",actions)
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
-        val trial=PlanRProduction.select(PlanRProductionProfile.STANDARD)
+        val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
+        val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
+        val startingNetwork=if(progressive)PlanSProgressiveNetwork.observe(context)else null
+        report.put("profile",trial.profile.name)
+        if(startingNetwork!=null)report.put("networkAtStart",startingNetwork.json())
         var result="COMPLETE"
         var restored=false
+        var nextNetworkCheck=0L
         var expected=app.tiles.map{it.channel}.toSet()
         var alternateSelection:Set<Channel>?=null
         var visual=originalVisual
@@ -784,6 +830,12 @@ internal object PlanRProductionBenchmark {
                     throw Stopped("User changed a saved feed quality")
                 persistentQuality[label]=choice
             }
+            val now=SystemClock.elapsedRealtime()
+            if(startingNetwork!=null && now>=nextNetworkCheck){
+                nextNetworkCheck=now+1_000L
+                if(PlanSProgressiveNetwork.observe(context)!=startingNetwork)
+                    throw Stopped("Active network changed; run the suite separately on the new network")
+            }
             app.chromeVisible=false
         }
         suspend fun await(description:String,limit:Long=60_000L,predicate:()->Boolean){
@@ -806,6 +858,7 @@ internal object PlanRProductionBenchmark {
             val start=SystemClock.elapsedRealtime()
             val intentNs=System.nanoTime()
             val before=app.planRObservationFields()
+            val beforeProgressive=diagnosticRun?.snapshot()
             val beforeOwner=app.benchmarkPlaybackOwner
             val traceCookie=++actionTraceCookie
             val traceName="PitwallPlanS:$name"
@@ -846,7 +899,9 @@ internal object PlanRProductionBenchmark {
                     .put("resumeMeasurement",if(resumeDispatch != null) "PLAYBACK_READINESS_NOT_NEW_FRAME" else JSONObject.NULL)
                     .put("physicalPresentation",if(exactNewPresentation) "EXACT_NEW_CODEC_EGL_TIMESTAMP_NOT_SCANOUT_SENSOR" else "UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
                     .put("intentToObservedEglPresentationMs",if(exactNewPresentation)(presentedNs-intentNs)/1_000_000.0 else JSONObject.NULL)
-                    .put("before",before).put("after",after))
+                    .put("before",before).put("after",after)
+                    .put("progressiveBefore",beforeProgressive?:JSONObject.NULL)
+                    .put("progressiveAfter",diagnosticRun?.snapshot()?:JSONObject.NULL))
             }
         }
         suspend fun select(channels:List<Channel>,name:String){
@@ -866,6 +921,43 @@ internal object PlanRProductionBenchmark {
                          else app.planRHostGeneration>priorGeneration)
                 }
                 expected=channels.toSet();alternateSelection=null
+            }
+        }
+        suspend fun coldSingle(target:Long){
+            action("COLD_SINGLE_RESTART"){
+                val owner=checkNotNull(app.benchmarkPlaybackOwner)
+                val serial=owner.planRFirstFrameSerial
+                val started=SystemClock.elapsedRealtime()
+                ownSeek=true
+                try{
+                    check(app.restartPlanRPlayback(target)){"Single-feed restart not admitted"}
+                    await("New single-feed frame not observed"){
+                        app.benchmarkPlaybackOwner===owner &&
+                            owner.planRFirstFrameSerial>serial && owner.planRFirstFrameAtMs>=started &&
+                            app.planRScenarioPlaybackReady(1) &&
+                            app.castFramePositionMs in (target-1_000L)..(target+10_000L)
+                    }
+                }finally{seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
+            }
+        }
+        suspend fun coldSelect(channels:List<Channel>,name:String){
+            action(name){
+                val generation=app.planRHostGeneration
+                val started=SystemClock.elapsedRealtime()
+                app.togglePlay();expectedPlaying=false;pausedByRunner=true
+                await("Source clock not paused",10_000L){app.benchmarkPlaybackOwner?.player?.isPlaying==false}
+                alternateSelection=channels.toSet()
+                check(app.planRScenarioSelect(checkNotNull(contentId),channels)){"Cold selection not admitted"}
+                await("Stationary composition was not installed"){
+                    app.tiles.map{it.channel}.toSet()==alternateSelection &&
+                        !app.planRPreparationActive && app.planRHostGeneration>generation
+                }
+                expected=channels.toSet();alternateSelection=null
+                app.togglePlay();expectedPlaying=true;pausedByRunner=false
+                await("Cold composition did not render"){
+                    app.planRScenarioPlaybackReady(channels.size) &&
+                        (app.benchmarkPlaybackOwner?.planRFirstFrameAtMs?:-1L)>=started
+                }
             }
         }
         suspend fun visuals(next:Triple<LayoutMode,MapMode,Boolean>,name:String){
@@ -895,6 +987,31 @@ internal object PlanRProductionBenchmark {
                             app.castFramePositionMs in (target-1_000L)..(target+10_000L)
                     }
                 }finally{seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
+            }
+        }
+        suspend fun networkFault(target:Long){
+            val fault=checkNotNull(diagnosticRun).fault
+            fault.arm()
+            try{
+                seek(target,"CONTROLLED_MEDIA_INTERRUPTION_SEEK")
+                val deadline=SystemClock.elapsedRealtime()+15_000L
+                while(SystemClock.elapsedRealtime()<deadline && !fault.snapshot().retryVerified){
+                    guard();delay(100L)
+                }
+                if(fault.snapshot().retryVerified)
+                    await("Playback not ready after verified parent retry",20_000L){
+                        app.planRScenarioPlaybackReady(expected.size)
+                    }
+            }finally{
+                fault.disarm()
+                val proof=fault.snapshot()
+                actions.put(JSONObject().put("action","CONTROLLED_MEDIA_INTERRUPTION")
+                    .put("result",when{
+                        !proof.thrown->"NOT_EXERCISED_NO_ELIGIBLE_PREFIX"
+                        proof.retryVerified && proof.earlyRead && app.planRScenarioPlaybackReady(expected.size)->"VERIFIED_RETRY_AND_PLAYBACK_READY"
+                        proof.retryVerified && !proof.earlyRead->"RETRY_VERIFIED_PREFIX_NOT_READ"
+                        else->"UNVERIFIED_RECOVERY"
+                    }).put("fault",proof.json()).put("scope","APP_MEDIA_READ_TIMEOUT_NOT_RADIO_OUTAGE"))
             }
         }
         suspend fun resume(){
@@ -955,7 +1072,9 @@ internal object PlanRProductionBenchmark {
             val anchor=minOf(originalPosition,(app.durationMs-90_000L).coerceAtLeast(0L))
             report.put("anchorMs",anchor)
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
-            runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
+            if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
+                rows,reported,actions,::guard,::select,::coldSelect,::coldSingle,::seek,::networkFault)
+            else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
             seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
@@ -970,14 +1089,31 @@ internal object PlanRProductionBenchmark {
             if(pausedByRunner&&!app.playing&&app.tiles.map{it.channel}.toSet()==expected&&
                 Triple(app.layoutMode,app.mapMode,app.towerOpen)==visual&&configurationNow()==configuration)
                 runCatching{app.togglePlay()}
+            diagnosticRun?.let{PlanSProgressiveDiagnostics.end(it)}
             PlanRProduction.reset();PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
-            PlanRScenarioSchedule.cells.filter{it.id !in reported}.forEach{
+            plannedCells.filter{it.id !in reported}.forEach{
                 rows.put(JSONObject().put("cell",it.id).put("feeds",it.count).put("result","NOT_RUN").put("reason",result))
             }
             report.put("result",result).put("restoredOriginalSelectionAndVisualMode",restored)
                 .put("networkCumulative",trial.snapshot())
-            running=false;stopRequested=false;scenariosOnly=false
-            status="Scenario matrix $result"+if(restored)"" else " · current selection retained"
+            if(progressive){
+                val evidence=checkNotNull(diagnosticRun).snapshot()
+                report.put("networkAtEnd",PlanSProgressiveNetwork.observe(context).json())
+                    .put("actualRadioSwitch","USER_REQUIRED_FOR_SECOND_NETWORK")
+                    .put("progressiveEvidence",evidence)
+                    .put("earlyPresentationQualification",when{
+                        evidence.optLong("renderBeforeParent")>0->"OBSERVED_MEDIA3_CALLBACK_BEFORE_PARENT"
+                        evidence.optLong("renderAfterParent")>0->"OBSERVED_CALLBACK_AFTER_PARENT"
+                        else->"NOT_OBSERVED"
+                    }).put("recoveryQualification",when{
+                        diagnosticRun.fault.snapshot().retryVerified && diagnosticRun.fault.snapshot().earlyRead->"EXACT_PARENT_RETRY_PROVED"
+                        diagnosticRun.fault.snapshot().thrown->"UNVERIFIED"
+                        else->"NOT_EXERCISED"
+                    })
+            }
+            running=false;stopRequested=false;scenariosOnly=false;progressiveScenarios=false
+            if(progressive)profile=PlanRProductionProfile.STANDARD
+            status=(if(progressive)"Progressive test " else "Scenario matrix ")+result+if(restored)"" else " · current selection retained"
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             withContext(NonCancellable+Dispatchers.IO){
                 val saved=runCatching{save(context,run,report)}.isSuccess
