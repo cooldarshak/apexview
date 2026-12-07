@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayRetainedDrawingTest {
+    @Test fun retainedProducerSkipsOnlyRedundantHighRefreshWakeups(){
+        val frame=1_000_000_000L
+        assertEquals(9L,overlayProducerRearmDelayMs(frame,frame,frame,0,false))
+        assertEquals(0L,overlayProducerRearmDelayMs(frame,frame,frame+10_000_000L,0,false))
+        assertEquals(0L,overlayProducerRearmDelayMs(frame,frame-8_333_333L,frame,0,false))
+        assertEquals(0L,overlayProducerRearmDelayMs(frame,frame,frame,0,true))
+        assertEquals(48L,overlayProducerRearmDelayMs(frame,frame,frame,4,true))
+    }
     @Test fun pausedCoordinateCorrectionAndInvalidPositionRecoverWithoutStaleMarker() {
         val motion = MapDotMotion()
         motion.beginFrame(1000L)

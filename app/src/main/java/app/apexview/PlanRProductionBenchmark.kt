@@ -293,6 +293,7 @@ internal object PlanRProductionBenchmark {
         var baselineRoute:String?=null
         var baselineQualified=false
         var completedProfiles=0
+        var qualifiedProfiles=0
         try{
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
@@ -507,9 +508,10 @@ internal object PlanRProductionBenchmark {
                     row.put("transitionStatus","COMPLETED")
                         .put("afterSeekResumeNetwork",trial.snapshot())
                     if(mode==PlanRProductionProfile.STANDARD)
-                        baselineQualified=result=="MEASURED"||result=="MEASURED_STARTUP_ONLY"
+                        baselineQualified=result=="MEASURED"
                     publish(row.put("result",result))
                     completedProfiles++
+                    if(result.startsWith("MEASURED"))qualifiedProfiles++
                 }catch(error:Exception){
                     val incompleteOverlays=overlayWindow?.let{PlanROverlayEvidence.end(it)}
                     overlayWindow=null
@@ -548,6 +550,7 @@ internal object PlanRProductionBenchmark {
             }
             completedNormally=true
             if(completedProfiles<modes.size)finish="COMPLETE_WITH_UNAVAILABLE_OR_INCOMPLETE_PROFILES"
+            else if(qualifiedProfiles<modes.size)finish="COMPLETE_WITH_UNQUALIFIED_PROFILES"
         }catch(stopped:Stopped){finish="PARTIAL: "+stopped.message.orEmpty()}
         catch(cancelled:CancellationException){finish="CANCELLED";throw cancelled}
         catch(error:Exception){finish="PARTIAL: "+(if(error is Stopped)error.message else error.javaClass.simpleName).orEmpty()}
@@ -561,6 +564,7 @@ internal object PlanRProductionBenchmark {
             }
             report.put("result",finish).put("requestedProfiles",modes.size).put("reportedProfiles",rows.length())
                 .put("completedPlaybackAndTransitions",completedProfiles)
+                .put("qualifiedEvidenceProfiles",qualifiedProfiles)
             status=finish
             DiagnosticLogs.append(context,"PLAN_R_PROD_END run=$runId result=$finish stages=${rows.length()}")
             withContext(NonCancellable+Dispatchers.IO){

@@ -113,6 +113,15 @@ internal fun overlayDrawRearmDelayMs(frameNanos: Long, nowNanos: Long): Long {
     return ((9_000_000L - elapsed).coerceAtLeast(0L) + 999_999L) / 1_000_000L
 }
 
+/** Retained producer rearm uses the existing 60 Hz motion gate. Dirty
+ * source revisions wake independently; stationary/incomplete scenes retain
+ * the bounded retry interval. No new frame is dropped or duplicated here. */
+internal fun overlayProducerRearmDelayMs(frameNanos:Long,lastBuiltNs:Long,nowNanos:Long,stationaryFrames:Int,dirty:Boolean):Long = when {
+    stationaryFrames>=4 -> 48L
+    dirty || lastBuiltNs!=frameNanos -> 0L
+    else -> overlayDrawRearmDelayMs(frameNanos,nowNanos)
+}
+
 /**
  * The caller MUST pass the State itself to Canvas; only the Canvas draw lambda
  * reads .value. This schedules draw invalidation rather than recomposition.

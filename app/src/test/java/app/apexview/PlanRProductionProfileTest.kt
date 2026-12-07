@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanRProductionProfileTest {
+    @Test fun allFifteenProfilesRemainExplicitAndProgressiveIsNotFiniteOnly(){
+        assertEquals(15,PlanRProductionProfile.entries.size)
+        assertEquals(setOf(PlanRProductionProfile.NO_PREFETCH,PlanRProductionProfile.NO_REUSE,
+            PlanRProductionProfile.SOURCE_ORDER,PlanRProductionProfile.FULL_RUST_PROOF,
+            PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4),
+            PlanRProductionProfile.entries.filter{it.requiresFiniteClear}.toSet())
+        assertFalse(PlanRProductionProfile.PROGRESSIVE_NATIVE.requiresFiniteClear)
+        assertFalse(PlanRProductionProfile.NO_EARLY_INSPECTION.requiresFiniteClear)
+    }
     @Test fun transportTrialIsBoundToExactSourceOwner(){
         try {
             val first=PlanRProduction.select(PlanRProductionProfile.HTTP1)
@@ -17,7 +26,7 @@ class PlanRProductionProfileTest {
         }finally{PlanRProduction.reset()}
     }
     @Test fun onlyBeforeRequestAdmissionErrorsPermitOrdinaryFallback(){
-        for(code in -7L..0L)assertEquals(code == -4L || code == -7L,PlanRProduction.canUseNativeAdmissionFallback(code))
+        for(code in -8L..0L)assertEquals(code == -4L || code == -7L,PlanRProduction.canUseNativeAdmissionFallback(code))
     }
     @Test fun rustAndAndroidTransportProfilesAreDistinct(){
         val rust=PlanRProductionProfile.entries.filter{it.rustProtocol>0}

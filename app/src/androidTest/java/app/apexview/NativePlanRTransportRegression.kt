@@ -44,8 +44,11 @@ internal object NativePlanRTransportRegression {
                         // Clear any test-owned interrupt, then ensure the
                         // helper cannot interrupt later tests.
                         Thread.interrupted()
-                        canceller.join(2000)
+                        // The owner interrupt can race the first clear; join
+                        // again once if necessary, always with a bounded wait.
+                        try{canceller.join(2000)}catch(_:InterruptedException){canceller.join(2000)}
                         Thread.interrupted()
+                        assertTrue(!canceller.isAlive)
                     }
                 }
                 NativePlanRMediaSource.retire()

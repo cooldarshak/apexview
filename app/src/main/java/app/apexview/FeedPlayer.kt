@@ -505,6 +505,8 @@ class FeedPlayer(
         // remain in use. Old asynchronous opens cannot adopt the new profile.
         player.stop()
         firstFrameRendered=false;error=null;problem=null
+        if(!player.isCurrentMediaItemLive&&archiveVodSession==null)fit.fastStart=true
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         player.setMediaSource(directSources().createMediaSource(originalMediaItem),positionMs.coerceAtLeast(0L))
         player.prepare()
         player.playWhenReady=true

@@ -290,7 +290,8 @@ internal class OverlayFrameTicker(private val view: View,
             Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED owner=$owner", error)
             detach(); failure()
         } finally {
-            if (attached) schedule(if (unchangedFrames >= 4) 48L else 0L)
+            if (attached) schedule(overlayProducerRearmDelayMs(frameTimeNanos,lastFrameNs,
+                System.nanoTime(),unchangedFrames,dirty))
         }
     }
 }
