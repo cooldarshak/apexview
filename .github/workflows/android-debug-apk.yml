@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "plan-j-release: routine tested debug APK; plan-j-mobile: exhaustive nonpublishing regression; other values: Plan I research"
         type: choice
-        options: [none, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, plan-s-device-diagnostic, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -76,7 +76,7 @@ concurrency:
 jobs:
   validate_repair_dispatch:
     name: Validate targeted repair dispatch contract
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.rust_research_tier == 'repair')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.rust_research_tier == 'repair')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -101,7 +101,7 @@ jobs:
   m75_host_proof:
     needs: [campaign_validate]
     name: M75 isolated native stitching proof (no APK)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m75_reused != 'true')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m75_reused != 'true')) ) }}
     runs-on: ubuntu-24.04
     # A cold upstream encoder build consumed 15+ minutes in Build 1000.
     # Keep a bounded infrastructure watchdog, separate from device endurance.
@@ -192,7 +192,7 @@ jobs:
   m66_allocator_proof:
     needs: [campaign_validate]
     name: M66 exact Media3 allocator proof (no APK)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m66_reused != 'true')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.m66_reused != 'true')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -234,7 +234,7 @@ jobs:
           if-no-files-found: warn
 
   plan_r_progressive_native_proof:
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && inputs.rust_feed_matrix_proof == false && inputs.rust_adaptive_proof == false && (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && !inputs.resume_run_id }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && inputs.rust_feed_matrix_proof == false && inputs.rust_adaptive_proof == false && (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && !inputs.resume_run_id }}
     name: Native progressive clear-CMAF unit proof
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -250,7 +250,7 @@ jobs:
 
   android_unit_proof:
     name: Android JVM boundary verification (no APK)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (github.event_name == 'workflow_dispatch' && inputs.android_unit_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -394,7 +394,7 @@ jobs:
   native_kernel_checks:
     needs: [campaign_validate]
     name: Native kernel, host regression and browser validation
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || needs.campaign_validate.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.host_proof_only != true && inputs.android_unit_proof_only != true))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || needs.campaign_validate.result == 'success') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -460,7 +460,7 @@ jobs:
 
   build:
     needs: [campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused != 'true')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && ((github.event_name != 'workflow_dispatch' || (inputs.host_proof_only != true && inputs.android_unit_proof_only != true)) && (inputs.android_emulator_proof_only != true || github.ref == 'refs/heads/feature/architecture-g-rust-stitching')))) && (!(inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused != 'true')) ) }}
     name: Test and build debug APK
     runs-on: ubuntu-24.04
     env:
@@ -1353,7 +1353,7 @@ jobs:
   g0_critical:
     name: Critical correctness ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1458,7 +1458,7 @@ jobs:
   g0_soak:
     name: Route ownership soak ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && (needs.build.outputs.has_soak || needs.campaign_validate.outputs.has_soak) == 'true'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && (needs.build.outputs.has_soak || needs.campaign_validate.outputs.has_soak) == 'true'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1563,7 +1563,7 @@ jobs:
   g0_emulator:
     name: G.0 worker ${{ matrix.id }}
     needs: [build, native_kernel_checks, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && inputs.rust_research_tier != 'repair'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (((!inputs.plan_i_phase || inputs.plan_i_phase == 'none') || ((inputs.plan_i_phase == 'campaign' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && inputs.android_emulator_proof_only == true && inputs.rust_feed_matrix_proof == true && inputs.rust_adaptive_proof == false && inputs.hud_deep_proof == false && inputs.host_proof_only == false && inputs.android_unit_proof_only == false && !inputs.resume_run_id && inputs.android_test_layout == 'parallel' && inputs.rust_research_tier == 'focused' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) && (!inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.native_kernel_checks.result == 'success' && inputs.rust_research_tier != 'repair'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.android_test_layout == 'parallel' && 60 || 330 }}
     strategy:
@@ -1657,7 +1657,7 @@ jobs:
   rust_feed_matrix:
     name: Rust feeds ${{ matrix.id }}
     needs: [build, g0_critical]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.rust_research_tier == 'exhaustive' && 120 || 90 }}
     strategy:
@@ -1738,7 +1738,7 @@ jobs:
 
   rust_feed_report:
     needs: [build, g0_critical, rust_feed_matrix]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !inputs.resume_run_id && (needs.g0_critical.result == 'success' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !inputs.resume_run_id && (needs.g0_critical.result == 'success' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1777,7 +1777,7 @@ jobs:
 
   resume_prepare:
     name: Validate and restore original research evidence
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (github.event_name == 'workflow_dispatch' && inputs.resume_run_id != '') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (github.event_name == 'workflow_dispatch' && inputs.resume_run_id != '') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -1855,7 +1855,7 @@ jobs:
   resume_screen:
     name: Resume failed Rust shards ${{ matrix.id }}
     needs: [resume_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (inputs.resume_run_id != '' && needs.resume_prepare.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (inputs.resume_run_id != '' && needs.resume_prepare.result == 'success') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -1931,7 +1931,7 @@ jobs:
   resume_report:
     name: Merge original and repaired Rust screen evidence
     needs: [resume_prepare, resume_screen]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && inputs.resume_run_id != '' && needs.resume_prepare.result == 'success' && needs.resume_screen.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && inputs.resume_run_id != '' && needs.resume_prepare.result == 'success' && needs.resume_screen.result == 'success') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1960,7 +1960,7 @@ jobs:
   rust_adaptive_select:
     name: Select matched active Rust candidates
     needs: [rust_feed_report, resume_prepare, resume_report]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && ((!inputs.resume_run_id && needs.rust_feed_report.result == 'success') || (inputs.resume_run_id && needs.resume_report.result == 'success'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && ((!inputs.resume_run_id && needs.rust_feed_report.result == 'success') || (inputs.resume_run_id && needs.resume_report.result == 'success'))) ) }}
     runs-on: ubuntu-24.04
     env:
       TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
@@ -1991,7 +1991,7 @@ jobs:
   rust_adaptive_matrix:
     name: Rust selected repeat ${{ matrix.id }}
     needs: [build, rust_adaptive_select, resume_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true') ) }}
     runs-on: ubuntu-24.04
     env:
       TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
@@ -2072,7 +2072,7 @@ jobs:
   rust_adaptive_report:
     name: Verify selected full-duration Rust comparisons
     needs: [rust_adaptive_select, rust_adaptive_matrix, resume_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && needs.rust_adaptive_select.result == 'success' && needs.rust_adaptive_select.outputs.has_candidates == 'true') ) }}
     runs-on: ubuntu-24.04
     env:
       TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
@@ -2102,7 +2102,7 @@ jobs:
   rust_endurance_select:
     name: Select sustained Rust comparisons
     needs: [rust_adaptive_report, resume_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_adaptive_report.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && inputs.rust_adaptive_proof == true && inputs.rust_feed_matrix_proof == true && inputs.rust_research_tier != 'exhaustive' && inputs.rust_research_tier != 'repair' && needs.rust_adaptive_report.result == 'success') ) }}
     runs-on: ubuntu-24.04
     env:
       TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
@@ -2137,7 +2137,7 @@ jobs:
   rust_endurance_matrix:
     name: Rust sustained proof ${{ matrix.id }}
     needs: [build, rust_endurance_select, resume_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !cancelled() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true') ) }}
     runs-on: ubuntu-24.04
     env:
       TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
@@ -2218,7 +2218,7 @@ jobs:
   rust_endurance_report:
     name: Verify sustained Rust comparisons
     needs: [rust_endurance_select, rust_endurance_matrix, rust_adaptive_report, rust_feed_report, resume_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && needs.rust_endurance_select.result == 'success' && needs.rust_endurance_select.outputs.has_candidates == 'true') ) }}
     runs-on: ubuntu-24.04
     env:
       TESTED_SOURCE: ${{ inputs.resume_run_id && needs.resume_prepare.outputs.source || github.sha }}
@@ -2268,7 +2268,7 @@ jobs:
   hud_thermal:
     name: HUD thermal ${{ matrix.id }}
     needs: [build, native_kernel_checks]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.native_kernel_checks.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     # A thermal execution part is one matched 20-minute pair, never two
     # consecutive pairs. Bound infrastructure without shortening any trial.
@@ -2351,7 +2351,7 @@ jobs:
 
   hud_select:
     needs: [build, g0_critical, g0_soak, g0_emulator]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching')) ) }}
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -2375,7 +2375,7 @@ jobs:
 
   hud_deep:
     needs: [build, hud_select]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.hud_select.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.hud_deep_proof == true && inputs.android_emulator_proof_only == true && needs.hud_select.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     # A thermal execution part is one matched 20-minute pair, never two
     # consecutive pairs. Bound infrastructure without shortening any trial.
@@ -2458,7 +2458,7 @@ jobs:
   g0_publish:
     name: ${{ inputs.rust_research_tier == 'repair' && 'Targeted CI repair evidence gate' || 'G.0 final APK publication gate' }}
     needs: [validate_repair_dispatch, build, g0_critical, g0_soak, g0_emulator, native_kernel_checks, m75_host_proof, m66_allocator_proof, hud_thermal, hud_select, hud_deep, rust_feed_matrix, rust_feed_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !inputs.resume_run_id && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2658,7 +2658,7 @@ jobs:
   resume_final:
     name: Complete original-source continuation research gate
     needs: [resume_prepare, resume_screen, resume_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && github.event_name == 'workflow_dispatch' && inputs.resume_run_id != '') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && github.event_name == 'workflow_dispatch' && inputs.resume_run_id != '') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2720,7 +2720,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2783,7 +2783,7 @@ jobs:
   plan_i_execute:
     name: Plan I delta ${{ matrix.id }}
     needs: [plan_i_prepare]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( needs.plan_i_prepare.result == 'success' ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( needs.plan_i_prepare.result == 'success' ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -2868,7 +2868,7 @@ jobs:
   plan_i_report:
     name: Plan I exact inventory, raw stage metrics and unresolved gates
     needs: [plan_i_prepare, plan_i_execute]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.plan_i_prepare.result == 'success' ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.plan_i_prepare.result == 'success' ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -2906,7 +2906,7 @@ jobs:
 
   campaign_validate:
     name: Plan I campaign admission (no release)
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -2992,7 +2992,7 @@ jobs:
   campaign_history:
     name: Plan I original evidence recovery (no APK)
     needs: [campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( false ) }} # Focus uses the sealed Build 1027 historical report.
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( false ) }} # Focus uses the sealed Build 1027 historical report.
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -3013,7 +3013,7 @@ jobs:
   campaign_prepare:
     name: Plan I fresh APK and sealed complete campaign
     needs: [campaign_validate, build, g0_critical]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) && ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) && ((inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-pilot' || inputs.plan_i_phase == 'campaign-tranche' || (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release'))) && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || (needs.campaign_validate.result == 'success' && needs.campaign_validate.outputs.apk_reused == 'true')) && needs.g0_critical.result == 'success') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -3078,7 +3078,7 @@ jobs:
   campaign_priority_tv:
     name: Plan I priority_tv ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_tv == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_tv == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
@@ -3177,7 +3177,7 @@ jobs:
   campaign_priority_phone:
     name: Plan I priority_phone ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_phone == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_priority_phone == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
@@ -3276,7 +3276,7 @@ jobs:
   campaign_breadth:
     name: Plan I breadth ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_breadth == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_breadth == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 40 || 150 }}
     strategy:
@@ -3375,7 +3375,7 @@ jobs:
   campaign_repeat:
     name: Plan I repeat ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_repeat == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_repeat == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
@@ -3474,7 +3474,7 @@ jobs:
   campaign_endurance:
     name: Plan I endurance ${{ matrix.id }}
     needs: [build, campaign_prepare, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_endurance == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign' || inputs.plan_i_phase == 'campaign-tranche') && needs.campaign_prepare.result == 'success' && (inputs.plan_i_phase != 'campaign-tranche' || needs.campaign_prepare.outputs.has_endurance == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan_i_phase == 'campaign-tranche' && 25 || 150 }}
     strategy:
@@ -3573,7 +3573,7 @@ jobs:
   campaign_report:
     name: Plan I evidence and regression gate (no promotion)
     needs: [campaign_history, g0_critical, campaign_prepare, campaign_priority_tv, campaign_priority_phone, campaign_breadth, campaign_repeat, campaign_endurance, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof, campaign_validate]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.campaign_prepare.result == 'success' ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && needs.campaign_prepare.result == 'success' ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -3660,7 +3660,7 @@ jobs:
   plan_j_playback_matrix:
     name: Plan J actual playback / ${{ matrix.device }} / ${{ matrix.feeds }} feeds
     needs: [build, campaign_validate, native_kernel_checks]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && always() && !cancelled() && (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release') && needs.campaign_validate.result == 'success' && needs.native_kernel_checks.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && always() && !cancelled() && (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release') && needs.campaign_validate.result == 'success' && needs.native_kernel_checks.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -3727,7 +3727,7 @@ jobs:
   campaign_regression_report:
     name: ${{ inputs.plan_i_phase == 'plan-j-release' && 'Final APK regression and publication gate' || 'Plan I exact residual regression evidence (no promotion)' }}
     needs: [campaign_validate, native_kernel_checks, build, g0_critical, g0_emulator, g0_soak, m66_allocator_proof, m75_host_proof, plan_j_playback_matrix]
-    if: ${{ inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release')) && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( always() && !cancelled() && (inputs.plan_i_phase == 'campaign-regression' || (inputs.plan_i_phase == 'plan-j-mobile' || inputs.plan_i_phase == 'plan-j-release')) && needs.campaign_validate.result == 'success' && (needs.build.result == 'success' || needs.campaign_validate.outputs.apk_reused == 'true') ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -3906,3 +3906,32 @@ jobs:
             ${{ runner.temp }}/focus-recovery/four-feed-decision.json
           if-no-files-found: error
           retention-days: 90
+
+  plan_s_device_diagnostic:
+    name: Publish existing exact APK for physical diagnostics (not full release)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify original build, critical gates, route soak and complete actual playback matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          ORIGINAL_RUN: ${{ inputs.resume_run_id }}
+        run: python3 scripts/plan_s_diagnostic_publish.py "$ORIGINAL_RUN" "$RUNNER_TEMP/plan-s-diagnostic"
+      - name: Publish explicitly diagnostic-only signed APK and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-plan-s-physical-diagnostic-apk-NOT-RELEASE
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/plan-s-diagnostic/provenance.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record deferred performance qualification
+        run: |
+          echo 'Physical diagnostic APK only: exact previous APK, native/host, correctness, route soak and full actual playback matrix verified. G0 performance gate is NOT waived for release; physical acceptance is pending.' >> "$GITHUB_STEP_SUMMARY"
