@@ -78,10 +78,14 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
                          "generate_hevc_fixtures.py", "verify_architecture_g0_apk.sh",
                          "cargo test --locked", "cargo clippy --locked", "feasibility_bench"):
             self.assertIn(required,wf)
-        normal, layout = wf.split("\n  plan_s_layout_diagnostic:\n", 1)
+        normal, layout_and_v = wf.split("\n  plan_s_layout_diagnostic:\n", 1)
+        layout, plan_v = layout_and_v.split("\n  plan_v_native:\n",1)
         cache_flags = "--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle"
         self.assertEqual(normal.count(cache_flags),2)
         self.assertEqual(layout.count(cache_flags),1)
+        self.assertEqual(plan_v.count(cache_flags),1)
+        self.assertIn("scripts/plan_v_phone_apk.py verify",plan_v)
+        self.assertIn("pitwall-plan-u-v-phone-candidate-NOT-RELEASE",plan_v)
         self.assertIn("scripts/plan_s_layout_diagnostic.py verify",layout)
         self.assertIn("pitwall-plan-s-player-layout-diagnostic-NOT-RELEASE",layout)
         self.assertIn("pitwall-kvazaar-v2-",wf)
@@ -114,7 +118,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
         jobs=wf.split("\njobs:\n",1)[1]
         self.assertEqual(re.findall(r"^  ([a-z0-9_]+):$", jobs, re.M),
-                         ["validate_repair_dispatch","m75_host_proof","m66_allocator_proof","plan_r_progressive_native_proof","android_unit_proof","native_kernel_checks","build","g0_critical","g0_soak","g0_emulator","rust_feed_matrix","rust_feed_report","resume_prepare","resume_screen","resume_report","rust_adaptive_select","rust_adaptive_matrix","rust_adaptive_report","rust_endurance_select","rust_endurance_matrix","rust_endurance_report","hud_thermal","hud_select","hud_deep","g0_publish","resume_final","plan_i_prepare","plan_i_execute","plan_i_report","campaign_validate","campaign_history","campaign_prepare","campaign_priority_tv","campaign_priority_phone","campaign_breadth","campaign_repeat","campaign_endurance","campaign_report","plan_j_playback_matrix","campaign_regression_report","focus_repair","focus_recovery","plan_s_device_diagnostic","plan_s_1126_repair_prepare","plan_s_1126_repair_workers","plan_s_1126_repair_performance","plan_s_1126_repair_diagnostic","plan_s_layout_diagnostic"])
+                         ["validate_repair_dispatch","m75_host_proof","m66_allocator_proof","plan_r_progressive_native_proof","android_unit_proof","native_kernel_checks","build","g0_critical","g0_soak","g0_emulator","rust_feed_matrix","rust_feed_report","resume_prepare","resume_screen","resume_report","rust_adaptive_select","rust_adaptive_matrix","rust_adaptive_report","rust_endurance_select","rust_endurance_matrix","rust_endurance_report","hud_thermal","hud_select","hud_deep","g0_publish","resume_final","plan_i_prepare","plan_i_execute","plan_i_report","campaign_validate","campaign_history","campaign_prepare","campaign_priority_tv","campaign_priority_phone","campaign_breadth","campaign_repeat","campaign_endurance","campaign_report","plan_j_playback_matrix","campaign_regression_report","focus_repair","focus_recovery","plan_s_device_diagnostic","plan_s_1126_repair_prepare","plan_s_1126_repair_workers","plan_s_1126_repair_performance","plan_s_1126_repair_diagnostic","plan_s_layout_diagnostic","plan_v_native","plan_v_host_regression","plan_v_inputs","plan_v_phone"])
         self.assertEqual(wf.count("name: Architecture G.0 host kernel and Android ABI feasibility"),1)
         self.assertEqual(wf.count("cargo clippy --locked --all-targets -- -D warnings"),1)
         self.assertEqual(wf.count("target/release/slice_bench "),1)

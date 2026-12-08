@@ -49,8 +49,9 @@ def expected_gates(mode, proof):
         family,scope=mode.split("-")
         return [gate("OverlayProductionComparisonAndroidTest",1,scope.upper(),family)]
     g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
-          gate("ArchitectureGBAndroidTest",15)]
-    sprite = gate("OverlaySpriteRendererAndroidTest",13)
+          gate("ArchitectureGBAndroidTest",15),
+          gate("NativePlanVTimingAndroidTest",2),gate("NativePlanVPrefixDigestAndroidTest",1)]
+    sprite = gate("OverlaySpriteRendererAndroidTest",19)
     tls = gate("PitwallTlsAndroidTest",2)
     plan_j = gate("PlanJProductionAndroidTest",7)
     if mode == "tls-only":
@@ -58,7 +59,7 @@ def expected_gates(mode, proof):
     integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,plan_j,
         gate("SurfaceDecoderSceneInstrumentationTest",2),gate("SingleDecoderSceneInstrumentationTest",1),
         gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",4),
-        gate("HudPanelParityAndroidTest",2),
+        gate("HudPanelParityAndroidTest",3),
         gate("ArchiveSegmentDeliveryAndroidTest",2),
         gate("HevcSingleDecoderInstrumentationTest",2),gate("HevcComposedPlaybackInstrumentationTest",1),
         gate("ArchiveStartupPlaybackAndroidTest",3),gate("BakedCastEncodedAvAndroidTest",1),

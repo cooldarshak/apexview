@@ -208,6 +208,22 @@ run_g0_gate() {
   adb logcat -d -s PitwallGB:I '*:S' >> "$gb_report"
   cat "$gb_report" >> "$report"
   cat "$gb_report"
+  local v_timing_report="${RUNNER_TEMP:?}/pitwall-v-timing-api-$sdk-instrumentation.txt"
+  if ! run_required_instrumentation \
+    app.apexview.tiled.NativePlanVTimingAndroidTest \
+    'OK (2 tests)' "$v_timing_report"; then
+    failed_gates+=("NativePlanVTimingAndroidTest")
+  fi
+  cat "$v_timing_report" >> "$report"
+  cat "$v_timing_report"
+  local v_digest_report="${RUNNER_TEMP:?}/pitwall-v-prefix-digest-api-$sdk-instrumentation.txt"
+  if ! run_required_instrumentation \
+    app.apexview.tiled.NativePlanVPrefixDigestAndroidTest \
+    'OK (1 test)' "$v_digest_report"; then
+    failed_gates+=("NativePlanVPrefixDigestAndroidTest")
+  fi
+  cat "$v_digest_report" >> "$report"
+  cat "$v_digest_report"
 }
 
 wait_for_android_services
@@ -263,7 +279,7 @@ run_overlay_comparison_gate() {
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.apexview.OverlaySpriteRendererAndroidTest \
-    'OK (13 tests)' "$overlay_comparison_report"; then
+    'OK (19 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
   cat "$overlay_comparison_report" >> "$report"
@@ -571,7 +587,7 @@ cat "$cast_report" >> "$report"
 panel_report="${RUNNER_TEMP:?}/pitwall-hud-panel-parity-instrumentation.txt"
 run_required_instrumentation \
   app.apexview.HudPanelParityAndroidTest \
-  'OK (2 tests)' "$panel_report" || failed_gates+=("HudPanelParityAndroidTest")
+  'OK (3 tests)' "$panel_report" || failed_gates+=("HudPanelParityAndroidTest")
 cat "$panel_report" >> "$report"
 
 # Independent Android-runtime coverage for archive delivery and memory ownership.

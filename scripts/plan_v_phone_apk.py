@@ -11,9 +11,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 
 import ci_resume as ci
+import architecture_g0_stage as stage
 from architecture_g0_stage import digest
 from architecture_g0_build_id import build_id
 from plan_s_layout_diagnostic import APK, certificates, require, version
@@ -31,6 +33,7 @@ FIXTURE_INPUTS = ("tools/generate_hevc_fixtures.py", "tools/generate_hevc_tile_f
                   "tools/validate_hevc_cmaf_grid.py", "tools/validate_hevc_output_parameters.py")
 REQUIRED_CLASSES = {
     "app.apexview.SelectionPresentationTraceTest", "app.apexview.HudPresentationProbeTest",
+    "app.apexview.PlanROverlayEvidenceTest", "app.apexview.PlanVOverlayComparisonTest","app.apexview.OverlayPerformanceProbeTest",
     "app.apexview.ViewerOutputTest", "app.apexview.PlanVTransportComparisonTest",
     "app.apexview.scene.ClearSceneOwnerReusePolicyTest", "app.apexview.scene.SceneAtlasFrameFenceTest",
     "app.apexview.scene.SceneCodecTimestampCorrelationTest", "app.apexview.tiled.NativePlanVGeometryTest",
@@ -63,6 +66,7 @@ def fixture_hash(data):
 
 def prepare(root, run_id):
     head = checkout()
+    staging_secret=os.environ.pop("STAGING_KEY_MATERIAL","")
     require(bool(re.fullmatch(r"[1-9][0-9]*", run_id)), "Expected numeric full regression run ID")
     repo = os.environ["GITHUB_REPOSITORY"]
     run = ci.api(f"repos/{repo}/actions/runs/{run_id}")
@@ -77,14 +81,11 @@ def prepare(root, run_id):
     for name, folder in (("apexview-hevc-output-parameter-validation", "media"),
                          ("plan-j-release-provenance", "release"),
                          ("apexview-custom-debug-apk", "prior"),
-                         ("apexview-hevc-single-decoder-instrumentation", "prior-tests"),
                          ("pitwall-apk-footprint-audit", "footprint")):
         evidence[name] = ci.download(repo, artifacts[name], root / folder)
     proof = ci.read(unique(root / "release", "plan-j-release.json"))
     prior = unique(root / "prior", "app-debug.apk")
-    prior_test = unique(root / "prior-tests", "app-debug-androidTest.apk")
     require(proof["sourceSha"] == base and proof["apkSha256"] == digest(prior)
-            and proof["testApkSha256"] == digest(prior_test)
             and proof["qualification"] == "CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE",
             "Baseline app and test APKs must match the successful full regression")
     # Exact canonical Swappy source/ABI proof, not inherited application Rust.
@@ -109,9 +110,23 @@ def prepare(root, run_id):
     # never evidence that the new Rust compositor already passed.
     video = unique(root / "media", "hevc_tizen_cmaf_grid.mp4")
     elementary = unique(root / "media", "tizen_grid_composed_2x1.hevc")
-    with zipfile.ZipFile(prior_test) as apk:
-        require(fixture_hash(apk.read("assets/hevc_tizen_cmaf_grid.mp4")) == digest(video),
-                "Marked fixture differs from previously exercised asset")
+    # Feature branch publication retains the harness only inside the
+    # encrypted exact-source stage, not a public instrument APK artefact.
+    stage_name = f"g0-encrypted-stage-{run_id}-{run['run_attempt']}"
+    with tempfile.TemporaryDirectory(prefix="plan-v-prior-harness-") as tmp:
+        temp=Path(tmp)
+        evidence[stage_name]=ci.download(repo,artifacts[stage_name],temp/"encrypted")
+        bundle=unique(temp/"encrypted","g0-stage.gpg")
+        require(digest(bundle)==proof["bundleSha256"],"Prior stage differs from tested regression bundle")
+        decrypted=temp/"stage.tar"
+        stage.crypt("unpack",bundle,decrypted,stage.derive(staging_secret,stage_name),temp/"gpg")
+        stage.unpack(temp/"unpacked",decrypted)
+        prior_test=unique(temp/"unpacked","app-debug-androidTest.apk")
+        prior_test_sha=digest(prior_test)
+        require(prior_test_sha==proof["testApkSha256"],"Baseline regression test APK differs from sealed harness")
+        with zipfile.ZipFile(prior_test) as apk:
+            require(fixture_hash(apk.read("assets/hevc_tizen_cmaf_grid.mp4")) == digest(video),
+                    "Marked fixture differs from previously exercised asset")
     for path in (video, elementary):
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "2",
                         "-i", str(path), "-map", "0:v:0", "-f", "null", "-"], check=True, timeout=90)
@@ -121,7 +136,7 @@ def prepare(root, run_id):
     for name in ("feed_a.hevc", "feed_b.hevc"):
         os.link(elementary, root / "metadata-test" / name)
     ci.dump(root / "candidate.json", dict(sourceSha=head, fixtureSourceSha=base, fixtureSourceRun=run_id,
-             priorApkSha256=digest(prior), priorTestApkSha256=digest(prior_test),
+             priorApkSha256=digest(prior), priorTestApkSha256=prior_test_sha,
              fixtureSha256={video.name: digest(video), elementary.name: digest(elementary)},
              swappySourceSha=base, swappyBytes=manifest["native"], reusedArtifacts=evidence,
              qualification="UNBUILT_PHYSICAL_CANDIDATE", fullReleaseMatrix="NOT_RUN", physicalAcceptance="PENDING"))
@@ -154,7 +169,7 @@ def checked_native(root):
     proof = ci.read(root / "native.json")
     require(proof["sourceSha"] == head and proof["nativeTree"] == ci.git("rev-parse", f"{head}:{RUST_ROOT}")
             and proof["freshRootCrate"] is True and proof["toolchain"] == "1.91.1"
-            and proof["ndk"] == "28.2.13676358" and set(proof["abis"]) == set(ABIS),
+            and proof["ndk"] == "28.2.13676358" and proof["platform"] == 29 and set(proof["abis"]) == set(ABIS),
             "Native artefact source or ABI inventory mismatch")
     for abi in ABIS:
         path = root / "abi" / abi / RUST_LIB
@@ -202,14 +217,14 @@ def verify(root, native):
     require(REQUIRED_CLASSES <= classes, "Required Plan V/U regression classes missing: " + str(REQUIRED_CLASSES-classes))
     count = test_count(reports)
     report = (root / "phone-tests.txt").read_text()
-    require(len(re.findall(r"(?m)^OK \(10 tests\)\s*$", report)) == 1 and
+    require(len(re.findall(r"(?m)^OK \(16 tests\)\s*$", report)) == 1 and
             not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed", report),
             "Marked one-decoder Android regression incomplete")
     proof.update(apkSha256=digest(APK), versionCode=code, nativeSourceSha=head,
                  nativeSourceRun=os.environ["GITHUB_RUN_ID"], testApkSha256=digest(test_apk),
                  rustNativeProof=native_proof, rustPackaged=rust, nativeLibraries=native_inventory(APK),
                  qualification="PLAN_U_V_PHONE_TEST_CANDIDATE_NOT_RELEASE", focusedJvmTestsPassed=count,
-                 markedEmulatorTests=10, nativeHostRegression="PASSED", physicalAcceptance="PENDING")
+                 markedEmulatorTests=16, nativeHostRegression="PASSED", physicalAcceptance="PENDING")
     ci.dump(root / "candidate.json", proof)
 
 

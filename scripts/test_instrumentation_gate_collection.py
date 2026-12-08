@@ -85,8 +85,8 @@ case "$*" in
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
       PlanJProductionAndroidTest) echo 'OK (7 tests)' ;;
-      SingleFeedRelayoutAndroidTest|ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HudPanelParityAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
-      ArchiveStartupPlaybackAndroidTest) echo 'OK (3 tests)' ;;
+      SingleFeedRelayoutAndroidTest|ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|NativePlanVTimingAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
+      ArchiveStartupPlaybackAndroidTest|HudPanelParityAndroidTest) echo 'OK (3 tests)' ;;
       BakedCastCaptureAndroidTest) echo 'OK (4 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;
@@ -330,7 +330,8 @@ exit 0
         result, calls = self.run_runner(["ArchitectureGAAndroidTest"], tls_only=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
-                                 "ArchitectureGBAndroidTest", "OverlaySpriteRendererAndroidTest",
+                                 "ArchitectureGBAndroidTest", "NativePlanVTimingAndroidTest",
+                                 "NativePlanVPrefixDigestAndroidTest", "OverlaySpriteRendererAndroidTest",
                                  "PlanJProductionAndroidTest", "PitwallTlsAndroidTest"])
         self.assertIn("Mandatory instrumentation failed: ArchitectureGAAndroidTest", result.stderr)
 
