@@ -821,7 +821,15 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(switch.index("withTimeoutOrNull(8_000L)"),switch.index("stopProtectedCompositionPresentation("))
         self.assertLess(switch.index('if(!ready)throw IOException("Replacement timeline is not ready; previous playback retained")'),switch.index("stopProtectedCompositionPresentation("))
         ingress=contents("app/src/main/java/app/apexview/scene/SceneDecoderIngress.kt")
-        self.assertIn("count = 0L; dispatching = true",ingress)
+        drain=ingress.split("private val drain = Runnable",1)[1].split("fun hasQueuedFrame",1)[0]
+        snapshot=drain.split("synchronized(lock) {",1)[1].split("if (batchCount != 0L)",1)[0]
+        for assignment in ("batchCount = count","batchFirst = first","batchLast = last","count = 0L","dispatching = true"):
+            self.assertIn(assignment,snapshot)
+        self.assertLess(snapshot.index("batchCount = count"),snapshot.index("count = 0L"))
+        self.assertLess(snapshot.index("count = 0L"),snapshot.index("dispatching = true"))
+        self.assertIn("consume(batchCount, batchFirst, batchLast)", drain)
+        self.assertIn("synchronized(lock) { dispatching = false }", drain)
+        self.assertNotIn("Triple(", drain)
         self.assertIn("count>0L||dispatching",ingress)
         latch=contents("app/src/main/java/app/apexview/scene/SceneAsyncTextureLatch.kt")
         discard=latch.split("fun discard()",1)[1].split("override fun close()",1)[0]
