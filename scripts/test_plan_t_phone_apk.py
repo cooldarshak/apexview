@@ -1,8 +1,9 @@
 import unittest
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from plan_t_phone_apk import ci, test_count, validate_inputs, validate_run
+from plan_t_phone_apk import ci, native_inventory, test_count, validate_inputs, validate_run
 
 WORKFLOW = """on:
   workflow_dispatch:
@@ -17,6 +18,15 @@ jobs:
 
 
 class CombinedApkTest(unittest.TestCase):
+    def test_native_inventory_rejects_missing_frame_pacing_backend(self):
+        with TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "test.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
+                    archive.writestr(f"lib/{abi}/libpitwall_g0.so", b"fixture")
+            with self.assertRaisesRegex(ValueError, "HUD ABI"):
+                native_inventory(apk)
+
     def test_native_dependency_and_compiler_changes_require_full_build(self):
         validate_inputs(["app/src/main/java/app/apexview/Viewer.kt", ci.WORKFLOW], WORKFLOW,
                         WORKFLOW.replace("run: assemble", "run: phone-tests"))

@@ -1,5 +1,6 @@
 """Build a phone candidate using native bytes from a verified full release."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,15 @@ from xml.etree import ElementTree
 import ci_resume as ci
 from architecture_g0_stage import digest
 from plan_s_layout_diagnostic import APK, certificates, libraries, require, version
+from stage_hud_swappy_jni import EXPECTED as HUD_LIBRARIES
+
+
+def native_inventory(apk):
+    with zipfile.ZipFile(apk) as archive:
+        names = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
+        required = set(libraries(apk)) | {"lib/" + path for path in HUD_LIBRARIES}
+        require(len(set(names)) == len(names) and required <= set(names), "Incomplete baseline native or HUD ABI set")
+        return {name: hashlib.sha256(archive.read(name)).hexdigest() for name in names}
 
 
 def validate_inputs(paths, old_workflow, current_workflow):
@@ -69,10 +79,11 @@ def prepare(root, run_id):
     require(proof["sourceSha"] == base and proof["apkSha256"] == digest(prior)
             and proof["qualification"] == "CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE",
             "Baseline APK must match the full release playback proof")
-    hashes = libraries(prior)
+    hashes = native_inventory(prior)
     with zipfile.ZipFile(prior) as archive:
-        for name in hashes:
-            target = root / "jni" / Path(name).relative_to("lib")
+        for name in set(libraries(prior)) | {"lib/" + path for path in HUD_LIBRARIES}:
+            directory = "hud-jni" if name.removeprefix("lib/") in HUD_LIBRARIES else "jni"
+            target = root / directory / Path(name).relative_to("lib")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(archive.read(name))
     ci.dump(root / "candidate.json", dict(sourceSha=head, nativeSourceSha=base, nativeSourceRun=run_id,
@@ -94,7 +105,7 @@ def test_count(directory):
 def verify(root):
     proof = ci.read(root / "candidate.json")
     prior = root / "prior/app-debug.apk"
-    require(libraries(APK) == proof["nativeLibraries"], "Native packaging mismatch")
+    require(native_inventory(APK) == proof["nativeLibraries"], "Native packaging mismatch")
     require(certificates(APK) == certificates(prior), "Candidate signer differs from installed release")
     package, code = version(APK)
     old_package, old_code = version(prior)

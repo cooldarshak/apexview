@@ -4264,6 +4264,8 @@ jobs:
           tests=()
           apk_tasks=(:app:assembleDebug)
           if [[ "$PHONE_PHASE" == plan-t-phone-apk ]]; then
+            export PITWALL_ENABLE_HUD_SWAPPY=1
+            export PITWALL_HUD_SWAPPY_JNI_DIR="$RUNNER_TEMP/layout-diagnostic/hud-jni"
             export APEXVIEW_HEVC_FIXTURE_DIR="$RUNNER_TEMP/layout-diagnostic/metadata-test"
             export APEXVIEW_HEVC_TILE_FIXTURE_DIR="$RUNNER_TEMP/phone-test-assets"
             mkdir -p "$APEXVIEW_HEVC_TILE_FIXTURE_DIR"
