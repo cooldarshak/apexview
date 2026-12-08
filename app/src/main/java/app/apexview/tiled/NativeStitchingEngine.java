@@ -139,9 +139,15 @@ public final class NativeStitchingEngine implements AutoCloseable {
     }
 
     private static volatile boolean libraryReady;
-    static synchronized void ensureLibraryLoaded() {
+    static void ensureLibraryLoaded() {
+        if (!libraryReady) loadAndVerifyLibrary();
+    }
+    private static synchronized void loadAndVerifyLibrary() {
         if (libraryReady) return;
         System.loadLibrary("pitwall_g0");
+        // This library cannot change ABI after successful process loading.
+        // Keep failure retryable, but avoid a monitor and JNI call on every
+        // subsequent fragment/metadata operation on the verified library.
         libraryReady = nativeAbi() == 2;
     }
     public static boolean isLibraryReady() { return libraryReady; }
@@ -168,15 +174,15 @@ public final class NativeStitchingEngine implements AutoCloseable {
     }
     static long allocateFragment(int size) {
         ensureLibraryLoaded();
-        return nativeAbi() == 2 ? nativeFragmentAllocate(size) : INVALID;
+        return libraryReady ? nativeFragmentAllocate(size) : INVALID;
     }
     static long allocateFragmentBounded(int size,long limit) {
         ensureLibraryLoaded();
-        return nativeAbi() == 2 ? nativeFragmentAllocateBounded(size,limit) : INVALID;
+        return libraryReady ? nativeFragmentAllocateBounded(size,limit) : INVALID;
     }
     static long allocateFragmentHeadroom(int size,long incremental) {
         ensureLibraryLoaded();
-        return nativeAbi() == 2 ? nativeFragmentAllocateHeadroom(size,incremental) : INVALID;
+        return libraryReady ? nativeFragmentAllocateHeadroom(size,incremental) : INVALID;
     }
     static ByteBuffer fragmentView(long id) { return nativeFragmentView(id); }
     static boolean fragmentMatches(ByteBuffer buffer, byte[] reference) {
@@ -200,7 +206,7 @@ public final class NativeStitchingEngine implements AutoCloseable {
                                                     int nalLengthSize, byte[][] spans, int[] ranges);
     static byte[] protectedInit(byte[] source, byte[] configuration, int[] layout) {
         ensureLibraryLoaded();
-        if (nativeAbi() != 2) return null;
+        if (!libraryReady) return null;
         return nativeProtectedInit(source, configuration, layout);
     }
     static boolean writeProtectedSample(ByteBuffer output, int size, int nalLengthSize,
@@ -208,7 +214,7 @@ public final class NativeStitchingEngine implements AutoCloseable {
         if (output == null || !output.isDirect() || output.isReadOnly() ||
             size <= 0 || size > output.remaining()) return false;
         ensureLibraryLoaded();
-        if (nativeAbi() != 2) return false;
+        if (!libraryReady) return false;
         int offset = output.position();
         if (nativeProtectedSample(output, offset, size, nalLengthSize, spans, ranges) != 1)
             return false;
@@ -220,7 +226,7 @@ public final class NativeStitchingEngine implements AutoCloseable {
         if (packet == null || packet.length == 0 || packet.length > 2 * MIB ||
             (kind < 1 || kind > 5)) return null;
         ensureLibraryLoaded();
-        if (nativeAbi() != 2) return null;
+        if (!libraryReady) return null;
         return nativeProtectedPlan(packet, kind);
     }
 
@@ -229,7 +235,7 @@ public final class NativeStitchingEngine implements AutoCloseable {
     public static byte[] protectedHeader(byte[] packet) {
         if (packet == null || packet.length == 0 || packet.length > 2 * MIB) return null;
         ensureLibraryLoaded();
-        if (nativeAbi() != 2) return null;
+        if (!libraryReady) return null;
         return nativeProtectedHeader(packet);
     }
     private static native long nativeOpen(int slots,int input,int output,long ceiling);
@@ -248,6 +254,7 @@ public final class NativeStitchingEngine implements AutoCloseable {
     private static native long nativeSubmitClearAtlas(long handle, long generation, ByteBuffer input,
                                                       int length, boolean foreground, long slackMs);
     private static native long nativeAcquire(long handle,long token);
+    private static native long nativeAwait(long handle,long token,long waitMs);
     private static native long nativeCopy(long handle,long token,int offset,ByteBuffer output,int length);
     private static native long nativeRelease(long handle,long token);
     private static native long nativeAllocatedPayloadBytes(long handle);
@@ -296,7 +303,7 @@ public final class NativeStitchingEngine implements AutoCloseable {
     public static NativeStitchingEngine open(Budget budget) {
         if(budget==null)throw new IllegalArgumentException("Native memory budget unavailable");
         ensureLibraryLoaded();
-        if(nativeAbi()!=2)throw new IllegalStateException("G-A ABI mismatch");
+        if(!libraryReady)throw new IllegalStateException("G-A ABI mismatch");
         long id=budget.compactAtlas?nativeOpenAtlas(budget.slots,budget.inputBytes,budget.outputBytes,budget.ceilingBytes)
             :nativeOpen(budget.slots,budget.inputBytes,budget.outputBytes,budget.ceilingBytes);
         if(id<=0)throw new OpenException(id);
@@ -351,6 +358,17 @@ public final class NativeStitchingEngine implements AutoCloseable {
         return result;
     }
     public synchronized long acquire(long token){return handle==0?CLOSED:nativeAcquire(handle,token);}
+    /** Wait only on the native owner's terminal event, never while holding
+     * this monitor. A concurrent seek/close can fence or wake the token. */
+    public long await(long token,long waitMs) {
+        if (waitMs < 1 || waitMs > 100) return INVALID;
+        final long id;
+        synchronized(this) { id=handle; }
+        if (id==0) return CLOSED;
+        // Native pins the engine for the duration of the wait. The unique
+        // handle cannot resolve to a replacement owner after close.
+        return nativeAwait(id,token,waitMs);
+    }
     synchronized long adoptFragment(long token,int offset,int length,long incremental) {
         return adoptFragment(token,offset,length,incremental,false);
     }

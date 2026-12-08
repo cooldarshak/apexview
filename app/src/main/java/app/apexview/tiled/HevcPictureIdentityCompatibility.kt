@@ -72,9 +72,12 @@ internal object HevcPictureIdentityCompatibility {
         if (first.size != second.size) {
             reasons += "Per-sample HEVC picture identity counts differ"
         }
-        first.zip(second).forEachIndexed { index, pair ->
-            val a = pair.first
-            val b = pair.second
+        val aIterator = first.iterator()
+        val bIterator = second.iterator()
+        var index = 0
+        while (aIterator.hasNext() && bIterator.hasNext()) {
+            val a = aIterator.next()
+            val b = bIterator.next()
             if (a.nalUnitType != b.nalUnitType) {
                 reasons += "sample $index NAL/IDR/CRA picture type differs"
             }
@@ -130,6 +133,7 @@ internal object HevcPictureIdentityCompatibility {
             if (a.fiveMinusMaxNumMergeCand != b.fiveMinusMaxNumMergeCand) {
                 reasons += "sample $index merge-candidate count differs"
             }
+            index++
         }
         return Result(reasons.isEmpty(), reasons.distinct())
     }

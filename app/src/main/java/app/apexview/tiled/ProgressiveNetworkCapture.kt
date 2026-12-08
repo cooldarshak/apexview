@@ -168,6 +168,15 @@ internal class ProgressiveNetworkCapture(
         if(!retired)recordDeliveryDecline(reason)
         close()
     }
+    private val captureStartedNs=System.nanoTime()
+    private val profilePrefix=app.apexview.DiagnosticLogs.recording
+    private var declaredBytes=0L
+    private var committedBytes=0L
+    private var submittedBytes=0L
+    private var reservationRequestedBytes=0L
+    private var reservationLimitBytes=0L
+    private var pushCalls=0L
+    private var pushCpuNs=0L
     private var earlyPictures=0
     private var latestPictures=0
     private var firstPictureNs=0L
@@ -249,6 +258,7 @@ internal class ProgressiveNetworkCapture(
         try{
             if(!isCurrent()||buffers[index]!=null||bytes.isEmpty()||bytes.size>inputLimit){reject("INVALID_BUFFER_OR_EPOCH");return}
             buffers[index]=bytes
+            declaredBytes+=bytes.size
             exactExtents[index]=exactExtent
             if(buffers.any{it==null})return
             val sizes=IntArray(buffers.size){checkNotNull(buffers[it]).size}
@@ -263,13 +273,18 @@ internal class ProgressiveNetworkCapture(
             // Separate admission for the extra network-progressive input,
             // parsed descriptors, staged output and JNI output transfer.
             val charge=4L*total+3L*outputLimit+3L*initBytes+8L*1024*1024
-            reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,SpeculativeMemoryAdmission.limit(h))
+            reservationRequestedBytes=charge
+            reservationLimitBytes=SpeculativeMemoryAdmission.limit(h)
+            reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,reservationLimitBytes)
             if(reservation==null){reject("MEMORY_ADMISSION");return}
             val packet=encode(sizes)
             try{handle=NativeProgressiveDownload.open(packet,inputLimit,outputLimit)}
             finally{packet.fill(0)}
             if(handle<=0L){reject("NATIVE_OPEN_REJECTED");return}
-            drain()
+            for(i in buffers.indices){
+                drain(i)
+                if(retired)break
+            }
         }catch(error:RuntimeException){reject("PREFIX_REGISTER_RUNTIME_FAILURE");Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
         catch(error:LinkageError){reject("PREFIX_REGISTER_LIBRARY_UNAVAILABLE")}
     }
@@ -278,44 +293,47 @@ internal class ProgressiveNetworkCapture(
         try{
             if(!isCurrent()||buffers[index]!==bytes||committed[index]!=offset||count<=0||count>bytes.size-offset){reject("NONCONTIGUOUS_PREFIX");return}
             committed[index]+=count
+            committedBytes+=count
             lastArrivalNs=maxOf(lastArrivalNs,arrivedAt)
-            if(handle>0L)drain()
+            if(handle>0L)drain(index)
         }catch(error:RuntimeException){reject("PREFIX_APPEND_RUNTIME_FAILURE");Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
         catch(error:LinkageError){reject("PREFIX_APPEND_LIBRARY_UNAVAILABLE")}
     }
-    private fun drain(){
-        // A feed may have arrived before the last response declared its size.
-        // Catch up only the committed prefix of each exact caller-owned array.
-        for(i in buffers.indices){
-            val bytes=checkNotNull(buffers[i])
-            while(submitted[i]<committed[i]){
-                if(!isCurrent()||Thread.currentThread().isInterrupted){reject("CANCELLED_OR_STALE");return}
-                val count=minOf(64*1024,committed[i]-submitted[i])
-                val pictures=NativeProgressiveDownload.push(handle,i,bytes,submitted[i],count)
-                if(pictures<0){reject("NATIVE_PUSH_REJECTED");return}
-                submitted[i]+=count
-                if(pictures>latestPictures){
-                    latestPictures=pictures
-                    if(buffers.indices.any{arrived.get(it)<checkNotNull(buffers[it]).size}){
-                        earlyPictures=pictures
-                        if(firstPictureNs==0L)firstPictureNs=System.nanoTime()
-                        if (!firstUnitProbeAttempted && exactExtents.all{it} && trial.claimPrefixUnitProbe()) {
-                            firstUnitProbeAttempted=true
-                            // This optional proof never changes the published
-                            // parent, timeline, entitlement or error recovery.
-                            val unitBytes=try {
-                                NativeProgressiveDownload.proveFirstIndependentUnit(handle,1024*1024)
-                            } catch (_: RuntimeException) { 0 }
-                              catch (_: LinkageError) { 0 }
-                            trial.recordPrefixUnitProbe(unitBytes)
-                            if (unitBytes<=0) recordDeliveryDecline("FIRST_IDR_STANDALONE_PROBE_DECLINED")
-                            if (unitBytes>0 && app.apexview.DiagnosticLogs.recording)
-                                Log.i("PitwallPlanS","S37_PREFIX_INDEPENDENT_UNIT bytes=$unitBytes scope=PACKAGED_AND_REPARSED_IDR_NOT_PLAYBACK")
-                        }
+    private fun drain(i:Int){
+        // Registration catches up each feed once. Every subsequent callback
+        // advances only its own committed prefix while holding the same lock.
+        val bytes=checkNotNull(buffers[i])
+        while(submitted[i]<committed[i]){
+            if(!isCurrent()||Thread.currentThread().isInterrupted){reject("CANCELLED_OR_STALE");return}
+            val count=minOf(64*1024,committed[i]-submitted[i])
+            val cpuStart=if(profilePrefix)android.os.Debug.threadCpuTimeNanos() else 0L
+            val pictures=NativeProgressiveDownload.push(handle,i,bytes,submitted[i],count)
+            if(profilePrefix)pushCpuNs+=(android.os.Debug.threadCpuTimeNanos()-cpuStart).coerceAtLeast(0L)
+            pushCalls++
+            if(pictures<0){reject("NATIVE_PUSH_REJECTED");return}
+            submitted[i]+=count
+            submittedBytes+=count
+            if(pictures>latestPictures){
+                latestPictures=pictures
+                if(buffers.indices.any{arrived.get(it)<checkNotNull(buffers[it]).size}){
+                    earlyPictures=pictures
+                    if(firstPictureNs==0L)firstPictureNs=System.nanoTime()
+                    if (!firstUnitProbeAttempted && exactExtents.all{it} && trial.claimPrefixUnitProbe()) {
+                        firstUnitProbeAttempted=true
+                        // This optional proof never changes the published
+                        // parent, timeline, entitlement or error recovery.
+                        val unitBytes=try {
+                            NativeProgressiveDownload.proveFirstIndependentUnit(handle,1024*1024)
+                        } catch (_: RuntimeException) { 0 }
+                          catch (_: LinkageError) { 0 }
+                        trial.recordPrefixUnitProbe(unitBytes)
+                        if (unitBytes<=0) recordDeliveryDecline("FIRST_IDR_STANDALONE_PROBE_DECLINED")
+                        if (unitBytes>0 && app.apexview.DiagnosticLogs.recording)
+                            Log.i("PitwallPlanS","S37_PREFIX_INDEPENDENT_UNIT bytes=$unitBytes scope=PACKAGED_AND_REPARSED_IDR_NOT_PLAYBACK")
                     }
                 }
-                publishAvailable()
             }
+            publishAvailable()
         }
     }
     @Synchronized fun finish():Result?{
@@ -364,6 +382,12 @@ internal class ProgressiveNetworkCapture(
     @Synchronized override fun close(){
         if(retired)return
         retired=true
+        if(profilePrefix)Log.i("PitwallPlanS","V23_PREFIX_GROUP trial=${trial.id} sequence=$sequence epoch=$epoch " +
+            "declaredBytes=$declaredBytes committedBytes=$committedBytes submittedBytes=$submittedBytes " +
+            "reservationRequestedBytes=$reservationRequestedBytes reservationLimitBytes=$reservationLimitBytes " +
+            "pushCalls=$pushCalls pushCpuUs=${pushCpuNs/1000} latestPictures=$latestPictures earlyPictures=$earlyPictures " +
+            "acceptedUnits=$deliveryOrdinal wallUs=${(System.nanoTime()-captureStartedNs)/1000} " +
+            "declines=${deliveryDeclines.joinToString(",")}")
         val owned=handle;handle=0L
         var confirmed=owned<=0L
         try{

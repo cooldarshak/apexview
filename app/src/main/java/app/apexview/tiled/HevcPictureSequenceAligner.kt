@@ -192,7 +192,8 @@ internal object HevcPictureSequenceAligner {
         // Full POC is only unique WITHIN an IRAP decoding epoch. HEVC IDR restarts
         // PicOrderCntVal, often several times in one real F1 96-picture CMAF window.
         // Index by verified epoch AND POC, never associateBy(POC) alone.
-        val indexes = feeds.drop(1).associate { feed ->
+        val otherFeeds = feeds.drop(1)
+        val indexes = otherFeeds.associate { feed ->
             feed.feedId to feed.samples.associateBy {
                 it.irapEpochOrdinal to it.picture.pictureOrderCount
             }
@@ -201,7 +202,7 @@ internal object HevcPictureSequenceAligner {
         master.samples.forEach { masterSample ->
             val matched = mutableListOf(masterSample)
             var isMatch = true
-            feeds.drop(1).forEach { feed ->
+            otherFeeds.forEach { feed ->
                 val candidate = indexes.getValue(feed.feedId)[
                     masterSample.irapEpochOrdinal to masterSample.picture.pictureOrderCount
                 ]
@@ -283,27 +284,22 @@ internal object HevcPictureSequenceAligner {
                     feed.timescale
                 )
             }
-            bestRun.drop(1).forEachIndexed { matchIndex, candidate ->
-                if (feedIndex > 0) {
-                    val candidateOffset = exactOffset(
-                        candidate.master.timing.decodeTimeTicks!!,
-                        master.timescale,
-                        candidate.byFeed[feedIndex].timing.decodeTimeTicks!!,
-                        feed.timescale
-                    )
-                    if (candidateOffset.numerator != offset.numerator ||
-                        candidateOffset.denominator != offset.denominator) {
+            if (feedIndex > 0) {
+                val anchorMaster = firstPair.master.timing.decodeTimeTicks!!
+                val anchorFeed = firstPair.byFeed[feedIndex].timing.decodeTimeTicks!!
+                for (matchIndex in 1 until bestRun.size) {
+                    val candidate = bestRun[matchIndex]
+                    if (!sameExactOffset(anchorMaster, anchorFeed,
+                            candidate.master.timing.decodeTimeTicks!!,
+                            candidate.byFeed[feedIndex].timing.decodeTimeTicks!!,
+                            master.timescale, feed.timescale)) {
                         reasons += context + ": timestamp offset for feed " + feed.feedId +
-                            " drifts at matched picture " + (matchIndex + 1)
+                            " drifts at matched picture " + matchIndex
                     }
-                    val ptsOffset = exactOffset(
-                        candidate.master.timing.presentationTimeTicks!!,
-                        master.timescale,
-                        candidate.byFeed[feedIndex].timing.presentationTimeTicks!!,
-                        feed.timescale
-                    )
-                    if (ptsOffset.numerator != offset.numerator ||
-                        ptsOffset.denominator != offset.denominator) {
+                    if (!sameExactOffset(anchorMaster, anchorFeed,
+                            candidate.master.timing.presentationTimeTicks!!,
+                            candidate.byFeed[feedIndex].timing.presentationTimeTicks!!,
+                            master.timescale, feed.timescale)) {
                         reasons += context + ": presentation-time offset for feed " + feed.feedId +
                             " does not equal its decode-time offset"
                     }
@@ -480,6 +476,19 @@ internal object HevcPictureSequenceAligner {
     } catch (_: ArithmeticException) {
         BigInteger.valueOf(firstTicks).multiply(BigInteger.valueOf(secondScale)) ==
             BigInteger.valueOf(secondTicks).multiply(BigInteger.valueOf(firstScale))
+    }
+
+    /** Identical rational-offset proof by rearranging the equality of
+     * cross-products. Reduce/round only the reported initial offset, never
+     * any candidate timestamp. Overflow falls back to exact signed integers. */
+    internal fun sameExactOffset(anchorMaster: Long, anchorFeed: Long,
+                                 master: Long, feed: Long,
+                                 masterScale: Long, feedScale: Long): Boolean = try {
+        Math.multiplyExact(Math.subtractExact(feed, anchorFeed), masterScale) ==
+            Math.multiplyExact(Math.subtractExact(master, anchorMaster), feedScale)
+    } catch (_: ArithmeticException) {
+        BigInteger.valueOf(feed).subtract(BigInteger.valueOf(anchorFeed)).multiply(BigInteger.valueOf(masterScale)) ==
+            BigInteger.valueOf(master).subtract(BigInteger.valueOf(anchorMaster)).multiply(BigInteger.valueOf(feedScale))
     }
 
     private fun exactOffset(

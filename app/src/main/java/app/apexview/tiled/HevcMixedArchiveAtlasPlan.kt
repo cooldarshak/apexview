@@ -67,10 +67,12 @@ internal object HevcMixedArchiveAtlasPlan {
                 cols.sum() != source.sps.picWidthInCtbs || rows.sum() != source.sps.picHeightInCtbs) return null
             val picture = HevcSourcePicture(HevcSourceFeedIdentity("source-$index"),
                 HevcSourcePictureGeometry.from(source.sps), HevcSourceParameterSets(source.vps, source.sps, source.pps))
+            val colOrigins = offsets(cols)
+            val rowOrigins = offsets(rows)
             FeedTiles(cols.size, rows.size, rows.flatMapIndexed { row, high ->
                 cols.mapIndexed { col, wide ->
-                    val x = cols.take(col).sum() * ctb
-                    val y = rows.take(row).sum() * ctb
+                    val x = colOrigins[col] * ctb
+                    val y = rowOrigins[row] * ctb
                     val selection = HevcSourceCellSelection(picture, x / ctb, y / ctb, wide, high)
                     Tile(index, row * cols.size + col, col, row, wide, high,
                         minOf(wide * ctb, source.sps.width - x),
@@ -135,7 +137,8 @@ internal object HevcMixedArchiveAtlasPlan {
             val colCtbs = IntArray(columns)
             val rowPixels = IntArray(rows)
             val colPixels = IntArray(columns)
-            val origin = arrayOfNulls<Pair<Int, Int>>(sources.size)
+            val originX = IntArray(sources.size) { -1 }
+            val originY = IntArray(sources.size) { -1 }
             var attempts = 0
             fun valid(tile: Tile, x: Int, y: Int): Boolean =
                 (x == columns - 1 || tile.pixelsWide == tile.ctbsWide * ctb) &&
@@ -169,23 +172,26 @@ internal object HevcMixedArchiveAtlasPlan {
                     rejectedDecoderCapabilities++
                     return null
                 }
+                val colOrigins = offsets(colCtbs.asList())
+                val rowOrigins = offsets(rowCtbs.asList())
                 val rects = sources.indices.map { feed ->
-                    val (x, y) = origin[feed] ?: return null
-                    visibleRect(colCtbs.take(x).sum() * ctb, rowCtbs.take(y).sum() * ctb, sources[feed].sps)
+                    val x = originX[feed]
+                    val y = originY[feed]
+                    if (x < 0 || y < 0) return null
+                    visibleRect(colOrigins[x] * ctb, rowOrigins[y] * ctb, sources[feed].sps)
                 }
                 return Plan(grid, selected, rects, width, height,
                     fillerSlots = placed.indices.filter { placed[it] == null })
             }
 
-            fun search(index: Int) {
+            fun search(index: Int, width: Int, height: Int, freeColumns: Int, freeRows: Int) {
                 if (bestArea == stopArea) return
                 if (++attempts > 50_000) return
                 // Every occupied row/column has fixed coded dimensions; any
                 // remaining source placements can only increase this area.
-                val occupiedArea = colPixels.sum().toLong() * rowPixels.sum().toLong()
+                val occupiedArea = width.toLong() * height.toLong()
                 if (occupiedArea >= bestArea) return
-                if (colCtbs.count { it == 0 } > remainingColumns[index] ||
-                    rowCtbs.count { it == 0 } > remainingRows[index]) return
+                if (freeColumns > remainingColumns[index] || freeRows > remainingRows[index]) return
                 if (index == all.size) {
                     finish()?.let { plan ->
                         val area = plan.codedWidth.toLong() * plan.codedHeight.toLong()
@@ -205,15 +211,29 @@ internal object HevcMixedArchiveAtlasPlan {
                     // At most eight rows and eight columns. Use a scalar mask
                     // rather than allocating a list and boxed integers per search node.
                     var changed = 0
+                    var nextWidth = width
+                    var nextHeight = height
+                    var nextFreeColumns = freeColumns
+                    var nextFreeRows = freeRows
                     feed.tiles.forEach { tile ->
                         val x = left + tile.col; val y = top + tile.row
                         placed[y * columns + x] = tile
-                        if (colCtbs[x] == 0) { colCtbs[x] = tile.ctbsWide; colPixels[x] = tile.pixelsWide; changed = changed or (1 shl x) }
-                        if (rowCtbs[y] == 0) { rowCtbs[y] = tile.ctbsHigh; rowPixels[y] = tile.pixelsHigh; changed = changed or (1 shl (columns + y)) }
+                        if (colCtbs[x] == 0) {
+                            colCtbs[x] = tile.ctbsWide; colPixels[x] = tile.pixelsWide
+                            changed = changed or (1 shl x)
+                            nextWidth += tile.pixelsWide; nextFreeColumns--
+                        }
+                        if (rowCtbs[y] == 0) {
+                            rowCtbs[y] = tile.ctbsHigh; rowPixels[y] = tile.pixelsHigh
+                            changed = changed or (1 shl (columns + y))
+                            nextHeight += tile.pixelsHigh; nextFreeRows--
+                        }
                     }
-                    origin[index] = left to top
-                    search(index + 1)
-                    origin[index] = null
+                    originX[index] = left
+                    originY[index] = top
+                    search(index + 1, nextWidth, nextHeight, nextFreeColumns, nextFreeRows)
+                    originX[index] = -1
+                    originY[index] = -1
                     feed.tiles.forEach { tile -> placed[(top + tile.row) * columns + left + tile.col] = null }
                     for (changedIndex in 0 until columns + rows) {
                         if (changed and (1 shl changedIndex) == 0) continue
@@ -226,7 +246,7 @@ internal object HevcMixedArchiveAtlasPlan {
                     if (bestArea == stopArea) return
                 }
             }
-            search(0)
+            search(0, 0, 0, columns, rows)
             searchNodes += attempts.toLong()
             if (attempts > 50_000) searchBudgetLimited = true
             if (bestArea == stopArea) break
@@ -240,5 +260,13 @@ internal object HevcMixedArchiveAtlasPlan {
             smallestAreaProven = !searchBudgetLimited || bestArea == sourceAreaLowerBound || bestArea == rectangleLowerBound,
             rectangleLowerBoundPixels = rectangleLowerBound,
             searchNodes = searchNodes)
+    }
+
+    private fun offsets(widths: List<Int>): IntArray = IntArray(widths.size).also { result ->
+        var at = 0
+        widths.forEachIndexed { i, size ->
+            result[i] = at
+            at += size
+        }
     }
 }

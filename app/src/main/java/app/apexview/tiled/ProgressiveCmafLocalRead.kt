@@ -45,14 +45,15 @@ internal class ProgressiveCmafView(
     fun readInto(target:ByteArray,offset:Int,start:Int,count:Int){
         check(!released.get())
         require(start>=0 && count>=0 && start<=size-count && offset>=0 && offset<=target.size-count)
+        if(count==0)return
         var cursor=start;var dest=offset;var left=count
+        var index=0;var high=units.lastIndex
+        while(index<high){
+            val mid=(index+high) ushr 1
+            if(cursor>=units[mid].end)index=mid+1 else high=mid
+        }
         while(left>0){
-            var low=0;var high=units.lastIndex
-            while(low<high){
-                val mid=(low+high) ushr 1
-                if(cursor>=units[mid].end)low=mid+1 else high=mid
-            }
-            val unit=units[low]
+            val unit=units[index]
             val relative=cursor-unit.start
             val n=if(relative<unit.header.size){
                 minOf(left,unit.header.size-relative).also{unit.header.copyInto(target,dest,relative,relative+it)}
@@ -61,6 +62,7 @@ internal class ProgressiveCmafView(
                 minOf(left,unit.payloadSize-at).also{readParent(target,dest,unit.payloadStart+at,it)}
             }
             cursor+=n;dest+=n;left-=n
+            if(cursor==unit.end)index++
         }
     }
     fun matches(ordinal:Int,expectedSize:Int,digest:ByteArray):Boolean{
@@ -89,11 +91,8 @@ private fun hashCmafBytes(size:Int,read:(ByteArray,Int,Int)->Unit):ByteArray{
     }finally{scratch.fill(0)}
 }
 private fun digestLease(lease:FragmentReadLease):ByteArray=
-    if(lease is NativeFragmentLease){
-        val hex=lease.sha256()
-        require(hex.length==64)
-        ByteArray(32){i->hex.substring(2*i,2*i+2).toInt(16).toByte()}
-    }else hashCmafBytes(lease.size){bytes,offset,count->lease.readTo(bytes,0,offset,count)}
+    if(lease is NativeFragmentLease) lease.sha256Bytes()
+    else hashCmafBytes(lease.size){bytes,offset,count->lease.readTo(bytes,0,offset,count)}
 
 internal data class ProgressiveUnitProof(val size:Int,val digest:ByteArray)
 

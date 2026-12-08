@@ -93,6 +93,7 @@ internal class NativeClearArchiveBridge(
     // independent validation can publish this entry; the media report is
     // still inspected for every fragment.
     private val outputInspection = ExactInitializationInspection<CmafBoxInspector.Report>()
+    private val geometryCache = NativeClearGeometryCache()
 
     private fun clearProof() {
         progressiveReuse.reset()
@@ -240,7 +241,9 @@ internal class NativeClearArchiveBridge(
         // The JNI registry admits ONE atlas engine process-wide. Transfer idle
         // engine ownership on workers; independent published fragment leases
         // stay valid and can continue feeding the old decoder.
+        val queueStart = System.nanoTime()
         strictWork.lockInterruptibly()
+        val queueWaitNs = System.nanoTime() - queueStart
         try {
             val previous = strictOwner?.get()
             if (previous !== this) {
@@ -264,7 +267,7 @@ internal class NativeClearArchiveBridge(
                 strictOwner = java.lang.ref.WeakReference(this)
             }
             return composeNativeOnly(request, priorInitialization, foreground, timeoutMs,
-                retainNativeArchiveMedia, streamed)
+                retainNativeArchiveMedia, streamed, queueWaitNs)
         } finally { strictWork.unlock() }
     }
 
@@ -321,8 +324,10 @@ internal class NativeClearArchiveBridge(
 
     private fun composeNativeOnly(request: HevcClearCmafGridComposer.Request, prior: ByteArray?,
                                   foreground: Boolean, timeoutMs: Long, retainMedia: Boolean,
-                                  streamed: ProgressiveNetworkCapture.Result?): Produced {
+                                  streamed: ProgressiveNetworkCapture.Result?, queueWaitNs: Long): Produced {
+        val ownerQueueStarted = System.nanoTime()
         work.lockInterruptibly()
+        val ownerQueueWaitNs = System.nanoTime() - ownerQueueStarted
         val selected = state
         var output: NativeClearArchiveJob.WindowOutput? = null
         var reason = "NATIVE_CLEAR_VALIDATION_REJECTED"
@@ -331,6 +336,7 @@ internal class NativeClearArchiveBridge(
             val context = requireNotNull(selected.context)
             val count = request.feeds.first().mediaFragments.size
             require(count in 1..NativeClearArchiveJob.MAX_WINDOW)
+            val sourceValidationStart = System.nanoTime()
             val sourceReports = request.feeds.map { feed ->
                 val init = requireNotNull(feed.validatedInitialization)
                 require(init.errors.isEmpty())
@@ -343,10 +349,18 @@ internal class NativeClearArchiveBridge(
                     report.fragments.single().also { requireClear(it) }
                 }
             }
-            var geometry = nativeGeometry(request, prior)
+            val sourceValidationNs = System.nanoTime() - sourceValidationStart
+            val geometryStart = System.nanoTime()
+            val geometryCpuStart = android.os.Debug.threadCpuTimeNanos()
+            val previousHits = geometryCache.hits
+            var layout = geometryCache.prepare(selected.epoch, request, prior) { nativeGeometry(request, prior) }
+            val geometryCacheHit = geometryCache.hits != previousHits
+            val geometryNs = System.nanoTime() - geometryStart
+            val geometryCpuNs = (android.os.Debug.threadCpuTimeNanos() - geometryCpuStart).coerceAtLeast(0L)
+            var geometry = layout.geometry
             val inits = request.feeds.map { it.initializationSegment }
             val media = request.feeds.map { it.mediaFragments }
-            val inputSize = NativeClearArchiveJob.windowSize(geometry, inits, media)
+            val inputSize = NativeClearArchiveJob.windowSize(layout, inits, media)
             val rate = request.frameRateNumerator to request.frameRateDenominator
             val trial = app.apexview.PlanRProduction.current
             // Qualify a completed network-prefix result against a separate
@@ -358,7 +372,7 @@ internal class NativeClearArchiveBridge(
             // stays bounded by the original OS/heap/workspace admission gate.
             val learned = if (verifiedInputBytes > 0 && verifiedOutputBytes > 0 &&
                 verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
-                verifiedInits.size == inits.size && verifiedInits.zip(inits).all { (a, b) -> a.contentEquals(b) })
+                verifiedInits.size == inits.size && verifiedInits.indices.all { verifiedInits[it].contentEquals(inits[it]) })
                 (inputSize.toLong() * verifiedOutputBytes / verifiedInputBytes) + 128L * 1024 else 0L
             var required = minOf(cap, maxOf(256L * 1024, learned,
                 inputSize.toLong() + inputSize / 4L + 128L * 1024)).toInt()
@@ -400,8 +414,10 @@ internal class NativeClearArchiveBridge(
             val exactPrior = prior != null && verifiedEpoch == selected.epoch &&
                 verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
                 verifiedWindowCount == count && verifiedInits.size == inits.size &&
-                verifiedInits.zip(inits).all { (a,b) -> a.contentEquals(b) }
+                verifiedInits.indices.all { verifiedInits[it].contentEquals(inits[it]) }
+            var outputValidationNs = 0L
             fun validateOutput(out: NativeClearArchiveJob.WindowOutput): ValidatedNativeOutput {
+            val validatingSince = System.nanoTime()
             reason = "NATIVE_CLEAR_OUTPUT_VALIDATION"
             require(prior == null || out.initialization.contentEquals(prior))
             val report = outputInspection.find(out.initialization) ?: CmafBoxInspector.inspect(out.initialization)
@@ -417,7 +433,7 @@ internal class NativeClearArchiveBridge(
                 (pps.loopFilterAcrossTiles == true) == geometry.loopAcrossTiles)
             require(out.sizes.size == count)
             var samples = 0
-            val fragments = out.sizes.indices.map { index ->
+            val fragments = (0 until count).map { index ->
                 val inspected = out.inspect(index, report)
                 require(inspected.errors.isEmpty())
                 val fragment = inspected.fragments.single()
@@ -429,7 +445,9 @@ internal class NativeClearArchiveBridge(
                     fragment.sampleCount == source.sampleCount &&
                     fragment.sampleTimings.size == fragment.sampleCount &&
                     source.sampleTimings.size == source.sampleCount &&
-                    fragment.sampleTimings.zip(source.sampleTimings).all { (a, b) ->
+                    fragment.sampleTimings.indices.all { timingIndex ->
+                        val a = fragment.sampleTimings[timingIndex]
+                        val b = source.sampleTimings[timingIndex]
                         a.decodeTimeTicks == b.decodeTimeTicks && a.presentationTimeTicks == b.presentationTimeTicks &&
                             a.durationTicks == b.durationTicks && a.compositionOffsetTicks == b.compositionOffsetTicks &&
                             a.sampleFlags == b.sampleFlags && (a.sampleSizeBytes ?: 0) > 0
@@ -438,6 +456,7 @@ internal class NativeClearArchiveBridge(
                 fragment
             }
             checkCurrent(selected.epoch)
+            outputValidationNs += System.nanoTime() - validatingSince
             return ValidatedNativeOutput(report, fragments, sps, samples)
             }
 
@@ -483,7 +502,7 @@ internal class NativeClearArchiveBridge(
                 reason = "NATIVE_CLEAR_WORKER_REJECTED"
                 val parts = NativeClearArchiveJob.encodeParts(request.outputTrackId,
                     request.firstOutputSequenceNumber, rate.first, rate.second,
-                    geometry, inits, media, progressive)
+                    geometry, inits, media, progressive, layout)
                 try {
                     output = NativeClearArchiveJob.executeWindow(active, parts, count,
                         foreground, hardTimeout, context.takeIf { retainMedia }) { checkCurrent(selected.epoch) }
@@ -508,6 +527,7 @@ internal class NativeClearArchiveBridge(
                         // exact seam/slice validation can admit the alternate.
                         filterRetry = true
                         geometry = geometry.copy(loopAcrossTiles = true)
+                        layout = NativeClearArchiveJob.PreparedLayout.create(geometry, inits.size)
                     } else throw failure
                     closeOwned()
                 } catch (failure: RuntimeException) {
@@ -536,7 +556,7 @@ internal class NativeClearArchiveBridge(
             val sameGeometry = verifiedEpoch == selected.epoch && verifiedGeometry == geometry &&
                 verifiedRate == rate && verifiedTrack == request.outputTrackId &&
                 verifiedWindowCount == count && verifiedInits.size == inits.size &&
-                verifiedInits.zip(inits).all { (a, b) -> a.contentEquals(b) }
+                verifiedInits.indices.all { verifiedInits[it].contentEquals(inits[it]) }
             if (!sameGeometry) {
                 clearProof()
                 verifiedInits = inits.map { it.copyOf() }
@@ -563,6 +583,10 @@ internal class NativeClearArchiveBridge(
                 "overlapMs=${if(networkMatch) streamed?.overlapMs else 0L} earlyPlayback=false " +
                 "sequence=${request.firstOutputSequenceNumber} " +
                 "inputBytes=$inputSize outputBytes=${out.sizes.sumOf { it.toLong() }} fragments=$count " +
+                "geometryCacheHit=$geometryCacheHit geometryCacheHits=${geometryCache.hits} geometryBuilds=${geometryCache.builds} " +
+                "geometryUs=${geometryNs/1000} geometryCpuUs=${geometryCpuNs/1000} queueWaitUs=${queueWaitNs/1000} ownerQueueWaitUs=${ownerQueueWaitNs/1000} foreground=$foreground " +
+                "sourceValidationUs=${sourceValidationNs/1000} outputValidationUs=${outputValidationNs/1000} " +
+                "submitUs=${out.submitNs/1000} waitUs=${out.waitNs/1000} readUs=${out.readNs/1000} waitCalls=${out.waitCalls} waitTimeouts=${out.waitTimeouts} " +
                 "wallMs=${(System.nanoTime()-started)/1_000_000L} capacityRetries=$growth storage=${if (out.nativeMedia != null) "NATIVE_FRAGMENT" else "HEAP"}")
             val result = HevcClearCmafGridComposer.Output(out.initialization, out.media,
                 sps.width, sps.height, sps.displayWidth, sps.displayHeight, samples, count, emptyList())
@@ -609,6 +633,7 @@ internal class NativeClearArchiveBridge(
             engineEpoch = -1L
             smallerJobs = 0
             clearProof()
+            geometryCache.clear()
             outputInspection.clear()
             return transferable
         } finally { work.unlock() }
@@ -782,7 +807,7 @@ internal class NativeClearArchiveBridge(
             val proofMatches = verifiedEpoch == selected.epoch && verifiedWindowCount == count &&
                 verifiedGeometry == geometry && verifiedRate == rate && verifiedTrack == request.outputTrackId &&
                 verifiedInits.size == inits.size &&
-                verifiedInits.zip(inits).all { (a, b) -> a.contentEquals(b) }
+                verifiedInits.indices.all { verifiedInits[it].contentEquals(inits[it]) }
             var needReference = strictReference || engine == null || !proofMatches ||
                 inputSize > requireNotNull(engine).budget.inputBytes
             fun referenceSize(): Int {
@@ -1130,6 +1155,7 @@ internal class NativeClearArchiveBridge(
                 engineEpoch = -1
                 smallerJobs = 0
                 clearProof()
+                geometryCache.clear()
                 // Process exact-byte certificates have independent ownership.
                 outputInspection.clear()
             }

@@ -69,6 +69,7 @@ pub struct Atlas {
     own_seams: bool,
     output_nal_prefix: usize,
     initialization: Vec<u8>,
+    slices_per_picture: usize,
 }
 
 pub(crate) enum FragmentOutput<'a> {
@@ -251,6 +252,8 @@ impl Atlas {
             .map_err(|_| Error::Limit)?;
         initialization.resize(size, 0);
         init_request.write(&mut initialization)?;
+        let slices_per_picture = sources.iter().map(|(_, source)| source.tiles.len()).sum::<usize>() +
+            placements.len();
         Ok(Self {
             sources: sources.into_iter().map(|(_, source)| source).collect(),
             output: generated.parameters,
@@ -259,6 +262,7 @@ impl Atlas {
             own_seams,
             output_nal_prefix,
             initialization,
+            slices_per_picture,
         })
     }
 
@@ -320,13 +324,8 @@ impl Atlas {
         {
             return Err(Error::Timing);
         }
-        let source_tiles = self
-            .sources
-            .iter()
-            .map(|source| source.tiles.len())
-            .sum::<usize>();
         let pictures = reference.samples.len();
-        if pictures.saturating_mul(source_tiles + self.placements.len()) > MAX_SEGMENT_SLICES {
+        if pictures.saturating_mul(self.slices_per_picture) > MAX_SEGMENT_SLICES {
             return Err(Error::Limit);
         }
         // The aggregate descriptor count was bounded above before reserving.
@@ -381,20 +380,14 @@ impl Atlas {
         }
         let last = reference.samples.last().ok_or(Error::Timing)?;
         let end = last.decode_time.checked_add(i64::from(last.duration)).ok_or(Error::Timing)?;
-        let required = clear_cmaf::slab_nal_parts_size(&samples, header_slab, self.output_nal_prefix).ok_or(Error::Limit)?;
+        let prepared = clear_cmaf::PreparedSlabFragment::new(&samples,header_slab,self.output_nal_prefix)
+            .ok_or(Error::Limit)?;
+        let required = prepared.size();
         if required > output.len() { return Err(Error::Capacity); }
         let _write_trace = crate::engine::NativeTrace::begin(c"PitwallNativeMdat");
         let destination=output.prepare(required)?;
-        let size = clear_cmaf::write_slab_nal_parts(
-            self.track,
-            sequence,
-            reference.decode_time as u64,
-            &samples,
-            header_slab,
-            self.output_nal_prefix,
-            destination,
-        )
-        .ok_or(Error::Limit)?;
+        let size = prepared.write(self.track,sequence,reference.decode_time as u64,destination)
+            .ok_or(Error::Limit)?;
         Ok((size, end, can_gate_filter))
     }
 
@@ -450,8 +443,10 @@ impl Atlas {
             for placement in &self.placements {
                 let Cell { feed, tile } = placement.cell;
                 let slices = &feed_slices[feed];
-                let index = slices.binary_search_by_key(&tile, |(index, _)| *index)
-                    .map_err(|_| Error::Metadata)?;
+                // A complete raster-ordered source has index == tile. Some
+                // inputs contain only selected independent slices: fall back
+                // to the full exact lookup whenever the fast check misses.
+                let index = slice_index(slices, tile).ok_or(Error::Metadata)?;
                 let slice = &slices[index].1;
                 let pps = &self.sources[feed].parameters.pps;
                 let gate = pps.tiles && pps.loop_across_tiles && pps.loop_across_slices &&
@@ -585,31 +580,47 @@ impl ProgressiveAtlas<'_>{
         if self.feeds.iter().any(|f|f.layout.as_ref().unwrap().samples.len()!=count){
             return Err(Error::Timing);
         }
-        let work=self.atlas.sources.iter().map(|s|s.tiles.len()).sum::<usize>()+self.atlas.placements.len();
-        if count.saturating_mul(work)>MAX_SEGMENT_SLICES{return Err(Error::Limit);}
+        if count.saturating_mul(self.atlas.slices_per_picture)>MAX_SEGMENT_SLICES{return Err(Error::Limit);}
+        let ready = |index: usize| self.feeds.iter().all(|f|
+            f.layout.as_ref().unwrap().samples[index].range.end<=f.bytes.len());
+        if self.samples.len()>=count || !ready(self.samples.len()){return Ok(());}
+        // Borrowed scratch exists only during this append. Reuse its capacity
+        // for each complete picture delivered by this push; never hold an
+        // input borrow across the next feed append or across a generation.
+        let mut incoming=Vec::new();
+        incoming.try_reserve_exact(self.feeds.len()).map_err(|_|Error::Limit)?;
+        let mut slices=Vec::new();
+        slices.try_reserve_exact(self.atlas.sources.len()).map_err(|_|Error::Limit)?;
+        for source in &self.atlas.sources {
+            let mut row=Vec::new();
+            row.try_reserve_exact(source.tiles.len()).map_err(|_|Error::Limit)?;
+            slices.push(row);
+        }
+        let mut parts=Vec::new();
+        parts.try_reserve_exact(self.atlas.placements.len()).map_err(|_|Error::Limit)?;
+        let mut headers=Vec::new();
+        let metadata_bytes=100usize.checked_add(count.checked_mul(16).ok_or(Error::Limit)?).ok_or(Error::Limit)?;
         while self.samples.len()<count{
             let index=self.samples.len();
-            if self.feeds.iter().any(|f|f.layout.as_ref().unwrap().samples[index].range.end>f.bytes.len()){
-                break;
+            if !ready(index){break;}
+            incoming.clear();
+            for f in &self.feeds {
+                incoming.push(f.layout.as_ref().unwrap().samples[index].borrow(&f.bytes)?);
             }
-            let incoming=self.feeds.iter().map(|f|f.layout.as_ref().unwrap().samples[index].borrow(&f.bytes))
-                .collect::<Result<Vec<_>,_>>()?;
-            let mut slices=self.atlas.sources.iter().map(|_|Vec::new()).collect::<Vec<_>>();
-            let mut parts=Vec::new();
-            let mut headers=Vec::new();
+            parts.clear();
+            headers.clear();
             let mut total=self.payload.len();
             self.atlas.rewrite_picture(&incoming,incoming[0],index==0,&mut self.trackers,
                 &mut slices,&mut headers,self.limit,&mut self.can_gate_filter,
                 &mut total,self.limit,&mut parts)?;
-            let metadata_bytes=100usize.checked_add(count.checked_mul(16).ok_or(Error::Limit)?).ok_or(Error::Limit)?;
             if total.checked_add(metadata_bytes).ok_or(Error::Limit)?>self.limit{return Err(Error::Capacity);}
             // Experimental staging copies only the finished rewritten sample;
             // no invalid or incomplete sample is ever exposed to a decoder.
             let start=self.payload.len();
             reserve_progressive_payload(&mut self.payload,total,self.limit)?;
             let prefix=self.atlas.output_nal_prefix;
-            for part in parts{
-                let header=headers.get(part.header).ok_or(Error::Extent)?;
+            for part in &parts{
+                let header=headers.get(part.header.clone()).ok_or(Error::Extent)?;
                 let n=header.len().checked_add(part.tail.len()).ok_or(Error::Limit)?;
                 if prefix<4&&n>=1usize<<(8*prefix){return Err(Error::Limit);}
                 let length=u32::try_from(n).map_err(|_|Error::Limit)?.to_be_bytes();
@@ -768,6 +779,13 @@ impl ProgressiveAtlas<'_>{
     }
 }
 
+/// Preserve exact membership for sparse sources; complete raster-order
+/// pictures take a single checked index instead of a binary search.
+fn slice_index<T>(slices:&[(usize,T)],tile:usize)->Option<usize>{
+    if slices.get(tile).is_some_and(|(index,_)|*index==tile){Some(tile)}
+    else {slices.binary_search_by_key(&tile,|(index,_)|*index).ok()}
+}
+
 impl Source {
     fn slices_into<'b>(&self, sample: &Sample<'b>, slices: &mut Vec<(usize, Slice<'b>)>)
         -> Result<(bool, bool), Error> {
@@ -913,7 +931,21 @@ fn require_bounded_bytes(chunks: &[&[u8]]) -> Result<(), Error> {
 
 #[cfg(test)]
 mod progressive_payload_tests {
-    use super::{reserve_progressive_payload,ProgressiveFeed,independent_idr};
+    use super::{reserve_progressive_payload,ProgressiveFeed,independent_idr,slice_index};
+
+    #[test]
+    fn raster_fast_index_and_sparse_binary_lookup_agree() {
+        // Every subset of an eight-tile raster is a legal sorted index
+        // pattern; missing entries must never be accepted as another tile.
+        for mask in 0u16..256 {
+            let slices=(0usize..8).filter(|&i|mask & (1u16<<i)!=0)
+                .map(|i|(i,())).collect::<Vec<_>>();
+            for tile in 0..10 {
+                let reference=slices.iter().position(|(index,_)|*index==tile);
+                assert_eq!(slice_index(&slices,tile),reference);
+            }
+        }
+    }
 
     #[test]
     fn independent_unit_requires_actual_idr_not_only_a_sync_flag(){

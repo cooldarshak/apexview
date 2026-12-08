@@ -100,6 +100,16 @@ internal class NativeFragmentLease private constructor(private val shared: Share
         }
     }
 
+    /** Binary SHA-256 proof, not the Base64 certificate representation. */
+    @Synchronized fun sha256Bytes(): ByteArray {
+        check(!closed)
+        return synchronized(shared) {
+            java.security.MessageDigest.getInstance("SHA-256").apply {
+                update(requireNotNull(shared.buffer).asReadOnlyBuffer().apply { position(0) })
+            }.digest()
+        }
+    }
+
     fun copyBytes(): ByteArray = ByteArray(size).also { readTo(it, 0, 0, it.size) }
 
     @Synchronized override fun close() {

@@ -628,7 +628,10 @@ internal class HevcPocTracker {
 
         // prevTid0Pic excludes all RADL/RASL pictures plus every SLNR picture.
         // RADL_R/RASL_R are reference pictures, but are still excluded from the POC anchor.
-        val excludedFromTid0Anchor = nalUnitType in setOf(0, 2, 4, 6, 7, 8, 9, 10, 12, 14)
+        val excludedFromTid0Anchor = when (nalUnitType) {
+            0, 2, 4, 6, 7, 8, 9, 10, 12, 14 -> true
+            else -> false
+        }
         if (temporalIdPlus1 == 1 && !excludedFromTid0Anchor) {
             previousTid0PocMsb = pocMsb
             previousTid0PocLsb = current

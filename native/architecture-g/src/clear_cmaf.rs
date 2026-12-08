@@ -82,11 +82,6 @@ fn nal_size_total(mut parts: impl Iterator<Item = Option<(usize, usize)>>, lengt
     })
 }
 
-pub(crate) fn slab_nal_parts_size(samples: &[SlabNalSample<'_>], slab: &[u8], length_size: usize) -> Option<usize> {
-    if !(1..=4).contains(&length_size) { return None; }
-    total_size(samples.iter().map(|sample| sample.layout(slab, length_size)))
-}
-
 fn total_size(mut layout: impl ExactSizeIterator<Item = Option<Layout>>) -> Option<usize> {
     let count = layout.len();
     if !(1..=MAX_SAMPLES).contains(&count) {
@@ -315,25 +310,59 @@ pub fn write_nal_parts(
     Some(total)
 }
 
-/// Direct final mdat publication from validated header ranges and borrowed tails.
+/// One validated packaging plan borrows the exact immutable descriptors and
+/// slab that it inspected. A caller cannot substitute another sample, slab,
+/// NAL prefix width or extent between sizing and writing. Each sample's
+/// layout is the result of the complete range/length checks performed once.
+pub(crate) struct PreparedSlabFragment<'a, 'b> {
+    samples: &'a [SlabNalSample<'b>],
+    slab: &'a [u8],
+    length_size: usize,
+    layouts: Vec<Layout>,
+    total: usize,
+}
+
+impl<'a,'b> PreparedSlabFragment<'a,'b> {
+    pub(crate) fn new(samples: &'a [SlabNalSample<'b>], slab: &'a [u8],
+                      length_size: usize) -> Option<Self> {
+        if !(1..=4).contains(&length_size) || !(1..=MAX_SAMPLES).contains(&samples.len()) {
+            return None;
+        }
+        let mut layouts = Vec::new();
+        layouts.try_reserve_exact(samples.len()).ok()?;
+        for sample in samples {
+            layouts.push(sample.layout(slab,length_size)?);
+        }
+        let total = total_size(layouts.iter().copied().map(Some))?;
+        Some(Self { samples, slab, length_size, layouts, total })
+    }
+
+    pub(crate) fn size(&self) -> usize { self.total }
+
+    pub(crate) fn write(&self, track: u32, sequence: u32, decode_time: u64,
+                        output: &mut [u8]) -> Option<usize> {
+        let mut w = start_fragment(track,sequence,decode_time,
+            self.layouts.iter().copied().map(Some),self.total,output)?;
+        for sample in self.samples {
+            for nal in sample.nals {
+                let header = &self.slab[nal.header.clone()]; // exact immutable checked ranges
+                let size = (header.len() + nal.tail.len()) as u32;
+                w.bytes(&size.to_be_bytes()[4-self.length_size..]);
+                w.bytes(header);
+                w.bytes(nal.tail);
+            }
+        }
+        debug_assert_eq!(w.pos,self.total);
+        Some(self.total)
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn write_slab_nal_parts(
     track: u32, sequence: u32, decode_time: u64, samples: &[SlabNalSample<'_>],
     slab: &[u8], length_size: usize, output: &mut [u8],
 ) -> Option<usize> {
-    let total = slab_nal_parts_size(samples, slab, length_size)?;
-    let layout = samples.iter().map(|sample| sample.layout(slab, length_size));
-    let mut w = start_fragment(track, sequence, decode_time, layout, total, output)?;
-    for sample in samples {
-        for nal in sample.nals {
-            let header = &slab[nal.header.clone()]; // ranges checked before any output write
-            let size = (header.len() + nal.tail.len()) as u32;
-            w.bytes(&size.to_be_bytes()[4 - length_size..]);
-            w.bytes(header);
-            w.bytes(nal.tail);
-        }
-    }
-    debug_assert_eq!(w.pos, total);
-    Some(total)
+    PreparedSlabFragment::new(samples,slab,length_size)?.write(track,sequence,decode_time,output)
 }
 
 #[cfg(test)]
@@ -388,6 +417,45 @@ mod tests {
         let mut out = [0x77; 150];
         assert_eq!(write_slab_nal_parts(9, 2, 40, &samples, &slab, 4, &mut out), None);
         assert_eq!(out, [0x77; 150]);
+    }
+
+    #[test]
+    fn prepared_slab_sizes_and_multi_sample_output_are_exact_and_atomic() {
+        let slab=[2,1,0xcc,2,1,0xdd];
+        let first=[SlabPart{header:0..3,tail:&[0x11,0x22]}];
+        let second=[SlabPart{header:3..6,tail:&[0x33]}];
+        let samples=[
+            SlabNalSample{nals:&first,duration:3600,cto:-120,flags:0x02000000},
+            SlabNalSample{nals:&second,duration:7200,cto:240,flags:0x01010000},
+        ];
+        for prefix in 1..=4 {
+            let a=[&5u32.to_be_bytes()[4-prefix..],&[2,1,0xcc,0x11,0x22][..]].concat();
+            let b=[&4u32.to_be_bytes()[4-prefix..],&[2,1,0xdd,0x33][..]].concat();
+            let reference=[
+                Sample{data:&a,duration:3600,cto:-120,flags:0x02000000},
+                Sample{data:&b,duration:7200,cto:240,flags:0x01010000},
+            ];
+            let prepared=PreparedSlabFragment::new(&samples,&slab,prefix).unwrap();
+            assert_eq!(prepared.size(),size(&reference).unwrap());
+            let mut expected=vec![0x55;prepared.size()+1];
+            let mut actual=expected.clone();
+            assert_eq!(write(9,19,90_000,&reference,&mut expected),Some(prepared.size()));
+            assert_eq!(prepared.write(9,19,90_000,&mut actual),Some(prepared.size()));
+            assert_eq!(actual,expected);
+            let before=actual.clone();
+            let short=prepared.size()-1;
+            assert_eq!(prepared.write(9,19,90_000,&mut actual[..short]),None);
+            assert_eq!(prepared.write(0,19,90_000,&mut actual),None);
+            assert_eq!(prepared.write(9,0,90_000,&mut actual),None);
+            assert_eq!(prepared.write(9,19,u64::MAX,&mut actual),None);
+            assert_eq!(actual,before);
+        }
+        let invalid=[SlabNalSample{nals:&first,duration:0,cto:0,flags:0}];
+        assert!(PreparedSlabFragment::new(&invalid,&slab,4).is_none());
+        assert!(PreparedSlabFragment::new(&samples,&slab,5).is_none());
+        let oversized=[SlabPart{header:0..3,tail:&[0;253]}];
+        let invalid=[SlabNalSample{nals:&oversized,duration:1,cto:0,flags:0}];
+        assert!(PreparedSlabFragment::new(&invalid,&slab,1).is_none());
     }
 
     #[test]

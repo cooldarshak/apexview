@@ -23,6 +23,59 @@ internal object NativeClearArchiveJob {
     data class Geometry(val width: Int, val height: Int, val columns: List<Int>,
                         val rows: List<Int>, val cells: List<HevcTizenGridComposer.CellSelection>,
                         val loopAcrossTiles: Boolean = false)
+
+    /** Immutable, validated clear packet geometry. It contains no media,
+     * output sequence, session token or protection data. */
+    internal class PreparedLayout private constructor(
+        val geometry: Geometry, val feedCount: Int, private val tail: ByteArray,
+    ) {
+        val headerBytes: Int get() = 36 + tail.size
+        fun matches(candidate: Geometry, count: Int): Boolean =
+            feedCount == count && geometry == candidate
+
+        fun header(track: Long, sequence: Long, rateNumerator: Int,
+                   rateDenominator: Int, count: Int, progressive: Boolean): ByteArray {
+            require(track in 1..0xffffffffL && sequence in 1..0xffffffffL)
+            require(rateNumerator > 0 && rateDenominator > 0)
+            require(count in 1..MAX_WINDOW && sequence + count - 1L <= 0xffffffffL)
+            require(!progressive || count == 1)
+            val packet = ByteBuffer.allocate(headerBytes).order(ByteOrder.BIG_ENDIAN)
+            packet.put(byteArrayOf(0x47, 0x42, 0x43,
+                (if (progressive) { if (geometry.loopAcrossTiles) 0x35 else 0x34 }
+                else if (geometry.loopAcrossTiles) 0x33 else if (count == 1) 0x31 else 0x32).toByte()))
+            packet.putInt(track.toInt()).putInt(sequence.toInt()).putInt(geometry.width).putInt(geometry.height)
+            packet.putInt(rateNumerator).putInt(rateDenominator)
+            packet.putShort(feedCount.toShort()).putShort(geometry.columns.size.toShort())
+                .putShort(geometry.rows.size.toShort())
+                .putShort((if (count == 1 && !geometry.loopAcrossTiles) 0 else count).toShort())
+            packet.put(tail)
+            check(!packet.hasRemaining())
+            return packet.array()
+        }
+
+        companion object {
+            fun create(geometry: Geometry, feedCount: Int): PreparedLayout {
+                require(feedCount in 2..24)
+                validateGeometry(geometry)
+                val exact = geometry.copy(columns = java.util.Collections.unmodifiableList(ArrayList(geometry.columns)),
+                    rows = java.util.Collections.unmodifiableList(ArrayList(geometry.rows)),
+                    cells = java.util.Collections.unmodifiableList(ArrayList(geometry.cells)))
+                val ordered = exact.cells.sortedWith(compareBy<HevcTizenGridComposer.CellSelection> { it.outputRow }
+                    .thenBy { it.outputColumn })
+                ordered.forEachIndexed { i, cell ->
+                    require(cell.outputRow == i / exact.columns.size && cell.outputColumn == i % exact.columns.size)
+                    require(cell.feedIndex in 0 until feedCount && cell.sourceTileIndex in 0..65535)
+                }
+                val tail = ByteBuffer.allocate(4 * (exact.columns.size + exact.rows.size + ordered.size))
+                    .order(ByteOrder.BIG_ENDIAN)
+                exact.columns.forEach { tail.putInt(it) }
+                exact.rows.forEach { tail.putInt(it) }
+                ordered.forEach { tail.putShort(it.feedIndex.toShort()).putShort(it.sourceTileIndex.toShort()) }
+                check(!tail.hasRemaining())
+                return PreparedLayout(exact, feedCount, tail.array())
+            }
+        }
+    }
     data class Encoded(val bytes: ByteArray)
     data class Parts(val arrays: Array<ByteArray>, val size: Int)
     data class Output(val initialization: ByteArray, val media: ByteArray) {
@@ -31,7 +84,8 @@ internal object NativeClearArchiveJob {
 
     data class WindowOutput(val initialization: ByteArray, val media: List<ByteArray>,
                             val submitNs: Long = 0, val waitNs: Long = 0, val readNs: Long = 0,
-                            val nativeMedia: NativeFragmentLease? = null) {
+                            val nativeMedia: NativeFragmentLease? = null,
+                            val waitCalls: Int = 0, val waitTimeouts: Int = 0) {
         val sizes: List<Int> get() = nativeMedia?.let { listOf(it.size) } ?: media.map { it.size }
         fun matches(reference: List<ByteArray>): Boolean =
             nativeMedia?.let { reference.size == 1 && it.matches(reference.single()) }
@@ -45,14 +99,27 @@ internal object NativeClearArchiveJob {
         windowSize(geometry, inits, media.map { listOf(it) })
 
     fun windowSize(geometry: Geometry, inits: List<ByteArray>, media: List<List<ByteArray>>): Int {
-        require(inits.size in 2..24 && inits.size == media.size)
-        val count = media.first().size
-        require(count in 1..MAX_WINDOW && media.all { it.size == count })
+        validateGeometry(geometry)
+        return windowSize(36 + 4 * (geometry.columns.size + geometry.rows.size + geometry.cells.size), inits, media)
+    }
+
+    internal fun windowSize(layout: PreparedLayout, inits: List<ByteArray>, media: List<List<ByteArray>>): Int {
+        require(layout.feedCount == inits.size)
+        return windowSize(layout.headerBytes, inits, media)
+    }
+
+    private fun validateGeometry(geometry: Geometry) {
         require(geometry.width > 0 && geometry.height > 0)
         require(geometry.columns.size in 1..20 && geometry.rows.size in 1..22)
         require(geometry.columns.all { it > 0 } && geometry.rows.all { it > 0 })
         require(geometry.cells.size == geometry.columns.size * geometry.rows.size)
-        var bytes = 36L + 4L * (geometry.columns.size + geometry.rows.size + geometry.cells.size)
+    }
+
+    private fun windowSize(headerBytes: Int, inits: List<ByteArray>, media: List<List<ByteArray>>): Int {
+        require(inits.size in 2..24 && inits.size == media.size)
+        val count = media.first().size
+        require(count in 1..MAX_WINDOW && media.all { it.size == count })
+        var bytes = headerBytes.toLong()
         inits.indices.forEach { i ->
             require(inits[i].isNotEmpty() && media[i].all { it.isNotEmpty() })
             bytes += 8L + inits[i].size + media[i].sumOf { it.size.toLong() + if (count > 1) 4L else 0L }
@@ -77,32 +144,14 @@ internal object NativeClearArchiveJob {
     // Only small wire descriptors are allocated. Source arrays are borrowed
     // synchronously from the validated archive producer until JNI submission.
     fun encodeParts(track: Long, sequence: Long, rateNumerator: Int, rateDenominator: Int,
-                    geometry: Geometry, inits: List<ByteArray>, media: List<List<ByteArray>>, progressive:Boolean=false): Parts {
-        require(track in 1..0xffffffffL && sequence in 1..0xffffffffL)
-        require(rateNumerator > 0 && rateDenominator > 0)
-        val ordered = geometry.cells.sortedWith(compareBy<HevcTizenGridComposer.CellSelection> { it.outputRow }
-            .thenBy { it.outputColumn })
-        val length = windowSize(geometry, inits, media)
+                    geometry: Geometry, inits: List<ByteArray>, media: List<List<ByteArray>>, progressive:Boolean=false,
+                    prepared: PreparedLayout? = null): Parts {
+        val layout = prepared?.also { require(it.matches(geometry, inits.size)) }
+            ?: PreparedLayout.create(geometry, inits.size)
+        val length = windowSize(layout, inits, media)
         val count = media.first().size
-        require(!progressive||count==1)
-        require(sequence + count - 1L <= 0xffffffffL)
-        ordered.forEachIndexed { i, cell ->
-            require(cell.outputRow == i / geometry.columns.size && cell.outputColumn == i % geometry.columns.size)
-            require(cell.feedIndex in inits.indices && cell.sourceTileIndex in 0..65535)
-        }
-        val packet = ByteBuffer.allocate(36 + 4 * (geometry.columns.size + geometry.rows.size + geometry.cells.size)).order(ByteOrder.BIG_ENDIAN)
-        packet.put(byteArrayOf(0x47, 0x42, 0x43,
-            (if(progressive) { if(geometry.loopAcrossTiles)0x35 else 0x34 } else if (geometry.loopAcrossTiles) 0x33 else if (count == 1) 0x31 else 0x32).toByte()))
-        packet.putInt(track.toInt()).putInt(sequence.toInt()).putInt(geometry.width).putInt(geometry.height)
-        packet.putInt(rateNumerator).putInt(rateDenominator)
-        packet.putShort(inits.size.toShort()).putShort(geometry.columns.size.toShort())
-            .putShort(geometry.rows.size.toShort()).putShort((if (count == 1 && !geometry.loopAcrossTiles) 0 else count).toShort())
-        geometry.columns.forEach { packet.putInt(it) }
-        geometry.rows.forEach { packet.putInt(it) }
-        ordered.forEach { packet.putShort(it.feedIndex.toShort()).putShort(it.sourceTileIndex.toShort()) }
-        check(!packet.hasRemaining())
         val parts = ArrayList<ByteArray>(1 + inits.size * (2 + 2 * count))
-        parts.add(packet.array())
+        parts.add(layout.header(track, sequence, rateNumerator, rateDenominator, count, progressive))
         inits.indices.forEach { i ->
             val blockSize = media[i].sumOf { it.size.toLong() + if (count > 1) 4L else 0L }.toInt()
             parts.add(ByteBuffer.allocate(8).putInt(inits[i].size).putInt(blockSize).array())
@@ -167,16 +216,35 @@ internal object NativeClearArchiveJob {
         val media = ArrayList<ByteArray>(count)
         var transferred = false
         var nativeMedia: NativeFragmentLease? = null
+        var waitCalls = 0
+        var waitTimeouts = 0
         try {
             var length: Long
             while (true) {
                 checkCurrent()
                 if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Native clear cancelled")
-                length = engine.acquire(token)
+                val remaining = timeoutMs * 1_000_000L - (System.nanoTime() - started)
+                if (remaining <= 0L) {
+                    // The former acquire loop allowed a terminal result on
+                    // its final deadline check; preserve that exact contract.
+                    length = engine.acquire(token)
+                    if (length == 0L) throw DeadlineException()
+                    terminal = true
+                    break
+                }
+                // Completion wakes immediately; short bounded waits also
+                // allow Kotlin cancellation/current-owner checks without a
+                // polling thread or holding the Java engine monitor.
+                val waitMs = minOf(100L, (remaining + 999_999L) / 1_000_000L)
+                waitCalls++
+                length = engine.await(token, waitMs)
                 if (length != 0L) { terminal = true; break }
-                if (System.nanoTime() - started >= timeoutMs * 1_000_000L) throw DeadlineException()
-                Thread.sleep(2)
+                waitTimeouts++
             }
+            // Mark terminal before checking revocation: cancellation racing
+            // the wake must release the acquired token, not leave its slot.
+            checkCurrent()
+            if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Native clear cancelled")
             if (length == NativeStitchingEngine.DEADLINE) throw DeadlineException()
             if (length == NativeStitchingEngine.OUTPUT_CAPACITY) throw OutputCapacityException()
             if (length == NativeStitchingEngine.BACKPRESSURE)
@@ -222,7 +290,7 @@ internal object NativeClearArchiveJob {
             transferred = true
             return WindowOutput(initBytes, media,
                 (started - submittedAt).coerceAtLeast(0L), (readyAt - started).coerceAtLeast(0L),
-                (System.nanoTime() - readyAt).coerceAtLeast(0L), nativeMedia)
+                (System.nanoTime() - readyAt).coerceAtLeast(0L), nativeMedia, waitCalls, waitTimeouts)
         } finally {
             if (!transferred) {
                 // The fragment owner and worker token have independent

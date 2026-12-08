@@ -222,20 +222,8 @@ impl<'a> Fragment<'a> {
         }
         let moof = moof.ok_or(Error::Metadata)?;
         let mdat = mdat.ok_or(Error::Metadata)?;
-        let traf = moof.children().require(b"traf")?;
-        // Source sequence is informational: the output sequence belongs to
-        // the composition request. The reference does not require source mfhd.
-        let sequence = if let Some(mfhd) = moof.children().optional(b"mfhd")? {
-            let mut movie = Reader::new(mfhd.payload);
-            if movie.full()? != (0, 0) { return Err(Error::Unsupported); }
-            let value = movie.u32()?;
-            movie.finish()?;
-            value
-        } else { 0 };
-        let children = traf.children();
-        let defaults = parse_tfhd(children.clone().require(b"tfhd")?, track)?;
-        let decode_time = parse_tfdt(children.clone().require(b"tfdt")?)?;
-        let trun = children.require(b"trun")?;
+        let (traf, sequence) = fragment_movie(moof)?;
+        let (defaults, decode_time, trun) = fragment_fields(traf, track)?;
         let samples = parse_trun(trun, moof.offset, mdat, decode_time, defaults)?;
         Ok(Self {
             sequence,
@@ -243,6 +231,60 @@ impl<'a> Fragment<'a> {
             samples,
         })
     }
+}
+
+/// A single scan retains the same required/optional uniqueness and complete
+/// child extent checks as the prior repeated require() scans. The first
+/// scan's error priority (traf duplicate/invalid child before mfhd parsing)
+/// matters for typed diagnostic evidence.
+fn fragment_movie(moof:BoxView<'_>)->Result<(BoxView<'_>,u32),Error>{
+    let mut traf=None;
+    let mut mfhd=None;
+    let mut duplicate_mfhd=false;
+    for child in moof.children(){
+        let child=child?;
+        match &child.kind{
+            b"traf"=>if traf.replace(child).is_some(){return Err(Error::Metadata);},
+            b"mfhd"=>if mfhd.replace(child).is_some(){duplicate_mfhd=true;},
+            _=>(),
+        }
+    }
+    let traf=traf.ok_or(Error::Metadata)?;
+    if duplicate_mfhd{return Err(Error::Metadata);}
+    // Source sequence is informational; both readers still validate its
+    // exact full-box metadata whenever the optional box exists.
+    let sequence=if let Some(mfhd)=mfhd{
+        let mut movie=Reader::new(mfhd.payload);
+        if movie.full()? != (0,0){return Err(Error::Unsupported);}
+        let value=movie.u32()?;
+        movie.finish()?;
+        value
+    }else{0};
+    Ok((traf,sequence))
+}
+
+fn fragment_fields(traf:BoxView<'_>,track:TrackContext)
+    ->Result<(Defaults,i64,BoxView<'_>),Error>{
+    let mut tfhd=None;
+    let mut tfdt=None;
+    let mut trun=None;
+    let mut duplicate_tfdt=false;
+    let mut duplicate_trun=false;
+    for child in traf.children(){
+        let child=child?;
+        match &child.kind{
+            b"tfhd"=>if tfhd.replace(child).is_some(){return Err(Error::Metadata);},
+            b"tfdt"=>if tfdt.replace(child).is_some(){duplicate_tfdt=true;},
+            b"trun"=>if trun.replace(child).is_some(){duplicate_trun=true;},
+            _=>(),
+        }
+    }
+    // Preserve prior validation order after the complete first scan.
+    let defaults=parse_tfhd(tfhd.ok_or(Error::Metadata)?,track)?;
+    if duplicate_tfdt{return Err(Error::Metadata);}
+    let decode_time=parse_tfdt(tfdt.ok_or(Error::Metadata)?)?;
+    if duplicate_trun{return Err(Error::Metadata);}
+    Ok((defaults,decode_time,trun.ok_or(Error::Metadata)?))
 }
 
 fn parse_tfhd(view: BoxView<'_>, init: TrackContext) -> Result<Defaults, Error> {
@@ -457,17 +499,8 @@ fn prefix_layout_bounded(bytes:&[u8],total:usize,track:TrackContext,limit:usize)
             // The ordinary parser permits trailing clear metadata. Stage
             // only the declared mdat's exact samples, never the trailing
             // bytes, and leave their validation to the mandatory EOF proof.
-            let traf=moof.children().require(b"traf")?;
-            // Validate optional source sequence as in the full parser.
-            if let Some(mfhd)=moof.children().optional(b"mfhd")?{
-                let mut movie=Reader::new(mfhd.payload);
-                if movie.full()? != (0,0){return Err(Error::Unsupported);}
-                movie.u32()?;movie.finish()?;
-            }
-            let children=traf.children();
-            let defaults=parse_tfhd(children.clone().require(b"tfhd")?,track)?;
-            let decode_time=parse_tfdt(children.clone().require(b"tfdt")?)?;
-            let trun=children.require(b"trun")?;
+            let (traf, _) = fragment_movie(moof)?;
+            let (defaults, decode_time, trun) = fragment_fields(traf,track)?;
             let samples=parse_trun_mapped(trun,moof.offset,payload_at,end,decode_time,defaults,Ok)?;
             return Ok(Some(FragmentLayout{decode_time,samples,terminal_mdat:end==total}));
         }
@@ -558,6 +591,62 @@ mod tests {
 
     fn fields(words: &[u32]) -> Vec<u8> {
         words.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    #[test]
+    fn single_pass_movie_and_track_admission_matches_prior_scan_order(){
+        // Independent oracle intentionally repeats the pre-V21 lookup
+        // operations, including parse order and earlier duplicate errors.
+        fn old_movie(view:BoxView<'_>)->Result<(usize,u32),Error>{
+            let traf=view.children().require(b"traf")?;
+            let seq=if let Some(mfhd)=view.children().optional(b"mfhd")?{
+                let mut r=Reader::new(mfhd.payload);
+                if r.full()? != (0,0){return Err(Error::Unsupported);}
+                let value=r.u32()?;r.finish()?;value
+            }else{0};
+            Ok((traf.offset,seq))
+        }
+        fn old_fields(view:BoxView<'_>,track:TrackContext)
+            ->Result<([Option<u32>;3],i64,usize),Error>{
+            let children=view.children();
+            let defaults=parse_tfhd(children.clone().require(b"tfhd")?,track)?;
+            let clock=parse_tfdt(children.clone().require(b"tfdt")?)?;
+            let trun=children.require(b"trun")?;
+            Ok(([defaults.duration,defaults.size,defaults.flags],clock,trun.offset))
+        }
+        let movie_options=[
+            box_bytes(b"traf",&[]),
+            box_bytes(b"mfhd",&fields(&[0,42])),
+            box_bytes(b"mfhd",&fields(&[1,42])),
+            box_bytes(b"senc",&[]), // still rejected by clear box reader
+            box_bytes(b"free",&[1,2,3]),
+            vec![0,0,0,7,b't',b'r',b'a',b'f'],
+        ];
+        for a in &movie_options { for b in &movie_options { for c in &movie_options {
+            let bytes=[a.as_slice(),b.as_slice(),c.as_slice()].concat();
+            let view=BoxView{kind:*b"moof",offset:0,payload_offset:8,payload:&bytes};
+            assert_eq!(fragment_movie(view).map(|(t,s)|(t.offset,s)),old_movie(view));
+        }}}
+        let track=TrackContext{track_id:7,defaults:Defaults::default()};
+        let track_options=[
+            box_bytes(b"tfhd",&fields(&[0x020002,7,1])),
+            box_bytes(b"tfhd",&fields(&[0x020002,8,1])),
+            box_bytes(b"tfdt",&fields(&[0,90000])),
+            box_bytes(b"tfdt",&fields(&[2,90000])),
+            box_bytes(b"trun",&[]),
+            box_bytes(b"free",&[]),
+            box_bytes(b"saiz",&[]),
+            vec![0,0,0,7,b't',b'f',b'd',b't'],
+        ];
+        for a in &track_options { for b in &track_options {
+            for c in &track_options { for d in &track_options {
+                let bytes=[a.as_slice(),b.as_slice(),c.as_slice(),d.as_slice()].concat();
+                let view=BoxView{kind:*b"traf",offset:0,payload_offset:8,payload:&bytes};
+                let actual=fragment_fields(view,track).map(|(def,time,trun)|
+                    ([def.duration,def.size,def.flags],time,trun.offset));
+                assert_eq!(actual,old_fields(view,track));
+            }}
+        }}
     }
 
     #[test]

@@ -320,6 +320,17 @@ fn compose(
         let mut staged=vec![0;expected.len()];
         assert_eq!(progressive.finish(&mut staged).unwrap(),expected.len());
         assert_eq!(staged,expected,"progressive native output differs from JVM");
+        // One complete last feed makes many pictures ready in a single
+        // append. This exercises V21 scratch-capacity reuse independently
+        // from the staggered network chunks above.
+        let mut catch_up=atlas.progressive(&lengths,sequence).unwrap();
+        catch_up.push(0,&fragments[0]).unwrap();
+        assert_eq!(catch_up.pictures_prepared(),0);
+        catch_up.push(1,&fragments[1]).unwrap();
+        assert_eq!(catch_up.pictures_prepared(),samples_per_fragment as usize);
+        staged.fill(0xaa);
+        assert_eq!(catch_up.finish(&mut staged).unwrap(),expected.len());
+        assert_eq!(staged,expected,"complete-feed catch-up differs from JVM");
         let mut truncated=atlas.progressive(&lengths,sequence).unwrap();
         truncated.push(0,&fragments[0]).unwrap();
         truncated.push(1,&fragments[1][..lengths[1]-1]).unwrap();
