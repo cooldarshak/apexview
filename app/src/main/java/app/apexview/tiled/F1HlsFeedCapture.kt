@@ -167,6 +167,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val programmePlaylists = if (productionContext != null)
             PreparedArchivePlaylistStore() else null
         preparedProgrammePlaylists = programmePlaylists
+        fun isPrimary(label: String) = label == primaryProgramme || label == clockLabel
+        if (programmePlaylists != null)
+            feeds.filter { isPrimary(it.label) }.forEach { programmePlaylists.prefer(Uri.parse(it.manifestUrl)) }
         try { return withContext(Dispatchers.IO) {
             require(feeds.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS && feeds.map { it.label }.distinct().size == feeds.size)
             val prepareStartedMs = android.os.SystemClock.elapsedRealtime()
@@ -232,6 +235,14 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 android.util.Log.i("ApexviewPlaybackOffer", "${offer.feed.label}: audio=${if (separate != null) "SEPARATE" else if (muxed) "MUXED_ADVERTISED" else "NOT_ADVERTISED"}")
                 audio?.let { offer.feed.label to it }
             }.toMap()
+            if (programmePlaylists != null) for ((index, offer) in indexedOffers) {
+                if (!isPrimary(offer.feed.label)) continue
+                programmePlaylists.prefer(offer.uri)
+                separateAudio[index]?.let(programmePlaylists::prefer)
+                offer.master?.subtitles.orEmpty().asSequence()
+                    .filter { it.groupId == offer.subtitleGroupId }.mapNotNull { it.url }.take(4)
+                    .forEach(programmePlaylists::prefer)
+            }
             suspend fun stableAudio(index: Int, offer: Offer): Uri? {
                 val separate = separateAudio[index]
                 // Preserve the original mandatory primary-audio validation. For
@@ -1089,24 +1100,40 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
 
     private fun parse(uri: Uri, master: HlsMultivariantPlaylist? = null): HlsPlaylist {
         val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),master)
-        finiteReuse?.playlist(key,speculativeMetadata)?.let{return it}
+        val store = preparedProgrammePlaylists
+        finiteReuse?.playlist(key,speculativeMetadata)?.let {
+            if (store != null && app.apexview.DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
+                "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=PARSED_METADATA_REUSED rawTransfer=false")
+            return it
+        }
+        val acquisitionScope = store?.acquisitionScope()
         val response = reader.read(uri, MAX_MANIFEST_BYTES,
             speculative = speculativeMetadata,
-            cacheMetadata = finiteReuse!=null || preparedProgrammePlaylists!=null)
+            cacheMetadata = finiteReuse!=null || acquisitionScope!=null)
+        val expiresAt = android.os.SystemClock.elapsedRealtime() + response.metadataTtlMs
         try {
             if (ManifestProtocol.fromBody(response.bytes) == ManifestProtocol.DASH) throw ArchiveVodBackendRequired("DASH offer uses the existing CMAF/Widevine backend")
             if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.HLS) throw PermanentCaptureException("Expected a real HLS playlist response")
             val parsed=(if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null))
                 .parse(response.uri, ByteArrayInputStream(response.bytes))
-            if (app.apexview.PlanRProduction.reuse && response.uri == uri &&
-                response.metadataTtlMs > 0 && (parsed is HlsMultivariantPlaylist ||
-                    parsed is HlsMediaPlaylist && parsed.hasEndTag))
-                preparedProgrammePlaylists?.remember(uri, response.bytes, response.metadataTtlMs)
+            if (store != null) {
+                val exact = response.uri == uri
+                val finite = parsed is HlsMultivariantPlaylist || parsed is HlsMediaPlaylist && parsed.hasEndTag
+                val admission = if (exact && finite)
+                    store.remember(uri, response.bytes, expiresAt, acquisitionScope)
+                else {
+                    store.forget(uri)
+                    PreparedArchivePlaylistStore.Admission.UNSUPPORTED_RESPONSE
+                }
+                if (app.apexview.DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
+                    "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=$admission exact=$exact finite=$finite " +
+                        "kind=${if (parsed is HlsMultivariantPlaylist) "MASTER" else "MEDIA"}")
+            }
             if(finiteReuse!=null&&response.uri==uri&&response.metadataTtlMs>0&&
                 (parsed is HlsMultivariantPlaylist||parsed is HlsMediaPlaylist&&parsed.hasEndTag)){
                 synchronized(pendingFiniteMetadata){
                     if(pendingFiniteMetadata.size<24)pendingFiniteMetadata[key]=PendingPlaylist(parsed,
-                        android.os.SystemClock.elapsedRealtime()+response.metadataTtlMs)
+                        expiresAt)
                 }
             }
             return parsed
@@ -1258,12 +1285,14 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val reused=if(playlist.hasEndTag)finiteReuse?.initialization(key,speculativeMetadata)else null
         val response=if(reused==null)reader.read(uri,if(speculativeMetadata)64*1024 else MAX_INIT_BYTES,map.byteRangeOffset,map.byteRangeLength,
             speculative = speculativeMetadata, cacheMetadata=finiteReuse!=null&&playlist.hasEndTag)else null
+        val expiresAt = response?.takeIf { it.uri == uri && it.metadataTtlMs > 0 }
+            ?.let { android.os.SystemClock.elapsedRealtime() + it.metadataTtlMs } ?: 0L
         val bytes=reused?:requireNotNull(response).bytes
         try {
             val report = CmafBoxInspector.inspect(bytes)
             if (report.errors.isNotEmpty() || !report.initializationSegmentPresent) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF initialization")
             initializations.put(offer.feed.label, Init(uri, map.byteRangeOffset, map.byteRangeLength, bytes, report,
-                response?.takeIf { it.uri == uri }?.metadataTtlMs?.takeIf{it>0}?.let{android.os.SystemClock.elapsedRealtime()+it}?:0L))?.bytes?.fill(0)
+                expiresAt))?.bytes?.fill(0)
             return initializations.getValue(offer.feed.label)
         } catch (error: Throwable) { bytes.fill(0); throw error }
     }

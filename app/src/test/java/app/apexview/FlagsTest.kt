@@ -28,6 +28,16 @@ class FlagsTest {
 
     private val flags = TrackFlags(archive.parseSectorFlags(rc, t0), archive.parseTrackStatus(status, t0))
 
+    @Test fun oneControlDecodePreservesAllProjections() {
+        val combined = archive.summarizeControl(rc, t0, "02:00:00", restrictions = true)
+        assertEquals(archive.parseChequered(rc, t0), combined.chequered)
+        assertEquals(archive.parseSectorFlags(rc, t0), combined.sectors)
+        assertEquals(archive.parseRedFlags(rc, t0), combined.red)
+        assertEquals(archive.parseSafetyCarIn(rc, t0), combined.safetyCar)
+        assertEquals(archive.parseResumptions(rc, t0, "02:00:00"), combined.resumptions)
+        assertEquals(archive.parseOvertakeRestrictions(rc, t0), combined.restrictions)
+    }
+
     @Test
     fun sectorYellowsComeAndGo() {
         val first = flags.at(utc("20:04:45"))

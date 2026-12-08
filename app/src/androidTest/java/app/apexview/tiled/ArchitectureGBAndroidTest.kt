@@ -79,6 +79,11 @@ class ArchitectureGBAndroidTest {
         val window = requireNotNull(NativeHotPath.compactTimeWindow(arrayOf(a, b), intArrayOf(2040, 0), intArrayOf(8, 13)))
         val after = NativeHotPath.compactTimingSnapshot()
         assertEquals(21, window.count())
+        val expected = LongArray(22) { if (it < 8) (2040 + it) / 3L else 682L + (it - 8) / 3L }
+        assertTrue(window.matches(expected, 21))
+        expected[8]++
+        assertFalse(window.matches(expected, 21))
+        assertFalse(window.matches(expected, 20))
         for (i in 0 until 21) assertEquals(if (i < 8) (2040 + i) / 3L else 682L + (i - 8) / 3L, window.at(i))
         assertTrue(after[1] - before[1] < 256L)
         assertTrue(after[2] <= before[2]) // Other unreachable histories may retire concurrently.

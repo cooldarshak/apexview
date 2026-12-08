@@ -2,7 +2,7 @@ package app.apexview
 
 import androidx.media3.common.Format
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import java.security.MessageDigest
 import androidx.media3.common.MimeTypes
@@ -183,8 +183,19 @@ internal object HevcFeedProfileCapture {
     private val cmafProgress = linkedMapOf<String, CmafFeedProgress>()
     private var activeGroup: String? = null
     private var tileTestLabels: List<String> = emptyList()
-    var diagnostic by mutableStateOf("HEVC_PROFILE_WAITING_FOR_FEED_A_AND_FEED_B")
-        private set
+    private var revision by mutableLongStateOf(0)
+    private var renderedRevision = 0L
+    private var renderedText = "HEVC_PROFILE_WAITING_FOR_FEED_A_AND_FEED_B"
+
+    val diagnostic: String
+        @Synchronized get() {
+            val current = revision
+            if (current != renderedRevision) {
+                renderedText = buildDiagnostic()
+                renderedRevision = current
+            }
+            return renderedText
+        }
 
     private fun selectGroup(group: String) {
         if (activeGroup != group) {
@@ -200,7 +211,7 @@ internal object HevcFeedProfileCapture {
     fun registerFeed(group: String, label: String) {
         selectGroup(group)
         feedProgress.getOrPut(label) { FeedProgress() }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -214,13 +225,13 @@ internal object HevcFeedProfileCapture {
                 it.mediaFragmentsObserved = 0
             }
         }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
     fun clearTileTestSelection() {
         tileTestLabels = emptyList()
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -272,14 +283,14 @@ internal object HevcFeedProfileCapture {
     fun recordCmafParseFailure(group: String, label: String) {
         if (!shouldCaptureCmafInit(group, label)) return
         cmafProgress.getOrPut(label) { CmafFeedProgress() }.parseFailures++
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
     fun recordCmafCaptureSkipped(group: String, label: String) {
         if (!shouldCaptureCmafInit(group, label)) return
         cmafProgress.getOrPut(label) { CmafFeedProgress() }.overLimitSegments++
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -333,7 +344,7 @@ internal object HevcFeedProfileCapture {
         if (report.errors.isNotEmpty()) {
             progress.parseFailures += report.errors.size.coerceAtMost(8)
         }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -366,7 +377,7 @@ internal object HevcFeedProfileCapture {
             profiles.remove(oldest)
             feedProgress.remove(oldest)
         }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -382,7 +393,7 @@ internal object HevcFeedProfileCapture {
                 observedMediaChunkDurationsMs = progress.chunkDurationsMs.toList()
             )
         }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -393,7 +404,7 @@ internal object HevcFeedProfileCapture {
         val progress = feedProgress.getOrPut(label) { FeedProgress() }
         progress.videoDecoderName = safeName
         profiles[label]?.let { profiles[label] = it.copy(videoDecoderName = safeName) }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -402,7 +413,7 @@ internal object HevcFeedProfileCapture {
         val progress = feedProgress.getOrPut(label) { FeedProgress() }
         progress.firstFrameRendered = true
         profiles[label]?.let { profiles[label] = it.copy(firstFrameRendered = true) }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     @Synchronized
@@ -417,7 +428,7 @@ internal object HevcFeedProfileCapture {
                 widevineKeysLoaded = progress.keysLoaded
             )
         }
-        diagnostic = buildDiagnostic()
+        revision++
     }
 
     private fun progressLine(label: String): String {

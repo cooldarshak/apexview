@@ -123,12 +123,16 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         var tower: ReplayCore? = null
         for ((file, _, _) in candidates) {
             checkActive()
-            val restored = readFile(file, positionMs, nativeStorage, checkActive) ?: continue
-            if (expectedSource != null && restored.source() != expectedSource) continue
-            if (expectedDrivers != null && !compatibleReplayDriverIdentity(restored.drivers, expectedDrivers)) continue
+            val restored = readFile(file, positionMs, nativeStorage, checkActive,
+                expectedSource = expectedSource, expectedDrivers = expectedDrivers) ?: continue
             checkActive()
             if (playhead == null) return restored
-            val covered = restored.previewAt(playhead.utcAt(restored.startUtc)) ?: continue
+            val utc = playhead.utcAt(restored.startUtc)
+            val covered = restored.previewAt(utc)
+            if (covered == null) {
+                diagnostic("Replay preview coverage content=$contentId result=outside-clock targetUtcMs=$utc")
+                continue
+            }
             val anchor = first
             if (anchor != null && !anchor.compatiblePreview(covered)) continue
             if (anchor == null) first = covered
@@ -154,7 +158,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
     }
 
     private fun readFile(file: File, previewPositionMs: Long?, nativeStorage: Boolean, checkActive: () -> Unit,
-                         mapOnly: Boolean = false): ReplayCore? {
+                         mapOnly: Boolean = false, expectedSource: ReplayPreviewSource? = null,
+                         expectedDrivers: Map<String, DriverInfo>? = null): ReplayCore? {
         val kind = if (mapOnly) "map-core" else if (previewPositionMs == null) "core" else "preview"
         fun miss(reason: String): ReplayCore? {
             diagnostic("Replay $kind cache content=$contentId result=$reason")
@@ -181,12 +186,16 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 val path = input.readUTF()
                 val type = input.readUTF()
                 val startUtc = input.readLong()
+                if (expectedSource != null && ReplayPreviewSource(path, type, startUtc) != expectedSource)
+                    return miss("source-mismatch")
                 val hasStartFinish = input.readBoolean()
                 val outline = FloatArray(input.count(8192)) { input.readFloat() }
                 if (outline.any { !it.isFinite() }) return miss("invalid-outline")
                 val drivers = input.readByDriver {
                     DriverInfo(readUTF(), readUTF(), readInt(), readUTF(), readUTF(), readUTF())
                 }
+                if (expectedDrivers != null && !compatibleReplayDriverIdentity(drivers, expectedDrivers))
+                    return miss("driver-mismatch")
                 val samples = ByteBuffer.allocate(TRACK_BLOCK_SAMPLES * TRACK_SAMPLE_BYTES)
                 // Per-read immutable owner only; do not change cache format or
                 // keep a process-wide reference to a retired session.
@@ -302,8 +311,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     fun writePreview(session: SessionTiming, positionMs: Long, utcMs: Long, checkActive: () -> Unit): Boolean {
         // Acquire the family permit before constructing any sliced histories,
-        // not merely before opening the temporary file. Reentrant writeFile
-        // uses the same permit through atomic publication.
+        // and hold it through atomic publication of the staged preview.
         checkActive()
         if (!previewWriter.tryLock()) return false
         try { return writePreviewReserved(session, positionMs, utcMs, checkActive) }
@@ -325,20 +333,22 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         val towerThrough = if (hasTower) minOf(until,
             if (!session.archivePartial || session.towerIndexed) Long.MAX_VALUE else session.towerThroughUtc)
             else Long.MIN_VALUE
-        val tracks = if (!hasMap) emptyMap() else session.tracks.mapNotNull { (number, track) ->
+        // The session owns immutable history prefixes. Keep only their serialization bounds,
+        // including the interpolation sample immediately beyond the map window.
+        val trackRanges = HashMap<DriverTrack, IntRange>()
+        val tracks = if (!hasMap) emptyMap() else session.tracks.filterValues { track ->
             checkActive()
-            if (track.n == 0 || track.endMs < from) return@mapNotNull null
-            val range = historyWindowRange(track.n, from, until) { track.timeline[it] } ?: return@mapNotNull null
-            // Interpolation at the upper boundary requires the following sample.
-            val end = (range.last + 2).coerceAtMost(track.n)
-            number to DriverTrack(LongArray(end - range.first) { track.timeline[range.first + it] },
-                FloatArray(end - range.first) { track.xAt(range.first + it) },
-                FloatArray(end - range.first) { track.yAt(range.first + it) }, end - range.first)
-        }.toMap()
-        val states = if (!hasTower) emptyMap() else session.states.mapNotNull { (number, state) ->
-            val range = historyWindowRange(state.timeline.size, towerFrom, towerThrough) { state.timeline[it] } ?: return@mapNotNull null
-            number to StateLog(state.timeline.copyOfRange(range.first, range.last + 1), state.s.copyOfRange(range.first, range.last + 1))
-        }.toMap()
+            val range = if (track.n == 0 || track.endMs < from) null
+                else historyWindowRange(track.n, from, until) { track.timeline[it] }
+            if (range != null) trackRanges[track] = range.first until minOf(range.last + 2, track.n)
+            range != null
+        }
+        val stateRanges = HashMap<StateLog, IntRange>()
+        val states = if (!hasTower) emptyMap() else session.states.filterValues { state ->
+            val range = historyWindowRange(state.timeline.size, towerFrom, towerThrough) { state.timeline[it] }
+            if (range != null) stateRanges[state] = range
+            range != null
+        }
         val laps = if (!hasTower) emptyMap() else session.laps.mapNotNull { (number, history) ->
             checkActive()
             history.previewWindow(towerFrom, towerThrough)?.let { number to it }
@@ -362,7 +372,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
             if (hasMap) session.hasStartFinish else priorMap?.hasStartFinish == true,
             session.startUtcMs, priorTower?.laps ?: laps, emptyList(),
             priorTower?.previewTowerFromUtc ?: towerFrom, priorTower?.previewTowerThroughUtc ?: towerThrough)
-        return writeFile(preview, core, positionMs, checkActive)
+        return writeReserved(preview, core, positionMs, checkActive, false, trackRanges, stateRanges)
     }
 
     private fun writeFile(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit,
@@ -380,7 +390,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
     }
 
     private fun writeReserved(file: File, core: ReplayCore, previewPositionMs: Long?, checkActive: () -> Unit,
-                              mapOnly: Boolean): Boolean {
+                              mapOnly: Boolean, trackRanges: Map<DriverTrack, IntRange> = emptyMap(),
+                              stateRanges: Map<StateLog, IntRange> = emptyMap()): Boolean {
         if(core.drivers.any{(id,driver)->id!=driver.number}||!core.drivers.keys.containsAll(core.states.keys)||!core.drivers.keys.containsAll(core.laps.keys)){
             diagnostic("Replay cache content=$contentId write=invalid-driver-reference states=${core.states.keys-core.drivers.keys} laps=${core.laps.keys-core.drivers.keys}");return false
         }
@@ -441,11 +452,12 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 }
                 val samples = ByteBuffer.allocate(TRACK_BLOCK_SAMPLES * TRACK_SAMPLE_BYTES)
                 output.writeByDriver(participantTracks) { track ->
-                    writeInt(track.n)
-                    for (first in 0 until track.n step TRACK_BLOCK_SAMPLES) {
+                    val range = trackRanges[track] ?: (0 until track.n)
+                    writeInt(range.last - range.first + 1)
+                    for (first in range step TRACK_BLOCK_SAMPLES) {
                         checkActive()
                         samples.clear()
-                        for (i in first until minOf(first + TRACK_BLOCK_SAMPLES, track.n)) {
+                        for (i in first until minOf(first + TRACK_BLOCK_SAMPLES, range.last + 1)) {
                             samples.putLong(track.timeline[i])
                             samples.putFloat(track.xAt(i))
                             samples.putFloat(track.yAt(i))
@@ -454,8 +466,10 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     }
                 }
                 output.writeByDriver(core.states) { state ->
-                    writeTimes(state.timeline)
-                    state.s.forEach { writeByte(it.ordinal) }
+                    val range = stateRanges[state] ?: state.timeline.indices
+                    writeInt(range.last - range.first + 1)
+                    for (index in range) writeLong(state.timeline[index])
+                    for (index in range) writeByte(state.s[index].ordinal)
                 }
                 output.writeByDriver(core.laps) { history ->
                     writeTimes(history.snapshotTimeline)

@@ -12,29 +12,71 @@ import androidx.media3.datasource.TransferListener
  * already authorized URI, explicit freshness, and a parsed finite playlist
  * or master. No video, key or license response enters this store. */
 internal class PreparedArchivePlaylistStore(
-    private val nowMs: () -> Long = SystemClock::elapsedRealtime
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+    private val currentScope: () -> Any? = app.apexview.PlanRMediaTransport::metadataCacheScope,
 ) : AutoCloseable {
-    private data class Entry(val bytes: ByteArray, val expires: Long)
+    /** Only HLS manifest loaders receive this wrapper, never keys, licenses or media. */
+    internal class ManifestNetwork(val atlas: String, val installation: Long, val child: Int, val role: String,
+                                   origin: DataSource.Factory) : DataSource.Factory by origin
+    internal enum class Result { HIT, NOT_STAGED, EXPIRED, SCOPE_CHANGED, SCOPE_UNAVAILABLE,
+        REUSE_DISABLED, UNSUPPORTED_REQUEST, CLOSED }
+    internal enum class Admission { STAGED, NO_FRESHNESS, SCOPE_UNAVAILABLE, SCOPE_CHANGED,
+        UNSUPPORTED_RESPONSE, REUSE_DISABLED, CAPACITY, CLOSED }
+    private data class Entry(val bytes: ByteArray, val expires: Long, val scope: Any)
+    internal data class Lookup(val result: Result, val bytes: ByteArray? = null)
     private val entries = LinkedHashMap<Uri, Entry>(16, 0.75f, true)
+    private val preferred = LinkedHashSet<Uri>()
+    internal val observationId = nextObservationId.incrementAndGet()
+    private val observedUris = LinkedHashMap<Uri, Long>(16, 0.75f, true)
+    private var nextUriId = 0L
+
+    /** Only called during diagnostics. Opaque per-session IDs correlate a cache decision and
+     * a loader open without exporting the authorized URL, its hash, or account headers. */
+    @Synchronized fun observationKey(uri: Uri): Long {
+        if (closed) return 0L
+        observedUris[uri]?.let { return it }
+        if (observedUris.size >= 64) observedUris.remove(observedUris.keys.first())
+        return (++nextUriId).also { observedUris[uri] = it }
+    }
     private var used = 0
     private var closed = false
 
-    @Synchronized fun remember(uri: Uri, bytes: ByteArray, ttlMs: Long) {
-        if (closed || uri.scheme != "https" || ttlMs <= 0 || bytes.size !in 1..MAX_ENTRY) return
-        prune()
-        entries.remove(uri)?.let { used -= it.bytes.size; it.bytes.fill(0) }
-        while (entries.size >= 16 || used + bytes.size > MAX_TOTAL) {
-            val first = entries.entries.firstOrNull() ?: return
-            used -= first.value.bytes.size
-            first.value.bytes.fill(0)
-            entries.remove(first.key)
-        }
-        entries[uri] = Entry(bytes.copyOf(), nowMs() + ttlMs.coerceAtMost(FiniteArchiveMetadataReuse.MAX_TTL))
-        used += bytes.size
+    fun acquisitionScope(): Any? = if (app.apexview.PlanRProduction.reuse) currentScope() else null
+
+    /** A late optional camera must not evict the active programme components just validated. */
+    @Synchronized fun prefer(uri: Uri) {
+        if (!closed && uri.scheme == "https" && preferred.size < 16) preferred.add(uri)
     }
-    private fun prune() {
+
+    /** The deadline starts when received. Validation, parsing and any lock wait consume it. */
+    fun remember(uri: Uri, bytes: ByteArray, expiresAtMs: Long, acquisitionScope: Any?): Admission {
+        if (!app.apexview.PlanRProduction.reuse) return Admission.REUSE_DISABLED
+        if (acquisitionScope == null) return Admission.SCOPE_UNAVAILABLE
+        if (uri.scheme != "https" || bytes.size !in 1..MAX_ENTRY) return Admission.UNSUPPORTED_RESPONSE
+        val scope = currentScope() ?: return Admission.SCOPE_UNAVAILABLE
+        if (scope != acquisitionScope) return Admission.SCOPE_CHANGED
+        synchronized(this) {
+            if (closed) return Admission.CLOSED
+            val now = nowMs()
+            discard(uri)
+            if (expiresAtMs <= now) return Admission.NO_FRESHNESS
+            prune(now)
+            while (entries.size >= 16 || used + bytes.size > MAX_TOTAL) {
+                val evict = entries.keys.firstOrNull { it !in preferred }
+                    ?: if (uri in preferred) entries.keys.first() else return Admission.CAPACITY
+                discard(evict)
+            }
+            entries[uri] = Entry(bytes.copyOf(), minOf(expiresAtMs, now + FiniteArchiveMetadataReuse.MAX_TTL), acquisitionScope)
+            used += bytes.size
+            return Admission.STAGED
+        }
+    }
+    @Synchronized fun forget(uri: Uri) { discard(uri) }
+    private fun discard(uri: Uri) {
+        entries.remove(uri)?.let { used -= it.bytes.size; it.bytes.fill(0) }
+    }
+    private fun prune(now: Long) {
         val iterator = entries.entries.iterator()
-        val now = nowMs()
         while (iterator.hasNext()) {
             val e = iterator.next()
             if (now >= e.value.expires) {
@@ -44,12 +86,28 @@ internal class PreparedArchivePlaylistStore(
             }
         }
     }
-    @Synchronized internal fun read(spec: DataSpec): ByteArray? {
-        if (closed || !app.apexview.PlanRProduction.reuse || spec.httpMethod != DataSpec.HTTP_METHOD_GET ||
-            spec.httpBody != null || spec.position != 0L || spec.length != C.LENGTH_UNSET.toLong() ||
-            spec.httpRequestHeaders.isNotEmpty()) return null
-        prune()
-        return entries[spec.uri]?.bytes?.copyOf()
+    internal fun lookup(spec: DataSpec): Lookup {
+        if (!app.apexview.PlanRProduction.reuse) return Lookup(Result.REUSE_DISABLED)
+        if (spec.httpMethod != DataSpec.HTTP_METHOD_GET || spec.httpBody != null ||
+            spec.uri.scheme != "https" || spec.position != 0L || spec.length != C.LENGTH_UNSET.toLong() ||
+            spec.httpRequestHeaders.isNotEmpty()) return Lookup(Result.UNSUPPORTED_REQUEST)
+        synchronized(this) {
+            if (closed) return Lookup(Result.CLOSED)
+            if (!entries.containsKey(spec.uri)) return Lookup(Result.NOT_STAGED)
+        }
+        val scope = currentScope()
+        synchronized(this) {
+            if (closed) return Lookup(Result.CLOSED)
+            val entry = entries[spec.uri] ?: return Lookup(Result.NOT_STAGED)
+            val result = when {
+                entry.expires <= nowMs() -> Result.EXPIRED
+                scope == null -> Result.SCOPE_UNAVAILABLE
+                entry.scope != scope -> Result.SCOPE_CHANGED
+                else -> return Lookup(Result.HIT, entry.bytes.copyOf())
+            }
+            discard(spec.uri)
+            return Lookup(result)
+        }
     }
     fun factory(network: DataSource.Factory): DataSource.Factory = DataSource.Factory {
         object : DataSource {
@@ -61,14 +119,21 @@ internal class PreparedArchivePlaylistStore(
             }
             override fun open(dataSpec: DataSpec): Long {
                 check(owner == null)
-                val bytes = this@PreparedArchivePlaylistStore.read(dataSpec)
+                val lookup = this@PreparedArchivePlaylistStore.lookup(dataSpec)
+                val identity = network as? ManifestNetwork
+                if (identity != null && app.apexview.DiagnosticLogs.recording)
+                    android.util.Log.i("PitwallPlayback", "ARCHIVE_PROGRAMME_PLAYLIST_LOOKUP " +
+                        "store=$observationId resource=${observationKey(dataSpec.uri)} atlas=${identity.atlas} " +
+                        "installation=${identity.installation} child=${identity.child} role=${identity.role} " +
+                        "result=${lookup.result} stage=LOADER_OPEN")
+                val bytes = lookup.bytes
                 cached = bytes
                 val source = if (bytes == null) network.createDataSource() else ByteArrayDataSource(bytes)
                 owner = source
                 listeners.forEach(source::addTransferListener)
                 try {
                     val size = source.open(dataSpec)
-                    if (bytes != null) android.util.Log.i("PitwallPlanS", "S26_PREPARED_PROGRAMME_PLAYLIST_HIT bytes=$size network=false")
+                    if (bytes != null && app.apexview.DiagnosticLogs.recording) android.util.Log.i("PitwallPlanS", "S26_PREPARED_PROGRAMME_PLAYLIST_HIT bytes=$size network=false")
                     return size
                 } catch (failure: Throwable) {
                     try { close() } catch (cleanup: Throwable) { if (cleanup !== failure) failure.addSuppressed(cleanup) }
@@ -90,9 +155,12 @@ internal class PreparedArchivePlaylistStore(
         closed = true
         entries.values.forEach { it.bytes.fill(0) }
         entries.clear()
+        preferred.clear()
+        observedUris.clear()
         used = 0
     }
     companion object {
+        private val nextObservationId = java.util.concurrent.atomic.AtomicLong()
         private const val MAX_ENTRY = 512 * 1024
         private const val MAX_TOTAL = 2 * 1024 * 1024
     }

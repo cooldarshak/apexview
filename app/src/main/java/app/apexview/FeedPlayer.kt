@@ -27,6 +27,9 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
+import app.apexview.tiled.PreparedArchivePlaylistStore
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
@@ -335,7 +338,7 @@ class FeedPlayer(
     private var archiveCaptionSelected by mutableStateOf(false)
     internal val captionOutputReady: Boolean get() = archiveVodSession == null || archiveCaptionSelected
     private lateinit var directSources: () -> androidx.media3.exoplayer.source.MediaSource.Factory
-    private lateinit var archiveAudioSources: (HevcArchiveVodSession) -> DefaultMediaSourceFactory
+    private lateinit var archiveAudioSources: (HevcArchiveVodSession, Long) -> (Int, String) -> HlsMediaSource.Factory
     internal val isArchiveVodPlayback: Boolean get() = archiveVodSession != null
     internal val archiveSceneLabels: List<String> get() = archiveVodSession?.sourceLabels.orEmpty()
     internal val archiveSceneWidth: Int get() = archiveVodSession?.width ?: 0
@@ -807,11 +810,18 @@ class FeedPlayer(
         val sources=directSources()
         // Each newly installed archive owns its audio/caption transport; old
         // children retain their original factory during decoder handoff.
-        archiveAudioSources = { session ->
-            val network = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent))
-            DefaultMediaSourceFactory(session.preparedProgrammeDataSourceFactory(network))
-                .setDrmSessionManagerProvider { drmManager }
-                .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext))
+        archiveAudioSources = { session, installation ->
+            val origin = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent))
+            fun source(child: Int, role: String): HlsMediaSource.Factory {
+                val network = PreparedArchivePlaylistStore.ManifestNetwork(session.codecFormatId, installation, child, role, origin)
+                val manifests = session.preparedProgrammeDataSourceFactory(network)
+                val hls = HlsDataSourceFactory { type ->
+                    if (type == C.DATA_TYPE_MANIFEST) manifests.createDataSource() else origin.createDataSource()
+                }
+                return HlsMediaSource.Factory(hls).setDrmSessionManagerProvider { drmManager }
+                    .setLoadErrorHandlingPolicy(BoundedMediaNetworkRetryPolicy(context.applicationContext))
+            }
+            ::source
         }
 
         // Starts once a second of picture is in rather than the default 2.5 (2 rather than 5 after
@@ -933,8 +943,13 @@ class FeedPlayer(
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 manifestObserver?.invoke(player.currentManifest)
-                if (DiagnosticLogs.recording && archiveStartupAtMs != null && !timeline.isEmpty)
+                if (DiagnosticLogs.recording && archiveStartupAtMs != null && !timeline.isEmpty) {
                     archiveVodSession?.startupStage("MEDIA3_MERGED_TIMELINE_CALLBACK")
+                    val period = player.currentPeriodIndex
+                    android.util.Log.i("PitwallPlayback", "ARCHIVE_MERGED_TIMELINE atlas=${archiveVodSession?.codecFormatId} installation=$archiveStartupSequence " +
+                        "windows=${timeline.windowCount} periods=${timeline.periodCount} currentPeriod=$period " +
+                        "placeholder=${timeline.getWindow(0, Timeline.Window()).isPlaceholder} reason=$reason")
+                }
                 if (DiagnosticLogs.recording && !loggedClock) windowStartMs()?.let { start ->
                     loggedClock = true
                     playbackEvent("clock", "windowStartUtcMs=$start reason=$reason positionMs=${player.currentPosition}")
@@ -1555,14 +1570,35 @@ class FeedPlayer(
     }
 
     private fun observeArchiveChild(source: androidx.media3.exoplayer.source.MediaSource,
-                                    token: Any, child: Int) {
+                                    token: Any, child: Int, role: String, installation: Long) {
         source.addEventListener(android.os.Handler(player.applicationLooper),
             object : androidx.media3.exoplayer.source.MediaSourceEventListener {
                 private fun current() = archiveBufferSourceToken === token && archiveVodSession != null
+                private fun manifest(event: String, window: Int, period: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
+                                     info: LoadEventInfo, data: MediaLoadData, retry: Int = -1) {
+                    if (!DiagnosticLogs.recording || data.dataType != C.DATA_TYPE_MANIFEST) return
+                    // HLS master/media playlist loads may precede period creation. Keep null explicit.
+                    android.util.Log.i("PitwallPlayback", "ARCHIVE_CHILD_MANIFEST event=$event atlas=${archiveVodSession?.codecFormatId} installation=$installation " +
+                        "child=$child role=$role window=$window sequence=${period?.windowSequenceNumber} " +
+                        "period=${period?.let { System.identityHashCode(it.periodUid) }} task=${info.loadTaskId} retry=$retry " +
+                        "eventElapsedMs=${info.elapsedRealtimeMs} durationMs=${info.loadDurationMs} bytes=${info.bytesLoaded}")
+                }
+
+                override fun onDownstreamFormatChanged(windowIndex: Int,
+                    mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
+                    mediaLoadData: MediaLoadData) {
+                    if (!current() || !DiagnosticLogs.recording || archiveStartupAtMs == null) return
+                    android.util.Log.i("PitwallPlayback", "ARCHIVE_CHILD_FORMAT atlas=${archiveVodSession?.codecFormatId} installation=$installation child=$child " +
+                        "role=$role window=$windowIndex sequence=${mediaPeriodId?.windowSequenceNumber} " +
+                        "period=${mediaPeriodId?.let { System.identityHashCode(it.periodUid) }} " +
+                        "trackType=${mediaLoadData.trackType} mime=${mediaLoadData.trackFormat?.sampleMimeType}")
+                }
                 override fun onLoadStarted(windowIndex: Int,
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
-                    if (current() && DiagnosticLogs.recording && archiveStartupAtMs != null)
+                    if (!current()) return
+                    manifest("START", windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData, retryCount)
+                    if (DiagnosticLogs.recording && archiveStartupAtMs != null)
                         archiveVodSession?.startupStage("MEDIA3_CHILD_${child}_LOAD_TYPE_${mediaLoadData.dataType}_START_CALLBACK")
                     if (current() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                         archiveForwardBuffers.startChild(loadEventInfo.loadTaskId, child, retryCount,
@@ -1574,6 +1610,7 @@ class FeedPlayer(
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
                     if (!current()) return
+                    manifest("COMPLETE", windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData)
                     if (DiagnosticLogs.recording && archiveStartupAtMs != null)
                         archiveVodSession?.startupStage("MEDIA3_CHILD_${child}_LOAD_TYPE_${mediaLoadData.dataType}_COMPLETE_CALLBACK")
                     if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA &&
@@ -1589,6 +1626,7 @@ class FeedPlayer(
                     mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId?,
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
                     if (current()) {
+                        manifest("CANCEL", windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData)
                         archiveForwardBuffers.cancel(loadEventInfo.loadTaskId)
                         logArchiveChildLoad(child, "CANCEL", loadEventInfo, mediaLoadData)
                     }
@@ -1598,6 +1636,7 @@ class FeedPlayer(
                     loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData,
                     error: java.io.IOException, wasCanceled: Boolean) {
                     if (current()) {
+                        manifest(if (wasCanceled) "ERROR_CANCELED" else "ERROR", windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData)
                         archiveForwardBuffers.failure(loadEventInfo.loadTaskId)
                         logArchiveChildLoad(child, if (wasCanceled) "ERROR_CANCELED" else "ERROR",
                             loadEventInfo, mediaLoadData)
@@ -1619,7 +1658,8 @@ class FeedPlayer(
             (if (captionsSelected) text != null && text == expectedText else selectedText.isEmpty())
         archiveForwardBuffers.select(enabled, audio ?: -1, text ?: -1)
         if (DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
-            "ARCHIVE_LOAD_SELECTION elapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
+            "ARCHIVE_LOAD_SELECTION atlas=${archiveVodSession?.codecFormatId} installation=$archiveStartupSequence elapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
+                "expectedAudio=$expectedAudio selectedAudio=$audio expectedText=$expectedText selectedText=$text " +
                 archiveForwardBuffers.diagnosticFields())
     }
 
@@ -1684,10 +1724,13 @@ class FeedPlayer(
         // Keep native audio AND F1-provided text renditions while replacing only video
         // with the composed HEVC atlas. This does not add any video decoder.
         val offers = session.trackOffersSnapshot()
-        val programmeSources=archiveAudioSources(session)
+        val installation = archiveStartupSequence + 1L
+        val programmeSources = archiveAudioSources(session, installation)
         val audioChildren = ArchiveAudioSelectionPlan.children(audioUri, offers.stableAudioUris)
-        val audioSources = audioChildren.map { uri ->
-            sourceAllocations.source(FilteringMediaSource(programmeSources.createMediaSource(MediaItem.Builder().setUri(uri)
+        fun audioRole(uri: Uri) = if (uri == audioUri) "PRIMARY_AUDIO_AT_INSTALL" else "ALTERNATE_AUDIO_AT_INSTALL"
+        fun textRole(label: String) = if (label == programme) "PRIMARY_TEXT_AT_INSTALL" else "ALTERNATE_TEXT_AT_INSTALL"
+        val audioSources = audioChildren.mapIndexed { index, uri ->
+            sourceAllocations.source(FilteringMediaSource(programmeSources(index + 1, audioRole(uri)).createMediaSource(MediaItem.Builder().setUri(uri)
                 .setMimeType(MimeTypes.APPLICATION_M3U8).build()), setOf(C.TRACK_TYPE_AUDIO)),
                 Media3SourceAllocationLedger.Kind.PROGRAMME_AUDIO_SOURCE)
         }
@@ -1697,11 +1740,11 @@ class FeedPlayer(
         val captionIndexes = captionSources.keys.withIndex().associate { (index, label) ->
             label to (audioSources.size + index + 1)
         }
-        val captionChildren = captionSources.values.map {
+        val captionChildren = captionSources.map { (label, caption) ->
             // Every text child belongs to its own verified programme. None exposes video or audio.
-            sourceAllocations.source(FilteringMediaSource(programmeSources.createMediaSource(MediaItem.Builder()
-                .setUri(it.masterUri).setMimeType(MimeTypes.APPLICATION_M3U8)
-                .setStreamKeys(it.streamKeys).build()), setOf(C.TRACK_TYPE_TEXT)),
+            sourceAllocations.source(FilteringMediaSource(programmeSources(captionIndexes.getValue(label), textRole(label)).createMediaSource(MediaItem.Builder()
+                .setUri(caption.masterUri).setMimeType(MimeTypes.APPLICATION_M3U8)
+                .setStreamKeys(caption.streamKeys).build()), setOf(C.TRACK_TYPE_TEXT)),
                 Media3SourceAllocationLedger.Kind.CAPTION_SOURCE)
         }
         firstFrameRendered = false; error = null; problem = null
@@ -1747,8 +1790,13 @@ class FeedPlayer(
             val scheduler = ArchiveForwardBufferPolicy.SchedulerWindow()
             archiveBufferScheduler = scheduler
             archiveForwardBuffers.bindProduction(session.bufferProduction,scheduler)
-            observeArchiveChild(video, token, 0)
-            children.forEachIndexed { index, child -> observeArchiveChild(child, token, index + 1) }
+            observeArchiveChild(video, token, 0, "VIDEO", installation)
+            audioSources.forEachIndexed { index, source ->
+                observeArchiveChild(source, token, index + 1, audioRole(audioChildren[index]), installation)
+            }
+            captionIndexes.forEach { (label, index) ->
+                observeArchiveChild(children[index - 1], token, index, textRole(label), installation)
+            }
             // A sparse or shorter text rendition must leave the full video timeline seekable.
             pendingSeekAtMs = null
             pendingSeekReadyAtMs = null

@@ -19,6 +19,34 @@ import kotlin.math.sin
  * 7-digit fractional timestamps.
  */
 class LiveTimingTest {
+    @Test fun publishedMapFitSharesExactDrawAndInputTransformButHonoursRotation() {
+        val outline = floatArrayOf(-20f, 2f, 45f, 63f, 172f, 40f, 110f, -65f)
+        for (turn in listOf(0f, 38.7f, -41f, 0f)) {
+            val cached = MapFit.published(outline, 823f, 317f, 26f, turn)!!
+            org.junit.Assert.assertSame(cached, MapFit.published(outline, 823f, 317f, 26f, turn))
+            val reference = MapFit.of(outline, 823f, 317f, 26f, turn)!!
+            for (i in outline.indices step 2)
+                assertEquals(reference.map(outline[i], outline[i + 1]), cached.map(outline[i], outline[i + 1]))
+        }
+    }
+
+    @Test fun flagCacheChangesAtEveryEffectiveBoundaryIncludingAnnouncementExpiryAndSeek() {
+        val restart = Resumption(10, 9_000_000, "Restart")
+        val flags = TrackFlags(listOf(SectorFlag(11, 1, 2), SectorFlag(14, 0, 0)),
+            listOf(10L to 4, 20L to 1), listOf(12L), listOf(restart), listOf(15L to 18L))
+        val frame = flags.at(12)
+        org.junit.Assert.assertSame(frame, flags.at(13))
+        assertEquals(TrackCondition.SAFETY_CAR_ENDING, frame.track)
+        assertEquals(2, frame.yellow[1])
+        assertEquals(emptyMap<Int,Int>(), flags.at(14).yellow)
+        assertEquals(TrackCondition.RED, flags.at(15).track)
+        assertEquals(TrackCondition.SAFETY_CAR_ENDING, flags.at(18).track)
+        assertEquals(TrackCondition.CLEAR, flags.at(20).track)
+        assertEquals(restart, flags.at(3_600_009).resumption)
+        assertNull(flags.at(3_600_010).resumption)
+        assertEquals(TrackCondition.SAFETY_CAR, flags.at(10).track)
+    }
+
     @Test fun boundedLiveFrameInboxFailsInsteadOfDroppingDeltas() {
         val inbox = LiveFrameInbox(2, 8)
         assertTrue(inbox.offer("abcd"))
@@ -455,6 +483,36 @@ class LiveTimingTest {
         val empty = SpeedBuilder().build(pool)
         assertNull(empty.kmhAt(t0))
         assertNull(empty.gearAt(t0))
+    }
+
+    @Test
+    fun reusedTimingInflaterRecoversAfterInvalidAndOversizedRecords() {
+        fun compress(text: String): String {
+            val bytes = java.io.ByteArrayOutputStream()
+            val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+            try {
+                java.util.zip.DeflaterOutputStream(bytes, deflater).use { it.write(text.toByteArray()) }
+            } finally {
+                deflater.end()
+            }
+            return java.util.Base64.getEncoder().encodeToString(bytes.toByteArray())
+        }
+        LiveTimingArchive.ArchiveInflater().use { inflater ->
+            val large = "x".repeat(160_000)
+            assertEquals(large, inflater.decode(compress(large)))
+            assertTrue(runCatching { inflater.decode("!") }.isFailure)
+            assertEquals("next", inflater.decode(compress("next")))
+        }
+    }
+
+    @Test
+    fun exactTimelineComparisonChecksOnlyThePublishedPrefix() {
+        val pool = SpeedTimestampPool()
+        val first = pool.freezeTimeline(longArrayOf(1000, 2000, 9999), 2)
+        assertTrue(first === pool.freezeTimeline(longArrayOf(1000, 2000, 7), 2))
+        assertTrue(first !== pool.freezeTimeline(longArrayOf(1001, 1969), 2))
+        assertTrue(!first.matches(longArrayOf(1000), 2))
+        assertTrue(!first.matches(longArrayOf(1000, 2000), 1))
     }
 
     @Test

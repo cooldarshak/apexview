@@ -29,11 +29,15 @@ internal class TimingBuckets {
     fun snapshotAndReset(): Snapshot {
         val result = Snapshot(count, totalNs / 1_000_000.0, maxNs / 1_000_000.0,
             counts.copyOf())
+        clear()
+        return result
+    }
+
+    fun clear() {
         counts.fill(0L)
         count = 0L
         totalNs = 0L
         maxNs = 0L
-        return result
     }
 
     internal data class Snapshot(val count: Long, val totalMs: Double, val maxMs: Double,

@@ -26,9 +26,6 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
     private var maxRefreshHz = 0f
     // The refresh mode may change during a session. A deadline fixed at
     // construction misclassifies UI frames after phone/TV mode transitions.
-    private fun fallbackDeadlineNs(): Long = FrameDeadlinePolicy.durationNs(
-        window.decorView.display?.refreshRate ?: 60f
-    )
     private val frameDurations = TimingBuckets()
     private val layoutDurations = TimingBuckets()
     private val inputDurations = TimingBuckets()
@@ -53,7 +50,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
 
     private val listener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
         if (!DiagnosticLogs.recording) {
-            reset(0L)
+            if (started != 0L) reset(0L)
             return@OnFrameMetricsAvailableListener
         }
         val now = SystemClock.elapsedRealtime()
@@ -81,22 +78,24 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
             }
         }
         val deadline = metrics.getMetric(FrameMetrics.DEADLINE)
+        val drawNs = metrics.getMetric(FrameMetrics.DRAW_DURATION)
+        val gpuNs = metrics.getMetric(FrameMetrics.GPU_DURATION)
+        val firstDraw = metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L
+        val budget = deadline.takeIf { it > 0L } ?: FrameDeadlinePolicy.durationNs(observedHz)
         PlanROverlayEvidence.recordWindow(this,role,frameVsyncNs,duration,
-            metrics.getMetric(FrameMetrics.GPU_DURATION),metrics.getMetric(FrameMetrics.DRAW_DURATION),
-            deadline.takeIf{it>0L}?:fallbackDeadlineNs(),metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME)==1L,dropped)
+            gpuNs, drawNs, budget, firstDraw, dropped)
         frames++
         frameDurations.record(duration)
         layoutDurations.record(metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION))
         inputDurations.record(metrics.getMetric(FrameMetrics.INPUT_HANDLING_DURATION))
         animationDurations.record(metrics.getMetric(FrameMetrics.ANIMATION_DURATION))
-        drawDurations.record(metrics.getMetric(FrameMetrics.DRAW_DURATION))
+        drawDurations.record(drawNs)
         syncDurations.record(metrics.getMetric(FrameMetrics.SYNC_DURATION))
         commandDurations.record(metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION))
         swapDurations.record(metrics.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION))
-        gpuDurations.record(metrics.getMetric(FrameMetrics.GPU_DURATION))
-        if (metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) firstDraws++
+        gpuDurations.record(gpuNs)
+        if (firstDraw) firstDraws++
         else {
-            val budget = deadline.takeIf { it > 0 } ?: fallbackDeadlineNs()
             if (duration > budget) {
                 slow++
                 deadlineMissNs += duration - budget
@@ -163,7 +162,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
                 // Raw system thermal classification; -1 means unsupported,
                 // not an inferred cause of decoder or RenderThread stalls.
                 "thermalStatus=${runCatching { power?.currentThermalStatus }.getOrNull() ?: -1}")
-            reset(now)
+            reset(now, bucketsDrained = true)
         }
     }
 
@@ -171,7 +170,7 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
         window.addOnFrameMetricsAvailableListener(listener, Handler(thread.looper))
     }
 
-    private fun reset(now: Long) {
+    private fun reset(now: Long, bucketsDrained: Boolean = false) {
         started = now
         frames = 0
         slow = 0
@@ -184,16 +183,18 @@ internal class WindowFrameDiagnostics(private val window: Window, private val ro
         deadlineMissNs = 0L
         longestDeadlineMissNs = 0L
         // Also discard a partial interval when recording is toggled off.
-        frameDurations.snapshotAndReset()
-        layoutDurations.snapshotAndReset()
-        inputDurations.snapshotAndReset()
-        animationDurations.snapshotAndReset()
-        drawDurations.snapshotAndReset()
-        syncDurations.snapshotAndReset()
-        commandDurations.snapshotAndReset()
-        swapDurations.snapshotAndReset()
-        gpuDurations.snapshotAndReset()
-        windowVsyncIntervals.snapshotAndReset()
+        if (!bucketsDrained) {
+            frameDurations.clear()
+            layoutDurations.clear()
+            inputDurations.clear()
+            animationDurations.clear()
+            drawDurations.clear()
+            syncDurations.clear()
+            commandDurations.clear()
+            swapDurations.clear()
+            gpuDurations.clear()
+            windowVsyncIntervals.clear()
+        }
         previousWindowVsyncNs = 0L
         lastFrameTimelineVsyncId = -1L
         frameTimelineIdGaps = 0

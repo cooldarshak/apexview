@@ -19,6 +19,15 @@ internal class TimingTimestamps private constructor(
     val indices: IntRange get() = 0 until count
     fun first(): Long = this[0]
     fun getOrNull(index: Int): Long? = if (index in indices) this[index] else null
+    fun matches(values: LongArray, length: Int): Boolean {
+        if (length != count || length > values.size) return false
+        native?.let { return it.matches(values, length) }
+        val stored = requireNotNull(array)
+        if (stored === values) return true
+        if (length == stored.size && length == values.size) return stored.contentEquals(values)
+        for (i in 0 until length) if (stored[i] != values[i]) return false
+        return true
+    }
     fun floorIndex(utcMs: Long): Int {
         var low = 0; var high = count
         while (low < high) {

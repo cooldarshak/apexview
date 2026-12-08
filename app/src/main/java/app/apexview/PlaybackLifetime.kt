@@ -17,10 +17,16 @@ import kotlinx.coroutines.launch
  * when the controller is destroyed; task removal/service stop retires Cast. */
 internal object PlaybackLifetime {
     private var current: Owner? = null
-    fun attach(context: Context, userAgent: String, chromeMajor: String, token: Any,
+    fun attach(context: Context, token: Any, browserIdentity: () -> Pair<String, String>,
         login: () -> Unit, secure: () -> Boolean): Owner {
-        val owner = current ?: Owner(context.applicationContext, userAgent, chromeMajor).also { current = it }
+        val existing = current
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val owner = existing ?: browserIdentity().let { (userAgent, chromeMajor) ->
+            Owner(context.applicationContext, userAgent, chromeMajor).also { current = it }
+        }
         owner.attach(token, login, secure)
+        if (DiagnosticLogs.recording) android.util.Log.i("PitwallStartup",
+            "ownerAttach=${if (existing == null) "created" else "reused"} elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}")
         return owner
     }
     fun detach(owner: Owner, token: Any) {

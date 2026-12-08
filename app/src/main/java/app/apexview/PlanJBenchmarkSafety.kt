@@ -7,7 +7,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 internal object PlanJBenchmarkSafety {
-    suspend fun run(body:suspend ()->Unit,onFailure:suspend (Exception)->Unit,onFinish:()->Unit){
+    suspend fun run(body:suspend ()->Unit,onFailure:suspend (Exception)->Unit,onFinish:()->Unit = {}){
         try{body()}
         catch(e:CancellationException){throw e}
         catch(e:Exception){withContext(NonCancellable){runCatching{onFailure(e)}}}

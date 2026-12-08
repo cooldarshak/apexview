@@ -51,6 +51,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -78,9 +79,11 @@ class MainActivity : FragmentActivity() {
         CrashReports.install(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val userAgent = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
-        val chromeMajor = WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.') ?: "140"
-        playbackOwner = PlaybackLifetime.attach(applicationContext, userAgent, chromeMajor, this,
+        playbackOwner = PlaybackLifetime.attach(applicationContext, this, browserIdentity = {
+            val userAgent = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+            val chromeMajor = WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.') ?: "140"
+            userAgent to chromeMajor
+        },
             login = { login.launch(Intent(this, LoginActivity::class.java)) },
             secure = { window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
         app = playbackOwner.app
@@ -128,15 +131,21 @@ class MainActivity : FragmentActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                while (true) {
-                    if (DiagnosticLogs.isEnabled(applicationContext)) {
-                        if (frameDiagnostics == null) frameDiagnostics = WindowFrameDiagnostics(window)
-                        if (DiagnosticLogs.recording) app.logPlaybackSample()
-                    } else {
-                        frameDiagnostics?.close()
-                        frameDiagnostics = null
+                DiagnosticLogs.recordingState.collectLatest { active ->
+                    if (!active) return@collectLatest
+                    val diagnostics = WindowFrameDiagnostics(window)
+                    frameDiagnostics = diagnostics
+                    try {
+                        while (true) {
+                            app.logPlaybackSample()
+                            kotlinx.coroutines.delay(2_000)
+                        }
+                    } finally {
+                        if (frameDiagnostics === diagnostics) {
+                            diagnostics.close()
+                            frameDiagnostics = null
+                        }
                     }
-                    kotlinx.coroutines.delay(2_000)
                 }
             }
         }

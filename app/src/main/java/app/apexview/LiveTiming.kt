@@ -195,7 +195,43 @@ class TrackFlags(
         return FlagPicture(track, yellow, resume).also { lastNativePicture = it }
     }
 
+    // Cache only exact event intervals. Keep the JVM reference and requested
+    // native path distinct even when consumers share this session concurrently.
+    private val boundaries: LongArray? by lazy {
+        val size = sectors.size.toLong() + status.size + safetyCarIn.size +
+            2L * redFlags.size + 3L * resumptions.size
+        if (size > 65_536L) null else LongArray(size.toInt()).also { result ->
+            var i = 0
+            for (e in sectors) result[i++] = e.utc
+            for (e in status) result[i++] = e.first
+            for (utc in safetyCarIn) result[i++] = utc
+            for ((start, end) in redFlags) { result[i++] = start; result[i++] = end }
+            for (e in resumptions) {
+                result[i++] = e.announcedUtc
+                result[i++] = e.atUtc
+                result[i++] = if (e.announcedUtc > Long.MAX_VALUE - 3_600_000L) Long.MAX_VALUE
+                    else e.announcedUtc + 3_600_000L
+            }
+            result.sort()
+        }
+    }
+    private class Window(var index: Int = -2, var picture: FlagPicture? = null)
+    private val nativeWindow = Window()
+    private val jvmWindow = Window()
+
     fun at(t: Long, nativeRequested: Boolean = false): FlagPicture {
+        val times = boundaries ?: return pictureAt(t, nativeRequested)
+        val window = if (nativeRequested) nativeWindow else jvmWindow
+        synchronized(window) {
+            val i = window.index
+            if (i >= -1 && (i == -1 || times[i] <= t) && (i + 1 >= times.size || t < times[i + 1]))
+                return checkNotNull(window.picture)
+            window.index = times.floorIndex(t)
+            return pictureAt(t, nativeRequested).also { window.picture = it }
+        }
+    }
+
+    private fun pictureAt(t: Long, nativeRequested: Boolean): FlagPicture {
         if (nativeRequested) nativeAt(t)?.let { return it }
         var code = 1
         var since = 0L
@@ -513,12 +549,7 @@ internal class SpeedTimestampPool(private val nativeStorage: Boolean = false) {
         }
         val candidates = published.getOrPut(hash) { ArrayList() }
         for (candidate in candidates) {
-            if (candidate.count != count) continue
-            var equal = true
-            for (i in 0 until count) {
-                if (candidate[i] != source[i]) { equal = false; break }
-            }
-            if (equal) return candidate
+            if (candidate.matches(source, count)) return candidate
         }
         val frozen = (if (nativeStorage) TimingTimestamps.packed(source, count) else null)
             ?: TimingTimestamps.jvm(if (source.size == count) source else source.copyOf(count), count)
@@ -957,6 +988,27 @@ private class ReplayPrimaryTimingTopic(
         spool?.bufferedReader() ?: requireNotNull(text).reader().buffered()
 }
 
+/** The loader can start useful work even while the UI is busy. Pending UI status belongs
+ * to this load only. Required data/coverage publication remains explicitly awaited. */
+private suspend fun <T> withReplayProgress(
+    onProgress: suspend (String) -> Unit,
+    load: suspend kotlinx.coroutines.CoroutineScope.((String) -> Unit) -> T,
+): T = coroutineScope {
+    val updates = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    launch(Dispatchers.Main) { for (status in updates) onProgress(status) }
+    try {
+        withContext(Dispatchers.IO) {
+            load { status ->
+                // Preserve individual milestones in opt-in logs when the UI coalesces labels.
+                if (DiagnosticLogs.recording) android.util.Log.i("ApexviewTiming", DiagnosticRedaction.redact(status))
+                updates.trySend(status)
+            }
+        }
+    } finally {
+        updates.close()
+    }
+}
+
 class LiveTimingArchive(private val token: String, private val userAgent: String,
                         private val nativeRequested: () -> Boolean = { false }) {
 
@@ -974,10 +1026,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         overtakesRequested: Boolean = false,
         onProgress: suspend (String) -> Unit = {},
         onPartial: suspend (SessionTiming) -> Unit = {},
-    ): SessionTiming = withContext(Dispatchers.IO) {
-        suspend fun progress(status: String) {
-            withContext(Dispatchers.Main) { onProgress(status) }
-        }
+    ): SessionTiming = withReplayProgress(onProgress) { progress ->
         suspend fun publish(session: SessionTiming) {
             withContext(Dispatchers.Main) { onPartial(session) }
         }
@@ -1740,7 +1789,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         }
 
         val loadJob = kotlin.coroutines.coroutineContext
-        fun ReplayCore.partial(geometry: TrackGeometry = TrackGeometry(outline)) = SessionTiming(
+        fun ReplayCore.partial(geometry: TrackGeometry) = SessionTiming(
             type = type, drivers = drivers, tracks = tracks, states = states, outline = outline,
             hasStartFinish = hasStartFinish, corners = emptyList(), startUtcMs = startUtc,
             circuitKey = ref.circuitKey, laps = laps, radioBase = BASE + path, geometry = geometry,
@@ -1759,21 +1808,35 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 }
         } catch (_: RetiredPreview) { null }
         restored?.let { preview ->
-            val published = withContext(Dispatchers.Main) {
+            // The worker owns the expensive geometry index. Recheck both the lease and clock
+            // on the UI thread, since a seek or clock correction can retire either panel.
+            val geometry = TrackGeometry(preview.outline)
+            val queuedAt = android.os.SystemClock.elapsedRealtime()
+            var enteredMainAt = 0L
+            var coveredMap = false
+            var coveredTower = false
+            val result = withContext(Dispatchers.Main) {
+                enteredMainAt = android.os.SystemClock.elapsedRealtime()
                 loadJob.ensureActive()
                 val latest = playhead() ?: previewTarget
                 if (previewGeneration() != previewLease || latest.previewGeneration != previewLease)
-                    return@withContext false
-                val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext false
-                onPartial(covered.partial().apply {
+                    return@withContext "retired"
+                val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext "outside-window"
+                coveredMap = covered.tracks.isNotEmpty()
+                coveredTower = covered.laps.isNotEmpty()
+                val coveredGeometry = if (covered.outline === preview.outline) geometry else TrackGeometry(covered.outline)
+                onPartial(covered.partial(coveredGeometry).apply {
                     publicationStage = ReplayTimingStage.SAVED_WINDOW
                     positionsIndexed=false;towerIndexed=false
                     previewTowerFromUtc = covered.previewTowerFromUtc ?: firstTrackUtc
                     towerThroughUtc = covered.previewTowerThroughUtc ?: lastTrackUtc ?: Long.MIN_VALUE
                 })
-                true
+                "offered"
             }
-            if (published) progress("Replay startup snapshot hit · ${android.os.SystemClock.elapsedRealtime() - previewStarted}ms")
+            if (DiagnosticLogs.recording) android.util.Log.i("ApexviewTiming",
+                "trace=$traceId replayPreview=$result lease=$previewLease map=$coveredMap tower=$coveredTower " +
+                    "queuedAtMs=$queuedAt enteredMainAtMs=$enteredMainAt returnedAtMs=${android.os.SystemClock.elapsedRealtime()}")
+            if (result == "offered") progress("Replay startup snapshot hit · ${android.os.SystemClock.elapsedRealtime() - previewStarted}ms")
         }
         val cacheStarted = android.os.SystemClock.elapsedRealtime()
         val cached = replayCache?.read(nativeRequested()) { loadJob.ensureActive() }
@@ -1794,7 +1857,15 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         // Publish the traced map immediately. Optional external circuit lookup may provide a
         // better outline/corner labels, but it must not hold up a usable map or timing tower.
         val coreGeometry = TrackGeometry(core.outline)
-        publish(core.partial(coreGeometry))
+        val partialCore = core.partial(coreGeometry)
+        val readyAt = android.os.SystemClock.elapsedRealtime()
+        var enteredMainAt = 0L
+        withContext(Dispatchers.Main) {
+            enteredMainAt = android.os.SystemClock.elapsedRealtime()
+            onPartial(partialCore)
+        }
+        if (DiagnosticLogs.recording) android.util.Log.i("ApexviewTiming",
+            "trace=$traceId replayCore=offered cacheHit=${cached != null} readyAtMs=$readyAt enteredMainAtMs=$enteredMainAt returnedAtMs=${android.os.SystemClock.elapsedRealtime()}")
 
         if (cached == null && replayCache != null && core.outline.size >= 8 &&
             core.tracks.isNotEmpty() && core.laps.isNotEmpty()
@@ -1861,19 +1932,20 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             runCatching { parseSessionStarted(it, streamStart) }.getOrNull()
         }
         val control = controlTask.await()
-        val chequered = control?.let { runCatching { parseChequered(it, streamStart) }.getOrNull() }
         // Restart times come in the track's local time; the session's offset from GMT turns them to UTC.
         val gmtOffset = sessionInfoTask.await()?.let {
             runCatching { JSONObject(it).optString("GmtOffset") }.getOrNull()
         }
+        val rulings = summarizeControl(control.orEmpty(), streamStart, gmtOffset, restrictions = true)
+        val chequered = rulings.chequered
         val flags = TrackFlags(
-            control?.let { runCatching { parseSectorFlags(it, streamStart) }.getOrNull() }.orEmpty(),
+            rulings.sectors,
             flagsTask.await()?.let {
                 runCatching { parseTrackStatus(it, streamStart) }.getOrDefault(emptyList())
             }.orEmpty(),
-            control?.let { runCatching { parseSafetyCarIn(it, streamStart) }.getOrNull() }.orEmpty(),
-            control?.let { c -> gmtOffset?.let { runCatching { parseResumptions(c, streamStart, it) }.getOrNull() } }.orEmpty(),
-            control?.let { runCatching { parseRedFlags(it, streamStart) }.getOrNull() }.orEmpty(),
+            rulings.safetyCar,
+            rulings.resumptions,
+            rulings.red,
         )
         val tyres = tyresTask.await()?.let {
             runCatching { TyreParser.parse(it, streamStart) }.getOrNull()
@@ -1910,7 +1982,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             weather = weather,
         ).also {
             it.startLine = grid?.startLine; it.overtakeHints = overtakeTask?.await().orEmpty()
-            it.overtakeRestrictions = control?.let { c -> runCatching { parseOvertakeRestrictions(c,streamStart) }.getOrNull() }.orEmpty()
+            it.overtakeRestrictions = rulings.restrictions
         }
     }
 
@@ -1956,6 +2028,24 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         return null
     }
 
+    internal data class ControlSummary(
+        val chequered: Long?, val sectors: List<SectorFlag>, val safetyCar: List<Long>,
+        val resumptions: List<Resumption>, val red: List<Pair<Long, Long>>,
+        val restrictions: List<OvertakeRestriction>,
+    )
+
+    internal fun summarizeControl(stream: String, start: Long, offset: String?, restrictions: Boolean): ControlSummary {
+        val messages = runCatching { controlMessages(stream, start) }.getOrDefault(emptyList())
+        return ControlSummary(
+            runCatching { parseChequered(messages) }.getOrNull(),
+            runCatching { parseSectorFlags(messages) }.getOrDefault(emptyList()),
+            runCatching { parseSafetyCarIn(messages) }.getOrDefault(emptyList()),
+            offset?.let { runCatching { parseResumptions(messages, it) }.getOrNull() }.orEmpty(),
+            runCatching { parseRedFlags(messages) }.getOrDefault(emptyList()),
+            if (restrictions) runCatching { parseOvertakeRestrictions(messages) }.getOrDefault(emptyList()) else emptyList(),
+        )
+    }
+
     /** Race control's messages, each with its time (UTC ms), oldest first. */
     private fun controlMessages(stream: String, streamStart: Long): List<Pair<JSONObject, Long>> {
         val out = mutableListOf<Pair<JSONObject, Long>>()
@@ -1979,7 +2069,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     /** Explicit position-related rulings are a conservative veto, not proof
      * of a pass. Ordinary time penalties are not automatically passes either. */
     internal fun parseOvertakeRestrictions(stream:String,streamStart:Long):List<OvertakeRestriction> =
-        controlMessages(stream,streamStart).mapNotNull{(m,utc)->
+        parseOvertakeRestrictions(controlMessages(stream, streamStart))
+
+    private fun parseOvertakeRestrictions(messages: List<Pair<JSONObject, Long>>): List<OvertakeRestriction> =
+        messages.mapNotNull{(m,utc)->
             val message=m.optString("Message").uppercase(java.util.Locale.ROOT)
             if(listOf("GIVE BACK","GIVE THE POSITION","RETURN THE POSITION","POSITION PENALTY",
                 "DROP OF","DISQUALIFIED","TIMING CORRECTION","CLASSIFICATION CORRECTION").none{message.contains(it)})return@mapNotNull null
@@ -1990,14 +2083,20 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
 
     /** The last chequered flag in race control's messages. */
     internal fun parseChequered(stream: String, streamStart: Long): Long? =
-        controlMessages(stream, streamStart).lastOrNull { it.first.optString("Flag") == "CHEQUERED" }?.second
+        parseChequered(controlMessages(stream, streamStart))
+
+    private fun parseChequered(messages: List<Pair<JSONObject, Long>>): Long? =
+        messages.lastOrNull { it.first.optString("Flag") == "CHEQUERED" }?.second
 
     /**
      * Yellows and clears in single marshal sectors ("DOUBLE YELLOW IN TRACK SECTOR 10"), and
      * "TRACK CLEAR", which clears them all.
      */
     internal fun parseSectorFlags(stream: String, streamStart: Long): List<SectorFlag> =
-        controlMessages(stream, streamStart).mapNotNull { (m, utc) ->
+        parseSectorFlags(controlMessages(stream, streamStart))
+
+    private fun parseSectorFlags(messages: List<Pair<JSONObject, Long>>): List<SectorFlag> =
+        messages.mapNotNull { (m, utc) ->
             val scope = m.optString("Scope")
             when (m.optString("Flag")) {
                 "YELLOW" -> m.optInt("Sector", 0).takeIf { scope == "Sector" && it > 0 }?.let { SectorFlag(utc, it, 1) }
@@ -2015,10 +2114,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
      * Each red flag from race control, until the next green light, chequered flag or session
      * (re)start; open-ended while it's still out.
      */
-    internal fun parseRedFlags(stream: String, streamStart: Long): List<Pair<Long, Long>> {
+    internal fun parseRedFlags(stream: String, streamStart: Long): List<Pair<Long, Long>> =
+        parseRedFlags(controlMessages(stream, streamStart))
+
+    private fun parseRedFlags(messages: List<Pair<JSONObject, Long>>): List<Pair<Long, Long>> {
         val out = mutableListOf<Pair<Long, Long>>()
         var since: Long? = null
-        controlMessages(stream, streamStart).forEach { (m, utc) ->
+        messages.forEach { (m, utc) ->
             val flag = m.optString("Flag")
             // Not "TRACK CLEAR": race control sends that while the session is still stopped (Spa 2026, Q3).
             val green = flag == "GREEN" || flag == "CHEQUERED" ||
@@ -2034,7 +2136,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
 
     /** When race control said "SAFETY CAR IN THIS LAP". */
     internal fun parseSafetyCarIn(stream: String, streamStart: Long): List<Long> =
-        controlMessages(stream, streamStart)
+        parseSafetyCarIn(controlMessages(stream, streamStart))
+
+    private fun parseSafetyCarIn(messages: List<Pair<JSONObject, Long>>): List<Long> =
+        messages
             .filter { (m, _) -> m.optString("Category") == "SafetyCar" && m.optString("Message").contains("IN THIS LAP") }
             .map { it.second }
 
@@ -2043,9 +2148,12 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
      * AT 17:08", "ESTIMATED TIME OF SQ1 RESUMPTION - 16:59". Times are the track's local time;
      * [gmtOffset] ("02:00:00") is the session's offset from GMT.
      */
-    internal fun parseResumptions(stream: String, streamStart: Long, gmtOffset: String): List<Resumption> {
+    internal fun parseResumptions(stream: String, streamStart: Long, gmtOffset: String): List<Resumption> =
+        parseResumptions(controlMessages(stream, streamStart), gmtOffset)
+
+    private fun parseResumptions(messages: List<Pair<JSONObject, Long>>, gmtOffset: String): List<Resumption> {
         val zone = parseOffset(gmtOffset)
-        return controlMessages(stream, streamStart).mapNotNull { (m, utc) ->
+        return messages.mapNotNull { (m, utc) ->
             val text = m.optString("Message").uppercase()
             WILL_AT.find(text)?.groupValues?.let { g -> return@mapNotNull resumption(utc, zone, g[1], g[2], g[3], g[4]) }
             ESTIMATED.find(text)?.groupValues?.let { g ->
@@ -2641,20 +2749,25 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
 
     internal fun inflate(quoted: String): String = ArchiveInflater().use { it.decode(quoted) }
 
-    private class ArchiveInflater : AutoCloseable {
+    internal class ArchiveInflater : AutoCloseable {
         private val inflater = Inflater(true)
         private val buffer = ByteArray(8192)
-        private val output = ByteArrayOutputStream()
+        private var output = ByteArrayOutputStream()
         fun decode(quoted: String): String {
             inflater.reset()
             output.reset()
-            inflater.setInput(Base64.getDecoder().decode(quoted.trim().trim('"')))
-            while (!inflater.finished()) {
-                val count = inflater.inflate(buffer)
-                if (count == 0 && !inflater.finished()) throw IOException("Incomplete or stalled compressed timing record")
-                output.write(buffer, 0, count)
+            try {
+                inflater.setInput(Base64.getDecoder().decode(quoted.trim().trim('"')))
+                while (!inflater.finished()) {
+                    val count = inflater.inflate(buffer)
+                    if (count == 0 && !inflater.finished()) throw IOException("Incomplete or stalled compressed timing record")
+                    output.write(buffer, 0, count)
+                }
+                return output.toString("UTF-8").removePrefix("\uFEFF")
+            } finally {
+                // Accept large records without retaining a one-off buffer for the full live session.
+                if (output.size() > 128 * 1024) output = ByteArrayOutputStream()
             }
-            return output.toString("UTF-8").removePrefix("\uFEFF")
         }
 
         override fun close() = inflater.end()

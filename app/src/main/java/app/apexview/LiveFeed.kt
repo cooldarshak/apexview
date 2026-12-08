@@ -73,6 +73,8 @@ class LiveTimingFeed(
     private val weatherLines = StreamText()
     private val statusLines = StreamText()
     private val controlLines = StreamText()
+    private data class ControlKey(val revision: Long, val start: Long, val offset: String?, val restrictions: Boolean)
+    private var lastControl: Pair<ControlKey, LiveTimingArchive.ControlSummary>? = null
     /** The cars before connecting, from the archive: live timing only sends what happens from then on. */
     private var pastTracks: Map<String, TrackBuilder> = emptyMap()
     private var streamStart: Long? = null
@@ -117,14 +119,6 @@ class LiveTimingFeed(
     suspend fun run(onTiming: (SessionTiming) -> Unit, onStatus: (String?) -> Unit): Nothing = coroutineScope {
         val handle = LiveConnection.open(context, token, userAgent)
         val moved = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val listener = object : LiveConnection.Listener {
-            override fun onMessage(message: LiveConnection.Message) =
-                receive(message.topic, message.data, message.utc, message.opening,message.subscriptionSnapshot)
-            override fun onStatus(status: String?) = onStatus(status)
-            override fun onSessionChanged() {
-                moved.complete(Unit)
-            }
-        }
         try {
             launch {
                 var first = true
@@ -163,9 +157,18 @@ class LiveTimingFeed(
                 Log.i(TAG, "circuit ${ref.circuitKey}: ${circuit?.outline?.size?.div(2)} outline points, ${corners?.size} corners")
             }
             launch {
-                LiveConnection.listen(listener) {
-                    // Reparse once the recorded prefix is complete.
-                    synchronized(this@LiveTimingFeed) { parsedAt = 0L }
+                LiveTimingArchive.ArchiveInflater().use { inflater ->
+                    val reportStatus = onStatus
+                    val listener = object : LiveConnection.Listener {
+                        override fun onMessage(message: LiveConnection.Message) =
+                            receive(message.topic, message.data, message.utc, message.opening,
+                                message.subscriptionSnapshot, inflater)
+                        override fun onStatus(status: String?) = reportStatus(status)
+                        override fun onSessionChanged() { moved.complete(Unit) }
+                    }
+                    LiveConnection.listen(listener) {
+                        synchronized(this@LiveTimingFeed) { parsedAt = 0L }
+                    }
                 }
             }
             moved.await()
@@ -178,16 +181,17 @@ class LiveTimingFeed(
 
     /** One topic's change (or its state on subscribing). */
     @Synchronized
-    private fun receive(topic: String, data: Any?, utc: Long, opening: Boolean = false,subscriptionSnapshot:Boolean=opening) {
+    private fun receive(topic: String, data: Any?, utc: Long, opening: Boolean, subscriptionSnapshot: Boolean,
+                        inflater: LiveTimingArchive.ArchiveInflater) {
         if (data == null) return
         val seen = (topicCounts[topic] ?: 0) + 1
         topicCounts[topic] = seen
         if (seen == 1 || seen % 500 == 0) Log.i(TAG, "$topic x$seen, ${tracks.size} cars tracked")
         val start = streamStart ?: (utc - HEAD_START_MS).also { streamStart = it }
         when (topic) {
-            "Position.z" -> runCatching { JSONObject(archive.inflate(data.toString())) }.getOrNull()
+            "Position.z" -> runCatching { JSONObject(inflater.decode(data.toString())) }.getOrNull()
                 ?.let { archive.addPositions(it, tracks) }
-            "CarData.z" -> runCatching { JSONObject(archive.inflate(data.toString())) }.getOrNull()
+            "CarData.z" -> runCatching { JSONObject(inflater.decode(data.toString())) }.getOrNull()
                 ?.let { archive.addCarData(it, speeds) }
             "DriverList" -> (data as? JSONObject)?.let { merge(driverList, it) }
             "SessionInfo" -> (data as? JSONObject)?.let { info ->
@@ -228,7 +232,7 @@ class LiveTimingFeed(
         val offset = if (opening) 0L else (utc - start).coerceAtLeast(0)
         val line = streamLine(offset, data.toString())
         // Any changes that beat the state here came after it.
-        if (opening) to.opening.insert(0, line) else to.lines.append(line)
+        to.append(line, opening)
     }
 
     /**
@@ -236,9 +240,19 @@ class LiveTimingFeed(
      * been read, the session up to then) and the changes since.
      */
     private class StreamText {
-        val opening = StringBuilder()
-        val lines = StringBuilder()
+        private val opening = StringBuilder()
+        private val lines = StringBuilder()
+        var revision = 0L
+            private set
         var past: String? = null
+            set(value) {
+                field = value
+                revision++
+            }
+        fun append(line: String, initial: Boolean) {
+            if (initial) opening.insert(0, line) else lines.append(line)
+            revision++
+        }
         override fun toString(): String = (past ?: opening.toString()) + lines
     }
 
@@ -303,11 +317,17 @@ class LiveTimingFeed(
         }
     }
 
+    private data class HistoryRevision(val start: Long, val primary: Long, val supplement: Long,
+                                       val tyres: Long, val weather: Long)
+    private data class HistoryInput(val revision: HistoryRevision, val primary: String?, val supplement: String?,
+                                    val tyres: String?, val weather: String?)
+    private var parsedRevision: HistoryRevision? = null
+
     private data class SnapshotMeta(
         val type: String, val name: String, val path: String, val corners: List<Corner>,
         val sectors: List<Corner>, val radio: List<RadioClip>, val currentLap: Int?,
         val totalLaps: Int?, val gmtOffset: String?, val status: String,
-        val control: String, val trackStatus: String, val clock: String,
+        val controlKey: ControlKey, val controlUpdate: String?, val trackStatus: String, val clock: String,
     )
 
     /** Only capture mutable inputs under the receive monitor. The expensive
@@ -315,20 +335,41 @@ class LiveTimingFeed(
     private fun snapshot(): SessionTiming? {
         val start = synchronized(this) { streamStart } ?: return null
         val now = System.currentTimeMillis()
+        val prior = parsedRevision?.takeIf { it.start == start }
         val parseInput = synchronized(this) {
-            if (now - parsedAt > PARSE_MS) {
+            if (now - parsedAt <= PARSE_MS) null else {
                 parsedAt = now
-                listOf(timingLines.toString(), timingF1Lines.toString(), tyreLines.toString(), weatherLines.toString())
-            } else null
+                val revision = HistoryRevision(start, timingLines.revision, timingF1Lines.revision,
+                    tyreLines.revision, weatherLines.revision)
+                if (revision == prior) null else {
+                    val historyChanged = revision.primary != prior?.primary || revision.supplement != prior?.supplement
+                    HistoryInput(revision, if (historyChanged) timingLines.toString() else null,
+                        if (historyChanged) timingF1Lines.toString() else null,
+                        if (revision.tyres != prior?.tyres) tyreLines.toString() else null,
+                        if (revision.weather != prior?.weather) weatherLines.toString() else null)
+                }
+            }
         }
-        val parseStarted = android.os.SystemClock.elapsedRealtime()
         parseInput?.let { input ->
-            val text = input[0]
-            states = runCatching { archive.parseStates(text, start) }.getOrDefault(states)
-            laps = runCatching { DriverTimingParser.parse(text, start, input[1], nativeRequested()) }.getOrDefault(laps)
-            tyres = runCatching { TyreParser.parse(input[2], start) }.getOrDefault(tyres)
-            weather = runCatching { WeatherParser.parse(input[3], start) }.getOrDefault(weather)
-            parts = runCatching { archive.parseParts(text, start) }.getOrDefault(parts)
+            val parseStarted = android.os.SystemClock.elapsedRealtime()
+            var retry = false
+            input.primary?.let { text ->
+                if (input.revision.primary != prior?.primary) {
+                    runCatching { archive.parseStates(text, start) }.onSuccess { states = it }.onFailure { retry = true }
+                    runCatching { archive.parseParts(text, start) }.onSuccess { parts = it }.onFailure { retry = true }
+                }
+                runCatching { DriverTimingParser.parse(text, start, input.supplement.orEmpty(), nativeRequested()) }
+                    .onSuccess { laps = it }.onFailure { retry = true }
+            }
+            input.tyres?.let { text ->
+                runCatching { TyreParser.parse(text, start) }.onSuccess { tyres = it }.onFailure { retry = true }
+            }
+            input.weather?.let { text ->
+                runCatching { WeatherParser.parse(text, start) }.onSuccess { weather = it }.onFailure { retry = true }
+            }
+            // Retry failed projections at the ordinary cadence. A later append/backfill always
+            // invalidates the captured revision, including corrections with an identical timestamp.
+            if (!retry) parsedRevision = input.revision
             Log.i(TAG, "LIVE_HISTORY_PARSE elapsedMs=${android.os.SystemClock.elapsedRealtime() - parseStarted}")
         }
         val captureStarted = android.os.SystemClock.elapsedRealtime()
@@ -338,11 +379,19 @@ class LiveTimingFeed(
             } to speeds.mapValues { it.value.build() }
         }
         val drivers = synchronized(this) { archive.parseDrivers(driverList) }
+        val includeRestrictions = overtakesEnabled()
         val meta = synchronized(this) {
+            val key = ControlKey(controlLines.revision, start, gmtOffset, includeRestrictions)
             SnapshotMeta(sessionType, sessionName, sessionPath, corners.orEmpty(), sectors,
                 radio.toList(), currentLap, totalLaps, gmtOffset, statusLines.toString(),
-                controlLines.toString(), trackStatusLines.toString(), clockLines.toString())
+                key, if (lastControl?.first == key) null else controlLines.toString(),
+                trackStatusLines.toString(), clockLines.toString())
         }
+        val rulings = meta.controlUpdate?.let { updated ->
+            archive.summarizeControl(updated, start, meta.gmtOffset, includeRestrictions).also {
+                lastControl = meta.controlKey to it
+            }
+        } ?: checkNotNull(lastControl).second
         // Tracing still needs the mutable track builders. Only do it at the existing
         // interval; start/finish matching and all other geometry work happen unlocked.
         if (traced == null && now - tracedAt > TRACE_MS) {
@@ -377,14 +426,14 @@ class LiveTimingFeed(
             startUtcMs = start + HEAD_START_MS,
             circuitKey = ref.circuitKey,
             startedUtc = runCatching { archive.parseSessionStarted(meta.status, start) }.getOrNull(),
-            finishedUtc = runCatching { archive.parseChequered(meta.control, start) }.getOrNull(),
+            finishedUtc = rulings.chequered,
             marshalSectors = meta.sectors,
             flags = TrackFlags(
-                runCatching { archive.parseSectorFlags(meta.control, start) }.getOrDefault(emptyList()),
+                rulings.sectors,
                 runCatching { archive.parseTrackStatus(meta.trackStatus, start) }.getOrDefault(emptyList()),
-                runCatching { archive.parseSafetyCarIn(meta.control, start) }.getOrDefault(emptyList()),
-                meta.gmtOffset?.let { runCatching { archive.parseResumptions(meta.control, start, it) }.getOrNull() }.orEmpty(),
-                runCatching { archive.parseRedFlags(meta.control, start) }.getOrDefault(emptyList()),
+                rulings.safetyCar,
+                rulings.resumptions,
+                rulings.red,
             ),
             laps = laps,
             radio = meta.radio.sortedBy { it.utc },
@@ -403,9 +452,7 @@ class LiveTimingFeed(
                     it.overtakeLiveRows=overtakeHistory.snapshot()
                 }else {overtakeHistory.clear();overtakeHints.clear()}
             }
-            if(overtakesEnabled())it.overtakeRestrictions=runCatching{
-                archive.parseOvertakeRestrictions(meta.control,start)
-            }.getOrDefault(emptyList())
+            if (overtakesEnabled()) it.overtakeRestrictions = rulings.restrictions
             it.speeds = builtSpeeds
             it.positionsFromUtc = built.values.filter { track -> track.endMs > 0 }.minOfOrNull { track -> track.startMs }
         }

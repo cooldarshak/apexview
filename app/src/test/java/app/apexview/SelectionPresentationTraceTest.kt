@@ -3,6 +3,7 @@ package app.apexview
 import app.apexview.scene.InstalledAtlasDescriptor
 import app.apexview.scene.SceneCodecTimestampCorrelation.FrameIdentity
 import app.apexview.scene.VideoWindow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,5 +33,46 @@ class SelectionPresentationTraceTest {
         assertFalse(trace.observedMovement())
         frame(2,6,105)
         assertTrue(trace.observedMovement())
+    }
+
+    @Test fun removalQualifiesOnlyRequestedVisibleSurvivorOnStillInstalledAtlas() {
+        val atlas = InstalledAtlasDescriptor(Any(), listOf("board","main"), 128,64,128,64,
+            2,64,64,64,64, emptyList(), 50.0, "incumbent")
+        val full = atlas.scene(128f,64f,listOf(VideoWindow(8,0,0f,0f,64f,64f,0f),
+            VideoWindow(2,1,64f,0f,64f,64f,0f)))
+        val survivor = full.copy(windows = listOf(VideoWindow(2,1,0f,0f,128f,64f,0f)))
+        val wrong = survivor.copy(windows = listOf(survivor.windows.single().copy(source = 0)))
+        val trace = SelectionPresentationTrace(7,42,100,setOf("main"),null)
+        trace.bindWindowIdentities(mapOf(2 to "main"))
+        fun frame(scene: app.apexview.scene.VideoScene, clock: Long) =
+            trace.presented(atlas, scene, FrameIdentity(1,clock,clock,clock,"incumbent"),clock)
+        frame(full, 101)
+        frame(wrong, 102)
+        frame(survivor, 103)
+        assertFalse(trace.observedMovement())
+        frame(survivor, 104)
+        assertTrue(trace.observedMovement())
+        assertEquals(0.000002,trace.report("removed").getDouble("lastOutgoingEglRelativeToTapMs"),1e-12)
+    }
+
+    @Test fun rawGapKeepsOutgoingHistoryWhileInteractionEndsAtFirstConfirmedMovingPicture() {
+        val atlas = InstalledAtlasDescriptor(Any(), listOf("main"), 64,64,64,64,1,64,64,64,64,
+            emptyList(), 50.0, "main")
+        val scene = atlas.scene(64f,64f,listOf(VideoWindow(0,0,0f,0f,64f,64f,0f)))
+        val old = app.apexview.scene.SceneCodecTimestampCorrelation.Presented(
+            FrameIdentity(1,100,1,100,"old"),1,1,100_000_000)
+        val trace = SelectionPresentationTrace(1,42,300_000_000,setOf("main"),old)
+        trace.bindWindowIdentities(mapOf(0 to "main"))
+        trace.presented(atlas,scene,FrameIdentity(2,1,1,1,"main"),340_000_000)
+        trace.presented(atlas,scene,FrameIdentity(2,2,2,2,"main"),400_000_000)
+        val result = trace.report("captured")
+        assertTrue(result.getBoolean("hasTapEglEdge"))
+        assertTrue(result.getBoolean("hasMovingRequestedEglEdge"))
+        assertEquals(240.0,result.getDouble("longestObservedEglGapMs"),0.0)
+        assertEquals(40.0,result.getDouble("longestObservedEglGapWithinInteractionMs"),0.0)
+        val unknown = SelectionPresentationTrace(2,42,300_000_000,setOf("main"),null).report("superseded")
+        assertFalse(unknown.getBoolean("hasTapEglEdge"))
+        assertFalse(unknown.getBoolean("hasMovingRequestedEglEdge"))
+        assertTrue(unknown.isNull("longestObservedEglGapWithinInteractionMs"))
     }
 }

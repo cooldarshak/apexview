@@ -143,6 +143,30 @@ public final class NativeHotPath {
         }
         public long handle() { return handle; }
         public int count() { return count; }
+        /** Compare a hash candidate exactly, scanning each packed span once. */
+        public boolean matches(long[] values, int length) {
+            if (length != count || length > values.length) return false;
+            try {
+                if (data != null) return matchesBlock(values, 0, 0, length);
+                int first = 0;
+                for (int i = 0; i < parents.length; i++) {
+                    if (!parents[i].matchesBlock(values, first, starts[i], ends[i] - first)) return false;
+                    first = ends[i];
+                }
+                return true;
+            } finally {
+                Reference.reachabilityFence(this);
+            }
+        }
+
+        private boolean matchesBlock(long[] values, int offset, int start, int length) {
+            long base = data.getLong(0);
+            int cursor = 8 + start * Integer.BYTES;
+            for (int i = 0; i < length; i++, cursor += Integer.BYTES) {
+                if (base + Integer.toUnsignedLong(data.getInt(cursor)) != values[offset + i]) return false;
+            }
+            return true;
+        }
         public long at(int index) {
             if (index < 0 || index >= count) throw new IndexOutOfBoundsException();
             try {

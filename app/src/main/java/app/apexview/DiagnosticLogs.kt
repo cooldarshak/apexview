@@ -138,8 +138,13 @@ object DiagnosticLogs {
     private var dirty = false
     private val history = DiagnosticHistory()
     private val appendQueue = DiagnosticAppendQueue()
+    private val captureState = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val recordingState: kotlinx.coroutines.flow.StateFlow<Boolean> get() = captureState
     @Volatile var recording = false
-        private set
+        private set(value) {
+            field = value
+            captureState.value = value
+        }
     var status by mutableStateOf("Logging is off")
         private set
 
@@ -186,6 +191,8 @@ object DiagnosticLogs {
 
     private fun capture(context: Context, token: Int) {
         val timer = Timer("PitwallLogFlush", true)
+        val memoryTimer = Timer("PitwallMemorySample", true)
+        val heartbeat = Timer("PitwallMainHeartbeat", true)
         try {
             val child = ProcessBuilder("logcat", "-b", "main", "-b", "system", "-b", "crash",
                 "-v", "threadtime", "--pid=${Process.myPid()}", "-T", "2000").redirectErrorStream(true).start()
@@ -219,7 +226,7 @@ object DiagnosticLogs {
             }, 1_000, 1_000)
             // PSS is an Android process estimate, not an addition to RSS or
             // allocator counters. Sample off the UI thread only while recording.
-            timer.schedule(timerTask {
+            memoryTimer.schedule(timerTask {
                 if (token != generation) return@timerTask
                 val windowId=activePlanJWindowId
                 val line = runCatching { ProcessMemoryDiagnostic.sample(context) }
@@ -231,7 +238,7 @@ object DiagnosticLogs {
             publishStatus("Recording to Download/Pitwall", token)
             // API31 minimum: ApplicationExitInfo is available on every supported OS.
             val stallWatch = MainThreadStallMonitor(main)
-            timer.scheduleAtFixedRate(timerTask {
+            heartbeat.schedule(timerTask {
                 if (token == generation) stallWatch.poll()
             }, 250L, 250L)
             run {
@@ -283,6 +290,8 @@ object DiagnosticLogs {
             synchronized(lock) { if (token == generation) publishStatus("Logging error: ${e.javaClass.simpleName}. Turn off and on to retry.", token) }
             Log.e("PitwallDiagnostics", "Log capture failed", e)
         } finally {
+            heartbeat.cancel()
+            memoryTimer.cancel()
             timer.cancel()
             synchronized(lock) {
                 if (token == generation) {

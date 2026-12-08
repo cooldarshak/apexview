@@ -1,5 +1,8 @@
 package app.apexview
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import app.apexview.scene.rememberBakedRole
 import app.apexview.scene.rememberBakedInteractionSource
 import app.apexview.scene.bakedFeedback
@@ -737,11 +740,16 @@ fun HomeScreen(app: AppState) {
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     // A remote on one of the slide's buttons: turning would take the button away from under it.
     var heroFocused by remember { mutableStateOf(false) }
+    val hostView = LocalView.current
+    val lifecycle = remember(hostView) { hostView.findViewTreeLifecycleOwner()?.lifecycle }
+    val state = lifecycle?.currentStateFlow?.collectAsState()?.value
+    val homeVisible = (app.browsing || app.tiles.isEmpty()) &&
+        (state == null || state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
     // Turns on its own, and waits a full turn again after you swipe.
-    LaunchedEffect(pager, pager.settledPage, dragged, heroFocused, reducedMotion) {
+    LaunchedEffect(pager, pager.settledPage, dragged, heroFocused, reducedMotion, homeVisible) {
         // The automatic carousel is nonessential movement. Android's Remove
         // Animations setting disables it without hiding any F1 session cards.
-        if (count < 2 || dragged || heroFocused || reducedMotion) return@LaunchedEffect
+        if (!homeVisible || count < 2 || dragged || heroFocused || reducedMotion) return@LaunchedEffect
         delay(CAROUSEL_MS)
         pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(Motion.BROWSE_NAV_MS * 2, easing = EaseOut))
     }
@@ -750,7 +758,8 @@ fun HomeScreen(app: AppState) {
     // A 640x360 placeholder is already the memory-cache key used by
     // CarouselArt, which loads its actual full-resolution artwork on demand.
     val context = LocalContext.current
-    LaunchedEffect(picks, pager.settledPage) {
+    LaunchedEffect(picks, pager.settledPage, homeVisible) {
+        if (!homeVisible) return@LaunchedEffect
         // A LaunchedEffect owns the actual image requests, not just enqueue calls.
         // On viewer entry/page changes, cancellation propagates to all prefetches.
         coroutineScope {
