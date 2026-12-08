@@ -24,6 +24,12 @@ internal object PerFeedQualityPolicy {
  * Geometry is in actual local pixels. No decoder restart is initiated by a resize or thermal sample.
  */
 internal object ComposedAutoQualityPolicy {
+    fun finiteReplayBaseline(selectedCount: Int): Int = when (selectedCount) {
+        in 1..2 -> 720
+        in 3..4 -> 540
+        else -> 270
+    }
+
     fun preferredHeight(qualities: List<VideoQuality>, visibleHeights: List<Float>, baseline: Int,
                         previous: Int?, constrained: Boolean): Int? {
         require(baseline > 0)

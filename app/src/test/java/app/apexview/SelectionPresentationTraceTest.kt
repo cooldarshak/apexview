@@ -14,10 +14,15 @@ class SelectionPresentationTraceTest {
         val windows = (0..1).map { VideoWindow(it,it,it*64f,0f,64f,64f,0f) }
         val scene = atlas.scene(128f,64f,windows)
         val incomplete = scene.copy(windows = windows.map { it.copy(source = 0) })
-        val trace = SelectionPresentationTrace(1,100,setOf("main","onboard"),null)
+        val trace = SelectionPresentationTrace(1,42,100,setOf("main","onboard"),null)
         fun frame(epoch: Long, pts: Long, clock: Long, complete: Boolean = true, format: String = "new") {
             trace.presented(atlas, if (complete) scene else incomplete, FrameIdentity(epoch,clock,pts,clock,format),clock)
         }
+        trace.bindWindowIdentities(mapOf(0 to "main", 1 to "onboard"))
+        val swapped = scene.copy(windows = windows.map { it.copy(source = 1 - it.source) })
+        for (pts in 90L..91L)
+            trace.presented(atlas, swapped, FrameIdentity(1,pts,pts,pts,"new"),pts+10)
+        assertFalse(trace.observedMovement())
         frame(1,1,99)
         frame(1,2,100,format="retired")
         frame(1,3,101,complete=false)

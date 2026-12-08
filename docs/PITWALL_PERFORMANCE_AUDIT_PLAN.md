@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T selection identity and Auto warmup, December 8
+
+A frame qualifies only after two advancing timestamps from the requested atlas and the expected camera-to-tile mapping for the committed selection. The pixel test remains the independent visual check. For Auto quality, picker warmup now uses the same feed-count baseline as finite replay preparation. Previously it always requested 540p, even for a two-camera or eight-camera selection. Subsequent headroom and actual common renditions may still change the final choice.
+
 ## Plan T recovery coverage, December 8
 
 The progressive suite attempts the four-feed replacement and restore before the long directed transition sweep. When the prefix fault finds no eligible partial unit, a separate opt-in diagnostic injects one local Media3 video-segment open timeout. Its report identifies an actual positive-byte read after reopening the same range, segment, epoch and atlas session. Seek-clock and playback readiness are recorded separately. A real radio handoff remains a physical test.

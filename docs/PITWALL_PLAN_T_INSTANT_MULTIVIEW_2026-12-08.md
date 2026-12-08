@@ -64,3 +64,24 @@ Promote a change only after repeated, interleaved same-device trials show a mean
 Removing the last onboard now fits the remaining tile to the current canvas and overlay reservations before Compose can attach the direct player surface. Both the individual removal and picker batch use the same layout solver. The Android pixel test uses a marked 16:9 broadcast with the tower and track map settings held constant. All four edges reached the expected area both on a fresh single-feed launch and after applying a five-to-one selection. A second Android test covered individual removal followed by landscape and portrait resizes.
 
 Samsung acceptance is pending. At the same replay position with Main + strip, map and tower on, remove all four onboards, first together and then individually. The broadcast should immediately occupy the available aspect-fit area up to the tower. Compare with a fresh single-feed view using identical settings.
+
+### Plan T implementation checkpoints
+
+| Stage | Branch checkpoint | Evidence still required |
+|---|---|---|
+| T-01 | The surviving tile is fitted before the direct surface attaches. The Android marked-picture test covers fresh single playback, removing four onboards together, and four separate removals. | Check the same Samsung replay with the tower and map continuously on. |
+| T-02 | Opt-in selection IDs connect offers, the next UI frame callback, observed compositor timestamps, requested sources, programme ownership and cache lookup deltas. Direct playback reports preparation and codec callback times. | Verify the actual camera in each rectangle and measure the longest visible freeze. Gaps between EGL observations can include missing timestamps. |
+| T-03 | During clear preflight, a rendered surviving direct feed and the selected audio programme can continue when they have different owners. | Check moving pictures through 1→2→4, 8→4, rapid replacements and rollback on the phone. |
+| T-04 | Picker warmups record scheduling, target position and rendition, skips, stores, use and cancellation. The no-store case produces no successful warmup. | Compare cold and prepared selections at the same position and quality. A metadata hit does not demonstrate a playable frame. |
+| T-05 | Hidden tile headers leave composition as one group. Stall reports include CPU and run-queue counters where the kernel exposes them. | Reproduce both long stalls with matched overlays and tracing. Compare input latency, frame timing, GC and memory. |
+| T-06 | The suite prioritizes the four-feed swap. A separate ordinary segment-open fault is available when the prefix fault is ineligible. Error reports distinguish observed call cancellation, interruption, socket timeout and HTTP response failures. | Verify recovered camera, clock, commentary and captions. Run a real network handoff and the matched transport comparisons. |
+| T-07 | Physical acceptance starts with the existing Samsung replay. | Phone measurements and applicable TV, Cast and live-route checks remain open. |
+
+### First Samsung check
+
+1. Install the signed candidate as an update over Build 1138, preserving settings. Check its build number.
+2. Open the same replay in landscape near lap 29. Select Main + strip, Single decoder, the track map and the timing tower. Keep the original feed quality and playback speed.
+3. Start with only the main broadcast. Take a reference screenshot while the controls are hidden.
+4. Add four driver onboards. Once the feeds move, open the picker, deselect the four onboards, and apply the selection once. Leave map and tower on. Capture the resulting screen before touching any other control.
+5. Add the same four onboards again. Remove them one at a time. Compare the final picture with the reference. With these dimensions, the right picture edge should reach the tower and the broadcast should stay in 16:9. Normal letterboxing can remain above and below.
+6. Report the build number and whether each removal method matched the reference without a tower toggle. If either fails, save the screenshot and diagnostic text log with the replay time. This first check can be completed without running the long benchmark.

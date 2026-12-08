@@ -9,6 +9,7 @@ import org.json.JSONObject
  * A gap in observations may also include missing driver timestamps. */
 internal class SelectionPresentationTrace(
     val id: Long,
+    val contentId: Long,
     val startNs: Long,
     private val requested: Set<String>,
     outgoing: SceneCodecTimestampCorrelation.Presented?,
@@ -23,6 +24,18 @@ internal class SelectionPresentationTrace(
     private var lastOutgoingNs = lastNs
     private var viewCallbackNs: Long? = null
     private var observed = 0L
+    private var expectedWindows: Map<Int, String>? = null
+    @Volatile var needsWindowIdentities = true
+        private set
+
+    @Synchronized fun bindWindowIdentities(windows: Map<Int, String>) {
+        if (windows.size == requested.size && windows.values.toSet() == requested && needsWindowIdentities) {
+            expectedWindows = windows
+            needsWindowIdentities = false
+            checkedScene = null
+        }
+    }
+
     private var checkedScene: VideoScene? = null
     private var requestedVisible = false
 
@@ -41,14 +54,17 @@ internal class SelectionPresentationTrace(
         observed++
         // Qualify the sources actually included in this swap. A replacement may
         // reuse a tile ID while its previous atlas is still moving.
+        val expected = expectedWindows
         if (checkedScene !== scene) {
             requestedVisible = scene.windows.size == requested.size && atlas.sourceLabels.size == requested.size &&
-                scene.windows.map { atlas.sourceLabels.getOrNull(it.source) }.toSet() == requested
+                expected != null && scene.windows.all { window ->
+                    expected[window.id]?.let { it == atlas.sourceLabels.getOrNull(window.source) } == true
+                } && scene.windows.map { it.id }.toSet().size == requested.size
             checkedScene = scene
         }
         if (!requestedVisible) {
             candidateAtlas = null
-            if (firstMovingNs == null) lastOutgoingNs = nowNs
+            if (firstMovingNs == null && atlas.sourceLabels.toSet() != requested) lastOutgoingNs = nowNs
             return
         }
         if (candidateAtlas !== atlas || candidateEpoch != identity.generation || identity.ptsUs < candidatePtsUs) {
@@ -65,7 +81,7 @@ internal class SelectionPresentationTrace(
 
     @Synchronized fun report(outcome: String): JSONObject {
         fun fromTap(ns: Long?): Any = ns?.let { (it - startNs) / 1_000_000.0 } ?: JSONObject.NULL
-        return JSONObject().put("id", id).put("tapMonotonicNs", startNs)
+        return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
             .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
             .put("lastOutgoingEglRelativeToTapMs", fromTap(lastOutgoingNs))

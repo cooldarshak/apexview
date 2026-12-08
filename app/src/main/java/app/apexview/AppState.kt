@@ -2536,6 +2536,9 @@ class AppState(
      * its limit shows video in the main feed only.
      */
     fun applyVideoBudget() {
+        selectionTrace?.takeIf { trace -> trace.needsWindowIdentities && tiles.all { it.contentId == trace.contentId } }?.let { trace ->
+            trace.bindWindowIdentities(tiles.associate { it.id to it.feed.sourceStream.profileLabel })
+        }
         // Only changes Media3's text track selector when preference/owner changed.
         // Explicitly preserve the video decoder budget in every rendering mode.
         applyCaptionPreference()
@@ -3900,7 +3903,8 @@ class AppState(
         val entitlement = api.entitlement ?: return result("NO_ENTITLEMENT")
         val metadataScope = finiteArchiveMetadataReuse.scope(userAgent,authToken,entitlement)
         val quality = settings.videoQualityForFeed(stream.profileLabel)
-        val height = quality.targetHeight.takeIf { it > 0 } ?: 540
+        val height = quality.targetHeight.takeIf { it > 0 }
+            ?: ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet))
         val position = castFramePositionMs
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
@@ -3990,7 +3994,7 @@ class AppState(
             tiles.firstOrNull { it.contentId == contentId && it.channel == channel }?.feed?.sourceStream?.profileLabel
                 ?: channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }.toSet()
-        val trace = SelectionPresentationTrace(++selectionTraceSerial, System.nanoTime(), labels, owner?.planSPresentation())
+        val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels, owner?.planSPresentation())
         selectionTrace = trace
         selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
         observeSelectionOwner(owner)
@@ -4564,7 +4568,7 @@ class AppState(
                         // Capture the selected position once. Slow preparation must not chase an
                         // independently advancing source clock or interrupt working playback.
                         val quality = composedQuality ?: VideoQuality.AUTO
-                        val autoBaseline = if (selected.size > 4) 270 else if (selected.size > 2) 540 else 720
+                        val autoBaseline = ComposedAutoQualityPolicy.finiteReplayBaseline(selected.size)
                         val preferredHeight = quality.targetHeight.takeIf { it > 0 }
                             ?: autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline) ?: autoBaseline
                         val minimumHeight = if (composedQuality == VideoQuality.P1080) 1080 else 0

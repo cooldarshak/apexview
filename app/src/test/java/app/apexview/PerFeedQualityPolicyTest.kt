@@ -7,6 +7,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 class PerFeedQualityPolicyTest {
+    @Test fun pickerAndFinitePreparationShareTheSameAutoBaseline() {
+        assertEquals(listOf(720,720,540,540,270,270,270,270),
+            (1..8).map(ComposedAutoQualityPolicy::finiteReplayBaseline))
+    }
+
     @Test fun commonQualityKeepsOneDecoderContract() {
         assertEquals(VideoQuality.P540,
             PerFeedQualityPolicy.commonDecoderQuality(listOf(VideoQuality.P540, VideoQuality.P540)))
