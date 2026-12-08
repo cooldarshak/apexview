@@ -281,6 +281,13 @@ class FeedPlayer(
             session.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
             session.frameRate, session.codecFormatId,
         )
+    internal fun rollingAtlasRepresentationId(): String = checkNotNull(protectedLiveDashSource).codecFormatId
+
+    internal fun commitRollingAtlas(descriptor: app.apexview.scene.InstalledAtlasDescriptor) {
+        check(descriptor.owner === this && descriptor.codecFormatId == rollingAtlasRepresentationId())
+        sceneCodecCorrelation.atlasFence.install(descriptor)
+    }
+
     private var archiveSelectedAudioUri: Uri? = null
     private var archiveAudioChildren: List<Uri> = emptyList()
     private var archiveCaptionChildren: Map<String, Int> = emptyMap()
@@ -738,6 +745,8 @@ class FeedPlayer(
                 presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?
             ) {
                 val now = System.nanoTime()
+                sceneCodecCorrelation.atlasFence.codecFrame(format.id, format.width, format.height,
+                    presentationTimeUs, releaseTimeNs, now)
                 sceneCodecCorrelation.onCodecFrame(presentationTimeUs, releaseTimeNs, now, format.id)
                 if (!DiagnosticLogs.recording) return
                 codecReleaseTiming.record(presentationTimeUs, releaseTimeNs, now)
@@ -881,6 +890,7 @@ class FeedPlayer(
                 steadyFreeTrim.reset()
                 if (reason == Player.DISCONTINUITY_REASON_SEEK ||
                     reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    sceneCodecCorrelation.atlasFence.clearFrames()
                     sceneCodecCorrelation.reset()
                     codecReleaseTiming.resetEpoch()
                     directLifecycle.recovery.resetProgress()
@@ -1032,6 +1042,13 @@ class FeedPlayer(
                 output: Any,
                 renderTimeMs: Long,
             ) {
+                // Actual Media3 output ownership is an independent requirement from a format callback.
+                val installedAtlas = sceneCodecCorrelation.atlasFence.installedDescriptor()
+                val atlasOutput = sceneCodecCorrelation.atlasFence.acknowledgeOutput(output)
+                if ((installedAtlas != null || protectedLiveDashSource != null) && outputCadence.composedSingle && !atlasOutput && !remotePlaybackSuspended) {
+                    playbackEvent("atlas-output-rejected", "generation=${installedAtlas?.generation ?: 0L} reason=STALE_SURFACE")
+                    return
+                }
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
                 firstFrameRendered = true
@@ -1325,8 +1342,9 @@ class FeedPlayer(
     internal suspend fun prepareProtectedComposedPlayback(
         window:ProtectedHevcLiveComposition.OutputWindow,widevinePssh:ByteArray?,
         clearOutput:Boolean=false,
+        clock:app.apexview.tiled.RollingAtlasClock?=null,
     ):PreparedProtectedPlayback{
-        val source=ProtectedHevcLiveDashSource(clearOutput)
+        val source=ProtectedHevcLiveDashSource(clearOutput,clock)
         var publisherStarted=false
         try{
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
@@ -1348,11 +1366,13 @@ class FeedPlayer(
         validatePrepared()
         val nextSource=prepared.take()
         val previous = protectedLiveDashSource
+        val previousAtlasFence = sceneCodecCorrelation.atlasFence.installedDescriptor()
         var handoffInstalled=false
         try{
             firstFrameRendered=false;error=null;problem=null
             val mediaItem=MediaItem.Builder()
                 .setUri(Uri.parse(PROTECTED_COMPOSED_MANIFEST_URI))
+                .setMediaId(nextSource.codecFormatId)
                 .setMimeType(MimeTypes.APPLICATION_MPD).build()
             val mediaSource=sourceAllocations.source(DashMediaSource.Factory(nextSource.dataSourceFactory())
                 .setDrmSessionManagerProvider{drmManager}
@@ -1364,6 +1384,7 @@ class FeedPlayer(
             player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
                 .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,remotePlaybackSuspended).build()
+            sceneCodecCorrelation.atlasFence.install(null)
             if(startPositionMs==null)player.setMediaSource(mediaSource)
             else player.setMediaSource(mediaSource,startPositionMs)
             player.playWhenReady=playWhenReady&&!remotePlaybackSuspended
@@ -1375,6 +1396,7 @@ class FeedPlayer(
         }catch(error:Throwable){
             if (!handoffInstalled){
                 if (protectedLiveDashSource === nextSource) protectedLiveDashSource = previous
+                sceneCodecCorrelation.atlasFence.install(previousAtlasFence)
                 try{nextSource.release()}catch(retirement:Throwable){if(retirement!==error)error.addSuppressed(retirement)}
                 outputCadence.composedSingle=protectedLiveDashSource!=null||archiveVodSession!=null
             }
@@ -1517,13 +1539,16 @@ class FeedPlayer(
             session.startupStage("HOST_EXACT_INSTALLED_SOURCE_REUSED")
             return
         }
-        val candidateAtlas = archiveAtlasDescriptor(session)
+        val candidateAtlas = installedArchiveAtlas?.takeIf {
+            archiveVodSession === session && it.codecFormatId == session.codecFormatId
+        } ?: archiveAtlasDescriptor(session)
         val audioUri = requireNotNull(session.audioUris[programme] ?: session.audioUri.takeIf { programme == session.clockLabel }) {
             "Archive native audio was not validated"
         }
         val videoFactory = DashMediaSource.Factory(session.dataSourceFactory()).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(app.apexview.tiled.ArchiveVodLoadErrorPolicy())
-        val videoItem = MediaItem.Builder().setUri(HevcArchiveVodSession.MANIFEST_URI).setMimeType(MimeTypes.APPLICATION_MPD).build()
+        val videoItem = MediaItem.Builder().setUri(HevcArchiveVodSession.MANIFEST_URI)
+            .setMediaId(session.codecFormatId).setMimeType(MimeTypes.APPLICATION_MPD).build()
         val validatedManifest = session.preparedStaticManifest()
         val video = sourceAllocations.source(
             if (validatedManifest != null) videoFactory.createMediaSource(validatedManifest, videoItem)
@@ -1556,6 +1581,7 @@ class FeedPlayer(
         firstFrameRendered = false; error = null; problem = null
         archiveForwardBuffers.reset(false)
         val previousArchive = archiveVodSession
+        val previousAtlasFence = sceneCodecCorrelation.atlasFence.installedDescriptor()
         val previousProtected = protectedLiveDashSource
         val previousBufferSourceToken = archiveBufferSourceToken
         val previousBufferScheduler = archiveBufferScheduler
@@ -1599,6 +1625,7 @@ class FeedPlayer(
             archiveStartupSequence++
             session.startupStage("HOST_MEDIA_SOURCE_INSTALL")
             playbackEvent("archive-startup-begin", "generation=$archiveStartupSequence targetMs=$positionMs children=${children.size + 1}")
+            sceneCodecCorrelation.atlasFence.install(candidateAtlas)
             player.setMediaSource(MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
                 video, *children.toTypedArray()), positionMs.coerceAtLeast(0))
             parkedForArchive = false
@@ -1617,6 +1644,7 @@ class FeedPlayer(
             if (archiveVodSession === session) {
                 archiveVodSession = previousArchive
                 protectedLiveDashSource = previousProtected
+                sceneCodecCorrelation.atlasFence.install(previousAtlasFence)
                 archiveBufferSourceToken = previousBufferSourceToken
                 archiveBufferScheduler = previousBufferScheduler
                 if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction,previousBufferScheduler)
@@ -1720,6 +1748,7 @@ class FeedPlayer(
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null
+        if (protectedLiveDashSource == null) sceneCodecCorrelation.atlasFence.install(null)
         archiveVodSession?.close(); archiveVodSession = null
         archiveSelectedAudioUri = null
         archiveAudioChildren = emptyList()
@@ -1848,6 +1877,75 @@ class FeedPlayer(
         player.playWhenReady = playing
     }
 
+    /** A changed native atlas cannot be published as an ordinary DASH refresh.
+     * Prepare a new validated representation while the previous one is moving,
+     * retain its DASH clock and install on the existing single video renderer.
+     * Qualify the actual Media3 window before resuming the replacement. */
+    internal suspend fun replaceRollingAtlas(
+        window: ProtectedHevcLiveComposition.OutputWindow,
+        widevinePssh: ByteArray?, clearOutput: Boolean,
+        validatePrepared: () -> Unit,
+    ) {
+        var transferred = false
+        try {
+            validatePrepared()
+            val previous = checkNotNull(protectedLiveDashSource)
+            val clock = previous.clockAnchor()
+            val first = window.fragments.first()
+            val last = window.fragments.last()
+            require(first.timescale == clock.timescale && last.timescale == clock.timescale)
+            val start = clock.periodMs(first.baseDecodeTimeTicks)
+            val end = clock.periodMs(Math.addExact(last.baseDecodeTimeTicks, last.durationTicks))
+            transferred = true
+            val prepared = prepareProtectedComposedPlayback(window,widevinePssh,clearOutput,clock)
+            try {
+                validatePrepared()
+                check(protectedLiveDashSource === previous && !player.currentTimeline.isEmpty)
+                val oldWindow = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+                check(!oldWindow.isPlaceholder)
+                val target = Math.addExact(oldWindow.positionInFirstPeriodMs, player.currentPosition)
+                val proposed = requireNotNull(app.apexview.tiled.RollingAtlasClock.windowPosition(target,start,end-start)) {
+                    "Replacement atlas does not cover the current validated playback position"
+                }
+                val resume = player.playWhenReady
+                installPreparedProtectedPlayback(prepared,proposed,playWhenReady=false,validatePrepared=validatePrepared)
+                val installed = checkNotNull(protectedLiveDashSource)
+                // The live window can be clipped by Media3. Its actual timeline,
+                // not the source manifest estimate, authorizes the final seek.
+                val timelineQualified = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    while (true) {
+                        validatePrepared()
+                        check(protectedLiveDashSource === installed)
+                        player.playerError?.let { throw it }
+                        val timeline = player.currentTimeline
+                        val index = player.currentMediaItemIndex
+                        if (index in 0 until timeline.windowCount) {
+                            val actual = timeline.getWindow(index,Timeline.Window())
+                            if (!actual.isPlaceholder && actual.mediaItem.mediaId == installed.codecFormatId) {
+                                val exact = requireNotNull(app.apexview.tiled.RollingAtlasClock.windowPosition(
+                                    target,actual.positionInFirstPeriodMs,actual.durationMs)) {
+                                    "Replacement atlas timeline lost the committed playback position"
+                                }
+                                if (player.currentPosition != exact) player.seekTo(exact)
+                                player.playWhenReady = resume && !remotePlaybackSuspended
+                                break
+                            }
+                        }
+                        kotlinx.coroutines.delay(20L)
+                    }
+                    true
+                } ?: false
+                check(timelineQualified) { "Replacement atlas timeline was not qualified" }
+            } finally { prepared.close() }
+        } catch (failure: kotlinx.coroutines.CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw app.apexview.scene.RollingAtlasReplacementRequired(failure)
+        } finally {
+            if (!transferred) { window.zero(); widevinePssh?.fill(0) }
+        }
+    }
+
     /** Publishes a newer live CMAF window without rebuilding the player or DRM session. */
     internal suspend fun publishProtectedComposedOutput(
         window: ProtectedHevcLiveComposition.OutputWindow,
@@ -1908,6 +2006,7 @@ class FeedPlayer(
         outputCadence.composedSingle = false
         val priorProtected = protectedLiveDashSource
         val priorArchive = archiveVodSession
+        sceneCodecCorrelation.atlasFence.install(null)
         protectedLiveDashSource = null
         archiveVodSession = null
         archiveSelectedAudioUri = null
@@ -2073,7 +2172,9 @@ class FeedPlayer(
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).build()
         archiveForwardBuffers.bindProduction(session.bufferProduction)
         val video=sourceAllocations.source(DashMediaSource.Factory(session.dataSourceFactory())
-            .createMediaSource(MediaItem.fromUri(HevcArchiveVodSession.MANIFEST_URI)),Media3SourceAllocationLedger.Kind.ARCHIVE_VIDEO)
+            .createMediaSource(MediaItem.Builder().setUri(HevcArchiveVodSession.MANIFEST_URI)
+                .setMediaId(session.codecFormatId).build()),Media3SourceAllocationLedger.Kind.ARCHIVE_VIDEO)
+        sceneCodecCorrelation.atlasFence.install(candidateAtlas)
         player.setMediaSource(video)
         player.playWhenReady=true
         player.prepare()
@@ -2108,6 +2209,7 @@ class FeedPlayer(
         outputCadence.composedSingle = false
         outputDisplayOwner = null
         outputCadence.activeDisplayId = -1
+        sceneCodecCorrelation.atlasFence.install(null)
         sceneCodecCorrelation.shutdown()
         val archive = archiveVodSession
         archiveVodSession = null

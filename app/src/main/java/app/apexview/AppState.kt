@@ -109,9 +109,14 @@ class AppState(
             geometry.atlasColumns, geometry.codedWidth, geometry.codedHeight,
             geometry.displayWidth, geometry.displayHeight,
             geometry.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
-            layout.frameRate,
-        ), layout)
+            layout.frameRate, host.rollingAtlasRepresentationId(),
+        ).also(host::commitRollingAtlas), layout)
     }
+    private fun sameRollingAtlasGeometry(a: app.apexview.tiled.ProtectedHevcSceneGeometry.Layout,
+                                         b: app.apexview.tiled.ProtectedHevcSceneGeometry.Layout): Boolean =
+        a.atlasWidth == b.atlasWidth && a.atlasHeight == b.atlasHeight &&
+            a.codedWidth == b.codedWidth && a.codedHeight == b.codedHeight && a.geometry == b.geometry
+
     private var protectedRollingScene by mutableStateOf<ProtectedRollingScene?>(null)
     val protectedRollingSceneActive: Boolean
         get() = protectedRollingScene != null && protectedCompositionHost != null
@@ -5267,21 +5272,25 @@ class AppState(
                                 expandedVerifiedGeometry = proposed
                             }
                         }
+                        val geometryChanged = protectedRollingScene?.layout?.let { sameRollingAtlasGeometry(it, nextLayout) } != true
                         val pssh = capture.widevinePssh()
                         handedOff = true
-                        if(!host.feed.publishProtectedComposedOutput(updated, pssh))
+                        if (geometryChanged) {
+                            host.feed.replaceRollingAtlas(updated, pssh, capture.clearOutput) {
+                                validateSelection()
+                                check(protectedCompositionHost === host)
+                            }
+                        } else if(!host.feed.publishProtectedComposedOutput(updated, pssh))
                             throw kotlinx.coroutines.CancellationException("Rolling source owner replaced")
                         coroutineContext.ensureActive()
                         if(playbackWork.capture!==capture || protectedCompositionHost!==host)
                             throw kotlinx.coroutines.CancellationException("Rolling publication superseded")
                         rollingPublication.published(requireNotNull(outputVersion))
                         recordProtectedRenditions(labels, updated.sourceGeometry)
-                        if (protectedRollingScene?.layout != nextLayout) {
+                        if (geometryChanged) {
                             protectedRollingScene = installedRollingScene(host.feed, labels, nextLayout)
-                            android.util.Log.i("ApexviewSingleDecoder",
-                                "F1_PROTECTED_SCENE_GEOMETRY_CHANGED atlas=" +
-                                nextLayout.atlasWidth + "x" + nextLayout.atlasHeight +
-                                " sourceCrops=" + nextLayout.geometry.mixedSourceRects.size)
+                            android.util.Log.i("ApexviewSingleDecoder", "F1_PROTECTED_SCENE_GEOMETRY_CHANGED atlas=" +
+                                nextLayout.atlasWidth + "x" + nextLayout.atlasHeight + " replacement=VALIDATED_SOURCE")
                         }
                         } finally {
                             if (!handedOff) updated.zero()
@@ -5629,17 +5638,23 @@ class AppState(
                             val layout = expandedLayout ?: app.apexview.tiled.ProtectedHevcSceneGeometry.fromWindow(
                                 outputWindow, labels.size, clearOutput = false)
                             validateLiveSelection()
+                            val geometryChanged = protectedRollingScene?.layout?.let { sameRollingAtlasGeometry(it, layout) } != true
                             published = true
-                            if(!host.feed.publishProtectedComposedOutput(outputWindow, pssh))
+                            if (geometryChanged) {
+                                host.feed.replaceRollingAtlas(outputWindow, pssh, false) {
+                                    validateLiveSelection()
+                                    check(protectedCompositionHost === host)
+                                }
+                            } else if(!host.feed.publishProtectedComposedOutput(outputWindow, pssh))
                                 throw kotlinx.coroutines.CancellationException("Live source owner replaced")
                             validateLiveSelection()
                             publication.published(requireNotNull(latestOutputVersion))
                             recordProtectedRenditions(labels, outputWindow.sourceGeometry)
-                            if (protectedRollingScene?.layout != layout) {
+                            if (geometryChanged) {
                                 protectedRollingScene = installedRollingScene(host.feed, labels, layout)
-                                android.util.Log.i("ApexviewSingleDecoder",
-                                    "F1_LIVE_SCENE_GEOMETRY_CHANGED atlas=${layout.atlasWidth}x${layout.atlasHeight} " +
-                                    "sourceCrops=${layout.geometry.mixedSourceRects.size}")
+                                firstFrameDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L
+                                android.util.Log.i("ApexviewSingleDecoder", "F1_LIVE_SCENE_GEOMETRY_CHANGED atlas=" +
+                                    layout.atlasWidth + "x" + layout.atlasHeight + " replacement=VALIDATED_SOURCE")
                             }
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -5650,7 +5665,7 @@ class AppState(
                         if (!published) outputWindow.zero()
                         pssh?.fill(0)
                         if(playbackWork.capture!==capture)throw kotlinx.coroutines.CancellationException("Live publication superseded")
-                        if(!composedPlaybackStarted)throw error
+                        if(!composedPlaybackStarted || error is app.apexview.scene.RollingAtlasReplacementRequired)throw error
                         message = "Protected composed playback: ${DiagnosticRedaction.redact(error.message.orEmpty()).take(180)}"
                     }
                 }
@@ -10080,6 +10095,7 @@ class AppState(
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)
+            .put("submittedAtlasGeneration", owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration() ?: JSONObject.NULL)
             .put("playing",playing).put("live",isLive).put("feedCount",tiles.size)
             .put("map",mapMode.name).put("tower",towerOpen).put("decoderMode",decoderMode.name)
             .put("preparing",planRPreparationActive).put("hostGeneration",planRHostGeneration)

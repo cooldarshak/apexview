@@ -1430,7 +1430,7 @@ internal fun PlaybackVideoCanvas(
         // The renderer's callbacks capture this composition's readiness state.
         // Recreate the whole owner on host/backend changes, not just the Boolean.
         val bakedSession = privateSession
-        key(host, app.protectedRollingSceneActive, secureRolling, independentClearSurface, bakedSession) {
+        key(host, scene.atlasGeneration, app.protectedRollingSceneActive, secureRolling, independentClearSurface, bakedSession) {
         var composedGlReady by remember {
             mutableStateOf(false)
         }

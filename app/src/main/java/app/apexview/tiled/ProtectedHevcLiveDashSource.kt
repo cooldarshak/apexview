@@ -58,7 +58,9 @@ internal object ProtectedHevcComposedDashPackageBuilder {
         /** Fully inspect and validate the CMAF/CBCS package without cloning media.
          * Only the actual Media3 publisher may take ownership of its buffers. */
         validationOnly: Boolean = false,
+        representationId: String = "apexview-protected-grid",
     ): Package {
+        require(representationId.matches(Regex("[a-zA-Z0-9_-]+")))
         require(!takeOwnership || !validationOnly) {
             "Validation cannot simultaneously transfer protected CMAF ownership"
         }
@@ -212,7 +214,7 @@ internal object ProtectedHevcComposedDashPackageBuilder {
     <AdaptationSet id="1" contentType="video" mimeType="video/mp4"
                    segmentAlignment="true" startWithSAP="1">
       $protectionXml
-      <Representation id="apexview-protected-grid"
+      <Representation id="$representationId"
                       bandwidth="$bandwidth"
                       codecs="${if (clearOutput) track.sampleEntry else track.originalFormat}"
                       width="$width" height="$height">
@@ -590,11 +592,17 @@ internal class ProtectedDashResourceStore(
     }
 }
 
-internal class ProtectedHevcLiveDashSource(private val clearOutput: Boolean = false) {
+internal class ProtectedHevcLiveDashSource(private val clearOutput: Boolean = false,
+                                          clock: RollingAtlasClock? = null) {
+    internal val codecFormatId = "apexview-protected-grid-" + UUID.randomUUID().toString()
     private val resources = ProtectedDashResourceStore()
     private val media3DeliveredBytes=java.util.concurrent.atomic.AtomicLong()
-    private var presentationTimeOffsetTicks: Long? = null
-    private var availabilityStartTimeMs: Long? = null
+    private var presentationTimeOffsetTicks: Long? = clock?.presentationOffsetTicks
+    private var availabilityStartTimeMs: Long? = clock?.availabilityStartMs
+    private var clockTimescale: Long? = clock?.timescale
+
+    @Synchronized fun clockAnchor(): RollingAtlasClock = RollingAtlasClock(
+        requireNotNull(presentationTimeOffsetTicks), requireNotNull(availabilityStartTimeMs), requireNotNull(clockTimescale))
     private var released = false
 
     @Synchronized
@@ -613,7 +621,9 @@ internal class ProtectedHevcLiveDashSource(private val clearOutput: Boolean = fa
             require(timescale > 0L && window.fragments.all { it.timescale == timescale }) {
                 "Protected output window changes media timescale"
             }
+            require(clockTimescale == null || clockTimescale == timescale) { "Rolling atlas clock timescale changed" }
             if (presentationTimeOffsetTicks == null) {
+                clockTimescale = timescale
                 presentationTimeOffsetTicks = first.baseDecodeTimeTicks
                 val relativeEnd = Math.addExact(
                     Math.subtractExact(
@@ -635,6 +645,7 @@ internal class ProtectedHevcLiveDashSource(private val clearOutput: Boolean = fa
                 availabilityStartTimeMs = requireNotNull(availabilityStartTimeMs),
                 clearOutput = clearOutput,
                 takeOwnership = true,
+                representationId = codecFormatId,
             )
             pending = next
             // No multi-MB copies between validated window and Media3 package.

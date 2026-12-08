@@ -6966,3 +6966,10 @@ Local evidence: the prior atlas commit 629da5eb passed 546 Python tests and
 passed 138 tests. This follow-up passed 546 Python tests and 37 selected JVM
 tests. GitHub Actions repair run 1131 (47987715212) targets 629da5eb only.
 The full final-revision JVM suite and Android/physical evidence remain separate.
+
+Concurrent SF-03 branch work at a03222ad and 4b3d145c was integrated before
+publication. Its dedicated SceneAtlasFrameFence and rolling replacement paths
+supersede the local late-metadata redraw experiment described above. The
+progressive evidence checks and 64-case descriptor geometry matrix are
+retained. Verify the merged source independently; the earlier JVM and CI
+results do not qualify it.
