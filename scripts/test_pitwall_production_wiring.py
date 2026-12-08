@@ -828,7 +828,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("renderAccess",discard)
         self.assertIn("discardedAtNs=System.nanoTime()",discard)
         self.assertIn("imageNotificationNs>discardedAtNs",latch)
-        self.assertIn("if (!imageCurrent() || !eligible(latchedAt)) return 0L",latch)
+        self.assertIn("if (!imageCurrent() || !eligible(frames.timestamp, latchedAt)) return 0L",latch)
         self.assertIn("event.lastNs>discardedAtNs",latch)
         self.assertNotIn("if (last <= discardedAtNs)",latch)
         self.assertIn("frames.updateTexImage()",latch)

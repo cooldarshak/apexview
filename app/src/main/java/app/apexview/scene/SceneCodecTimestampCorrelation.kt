@@ -15,6 +15,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         // cannot safely be attributed to that old image with a reused PTS.
         const val MAX_FUTURE_PLANNED_RELEASE_NS = 40_000_000L
     }
+    internal val atlasFence = SceneAtlasFrameFence()
     @Volatile var active = false
     private var surfaceOwner: Any? = null
     private val pipelineHealth = ScenePipelineHealth()

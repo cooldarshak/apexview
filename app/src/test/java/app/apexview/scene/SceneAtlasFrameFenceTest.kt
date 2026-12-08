@@ -1,0 +1,87 @@
+package app.apexview.scene
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SceneAtlasFrameFenceTest {
+    private fun descriptor(id: String, labels: List<String> = listOf("main", "onboard")) =
+        InstalledAtlasDescriptor(Any(), labels, 1920, 1080, 1920, 1088, 2,
+            960, 1088, 960, 1080, emptyList(), 50.0, id)
+
+    @Test fun sameDimensionsAndReusedPtsCannotIdentifyReplacement() {
+        val fence = SceneAtlasFrameFence()
+        val old = descriptor("archive-grid-1")
+        val next = descriptor("archive-grid-2", listOf("onboard", "main"))
+        val oldSurface = Any()
+        val newSurface = Any()
+        fence.install(old)
+        assertTrue(fence.attach(oldSurface, old.generation))
+        assertTrue(fence.acknowledgeOutput(oldSurface))
+        fence.codecFrame("archive-grid-1", 1920, 1080, 10, 100_000, 90_000)
+        assertNull(fence.submittedGeneration() ?: -1L)
+        assertTrue(fence.allows(oldSurface, old.generation, 100_000, 110_000))
+        assertFalse(fence.recordSubmission(oldSurface, old.generation, 110_001))
+        assertTrue(fence.recordSubmission(oldSurface, old.generation, 110_000))
+        assertEquals(old.generation, fence.submittedGeneration() ?: -1L)
+        fence.install(next)
+        assertNull(fence.submittedGeneration() ?: -1L)
+        assertFalse(fence.recordSubmission(oldSurface, old.generation, 110_000))
+        assertFalse(fence.current(old.generation))
+        assertFalse(fence.attach(oldSurface, old.generation))
+        assertFalse(fence.allows(oldSurface, next.generation, 100_000, 110_000))
+        assertFalse(fence.attach(oldSurface, next.generation))
+        assertTrue(fence.attach(newSurface, next.generation))
+        assertFalse(fence.acknowledgeOutput(oldSurface))
+        assertTrue(fence.acknowledgeOutput(newSurface))
+        fence.detach(oldSurface)
+        fence.codecFrame("archive-grid-1", 1920, 1080, 10, 200_000, 190_000)
+        fence.codecFrame("archive-grid-2", 1920, 1088, 10, 300_000, 290_000)
+        assertFalse(fence.allows(newSurface, next.generation, 10_000, 310_000))
+        assertFalse(fence.allows(newSurface, next.generation, 200_000, 310_000))
+        assertTrue(fence.allows(newSurface, next.generation, 300_000, 310_000))
+        assertTrue(fence.recordSubmission(newSurface, next.generation, 310_000))
+        assertEquals(next.generation, fence.submittedGeneration() ?: -1L)
+    }
+
+    @Test fun rollbackAndRetirementNeverRelabelQueuedOutput() {
+        val fence = SceneAtlasFrameFence()
+        val old = descriptor("archive-grid-1")
+        val next = descriptor("archive-grid-2")
+        val surface = Any()
+        fence.install(old)
+        fence.attach(surface, old.generation)
+        fence.acknowledgeOutput(surface)
+        fence.codecFrame(old.codecFormatId, 1920, 1080, 10, 100_000, 90_000)
+        fence.install(next)
+        fence.install(old)
+        assertTrue(fence.acknowledgeOutput(surface))
+        assertFalse(fence.allows(surface, old.generation, 100_000, 110_000))
+        fence.codecFrame(old.codecFormatId, 1920, 1080, 20, 200_000, 190_000)
+        assertTrue(fence.allows(surface, old.generation, 200_000, 210_000))
+        fence.detach(surface)
+        assertFalse(fence.allows(surface, old.generation, 200_000, 210_000))
+        fence.install(null)
+        assertFalse(fence.attach(Any(), old.generation))
+    }
+
+    @Test fun wrongFormatMissingIdentityAndFutureCallbackAreRejected() {
+        val fence = SceneAtlasFrameFence()
+        val atlas = descriptor("protected-grid-1")
+        val surface = Any()
+        fence.install(atlas)
+        var woke = 0
+        fence.attach(surface, atlas.generation) { woke++ }
+        fence.codecFrame(null, 1920, 1080, 1, 100_000, 90_000)
+        fence.codecFrame(atlas.codecFormatId, 1280, 720, 2, 200_000, 190_000)
+        fence.codecFrame(atlas.codecFormatId, 1920, 1080, 3, 300_000, 290_000)
+        assertFalse(fence.allows(surface, atlas.generation, 100_000, 110_000))
+        assertFalse(fence.allows(surface, atlas.generation, 200_000, 210_000))
+        assertFalse(fence.allows(surface, atlas.generation, 300_000, 280_000))
+        assertFalse(fence.allows(surface, atlas.generation, 300_000, 310_000))
+        assertFalse(fence.acknowledgeOutput(Any()))
+        assertTrue(fence.acknowledgeOutput(surface))
+        assertTrue(fence.acknowledgeOutput(surface))
+        assertEquals(1, woke)
+        assertTrue(fence.allows(surface, atlas.generation, 300_000, 310_000))
+    }
+}

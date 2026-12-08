@@ -142,7 +142,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     @Volatile private var playbackSpeed = 1f
     private var player: ExoPlayer? = null
     @Volatile private var scene: VideoScene? = null
-    // GL owns the model paired with renderEpoch. UI binds only request a new model.
     private var renderScene: VideoScene? = null
     @Volatile private var released = false
     @Volatile private var input: Surface? = null
@@ -161,6 +160,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val owner = attachedCodecPlayer ?: return
         attachedCodecSurface = null
         attachedCodecPlayer = null
+        codecCorrelation?.atlasFence?.detach(old)
         codecCorrelation?.detach(old)
         owner.clearVideoSurface(old)
         Log.i("ApexviewSingleDecoder", "SCENE_CODEC_INPUT_DETACH " +
@@ -175,11 +175,20 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             !outputReadiness.canAttachInput()) return
         val owner = player ?: return
         if (attachedCodecPlayer === owner && attachedCodecSurface === surface) return
+        val generation = scene?.atlasGeneration ?: return
+        if (generation != 0L && codecCorrelation?.atlasFence?.current(generation) != true) return
         detachDecoderInput("owner-or-surface-changed")
-        owner.setVideoSurface(surface)
+        if (codecCorrelation?.atlasFence?.attach(surface, generation) {
+                gl.post { guarded(epoch) { if (input === surface && !released) scheduleDisplayFrame() } }
+            } == false) return
+        codecCorrelation?.attach(surface)
+        try { owner.setVideoSurface(surface) } catch (failure: Throwable) {
+            codecCorrelation?.atlasFence?.detach(surface)
+            codecCorrelation?.detach(surface)
+            throw failure
+        }
         attachedCodecPlayer = owner
         attachedCodecSurface = surface
-        codecCorrelation?.attach(surface)
         Log.i("ApexviewSingleDecoder", "SCENE_CODEC_INPUT_ATTACH " +
             "renderer=TextureView surfaceId=${System.identityHashCode(surface)} " +
             "inputEpoch=$epoch owner=Media3")
@@ -317,6 +326,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             try {
                 val model = checkNotNull(renderScene)
                 check(outputReadiness.matches(renderEpoch))
+                check(atlasCurrent(model)) { "Cast atlas generation retired" }
                 check(!released && hasFrame && window != EGL14.EGL_NO_SURFACE) { "Clear scene output is unavailable" }
                 val changed = castVideoTarget !== target
                 if (changed) {
@@ -345,7 +355,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 val independent=asyncInput
                 val sampledAt=if(independent!=null){
-                    val sampled=independent.trySample(transform, { latch -> eligibleAtlasFrame(model, latch) }){drawVideoGl(model)}
+                    val sampled=independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }){drawVideoGl(model)}
                     if(sampled==null||sampled<=0L){
                         // A new decoder image owns priority. Do not post a
                         // cleared buffer or extend the old GPU sampling fence.
@@ -356,10 +366,14 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                         return@post
                     }
                     sampled
-                }else{check(eligibleAtlasFrame(model, lastSyncLatchNs));drawVideoGl(model);0L}
-                check(independent==null||sampledAt>0L)
-                check(outputReadiness.matches(renderEpoch))
+                }else{
+                    check(atlasSampleAllowed(model, decoderTexture?.timestamp ?: 0L, lastSyncLatchNs)) { "Cast atlas frame not qualified" }
+                    drawVideoGl(model);0L
+                }
+                check(outputReadiness.matches(renderEpoch) && atlasCurrent(model) && (independent==null||sampledAt>0L))
                 check(EGL14.eglSwapBuffers(display, output)) { "Clear Cast video output swap failed" }
+                if (model.atlasGeneration != 0L && codecCorrelation?.atlasFence?.recordSubmission(input,
+                        model.atlasGeneration, if (independent != null) sampledAt else lastSyncLatchNs) != true) return@post
                 castVideoSubmissions++
                 val now = System.nanoTime()
                 if (now - lastCastReportNs >= 5_000_000_000L) {
@@ -608,9 +622,12 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         // Retire the previous player before changing its correlation owner.
         if (player != null && player !== nextPlayer) detachDecoderInput("player-replaced")
         if (codecCorrelation !== correlation) {
-            attachedCodecSurface?.let { codecCorrelation?.detach(it) }
+            attachedCodecSurface?.let { codecCorrelation?.atlasFence?.detach(it); codecCorrelation?.detach(it) }
             codecCorrelation = correlation
-            attachedCodecSurface?.let { correlation?.attach(it) }
+            attachedCodecSurface?.let {
+                correlation?.atlasFence?.attach(it, nextScene.atlasGeneration)
+                correlation?.attach(it)
+            }
         }
         val normalizedSpeed = speed.takeIf { it.isFinite() && it > 0f } ?: 1f
         val speedChanged = playbackSpeed != normalizedSpeed
@@ -618,9 +635,12 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             codecCorrelation?.resetPipelineHealth(attachedCodecSurface)
         }
         playbackSpeed = normalizedSpeed
+        check(scene?.let { it.atlasGeneration == nextScene.atlasGeneration } != false) {
+            "Installed atlas generation requires a new scene input owner"
+        }
         val changed = scene != nextScene
         val firstBinding = scene == null
-        val atlasChanged = scene?.sameEncodedAtlasAs(nextScene) == false
+        val atlasChanged = scene?.let { !it.sameEncodedAtlasAs(nextScene) || it.atlasGeneration != nextScene.atlasGeneration } == true
         val playerChanged = player != null && player !== nextPlayer
         // The Android surface may already exist before the first player
         // and encoded atlas are known. Its provisional buffer geometry is
@@ -990,6 +1010,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val surfaceEpoch = renderEpoch
         if (!outputReadiness.matches(surfaceEpoch)) return null
         val model = renderScene ?: return null
+        if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
         if (window == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, window, window, contextGl)) return null
         val producerOnly = suppressLocalPreview()
         requestLocalBuffer(producerOnly)
@@ -1000,18 +1021,25 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         }
-        val syncEligible = hasFrame && asyncInput == null && eligibleAtlasFrame(model, lastSyncLatchNs)
         val sampledAt = try {
             if(!hasFrame||producerOnly){clearOutput();0L} else {
                 val independent=asyncInput
                 if(independent!=null){
                     // Keep the front buffer if the latch owns the texture.
                     // Do not submit an unused full-window GPU clear.
-                    val sampled=independent.trySample(transform, { latch -> eligibleAtlasFrame(model, latch) }){clearOutput();drawVideoGl(model)}
+                    val sampled=independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }){clearOutput();drawVideoGl(model)}
                         ?:run{latchContended=true;return null}
-                    if(sampled==0L)clearOutput()
+                    if(sampled==0L) {
+                        if (model.atlasGeneration != 0L) { latchContended=true; return null }
+                        clearOutput()
+                    }
                     sampled
-                }else{clearOutput();if (syncEligible) drawVideoGl(model);0L}
+                }else{
+                    if (!atlasSampleAllowed(model, decoderTexture?.timestamp ?: 0L, lastSyncLatchNs)) {
+                        latchContended=true; return null
+                    }
+                    clearOutput();drawVideoGl(model);0L
+                }
             }
         } finally { Trace.endSection() }
         // Only the authorized clear local window, never protected video or
@@ -1048,8 +1076,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             }else Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=EXTENSION_OR_SURFACE_UNSUPPORTED")
             EGL14.eglGetError()
         }
-        if (!outputReadiness.matches(surfaceEpoch)) return null
-        val presentProbe=clearPresentation.takeIf{app.apexview.DiagnosticLogs.recording&&!producerOnly&&hasFrame&&(if (asyncInput==null) syncEligible else sampledAt>0L)}
+        if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
+        val presentProbe=clearPresentation.takeIf{app.apexview.DiagnosticLogs.recording&&!producerOnly&&hasFrame&&(asyncInput==null||sampledAt>0L)}
         val presentId=presentProbe?.beforeSwap()
         val swapStarted = System.nanoTime()
         Trace.beginSection("PitwallEglSwap")
@@ -1064,7 +1092,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (presentProbe != null) schedulePresentationPoll()
         observeLocalBuffer()
         val independent = asyncInput != null
-        val submittedVideo = !producerOnly && hasFrame && (if (independent) sampledAt > 0L else syncEligible)
+        val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L) &&
+            (model.atlasGeneration == 0L || codecCorrelation?.atlasFence?.recordSubmission(input,
+                model.atlasGeneration, sampledLatchNs) == true)
         val newAsyncVideo = if (independent) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
         if (!independent && submittedVideo) lastSyncSubmitted = lastSyncLatchNs
@@ -1080,9 +1110,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (submittedVideo && !firstFrameReported) {
             firstFrameReported = true
             post {
-                if (!released && outputReadiness.acknowledgeSubmittedFrame(surfaceEpoch)) {
+                if (!released && atlasCurrent(model) && outputReadiness.acknowledgeSubmittedFrame(surfaceEpoch)) {
                     Log.i("ApexviewSingleDecoder",
-                        "SCENE_FIRST_GL_OUTPUT renderer=TextureView epoch=$surfaceEpoch " +
+                        "SCENE_FIRST_GL_OUTPUT renderer=TextureView epoch=$surfaceEpoch atlasGeneration=${model.atlasGeneration} " +
                             "physicalPresentation=NOT_MEASURED")
                     onFirstFrame()
                 }
@@ -1187,11 +1217,12 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         return DrawTiming(swapStarted - drawStarted, swapCompleted - swapStarted, newAsyncVideo)
     }
 
-    private fun eligibleAtlasFrame(model: VideoScene, latchNs: Long): Boolean {
-        if (!outputReadiness.matches(renderEpoch)) return false
-        val expected = model.codecFormatId ?: return true
-        return codecCorrelation?.matchesFrameFormat(input, latchNs, expected) == true
-    }
+    private fun atlasCurrent(model: VideoScene): Boolean = model.atlasGeneration == 0L ||
+        codecCorrelation?.atlasFence?.current(model.atlasGeneration) == true
+
+    private fun atlasSampleAllowed(model: VideoScene, timestampNs: Long, latchNs: Long): Boolean =
+        model.atlasGeneration == 0L || codecCorrelation?.atlasFence?.allows(input,
+            model.atlasGeneration, timestampNs, latchNs) == true
 
     private fun drawVideoGl(model: VideoScene) {
         GLES20.glUseProgram(program)

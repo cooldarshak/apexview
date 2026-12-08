@@ -82,6 +82,11 @@ class PlanJPlaybackMatrixAndroidTest {
                 fail("$label status=${a.settings.planJRuntimeStatus} snapshot=${PlanJRuntimeSnapshot.line} $detail")
             }
             await("real first decoder frame",45_000L){f.hasRenderedFirstFrame&&a.observedActiveVideoDecoders==1&&player.isPlaying&&player.currentPosition>250L}
+            if (n > 1) await("production atlas generation submitted by GLES") {
+                val installed = a.installedAtlasFor(f)
+                installed != null && f.sceneCodecCorrelation.atlasFence.submittedGeneration() == installed.generation &&
+                    a.observedActiveVideoDecoders == 1
+            }
             // Reproduce the physical benchmark bug: the old playing position
             // is still within the permitted target range when a rewind is queued.
             // The actual production seek must dispatch before taking the baseline.
