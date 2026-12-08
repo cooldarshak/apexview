@@ -59,6 +59,7 @@ class SurfaceDecoderSceneInstrumentationTest {
         val firstFrame = CountDownLatch(1)
         val failures = AtomicReference<String?>(null)
         val initializations = AtomicInteger()
+        val submitted = AtomicReference<VideoScene?>()
         val activeDecoders = AtomicInteger()
         val maxActiveDecoders = AtomicInteger()
         val correlation = SceneCodecTimestampCorrelation()
@@ -137,6 +138,7 @@ class SurfaceDecoderSceneInstrumentationTest {
                 )
                 surface = ProtectedDecoderSceneView(activity, protectedOutput = false).apply {
                     onFirstFrame = { firstFrame.countDown() }
+                    onSceneSubmitted = { submitted.set(it) }
                     onFailure = { failures.set(it); firstFrame.countDown() }
                 }
                 activity.root.addView(surface, FrameLayout.LayoutParams(-1, -1))
@@ -157,18 +159,19 @@ class SurfaceDecoderSceneInstrumentationTest {
                 mean(originalImage, 100, 100) > 20 &&
                 mean(originalImage, 500, 400) > 20)
             originalImage.recycle()
+            val movedScene=scene(original.map { window ->
+                window.copy(x=if(window.source==0)400f else 0f,
+                    y=if(window.source==0)300f else 0f)
+            })
             instrumentation.runOnMainSync {
-                surface!!.bind(playback!!.player, scene(original.map { window ->
-                    window.copy(x = if (window.source == 0) 400f else 0f,
-                        y = if (window.source == 0) 300f else 0f)
-                }), correlation = correlation)
+                surface!!.bind(playback!!.player,movedScene,correlation=correlation)
             }
             val deadline = SystemClock.elapsedRealtime() + 5_000L
             var observed = false
             do {
                 val bitmap = capture()
                 observed = mean(bitmap, 100, 100) > 20 &&
-                    mean(bitmap, 500, 400) > 20
+                    mean(bitmap, 500, 400) > 20 && submitted.get()==movedScene
                 bitmap.recycle()
                 if (!observed) SystemClock.sleep(50)
             } while (!observed && SystemClock.elapsedRealtime() < deadline)

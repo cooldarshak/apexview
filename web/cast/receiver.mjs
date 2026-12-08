@@ -1,4 +1,4 @@
-import {quads,fitScene} from './receiver-model.mjs';
+import {quads,fitScene,packTriangles} from './receiver-model.mjs';
 import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
 import {panelBounds,panelKey,paintTimingPanel} from './timing-receiver.mjs';
 import {OvertakePresentation} from './overtake-receiver.mjs';
@@ -102,7 +102,8 @@ function renderTiming(fit){
 }
 let scene=null,geometry=[],reported=false,failed=false,channel=null,loadReady=false;
 let loadEpoch=0, frameSerial=0, uploadedFrame=null, videoCallback=null;
-let layoutRevision=0, uploadedLayout=-1;
+let layoutRevision=0, uploadedLayout=-1,triangleCount=0,textureWidth=0,textureHeight=0,subImageEnabled=true;
+let fitKey=null,cachedFit=null;
 const drawGate=new ReceiverDrawGate();
 const hasVideoCallback=typeof video.requestVideoFrameCallback==='function';
 function watchVideoFrame(epoch){
@@ -147,8 +148,13 @@ function render(){
       (reported||channel?.isAdopted())){
     try{
       // Logical phone coordinates stay unchanged; the TV's graphics plane sets raster size.
-      const fit=fitScene(scene.width,scene.height,innerWidth,innerHeight);
-      for(const k in fit){const value=fit[k]+'px';if(canvas.style[k]!==value)canvas.style[k]=value;}
+      if(!fitKey||fitKey[0]!==scene.width||fitKey[1]!==scene.height||
+          fitKey[2]!==innerWidth||fitKey[3]!==innerHeight){
+        fitKey=[scene.width,scene.height,innerWidth,innerHeight];
+        cachedFit=fitScene(...fitKey);
+        for(const k in cachedFit){const value=cachedFit[k]+'px';if(canvas.style[k]!==value)canvas.style[k]=value;}
+      }
+      const fit=cachedFit;
       const w=Math.max(1,Math.round(fit.width)),h=Math.max(1,Math.round(fit.height));
       const frame=hasVideoCallback?frameSerial:
         (video.getVideoPlaybackQuality?.().totalVideoFrames??video.currentTime);
@@ -158,14 +164,17 @@ function render(){
         gl.bindTexture(gl.TEXTURE_2D,resources.texture);
         // Upload at video cadence, not display cadence.
         if(uploadedFrame!==frame){
-          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
+          if(subImageEnabled&&textureWidth>0&&textureWidth===video.videoWidth&&textureHeight===video.videoHeight){
+            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,video);
+            if(gl.getError()!==gl.NO_ERROR)subImageEnabled=false;
+          }else textureWidth=0;
+          if(!subImageEnabled||textureWidth===0){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);textureWidth=video.videoWidth;textureHeight=video.videoHeight;}
           uploadedFrame=frame;
         }
         // Geometry changes only with a validated scene message. Pack into two
         // bounded buffers once rather than uploading each quad each RAF.
         if(uploadedLayout!==layoutRevision){
-          const positions=new Float32Array(geometry.length*8),uv=new Float32Array(geometry.length*8);
-          geometry.forEach((q,i)=>{positions.set(q.positions,i*8);uv.set(q.texture,i*8);});
+          const {positions,uv,count}=packTriangles(geometry);triangleCount=count;
           [positions,uv].forEach((values,i)=>{
             gl.bindBuffer(gl.ARRAY_BUFFER,resources.buffers[i]);
             gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
@@ -173,7 +182,7 @@ function render(){
           });
           uploadedLayout=layoutRevision;
         }
-        for(let i=0;i<geometry.length;i++)gl.drawArrays(gl.TRIANGLE_STRIP,i*4,4);
+        gl.drawArrays(gl.TRIANGLES,0,triangleCount);
         if(gl.getError()!==gl.NO_ERROR)throw Error('The TV could not render this HEVC video texture.');
         drawGate.presented(frame,layoutRevision,w,h);
       }

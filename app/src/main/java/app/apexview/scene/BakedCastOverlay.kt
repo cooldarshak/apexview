@@ -48,7 +48,10 @@ internal class BakedCastOverlay(
     private val proofRejected=mutableStateOf(false)
     private val captureWake=androidx.compose.runtime.mutableLongStateOf(0L)
     private var lastWake=0L
-    internal fun requestRecording(){captureWake.longValue=++lastWake}
+    private var observedWake=0L
+    // Outstanding invalidation is sufficient until the actual root draw
+    // observes it. Keep bounded frame retry without repeated state writes.
+    internal fun requestRecording(){if(lastWake==observedWake)captureWake.longValue=++lastWake}
     private class ProofRecordingRejected:RuntimeException()
     internal fun rejectRecordingForProof(value:Boolean){check(BuildConfig.DEBUG);proofRejected.value=value}
     private data class SealedPicture(val width:Int,val height:Int,val children:List<Long>)
@@ -64,7 +67,7 @@ internal class BakedCastOverlay(
     }
 
     fun record(scope: ContentDrawScope, showOnSender: Boolean = true) {
-        captureWake.longValue
+        observedWake=captureWake.longValue
         viewerRevisions?.observeRootWake()
         val context = scope.drawContext
         val display = context.canvas

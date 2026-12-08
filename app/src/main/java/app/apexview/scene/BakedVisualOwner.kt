@@ -26,8 +26,10 @@ import androidx.compose.ui.text.style.TextAlign
  * text layouts. Unknown independently drawn content must register separately.
  * Geometry and publication are sealed only after the real draw succeeds. */
 internal class BakedVisualOwner(private val changed:()->Unit={}, private val clippedLeaf:Boolean=false) {
-    private data class Picture(val input:List<Any?>,val geometry:List<Float>,
-        val text:List<TextLayoutResult>,val external:List<Any?>)
+    private data class Basis(val input:List<Any?>,val geometry:List<Float>,val text:List<TextLayoutResult>)
+    private data class Picture(val basis:Basis,val external:List<Any?>)
+    private var staticBasis:Basis?=null
+    private var invisibleBasis:Basis?=null
     // Root invalidation cannot invalidate a retained descendant graphics layer.
     // Observe this state in the owning draw, so a layout/configuration change
     // schedules the actual leaf to draw again even at a paused media clock.
@@ -36,6 +38,8 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
     private fun invalidateOwner(){
         drawn=null
         clippedPicture=null
+        staticBasis=null
+        invisibleBasis=null
         drawWake.longValue=++wakeSerial
         changed()
     }
@@ -65,7 +69,8 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
     fun layout(id:String,value:TextLayoutResult){
         if((id in expected||key==null&&layouts.size<16)&&layouts[id]!=value){layouts[id]=value;invalidateOwner()}
     }
-    private fun current():Picture? {
+    private fun basis():Basis? {
+        staticBasis?.let{return it}
         val k=key?:return null
         val g=geometry?:return null
         val text=ArrayList<TextLayoutResult>(expected.size)
@@ -74,11 +79,18 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
             if(layout.layoutInput.text.text!=value)return null
             text.add(layout)
         }
-        return Picture(k,g,text,extra()?.toList()?:return null)
+        return Basis(k,g,text).also{staticBasis=it}
+    }
+    private fun current():Picture? {
+        // Keep live independently drawn inputs read at every certification
+        // (and before AND after actual drawing).
+        val b=basis()?:return null
+        return Picture(b,extra()?.toList()?:return null)
     }
     fun revision():Long?=try{
         if(invisibleText()){
-            val empty=Picture(checkNotNull(key),checkNotNull(geometry),emptyList(),checkNotNull(extra()).toList())
+            val b=invisibleBasis?:Basis(checkNotNull(key),checkNotNull(geometry),emptyList()).also{invisibleBasis=it}
+            val empty=Picture(b,checkNotNull(extra()).toList())
             if(clippedPicture!=empty){clippedPicture=empty;serial++}
             serial
         }else{
@@ -108,7 +120,7 @@ internal class BakedVisualOwner(private val changed:()->Unit={}, private val cli
         drawn==null->"awaiting-owner-draw"
         else->"drawn-picture-mismatch"
     }
-    fun clear(){drawn=null;clippedPicture=null;geometry=null;layouts.clear()}
+    fun clear(){drawn=null;clippedPicture=null;staticBasis=null;invisibleBasis=null;geometry=null;layouts.clear()}
 }
 
 @Composable

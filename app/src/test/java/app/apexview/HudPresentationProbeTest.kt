@@ -50,6 +50,26 @@ class HudPresentationProbeTest {
         assertEquals(0L,probe.take().presentRequested)
         probe.close()
     }
+    @Test fun cumulativeTypedErrorsAndAbandonmentSurviveIntervalReset(){
+        var now=100L
+        var result=-0x13002L
+        var queries=0
+        val traces=mutableListOf<String>()
+        val probe=HudPresentationProbe(42,{1},{queries++;result},{now},{traces+=it})
+        probe.afterSwap(probe.beforeSwap(),null)
+        assertEquals(1L,probe.take().presentQueryFailed)
+        result=-2L
+        probe.afterSwap(probe.beforeSwap(),null)
+        val before=queries
+        probe.abandon()
+        assertEquals(before,queries)
+        val final=traces.last()
+        assertTrue(final.contains("totalRequested=2"))
+        assertTrue(final.contains("totalQueryFailed=1"))
+        assertTrue(final.contains("query_egl_0x3002:1"))
+        assertTrue(final.contains("abandoned=1"))
+        assertTrue(final.contains("totalCompleted=0"))
+    }
     @Test fun unknownAndInconsistentTimesNeverBecomeCompleted(){
         var result=-4L
         val probe=HudPresentationProbe(1,{1},{result},{100},{})

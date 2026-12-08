@@ -93,6 +93,13 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     @Synchronized fun snapshotAndReset(owner: Any?): Snapshot? =
         if (owner != null && surfaceOwner === owner && active) snapshotAndReset() else null
     private val pts = LongArray(CAPACITY) { Long.MIN_VALUE }
+    private val codecSlots = LongArray(CAPACITY / 64)
+    private val earlySlots = LongArray(CAPACITY / 64)
+    private fun setLive(mask: LongArray, slot: Int, live: Boolean) {
+        val bit = 1L shl (slot and 63)
+        val word = slot ushr 6
+        mask[word] = if (live) mask[word] or bit else mask[word] and bit.inv()
+    }
     private val releases = LongArray(CAPACITY)
     private val callbacks = LongArray(CAPACITY)
     private val formatIds = arrayOfNulls<String>(CAPACITY)
@@ -179,16 +186,21 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         // Never infer an offset or pair by callback arrival order.
         var candidateIndex = -1
         var candidateCount = 0
-        for (offset in 0 until minOf(nextEarlyLatch, CAPACITY.toLong()).toInt()) {
-            val index = ((nextEarlyLatch - 1 - offset) % CAPACITY).toInt()
-            if (!matchesCodecSurfaceTimestamp(earlyLatchPts[index], ptsNs, plannedNs, earlyLatchTimes[index])) continue
-            candidateIndex = index
-            candidateCount++
+        for (word in earlySlots.indices) {
+            var bits = earlySlots[word]
+            while (bits != 0L) {
+                val index = word * 64 + java.lang.Long.numberOfTrailingZeros(bits)
+                bits = bits and (bits - 1)
+                if (!matchesCodecSurfaceTimestamp(earlyLatchPts[index], ptsNs, plannedNs, earlyLatchTimes[index])) continue
+                candidateIndex = index
+                candidateCount++
+            }
         }
         if (candidateCount == 1) {
             val timestamp = earlyLatchPts[candidateIndex]
             val latchedAtNs = earlyLatchTimes[candidateIndex]
             earlyLatchPts[candidateIndex] = Long.MIN_VALUE
+            setLive(earlySlots,candidateIndex,false)
             recordMatch(timestamp, ptsNs, plannedNs, callbackNs, latchedAtNs, formatId)
             if (lastObservedLatchNs == latchedAtNs) lastMatchedTimestamp = timestamp
             lateMatched++
@@ -197,6 +209,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         if (candidateCount > 1) ambiguous++
         val slot = (next % CAPACITY).toInt()
         pts[slot] = ptsNs
+        setLive(codecSlots,slot,true)
         releases[slot] = plannedNs
         callbacks[slot] = callbackNs
         formatIds[slot] = formatId
@@ -216,16 +229,20 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         pendingLatch = nowNs
         var candidateSlot = -1
         var candidateCount = 0
-        if (timestampNs > 0) for (offset in 0 until minOf(next, CAPACITY.toLong()).toInt()) {
-            val slot = ((next - 1 - offset) % CAPACITY).toInt()
-            if (pts[slot] == Long.MIN_VALUE ||
-                !matchesCodecSurfaceTimestamp(timestampNs, pts[slot], releases[slot], nowNs)) continue
-            candidateSlot = slot
-            candidateCount++
+        if (timestampNs > 0) for (word in codecSlots.indices) {
+            var bits = codecSlots[word]
+            while (bits != 0L) {
+                val slot = word * 64 + java.lang.Long.numberOfTrailingZeros(bits)
+                bits = bits and (bits - 1)
+                if (!matchesCodecSurfaceTimestamp(timestampNs,pts[slot],releases[slot],nowNs)) continue
+                candidateSlot = slot
+                candidateCount++
+            }
         }
         if (candidateCount == 1) {
             recordMatch(timestampNs, pts[candidateSlot], releases[candidateSlot], callbacks[candidateSlot], nowNs, formatIds[candidateSlot])
             pts[candidateSlot] = Long.MIN_VALUE
+            setLive(codecSlots,candidateSlot,false)
             lastMatchedTimestamp = timestampNs
             return
         }
@@ -242,6 +259,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         if (timestampNs > 0) {
             val slot = (nextEarlyLatch % CAPACITY).toInt()
             earlyLatchPts[slot] = timestampNs
+            setLive(earlySlots,slot,true)
             earlyLatchTimes[slot] = nowNs
             nextEarlyLatch++
         }
@@ -266,7 +284,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     )
 
     @Synchronized fun snapshotAndReset(): Snapshot {
-        val outstanding = earlyLatchPts.count { it != Long.MIN_VALUE }
+        val outstanding = earlySlots.sumOf { java.lang.Long.bitCount(it) }
         val snapshot = Snapshot(codecCount, matched, unmatched, submitted,
             plannedToLatch.snapshotAndReset(), callbackToLatch.snapshotAndReset(),
             latchToSwap.snapshotAndReset(), lateMatched, outstanding,
@@ -290,6 +308,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         pipelineRevision++
         pipelineHealth.reset()
         pts.fill(Long.MIN_VALUE)
+        codecSlots.fill(0L); earlySlots.fill(0L)
         releases.fill(0)
         callbacks.fill(0)
         formatIds.fill(null)

@@ -537,7 +537,6 @@ class PitwallReceiverActivity : ComponentActivity() {
                 }
                 FcastProtocol.PLAY -> {
                     require(approved && versionReceived && pitwallPeer && body != null)
-                    validatePlay(body)
                     play(body)
                 }
                 else -> {
@@ -720,10 +719,13 @@ class PitwallReceiverActivity : ComponentActivity() {
         if(retainPrevious){
             ++loadEpoch
             loadingJob?.cancel();loadingJob=null
-            // New source clock has not been proven against the existing one.
-            // Keep the previous rendered picture, but freeze its programme
-            // clock and sound until the exact authorized replacement is ready.
-            player?.pause()
+            // Keep a clear relay moving through a clear metadata-only
+            // preflight. Protected/entitlement-changing or otherwise
+            // unqualified routes retain the conservative frozen picture.
+            val clearRelayPreflight = relayPreflight && license == null &&
+                !secureOutput && widevine == null && !isDirectPlayback() &&
+                playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optJSONObject("pitwallLicense") == null
+            if(!clearRelayPreflight)player?.pause()
         }else stopPlayback()
         val epoch=loadEpoch
         val nextBody=JSONObject(body.toString())
@@ -1181,16 +1183,35 @@ class PitwallReceiverActivity : ComponentActivity() {
     private fun playbackId() = playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optString("playbackId").orEmpty()
     private fun isDirectPlayback() = playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optBoolean("pitwallDirect") == true
     private fun streamMetadata() = playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optJSONObject("pitwallStream")
-    private fun windowOffsetMs(current: ExoPlayer): Long =
-        if (current.currentTimeline.isEmpty) 0L else current.currentTimeline
-            .getWindow(current.currentMediaItemIndex, Timeline.Window()).positionInFirstPeriodMs
+    private val timelineWindow = Timeline.Window()
+    private var indexedTimeline: Timeline? = null
+    private var indexedWindow = -1
+    private var indexedWindowOffset = 0L
+    private fun windowOffsetMs(current: ExoPlayer): Long {
+        val timeline = current.currentTimeline
+        if (timeline.isEmpty) {
+            indexedTimeline = null
+            indexedWindow = -1
+            return 0L
+        }
+        val index = current.currentMediaItemIndex
+        if (indexedTimeline !== timeline || indexedWindow != index) {
+            indexedWindowOffset = timeline.getWindow(index, timelineWindow).positionInFirstPeriodMs
+            indexedTimeline = timeline
+            indexedWindow = index
+        }
+        return indexedWindowOffset
+    }
 
-    private fun controllerPosition(): Long {
-        pendingAuthorization?.let{return it.snapshot().positionMs}
+    /** Pending protocol LOAD position and current visible video clock differ.
+     * Only the control channel describes the pending candidate. */
+    private fun displayedControllerPosition(): Long {
         val current = player ?: return 0
         val origin = streamMetadata()?.getLong("originMs") ?: return current.currentPosition
         return ReceiverTimeline.position(origin, windowOffsetMs(current), current.currentPosition)
     }
+    private fun controllerPosition(): Long =
+        pendingAuthorization?.snapshot()?.positionMs ?: displayedControllerPosition()
     private fun controllerSeek(targetMs: Long) {
         pendingAuthorization?.let{it.seek(targetMs);sendPlayback();return}
         if (streamMetadata() != null) connection?.send(FcastProtocol.UI_CONTROL,
@@ -1291,6 +1312,7 @@ class PitwallReceiverActivity : ComponentActivity() {
         secureOutput = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         scene = null; playData = null; renderingReported = false
+        indexedTimeline = null; indexedWindow = -1
         status = "Ready. Choose this TV from Cast on your phone."
     }
     private fun fail(reason: String, loadId: String = pendingAuthorization?.id?:playbackId()) {
@@ -1371,7 +1393,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                                 ComposedCaptionOverlay(current, captionsOn && receiverCaptionReady, captionAppearance, Modifier.fillMaxSize())
                             }
                             if (playData?.optJSONObject("metadata")?.optJSONObject("custom")?.optBoolean("pitwallBaked") != true)
-                            CastTimingLayer(timingState, model.width, model.height, remember { { controllerPosition() } }, { number, action ->
+                            CastTimingLayer(timingState, model.width, model.height, remember { { displayedControllerPosition() } }, { number, action ->
                                 connection?.send(FcastProtocol.UI_CONTROL, JSONObject().put("action",action).put("number", number).put("playbackId",playbackId()))
                             }, { rows, cars ->
                                 if (player === current && generation == viewGeneration && !timingReported && (rows > 0 || cars > 0)) {

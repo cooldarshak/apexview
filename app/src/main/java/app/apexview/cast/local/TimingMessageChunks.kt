@@ -9,9 +9,14 @@ import org.json.JSONObject
 internal object TimingMessageChunks {
     private const val CHUNK_BYTES = 16_000
     private const val MAX_BYTES = 128_000
+    private fun encodedBytes(message: JSONObject):ByteArray = message.toString().toByteArray(Charsets.UTF_8).also {
+        require(it.size <= MAX_BYTES) { "Timing display exceeds the bounded protocol budget" }
+    }
+    /** In-process Presentation shares the same bounded envelope without base64
+     * splitting/JSON reassembly. This method is not used for network input. */
+    fun validateLocal(message:JSONObject) { encodedBytes(message); require(message.optString("kind")!="chunk") }
     fun split(message: JSONObject): List<JSONObject> {
-        val bytes = message.toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size <= MAX_BYTES) { "Timing display exceeds the bounded protocol budget" }
+        val bytes = encodedBytes(message)
         if (bytes.size <= 30_000) return listOf(message)
         val id = UUID.randomUUID().toString()
         val count = (bytes.size + CHUNK_BYTES - 1) / CHUNK_BYTES

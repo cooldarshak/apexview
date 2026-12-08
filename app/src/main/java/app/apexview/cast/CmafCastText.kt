@@ -4,9 +4,7 @@ import app.apexview.tiled.longValueExactCompat
 
 import android.net.Uri
 import androidx.media3.common.C
-import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.dash.manifest.Representation
-import app.apexview.ManifestProtocol
 import app.apexview.tiled.HlsProgrammeContext
 import app.apexview.tiled.CmafBoxInspector
 import app.apexview.tiled.CmafHttpReader
@@ -18,6 +16,7 @@ internal class CmafCastText(
     private val budget: RelayMediaBudget,
     private val programmeIndex: Int,
     private val maxTracks: Int,
+    private val metadata: CastSidecarMetadata = CastSidecarMetadata(reader),
 ) : AutoCloseable {
     private val hls = HlsCastText(reader, budget, programmeIndex, maxTracks)
     private var hlsMode = false
@@ -49,10 +48,8 @@ internal class CmafCastText(
             return
         }
         if (hlsMode) return
-        val response = reader.read(Uri.parse(url), 2 * 1024 * 1024)
-        try {
-            if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.DASH) return
-            val manifest = DashManifestParser().parse(response.uri, response.bytes.inputStream())
+        val manifest = (metadata.load(Uri.parse(url), acceptHls=false) as? CastSidecarMetadata.Parsed.Dash)?.manifest ?: return
+        run {
             val pi = (0 until manifest.periodCount).lastOrNull { manifest.getPeriod(it).startMs * 1000 <= sourceUs } ?: return
             val period = manifest.getPeriod(pi)
             val periodUs = period.startMs * 1000
@@ -122,7 +119,7 @@ internal class CmafCastText(
                 }
             }
             discovered = true
-        } finally { response.bytes.fill(0) }
+        }
     }
     fun appendTo(publication: CastDashPublication) {
         if (hlsMode) { hls.appendTo(publication); return }

@@ -19,6 +19,7 @@ internal class RelayResourceStore(
         val size: Int get() = heap?.size ?: requireNotNull(native).size
         val backing: Any get() = heap ?: requireNotNull(native).storageIdentity
         val diskBacked get() = native is BakedCastDiskStore.Lease
+        val exclusive get() = heap != null && identity === heap
         var current = true
         var readers = 0
     }
@@ -26,6 +27,8 @@ internal class RelayResourceStore(
     private val pinned = mutableSetOf<Entry>()
     private var readers = 0
     private var pinnedBytes = 0L
+    private var exclusiveBytes = 0L
+    private var exclusivePinnedBytes = 0L
     private var closed = false
     private var retirementFailed = false
 
@@ -65,12 +68,16 @@ internal class RelayResourceStore(
             all.filter { it.diskBacked }.sumOf { it.size.toLong() })
     }
 
-    private fun recordMemory() {
-        val unique = current.values + pinned.filterNot { it.current }
-        val exclusive = unique.filter { it.heap != null && it.identity === it.heap }
+    // Rebuild only when the publication set changes. Each socket's first and
+    // last pin update exact counters; no collection scan in repeated GET/HEAD.
+    private fun recordMemory(rebuildSet: Boolean = false) {
+        if (rebuildSet) {
+            exclusiveBytes = current.values.filter { it.exclusive }.sumOf { it.size.toLong() } +
+                pinned.filter { !it.current && it.exclusive }.sumOf { it.size.toLong() }
+            exclusivePinnedBytes = pinned.filter { it.exclusive }.sumOf { it.size.toLong() }
+        }
         app.apexview.MediaMemoryAccounting.process.record(this,
-            app.apexview.MediaMemoryAccounting.Kind.RELAY_EXCLUSIVE,
-            exclusive.sumOf { it.size.toLong() }, exclusive.filter { it.readers > 0 }.sumOf { it.size.toLong() })
+            app.apexview.MediaMemoryAccounting.Kind.RELAY_EXCLUSIVE, exclusiveBytes, exclusivePinnedBytes)
     }
     @Synchronized fun publish(
         next: Map<String, ByteArray>,
@@ -149,7 +156,7 @@ internal class RelayResourceStore(
         current = replacement
         previous.values.filterNot { it in retained }.forEach { releaseStep("retired-resource") { retire(it) } }
         redundantNative.forEach { releaseStep("redundant-token") { it.close() } }
-        releaseStep("accounting") { recordMemory() }
+        releaseStep("accounting") { recordMemory(rebuildSet = true) }
     }
 
     sealed interface Acquisition {
@@ -170,12 +177,16 @@ internal class RelayResourceStore(
         if ((entry.native as? BakedCastDiskStore.Lease)?.availableAt(nowUs()) == false) {
             current = current - name
             releaseStep("expired-disk-resource") { retire(entry) }
-            releaseStep("accounting") { recordMemory() }
+            releaseStep("accounting") { recordMemory(rebuildSet = true) }
             return Acquisition.Missing
         }
         if (readers >= maxReaders || (!entry.diskBacked && entry.readers == 0 && entry.size.toLong() > maxBytes - pinnedBytes))
             return Acquisition.Busy
-        if (entry.readers++ == 0) { pinned.add(entry); if (!entry.diskBacked) pinnedBytes += entry.size }
+        if (entry.readers++ == 0) {
+            pinned.add(entry)
+            if (!entry.diskBacked) pinnedBytes += entry.size
+            if (entry.exclusive) exclusivePinnedBytes += entry.size
+        }
         readers++
         recordMemory()
         return Acquisition.Available(Lease(entry.heap, {
@@ -185,6 +196,10 @@ internal class RelayResourceStore(
                 if (--entry.readers == 0) {
                     pinned.remove(entry)
                     if (!entry.diskBacked) pinnedBytes -= entry.size
+                    if (entry.exclusive) {
+                        exclusivePinnedBytes -= entry.size
+                        if (!entry.current) exclusiveBytes -= entry.size
+                    }
                     if (!entry.current) releaseStep("final-reader") { entry.release() }
                 }
                 recordMemory()
@@ -202,7 +217,7 @@ internal class RelayResourceStore(
         if (expired.isEmpty()) return
         current = current - expired.keys
         expired.values.forEach { releaseStep("expired-disk-resource") { retire(it) } }
-        releaseStep("accounting") { recordMemory() }
+        releaseStep("accounting") { recordMemory(rebuildSet = true) }
     }
 
     private fun releaseStep(owner: String, action: () -> Unit) {
@@ -226,6 +241,6 @@ internal class RelayResourceStore(
         val previous = current
         current = emptyMap()
         previous.values.forEach { releaseStep("close-resource") { retire(it) } }
-        releaseStep("accounting") { recordMemory() }
+        releaseStep("accounting") { recordMemory(rebuildSet = true) }
     }
 }

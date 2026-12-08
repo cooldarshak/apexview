@@ -31,7 +31,8 @@ import androidx.media3.exoplayer.ExoPlayer
  * This renderer is used only for verified CLEAR media. Protected video keeps its secure path.
  */
 internal class SingleDecoderSceneView(context: Context, independentLatchEnabled: Boolean = true,
-    private val castGroup: Long? = null) : TextureView(context), TextureView.SurfaceTextureListener {
+    private val castGroup: Long? = null,
+    private val allowClearAtlasOwnerReuse: Boolean = false) : TextureView(context), TextureView.SurfaceTextureListener {
     // BufferQueue backpressure can grow while the decoder texture waits for this
     // handler to run. Display priority helps latch callbacks without making the
     // UI thread do any GL work or introducing a second decoder/context.
@@ -42,6 +43,11 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     // A proven runtime fault retires the optional shared-context path once.
     // Rebind through the existing renderer with the same DRM protection.
     private var asyncLatchDisabled = !independentLatchEnabled
+    // Trial only for local clear synchronous TextureView. Neither encoded atlas
+    // identity nor producer Surface may survive a generation transition.
+    init { require(!allowClearAtlasOwnerReuse || (castGroup == null && !independentLatchEnabled)) }
+    @Volatile private var inputAtlasGeneration = Long.MIN_VALUE
+    private var lastSubmittedScene: VideoScene? = null
     private var lastAsyncSubmitted = 0L
     private var lastSyncLatchNs = 0L
     private var lastSyncSubmitted = 0L
@@ -176,6 +182,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val owner = player ?: return
         if (attachedCodecPlayer === owner && attachedCodecSurface === surface) return
         val generation = scene?.atlasGeneration ?: return
+        if (inputAtlasGeneration != generation) return
         if (generation != 0L && codecCorrelation?.atlasFence?.current(generation) != true) return
         detachDecoderInput("owner-or-surface-changed")
         if (codecCorrelation?.atlasFence?.attach(surface, generation) {
@@ -196,6 +203,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     var onDisplaySelected: (Int?) -> Unit = {}
     var onFailure: (String) -> Unit = {}
     var onFirstFrame: () -> Unit = {}
+    var onSceneSubmitted: (VideoScene) -> Unit = {}
     var onOutputLost: () -> Unit = {}
     private val outputReadiness = SceneOutputReadiness()
     // Surface lifetime is not the same as encoded-atlas generation. A quality
@@ -252,7 +260,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         override fun run() {
             presentationPollScheduled = false
             val probe = clearPresentation ?: return
-            if (released || failed || !app.apexview.DiagnosticLogs.recording ||
+            if (released || failed || !surfaceLifetime.matches(graphicsLifetime) ||
                 window == EGL14.EGL_NO_SURFACE || !probe.hasPending()) return
             if (!EGL14.eglMakeCurrent(display, window, window, contextGl)) return
             probe.poll()
@@ -350,12 +358,14 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     "Unable to bind clear Cast video output"
                 }
                 if (changed) EGL14.eglSwapInterval(display, 0)
-                GLES20.glViewport(0, 0, target.width, target.height)
-                GLES20.glClearColor(0f, 0f, 0f, 1f)
-                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                fun clearTarget() {
+                    GLES20.glViewport(0, 0, target.width, target.height)
+                    GLES20.glClearColor(0f, 0f, 0f, 1f)
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                }
                 val independent=asyncInput
                 val sampledAt=if(independent!=null){
-                    val sampled=independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }){drawVideoGl(model)}
+                    val sampled=independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }){clearTarget();drawVideoGl(model)}
                     if(sampled==null||sampled<=0L){
                         // A new decoder image owns priority. Do not post a
                         // cleared buffer or extend the old GPU sampling fence.
@@ -368,7 +378,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     sampled
                 }else{
                     check(atlasSampleAllowed(model, decoderTexture?.timestamp ?: 0L, lastSyncLatchNs)) { "Cast atlas frame not qualified" }
-                    drawVideoGl(model);0L
+                    clearTarget();drawVideoGl(model);0L
                 }
                 check(outputReadiness.matches(renderEpoch) && atlasCurrent(model) && (independent==null||sampledAt>0L))
                 check(EGL14.eglSwapBuffers(display, output)) { "Clear Cast video output swap failed" }
@@ -619,7 +629,19 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
 
     fun bind(nextPlayer: ExoPlayer, nextScene: VideoScene, speed: Float = 1f,
              correlation: SceneCodecTimestampCorrelation? = null) {
-        // Retire the previous player before changing its correlation owner.
+        val generationChanged = scene?.atlasGeneration?.let { it != nextScene.atlasGeneration } == true
+        check(!generationChanged || allowClearAtlasOwnerReuse) {
+            "Installed atlas generation requires a new scene input owner"
+        }
+        if (generationChanged && !ClearSceneOwnerReusePolicy.compatible(checkNotNull(scene),nextScene)) {
+            // The controller disables the trial and recreates the regular
+            // generation-keyed owner. Do not attach a nonidentifying input.
+            onFailure("Clear scene output-owner reuse is incompatible with the new atlas")
+            return
+        }
+        // Even with a retained output context, the old Media3 producer must
+        // detach on its application looper before GL can retire its input.
+        if (generationChanged) detachDecoderInput("atlas-generation-replaced")
         if (player != null && player !== nextPlayer) detachDecoderInput("player-replaced")
         if (codecCorrelation !== correlation) {
             attachedCodecSurface?.let { codecCorrelation?.atlasFence?.detach(it); codecCorrelation?.detach(it) }
@@ -635,9 +657,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             codecCorrelation?.resetPipelineHealth(attachedCodecSurface)
         }
         playbackSpeed = normalizedSpeed
-        check(scene?.let { it.atlasGeneration == nextScene.atlasGeneration } != false) {
-            "Installed atlas generation requires a new scene input owner"
-        }
         val changed = scene != nextScene
         val firstBinding = scene == null
         val atlasChanged = scene?.let { !it.sameEncodedAtlasAs(nextScene) || it.atlasGeneration != nextScene.atlasGeneration } == true
@@ -668,6 +687,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             val bindingEpoch = outputReadiness.generation()
             gl.post { guarded(lifetime) {
                 if (!outputReadiness.matches(bindingEpoch)) return@guarded
+                if (renderScene != nextScene) lastSubmittedScene = null
                 renderScene = nextScene
                 if (invalidatedEpoch != null) {
                     renderEpoch = invalidatedEpoch
@@ -681,7 +701,17 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     lastQualifiedPresentationGeneration = Long.MIN_VALUE
                     frameDemand.discardPendingVideo()
                     firstFrameReported = false
+                    lastSubmittedScene = null
                     cadenceGate.reset()
+                    if (input != null && inputAtlasGeneration != nextScene.atlasGeneration) {
+                        if (inputAtlasGeneration == Long.MIN_VALUE) {
+                            // Provisional input had no producer; first binding is safe.
+                            inputAtlasGeneration = nextScene.atlasGeneration
+                        } else {
+                            check(allowClearAtlasOwnerReuse && asyncInput == null && castSession == null)
+                            replaceClearDecoderInput(bindingEpoch, lifetime)
+                        }
+                    }
                 }
                 if (speedChanged) cadenceGate.reset()
                 if (firstBinding || bindingChanged) {
@@ -771,6 +801,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         onDisplaySelected = {}
         onFailure = {}
         onFirstFrame = {}
+        onSceneSubmitted = {}
         onOutputLost = {}
         onOutputSize = { _, _ -> }
         // The framework still owns the attached SurfaceTexture when the
@@ -840,12 +871,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         check(imageUniform >= 0 && transformUniform >= 0 && positionAttribute >= 0 && uvAttribute >= 0) {
             "Scene shader input locations are unavailable"
         }
-        val textures = IntArray(1); GLES20.glGenTextures(1, textures, 0); texture = textures[0]
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        createDecoderTexture()
         val independent = if (asyncLatchDisabled) null else try {
             SceneAsyncTextureLatch.tryCreate(display, selected, contextGl, texture, false, gl)
         } catch (error: SceneAsyncTextureLatch.BootstrapFault) {
@@ -861,12 +887,46 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             null
         }
         Log.i("PitwallGraphics", "SCENE_LATCH_POLICY independent=${independent != null} disabled=$asyncLatchDisabled vendorBytes=NOT_MEASURED")
+        initializeDecoderInput(independent, readinessEpoch, lifetime)
+    }
+
+    private fun createDecoderTexture() {
+        val textures = IntArray(1); GLES20.glGenTextures(1, textures, 0); texture = textures[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+    }
+
+    /** Reuse only the clear synchronous EGL output. Old BufferQueue notifications
+     * remain bound to the retired SurfaceTexture and cannot label the new input. */
+    private fun replaceClearDecoderInput(readinessEpoch: Long, lifetime: Long) {
+        check(window != EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(display, window, window, contextGl))
+        val oldInput = input
+        val oldTexture = decoderTexture
+        input = null
+        decoderTexture = null
+        inputGeneration = -1L
+        oldTexture?.setOnFrameAvailableListener(null)
+        decoderIngress?.close(); decoderIngress = null
+        oldInput?.release()
+        oldTexture?.release()
+        if (texture != 0) GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
+        texture = 0
+        createDecoderTexture()
+        initializeDecoderInput(null, readinessEpoch, lifetime)
+        Log.i("PitwallGraphics", "SCENE_CLEAR_OUTPUT_RETAINED owner=$graphicsOwnerId inputGeneration=$inputAtlasGeneration")
+    }
+
+    private fun initializeDecoderInput(independent: SceneAsyncTextureLatch?, readinessEpoch: Long, lifetime: Long) {
+        inputAtlasGeneration = renderScene?.atlasGeneration ?: Long.MIN_VALUE
         asyncInput = independent
         val frames = independent?.frames ?: SurfaceTexture(texture)
         decoderTexture = frames
         graphicsAtlasWidth = 0
         graphicsAtlasHeight = 0
-        scene?.let { applyDecoderBufferSize(frames, it.atlasWidth, it.atlasHeight) }
+        renderScene?.let { applyDecoderBufferSize(frames, it.atlasWidth, it.atlasHeight) }
         if (independent != null) {
             independent.start(report = { event ->
                 if (!released && surfaceLifetime.matches(lifetime)) {
@@ -948,7 +1008,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         inputGeneration = lifetime
         recordGraphicsOwner()
         if (scene != null && outputReadiness.prepareInput(readinessEpoch))
-            post { attachDecoderInput(surface, lifetime) }
+            post { if (outputReadiness.matches(readinessEpoch)) attachDecoderInput(surface, lifetime) }
     }
 
     // The opaque controller surface is already black during baked Cast.
@@ -1013,6 +1073,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
         if (window == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, window, window, contextGl)) return null
         val producerOnly = suppressLocalPreview()
+        // Retain the previous front buffer until a real fenced sample arrives.
+        if (allowClearAtlasOwnerReuse && !producerOnly && !hasFrame && model.atlasGeneration != 0L) return null
         requestLocalBuffer(producerOnly)
         val drawStarted = System.nanoTime()
         Trace.beginSection("PitwallGlDraw")
@@ -1047,12 +1109,14 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if(app.apexview.DiagnosticLogs.recording&&!presentationAttempted&&!producerOnly){
             presentationAttempted=true
             val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
-            if("EGL_ANDROID_get_frame_timestamps" in extensions&&EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
-                if(app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)==1L){
+            val hasExtension="EGL_ANDROID_get_frame_timestamps" in extensions
+            if(hasExtension&&EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
+                val capability=app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)
+                if(capability==1L){
                     clearPresentation=app.apexview.HudPresentationProbe(graphicsOwnerId,
                         nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
-                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))}).also { probe ->
+                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime "+fields.replace("sceneClock=","sampleLatchNs="))}).also { probe ->
                         probe.observedStamped = observed@{ stamp, submitNs, presentNs ->
                             if (stamp.revision != renderEpoch || !outputReadiness.matches(stamp.revision)) return@observed
                             val correlation = codecCorrelation ?: return@observed
@@ -1074,9 +1138,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     }
                 }else {
                     EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
-                    Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=QUERY_UNSUPPORTED")
+                    Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=QUERY_UNAVAILABLE nativeStatus=$capability")
                 }
-            }else Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=EXTENSION_OR_SURFACE_UNSUPPORTED")
+            }else Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=${if(hasExtension) "SURFACE_ATTRIBUTE_REJECTED" else "EXTENSION_UNAVAILABLE"} eglError=0x${EGL14.eglGetError().toString(16)}")
             EGL14.eglGetError()
         }
         if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
@@ -1090,9 +1154,11 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val swapCompleted = System.nanoTime()
         val sampledLatchNs = if (asyncInput != null) sampledAt else lastSyncLatchNs
         val frameIdentity = if (presentId != null) codecCorrelation?.frameIdentity(input,sampledLatchNs) else null
-        presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledLatchNs,
-            surfaceEpoch,null,frameIdentity,if (codecCorrelation?.selectionTrace != null) model else null))
-        if (presentProbe != null) schedulePresentationPoll()
+        if (presentProbe != null && presentId != null) {
+            presentProbe.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledLatchNs,
+                surfaceEpoch,null,frameIdentity,model))
+            schedulePresentationPoll()
+        }
         observeLocalBuffer()
         val independent = asyncInput != null
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L) &&
@@ -1110,6 +1176,13 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             if (independent) codecCorrelation?.onSampledSwapSubmitted(input, swapCompleted, sampledAt)
             else codecCorrelation?.onSwapSubmitted(input, swapCompleted)
         }
+        if (submittedVideo && lastSubmittedScene != model) {
+            lastSubmittedScene = model
+            post {
+                if (!released && outputReadiness.matches(surfaceEpoch) && atlasCurrent(model) && scene == model)
+                    onSceneSubmitted(model)
+            }
+        }
         if (submittedVideo && !firstFrameReported) {
             firstFrameReported = true
             post {
@@ -1125,7 +1198,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (now - lastLogNs >= 5_000_000_000L) {
             clearPresentation?.let{probe->
                 probe.poll();val present=probe.take()
-                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} idFailed=${present.presentIdFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP")
+                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} idFailed=${present.presentIdFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime ${probe.counters()}")
             }
             drainAsyncStats()
             if (asyncInput != null) Log.i("PitwallGraphics",
@@ -1323,6 +1396,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val oldInput = input
         val oldTexture = decoderTexture
         input = null; decoderTexture = null; hasFrame = false
+        inputAtlasGeneration = Long.MIN_VALUE
+        lastSubmittedScene = null
         syncDiscardedAtNs=Long.MIN_VALUE
         steps.run("decoder-surface") { oldInput?.release() }
         var latchRetired = independent == null
@@ -1348,7 +1423,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     window != EGL14.EGL_NO_SURFACE &&
                     EGL14.eglMakeCurrent(display, window, window, contextGl)
             }
-            if(canDeleteGlObjects)steps.run("clear-presentation"){clearPresentation?.close()}
+            steps.run("clear-presentation"){
+                // Old output identity may not survive an Android lifecycle retirement.
+                clearPresentation?.let { if(canDeleteGlObjects && surfaceLifetime.matches(graphicsLifetime)) it.close() else it.abandon() }
+            }
             clearPresentation=null;presentationAttempted=false;presentationSequence=0L
             if (canDeleteGlObjects) {
                 steps.run("gl-program") { if (program != 0) GLES20.glDeleteProgram(program) }

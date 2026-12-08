@@ -53,12 +53,19 @@ internal class HlsCastText(
                     context.playlistSourceStartUs
                 }
                 val endOfVideoSegment = Math.addExact(context.sourceSegmentStartUs, context.segmentDurationUs)
-                val segments = media.segments.withIndex().filter { (_, segment) ->
+                // Exactly the latest three matching entries, preserving source
+                // order. Do not allocate the complete historical filtered list.
+                val segments = ArrayList<IndexedValue<HlsMediaPlaylist.Segment>>(3)
+                for (segmentIndex in media.segments.indices.reversed()) {
+                    val segment = media.segments[segmentIndex]
                     val start = Math.addExact(sourceStartUs, segment.relativeStartTimeUs)
                     val end = Math.addExact(start, segment.durationUs)
-                    Math.addExact(media.discontinuitySequence, segment.relativeDiscontinuitySequence) == context.discontinuity &&
-                        start < endOfVideoSegment && end > maxOf(originUs, context.sourceSegmentStartUs - 20_000_000L)
-                }.takeLast(3)
+                    if (Math.addExact(media.discontinuitySequence, segment.relativeDiscontinuitySequence) == context.discontinuity &&
+                        start < endOfVideoSegment && end > maxOf(originUs, context.sourceSegmentStartUs - 20_000_000L)) {
+                        if(segments.size < 3) segments.add(IndexedValue(segmentIndex,segment))
+                    }
+                }
+                segments.reverse()
                 if (segments.isEmpty()) continue
                 val track = tracks.getOrPut(index) {
                     val init = WebVttCmaf.initialization()

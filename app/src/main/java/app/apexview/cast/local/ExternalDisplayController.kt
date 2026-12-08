@@ -37,6 +37,7 @@ import app.apexview.cast.CastTimingReceiver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -55,7 +56,14 @@ internal class ExternalDisplayController(private val activity: FragmentActivity,
     init {
         app.stopExternalDisplay = ::stop
         router.addCallback(MediaRouter.ROUTE_TYPE_LIVE_VIDEO, callback)
-        checkJob = activity.lifecycleScope.launch { while (true) { update(); delay(500) } }
+        checkJob = activity.lifecycleScope.launch {
+            snapshotFlow { app.externalDisplayRequested && app.tiles.isNotEmpty() }.collectLatest { requested ->
+                update()
+                // Route callbacks handle idle devices; retain watchdog only
+                // for an active/requested Presentation.
+                while(requested) { delay(500);update() }
+            }
+        }
     }
     fun update() {
         if (closed) return
@@ -132,10 +140,12 @@ private fun ExternalCanvas(activity: FragmentActivity, app: AppState) {
     val metrics = activity.resources.displayMetrics
     val sourceDensity = remember { Density(metrics.density, activity.resources.configuration.fontScale) }
     LaunchedEffect(publisher) {
-        while (true) {
-            publisher.messages("presentation").forEach { state.accept(it, "presentation") }
-            delay(100)
-        }
+        try {
+            while (true) {
+                state.acceptLocal(publisher.localMessages("presentation"), "presentation")
+                delay(100)
+            }
+        } finally { publisher.close() }
     }
     val (width, height) = app.canvasSize
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink.background), contentAlignment = Alignment.Center) {

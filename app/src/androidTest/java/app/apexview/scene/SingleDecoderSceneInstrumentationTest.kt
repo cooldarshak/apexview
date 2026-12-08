@@ -48,6 +48,7 @@ class SingleDecoderSceneInstrumentationTest {
         val maxActive = AtomicInteger()
         val firstFrame = CountDownLatch(1)
         val recoverySeek = CountDownLatch(1)
+        val submitted = AtomicReference<VideoScene?>()
         fun scene(windows: List<VideoWindow>) = VideoScene(800f, 600f,
             playback!!.outputWidth, playback!!.outputHeight, 2, windows)
         val a = VideoWindow(10, 0, 0f, 0f, 400f, 225f, 0f)
@@ -86,7 +87,10 @@ class SingleDecoderSceneInstrumentationTest {
                         firstFrame.countDown()
                     }
                 })
-                view = SingleDecoderSceneView(activity).apply { onFailure = { failure.set(it); firstFrame.countDown() } }
+                view = SingleDecoderSceneView(activity).apply {
+                    onFailure = { failure.set(it); firstFrame.countDown() }
+                    onSceneSubmitted = { submitted.set(it) }
+                }
                 activity.root.addView(view, FrameLayout.LayoutParams(-1, -1))
                 view!!.bind(playback!!.player, scene(listOf(a, b)))
                 // Render the first picture while paused for deterministic layout pixels.
@@ -122,11 +126,14 @@ class SingleDecoderSceneInstrumentationTest {
                 // Keep destination IDs and geometry fixed while reassigning
                 // encoded source indices. The clear synthetic pixel patches,
                 // not merely the number of windows, must follow the source.
+                val sourceReordered = scene(listOf(a.copy(source=1),b.copy(source=0)))
                 instrumentation.runOnMainSync {
-                    view!!.bind(playback!!.player, scene(listOf(a.copy(source=1), b.copy(source=0))))
+                    view!!.bind(playback!!.player, sourceReordered)
                 }
                 captureUntil { reordered -> patchDifference(original, 0, 0, reordered, 400, 300) < 6 &&
                     patchDifference(original, 400, 300, reordered, 0, 0) < 6 }.recycle()
+                instrumentation.waitForIdleSync()
+                assertEquals("Submitted layout must match the marked source pixels, not request timing",sourceReordered,submitted.get())
                 instrumentation.runOnMainSync {
                     view!!.bind(playback!!.player, scene(listOf(a, b.copy(x = 0f, y = 0f, z = 9f))))
                 }

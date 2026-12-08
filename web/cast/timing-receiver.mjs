@@ -107,6 +107,34 @@ function frame(p){
   if(Object.prototype.hasOwnProperty.call(p,'overtakes'))p.overtakes=decodeOvertakes(p.overtakes);
   return p;
 }
+// Frame-owned immutable Hermite endpoints and tangents. Reuse them for
+// display-cadence motion rather than rebuilding point arrays every RAF.
+const motionCache=new WeakMap();
+function motionFor(frame){
+  if(motionCache.has(frame))return motionCache.get(frame);
+  const motion=frame.cars.map(c=>{
+    const points=[[c[1],c[2]],[c[3],c[4]]];
+    for(let i=6;i<c.length;i+=2)points.push([c[i],c[i+1]]);
+    const last=points.length-1,segments=[];
+    const tangent=(x,y)=>x*y<=0?0:2*x*y/(x+y);
+    for(let i=0;i<last;i++){
+      segments.push([0,1].map(axis=>{
+        const a=points[i][axis],b=points[i+1][axis],p=points[Math.max(0,i-1)][axis],z=points[Math.min(last,i+2)][axis],s=b-a;
+        return [a,b,i===0?s:tangent(a-p,s),i+1===last?s:tangent(s,z-b)];
+      }));
+    }
+    return {number:c[0],state:c[5],last,segments};
+  });
+  motionCache.set(frame,motion);return motion;
+}
+function sampleCars(frame,steps){
+  return motionFor(frame).map(c=>{
+    const t=Math.min(steps,c.last),i=Math.min(Math.floor(t),c.last-1),q=t-i,q2=q*q,q3=q2*q;
+    const sample=([a,b,m0,m1])=>Math.max(Math.min(a,b),Math.min(Math.max(a,b),
+      (2*q3-3*q2+1)*a+(q3-2*q2+q)*m0+(-2*q3+3*q2)*b+(q3-q2)*m1));
+    return {number:c.number,x:sample(c.segments[i][0]),y:sample(c.segments[i][1]),state:c.state};
+  });
+}
 export class ReceiverTimingState {
   constructor(){this.chunks=new TimingChunks();this.reset();}
   reset(){this.id='';this.sender='';this.geometry=null;this.table=null;this.frame=null;this.epoch=-1;this.sequence=0;this.minimumEpoch=0;this.received=-1;this.tableReceived=-1;this.chunks.clear();this.revision=(this.revision??0)+1;}
@@ -144,21 +172,11 @@ export class ReceiverTimingState {
       finite(now-this.tableReceived,0,10000)?this.table:null;
     // Never extrapolate beyond the last transmitted measured sample.
     const steps=Math.max(0,(position-f.position)/200);
-    const cars=f.cars.map(c=>{
-      const points=[[c[1],c[2]],[c[3],c[4]]];
-      for(let i=6;i<c.length;i+=2)points.push([c[i],c[i+1]]);
-      const t=Math.min(steps,points.length-1),i=Math.min(Math.floor(t),points.length-2),q=t-i;
-      const interpolate=(axis)=>{
-        const a=points[i][axis],b=points[i+1][axis],p=points[Math.max(0,i-1)][axis],z=points[Math.min(points.length-1,i+2)][axis],s=b-a;
-        const tangent=(x,y)=>x*y<=0?0:2*x*y/(x+y);
-        const m0=i===0?s:tangent(a-p,s),m1=i+1===points.length-1?s:tangent(s,z-b);
-        const q2=q*q,q3=q2*q;
-        return Math.max(Math.min(a,b),Math.min(Math.max(a,b),(2*q3-3*q2+1)*a+(q3-2*q2+q)*m0+(-2*q3+3*q2)*b+(q3-q2)*m1));
-      };
-      return {number:c[0],x:interpolate(0),y:interpolate(1),state:c[5]};
-    });
-    const saturated=f.mapMode!=='OFF'&&cars.length>0&&(position-f.position < -300||f.cars.some(c=>steps>(c.length-4)/2));
-    return {frame:f,geometry:this.geometry,table,cars,revision:this.revision,saturated,position};
+    // Only the moving map painter consumes these cars. PIT is independently
+    // keyed by its source packet, and a tower-only receiver does no motion math.
+    let cars;
+    const saturated=f.mapMode!=='OFF'&&f.cars.length>0&&(position-f.position < -300||f.cars.some(c=>steps>(c.length-4)/2));
+    return {frame:f,geometry:this.geometry,table,get cars(){return cars??(cars=sampleCars(f,steps));},revision:this.revision,saturated,position};
   }
 }
 const argb=v=>'#'+(v>>>0).toString(16).padStart(8,'0').slice(2);
@@ -395,7 +413,14 @@ export function panelBounds(snapshot,scene,kind){
 }
 export function panelKey(snapshot,kind){
   const f=snapshot.frame;
-  if(kind==='map')return JSON.stringify([f.sequence,f.clockEpoch,snapshot.position,f.mapMode,snapshot.geometry?.id,f.map,f.rotation,f.dot,f.label,f.mapOpacity]);
+  if(kind==='map'){
+    // PIT has no between-packet motion; track dots stop at the last measured
+    // endpoint. Countdown changes still independently invalidate its caption.
+    const horizon=f.cars.reduce((n,c)=>Math.max(n,(c.length-4)/2),0)*200;
+    const motion=f.mapMode==='PIT'?0:Math.max(0,Math.min(horizon,snapshot.position-f.position));
+    const countdown=f.mapMode==='PIT'||!f.resumption?0:Math.max(0,Math.ceil((f.resumption[1]-(f.utc+snapshot.position-f.position))/1000));
+    return JSON.stringify([f.sequence,f.clockEpoch,motion,countdown,f.mapMode,snapshot.geometry?.id,f.map,f.rotation,f.dot,f.label,f.mapOpacity]);
+  }
   return JSON.stringify([f.clockEpoch,f.tableId,snapshot.table?.id,f.geometry,f.tower,f.density,f.fontScale,f.towerOpacity,f.towerFont,f.towerHeader,f.tv,f.speedUnit,f.onTop,f.header,f.message]);
 }
 export function paintTimingPanel(ctx,snapshot,scene,kind,bounds,width,height){

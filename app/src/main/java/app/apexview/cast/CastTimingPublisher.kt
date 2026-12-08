@@ -3,11 +3,20 @@ package app.apexview.cast
 import android.content.Context
 import app.apexview.*
 import app.apexview.cast.local.TimingMessageChunks
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Samples phone-owned histories; the TV only receives the state near its own video position. */
-internal class CastTimingPublisher(private val context: Context, private val app: AppState) {
+internal class CastTimingPublisher(private val context: Context, private val app: AppState) : AutoCloseable {
+    // Owner coroutine closes after its current worker has drained.
+    override fun close() {
+        mapSampler?.close(); mapSampler=null; mapSamplerOwner=null
+        prediction?.close(); prediction=null
+    }
     private var geometryId = ""
     private var rowsText = ""
     private val tableFingerprint = CastTableFingerprint()
@@ -47,12 +56,32 @@ internal class CastTimingPublisher(private val context: Context, private val app
 
     // Dropped batches never leave the receiver permanently referencing an
     // unsent geometry or table. The next permitted sample sends all three.
-    fun requestFullRefresh() { lastFullSnapshotAt = Long.MIN_VALUE }
+    private val publicationMutex=Mutex()
+    private var refreshSerial=0L
+    fun requestFullRefresh() { refreshSerial++;lastFullSnapshotAt = Long.MIN_VALUE }
 
     suspend fun messages(playbackId: String,
         receiverPredictionSteps: Int = CastTimingProtocol.V1_SEND_PREDICTION_STEPS,
         receiverOvertakes: Boolean = false
-    ): List<JSONObject> {
+    ): List<JSONObject> = publicationMutex.withLock {
+        messagesOwned(playbackId,receiverPredictionSteps,receiverOvertakes,false)
+    }
+
+    /** In-process only: owned envelopes already validated against the same
+     * wire bound. Never construct these from untrusted receiver packets. */
+    class LocalBatch internal constructor(internal val messages:List<JSONObject>)
+    suspend fun localMessages(playbackId:String):LocalBatch = publicationMutex.withLock {
+        LocalBatch(messagesOwned(playbackId,CastTimingProtocol.V1_SEND_PREDICTION_STEPS,false,true))
+    }
+
+    private suspend fun messagesOwned(playbackId:String,receiverPredictionSteps:Int,receiverOvertakes:Boolean,local:Boolean):List<JSONObject> {
+        val refresh=refreshSerial
+        val options=CastTimingProtocol.captureOptions(app)
+        val pitDriver=app.pitDriver
+        val pitFlip=app.pitCircleFlipped
+        val pitGaps=app.pitGapsToLeader
+        val density=context.resources.displayMetrics.density
+        val fontScale=context.resources.configuration.fontScale
         val elapsed = android.os.SystemClock.elapsedRealtime()
         val epoch = app.castTimingEpoch
         val epochChanged = publicationEpoch.requiresSample(epoch)
@@ -81,8 +110,8 @@ internal class CastTimingPublisher(private val context: Context, private val app
             sentFrames = 0L
             sentTables = 0L
             mapSamplerOwner = null
-            mapSampler = null
-            prediction = null
+            mapSampler?.close(); mapSampler = null
+            prediction?.close(); prediction = null
             lastTowerSample = null
             towerSampler = null
         }
@@ -92,8 +121,8 @@ internal class CastTimingPublisher(private val context: Context, private val app
         val position = app.castTimingFramePositionMs()
         val now = app.mapTimeAt(position) ?: 0L
         val output = mutableListOf<JSONObject>()
-        val nativeRequested = app.settings.nativeRustStitching
-        val activeTowerTiming = timing.takeIf { app.towerOpen }
+        val nativeRequested = options.nativeRequested
+        val activeTowerTiming = timing.takeIf { options.towerOpen }
         val towerOwnerChanged = if (activeTowerTiming == null) towerSampler != null else
             nativeRequested != towerSamplerNative || towerSampler?.updateSource(activeTowerTiming) != true
         if (towerOwnerChanged) {
@@ -110,7 +139,9 @@ internal class CastTimingPublisher(private val context: Context, private val app
                 oldTiming.corners !== timing.corners || oldTiming.marshalSectors !== timing.marshalSectors ||
                 oldTiming.hasStartFinish != timing.hasStartFinish || oldTiming.startLine != timing.startLine ||
                 oldTiming.type != timing.type || oldTiming.name != timing.name) {
-                geometry = CastTimingProtocol.geometry(timing).put("playbackId", playbackId)
+                geometry = withContext(Dispatchers.Default) {
+                    CastTimingProtocol.geometry(timing).put("playbackId",playbackId)
+                }
             }
             sourceTiming = timing
             val currentGeometry = requireNotNull(geometry)
@@ -119,7 +150,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
                 geometryId = id; rowsText = ""; lastTableUtc = Long.MIN_VALUE
                 output += currentGeometry
             } else if (resend) output += currentGeometry
-            if (app.towerOpen) {
+            if (options.towerOpen) {
                 val driverLabelsChanged = oldTiming?.drivers !== timing.drivers
                 // Tower telemetry need not re-serialize up to 24 full rows for every 200ms
                 // car-motion packet. 500ms keeps sector/speed/gear updates responsive while
@@ -129,11 +160,14 @@ internal class CastTimingPublisher(private val context: Context, private val app
                     elapsed < lastTableElapsed ||
                     elapsed - lastTableElapsed >= 500L ||
                     driverLabelsChanged || towerOwnerChanged) {
-                    val sample = requireNotNull(towerSampler).sample(now)
-                    if (sample !== lastTowerSample || driverLabelsChanged || towerOwnerChanged) {
-                        rows = CastTimingProtocol.table(timing, now, sample)
-                        stoppedDrivers = CastTimingProtocol.stoppedDrivers(timing, now, sample)
-                        lastTowerSample = sample
+                    val sampler=requireNotNull(towerSampler)
+                    withContext(Dispatchers.Default) {
+                        val sample=sampler.sample(now)
+                        if (sample !== lastTowerSample || driverLabelsChanged || towerOwnerChanged) {
+                            rows=CastTimingProtocol.table(timing,now,sample)
+                            stoppedDrivers=CastTimingProtocol.stoppedDrivers(timing,now,sample)
+                            lastTowerSample=sample
+                        }
                     }
                     lastTableUtc = now
                     lastTableElapsed = elapsed
@@ -150,7 +184,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
             }
             geometryId = ""; geometry = null; sourceTiming = null
         }
-        val text = tableFingerprint.text(rows, stoppedDrivers)
+        val text = withContext(Dispatchers.Default) { tableFingerprint.text(rows,stoppedDrivers) }
         if (text != rowsText || rowsId == 0L || resend) {
             if (text != rowsText || rowsId == 0L) rowsId++
             rowsText = text
@@ -158,7 +192,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
             output += JSONObject().put("version", 1).put("kind", "table").put("playbackId", playbackId)
                 .put("id", rowsId).put("clockEpoch", epoch).put("rows", rows).put("stoppedDrivers", stoppedDrivers)
         }
-        val needsPit = timing != null && (app.mapMode == MapMode.PIT || app.pitDriver != null)
+        val needsPit = timing != null && (options.mapMode == MapMode.PIT || pitDriver != null)
         val geometryOwner = timing?.geometry.takeIf { nativeRequested && needsPit }
         if (pitGeometry !== geometryOwner) {
             pitGeometry = geometryOwner
@@ -176,8 +210,10 @@ internal class CastTimingPublisher(private val context: Context, private val app
         }
         // Exactly the same per-driver cursor and gap rules as the native track
         // map. This is sender-owned; receiver never shares mutable cursor state.
-        val activeMapTiming = timing.takeIf { app.mapMode != MapMode.OFF }
+        val activeMapTiming = timing.takeIf { options.mapMode != MapMode.OFF }
         if (activeMapTiming !== mapSamplerOwner || nativeRequested != mapSamplerNative) {
+            mapSampler?.close()
+            prediction?.close()
             mapSamplerOwner = activeMapTiming
             mapSamplerNative = nativeRequested
             prediction = if (nativeRequested) activeMapTiming?.let(::NativeCastPrediction) else null
@@ -185,22 +221,28 @@ internal class CastTimingPublisher(private val context: Context, private val app
                 OverlayPositionSampler(it, OverlayPerformanceProbe("pitwall-cast-sender-position"), nativeRequested)
             }
         }
-        val cars = mapSampler?.sample(now).orEmpty()
+        val cars = withContext(Dispatchers.Default) { mapSampler?.sample(now).orEmpty() }
+        if (app.castTimingEpoch!=epoch || refreshSerial!=refresh || options!=CastTimingProtocol.captureOptions(app) ||
+            pitDriver!=app.pitDriver || pitFlip!=app.pitCircleFlipped || pitGaps!=app.pitGapsToLeader) {
+            requestFullRefresh()
+            return emptyList()
+        }
         val stop = basis?.let {
             val projected = pitProjection?.project(cars) == true
-            pitStopNow(it, app.pitDriver, cars.mapIndexed { index, car ->
+            pitStopNow(it, pitDriver, cars.mapIndexed { index, car ->
                 car.number to if (projected) requireNotNull(pitProjection).fractions[index]
                     else requireNotNull(timing).geometry.progress(car.x, car.y)
             })
         }
-        val circle = if (app.mapMode == MapMode.PIT && timing != null && basis != null)
+        val circle = if (options.mapMode == MapMode.PIT && timing != null && basis != null)
             pitCircleData(app, timing, now, basis, cars, pitProjection) else null
         if (resend) android.util.Log.i("PitwallCast", "TIMING_SAMPLE positionMs=$position utc=$now " +
             "rows=${rows.length()} cars=${cars.size} trackStart=${timing?.firstTrackUtc} trackEnd=${timing?.lastTrackUtc}")
-        val message = CastTimingProtocol.encodeFrame(geometryId, position, now,
-            context.resources.displayMetrics.density, context.resources.configuration.fontScale,
-            app, timing, rows, circle, stop, cars, receiverPredictionSteps, stoppedDrivers,
-            prediction?.sample(now, receiverPredictionSteps))
+        val message = withContext(Dispatchers.Default) {
+            CastTimingProtocol.encodeFrame(geometryId,position,now,density,fontScale,
+                options,timing,rows,circle,stop,cars,receiverPredictionSteps,stoppedDrivers,
+                prediction?.sample(now,receiverPredictionSteps))
+        }
         if(receiverOvertakes&&timing!=null&&app.bakedCastSession==null){
             val options=app.settings.overtakeOptions
             val owner=Triple(playbackId,epoch,timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs))
@@ -215,7 +257,17 @@ internal class CastTimingPublisher(private val context: Context, private val app
         message.remove("stoppedDrivers")
         output += message.put("playbackId", playbackId).put("tableId", rowsId).put("sequence", ++sequence).put("clockEpoch", epoch)
         sentFrames++
-        val packets = output.flatMap(TimingMessageChunks::split)
+        val packets = withContext(Dispatchers.Default) {
+            if(local) output.onEach(TimingMessageChunks::validateLocal).toList()
+            else output.flatMap(TimingMessageChunks::split)
+        }
+        // Worker completion may race a seek, a new layout, or a transport
+        // request to resend prerequisites. Never retire that newer request.
+        if (app.castTimingEpoch!=epoch || refreshSerial!=refresh || options!=CastTimingProtocol.captureOptions(app) ||
+            pitDriver!=app.pitDriver || pitFlip!=app.pitCircleFlipped || pitGaps!=app.pitGapsToLeader) {
+            requestFullRefresh()
+            return emptyList()
+        }
         // Only a complete encoded batch can retire the forced seek sample.
         // A failed sample/chunk split must still resample on the next attempt.
         publicationEpoch.commit(epoch)

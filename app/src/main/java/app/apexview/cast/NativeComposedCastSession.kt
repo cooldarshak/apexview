@@ -46,9 +46,10 @@ internal class NativeComposedCastSession(
         autoBandwidthBps = autoBandwidthBps)
     private val initialAudioIndex = feeds.indexOfFirst { it.label == audioLabel }.also { require(it >= 0) }
     private val audioReader = CmafHttpReader(factory)
+    private val sidecarMetadata = CastSidecarMetadata(audioReader,{ !live && capture.clearOutput })
     private val sidecars = RelayMediaBudget()
     private val textTracks = linkedMapOf<Int, CmafCastText>()
-    private val audioTracks = linkedMapOf(initialAudioIndex to CmafCastAudio(audioReader, language, initialAudioIndex, sidecars, { nativeRequested }))
+    private val audioTracks = linkedMapOf(initialAudioIndex to CmafCastAudio(audioReader, language, initialAudioIndex, sidecars, { nativeRequested }, sidecarMetadata))
     private val audio get() = audioTracks.getValue(initialAudioIndex)
     @Volatile var audioLabel: String = audioLabel
         private set
@@ -146,7 +147,7 @@ internal class NativeComposedCastSession(
                 // Construct all owner records on the coordinator before
                 // launching any work. Session retirement still waits for gate.
                 val alternates=feeds.indices.filter{it!=initialAudioIndex}.map{index->
-                    index to (audioTracks[index]?:CmafCastAudio(audioReader,language,index,sidecars,{nativeRequested})
+                    index to (audioTracks[index]?:CmafCastAudio(audioReader,language,index,sidecars,{nativeRequested},sidecarMetadata)
                         .also{audioTracks[index]=it})
                 }
                 val accepted=coroutineScope{
@@ -181,7 +182,7 @@ internal class NativeComposedCastSession(
             val captionWork=audioTracks.keys.mapNotNull{index->
                 val feed=feeds[index]
                 if(snapshot.actualManifests[feed.label]==ManifestProtocol.HLS&&feed.label !in programmes)null
-                else index to textTracks.getOrPut(index){CmafCastText(audioReader,sidecars,index,(8/feeds.size).coerceIn(1,4))}
+                else index to textTracks.getOrPut(index){CmafCastText(audioReader,sidecars,index,(8/feeds.size).coerceIn(1,4),sidecarMetadata)}
             }
             val videoStart=requireNotNull(sourceStartUs)
             coroutineScope{
@@ -250,6 +251,7 @@ internal class NativeComposedCastSession(
                         textTracks.clear()
                         audio.forEach { release("audio-track") { it.close() } }
                         text.forEach { release("text-track") { it.close() } }
+                        release("sidecar-metadata") { sidecarMetadata.close() }
                         if(registered) release("composition") {
                             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
                             registered=false

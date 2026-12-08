@@ -33,7 +33,7 @@ internal class BakedViewerRevisions {
     fun allocateRole(prefix:String):String="$prefix:${++nextRole}"
     fun configure(key:List<Any?>,roles:Set<String>){
         if(rootKey!=key || expected!=roles){
-            rootKey=key.toList();expected=roles.toSet();generation++;childChanged()
+            rootKey=key.toList();expected=roles.toSet();generation++;topology=null;topologyGeneration=-1;childChanged()
         }
     }
     fun add(token:Any,role:String?,read:()->Long?):Boolean=register(token,role,false,read,{true})
@@ -46,33 +46,43 @@ internal class BakedViewerRevisions {
     private fun register(token:Any,role:String?,supplemental:Boolean,read:()->Long?,ready:()->Boolean,diagnostic:(()->String)?=null):Boolean{
         check(token !in children)
         val required=role!=null&&!supplemental&&role in expected
-        if(children.size>=MAX_BAKED_VISUAL_OWNERS||(!required&&children.size>=MAX_BAKED_VISUAL_OWNERS-2)){overflow++;generation++;childChanged();return false}
-        children[token]=Child(role,supplemental,read,ready,diagnostic);generation++;childChanged();return true
+        if(children.size>=MAX_BAKED_VISUAL_OWNERS||(!required&&children.size>=MAX_BAKED_VISUAL_OWNERS-2)){overflow++;generation++;topology=null;topologyGeneration=-1;childChanged();return false}
+        children[token]=Child(role,supplemental,read,ready,diagnostic);generation++;topology=null;topologyGeneration=-1;childChanged();return true
     }
     fun remove(token:Any,admitted:Boolean){
         if(admitted){check(children.remove(token)!=null)}else{check(overflow>0);overflow--}
-        generation++;childChanged()
+        generation++;topology=null;topologyGeneration=-1;childChanged()
     }
-    private fun current():List<Long>?{
+    private var topologyGeneration=-1L
+    private var topology:List<Child>?=null
+    private fun validatedTopology():List<Child>? {
+        if(topologyGeneration==generation)return topology
+        topologyGeneration=generation
+        topology=null
         if(rootKey==null||overflow!=0)return null
-        val result=ArrayList<Long>(1+children.size)
-        result+=generation
         val seen=HashSet<String>()
         val required=HashSet<String>()
-        // Registration order is retained; the root key also encodes actual
-        // tile/panel order and transforms. Membership changes advance generation.
-        for(child in children.values){
+        val ordered=ArrayList<Child>(children.size)
+        // Static role/membership proof is tied to the exact topology
+        // generation. Dynamic child readiness/revision is NEVER cached.
+        for(child in children.values) {
             val role=child.role?:return null
             if(!seen.add(role))return null
-            if(child.supplemental){
-                if(role in expected)return null
-            }else{
-                if(role !in expected)return null
-                required.add(role)
-            }
-            result+=try{child.read()?:return null}catch(_:RuntimeException){return null}
+            if(child.supplemental){if(role in expected)return null}
+            else{if(role !in expected)return null;required.add(role)}
+            ordered+=child
         }
-        return result.takeIf{required==expected}
+        if(required!=expected)return null
+        topology=ordered
+        return topology
+    }
+    private fun current():List<Long>?{
+        val ordered=validatedTopology()?:return null
+        val result=ArrayList<Long>(1+ordered.size)
+        result+=generation
+        for(child in ordered)
+            result+=try{child.read()?:return null}catch(_:RuntimeException){return null}
+        return result
     }
     fun invalidate(){recorded=null;recordedGeneration=-1L}
     fun recorded(){recordedGeneration=generation;recorded=current()}

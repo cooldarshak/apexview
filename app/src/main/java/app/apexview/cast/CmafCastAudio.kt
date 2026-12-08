@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.util.UriUtil
-import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
@@ -20,6 +19,7 @@ internal class CmafCastAudio(
     private val reader: CmafHttpReader, private val language: String, val trackIndex: Int,
     private val budget: RelayMediaBudget,
     private val nativeRequested: () -> Boolean = { false },
+    private val metadata: CastSidecarMetadata = CastSidecarMetadata(reader),
 ) : AutoCloseable {
     init { require(trackIndex in 0..5) }
     private val namespace = "audio-$trackIndex"
@@ -65,17 +65,14 @@ internal class CmafCastAudio(
         if (programme != null) {
             hls(programme.master, sourceUs, live, programme)
         } else {
-            val response = reader.read(Uri.parse(url), 2 * 1024 * 1024)
-            try {
-                if (app.apexview.ManifestProtocol.fromBody(response.bytes) == app.apexview.ManifestProtocol.HLS)
-                    hls(HlsPlaylistParser().parse(response.uri, response.bytes.inputStream()), sourceUs, live, null)
-                else dash(response.uri, response.bytes, sourceUs)
-            } finally { response.bytes.fill(0) }
+            when (val parsed = requireNotNull(metadata.load(Uri.parse(url),acceptHls=true))) {
+                is CastSidecarMetadata.Parsed.Hls -> hls(parsed.playlist,sourceUs,live,null)
+                is CastSidecarMetadata.Parsed.Dash -> dash(parsed.manifest,sourceUs)
+            }
         }
         lastSourceUs = sourceUs
     }
-    private fun dash(uri: Uri, bytes: ByteArray, sourceUs: Long) {
-        val manifest = DashManifestParser().parse(uri, bytes.inputStream())
+    private fun dash(manifest: androidx.media3.exoplayer.dash.manifest.DashManifest, sourceUs: Long) {
         val periodIndex = (0 until manifest.periodCount).lastOrNull { manifest.getPeriod(it).startMs * 1000 <= sourceUs } ?: 0
         val period = manifest.getPeriod(periodIndex)
         val representation = period.adaptationSets.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { it.representations }
@@ -116,8 +113,10 @@ internal class CmafCastAudio(
         } else if (programme != null && media.hasProgramDateTime && programme.playlistUtcStartUs != null)
             Math.addExact(programme.playlistSourceStartUs, Math.subtractExact(media.startTimeUs, programme.playlistUtcStartUs))
         else 0L
-        val segment = media.segments.minByOrNull { abs(origin + it.relativeStartTimeUs - sourceUs) }
-            ?: throw PermanentCaptureException("Audio playlist is empty")
+        val selectedIndex = nearestCastSegment(media.segments.size,sourceUs) {
+            Math.addExact(origin,media.segments[it].relativeStartTimeUs)
+        } ?: throw PermanentCaptureException("Audio playlist is empty")
+        val segment=media.segments[selectedIndex]
         segment.drmInitData?.let { acceptPssh(it) }
         val start = origin + segment.relativeStartTimeUs
         require(abs(start - sourceUs) <= 250_000L) { "Audio and composed video timelines are not aligned" }

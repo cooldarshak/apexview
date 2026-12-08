@@ -42,3 +42,15 @@ export function quads(scene){
     texture:[u0,v0,u1,v0,u0,v1,u1,v1]};});
 }
 export function fitScene(w,h,viewW,viewH){const k=Math.min(viewW/w,viewH/h);return {width:w*k,height:h*k,left:(viewW-w*k)/2,top:(viewH-h*k)/2};}
+
+/** Independent strips -> ordered triangles. Preserve source crops and z order,
+ * with one buffer upload per validated layout rather than one per frame. */
+export function packTriangles(geometry) {
+  const positions=new Float32Array(geometry.length*12),uv=new Float32Array(geometry.length*12);
+  const indices=[0,1,2,2,1,3];
+  geometry.forEach((q,i)=>indices.forEach((j,k)=>{
+    positions.set(q.positions.slice(j*2,j*2+2),i*12+k*2);
+    uv.set(q.texture.slice(j*2,j*2+2),i*12+k*2);
+  }));
+  return {positions,uv,count:geometry.length*6};
+}

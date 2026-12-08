@@ -42,6 +42,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     // Rebind through the existing renderer with the same DRM protection.
     private var asyncLatchDisabled = !independentLatchEnabled
     private var lastAsyncSubmitted = 0L
+    private var lastSyncSubmitted = 0L
+    @Volatile private var latestAsyncLatchNs = 0L
+    private var duplicateSignalsSkipped = 0L
+    private var lastSubmittedScene: VideoScene? = null
     private var ingressNotifications = 0L
     private var ingressCoalesced = 0L
     private var ingressMaxWaitNs = 0L
@@ -183,6 +187,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     var onDisplaySelected: (Int?) -> Unit = {}
     var onFailure: (String) -> Unit = {}
     var onFirstFrame: () -> Unit = {}
+    var onSceneSubmitted: (VideoScene) -> Unit = {}
     // Optional instrumentation observer, only invoked for a newly submitted clear video image.
     @Volatile internal var onClearVideoSubmittedForTest: (() -> Unit)? = null
     // Diagnostic-only latch timestamp; never observes protected media or pixels.
@@ -230,6 +235,26 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private var clearPresentation: app.apexview.HudPresentationProbe? = null
     private var presentationAttempted = false
     private var presentationSequence = 0L
+    private var lastQualifiedPresentationGeneration = Long.MIN_VALUE
+    private var presentationPollScheduled = false
+    private val presentationPoll = object : Runnable {
+        override fun run() {
+            presentationPollScheduled = false
+            val probe = clearPresentation ?: return
+            if (released || failed || !probe.hasPending()) return
+            surfaceLifetime.withOutput(graphicsLifetime) {
+                if (frameRateOutput?.isValid == true && window != EGL14.EGL_NO_SURFACE &&
+                    EGL14.eglMakeCurrent(display, window, window, contextGl)) {
+                    probe.poll()
+                    schedulePresentationPoll()
+                }
+            }
+        }
+    }
+    private fun schedulePresentationPoll() {
+        if (presentationPollScheduled || clearPresentation?.hasPending() != true) return
+        presentationPollScheduled = gl.postDelayed(presentationPoll, 32L)
+    }
     private var lastSyncLatchNs = 0L
     private var decoderTexture: SurfaceTexture? = null
     private var texture = 0
@@ -249,6 +274,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     // Shared by clear archive, authorized Widevine and the TV Cast receiver.
     // Reuses small native vertex buffers during dragging and layout transitions.
     private val quadBuffers = SceneQuadBufferCache()
+    private val triangleBatch = SceneTriangleBatch()
+    private var trianglesAvailable = false
     private var cachedQuads: List<Pair<java.nio.FloatBuffer, java.nio.FloatBuffer>> = emptyList()
     @Volatile private var failed = false
     private var rendered = 0L
@@ -289,7 +316,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         override fun doFrame(frameTimeNanos: Long) = guarded {
             val callbackStartNs = System.nanoTime()
             val refreshHz = selectedDisplayHz
-            if (frameDemand.hasPendingVideo() && cadenceGate.shouldDefer(
+            if (!frameDemand.hasExplicitDraw() && frameDemand.hasPendingVideo() && cadenceGate.shouldDefer(
                 frameTimeNanos, scene?.sourceFrameRate ?: 0.0, refreshHz,
                 playbackSpeed, thermalForOutput(), pipelineHealthy(),
                 pendingAgeNs = frameDemand.pendingAgeNs(callbackStartNs),
@@ -299,7 +326,14 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 displayClock?.postFrameCallback(this)
                 return@guarded
             }
+            val explicitDraw = frameDemand.hasExplicitDraw()
             val hasNewVideo = frameDemand.beginFrame()
+            if (!explicitDraw && (if (asyncInput != null) latestAsyncLatchNs <= lastAsyncSubmitted
+                    else lastSyncLatchNs > 0L && lastSyncLatchNs <= lastSyncSubmitted)) {
+                duplicateSignalsSkipped++
+                frameDemand.onDrawCompleted()
+                return@guarded
+            }
             latchContended=false
             val measurement = draw()
             if (measurement != null) {
@@ -397,6 +431,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             val bindingEpoch = outputReadiness.generation()
             gl.post { guarded(lifetime) {
                 if (!outputReadiness.matches(bindingEpoch)) return@guarded
+                if (renderScene != nextScene) lastSubmittedScene = null
                 renderScene = nextScene
                 if (invalidatedEpoch != null) {
                     renderEpoch = invalidatedEpoch
@@ -406,6 +441,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     syncDiscardedAtNs=System.nanoTime()
                     asyncInput?.discard()
                     lastAsyncSubmitted = 0L
+                    lastSyncLatchNs = 0L
+                    lastSyncSubmitted = 0L
+                    latestAsyncLatchNs = 0L
+                    lastQualifiedPresentationGeneration = Long.MIN_VALUE
                     frameDemand.discardPendingVideo()
                     firstFrameReported = false
                 }
@@ -492,6 +531,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         onDisplaySelected = {}
         onFailure = {}
         onFirstFrame = {}
+        onSceneSubmitted = {}
         onClearVideoSubmittedForTest = null
         onClearVideoLatchedForTest = null
         onClearVideoFlowForTest = null
@@ -611,13 +651,15 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                     pacing.onTextureLatched(event.latchedNs, event.latchedNs - event.startedNs,
                         event.timestampNs, callbackArrivalNs = event.lastNs)
                     codecCorrelation?.onTextureLatched(input, event.timestampNs, event.latchedNs)
+                    latestAsyncLatchNs = event.latchedNs
                     if (!protectedOutput) onClearVideoLatchedForTest?.invoke(event.timestampNs)
                 }
             }, signal = { guarded(lifetime) {
                 if (asyncInput === independent && decoderTexture === frames) {
                     drainAsyncStats()
                     hasFrame = true
-                    scheduleVideoFrame(newVideo = true)
+                    if (latestAsyncLatchNs > lastAsyncSubmitted) scheduleVideoFrame(newVideo = true)
+                    else duplicateSignalsSkipped++
                 }
             } }, failure = { error -> guarded(lifetime) { throw error } })
         } else {
@@ -730,19 +772,27 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
         if (window == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, window, window, contextGl)) return null
         val drawStartNs = System.nanoTime()
-        GLES20.glViewport(0, 0, outputWidth, outputHeight)
-        GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        fun clearOutput() {
+            GLES20.glViewport(0, 0, outputWidth, outputHeight)
+            GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        }
         val independent = asyncInput
-        val sampledAt = if (!hasFrame) 0L else if (independent != null) {
-            val sampled = independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }) { drawVideoGl(model) }
-                ?:run{latchContended=true;return null}
-            if (sampled == 0L && model.atlasGeneration != 0L) { latchContended=true;return null }
+        val sampledAt = if (!hasFrame) {
+            clearOutput(); 0L
+        } else if (independent != null) {
+            val sampled = independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }) {
+                clearOutput(); drawVideoGl(model)
+            } ?:run{latchContended=true;return null}
+            if (sampled == 0L) {
+                if (model.atlasGeneration != 0L) { latchContended=true;return null }
+                clearOutput()
+            }
             sampled
         } else {
             if (!atlasSampleAllowed(model, decoderTexture?.timestamp ?: 0L, lastSyncLatchNs)) {
                 latchContended=true;return null
             }
-            drawVideoGl(model)
+            clearOutput(); drawVideoGl(model)
             0L
         }
         val sampledVideo = hasFrame && (independent == null || sampledAt > 0L)
@@ -751,16 +801,36 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         if (!protectedOutput && (app.apexview.DiagnosticLogs.recording || onClearVideoPresentedForTest!=null) && !presentationAttempted) {
             presentationAttempted = true
             val extensions = EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
-            if ("EGL_ANDROID_get_frame_timestamps" in extensions &&
+            val hasExtension="EGL_ANDROID_get_frame_timestamps" in extensions
+            if (hasExtension &&
                 EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)) {
-                if (app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)==1L) {
+                val capability=app.apexview.tiled.NativeHotPath.overlayPresentation(0,0)
+                if (capability==1L) {
                     clearPresentation=app.apexview.HudPresentationProbe(graphicsOwnerId,
                         nextId={app.apexview.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.apexview.tiled.NativeHotPath.overlayPresentation(2,id)},
-                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_COMPOSITOR_TIMESTAMP "+fields.replace("sceneClock=","sampleLatchNs="))},
-                        observed={submit,present->onClearVideoPresentedForTest?.invoke(submit,present)})
-                } else EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
-            }
+                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime "+fields.replace("sceneClock=","sampleLatchNs="))},
+                        observed={submit,present->onClearVideoPresentedForTest?.invoke(submit,present)}).also { probe ->
+                        probe.observedStamped = observed@{ stamp, submitNs, presentNs ->
+                            if (stamp.revision != renderEpoch || !outputReadiness.matches(stamp.revision)) return@observed
+                            val correlation = codecCorrelation ?: return@observed
+                            val identity = stamp.codecIdentity ?: correlation.frameIdentity(input,stamp.sceneClock) ?: return@observed
+                            if (correlation.recordPresentation(input,identity,stamp.revision,presentNs)) {
+                                correlation.selectionTrace?.presented(correlation.atlasFence.installedDescriptor(),stamp.selectionScene,identity,presentNs)
+                                correlation.notifyExactPresentation(identity,android.os.SystemClock.elapsedRealtime())
+                                if(lastQualifiedPresentationGeneration == identity.generation)return@observed
+                                lastQualifiedPresentationGeneration=identity.generation
+                                Log.i("PitwallScenePresent","scope=EXACT_CODEC_SURFACE_EGL_PRESENTATION owner=$graphicsOwnerId " +
+                                    "generation=${identity.generation} revision=${stamp.revision} ptsUs=${identity.ptsUs} " +
+                                    "codecCallbackNs=${identity.callbackNs} latchNs=${identity.latchNs} submitNs=$submitNs presentNs=$presentNs")
+                            }
+                        }
+                    }
+                } else {
+                    EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
+                    Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=QUERY_UNAVAILABLE nativeStatus=$capability")
+                }
+            } else Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=${if(hasExtension) "SURFACE_ATTRIBUTE_REJECTED" else "EXTENSION_UNAVAILABLE"} eglError=0x${EGL14.eglGetError().toString(16)}")
             EGL14.eglGetError()
         }
         if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
@@ -775,10 +845,16 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         val submittedVideo = sampledVideo && (model.atlasGeneration == 0L ||
             codecCorrelation?.atlasFence?.recordSubmission(input, model.atlasGeneration,
                 if (independent != null) sampledAt else lastSyncLatchNs) == true)
-        presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,
-            if(independent!=null) sampledAt else lastSyncLatchNs, surfaceEpoch, null))
+        val sampledLatchNs = if (independent != null) sampledAt else lastSyncLatchNs
+        if (presentProbe != null && presentId != null) {
+            val identity=codecCorrelation?.frameIdentity(input,sampledLatchNs)
+            presentProbe.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,
+                sampledLatchNs,surfaceEpoch,null,identity,model))
+            schedulePresentationPoll()
+        }
         val newAsyncVideo = if (independent != null) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
+        if (independent == null && submittedVideo) lastSyncSubmitted = lastSyncLatchNs
         if (submittedVideo) {
             if (independent != null) codecCorrelation?.onSampledSwapSubmitted(input, swapEndedNs, sampledAt)
             else codecCorrelation?.onSwapSubmitted(input, swapEndedNs)
@@ -794,6 +870,13 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             }
             lastPresentedAtNs = swapEndedNs
             intervalPresented++
+        }
+        if (submittedVideo && lastSubmittedScene != model) {
+            lastSubmittedScene = model
+            post {
+                if (!released && outputReadiness.matches(surfaceEpoch) && atlasCurrent(model) && scene == model)
+                    onSceneSubmitted(model)
+            }
         }
         if (submittedVideo && !firstFrameReported) {
             firstFrameReported = true
@@ -812,11 +895,12 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             clearPresentation?.let { probe ->
                 probe.poll()
                 val present=probe.take()
-                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_COMPOSITOR_TIMESTAMP")
+                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime ${probe.counters()}")
             }
             if (asyncInput != null) Log.i("PitwallGraphics",
                 "SCENE_ASYNC_FENCE_WAIT owner=$graphicsOwnerId waits=$asyncFenceWaits " +
-                    "maxNs=$asyncFenceMaxNs totalNs=$asyncFenceTotalNs vendorBytes=NOT_MEASURED")
+                    "maxNs=$asyncFenceMaxNs totalNs=$asyncFenceTotalNs duplicateSignalsSkipped=$duplicateSignalsSkipped vendorBytes=NOT_MEASURED")
+            duplicateSignalsSkipped = 0L
             asyncFenceWaits = 0L; asyncFenceMaxNs = 0L; asyncFenceTotalNs = 0L
             val metrics = pacing.snapshotAndReset()
             Log.i("ApexviewSingleDecoder", "SCENE_DECODER_INGRESS notifications=$ingressNotifications coalesced=$ingressCoalesced maxGlWaitMs=${ingressMaxWaitNs / 1_000_000L}")
@@ -929,8 +1013,17 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         val p = positionAttribute; val uv = texcoordAttribute
         GLES20.glEnableVertexAttribArray(p); GLES20.glEnableVertexAttribArray(uv)
         if (cachedModel != model) {
-            cachedQuads = quadBuffers.update(model)
+            trianglesAvailable = triangleBatch.update(model)
+            cachedQuads = if (trianglesAvailable) emptyList() else quadBuffers.update(model)
             cachedModel = model
+        }
+        if (trianglesAvailable) {
+            if (triangleBatch.vertexCount > 0) {
+                GLES20.glVertexAttribPointer(p, 2, GLES20.GL_FLOAT, false, 0, triangleBatch.positions)
+                GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 0, triangleBatch.uv)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, triangleBatch.vertexCount)
+            }
+            return
         }
         for ((positions, coordinates) in cachedQuads) {
             GLES20.glVertexAttribPointer(p, 2, GLES20.GL_FLOAT, false, 0, positions)
@@ -988,11 +1081,24 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             steps.afterReleaseForProof = retirementProof
             retirementProof = null
         }
+        gl.removeCallbacks(presentationPoll)
+        presentationPollScheduled = false
         steps.run("clear-presentation") {
-            clearPresentation?.close()
+            val probe=clearPresentation
+            if(probe != null) {
+                // Holder's lifetime lock is mandatory for every EGL query.
+                val closed=surfaceLifetime.withOutput(graphicsLifetime) {
+                    if (frameRateOutput?.isValid == true && window != EGL14.EGL_NO_SURFACE &&
+                        EGL14.eglMakeCurrent(display,window,window,contextGl)) {
+                        probe.close();true
+                    } else false
+                }
+                if(closed!=true)probe.abandon()
+            }
             clearPresentation=null
         }
         presentationAttempted=false;presentationSequence=0L;lastSyncLatchNs=0L
+        lastQualifiedPresentationGeneration=Long.MIN_VALUE
         steps.run("codec-correlation") { input?.let { codecCorrelation?.detach(it) } }
         steps.run("display-clock") { displayClock?.removeFrameCallback(displayFrame) }
         displayClock = null
@@ -1020,6 +1126,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         var latchRetired = independent == null
         steps.run("decoder-async-latch") { independent?.close(); latchRetired = true }
         lastAsyncSubmitted = 0L
+        lastSyncSubmitted = 0L
+        latestAsyncLatchNs = 0L
+        duplicateSignalsSkipped = 0L
+        lastSubmittedScene = null
         pacing.reset()
         steps.run("decoder-texture") { if (independent == null) oldTexture?.release() }
         firstFrameReported = false
@@ -1070,6 +1180,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         cachedModel = null
         cachedQuads = emptyList()
         quadBuffers.clear()
+        triangleBatch.clear()
+        trianglesAvailable = false
         texture = 0; program = 0
         appliedFrameRateHint = Float.NaN
         frameRateOutput = null

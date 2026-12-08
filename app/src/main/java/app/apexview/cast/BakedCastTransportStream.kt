@@ -51,6 +51,19 @@ internal class BakedCastTransportStream(private val nativeRequested: () -> Boole
         return Math.toIntExact(Math.multiplyExact(packetCount, 188L))
     }
 
+    private val sampleOrder = compareBy<Sample> { it.ptsUs }.thenByDescending { it.video }
+    private fun orderedSamples(samples: List<Sample>): List<Sample> {
+        val iterator=samples.iterator()
+        if(!iterator.hasNext())return samples
+        var previous=iterator.next()
+        while(iterator.hasNext()){
+            val next=iterator.next()
+            if(sampleOrder.compare(previous,next)>0)return samples.sortedWith(sampleOrder)
+            previous=next
+        }
+        return samples
+    }
+
     private var transportActual: Boolean? = null
     private fun reportTransport(actual: Boolean, reason: String) {
         if (transportActual == actual) return
@@ -65,7 +78,7 @@ internal class BakedCastTransportStream(private val nativeRequested: () -> Boole
         if (!nativeRequested()) { transportActual = null; return null }
         if (!NativeHotPath.available()) { reportTransport(false, "NATIVE_UNAVAILABLE"); return null }
         validate(samples)
-        val ordered = samples.sortedWith(compareBy<Sample> { it.ptsUs }.thenByDescending { it.video })
+        val ordered = orderedSamples(samples)
         val parts = Array(ordered.size) { ordered[it].bytes }
         val meta = LongArray(ordered.size * 3)
         ordered.forEachIndexed { index, sample ->
@@ -93,7 +106,7 @@ internal class BakedCastTransportStream(private val nativeRequested: () -> Boole
         val output = ByteArray(encodedSize(samples))
         var at = packetize(output, 0, 0, pat)
         at = packetize(output, at, PMT, pmt)
-        val ordered = samples.sortedWith(compareBy<Sample> { it.ptsUs }.thenByDescending { it.video })
+        val ordered = orderedSamples(samples)
         for (sample in ordered) {
             val ticks = (sample.ptsUs / 100 * 9) + ((sample.ptsUs % 100) * 9 / 100)
             val pts = (ticks + 9_000) and PTS_MASK

@@ -35,6 +35,22 @@ class BakedCastSegmentQueueTest {
         assertEquals(0L,queue.bytesInFlight)
     }
 
+    @Test fun readinessIgnoresShortKeyframesAndMergedTiesRemainVideoFirst(){
+        val queue = BakedCastSegmentQueue()
+        queue.offerVideo(picture(0,true))
+        queue.offerVideo(picture(100_000,true))
+        queue.offerAudio(listOf(sound(0),sound(100_000),sound(900_000)))
+        assertFalse(queue.hasReady())
+        queue.offerVideo(picture(1_000_000,true))
+        assertFalse(queue.hasReady())
+        queue.offerAudio(listOf(sound(950_000)))
+        assertTrue(queue.hasReady())
+        val ready=requireNotNull(queue.takeReady())
+        assertEquals(listOf(true,false,true,false,false,false),ready.orderedSamples().map{it.video})
+        assertFalse(queue.hasReady())
+        queue.finish(ready)
+    }
+
     @Test fun retirementErasesPendingButNotPublishingSamples() {
         val queue = BakedCastSegmentQueue()
         val discarded = picture(0)

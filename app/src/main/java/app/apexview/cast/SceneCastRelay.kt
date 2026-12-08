@@ -51,7 +51,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
     }
     // Rewritten playlists contain local names only. Publish them once,
     // retaining immutable bytes until the final socket reader exits.
-    private val playlists = RelayResourceStore(34L * 1024 * 1024, 17, 4)
+    private val playlists = RelayResourceStore(34L * 1024 * 1024, 19, 4)
     @Volatile private var resources: Map<String, Uri> = emptyMap()
     @Volatile private var metadataReady = false
     private val activeSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
@@ -175,16 +175,7 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
         }
         try {
             when {
-                name == "master.m3u8" -> {
-                    val tracks = captions
-                    reply(200, HLS, ("#EXTM3U\n#EXT-X-VERSION:7\n" +
-                        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Selected audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n" +
-                        tracks.joinToString("") { it.masterTag } +
-                        "#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"${session.codecString()},mp4a.40.2\",RESOLUTION=${session.width}x${session.height},AUDIO=\"audio\"" +
-                        (if (tracks.isEmpty()) "" else ",SUBTITLES=\"pitwall-cc\"") + "\nvideo.m3u8\n").toByteArray())
-                }
-                name == "video.m3u8" -> reply(200, HLS, session.hlsPlaylist().toByteArray())
-                name == "audio.m3u8" -> replyPlaylist(name)
+                name == "master.m3u8" || name == "video.m3u8" || name == "audio.m3u8" -> replyPlaylist(name)
                 name.matches(Regex("cc-[0-9]+[.]m3u8")) -> {
                     val index = name.removePrefix("cc-").removeSuffix(".m3u8").toIntOrNull()
                     val track = captions.firstOrNull { it.index == index }
@@ -242,6 +233,15 @@ internal class SceneCastRelay(val session: HevcArchiveVodSession,
         var transferred = false
         try {
             val verified = prepareCaptions(prepared)
+            // Exact finite archive with immutable session configuration.
+            // Publish alongside the validated commentary/caption resources,
+            // keeping socket leases and zeroization identical to audio.
+            prepared["master.m3u8"] = ("#EXTM3U\n#EXT-X-VERSION:7\n" +
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Selected audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n" +
+                verified.joinToString("") { it.masterTag } +
+                "#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"${session.codecString()},mp4a.40.2\",RESOLUTION=${session.width}x${session.height},AUDIO=\"audio\"" +
+                (if (verified.isEmpty()) "" else ",SUBTITLES=\"pitwall-cc\"") + "\nvideo.m3u8\n").toByteArray()
+            prepared["video.m3u8"] = session.hlsPlaylist().toByteArray()
             synchronized(publicationLock) {
                 check(!stopped.get())
                 if (metadataReady) return

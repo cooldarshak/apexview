@@ -29,7 +29,31 @@ internal class HudPresentationProbe(private val owner:Long,
     private var nextIdAttemptNs=Long.MIN_VALUE
     private var maxDelay=0L
     private var allCompleted=0L
+    private var totalRequested=0L
+    private var totalInvalid=0L
+    private var totalFailed=0L
+    private var totalExpired=0L
+    private var totalIdFailed=0L
+    private var abandoned=0L
+    private val statuses=linkedMapOf<String,Long>()
+    private var otherStatuses=0L
     private var closed=false
+    // Keep diagnostic cardinality bounded, including unknown vendor codes.
+    private fun status(kind:String, code:Long) {
+        val label=when {
+            code==-4L -> "unsupported"
+            code==-3L -> "generic"
+            code<=-0x10000L && code>=-0x1ffffL -> "egl_0x"+(-code-0x10000L).toString(16)
+            else -> "unknown"
+        }
+        val key="${kind}_$label"
+        val prior=statuses[key]
+        if(prior!=null||statuses.size<16) statuses[key]=(prior?:0L)+1L else otherStatuses++
+    }
+    fun counters():String =
+        "totalRequested=$totalRequested totalCompleted=$allCompleted totalInvalid=$totalInvalid " +
+            "totalQueryFailed=$totalFailed totalExpired=$totalExpired totalIdFailed=$totalIdFailed " +
+            "abandoned=$abandoned pending=${pending.size} statuses=${statuses.entries.joinToString(","){ "${it.key}:${it.value}" }} otherStatuses=$otherStatuses"
     private var start=0L
     fun beforeSwap():Long? {
         if(closed)return null
@@ -38,7 +62,7 @@ internal class HudPresentationProbe(private val owner:Long,
         if(start<nextIdAttemptNs||start<nextQueryAttemptNs)return null
         val id=nextId()
         if(id<0){
-            idFailed++
+            idFailed++;totalIdFailed++;status("id",id)
             // Unsupported drivers may reject every query. Back off only
             // diagnostics, never rendering, and retry periodically.
             consecutiveIdFailures=(consecutiveIdFailures+1).coerceAtMost(6)
@@ -50,8 +74,8 @@ internal class HudPresentationProbe(private val owner:Long,
     }
     fun afterSwap(id:Long?,stamp:HudFrameStamp?){
         if(closed||id==null)return
-        requested++
-        if(pending.size>=8){pending.removeFirst();expired++}
+        requested++;totalRequested++
+        if(pending.size>=8){pending.removeFirst();expired++;totalExpired++}
         pending.addLast(Pending(id,start,stamp))
         poll()
     }
@@ -65,10 +89,10 @@ internal class HudPresentationProbe(private val owner:Long,
             val value=query(frame.id)
             when {
                 value==-2L && now()-frame.submitted<500_000_000L -> pending.addLast(frame)
-                value==-2L -> expired++
-                value==-1L -> invalid++
+                value==-2L -> { expired++;totalExpired++ }
+                value==-1L -> { invalid++;totalInvalid++ }
                 value<0L -> {
-                    failed++
+                    failed++;totalFailed++;status("query",value)
                     consecutiveQueryFailures=(consecutiveQueryFailures+1).coerceAtMost(8)
                     // EGL frame IDs can succeed while every timestamp query
                     // fails. Stop issuing new diagnostic IDs temporarily.
@@ -77,7 +101,7 @@ internal class HudPresentationProbe(private val owner:Long,
                 }
                 // These times share Android CLOCK_MONOTONIC. A timestamp
                 // before the swap request is inconsistent with this frame.
-                value<frame.submitted -> failed++
+                value<frame.submitted -> { failed++;totalFailed++;status("clock",0) }
                 else -> {
                     consecutiveQueryFailures=0;nextQueryAttemptNs=Long.MIN_VALUE
                     completed++;allCompleted++
@@ -88,7 +112,11 @@ internal class HudPresentationProbe(private val owner:Long,
                     if(allCompleted==1L||allCompleted%32L==0L)
                         trace("owner=$owner frameId=${frame.id} sequence=${frame.stamp?.sequence?:-1} "+
                             "sceneClock=${frame.stamp?.sceneClock?:-1} revision=${frame.stamp?.revision?:-1} "+
-                            "mediaTimeMs=${frame.stamp?.mediaTimeMs?:-1} submitNs=${frame.submitted} presentNs=$value")
+                            "mediaTimeMs=${frame.stamp?.mediaTimeMs?:-1} submitNs=${frame.submitted} presentNs=$value" +
+                            (frame.stamp?.selectionScene?.let { scene ->
+                                " atlasGeneration=${scene.atlasGeneration} geometry=${scene.width}x${scene.height} " +
+                                    "windows=${scene.windows.joinToString(";"){ w -> "${w.id}:${w.source}:${w.x}:${w.y}:${w.width}:${w.height}" }}"
+                            } ?: ""))
                 }
             }
         }
@@ -100,9 +128,17 @@ internal class HudPresentationProbe(private val owner:Long,
         requested=0;completed=0;invalid=0;failed=0;expired=0;idFailed=0;maxDelay=0
         return proof
     }
+    /** Surface lifetime already ended: do not issue EGL queries on a retired owner. */
+    fun abandon(){
+        if(closed)return
+        abandoned+=pending.size
+        pending.clear();closed=true
+        trace("owner=$owner terminal=ABANDONED ${counters()}")
+    }
     override fun close(){
         if(closed)return
         poll()
-        expired+=pending.size;pending.clear();closed=true
+        expired+=pending.size;totalExpired+=pending.size;pending.clear();closed=true
+        trace("owner=$owner terminal=CLOSED ${counters()}")
     }
 }

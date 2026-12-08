@@ -49,43 +49,42 @@ internal object CastTimingProtocol {
         val number: String, val x: Float, val y: Float, val nextX: Float, val nextY: Float, val state: LapState,
         val later: List<Pair<Float, Float>> = emptyList(),
     ) {
-        private fun coordinateAt(steps: Float, horizontal: Boolean): Float {
-            val last = later.size + 1
-            val progress = steps.coerceIn(0f, last.toFloat())
-            val i = progress.toInt().coerceAtMost(last - 1)
-            val fraction = progress - i
-            // Smooth slopes at measured 200 ms boundaries, but pass through
-            // every transmitted position exactly. Axis-monotone cubic Hermite
-            // avoids the corner overshoot of unconstrained Catmull-Rom; this
-            // is interpolation only, NEVER extrapolation beyond measured data.
-            fun coordinate(index: Int, horizontal: Boolean): Float = when (index) {
-                0 -> if (horizontal) x else y
-                1 -> if (horizontal) nextX else nextY
-                else -> if (horizontal) later[index - 2].first else later[index - 2].second
+        // Each packet is immutable. Prepare measured endpoints/tangents
+        // once, leaving exact same arithmetic for every displayed sample.
+        private val segmentsX=prepareAxis(true)
+        private val segmentsY=prepareAxis(false)
+        private fun prepareAxis(horizontal:Boolean):FloatArray {
+            val last=later.size+1
+            fun coordinate(index:Int):Float=when(index){
+                0->if(horizontal)x else y
+                1->if(horizontal)nextX else nextY
+                else->if(horizontal)later[index-2].first else later[index-2].second
             }
-            fun smooth(): Float {
-                val a = coordinate(i, horizontal)
-                val b = coordinate(i + 1, horizontal)
-                val p = coordinate((i - 1).coerceAtLeast(0), horizontal)
-                val q = coordinate((i + 2).coerceAtMost(last), horizontal)
-                val slope = b - a
-                fun tangent(before: Float, after: Float): Float {
-                    if (before == 0f || after == 0f || before * after <= 0f) return 0f
-                    return 2f * before * after / (before + after)
-                }
-                val m0 = if (i == 0) slope else tangent(a - p, slope)
-                val m1 = if (i + 1 == last) slope else tangent(slope, q - b)
-                val t2 = fraction * fraction
-                val t3 = t2 * fraction
-                val interpolated = (2f * t3 - 3f * t2 + 1f) * a +
-                    (t3 - 2f * t2 + fraction) * m0 +
-                    (-2f * t3 + 3f * t2) * b +
-                    (t3 - t2) * m1
-                return interpolated.coerceIn(minOf(a, b), maxOf(a, b))
+            fun tangent(before:Float,after:Float):Float =
+                if(before==0f||after==0f||before*after<=0f)0f else 2f*before*after/(before+after)
+            val result=FloatArray(last*4)
+            for(i in 0 until last){
+                val a=coordinate(i);val b=coordinate(i+1)
+                val p=coordinate((i-1).coerceAtLeast(0));val q=coordinate((i+2).coerceAtMost(last))
+                val slope=b-a
+                result[i*4]=a;result[i*4+1]=b
+                result[i*4+2]=if(i==0)slope else tangent(a-p,slope)
+                result[i*4+3]=if(i+1==last)slope else tangent(slope,q-b)
             }
-            return smooth()
+            return result
         }
-
+        private fun coordinateAt(steps:Float,horizontal:Boolean):Float {
+            val last=later.size+1
+            val progress=steps.coerceIn(0f,last.toFloat())
+            val i=progress.toInt().coerceAtMost(last-1)
+            val fraction=progress-i
+            val data=if(horizontal)segmentsX else segmentsY
+            val a=data[i*4];val b=data[i*4+1];val m0=data[i*4+2];val m1=data[i*4+3]
+            val t2=fraction*fraction;val t3=t2*fraction
+            val interpolated=(2f*t3-3f*t2+1f)*a+
+                (t3-2f*t2+fraction)*m0+(-2f*t3+3f*t2)*b+(t3-t2)*m1
+            return interpolated.coerceIn(minOf(a,b),maxOf(a,b))
+        }
         fun at(steps: Float): Car = Car(number, coordinateAt(steps,true), coordinateAt(steps,false), state)
 
         /** Only the receiver draw owner mutates this marker; published packets stay immutable. */
@@ -230,31 +229,47 @@ internal object CastTimingProtocol {
         // A receiver must also start at the current P1 if a peer sends unsorted rows.
         return Table(rows.sortedBy { it.second.position ?: Int.MAX_VALUE }, tyres, speeds)
     }
+    /** Immutable UI snapshot, captured on the owning application looper.
+     * A worker can encode exact telemetry without reading Compose/AppState. */
+    data class FrameOptions(
+        val nativeRequested: Boolean, val mapDriverSelection: Boolean,
+        val mapMode: MapMode, val mapPanel: Panel?, val towerPanel: Panel?, val towerOpen: Boolean,
+        val rotation: Float, val mapOpacity: Float, val dot: Float, val label: Float,
+        val towerOpacity: Float, val towerFont: Float, val tv: Boolean,
+        val speedUnit: String, val onTop: String?, val mapStatus: String?,
+    )
+    fun captureOptions(app: AppState): FrameOptions {
+        val panel=app.activeMapPanel
+        val tower=app.towerSpot
+        val map=if(app.mapMode.inWindow && panel.placed) Panel(panel.x,panel.y,panel.w,panel.h) else null
+        val towerBounds=if(!app.towerOpen) null else app.castTowerBounds
+            ?: if(tower.x>=0 && tower.w>0 && tower.h>0)Panel(tower.x,tower.y,tower.w,tower.h)else null
+        return FrameOptions(app.settings.nativeRustStitching,app.settings.mapDriverSelection,
+            app.mapMode,map,towerBounds,app.towerOpen,panel.rotation,app.mapOpacity,app.mapDotSizeDp,
+            app.mapLabelSizeSp,app.towerOpacity,app.towerFontScale,app.layoutMode==LayoutMode.TV,
+            app.settings.speedUnit,app.tiles.firstOrNull{it.id==app.bigTileIdForUi}?.channel?.racingNumber?.toString(),
+            app.mapStatus)
+    }
     fun encodeFrame(geometryId: String, positionMs: Long, now: Long, density: Float, fontScale: Float,
-        app: AppState, timing: SessionTiming?, table: JSONArray, circle: PitCircleData?, stop: PitStopNow?,
+        options: FrameOptions, timing: SessionTiming?, table: JSONArray, circle: PitCircleData?, stop: PitStopNow?,
         cars: List<Car>, predictionSteps: Int = V1_SEND_PREDICTION_STEPS,
         stopped: JSONArray = timing?.let { stoppedDrivers(it, now) } ?: JSONArray(),
         prediction: NativeCastPrediction? = null): JSONObject {
         require(predictionSteps == V1_SEND_PREDICTION_STEPS || predictionSteps == MAX_PREDICTION_STEPS) {
             "Unsupported Cast prediction horizon"
         }
-        val flags = timing?.flags?.at(now, app.settings.nativeRustStitching) ?: FlagPicture(TrackCondition.CLEAR, emptyMap())
-        val header = timing?.let { towerSessionHeader(it, now, app.settings.nativeRustStitching) } ?: TowerSessionHeaderData("TIMING", "", Color.White, "", emptyList())
-        val panel = app.activeMapPanel
-        val tower = app.towerSpot
-        val mapPanel = if (app.mapMode.inWindow && panel.placed) Panel(panel.x, panel.y, panel.w, panel.h) else null
-        val towerPanel = if (!app.towerOpen) null else app.castTowerBounds
-            ?: if (tower.x >= 0 && tower.w > 0 && tower.h > 0) Panel(tower.x, tower.y, tower.w, tower.h) else null
+        val flags = timing?.flags?.at(now, options.nativeRequested) ?: FlagPicture(TrackCondition.CLEAR, emptyMap())
+        val header = timing?.let { towerSessionHeader(it, now, options.nativeRequested) } ?: TowerSessionHeaderData("TIMING", "", Color.White, "", emptyList())
         return JSONObject().put("version", VERSION).put("kind", "frame").put("geometry", geometryId)
             .put("position", positionMs).put("utc", now).put("density", density).put("fontScale", fontScale)
-            .put("nativeOverlayRequested", app.settings.nativeRustStitching)
-            .put("mapDriverSelection",app.settings.mapDriverSelection)
-            .put("mapMode", app.mapMode.name).put("map", encodePanel(mapPanel)).put("tower", encodePanel(towerPanel))
-            .put("rotation", panel.rotation).put("mapOpacity", app.mapOpacity).put("dot", app.mapDotSizeDp).put("label", app.mapLabelSizeSp)
-            .put("towerOpacity", app.towerOpacity).put("towerFont", app.towerFontScale)
+            .put("nativeOverlayRequested", options.nativeRequested)
+            .put("mapDriverSelection",options.mapDriverSelection)
+            .put("mapMode", options.mapMode.name).put("map", encodePanel(options.mapPanel)).put("tower", encodePanel(options.towerPanel))
+            .put("rotation", options.rotation).put("mapOpacity", options.mapOpacity).put("dot", options.dot).put("label", options.label)
+            .put("towerOpacity", options.towerOpacity).put("towerFont", options.towerFont)
             .put("towerHeader", 0f)
-            .put("tv", app.layoutMode == LayoutMode.TV).put("speedUnit", app.settings.speedUnit)
-            .put("onTop", app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString() ?: JSONObject.NULL)
+            .put("tv", options.tv).put("speedUnit", options.speedUnit)
+            .put("onTop", options.onTop ?: JSONObject.NULL)
             .put("leader", timing?.let { leaderAt(it, now) } ?: JSONObject.NULL)
             .put("cars", JSONArray().apply { cars.take(MAX_DRIVERS).forEach { car ->
                 put(encodeCarMotion(car, timing!!.tracks[car.number], now, predictionSteps, prediction))
@@ -263,7 +278,7 @@ internal object CastTimingProtocol {
             .put("stop", stop?.let { JSONArray(listOf(it.number, it.carProgress, it.ghostProgress, it.outBehind?.first ?: JSONObject.NULL, it.outBehind?.second ?: 0)) } ?: JSONObject.NULL)
             .put("circle", encodeCircle(circle)).put("rows", table).put("stoppedDrivers", stopped)
             .put("header", JSONArray(listOf(header.name, header.track, header.color.toArgb(), header.counter, JSONArray(header.weather))))
-            .put("message", (timing?.let { noPositionsLine(it, now) } ?: app.mapStatus)?.let(DiagnosticRedaction::redact)?.safe(220) ?: JSONObject.NULL)
+            .put("message", (timing?.let { noPositionsLine(it, now) } ?: options.mapStatus)?.let(DiagnosticRedaction::redact)?.safe(220) ?: JSONObject.NULL)
     }
     /**
      * Append ONLY measured future track coordinates. For legacy peers maintain

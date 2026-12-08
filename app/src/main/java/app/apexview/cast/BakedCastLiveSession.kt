@@ -92,7 +92,7 @@ internal class BakedCastLiveSession(
                     val started = System.nanoTime()
                     // Single owner of mux continuity counters and segment ordering.
                     // Never hold the session lock across packing or relay publication.
-                    try { hls.append(ready.video + ready.audio, ready.durationUs) }
+                    try { hls.append(ready.orderedSamples(), ready.durationUs) }
                     finally {
                         // Ready owns the encoder and AAC samples, not the newly
                         // packed immutable TS. No consumer can still read these.
@@ -159,7 +159,7 @@ internal class BakedCastLiveSession(
                         samples.forEach { it.bytes.fill(0) }
                         throw failure
                     }
-                    publishRequests.trySend(Unit)
+                    if (pending.hasReady()) publishRequests.trySend(Unit)
                 }
                 delay(800)
             }
@@ -197,7 +197,7 @@ internal class BakedCastLiveSession(
                     sample.bytes.fill(0)
                     throw failure
                 }
-                publishRequests.trySend(Unit)
+                if (pending.hasReady()) publishRequests.trySend(Unit)
             }
         } catch (error: Exception) { fail("Scene Cast encoder: ${error.message ?: error.javaClass.simpleName}") }
     }

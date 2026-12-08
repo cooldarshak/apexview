@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {attachCastScene,NAMESPACE,ReceiverDrawGate} from '../web/cast/cast-scene-controller.mjs';
-import {quads} from '../app/src/main/assets/cast/receiver-model.mjs';
+import {quads,packTriangles} from '../app/src/main/assets/cast/receiver-model.mjs';
+import {packTriangles as packCafTriangles} from '../web/cast/receiver-model.mjs';
 import {TimingChunks,ReceiverTimingState,paintTimingPanel} from '../web/cast/timing-receiver.mjs';
 import './test_overtake_receiver.mjs';
 const drawGate=new ReceiverDrawGate();
@@ -30,6 +31,14 @@ const q=quads(accepted);assert.equal(q.length,4);
 assert.equal(q[0].positions[0],-1);assert.equal(q[0].positions[2],.5); // main on left
 for(const side of q.slice(1))assert.equal(side.positions[0],.5); // all three in right strip
 assert(q[0].texture[1]<.5); // main camera is source 2, lower atlas row, not source zero
+const triangles=packTriangles(q),cafTriangles=packCafTriangles(q);
+assert.deepEqual(triangles,cafTriangles);
+assert.equal(triangles.count,24);
+for(let i=0;i<q.length;i++)for(const [k,j]of [0,1,2,2,1,3].entries()){
+  assert.equal(triangles.positions[i*12+k*2],Math.fround(q[i].positions[j*2]));
+  assert.equal(triangles.uv[i*12+k*2+1],Math.fround(q[i].texture[j*2+1]));
+}
+
 const moved={...scene,windows:scene.windows.map((w,i)=>i?{...w,z:5-i,x:100*i}:w)};
 custom({data:{type:'scene',scene:moved}});assert.equal(accepted,moved);assert.equal(errors.length,0);
 channel.rendered(4);assert.equal(messages.at(-1).type,'rendering');

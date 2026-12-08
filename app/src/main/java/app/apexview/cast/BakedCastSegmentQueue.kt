@@ -12,6 +12,16 @@ internal class BakedCastSegmentQueue(
     data class Ready(val video: List<BakedCastTransportStream.Sample>,
                      val audio: List<BakedCastTransportStream.Sample>, val durationUs: Long) {
         val bytes = video.sumOf { it.bytes.size.toLong() } + audio.sumOf { it.bytes.size.toLong() }
+        fun orderedSamples(): List<BakedCastTransportStream.Sample> =
+            ArrayList<BakedCastTransportStream.Sample>(video.size + audio.size).apply {
+                var v = 0
+                var a = 0
+                while (v < video.size || a < audio.size) {
+                    // Identical ties: video before audio at one timestamp.
+                    if (a == audio.size || v < video.size && video[v].ptsUs <= audio[a].ptsUs) add(video[v++])
+                    else add(audio[a++])
+                }
+            }
     }
     private val publishing = java.util.IdentityHashMap<Ready, Long>()
     var publishingBytes = 0L
@@ -22,6 +32,19 @@ internal class BakedCastSegmentQueue(
         app.apexview.MediaMemoryAccounting.Kind.BAKED_QUEUE, bytesInFlight, publishingBytes)
     private val video = ArrayDeque<BakedCastTransportStream.Sample>()
     private val audio = ArrayDeque<BakedCastTransportStream.Sample>()
+    // Keyframe candidates are already ordered by admitted video timestamp.
+    // A producer/audio notification need not scan the current GOP.
+    private val videoKeyframes = ArrayDeque<Long>()
+    private fun boundary(): Long? {
+        val first = video.firstOrNull()?.ptsUs ?: return null
+        while (videoKeyframes.isNotEmpty() && videoKeyframes.first() - first < 800_000L)
+            videoKeyframes.removeFirst()
+        return videoKeyframes.firstOrNull()
+    }
+    fun hasReady(): Boolean {
+        val boundary = boundary() ?: return false
+        return audio.isNotEmpty() && latestAudioUs >= boundary - 50_000L
+    }
     var latestVideoUs = -1L
         private set
     var latestAudioUs = -1L
@@ -89,6 +112,7 @@ internal class BakedCastSegmentQueue(
         }
         latestVideoUs = sample.ptsUs
         video.addLast(sample)
+        if (sample.keyFrame) videoKeyframes.addLast(sample.ptsUs)
         pendingBytes += sample.bytes.size
         recordMemory()
     }
@@ -148,15 +172,15 @@ internal class BakedCastSegmentQueue(
     fun takeReady(): Ready? {
         val first = video.firstOrNull() ?: return null
         check(first.keyFrame)
-        val boundary = video.firstOrNull { it.keyFrame && it.ptsUs - first.ptsUs >= 800_000L } ?: return null
-        if (audio.isEmpty() || latestAudioUs < boundary.ptsUs - 50_000L) return null
-        val duration = boundary.ptsUs - first.ptsUs
+        val boundary = boundary() ?: return null
+        if (audio.isEmpty() || latestAudioUs < boundary - 50_000L) return null
+        val duration = boundary - first.ptsUs
         require(duration in 800_000L..4_000_000L) { "Baked Cast GOP exceeds segment duration" }
         val picture = mutableListOf<BakedCastTransportStream.Sample>()
-        while (video.isNotEmpty() && video.first().ptsUs < boundary.ptsUs) picture += remove(video)
+        while (video.isNotEmpty() && video.first().ptsUs < boundary) picture += remove(video)
         while (audio.isNotEmpty() && audio.first().ptsUs < first.ptsUs) remove(audio).bytes.fill(0)
         val commentary = mutableListOf<BakedCastTransportStream.Sample>()
-        while (audio.isNotEmpty() && audio.first().ptsUs < boundary.ptsUs) commentary += remove(audio)
+        while (audio.isNotEmpty() && audio.first().ptsUs < boundary) commentary += remove(audio)
         if (commentary.isEmpty()) {
             picture.forEach { it.bytes.fill(0) }
             recordMemory()
@@ -178,7 +202,7 @@ internal class BakedCastSegmentQueue(
 
     fun clear() {
         video.forEach { it.bytes.fill(0) }; audio.forEach { it.bytes.fill(0) }
-        video.clear(); audio.clear(); pendingBytes = 0L
+        video.clear(); audio.clear(); videoKeyframes.clear(); pendingBytes = 0L
         audioMetadata = LongArray(0)
         recordMemory()
     }

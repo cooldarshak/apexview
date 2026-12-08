@@ -145,6 +145,16 @@ internal class CastTimingReceiver(private val nowMs: () -> Long = SystemClock::e
      */
     suspend fun acceptAsync(packet: JSONObject, playbackId: String) {
         val j = assembler.accept(packet) ?: return
+        acceptOwnedAsync(j,playbackId)
+    }
+
+    /** Locally validated ordered envelopes bypass only chunk transport, not
+     * model decoding, version/sequence/epoch and source ownership checks. */
+    suspend fun acceptLocal(batch:CastTimingPublisher.LocalBatch,playbackId:String) {
+        for(j in batch.messages) acceptOwnedAsync(j,playbackId)
+    }
+
+    private suspend fun acceptOwnedAsync(j:JSONObject,playbackId:String) {
         if (j.optString("playbackId") != playbackId) return
         val lease = mutationGeneration
         var decodedGeometry: CastTimingProtocol.Geometry? = null

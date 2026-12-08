@@ -80,6 +80,24 @@ class BakedSupplementalRevisionsTest {
         assertFalse(tree.captureReady());assertNull(tree.revision())
         tree.recorded();assertTrue(tree.captureReady());assertNotEquals(initial,tree.revision())
     }
+    @Test fun staticTopologyNeverCachesLiveExternalPictureEvidence(){
+        val tree=BakedViewerRevisions()
+        tree.configure(listOf(640,400),emptySet())
+        val owner=BakedVisualOwner(tree::childChanged)
+        var external=1L
+        tree.addSupplemental(owner,"live-leaf",owner::revision,owner::diagnostic)
+        owner.configure(listOf("static"),emptyMap()){listOf(external)}
+        owner.geometry=listOf(0f,0f,10f,0f,0f,10f,10f,10f,0f,0f,10f,10f)
+        owner.draw{}
+        tree.recorded()
+        assertNotNull(tree.revision())
+        external=2L
+        assertNull("Live content must still be compared on every certification",tree.revision())
+        owner.draw{}
+        tree.recorded()
+        assertNotNull(tree.revision())
+    }
+
     @Test fun transformedOwnerMustDrawAgainBeforeRootCanCertify(){
         val tree=BakedViewerRevisions()
         tree.configure(listOf(640,400),emptySet())
