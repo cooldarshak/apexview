@@ -2119,7 +2119,11 @@ class ProductionWiringTests(unittest.TestCase):
         hls = contents(tiled + "F1HlsFeedCapture.kt")
         atlas = contents("native/architecture-g/src/clear_atlas.rs")
         self.assertIn("qualities.any { it != VideoQuality.AUTO }", quality)
-        self.assertIn('autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline)', app)
+        start = app.index("val autoBaseline = ComposedAutoQualityPolicy.finiteReplayBaseline(selected.size)")
+        finish = app.index('autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline, lowMemory)', start)
+        preflight = app[start:finish]
+        self.assertLess(preflight.index("withContext(kotlinx.coroutines.Dispatchers.IO)"), preflight.index("compositionLowMemory()"))
+        self.assertLess(preflight.index("compositionLowMemory()"), preflight.index("validateSelection()"))
         self.assertIn('autoCompositionHeight("ROLLING_LOCAL", selectedTiles, maxHeight)', app)
         self.assertIn('autoCompositionHeight("LIVE_LOCAL",', app)
         self.assertIn("autoPreferredHeight = autoPreferredHeight", archive)

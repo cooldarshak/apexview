@@ -4570,7 +4570,13 @@ class AppState(
                         val quality = composedQuality ?: VideoQuality.AUTO
                         val autoBaseline = ComposedAutoQualityPolicy.finiteReplayBaseline(selected.size)
                         val preferredHeight = quality.targetHeight.takeIf { it > 0 }
-                            ?: autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline) ?: autoBaseline
+                            ?: run {
+                                val lowMemory = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    compositionLowMemory()
+                                }
+                                validateSelection()
+                                autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline, lowMemory) ?: autoBaseline
+                            }
                         val minimumHeight = if (composedQuality == VideoQuality.P1080) 1080 else 0
                         val session = try {
                             capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel,
@@ -10186,17 +10192,21 @@ class AppState(
     private data class AutoCompositionChoice(val contentId: Long, val labels: List<String>, val height: Int)
     private val autoCompositionChoices = mutableMapOf<String, AutoCompositionChoice>()
 
+    private fun compositionLowMemory(): Boolean =
+        runCatching { app.apexview.tiled.NativeStitchingDeviceBudget.sample(context)?.lowMemory == true }
+            .getOrDefault(false)
+
     /** Only local composition preparation has a known local viewport. Cast
      * retains its existing receiver rendition preference; sender pixels are not TV pixels. */
-    private fun autoCompositionHeight(route: String, selected: List<Tile>, baseline: Int): Int? {
+    private fun autoCompositionHeight(
+        route: String, selected: List<Tile>, baseline: Int, lowMemory: Boolean = compositionLowMemory(),
+    ): Int? {
         val first = selected.firstOrNull() ?: return null
         val labels = selected.map { it.feed.sourceStream.profileLabel }.sorted()
         val previous = autoCompositionChoices[route]?.takeIf {
             it.contentId == first.contentId && it.labels == labels
         }?.height
-        val headroom = runCatching { app.apexview.tiled.NativeStitchingDeviceBudget.sample(context) }.getOrNull()
-        val constrained = playbackThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE ||
-            headroom?.lowMemory == true
+        val constrained = playbackThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE || lowMemory
         val height = ComposedAutoQualityPolicy.preferredHeight(selected.map(::qualityFor),
             selected.map { tile -> minOf(tile.h, tile.w * 9f / 16f) }, baseline, previous, constrained)
         if (height == null) autoCompositionChoices.remove(route)

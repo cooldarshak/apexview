@@ -14,7 +14,7 @@ The progressive suite attempts the four-feed replacement and restore before the 
 
 ## Plan T UI stall investigation, December 8
 
-The clear Cast overlay capture timed out with both trial header optimizations, including an isolated rerun. The viewer uses the original tile header composition and visibility transition from Build 1140. The existing diagnostic heartbeat samples the main thread’s CPU runtime and runnable queue delay on its background worker, where the kernel exposes those counters. Its log distinguishes the scheduler sample boundary from the heartbeat acknowledgement. Compare the same handset interaction with overlays and diagnostics enabled and disabled, and correlate the interval with frame and GC traces before attributing either reported two-second stall.
+The clear Cast overlay capture timed out with both trial header optimizations, including an isolated rerun. The viewer uses the original tile header composition and visibility transition from Build 1140. Finite replay Auto preparation samples Android memory pressure on an I/O worker and checks that the picker still owns the same selection before applying the result. This removes a synchronous ActivityManager call from the UI thread. Its contribution to the phone stalls is unmeasured. The existing diagnostic heartbeat samples the main thread’s CPU runtime and runnable queue delay on its background worker, where the kernel exposes those counters. Its log distinguishes the scheduler sample boundary from the heartbeat acknowledgement. Compare the same handset interaction with overlays and diagnostics enabled and disabled, and correlate the interval with frame and GC traces before attributing either reported two-second stall.
 
 ## Plan T replay metadata reuse, December 8
 
