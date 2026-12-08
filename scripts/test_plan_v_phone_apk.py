@@ -36,6 +36,18 @@ class PlanVPhoneApkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Reused inputs changed"):
                 v.unchanged("a", "b", v.SWAPPY_INPUTS)
 
+    def test_retry_requires_exact_explicit_pair_and_unchanged_native_recipe(self):
+        self.assertEqual(("12", "34"), v.split_runs("12:34"))
+        self.assertEqual(("12", ""), v.split_runs("12"))
+        for invalid in ("12:12", "12:", ":34", "12:34:56", "a2345"):
+            with self.assertRaises(ValueError):
+                v.split_runs(invalid)
+        workflow = (Path(__file__).resolve().parents[1] / v.ci.WORKFLOW).read_text()
+        self.assertIn("cargo +1.91.1 ndk --platform 29", v.compile_recipe(workflow))
+        self.assertNotEqual(v.compile_recipe(workflow), v.compile_recipe(workflow.replace("--platform 29", "--platform 28")))
+        self.assertIn('retry-native "$RUNNER_TEMP/plan-v-native"', workflow)
+        self.assertIn('retry-inputs "$RUNNER_TEMP/plan-v-candidate"', workflow)
+
     def test_explicit_dispatch_parallel_prerequisites_and_no_release_claim(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / v.ci.WORKFLOW).read_text()

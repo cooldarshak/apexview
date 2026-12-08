@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       resume_run_id:
-        description: "Baseline full release run for plan-t-phone-apk or plan-v-phone-apk, or original continuation checkpoint IDs"
+        description: "Baseline release run; Plan V retry accepts baseline:previous-candidate; other phases use continuation IDs"
         type: string
         default: ''
       host_proof_only:
@@ -4328,8 +4328,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Explicit physical candidate only. Never reuse an older app/Rust library or
-  # represent this focused lane as the separate full Plan J release matrix.
+  # The APK and focused regressions are rebuilt on every candidate run.
   plan_v_native:
     name: Plan V fresh current-source Rust Android four ABIs
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
@@ -4338,26 +4337,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Restore exact successful candidate native prerequisite
+        if: ${{ contains(inputs.resume_run_id, ':') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN: ${{ inputs.resume_run_id }}
+        run: python3 scripts/plan_v_phone_apk.py retry-native "$RUNNER_TEMP/plan-v-native"
       - uses: actions/setup-java@v4
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         with:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         with:
           packages: platform-tools
       - name: Restore pinned cargo-ndk tool
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pitwall-cargo-ndk
           key: pitwall-cargo-ndk-v1-ubuntu24-${{ runner.arch }}-rust1.91.1-4.1.2
       - name: Identify compiler image
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         id: native_cache_image
         run: |
           set -euo pipefail
           fingerprint="$({ cat /etc/os-release; gcc --version; g++ --version; ld --version; ldd --version; uname -m; } | sha256sum | cut -c1-24)"
           echo "version=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Restore registry and exact compiler-dependent target cache
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         uses: actions/cache@v4
         with:
           path: |
@@ -4365,6 +4376,7 @@ jobs:
             ~/.cargo/git
           key: pitwall-v-cargo-registry-1.91.1-${{ runner.arch }}-${{ hashFiles('native/architecture-g/Cargo.lock') }}
       - name: Restore reusable dependency compiler outputs; root crate rebuilt below
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         uses: actions/cache@v4
         with:
           path: |
@@ -4377,6 +4389,7 @@ jobs:
           restore-keys: |
             pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-
       - name: Compile all current Rust JNI ABIs (never reuse prior app .so)
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -4455,15 +4468,24 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Restore exact successful candidate inputs prerequisite
+        if: ${{ contains(inputs.resume_run_id, ':') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN: ${{ inputs.resume_run_id }}
+        run: python3 scripts/plan_v_phone_apk.py retry-inputs "$RUNNER_TEMP/plan-v-candidate"
       - name: Restore verified FFmpeg distribution archive
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pitwall-ffmpeg-cache
           key: pitwall-ffmpeg-static-v1-${{ runner.os }}-${{ runner.arch }}-fce424851b0a982bdd4ac4e96f0e7b32cf29de999e54500676d41ad175ed0c79
       - name: Prepare bounded checksum-pinned FFmpeg tools
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         timeout-minutes: 8
         run: bash scripts/ci_ffmpeg.sh
       - name: Verify exact prior signed baseline and independent marked fixture bytes
+        if: ${{ !contains(inputs.resume_run_id, ':') }}
         env:
           GH_TOKEN: ${{ github.token }}
           BASELINE_RUN: ${{ inputs.resume_run_id }}
@@ -4491,11 +4513,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
+      BASELINE_RUN: ${{ inputs.resume_run_id }}
       PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
       PITWALL_ENABLE_HUD_SWAPPY: '1'
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -4505,7 +4529,7 @@ jobs:
         with:
           name: plan-v-unchanged-fixture-and-swappy-inputs
           path: ${{ runner.temp }}/plan-v-candidate
-      - name: Admit only fresh ABI proof for this source
+      - name: Admit original ABI proof against exact candidate Rust tree
         run: python3 scripts/plan_v_phone_apk.py check-native "$RUNNER_TEMP/plan-v-native"
       - uses: actions/setup-java@v4
         with:
@@ -4590,7 +4614,7 @@ jobs:
           python3 scripts/plan_v_phone_apk.py verify "$RUNNER_TEMP/plan-v-candidate" "$RUNNER_TEMP/plan-v-native"
           mkdir -p "$RUNNER_TEMP/plan-v-phone"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/plan-v-candidate/candidate.json" "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt" "$RUNNER_TEMP/plan-v-candidate/phone-apk-identities.sha256" "$RUNNER_TEMP/plan-v-phone/"
-          echo 'Plan U/V focused signed phone candidate. Current Rust built and checked for all four ABIs. Full release matrix, physical moving-picture, CPU, thermal and transport qualification still pending.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Plan U/V focused signed phone candidate. Current Rust tree verified against original compiler proof for all four ABIs. Full release matrix, physical moving-picture, CPU, thermal and transport qualification still pending.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: pitwall-plan-u-v-phone-candidate-NOT-RELEASE

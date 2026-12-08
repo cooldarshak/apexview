@@ -1,9 +1,4 @@
-"""Focused physical candidate from current source; no reused application Rust binaries.
-
-Only independently decoded marked fixture inputs and unchanged canonical Swappy
-bytes may be carried from a successful same-branch full regression. The current
-Rust crate is compiled for all four Android ABIs and host-tested independently.
-"""
+"""Focused phone candidate with an optional exact-input retry of successful prerequisite jobs."""
 import argparse
 import hashlib
 import os
@@ -143,6 +138,108 @@ def prepare(root, run_id):
     require(not (root / "jni").exists(), "Unexpected prior application Rust staging")
 
 
+RETRY_JOBS = {
+    "native": ("Plan V fresh current-source Rust Android four ABIs",
+               "Compile all current Rust JNI ABIs (never reuse prior app .so)", "plan-v-current-native-abi-proof"),
+    "inputs": ("Plan V independently verified unchanged fixture and Swappy inputs",
+               "Verify exact prior signed baseline and independent marked fixture bytes", "plan-v-unchanged-fixture-and-swappy-inputs"),
+}
+
+
+def split_runs(value):
+    require(re.fullmatch(r"[1-9][0-9]*(?::[1-9][0-9]*)?", value), "Expected baseline[:prior-candidate] run IDs")
+    baseline, _, candidate = value.partition(":")
+    require(baseline != candidate, "Release baseline and candidate must be different runs")
+    return baseline, candidate
+
+
+def compile_recipe(workflow):
+    job = workflow.split("\n  plan_v_native:\n", 1)[1].split("\n  plan_v_host_regression:\n", 1)[0]
+    step = job.split("      - name: " + RETRY_JOBS["native"][1] + "\n", 1)[1]
+    return step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
+
+
+def retry(root, kind, value):
+    baseline, prior = split_runs(value)
+    require(prior and prior != os.environ["GITHUB_RUN_ID"], "Retry needs a previous candidate run")
+    repo, head = os.environ["GITHUB_REPOSITORY"], checkout()
+    run = ci.api(f"repos/{repo}/actions/runs/{prior}")
+    sha = run["head_sha"]
+    require(run["id"] == int(prior) and run["event"] == "workflow_dispatch" and run["status"] == "completed"
+            and run["head_branch"] == ci.BRANCH and run["path"] == ci.WORKFLOW
+            and run["head_repository"]["full_name"] == repo and re.fullmatch(r"[0-9a-f]{40}", sha),
+            "Wrong candidate repository, branch, workflow or run")
+    subprocess.run(["git", "merge-base", "--is-ancestor", sha, head], check=True)
+    job_name, proof_step, artifact_name = RETRY_JOBS[kind]
+    attempt = run["run_attempt"]
+    jobs = ci.list_all(repo, f"{prior}/attempts/{attempt}", "jobs")
+    matched = [j for j in jobs if j["name"] == job_name]
+    require(len(matched) == 1, "Missing or ambiguous candidate producer job")
+    job = matched[0]
+    require(job["run_id"] == int(prior) and job["head_sha"] == sha and job["run_attempt"] == attempt
+            and job["status"] == "completed" and job["conclusion"] == "success"
+            and any(step["name"] == proof_step and step["conclusion"] == "success" for step in job["steps"]),
+            "Previous exact producer did not execute its fresh proof successfully")
+    artifact = ci.artifact_catalog(ci.list_all(repo, prior, "artifacts"))[artifact_name]
+    require(artifact["workflow_run"]["id"] == int(prior) and artifact["workflow_run"]["head_sha"] == sha
+            and job["started_at"] <= artifact["created_at"] <= job["completed_at"],
+            "Immutable artifact does not belong to the successful source job")
+    evidence = dict(sourceSha=sha, runId=prior, attempt=attempt, jobId=job["id"],
+                    artifact=ci.download(repo, artifact, root))
+    if kind == "native":
+        require(compile_recipe(ci.git("show", f"{sha}:{ci.WORKFLOW}")) ==
+                compile_recipe(Path(ci.WORKFLOW).read_text()), "Native compiler recipe changed")
+        unchanged(sha, head, (".cargo", "native/.cargo", "rust-toolchain.toml", "rust-toolchain"))
+        checked_native(root, source=sha)
+        require((root/"Cargo.lock").read_bytes() == Path(RUST_ROOT, "Cargo.lock").read_bytes()
+                and "release: 1.91.1" in (root/"toolchain.txt").read_text().splitlines(),
+                "Native lockfile or compiler report mismatch")
+        for abi in ABIS:
+            library = root/"abi"/abi/RUST_LIB
+            verify_elf(library.read_bytes(), abi, str(library))
+            actual = build_id(subprocess.check_output(["readelf", "-n", str(library)], text=True))
+            require(actual == ci.read(root/"native.json")["abis"][abi]["buildId"], "Prior ELF build ID changed")
+        require(not (root/"retry-origin.json").exists(), "Expected original native compiler output")
+        ci.dump(root/"retry-origin.json", evidence)
+    else:
+        release = ci.api(f"repos/{repo}/actions/runs/{baseline}")
+        validate_run(release, repo)
+        base = release["head_sha"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", base, sha], check=True)
+        unchanged(base, head, SWAPPY_INPUTS + FIXTURE_INPUTS)
+        proof = ci.read(root/"candidate.json")
+        require(proof["sourceSha"] == sha and proof["fixtureSourceSha"] == proof["swappySourceSha"] == base
+                and proof["fixtureSourceRun"] == baseline and proof["qualification"] == "UNBUILT_PHYSICAL_CANDIDATE",
+                "Fixture producer did not verify this release baseline")
+        manifest = ci.artifact_catalog(ci.list_all(repo, baseline, "artifacts"))
+        for name, original in proof["reusedArtifacts"].items():
+            require(original["digest"] == manifest[name]["digest"] and original["id"] == manifest[name]["id"],
+                    "Baseline evidence identity changed")
+        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "apexview-custom-debug-apk",
+                 "apexview-hevc-output-parameter-validation",
+                 f"g0-encrypted-stage-{baseline}-{release['run_attempt']}"} == set(proof["reusedArtifacts"]),
+                "Baseline evidence incomplete")
+        apk = root/"prior"/"app-debug.apk"
+        with tempfile.TemporaryDirectory() as temp:
+            ci.download(repo, manifest["plan-j-release-provenance"], Path(temp)/"proof")
+            seal = ci.read(unique(Path(temp), "plan-j-release.json"))
+        require(seal["sourceSha"] == base and seal["apkSha256"] == proof["priorApkSha256"] == digest(apk)
+                and seal["testApkSha256"] == proof["priorTestApkSha256"]
+                and seal["qualification"] == "CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE",
+                "Reused inputs differ from sealed release")
+        hashes = proof["fixtureSha256"]
+        require(digest(root/"phone-test-assets"/"hevc_tizen_cmaf_grid.mp4") == hashes["hevc_tizen_cmaf_grid.mp4"]
+                and all(digest(root/"metadata-test"/n) == hashes["tizen_grid_composed_2x1.hevc"]
+                        for n in ("feed_a.hevc", "feed_b.hevc")), "Marked fixture bytes changed")
+        with zipfile.ZipFile(apk) as archive:
+            require(set(proof["swappyBytes"]) == set(HUD) and all(
+                (root/"hud-jni"/n).read_bytes() == archive.read("lib/" + n) and
+                fingerprint(archive.read("lib/" + n)) == proof["swappyBytes"][n] for n in HUD),
+                "Swappy input differs from release APK")
+        proof.update(sourceSha=head, fixturePreparation=evidence)
+        ci.dump(root/"candidate.json", proof)
+
+
 def native_manifest(root):
     head = checkout()
     require(not ci.git("status", "--porcelain", "--untracked-files=all", "--", RUST_ROOT),
@@ -164,10 +261,16 @@ def native_manifest(root):
             toolchain="1.91.1", ndk="28.2.13676358", platform=29, abis=proof, freshRootCrate=True))
 
 
-def checked_native(root):
+def checked_native(root, source=None):
     head = checkout()
+    if source is None and (root/"retry-origin.json").is_file():
+        _, requested = split_runs(os.environ["BASELINE_RUN"])
+        receipt = ci.read(root/"retry-origin.json")
+        require(requested and receipt["runId"] == requested, "Unexpected native retry origin")
+        source = receipt["sourceSha"]
+    source = source or head
     proof = ci.read(root / "native.json")
-    require(proof["sourceSha"] == head and proof["nativeTree"] == ci.git("rev-parse", f"{head}:{RUST_ROOT}")
+    require(proof["sourceSha"] == source and proof["nativeTree"] == ci.git("rev-parse", f"{source}:{RUST_ROOT}") == ci.git("rev-parse", f"{head}:{RUST_ROOT}")
             and proof["freshRootCrate"] is True and proof["toolchain"] == "1.91.1"
             and proof["ndk"] == "28.2.13676358" and proof["platform"] == 29 and set(proof["abis"]) == set(ABIS),
             "Native artefact source or ABI inventory mismatch")
@@ -220,8 +323,9 @@ def verify(root, native):
     require(len(re.findall(r"(?m)^OK \(16 tests\)\s*$", report)) == 1 and
             not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed", report),
             "Marked one-decoder Android regression incomplete")
-    proof.update(apkSha256=digest(APK), versionCode=code, nativeSourceSha=head,
-                 nativeSourceRun=os.environ["GITHUB_RUN_ID"], testApkSha256=digest(test_apk),
+    origin = ci.read(native/"retry-origin.json") if (native/"retry-origin.json").is_file() else None
+    proof.update(apkSha256=digest(APK), versionCode=code, nativeSourceSha=native_proof["sourceSha"],
+                 nativeSourceRun=origin["runId"] if origin else os.environ["GITHUB_RUN_ID"], nativeRetryOrigin=origin, testApkSha256=digest(test_apk),
                  rustNativeProof=native_proof, rustPackaged=rust, nativeLibraries=native_inventory(APK),
                  qualification="PLAN_U_V_PHONE_TEST_CANDIDATE_NOT_RELEASE", focusedJvmTestsPassed=count,
                  markedEmulatorTests=16, nativeHostRegression="PASSED", physicalAcceptance="PENDING")
@@ -230,12 +334,14 @@ def verify(root, native):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "native", "check-native", "verify"))
+    parser.add_argument("action", choices=("prepare", "native", "check-native", "retry-native", "retry-inputs", "verify"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("native", type=Path, nargs="?")
     args = parser.parse_args()
     if args.action == "prepare":
-        prepare(args.directory, os.environ["BASELINE_RUN"])
+        prepare(args.directory, split_runs(os.environ["BASELINE_RUN"])[0])
+    elif args.action.startswith("retry-"):
+        retry(args.directory, args.action.removeprefix("retry-"), os.environ["BASELINE_RUN"])
     elif args.action == "native":
         native_manifest(args.directory)
     elif args.action == "check-native":
