@@ -2069,6 +2069,7 @@ internal class HevcArchiveVodSession(
         private var cursor = 0
         private var end = 0
         private var delivered = 0L
+        private var diagnosticRead: (() -> Unit)? = null
         private var deliveryNumber: Int? = null
         private var deliveryEpoch: Long? = null
         override fun addTransferListener(listener: TransferListener) {}
@@ -2083,6 +2084,16 @@ internal class HevcArchiveVodSession(
                         ?: throw IOException("Unknown archive resource")
                     val epoch = session.captureLocalDeliveryEpoch()
                     val production = session.productionEpoch
+                    val fault = app.apexview.PlanRProduction.current?.let {
+                        app.apexview.PlanSProgressiveDiagnostics.forTrial(it.id)?.segmentOpen
+                    }
+                    if (fault != null && fault.isArmed()) {
+                        val key = app.apexview.PlanTSegmentOpenFault.Request(
+                            app.apexview.PlanSProgressiveFault.Scope(session.atlasDiagnosticSession,number,production),
+                            spec.position,spec.length)
+                        if (fault.failOpen(key)) throw java.net.SocketTimeoutException("Diagnostic local segment open")
+                        diagnosticRead = { fault.readAfterOpen(key) }
+                    }
                     if(session.localProgressiveEnabled){
                         val load=session.openLocalProgressive(number,production,spec.position,spec.length)
                         progressive=load
@@ -2123,6 +2134,7 @@ internal class HevcArchiveVodSession(
             progressive?.let { load ->
                 val count=load.read(buffer,offset,length)
                 if(count>0){
+                    diagnosticRead?.invoke(); diagnosticRead = null
                     if(delivered==0L)session.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
                     delivered+=count
                 }
@@ -2132,6 +2144,7 @@ internal class HevcArchiveVodSession(
             if (cursor >= end) return C.RESULT_END_OF_INPUT
             val count = minOf(length, end - cursor)
             body.readInto(buffer, offset, cursor, count)
+            diagnosticRead?.invoke(); diagnosticRead = null
             if(delivered==0L && deliveryNumber!=null)
                 session.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
             delivered += count
@@ -2139,6 +2152,7 @@ internal class HevcArchiveVodSession(
             return count
         }
         override fun close() {
+            diagnosticRead = null
             val streaming=progressive;progressive=null
             if(streaming!=null)session.closeLocalProgressive(streaming)
             val body = resource

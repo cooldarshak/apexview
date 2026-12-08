@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T recovery coverage, December 8
+
+The progressive suite attempts the four-feed replacement and restore before the long directed transition sweep. When the prefix fault finds no eligible partial unit, a separate opt-in diagnostic injects one local Media3 video-segment open timeout. Its report identifies an actual positive-byte read after reopening the same range, segment, epoch and atlas session. Seek-clock and playback readiness are recorded separately. A real radio handoff remains a physical test.
+
 ## Plan T UI stall investigation, December 8
 
 The tile headers now share one visibility transition. Once playback controls finish fading out, hidden headers no longer observe every tile’s geometry or create per-tile animation state. The existing diagnostic heartbeat samples the main thread’s CPU runtime and runnable queue delay on its background worker, where the kernel exposes those counters. Its log distinguishes the scheduler sample boundary from the heartbeat acknowledgement. Compare the same handset interaction with overlays and diagnostics enabled and disabled, and correlate the interval with frame and GC traces before attributing either reported two-second stall.

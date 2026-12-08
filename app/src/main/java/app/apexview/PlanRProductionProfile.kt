@@ -60,6 +60,7 @@ internal object PlanRProduction {
         private var closed=0L
         private var complete=0L
         private var failed=0L
+        private val requestFailureKinds = mutableMapOf<String, Long>()
         private var partial=0L
         private var bytes=0L
         private var matchedBytes=0L
@@ -147,8 +148,9 @@ internal object PlanRProduction {
         private val firstBytes=ArrayList<Long>()
         @Synchronized fun opened(){opened++}
         @Synchronized fun record(protocol:String,read:Long,wall:Long,first:Long,done:Boolean,error:Boolean,
-                                 fallbackRoute:Boolean=false){
+                                 fallbackRoute:Boolean=false,failureKind:String="UNCLASSIFIED"){
             closed++;bytes+=read
+            if(error) requestFailureKinds[failureKind] = requestFailureKinds.getOrDefault(failureKind,0L) + 1L
             if(error)failed++ else if(done)complete++ else partial++
             val actual=when{
                 protocol=="http/1.1"||protocol=="http/1.0"->protocol
@@ -223,6 +225,7 @@ internal object PlanRProduction {
             .put("terminalStartupFailure",terminalStartupFailure?:JSONObject.NULL)
             .put("inFlight",(opened-closed).coerceAtLeast(0)).put("complete",complete)
             .put("partial",partial).put("failed",failed).put("bytes",bytes)
+            .put("requestFailureKinds",JSONObject(requestFailureKinds as Map<*,*>))
             .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
             .put("protocolFallbackOrUnknown",fallback).put("actualProtocols",JSONObject(protocols as Map<*,*>))
             .put("okHttpConnectionEvents",JSONObject().put("callsObserved",connectionCallsObserved)

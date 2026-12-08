@@ -44,11 +44,36 @@ internal class PlanSProgressiveFault(private val now:()->Long){
     companion object{const val STALL_MS=3_000L}
 }
 
+/** One local Media3 segment-open failure, independent of progressive prefix eligibility. */
+internal class PlanTSegmentOpenFault(private val now: () -> Long) {
+    data class Request(val scope: PlanSProgressiveFault.Scope, val offset: Long, val length: Long)
+    private var expiresMs = -1L
+    private var failed: Request? = null
+    private var reopened = false
+    @Synchronized fun arm() { check(expiresMs < 0); failed = null; reopened = false; expiresMs = now() + 60_000L }
+    @Synchronized fun disarm() { expiresMs = -1L }
+    @Synchronized fun failOpen(request: Request): Boolean {
+        if (now() > expiresMs || failed != null) return false
+        failed = request
+        return true
+    }
+    @Synchronized fun readAfterOpen(request: Request) {
+        if (now() <= expiresMs && failed == request) reopened = true
+    }
+    @Synchronized fun isArmed() = now() <= expiresMs
+    @Synchronized fun verdict() = when {
+        reopened -> "SAME_SEGMENT_RANGE_READ_AFTER_REOPEN"
+        failed != null -> "INJECTED_NO_MATCHING_READ"
+        else -> "NO_MEDIA_OPEN_DURING_WINDOW"
+    }
+}
+
 /** Only the dedicated suite installs an owner; normal playback cannot inject.
  * Counts distinguish DataSource bytes from actual first-render callbacks. */
 internal object PlanSProgressiveDiagnostics {
     class Run(val trialId:Long){
         val fault=PlanSProgressiveFault(android.os.SystemClock::elapsedRealtime)
+        val segmentOpen = PlanTSegmentOpenFault(android.os.SystemClock::elapsedRealtime)
         private var reads=0L
         private var early=0L
         private var late=0L
@@ -71,6 +96,6 @@ internal object PlanSProgressiveDiagnostics {
         return Run(trialId).also{active=it}
     }
     fun forTrial(trialId:Long):Run?=active?.takeIf{it.trialId==trialId}
-    @Synchronized fun disarm(){active?.fault?.disarm()}
-    @Synchronized fun end(run:Run){run.fault.disarm();if(active===run)active=null}
+    @Synchronized fun disarm(){active?.fault?.disarm();active?.segmentOpen?.disarm()}
+    @Synchronized fun end(run:Run){run.fault.disarm();run.segmentOpen.disarm();if(active===run)active=null}
 }

@@ -849,13 +849,9 @@ internal object PlanRProductionBenchmark {
     ) {
         val max = minOf(8, channels.size, app.feedSelectionLimit)
         val sweep = PlanRScenarioSchedule.transitionCounts(max)
-        for ((from, to) in sweep.zipWithNext()) {
-            guard()
-            select(channels.take(to), "TRANSITION_${from}_TO_${to}")
-        }
         // Also exercise equal-count source identity changes (never replace the
         // audible source), using a genuinely available alternate channel.
-        for (count in 2..max) {
+        for (count in (2..max).sortedBy { it != 4 }) {
             if (channels.size <= count) {
                 actions.put(JSONObject().put("action","EQUAL_COUNT_REPLACE_$count")
                     .put("result","INAPPLICABLE_CHANNELS").put("geometryVerdict","NOT_EXERCISED"))
@@ -865,6 +861,11 @@ internal object PlanRProductionBenchmark {
             select(channels.take(count),"EQUAL_COUNT_BASE_$count")
             select(channels.take(count-1)+channels[count],"EQUAL_COUNT_REPLACE_$count")
             select(channels.take(count),"EQUAL_COUNT_RESTORE_$count")
+        }
+        select(channels.take(sweep.first()),"DIRECTED_SWEEP_BASE")
+        for ((from, to) in sweep.zipWithNext()) {
+            guard()
+            select(channels.take(to), "TRANSITION_${from}_TO_${to}")
         }
         // A quality-only replacement is another equal-count atlas epoch.
         // Exercise it at every available count, not only the 1/4/8 timing windows.
@@ -1160,6 +1161,24 @@ internal object PlanRProductionBenchmark {
                         proof.retryVerified && !proof.earlyRead->"RETRY_VERIFIED_PREFIX_NOT_READ"
                         else->"UNVERIFIED_RECOVERY"
                     }).put("fault",proof.json()).put("scope","APP_MEDIA_READ_TIMEOUT_NOT_RADIO_OUTAGE"))
+            }
+            if (!fault.snapshot().thrown) {
+                val segment = checkNotNull(diagnosticRun).segmentOpen
+                val alternate = if (target > 25_000L) target - 25_000L else (target + 25_000L).coerceAtMost(app.durationMs - 1L)
+                segment.arm()
+                try {
+                    seek(alternate,"CONTROLLED_SEGMENT_OPEN_SEEK")
+                    val deadline = SystemClock.elapsedRealtime() + 10_000L
+                    while (SystemClock.elapsedRealtime() < deadline && segment.verdict() != "SAME_SEGMENT_RANGE_READ_AFTER_REOPEN") {
+                        guard(); delay(100L)
+                    }
+                } finally {
+                    segment.disarm()
+                    actions.put(JSONObject().put("action","CONTROLLED_SEGMENT_OPEN")
+                        .put("result",segment.verdict()).put("playbackReady",app.planRScenarioPlaybackReady(expected.size))
+                        .put("clockMatchesTarget",app.planRSeekClockMatches(alternate))
+                        .put("scope","LOCAL_MEDIA3_SEGMENT_OPEN_NOT_NETWORK_HANDOFF"))
+                }
             }
         }
         suspend fun resume(){

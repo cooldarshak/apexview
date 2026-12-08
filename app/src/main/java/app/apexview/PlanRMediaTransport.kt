@@ -38,6 +38,7 @@ internal object PlanRMediaTransport {
     private class Marker(val connections:PlanSConnectionEvents?=null){
         @Volatile var protocol="unknown"
         @Volatile var fallback=false
+        @Volatile var callCancelled=false
         @Volatile var connectionEventsObserved=false
     }
     private val diagnosticSequence=java.util.concurrent.atomic.AtomicLong(0L)
@@ -87,6 +88,7 @@ internal object PlanRMediaTransport {
             val events = marker?.connections
             if(events!=null)marker?.connectionEventsObserved=true
             if(events==null)okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
+                override fun callFailed(call: Call, ioe: java.io.IOException) { marker?.callCancelled = call.isCanceled() }
                 override fun dnsStart(call:Call,domainName:String)=events.dnsStarted()
                 override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy)=events.connectStarted()
                 override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?)=events.connectCompleted()
@@ -193,6 +195,20 @@ internal object PlanRMediaTransport {
         private var bytes=0L
         private var eof=false
         private var failed=false
+        private var failureKind = "UNCLASSIFIED"
+        private fun recordFailure(error: Exception) {
+            if (failed) return
+            failed = true
+            failureKind = generateSequence(error as Throwable?) { it.cause }.take(8).mapNotNull {
+                when (it) {
+                    is java.net.SocketTimeoutException -> "SOCKET_TIMEOUT"
+                    is java.io.InterruptedIOException, is InterruptedException -> "INTERRUPTED_IO"
+                    is HttpDataSource.InvalidResponseCodeException -> "HTTP_${it.responseCode / 100}XX"
+                    is java.util.concurrent.CancellationException -> "CANCELLED_TASK"
+                    else -> null
+                }
+            }.firstOrNull() ?: "OTHER"
+        }
         private var responseRecorded=false
         override fun addTransferListener(listener:TransferListener){
             if(listener !in listeners){listeners.add(listener);source?.addTransferListener(listener)}
@@ -201,7 +217,7 @@ internal object PlanRMediaTransport {
             check(source==null)
             lastResponseCode = -1
             trial=session.trial()
-            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;responseRecorded=false
+            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
             val profile=trial?.profile?:PlanRProductionProfile.STANDARD
             val pools = scopedPools()
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
@@ -274,7 +290,7 @@ internal object PlanRMediaTransport {
                 lastResponseCode = planRResponseCode()
                 return expected
             }catch(error:Exception){
-                failed=true
+                recordFailure(error)
                 lastResponseCode = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                     ?: planRResponseCode()
                 throw error
@@ -286,7 +302,7 @@ internal object PlanRMediaTransport {
                 if(count>0){if(first<0)first=SystemClock.elapsedRealtime()-started;bytes+=count}
                 else if(count==C.RESULT_END_OF_INPUT)eof=true
                 return count
-            }catch(error:Exception){failed=true;throw error}
+            }catch(error:Exception){recordFailure(error);throw error}
         }
         override fun getUri():Uri?=source?.uri
         override fun getResponseHeaders():Map<String,List<String>> = source?.responseHeaders.orEmpty()
@@ -299,7 +315,7 @@ internal object PlanRMediaTransport {
                 owner?.close()
                 retired = true
             } catch (error: Exception) {
-                failed = true
+                recordFailure(error)
                 throw error
             } finally {
                 // Record exactly once even if close throws. Native retirement
@@ -315,13 +331,14 @@ internal object PlanRMediaTransport {
                 val complete=eof||expected>=0&&bytes==expected
                 if (!responseRecorded) {
                 responseRecorded=true
-                observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback)
+                val reason = if (marker.callCancelled && failureKind != "SOCKET_TIMEOUT") "CANCELLED_CALL" else failureKind
+                observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback,reason)
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
                     if (failed || sequence <= 16L || sequence % 16L == 0L)
                         android.util.Log.i("PitwallPlanS", "S_NETWORK_RESPONSE protocol=${marker.protocol} " +
-                            "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed fallbackRoute=${marker.fallback} " +
+                            "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed failureKind=${if(failed) reason else "NONE"} fallbackRoute=${marker.fallback} " +
                             "sample=ONE_IN_SIXTEEN_AFTER_INITIAL")
                 }
                 }
