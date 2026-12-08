@@ -92,3 +92,7 @@ U-00 through U-31 are accounted for by the crosswalk above (each U is explicitly
 The first JVM run identified an identity-equality assertion in the new flag projection test. It was corrected to compare all semantic fields and exercise nonempty red/green, resumption, safety car, restriction and chequered projections; the entire focused suite then passed. No runtime behavior was changed to bypass an assertion.
 
 The candidate workflow uses the successful full reference run 48053665440 (build **1140**, distinct from the physical comparison baseline 1142) for independently verified, unchanged fixture/Swappy inputs only. All four application Rust libraries and the APK/test harness are built from current source. The focused candidate is **not** full release qualification; no physical test or measured CPU/latency claim is made.
+
+### Additional validation and first candidate attempt
+
+After dispatching build 1148 from 13fb3be3, the full local JVM suite at that exact source also passed: **1,626 tests / 314 classes, zero failures/errors/skips**. Actions completed current-source Rust builds for all four Android ABIs and host regression jobs. The fixture job was cancelled at its 12-minute limit while Ubuntu's apt mirror was still timing out fetching FFmpeg dependencies, before fixture verification or APK assembly. The corrective workflow change uses the repository's already-tested checksum-pinned FFmpeg cache, preserves all fixture/native/APK verification, and changes no runtime source.

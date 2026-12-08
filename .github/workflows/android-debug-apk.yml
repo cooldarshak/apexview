@@ -4455,6 +4455,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Restore verified FFmpeg distribution archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-ffmpeg-cache
+          key: pitwall-ffmpeg-static-v1-${{ runner.os }}-${{ runner.arch }}-fce424851b0a982bdd4ac4e96f0e7b32cf29de999e54500676d41ad175ed0c79
+      - name: Prepare bounded checksum-pinned FFmpeg tools
+        timeout-minutes: 8
+        run: bash scripts/ci_ffmpeg.sh
       - name: Verify exact prior signed baseline and independent marked fixture bytes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -4462,10 +4470,6 @@ jobs:
           STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
           python3 scripts/plan_v_phone_apk.py prepare "$RUNNER_TEMP/plan-v-candidate"
       - uses: actions/upload-artifact@v4
         with:
