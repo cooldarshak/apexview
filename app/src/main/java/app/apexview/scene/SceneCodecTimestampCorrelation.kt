@@ -17,6 +17,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     }
     @Volatile var active = false
     private var surfaceOwner: Any? = null
+    private var lateMatchListener: ((Long) -> Unit)? = null
     private val pipelineHealth = ScenePipelineHealth()
     private var pipelineRevision = 0L
     private var epochStartedNs = Long.MIN_VALUE
@@ -44,7 +45,8 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
 
     // The Media3 application looper installs the actual decoder output surface.
     // A retired renderer's GL callbacks must not reset or consume a newer surface's data.
-    @Synchronized fun attach(owner: Any) {
+    @Synchronized fun attach(owner: Any, onLateMatch: ((Long) -> Unit)? = null) {
+        lateMatchListener = onLateMatch
         if (surfaceOwner === owner && active) return
         reset()
         surfaceOwner = owner
@@ -57,6 +59,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     @Synchronized fun shutdown() {
         active = false
         surfaceOwner = null
+        lateMatchListener = null
         reset()
     }
     @Synchronized fun reset(owner: Any?) {
@@ -183,6 +186,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
             recordMatch(timestamp, ptsNs, plannedNs, callbackNs, latchedAtNs, formatId)
             if (lastObservedLatchNs == latchedAtNs) lastMatchedTimestamp = timestamp
             lateMatched++
+            lateMatchListener?.invoke(latchedAtNs)
             return
         }
         if (candidateCount > 1) ambiguous++

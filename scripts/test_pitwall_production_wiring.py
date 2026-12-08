@@ -45,7 +45,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('PreparedTransfer.QUEUED_NATIVE_UNIT -> "COLD_QUEUED_NATIVE_UNIT_TRANSFER"',session)
         self.assertIn('PreparedTransfer.VALIDATED_PARENT -> "COLD_VALIDATED_PARENT_TRANSFER"',session)
         self.assertNotIn('"COLD_NATIVE_PREFIX_TRANSFER"',session)
-        self.assertIn("noteProgressiveFirstRenderedFrame(renderTimeMs)",contents("app/src/main/java/app/apexview/FeedPlayer.kt"))
+        self.assertIn("noteProgressiveFirstRenderedFrame(renderTimeMs, eventTime.eventPlaybackPositionMs)",contents("app/src/main/java/app/apexview/FeedPlayer.kt"))
         self.assertIn("match_timing(&metadata(a)", native)
     def test_screenshot_independent_native_prefix_unit_never_publishes_incomplete_parent(self):
         base = "app/src/main/java/app/apexview/tiled/"

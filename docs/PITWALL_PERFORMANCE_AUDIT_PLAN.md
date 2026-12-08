@@ -6951,3 +6951,18 @@ real sampled source identity under rapid transitions, protected rolling codec
 identity, paused-frame delivery and physical acceptance remain open. This is
 not closure of the remaining S-01–38 or SF-01–29 requirements, nor of any of
 the 11 screenshot acceptance rows.
+
+The next source batch retains only current archive-format/current media-period
+first-frame callbacks as Plan S timing evidence, and admits a cold progressive
+render event only when its Media3 event position belongs to the prepared
+segment. The renderer requests a redraw when a matching metadata callback
+arrives after the latch, including a paused picture. The descriptor tests now
+exercise the ordered-label and crop mapping for all 64 combinations of one to
+eight before/after feeds. This is synthetic geometry coverage, not actual
+codec, route or physical transition coverage.
+
+Local evidence: the prior atlas commit 629da5eb passed 546 Python tests and
+1,547 JVM test cases (1,466 passed, 81 skipped), and the pinned Rust host suite
+passed 138 tests. This follow-up passed 546 Python tests and 37 selected JVM
+tests. GitHub Actions repair run 1131 (47987715212) targets 629da5eb only.
+The full final-revision JVM suite and Android/physical evidence remain separate.

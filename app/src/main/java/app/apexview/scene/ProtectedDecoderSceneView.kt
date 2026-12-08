@@ -156,6 +156,24 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             "owner=Media3 physicalQueueDepth=NOT_MEASURED")
     }
 
+    private fun attachCodecCorrelation(correlation: SceneCodecTimestampCorrelation, surface: Surface) {
+        val lifetime = inputGeneration
+        correlation.attach(surface) { latchNs ->
+            // A paused video may produce no later notification. Reconsider the
+            // already latched picture when its matching metadata arrives.
+            gl.post {
+                guarded(lifetime) {
+                    val formatId = renderScene?.codecFormatId ?: return@guarded
+                    if (codecCorrelation === correlation && input === surface &&
+                        outputReadiness.matches(renderEpoch) &&
+                        correlation.matchesFrameFormat(surface, latchNs, formatId)) {
+                        scheduleVideoFrame()
+                    }
+                }
+            }
+        }
+    }
+
     private fun attachDecoderInput(surface: Surface, epoch: Long) {
         if (released || failed || input !== surface || inputGeneration != epoch ||
             !surfaceLifetime.matches(epoch) || !surface.isValid ||
@@ -166,7 +184,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         owner.setVideoSurface(surface)
         attachedCodecPlayer = owner
         attachedCodecSurface = surface
-        codecCorrelation?.attach(surface)
+        codecCorrelation?.let { attachCodecCorrelation(it, surface) }
         Log.i("ApexviewSingleDecoder", "SCENE_CODEC_INPUT_ATTACH " +
             "renderer=SurfaceView protected=$protectedOutput surfaceId=${System.identityHashCode(surface)} " +
             "inputEpoch=$epoch owner=Media3")
@@ -344,7 +362,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         if (codecCorrelation !== correlation) {
             attachedCodecSurface?.let { codecCorrelation?.detach(it) }
             codecCorrelation = correlation
-            attachedCodecSurface?.let { correlation?.attach(it) }
+            attachedCodecSurface?.let { surface -> correlation?.let { attachCodecCorrelation(it, surface) } }
         }
         val changed = scene != nextScene
         val firstBinding = scene == null

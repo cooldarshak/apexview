@@ -8,6 +8,12 @@ class PlanSTransitionEvidenceTest {
         assertNull(PlanSTransitionEvidence.codecLatency(100,200,150,false))
         assertEquals(50L,PlanSTransitionEvidence.codecLatency(100,200,150,true))
     }
+    @Test fun staleArchivePeriodAndFormatCannotQualifyFirstFrame() {
+        assertTrue(PlanSTransitionEvidence.archiveFrameMatches("archive-grid-2", "archive-grid-2", true))
+        assertFalse(PlanSTransitionEvidence.archiveFrameMatches("archive-grid-2", "archive-grid-1", true))
+        assertFalse(PlanSTransitionEvidence.archiveFrameMatches("archive-grid-2", null, true))
+        assertFalse(PlanSTransitionEvidence.archiveFrameMatches("archive-grid-2", "archive-grid-2", false))
+    }
     @Test fun seekPositionRequiresNewCallbackAndConsistentTimeline() {
         assertEquals("NO_NEW_CODEC_CALLBACK",PlanSTransitionEvidence.seekPositionStatus(1000,1000,null))
         assertEquals("POSITION_UNAVAILABLE",PlanSTransitionEvidence.seekPositionStatus(1000,-1,100))

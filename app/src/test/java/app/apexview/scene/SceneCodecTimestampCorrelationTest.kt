@@ -43,6 +43,26 @@ class SceneCodecTimestampCorrelationTest {
         assertNull(timing.frameIdentity(owner, 2200000L))
     }
 
+    @Test fun lateMatchNotifiesOnlyTheAttachedOwner() {
+        val oldOwner = Any()
+        val newOwner = Any()
+        val oldMatches = mutableListOf<Long>()
+        val newMatches = mutableListOf<Long>()
+        val timing = SceneCodecTimestampCorrelation { 0L }
+        timing.attach(oldOwner) { oldMatches.add(it) }
+        timing.onTextureLatched(oldOwner, 1000000L, 1200000L)
+        timing.attach(newOwner) { newMatches.add(it) }
+        timing.onCodecFrame(1000L, 1000000L, 1300000L, "archive-grid-1")
+        assertTrue(oldMatches.isEmpty())
+        assertTrue(newMatches.isEmpty())
+        timing.onTextureLatched(newOwner, 2000000L, 2200000L)
+        timing.onCodecFrame(2000L, 2000000L, 2300000L, "archive-grid-2")
+        assertEquals(listOf(2200000L), newMatches)
+        timing.detach(newOwner)
+        timing.onCodecFrame(3000L, 3000000L, 3300000L)
+        assertEquals(listOf(2200000L), newMatches)
+    }
+
     @Test fun correlatesCodecPtsToLatchAndEglSubmissionOnly() {
         val timing = SceneCodecTimestampCorrelation { 0L }.apply { active = true }
         timing.onCodecFrame(1_000_000, 1_001_000_000, 1_000_000_000)

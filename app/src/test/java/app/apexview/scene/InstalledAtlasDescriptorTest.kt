@@ -40,6 +40,35 @@ class InstalledAtlasDescriptorTest {
         assertEquals(50.0, scene.sourceFrameRate, 0.0)
     }
 
+    @Test fun allFeedCountTransitionsKeepOrderedSourceIdentityAndValidCrops() {
+        val owner = Any()
+        fun descriptor(labels: List<String>): InstalledAtlasDescriptor {
+            val rects = labels.indices.map { VideoSourceRect(it * 320, 0, 320, 180) }
+            return InstalledAtlasDescriptor(owner, labels, labels.size * 320, 180,
+                labels.size * 320, 184, labels.size, 320, 184, 320, 180, rects, 50.0)
+        }
+        for (beforeCount in 1..8) for (afterCount in 1..8) {
+            val before = descriptor((0 until beforeCount).map { "feed-$it" })
+            val afterLabels = (0 until afterCount).map { "feed-$it" }.reversed()
+            val after = descriptor(afterLabels)
+            val windows = afterLabels.sorted().mapIndexed { id, label ->
+                VideoWindow(id, after.sourceLabels.indexOf(label), id * 40f, 0f, 40f, 30f, id.toFloat())
+            }
+            val scene = after.scene(320f, 180f, windows)
+            assertFalse(before.scene(320f, 180f, emptyList()).sameEncodedAtlasAs(scene))
+            val quads = scene.quads()
+            assertEquals(afterCount, quads.size)
+            windows.zip(quads).forEach { (window, quad) ->
+                assertEquals(window.id, quad.id)
+                assertEquals(afterLabels.sorted()[window.id], after.sourceLabels[window.source])
+                val crop = after.sourceRects[window.source]
+                val u = quad.texture.filterIndexed { index, _ -> index % 2 == 0 }
+                assertTrue(u.all { it >= crop.x.toFloat() / scene.atlasWidth &&
+                    it <= (crop.x + crop.width).toFloat() / scene.atlasWidth })
+            }
+        }
+    }
+
     private fun atlas(owner: Any, labels: List<String>, crops: List<VideoSourceRect> = emptyList()) =
         InstalledAtlasDescriptor(owner, labels, 1936, 540, 1952, 544, 2,
             976, 544, 960, 540, crops, 50.0)

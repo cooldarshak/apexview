@@ -115,8 +115,17 @@ internal class HevcArchiveVodSession(
     private val coldPrepared=java.util.concurrent.atomic.AtomicReference<ProgressiveCmafLocalRead?>()
     private data class ColdFrameProof(val epoch:Long,val number:Int,val evidence:ProgressiveFirstFrameEvidence)
     @Volatile private var coldFrameProof:ColdFrameProof?=null
-    internal fun noteProgressiveFirstRenderedFrame(at:Long){
-        coldFrameProof?.takeIf{!closed && it.epoch==productionEpoch}?.evidence?.rendered(at)
+    internal fun noteProgressiveFirstRenderedFrame(at: Long, eventPositionMs: Long) {
+        // Segment membership uses the Media3 event timeline, separately from
+        // exact decoded PTS and physical presentation. Unknown positions
+        // cannot establish the early-render result for this parent.
+        if (eventPositionMs < 0 || eventPositionMs > Long.MAX_VALUE / 1000L) return
+        val positionUs = eventPositionMs * 1000L
+        coldFrameProof?.takeIf {
+            val group = groups[it.number]
+            !closed && it.epoch == productionEpoch &&
+                positionUs >= group.startUs && positionUs < group.startUs + group.durationUs
+        }?.evidence?.rendered(at)
     }
     private fun coldReady(number:Int,epoch:Long):Boolean=
         coldPrepared.get()?.let{it.number==number && it.epoch==epoch && it.ready}==true

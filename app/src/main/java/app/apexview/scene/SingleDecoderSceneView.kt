@@ -169,6 +169,24 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             "owner=Media3 physicalQueueDepth=NOT_MEASURED")
     }
 
+    private fun attachCodecCorrelation(correlation: SceneCodecTimestampCorrelation, surface: Surface) {
+        val lifetime = inputGeneration
+        correlation.attach(surface) { latchNs ->
+            // A paused video may produce no later notification. Reconsider the
+            // already latched picture when its matching metadata arrives.
+            gl.post {
+                guarded(lifetime) {
+                    val formatId = renderScene?.codecFormatId ?: return@guarded
+                    if (codecCorrelation === correlation && input === surface &&
+                        outputReadiness.matches(renderEpoch) &&
+                        correlation.matchesFrameFormat(surface, latchNs, formatId)) {
+                        scheduleDisplayFrame()
+                    }
+                }
+            }
+        }
+    }
+
     private fun attachDecoderInput(surface: Surface, epoch: Long) {
         if (released || failed || input !== surface || inputGeneration != epoch ||
             !surfaceLifetime.matches(epoch) || !surface.isValid ||
@@ -179,7 +197,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         owner.setVideoSurface(surface)
         attachedCodecPlayer = owner
         attachedCodecSurface = surface
-        codecCorrelation?.attach(surface)
+        codecCorrelation?.let { attachCodecCorrelation(it, surface) }
         Log.i("ApexviewSingleDecoder", "SCENE_CODEC_INPUT_ATTACH " +
             "renderer=TextureView surfaceId=${System.identityHashCode(surface)} " +
             "inputEpoch=$epoch owner=Media3")
@@ -610,7 +628,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (codecCorrelation !== correlation) {
             attachedCodecSurface?.let { codecCorrelation?.detach(it) }
             codecCorrelation = correlation
-            attachedCodecSurface?.let { correlation?.attach(it) }
+            attachedCodecSurface?.let { surface -> correlation?.let { attachCodecCorrelation(it, surface) } }
         }
         val normalizedSpeed = speed.takeIf { it.isFinite() && it > 0f } ?: 1f
         val speedChanged = playbackSpeed != normalizedSpeed

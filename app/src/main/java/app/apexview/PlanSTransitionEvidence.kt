@@ -6,6 +6,10 @@ internal object PlanSTransitionEvidence {
         if (changedOwnerOrSerial && intentMs >= 0 && callbackMs in intentMs..observedMs)
             callbackMs - intentMs else null
 
+    /** Rendered-first-frame events for a retired period are not evidence for a newly installed session. */
+    fun archiveFrameMatches(expectedFormatId: String, currentFormatId: String?, samePeriod: Boolean): Boolean =
+        samePeriod && currentFormatId == expectedFormatId
+
     // A codec event position is Media3 timeline evidence, not decoded PTS or screen scanout.
     // Account for advancement at the benchmark's fixed 1x speed.
     fun seekPositionStatus(targetMs: Long, eventPositionMs: Long, callbackLatencyMs: Long?): String {

@@ -1035,16 +1035,22 @@ class FeedPlayer(
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
                 firstFrameRendered = true
-                planRFirstFrameSerial++
-                planRFirstFrameAtMs=renderTimeMs
-                planRFirstFrameMediaPositionMs=eventTime.eventPlaybackPositionMs
+                val archive = archiveVodSession
+                val qualifiedArchiveCallback = archive == null || PlanSTransitionEvidence.archiveFrameMatches(
+                    archive.codecFormatId, player.videoFormat?.id,
+                    eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)
+                if (qualifiedArchiveCallback) {
+                    planRFirstFrameSerial++
+                    planRFirstFrameAtMs = renderTimeMs
+                    planRFirstFrameMediaPositionMs = eventTime.eventPlaybackPositionMs
+                }
                 if (DiagnosticLogs.recording) {
                     android.os.Trace.beginSection("PitwallPlanS:CodecFirstFrame")
                     android.os.Trace.endSection()
                 }
                 fit.fastStart = false
                 val seekAt = pendingSeekAtMs
-                if (seekAt != null && renderTimeMs >= seekAt) {
+                if (qualifiedArchiveCallback && seekAt != null && renderTimeMs >= seekAt) {
                     playbackEvent("seek-rendered", "seek=$seekSequence elapsedMs=${renderTimeMs - seekAt} " +
                         "targetMs=$pendingSeekTargetMs positionMs=${eventTime.currentPlaybackPositionMs} " +
                         "eventPositionMs=${eventTime.eventPlaybackPositionMs} readyElapsedMs=${pendingSeekReadyAtMs?.minus(seekAt) ?: -1} " +
@@ -1053,15 +1059,19 @@ class FeedPlayer(
                     pendingSeekReadyAtMs = null
                 }
                 archiveStartupAtMs?.let { started ->
-                    if (archiveVodSession != null && renderTimeMs >= started) {
-                        playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
-                            "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
-                        archiveVodSession?.startupStage("DECODER_FIRST_FRAME")
-                        archiveVodSession?.noteProgressiveFirstRenderedFrame(renderTimeMs)
-                        archiveReuseCandidateRevision?.let { before ->
-                            val unchanged = before == decoderReleaseRevision.value && activeVideoDecoderCount == 1
-                            playbackEvent("archive-decoder-handoff", "generation=$archiveStartupSequence lifecycleUnchanged=$unchanged " +
-                                "scope=MEDIA3_CALLBACKS_NOT_PHYSICAL_PRESENTATION")
+                    if (archive != null && renderTimeMs >= started) {
+                        if (qualifiedArchiveCallback) {
+                            playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
+                                "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
+                            archive.startupStage("DECODER_FIRST_FRAME")
+                            archive.noteProgressiveFirstRenderedFrame(renderTimeMs, eventTime.eventPlaybackPositionMs)
+                            archiveReuseCandidateRevision?.let { before ->
+                                val unchanged = before == decoderReleaseRevision.value && activeVideoDecoderCount == 1
+                                playbackEvent("archive-decoder-handoff", "generation=$archiveStartupSequence lifecycleUnchanged=$unchanged " +
+                                    "scope=MEDIA3_CALLBACKS_NOT_PHYSICAL_PRESENTATION")
+                            }
+                        } else {
+                            playbackEvent("archive-startup-render-unqualified", "generation=$archiveStartupSequence reason=FORMAT_OR_PERIOD_MISMATCH")
                         }
                         archiveReuseCandidateRevision = null
                         archiveVodSession?.finishPreparedHandoff()
