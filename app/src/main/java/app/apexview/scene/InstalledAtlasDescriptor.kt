@@ -18,6 +18,7 @@ internal class InstalledAtlasDescriptor(
     val sourceDisplayHeight: Int,
     rects: List<VideoSourceRect>,
     val frameRate: Double,
+    val codecFormatId: String? = null,
 ) {
     val generation: Long = nextGeneration.incrementAndGet()
     val sourceLabels: List<String> = Collections.unmodifiableList(ArrayList(labels))
@@ -26,7 +27,7 @@ internal class InstalledAtlasDescriptor(
     fun scene(width: Float, height: Float, windows: List<VideoWindow>): VideoScene =
         VideoScene(width, height, displayWidth, displayHeight, sourceLabels.size, windows,
             columns, sourceCodedWidth, sourceCodedHeight, sourceDisplayWidth, sourceDisplayHeight,
-            sourceRects, frameRate, atlasGeneration = generation)
+            sourceRects, frameRate, atlasGeneration = generation, codecFormatId = codecFormatId)
 
     private companion object {
         val nextGeneration = AtomicLong()

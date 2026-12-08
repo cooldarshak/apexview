@@ -176,6 +176,16 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
             for artifact in ("apexview-custom-debug-apk","pitwall-benchmark-target-apk","pitwall-macrobenchmark-instrumentation","apexview-hevc-single-decoder-instrumentation"):
                 self.assertNotIn("name: "+artifact+"\n",jobs[name])
 
+    def test_repair_dispatch_skips_research_workers_and_research_gate(self):
+        wf = (ROOT / ".github/workflows/android-debug-apk.yml").read_text()
+        for job in ("rust_feed_matrix", "rust_feed_report"):
+            header = wf.split("\n  " + job + ":\n", 1)[1].split("\n    runs-on:", 1)[0]
+            self.assertIn("inputs.rust_research_tier != 'repair'", header)
+        gate = wf.split("- name: Require requested Rust feed proof", 1)[1].split("- name:", 1)[0]
+        self.assertIn("inputs.rust_research_tier != 'repair'", gate)
+        self.assertIn('test "$RUST_FEED_RESULT" = success', gate)
+        self.assertIn('test "$RUST_REPORT_RESULT" = success', gate)
+
     def test_archive_budget_reuses_verified_fragment_without_duplicate_local(self):
         # Regression for Build 855: duplicate ByteArray/Long outputBytes locals.
         import re

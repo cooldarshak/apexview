@@ -143,6 +143,7 @@ internal class HevcArchiveVodSession(
     // duplicate parsed reports. SourceInitialization is the last-reader owner.
     private val sourceInputs = inputs.map { SourceInput(it.label, it.playlist, it.format, it.initializationMap) }
     private val atlasDiagnosticSession = nextAtlasDiagnosticSession.incrementAndGet()
+    internal val codecFormatId: String = ClearAtlasCodecIdentity.representationId(atlasDiagnosticSession)
     private var fillerDiagnosticAttempted = false // serialized archive producer
     private var lastRapEvidenceMs = Long.MIN_VALUE // serialized archive producer
     private val nativeClear = NativeClearArchiveBridge(requireNativeOutput = requireNativeOutput && sourceInputs.size > 1)
@@ -1885,7 +1886,7 @@ internal class HevcArchiveVodSession(
         val bytes = """<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT${duration}S"$epoch>
 <Period id="archive-grid" start="PT0S" duration="PT${duration}S"><AdaptationSet contentType="video" mimeType="video/mp4" segmentAlignment="true">
-<Representation id="${ClearAtlasCodecIdentity.representationId(atlasDiagnosticSession)}" codecs="hvc1" width="$width" height="$height" bandwidth="${sourceInputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
+<Representation id="${codecFormatId}" codecs="hvc1" width="$width" height="$height" bandwidth="${sourceInputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
 <SegmentList timescale="$timescale" presentationTimeOffset="$pto" startNumber="0"><Initialization sourceURL="init.mp4"/><SegmentTimeline>$timeline</SegmentTimeline>$urls</SegmentList>
 </Representation></AdaptationSet></Period></MPD>""".toByteArray()
         return HeapFragmentLease.take(bytes).also { manifestBacking = it }

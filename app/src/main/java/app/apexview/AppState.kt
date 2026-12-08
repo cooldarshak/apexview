@@ -10071,10 +10071,15 @@ class AppState(
             protectedRollingSceneActive->if(isLive)"PROTECTED_LIVE" else "PROTECTED_REPLAY"
             else->if(isLive)"DIRECT_LIVE" else "DIRECT_REPLAY"
         }
-        val presentation=if(route=="CLEAR_FINITE")owner?.planSPresentation() else null
+        val installedAtlas = owner?.let(::installedAtlasFor)
+        val presentation = if (route == "CLEAR_FINITE") owner?.planSPresentation()?.takeIf {
+            installedAtlas?.codecFormatId != null && it.identity.formatId == installedAtlas.codecFormatId
+        } else null
         return JSONObject().put("route",route).put("positionMs",castFramePositionMs)
             .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
-            .put("installedAtlasGeneration", owner?.let(::installedAtlasFor)?.generation ?: JSONObject.NULL)
+            .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
+            .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
+            .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)
             .put("playing",playing).put("live",isLive).put("feedCount",tiles.size)
             .put("map",mapMode.name).put("tower",towerOpen).put("decoderMode",decoderMode.name)
             .put("preparing",planRPreparationActive).put("hostGeneration",planRHostGeneration)

@@ -1657,7 +1657,7 @@ jobs:
   rust_feed_matrix:
     name: Rust feeds ${{ matrix.id }}
     needs: [build, g0_critical]
-    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (!inputs.resume_run_id && (inputs.rust_research_tier != 'repair' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.build.result == 'success' && needs.g0_critical.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.rust_research_tier == 'exhaustive' && 120 || 90 }}
     strategy:
@@ -1738,7 +1738,7 @@ jobs:
 
   rust_feed_report:
     needs: [build, g0_critical, rust_feed_matrix]
-    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !inputs.resume_run_id && (needs.g0_critical.result == 'success' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') && (always() && !inputs.resume_run_id && (needs.g0_critical.result == 'success' && inputs.rust_research_tier != 'repair' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && needs.build.result == 'success')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2535,7 +2535,7 @@ jobs:
           test "$DEEP_RESULT" = success
           test "$THERMAL_RESULT" = success
       - name: Require requested Rust feed proof
-        if: ${{ inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true }}
+        if: ${{ inputs.rust_research_tier != 'repair' && inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true }}
         env:
           RUST_FEED_RESULT: ${{ needs.rust_feed_matrix.result }}
           RUST_REPORT_RESULT: ${{ needs.rust_feed_report.result }}

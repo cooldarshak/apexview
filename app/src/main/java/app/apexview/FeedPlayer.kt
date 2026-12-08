@@ -279,7 +279,7 @@ class FeedPlayer(
             session.codedHeight, session.atlasColumns, session.sourceCodedWidth,
             session.sourceCodedHeight, session.sourceDisplayWidth, session.sourceDisplayHeight,
             session.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
-            session.frameRate,
+            session.frameRate, session.codecFormatId,
         )
     private var archiveSelectedAudioUri: Uri? = null
     private var archiveAudioChildren: List<Uri> = emptyList()
@@ -738,7 +738,7 @@ class FeedPlayer(
                 presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?
             ) {
                 val now = System.nanoTime()
-                sceneCodecCorrelation.onCodecFrame(presentationTimeUs, releaseTimeNs, now)
+                sceneCodecCorrelation.onCodecFrame(presentationTimeUs, releaseTimeNs, now, format.id)
                 if (!DiagnosticLogs.recording) return
                 codecReleaseTiming.record(presentationTimeUs, releaseTimeNs, now)
                 if (Trace.isEnabled()) {

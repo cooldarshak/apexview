@@ -363,7 +363,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         )
         self.assertLess(
             rolling.index("showProtectedCompositionPresentation(host, selectedTiles,"),
-            rolling.index("protectedRollingScene = ProtectedRollingScene(labels.toList(), scene)")
+            rolling.index("protectedRollingScene = installedRollingScene(host.feed, labels, scene)")
         )
         self.assertIn("check(protectedCompositionHost === host)", rolling)
         self.assertIn("F1_SCENE_UI_ACTIVATED", rolling)
@@ -422,7 +422,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         live = live[-1]
         self.assertLess(
             live.index("showProtectedCompositionPresentation(host, selectedTiles, audioTile,"),
-            live.index("protectedRollingScene = ProtectedRollingScene(labels.toList(), layout)")
+            live.index("protectedRollingScene = installedRollingScene(host.feed, labels, layout)")
         )
         self.assertIn("F1_SCENE_UI_ACTIVATED path=PROTECTED_LIVE", live)
         self.assertIn("F1_SCENE_UI_ACTIVATED path=PROTECTED_ARCHIVE", app)

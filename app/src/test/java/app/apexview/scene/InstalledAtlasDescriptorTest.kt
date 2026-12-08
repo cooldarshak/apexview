@@ -18,7 +18,7 @@ class InstalledAtlasDescriptorTest {
         assertSame(old.owner, replacement.owner)
         assertTrue(replacement.generation > old.generation)
         assertFalse(before == after)
-        assertTrue(before.sameEncodedAtlasAs(after))
+        assertFalse(before.sameEncodedAtlasAs(after))
         assertEquals(1, replacement.sourceLabels.indexOf("main"))
         assertEquals(after.atlasGeneration, after.copy(width = 120f).atlasGeneration)
     }

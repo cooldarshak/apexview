@@ -25,6 +25,24 @@ class SceneCodecTimestampCorrelationTest {
         assertFalse(correlation.recordPresentation(owner,identity,6L,2_200_000L))
     }
 
+    @Test fun frameIdentityRetainsCodecFormatAcrossReorderedCallbacks() {
+        val owner = Any()
+        val timing = SceneCodecTimestampCorrelation { 0L }
+        timing.attach(owner)
+        timing.onCodecFrame(1000L, 1100000L, 900000L, "archive-grid-1")
+        timing.onTextureLatched(owner, 1100000L, 1200000L)
+        assertEquals("archive-grid-1", timing.frameIdentity(owner, 1200000L)?.formatId)
+        assertTrue(timing.matchesFrameFormat(owner, 1200000L, "archive-grid-1"))
+        assertFalse(timing.matchesFrameFormat(owner, 1200000L, "archive-grid-2"))
+        assertFalse(timing.matchesFrameFormat(Any(), 1200000L, "archive-grid-1"))
+        timing.onTextureLatched(owner, 2100000L, 2200000L)
+        assertNull(timing.frameIdentity(owner, 2200000L))
+        timing.onCodecFrame(2000L, 2100000L, 2300000L, "archive-grid-2")
+        assertEquals("archive-grid-2", timing.frameIdentity(owner, 2200000L)?.formatId)
+        timing.reset(owner)
+        assertNull(timing.frameIdentity(owner, 2200000L))
+    }
+
     @Test fun correlatesCodecPtsToLatchAndEglSubmissionOnly() {
         val timing = SceneCodecTimestampCorrelation { 0L }.apply { active = true }
         timing.onCodecFrame(1_000_000, 1_001_000_000, 1_000_000_000)

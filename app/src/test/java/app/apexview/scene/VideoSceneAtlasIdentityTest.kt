@@ -29,6 +29,13 @@ class VideoSceneAtlasIdentityTest {
         assertTrue(dragged.sameEncodedAtlasAs(tv))
     }
 
+    @Test fun equalGeometryWithNewAtlasGenerationRequiresFreshFrame() {
+        val initial = scene().copy(atlasGeneration = 1, codecFormatId = "archive-grid-1")
+        assertFalse(initial.sameEncodedAtlasAs(initial.copy(atlasGeneration = 2)))
+        assertFalse(initial.sameEncodedAtlasAs(initial.copy(codecFormatId = "archive-grid-2")))
+        assertTrue(initial.sameEncodedAtlasAs(initial.copy(width = 2400f)))
+    }
+
     @Test fun newInputCropsMustWaitForFreshCodecFrame() {
         val initial = scene()
         val newRects = listOf(

@@ -132,6 +132,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private var player: ExoPlayer? = null
     @Volatile private var playbackSpeed = 1f
     @Volatile private var scene: VideoScene? = null
+    // GL owns the model paired with renderEpoch. UI binds only request a new model.
+    private var renderScene: VideoScene? = null
     @Volatile private var released = false
     @Volatile private var input: Surface? = null
 
@@ -380,6 +382,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             val bindingEpoch = outputReadiness.generation()
             gl.post { guarded(lifetime) {
             if (!outputReadiness.matches(bindingEpoch)) return@guarded
+                renderScene = nextScene
             if (invalidatedEpoch != null) {
                 renderEpoch = invalidatedEpoch
                 cadenceGate.reset()
@@ -489,6 +492,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         }
         graphicsLifetime = lifetime
         renderEpoch = readinessEpoch
+        renderScene = scene
         frameRateOutput = output
         val acquired = SceneEglDisplays.acquire()
         displayLease = acquired
@@ -707,19 +711,21 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
     private fun drawCurrentOutput(): SurfaceFrameTiming? {
         val surfaceEpoch = renderEpoch
         if (!outputReadiness.matches(surfaceEpoch)) return null
-        val model = scene ?: return null
+        val model = renderScene ?: return null
         if (window == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, window, window, contextGl)) return null
         val drawStartNs = System.nanoTime()
         GLES20.glViewport(0, 0, outputWidth, outputHeight)
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val independent = asyncInput
+        val syncEligible = hasFrame && independent == null && eligibleAtlasFrame(model, lastSyncLatchNs)
         val sampledAt = if (!hasFrame) 0L else if (independent != null) {
-            independent.trySample(transform) { drawVideoGl(model) }?:run{latchContended=true;return null}
+            independent.trySample(transform, { latch -> eligibleAtlasFrame(model, latch) }) { drawVideoGl(model) }?:run{latchContended=true;return null}
         } else {
-            drawVideoGl(model)
+            if (syncEligible) drawVideoGl(model)
             0L
         }
-        val submittedVideo = hasFrame && (independent == null || sampledAt > 0L)
+        if (!outputReadiness.matches(surfaceEpoch)) return null
+        val submittedVideo = hasFrame && (if (independent == null) syncEligible else sampledAt > 0L)
         // Only an authorized clear output window, with diagnostics explicitly
         // active, may request compositor timestamps. No protected sampling.
         if (!protectedOutput && (app.apexview.DiagnosticLogs.recording || onClearVideoPresentedForTest!=null) && !presentationAttempted) {
@@ -883,6 +889,12 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         }
         return SurfaceFrameTiming(swapStartedNs - drawStartNs,
             swapEndedNs - swapStartedNs, newAsyncVideo, submittedVideo)
+    }
+
+    private fun eligibleAtlasFrame(model: VideoScene, latchNs: Long): Boolean {
+        if (!outputReadiness.matches(renderEpoch)) return false
+        val expected = model.codecFormatId ?: return true
+        return codecCorrelation?.matchesFrameFormat(input, latchNs, expected) == true
     }
 
     private fun drawVideoGl(model: VideoScene) {

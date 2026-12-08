@@ -6927,3 +6927,27 @@ Added Kotlin regressions for conflicting freshness headers and lifetime cache co
 ### 2026-12-08 — Plan S native progressive decline attribution
 
 S-06/S-07: distinguish native extent, unsupported layout, protection, metadata, limit, capacity, timing and NAL rejections at the JNI delivery-unit boundary. Failure codes carry no lease, and successful descriptors retain their existing format. Kotlin records each decline category once per capture group. Existing validation and the complete-parent route are unchanged. The next consolidated run must rebuild Android Rust libraries and verify the JNI path. The exact decline in authorized media and render-before-parent acceptance still require a device run.
+
+### 2026-12-08 — Plan SF atlas generation and repair CI follow-up
+
+Source changes address part of SF-03/04, SF-14 and S-11/16/20. An installed
+clear archive descriptor carries the exact session-specific DASH representation
+ID. Codec frame metadata retains this ID in the bounded correlation ledger.
+The EGL renderers install their draw model on the GL looper for the matching
+readiness epoch, invalidate equal-geometry replacements, and check the latched
+frame's codec format when the descriptor supplies one. The independent latch
+checks that identity under the sampled-image lock. Compose geometry-only
+changes retain the existing epoch. The benchmark filters old-format EGL
+presentation evidence against the currently installed descriptor.
+
+Regression cases cover equal-geometry generation changes, reordered codec
+metadata and wrong surface/format identity. The repair dispatch explicitly
+skips the research matrix, report and research-only final requirement, while
+retaining the exact-source repair verifier and normal research requirements.
+Host wiring tests were updated for the installed rolling descriptor helper.
+
+Status: IMPLEMENTED_UNVERIFIED for the changed source paths. Android compile,
+real sampled source identity under rapid transitions, protected rolling codec
+identity, paused-frame delivery and physical acceptance remain open. This is
+not closure of the remaining S-01–38 or SF-01–29 requirements, nor of any of
+the 11 screenshot acceptance rows.

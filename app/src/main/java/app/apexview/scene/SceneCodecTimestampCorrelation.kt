@@ -82,6 +82,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     private val pts = LongArray(CAPACITY) { Long.MIN_VALUE }
     private val releases = LongArray(CAPACITY)
     private val callbacks = LongArray(CAPACITY)
+    private val formatIds = arrayOfNulls<String>(CAPACITY)
     private var next = 0L
     private var pendingLatch = 0L
     private var lastSubmittedLatchNs = 0L
@@ -107,16 +108,25 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     private val matchedLatchNs = LongArray(CAPACITY)
     private val matchedPtsUs = LongArray(CAPACITY)
     private val matchedCallbacksNs = LongArray(CAPACITY)
+    private val matchedFormatIds = arrayOfNulls<String>(CAPACITY)
     private var matchSequence = 0L
-    data class FrameIdentity(val generation:Long,val latchNs:Long,val ptsUs:Long,val callbackNs:Long)
+    data class FrameIdentity(val generation:Long,val latchNs:Long,val ptsUs:Long,val callbackNs:Long,val formatId:String? = null)
     data class Presented(val identity:FrameIdentity,val surfaceRevision:Long,val sequence:Long,val presentNs:Long)
     private var presented:Presented?=null
     private var presentationSequence=0L
+    @Synchronized fun matchesFrameFormat(owner: Any?, latchNs: Long, expectedFormatId: String): Boolean {
+        if (owner == null || owner !== surfaceOwner || !active || latchNs <= 0L || latchNs < epochStartedNs) return false
+        for (offset in 0 until minOf(matchSequence, CAPACITY.toLong()).toInt()) {
+            val slot = ((matchSequence - 1 - offset) % CAPACITY).toInt()
+            if (matchedLatchNs[slot] == latchNs) return matchedFormatIds[slot] == expectedFormatId
+        }
+        return false
+    }
     @Synchronized fun frameIdentity(owner:Any?,latchNs:Long):FrameIdentity? {
         if(owner==null||owner!==surfaceOwner||!active||latchNs<=0L||latchNs<epochStartedNs)return null
         for(i in 0 until minOf(matchSequence,CAPACITY.toLong()).toInt()){
             val slot=((matchSequence-1-i)%CAPACITY).toInt()
-            if(matchedLatchNs[slot]==latchNs)return FrameIdentity(presentationGeneration,latchNs,matchedPtsUs[slot],matchedCallbacksNs[slot])
+            if(matchedLatchNs[slot]==latchNs)return FrameIdentity(presentationGeneration,latchNs,matchedPtsUs[slot],matchedCallbacksNs[slot],matchedFormatIds[slot])
         }
         return null
     }
@@ -134,7 +144,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         timestamp > 0L && (timestamp == ptsNs || (plannedNs > 0L && timestamp == plannedNs)) &&
             !(plannedNs > latchNs && plannedNs - latchNs > MAX_FUTURE_PLANNED_RELEASE_NS)
 
-    private fun recordMatch(timestamp: Long, ptsNs: Long, plannedNs: Long, callbackNs: Long, latchNs: Long) {
+    private fun recordMatch(timestamp: Long, ptsNs: Long, plannedNs: Long, callbackNs: Long, latchNs: Long, formatId: String?) {
         if (timestamp == ptsNs && timestamp == plannedNs) bothDomains++
         else if (timestamp == ptsNs) ptsOnly++
         else releaseOnly++
@@ -145,13 +155,14 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         matchedLatchNs[slot]=latchNs
         matchedPtsUs[slot]=ptsNs/1000L
         matchedCallbacksNs[slot]=callbackNs
+        matchedFormatIds[slot]=formatId
         matchSequence++
     }
     private val plannedToLatch = TimingBuckets()
     private val callbackToLatch = TimingBuckets()
     private val latchToSwap = TimingBuckets()
 
-    @Synchronized fun onCodecFrame(ptsUs: Long, plannedNs: Long, callbackNs: Long) {
+    @Synchronized fun onCodecFrame(ptsUs: Long, plannedNs: Long, callbackNs: Long, formatId: String? = null) {
         if (!active || callbackNs < epochStartedNs || ptsUs < 0 || ptsUs > Long.MAX_VALUE / 1000L) return
         val ptsNs = ptsUs * 1000L
         codecCount++
@@ -169,7 +180,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
             val timestamp = earlyLatchPts[candidateIndex]
             val latchedAtNs = earlyLatchTimes[candidateIndex]
             earlyLatchPts[candidateIndex] = Long.MIN_VALUE
-            recordMatch(timestamp, ptsNs, plannedNs, callbackNs, latchedAtNs)
+            recordMatch(timestamp, ptsNs, plannedNs, callbackNs, latchedAtNs, formatId)
             if (lastObservedLatchNs == latchedAtNs) lastMatchedTimestamp = timestamp
             lateMatched++
             return
@@ -179,6 +190,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         pts[slot] = ptsNs
         releases[slot] = plannedNs
         callbacks[slot] = callbackNs
+        formatIds[slot] = formatId
         next++
     }
 
@@ -203,7 +215,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
             candidateCount++
         }
         if (candidateCount == 1) {
-            recordMatch(timestampNs, pts[candidateSlot], releases[candidateSlot], callbacks[candidateSlot], nowNs)
+            recordMatch(timestampNs, pts[candidateSlot], releases[candidateSlot], callbacks[candidateSlot], nowNs, formatIds[candidateSlot])
             pts[candidateSlot] = Long.MIN_VALUE
             lastMatchedTimestamp = timestampNs
             return
@@ -270,6 +282,8 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         pts.fill(Long.MIN_VALUE)
         releases.fill(0)
         callbacks.fill(0)
+        formatIds.fill(null)
+        matchedFormatIds.fill(null)
         next = 0
         pendingLatch = 0
         lastSubmittedLatchNs = 0L

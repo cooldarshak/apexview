@@ -204,21 +204,21 @@ internal class SceneAsyncTextureLatch private constructor(
     }
 
     /** Render context only; never include eglSwapBuffers in draw. */
-    fun sample(transform: FloatArray, draw: () -> Unit): Long = renderAccess { sampleLocked(transform,draw) }
+    fun sample(transform: FloatArray, draw: () -> Unit): Long = renderAccess { sampleLocked(transform,{ true },draw) }
 
     /** Local display only. Null is contention, not an absent/new image. */
-    fun trySample(transform:FloatArray,draw:()->Unit):Long?=
+    fun trySample(transform:FloatArray, eligible:(Long)->Boolean = { true }, draw:()->Unit):Long?=
         access.render(0L){
             // Prevent the local renderer from extending an old fence even
             // before the latch worker gets to its first zero-timeout poll.
             // Retain the displayed front buffer; never skip a GPU dependency.
             if(!drainPolicy.localMaySample()||(image&&sampled!=null&&
-                (pending>0L||ingress?.hasQueuedFrame()==true)))null else sampleLocked(transform,draw)
+                (pending>0L||ingress?.hasQueuedFrame()==true)))null else sampleLocked(transform,eligible,draw)
         }
 
-    private fun sampleLocked(transform:FloatArray,draw:()->Unit):Long {
+    private fun sampleLocked(transform:FloatArray,eligible:(Long)->Boolean,draw:()->Unit):Long {
         if (closed || faulted) throw Fault(IllegalStateException("Independent decoder texture is unavailable"))
-        if (!imageCurrent()) return 0L
+        if (!imageCurrent() || !eligible(latchedAt)) return 0L
         try {
             acquired?.let { fence ->
                 acquireOrder.ensureOrdered {
