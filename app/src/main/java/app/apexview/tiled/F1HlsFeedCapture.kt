@@ -69,20 +69,22 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long)
     private val pendingFiniteMetadata=LinkedHashMap<FiniteArchiveMetadataReuse.PlaylistKey,PendingPlaylist>()
     @Volatile private var preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null
-    private fun publishFiniteMetadata(warmup: Boolean = false){
-        val reuse=finiteReuse?:return
+    private fun publishFiniteMetadata(warmup: Boolean = false): Boolean {
+        val reuse=finiteReuse?:return false
+        var stored = false
         val now=android.os.SystemClock.elapsedRealtime()
         synchronized(pendingFiniteMetadata){
             pendingFiniteMetadata.forEach{(key,pending)->
-                reuse.rememberPlaylist(key,pending.playlist,pending.expires-now,warmup)
+                if (reuse.rememberPlaylist(key,pending.playlist,pending.expires-now,warmup)) stored = true
             }
             pendingFiniteMetadata.clear()
         }
         initializations.values.forEach{init->
-            if(init.report.tracks.isNotEmpty()&&init.report.tracks.none{it.encrypted})
+            if(init.report.tracks.isNotEmpty() && init.report.tracks.none{it.encrypted} &&
                 reuse.rememberInit(FiniteArchiveMetadataReuse.InitKey(init.uri.toString(),init.offset,init.length),
-                    init.bytes,init.reuseExpiresMs-now,warmup)
+                    init.bytes,init.reuseExpiresMs-now,warmup)) stored = true
         }
+        return stored
     }
     private val reader = CmafHttpReader(factory)
     private val offers = java.util.concurrent.ConcurrentHashMap<String, List<Offer>>()
@@ -143,7 +145,6 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         if (!admitted() || init.report.tracks.none { it.handler == "vide" && it.hevcConfiguration != null } ||
             init.report.tracks.any { it.encrypted }) return@withContext false
         publishFiniteMetadata(warmup = true)
-        true
     }
 
     /** Prepare one fixed replay segment and a full VOD timeline. No player/PLAY session is opened. */

@@ -926,6 +926,19 @@ seg.m4s
         } finally { capture.reset(); cache.clear() }
     }
 
+    @Test fun noStoreMetadataCannotReportASuccessfulWarmup() = runBlocking {
+        val net = Network(network(2).files, mapOf("Cache-Control" to listOf("no-store")))
+        val cache = FiniteArchiveMetadataReuse()
+        val capture = F1HlsFeedCapture(net.factory,finiteReuse=cache.scope("ua","auth","entitlement"),
+            speculativeMetadata=true)
+        try {
+            assertFalse(capture.warmMetadata(feeds(2).first(),100,540){true})
+            assertEquals(0L,cache.lookupTotals().getValue("WARMED_PLAYLIST_STORED"))
+            assertEquals(0L,cache.lookupTotals().getValue("WARMED_INIT_STORED"))
+            assertFalse(net.requested.any { it.endsWith(".m4s") })
+        } finally { capture.reset(); cache.clear() }
+    }
+
     @Test fun obsoleteWarmupStopsBeforeTheNextRequest() = runBlocking {
         val net=Network(network(2).files,mapOf("Cache-Control" to listOf("max-age=30")))
         val cache=FiniteArchiveMetadataReuse()

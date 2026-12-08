@@ -3870,40 +3870,53 @@ class AppState(
         cancelPickerWarmup()
         val trial = PlanRProduction.current
         val profile = trial?.profile ?: PlanRProductionProfile.STANDARD
-        // Resolve the picked replay's authorized metadata while the picker is
-        // open. Scripted cold measurements retain their independent baseline.
-        if (!(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) ||
-            PlanRProductionBenchmark.running || !PlanRProduction.prefetch || sheet.live || isTv || !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } ||
-            planRPreparationActive || benchmarkSeekPending || pickerWarmupAttempts >= 2 || candidate == null ||
-            decoderMode != DecoderMode.SINGLE || castingActive || castPlaybackHandedOff) return
-        val owner = benchmarkPlaybackOwner ?: return
-        if (owner.player.totalBufferedDuration < 4_000L || owner.buffering) return
-        val offer = sessions[sheet.contentId] ?: return
-        val stream = runCatching { offer.channelStream(candidate,sheet.contentId) }.getOrNull() ?: return
-        if (stream.licenseUrl != null) return
+        val epoch = pickerWarmupEpoch.get()
+        fun result(outcome: String) {
+            if (DiagnosticLogs.recording) android.util.Log.i("PitwallPlanT","PICKER_WARM epoch=$epoch " +
+                "channel=${candidate?.channelId} profile=${profile.name} result=$outcome")
+        }
+        val decline = when {
+            !(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) -> "PROFILE"
+            PlanRProductionBenchmark.running -> "SCRIPTED_COLD_BASELINE"
+            !PlanRProduction.prefetch -> "PREFETCH_OFF"
+            sheet.live || isTv || castingActive || castPlaybackHandedOff || decoderMode != DecoderMode.SINGLE -> "ROUTE"
+            !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } -> "PLAYBACK_CONTEXT"
+            planRPreparationActive || benchmarkSeekPending -> "FOREGROUND_PREPARING"
+            pickerWarmupAttempts >= 2 -> "PICKER_BUDGET"
+            else -> null
+        }
+        if (decline != null) return result(decline)
+        if (candidate == null) return result("NO_SELECTION")
+        val owner = benchmarkPlaybackOwner ?: return result("NO_OWNER")
+        if (owner.player.totalBufferedDuration < 4_000L || owner.buffering) return result("FOREGROUND_BUFFER")
+        val offer = sessions[sheet.contentId] ?: return result("NO_CACHED_OFFER")
+        val stream = runCatching { offer.channelStream(candidate,sheet.contentId) }.getOrNull() ?: return result("CHANNEL_NOT_OFFERED")
+        // Only an explicit HLS alternative in the same offer is eligible when its primary
+        // stream carries a licence. The capture still validates playlist, init and freshness.
+        if (stream.licenseUrl != null && stream.authorizedHlsCandidateUrl == null) return result("PROTECTED_PRIMARY")
         val url = stream.authorizedHlsCandidateUrl ?: stream.url
-        if (ManifestProtocol.fromUrl(url) != ManifestProtocol.HLS || Uri.parse(url).scheme != "https") return
-        val authToken = api.ascendon ?: return
-        val entitlement = api.entitlement ?: return
+        if (ManifestProtocol.fromUrl(url) != ManifestProtocol.HLS || Uri.parse(url).scheme != "https") return result("NO_HTTPS_HLS")
+        val authToken = api.ascendon ?: return result("NO_AUTH")
+        val entitlement = api.entitlement ?: return result("NO_ENTITLEMENT")
         val metadataScope = finiteArchiveMetadataReuse.scope(userAgent,authToken,entitlement)
         val quality = settings.videoQualityForFeed(stream.profileLabel)
         val height = quality.targetHeight.takeIf { it > 0 } ?: 540
         val position = castFramePositionMs
-        val epoch = pickerWarmupEpoch.get()
+        result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
         pickerWarmupAttempts++
         pickerWarmupJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             pickerWarmupLane.withLock {
                 val network = PlanSProgressiveNetwork.observe(context)
                 if (!network.validated || pickerWarmupEpoch.get() != epoch ||
-                    PlanRProduction.current !== trial) return@withLock
-                val headroom = app.apexview.tiled.NativeStitchingDeviceBudget.sample(context) ?: return@withLock
+                    PlanRProduction.current !== trial) return@withLock result("NETWORK_OR_SELECTION_CHANGED")
+                val headroom = app.apexview.tiled.NativeStitchingDeviceBudget.sample(context) ?: return@withLock result("MEMORY_UNKNOWN")
                 if (headroom.lowRam || headroom.lowMemory ||
-                    app.apexview.tiled.NativeStitchingDeviceBudget.observePressure(headroom)) return@withLock
+                    app.apexview.tiled.NativeStitchingDeviceBudget.observePressure(headroom)) return@withLock result("MEMORY_PRESSURE")
                 val thermal = context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1
-                if (thermal !in 0..2) return@withLock
+                if (thermal !in 0..2) return@withLock result("THERMAL")
                 val memory = app.apexview.tiled.SpeculativeMemoryAdmission.process.tryReserve(
-                    8L*1024*1024,app.apexview.tiled.SpeculativeMemoryAdmission.limit(headroom)) ?: return@withLock
+                    8L*1024*1024,app.apexview.tiled.SpeculativeMemoryAdmission.limit(headroom)) ?: return@withLock result("RESERVATION_DENIED")
                 memory.use {
                     val start = android.os.SystemClock.elapsedRealtime()
                     val factory = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent,
@@ -3916,11 +3929,13 @@ class AppState(
                                     PlanSProgressiveNetwork.observe(context) == network
                             }
                         }
-                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${profile.name} result=${if(warmed==true)"VALIDATED_METADATA" else "DECLINED_OR_TIMEOUT"} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+                        val outcome = when(warmed) { true -> "STORED"; false -> "NO_REUSABLE_ENTRY"; null -> "TIMEOUT" }
+                        result("$outcome elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        result("CANCELLED")
                         throw cancelled
                     } catch (failure: Exception) {
-                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${profile.name} result=DECLINED type=${failure.javaClass.simpleName}")
+                        result("FAILED type=${failure.javaClass.simpleName}")
                     } finally { capture.reset() }
                 }
             }
@@ -4085,12 +4100,13 @@ class AppState(
                 sheet.selected.single() == it.channel && it.valid()
         }
         if (directCandidate != null) directPickerPreload = null
+        val warmEpoch = pickerWarmupEpoch.get()
         cancelPickerWarmup()
         // Silent tiles are swapped first, so the audio stays on the main broadcast.
         val freed = tiles.filter { it.contentId == sheet.contentId && it.channel in sheet.removing }
             .sortedBy { it.audible }
         val adds = sheet.selected.toList()
-        traceSelection(sheet.contentId, tiles.filter { it !in freed && it.contentId == sheet.contentId }.map { it.channel } + adds, "PICKER_APPLY")
+        traceSelection(sheet.contentId, tiles.filter { it !in freed && it.contentId == sheet.contentId }.map { it.channel } + adds, "PICKER_APPLY warmEpoch=$warmEpoch")
         // One offer owner and one final composition. launchOffer deliberately
         // cancels its previous job, so launching switchFeed for each selected
         // replacement silently discarded all but the last operation.

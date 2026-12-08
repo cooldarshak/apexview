@@ -22,7 +22,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     private enum class Lookup {
         PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
         FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE,
-        WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED
+        WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
@@ -181,22 +181,22 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             }
         }
     }
-    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean){
-        if(epoch!=generation||ttl<=0)return
+    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean): Boolean {
+        if(epoch!=generation||ttl<=0)return false
         if(value.tags.any{it.startsWith("#EXT-X-SESSION-KEY:")||
-            (it.startsWith("#EXT-X-KEY:")&&!it.contains("METHOD=NONE"))})return
-        if(value is HlsMultivariantPlaylist && value.sessionKeyDrmInitData.isNotEmpty())return
+            (it.startsWith("#EXT-X-KEY:")&&!it.contains("METHOD=NONE"))})return false
+        if(value is HlsMultivariantPlaylist && value.sessionKeyDrmInitData.isNotEmpty())return false
         if(value is HlsMediaPlaylist && value.segments.any{it.drmInitData!=null||
             it.fullSegmentEncryptionKeyUri!=null||it.initializationSegment?.drmInitData!=null||
-            it.initializationSegment?.fullSegmentEncryptionKeyUri!=null})return
+            it.initializationSegment?.fullSegmentEncryptionKeyUri!=null})return false
         // Master parsing context is part of the key. A growing playlist is
         // never admitted, even if a caller accidentally attempts to publish it.
         val weight=when(value){
-            is HlsMediaPlaylist->if(value.hasEndTag)value.segments.size+1 else return
+            is HlsMediaPlaylist->if(value.hasEndTag)value.segments.size+1 else return false
             is HlsMultivariantPlaylist->value.variants.size+value.audios.size+value.subtitles.size+1
-            else->return
+            else->return false
         }
-        if(weight>MAX_PLAYLIST_WEIGHT)return
+        if(weight>MAX_PLAYLIST_WEIGHT)return false
         prune()
         playlists.put(key,PlaylistEntry(value,nowMs()+ttl.coerceAtMost(MAX_TTL),weight,warmup))
             ?.let { if(it.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
@@ -205,12 +205,14 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             if(i.next().value.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
             i.remove()
         }
+        if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)
+        return true
     }
-    @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean){
-        if(epoch!=generation||ttl<=0||bytes.size !in 1..64*1024)return
+    @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean): Boolean {
+        if(epoch!=generation||ttl<=0||bytes.size !in 1..64*1024)return false
         // Fail closed even if protection metadata was outside the parsed track.
         if((0..bytes.size-4).any{i->bytes[i]==112.toByte()&&bytes[i+1]==115.toByte()&&
-            bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return
+            bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return false
         prune()
         inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL),warmup))?.let{
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
@@ -221,6 +223,8 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             if(old.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             old.bytes.fill(0);i.remove()
         }
+        if (warmup) count(Lookup.WARMED_INIT_STORED)
+        return true
     }
     companion object {
         private const val MAX_PLAYLIST_WEIGHT=12_000

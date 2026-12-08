@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T replay metadata reuse, December 8
+
+A picker trace records the candidate, replay position, rendition, scheduling decision and result. Its epoch links to the applied selection. A warm operation reports success only when the cache admits an actual playlist or initialization entry. Lifetime counters distinguish stored, used and discarded entries. A selection may inspect the explicit HTTPS HLS alternative returned for that channel in its existing offer. Protected or non-cacheable metadata remains ineligible for reuse. The no-store fixture exercises an otherwise playable clear source. The Samsung still needs a matched cold and prepared selection to measure any time saved.
+
 ## Plan T continuity during clear replay preparation, December 8
 
 The only selected direct decoder with a rendered frame may continue showing its camera during a feed change, including when a different tile owns programme audio. A superseded tile or a player in a decoder-release handoff is ineligible. The clear archive preflight now checks this surviving picture when deciding whether to suppress cold fallback and samples the moving programme playhead. The test covers a cold prospective host with a visible survivor. Same-device camera identity, freeze duration and clock continuity still need comparison.
