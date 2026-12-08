@@ -6973,3 +6973,25 @@ supersede the local late-metadata redraw experiment described above. The
 progressive evidence checks and 64-case descriptor geometry matrix are
 retained. Verify the merged source independently; the earlier JVM and CI
 results do not qualify it.
+
+### Plan S-05/S-34 cache and forecast evidence
+
+The finite archive session now reports separate initial composed-cache
+foreground/warmup hits and misses, exact prepared-handoff installs/transfers
+and decline reasons, ahead-fetch accepted/produced/transferred/discarded work,
+and process exact clear certificate lookups. Post-production lease acquisition
+is excluded from cache-hit counts. The counters are bounded and contain no
+source identifiers. The existing metadata/init/source lifetime counters remain
+separate. Record these with the session and exact before/after action; actual
+saved latency, network bytes and physical memory still require paired traces.
+
+Local merged source 7adb6add passed 546 Python tests, 1,474 JVM cases (81
+skipped), lint and Android/macrobenchmark compilation. The cache follow-up
+with pinned synthetic HEVC and native fixtures passed 1,553 JVM cases (2
+skipped) and 546 Python tests. Rust host tests passed 138 cases; all four
+Android Rust ABIs compiled with the pinned NDK, and the local debug APK
+contained all four libraries, verified signing and 16 KiB zip alignment.
+This is local build evidence, not physical or release acceptance. GitHub
+Actions run 1131 on 629da5eb failed its combined JVM/lint/compiler step;
+check annotations reported suspicious indentation. Its failure does not
+qualify the merged revision. Local lint passed after integration.

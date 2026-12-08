@@ -18,7 +18,16 @@ internal class ClearCompositionCertificates {
     }
 
     private val entries = LinkedHashMap<String, Certificate>(4, 0.75f, true)
-    @Synchronized fun find(key: String): Certificate? = entries[key]?.snapshot()
+    private val hits = java.util.concurrent.atomic.AtomicLong()
+    private val misses = java.util.concurrent.atomic.AtomicLong()
+
+    fun lookupTotals(): Map<String, Long> = mapOf("EXACT_PROOF_HIT" to hits.get(), "EXACT_PROOF_MISS" to misses.get())
+
+    @Synchronized fun find(key: String): Certificate? {
+        val entry = entries[key]
+        if (entry == null) misses.incrementAndGet() else hits.incrementAndGet()
+        return entry?.snapshot()
+    }
     @Synchronized fun remember(key: String, init: ByteArray, media: List<ByteArray>) {
         if (init.size !in 1..64*1024 || media.size !in 1..NativeClearArchiveJob.MAX_WINDOW) return
         val required = 8L + init.size + media.sumOf { it.size.toLong() + if (media.size > 1) 4L else 0L }

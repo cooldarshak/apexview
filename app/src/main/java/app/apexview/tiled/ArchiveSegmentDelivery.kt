@@ -20,6 +20,14 @@ internal class ArchiveSegmentDelivery(
         const val MAX_CANCELLED_PREFETCH_RECOVERIES = 1
     }
 
+    private enum class Lookup {
+        FOREGROUND_HIT, FOREGROUND_MISS, WARMUP_HIT, WARMUP_MISS
+    }
+    private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
+
+    fun lookupTotals(): Map<String, Long> =
+        Lookup.entries.associate { it.name to lookups.get(it.ordinal) }
+
     private fun readCopy(number: Int): ByteArray? = synchronized(cacheLock) {
         checkOpen()
         cache.readCopy(number)
@@ -59,8 +67,19 @@ internal class ArchiveSegmentDelivery(
         }
         var evictionRetries = 0
         var cancelledRecoveries = 0
+        var initialLookup = true
         while (true) {
-            acquireCurrent()?.let { return it }
+            val retained = acquireCurrent()
+            if (initialLookup) {
+                val metric = if (foreground) {
+                    if (retained != null) Lookup.FOREGROUND_HIT else Lookup.FOREGROUND_MISS
+                } else {
+                    if (retained != null) Lookup.WARMUP_HIT else Lookup.WARMUP_MISS
+                }
+                lookups.incrementAndGet(metric.ordinal)
+                initialLookup = false
+            }
+            if (retained != null) return retained
             try {
                 production.run(number) {
                     checkCurrent()

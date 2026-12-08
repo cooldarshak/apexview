@@ -36,6 +36,8 @@ class ClearCompositionCertificatesTest {
         assertArrayEquals(byteArrayOf(1,2,3),proof.initialization())
         cache.clear()
         assertNull(cache.find("other-3"))
+        assertEquals(1L, cache.lookupTotals()["EXACT_PROOF_HIT"])
+        assertEquals(3L, cache.lookupTotals()["EXACT_PROOF_MISS"])
     }
 
     @Test fun directViewDigestDoesNotChangeCursorOrCopyTheBacking() {

@@ -10092,6 +10092,8 @@ class AppState(
         } else null
         return JSONObject().put("route",route).put("positionMs",castFramePositionMs)
             .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
+            .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
+            .put("exactClearCertificateLifetimeTotals", JSONObject(app.apexview.tiled.ClearCompositionCertificates.process.lookupTotals()))
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)

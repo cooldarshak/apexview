@@ -22,6 +22,13 @@ class ArchiveAheadFetchTest{
             assertEquals(0,count.get())
             lease.close()
             assertEquals(1,count.get())
+            val totals = ahead.lookupTotals()
+            assertEquals(1L, totals["STARTED"])
+            assertEquals(1L, totals["BUSY"])
+            assertEquals(1L, totals["NO_EXACT_TARGET"])
+            assertEquals(1L, totals["PRODUCED"])
+            assertEquals(1L, totals["TRANSFERRED"])
+            assertEquals(0L, totals["DISCARDED_PRODUCED"])
         }finally{ahead.cancel();lane.shutdownNow()}
     }
     @Test fun cancellationRetiresLateProducerWithoutPublishing(){
@@ -40,6 +47,9 @@ class ArchiveAheadFetchTest{
             assertTrue(lane.awaitTermination(2,TimeUnit.SECONDS))
             assertNull(ahead.take(1,1,TimeUnit.SECONDS.toNanos(1)))
             assertEquals(1,count.get())
+            assertEquals(1L, ahead.lookupTotals()["RETIRED"])
+            assertEquals(1L, ahead.lookupTotals()["DISCARDED_PRODUCED"])
+            assertEquals(0L, ahead.lookupTotals()["TRANSFERRED"])
         }finally{ahead.cancel();finish.countDown();lane.shutdownNow()}
     }
     @Test fun failedOptionalFetchFallsBackWithoutPoisoningTarget(){

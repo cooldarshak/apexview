@@ -433,6 +433,13 @@ internal class HevcArchiveVodSession(
                 "ARCHIVE_VOD_DELIVERY_CACHE_RACE segment=$number retry=$attempt")
         },
     )
+    // These snapshots are lock-free and scoped to this finite archive owner.
+    // A post-production acquisition is deliberately not a cache hit.
+    internal fun cacheEvidence(): Map<String, Long> =
+        delivery.lookupTotals().mapKeys { "COMPOSED_${it.key}" } +
+            preparedHandoff.lookupTotals().mapKeys { "HANDOFF_${it.key}" } +
+            ahead.lookupTotals().mapKeys { "AHEAD_${it.key}" }
+
     @Volatile private var cachedMixedAtlas: HevcMixedArchiveAtlasPlan.Plan? = null
 
     // Sources, SPS/PPS and coded atlas geometry cannot change within this one

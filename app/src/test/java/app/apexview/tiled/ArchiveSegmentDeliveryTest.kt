@@ -24,6 +24,9 @@ class ArchiveSegmentDeliveryTest {
         borrowed.fill(0)
         assertArrayEquals(ByteArray(12) { 0x35.toByte() }, owned)
         assertEquals(1, productions.get())
+        assertEquals(1L, delivery.lookupTotals()["WARMUP_MISS"])
+        assertEquals(1L, delivery.lookupTotals()["FOREGROUND_HIT"])
+        assertEquals(0L, delivery.lookupTotals()["FOREGROUND_MISS"])
         cache.clear()
         assertArrayEquals(ByteArray(12), owned)
     }

@@ -59,5 +59,11 @@ class ArchivePreparedHandoffTest {
         assertNull(slot.take(2, 1))
         slot.clear()
         assertEquals(4, closed)
+        val totals = slot.lookupTotals()
+        assertEquals(4L, totals["INSTALLED"])
+        assertEquals(1L, totals["WRONG_SEGMENT"])
+        assertEquals(1L, totals["WRONG_EPOCH"])
+        assertEquals(1L, totals["EXPIRED"])
+        assertEquals(0L, totals["TRANSFERRED"])
     }
 }
