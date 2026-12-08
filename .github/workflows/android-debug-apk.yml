@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       resume_run_id:
-        description: "Original run ID or original:failed-continuation checkpoint IDs (same APK; no publication)"
+        description: "Baseline full release run for plan-t-phone-apk, or original continuation checkpoint IDs"
         type: string
         default: ''
       host_proof_only:
@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "plan-j-release: routine tested debug APK; plan-j-mobile: exhaustive nonpublishing regression; other values: Plan I research"
         type: choice
-        options: [none, plan-s-device-diagnostic, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, plan-t-phone-apk, plan-s-device-diagnostic, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -2720,7 +2720,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'plan-t-phone-apk' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -4183,10 +4183,10 @@ jobs:
 
 
   plan_s_layout_diagnostic:
-    name: Build player Layout diagnostic APK using verified native libraries
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id == '47878275418:layout-diagnostic' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    name: Build signed phone test APK using verified native libraries
+    if: ${{ github.event_name == 'workflow_dispatch' && ((inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id == '47878275418:layout-diagnostic') || inputs.plan_i_phase == 'plan-t-phone-apk') && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
     steps:
@@ -4194,13 +4194,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Stage verified full release native libraries for phone tests
+        if: inputs.plan_i_phase == 'plan-t-phone-apk'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN: ${{ inputs.resume_run_id }}
+        run: python3 scripts/plan_t_phone_apk.py prepare "$RUNNER_TEMP/layout-diagnostic"
       - name: Verify exact earlier APK and unchanged native inputs; stage its four Rust ABIs
+        if: inputs.plan_i_phase == 'plan-s-device-diagnostic'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/plan_s_layout_diagnostic.py prepare "$RUNNER_TEMP/layout-diagnostic"
       - name: Verify focused player action and existing strict Rust wiring
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_plan_t_phone_apk.py'
           python3 -m unittest discover -s scripts -p 'test_plan_s_automatic_progressive.py'
           python3 -m unittest discover -s scripts -p 'test_pitwall_strict_native_routes.py'
           python3 -m unittest discover -s scripts -p 'test_pitwall_production_wiring.py'
@@ -4225,7 +4233,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/pitwall-gradle-compile-cache
-          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-47870515345-1
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-${{ inputs.plan_i_phase == 'plan-t-phone-apk' && inputs.resume_run_id || '47870515345' }}-1
           restore-keys: |
             pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-
       - name: Configure persistent APK signing
@@ -4246,17 +4254,41 @@ jobs:
           chmod 600 keystore.properties
       - name: Run focused Kotlin regression tests then assemble the new app
         env:
+          PHONE_PHASE: ${{ inputs.plan_i_phase }}
           PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/layout-diagnostic/jni
         run: |
           set -euo pipefail
           chmod +x gradlew
           export PITWALL_BUILT_AT="$(LC_ALL=C date -u '+%b %-d, %H:%M')"
           flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
-          ./gradlew "${flags[@]}" :app:testDebugUnitTest --tests 'app.apexview.PlanSProgressiveFaultTest' --tests 'app.apexview.PlanSTransitionEvidenceTest' --tests 'app.apexview.PlanRScenarioScheduleTest' --tests 'app.apexview.PlanRNativeFallbackPolicyTest'
-          ./gradlew "${flags[@]}" :app:assembleDebug
+          tests=()
+          if [[ "$PHONE_PHASE" == plan-t-phone-apk ]]; then
+            export APEXVIEW_HEVC_FIXTURE_DIR="$RUNNER_TEMP/layout-diagnostic/metadata-test"
+            for name in SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest tiled.ArchiveCompositionStartupTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
+              tests+=(--tests "app.apexview.$name")
+            done
+          fi
+          ./gradlew "${flags[@]}" :app:assembleDebug :app:testDebugUnitTest "${tests[@]}" --tests 'app.apexview.PlanSProgressiveFaultTest' --tests 'app.apexview.PlanSTransitionEvidenceTest' --tests 'app.apexview.PlanRScenarioScheduleTest' --tests 'app.apexview.PlanRNativeFallbackPolicyTest'
+      - name: Verify signed phone upgrade, native library identity and package version
+        if: inputs.plan_i_phase == 'plan-t-phone-apk'
+        run: |
+          set -euo pipefail
+          python3 scripts/plan_t_phone_apk.py verify "$RUNNER_TEMP/layout-diagnostic"
+          mkdir -p "$RUNNER_TEMP/phone-apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/layout-diagnostic/candidate.json" "$RUNNER_TEMP/phone-apk/"
+      - uses: actions/upload-artifact@v4
+        if: inputs.plan_i_phase == 'plan-t-phone-apk'
+        with:
+          name: pitwall-combined-phone-apk
+          path: ${{ runner.temp }}/phone-apk/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify newly signed APK and byte-identical Rust libraries
+        if: inputs.plan_i_phase == 'plan-s-device-diagnostic'
         run: python3 scripts/plan_s_layout_diagnostic.py verify "$RUNNER_TEMP/layout-diagnostic"
       - uses: actions/upload-artifact@v4
+        if: inputs.plan_i_phase == 'plan-s-device-diagnostic'
         with:
           name: pitwall-plan-s-player-layout-diagnostic-NOT-RELEASE
           path: |

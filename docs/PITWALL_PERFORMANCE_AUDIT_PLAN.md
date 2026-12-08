@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Combined Samsung test build, December 8
+
+Use the manual `plan-t-phone-apk` phase with the run ID of a successful full release on this branch. The job builds the current Android application, executes focused playback tests, verifies the installable upgrade and publishes one APK with its source and checksum. It reuses four byte-identical Rust libraries and an HEVC metadata fixture from verified release artifacts. Changes to native sources, dependencies or native build steps require a full build. The phone build targets twenty minutes from dispatch to artifact availability. The complete release and emulator matrix remains available through `plan-j-release`.
+
 ## Plan T selection identity and Auto warmup, December 8
 
 A frame qualifies only after two advancing timestamps from the requested atlas and the expected camera-to-tile mapping for the committed selection. The pixel test remains the independent visual check. For Auto quality, picker warmup now uses the same feed-count baseline as finite replay preparation. Previously it always requested 540p, even for a two-camera or eight-camera selection. Subsequent headroom and actual common renditions may still change the final choice.
