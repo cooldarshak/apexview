@@ -1925,6 +1925,10 @@ class FeedPlayer(
         archiveStartupAtMs = null
         pendingSeekAtMs = null
         pendingSeekReadyAtMs = null
+        clockTimeline=null
+        clockWindow=Timeline.Window()
+        clockWindowIndex=-1
+        clockWindowStart=null
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null
@@ -2180,6 +2184,10 @@ class FeedPlayer(
 
     /** Restores this player's original feed and releases its bounded composed-media window. */
     fun stopProtectedComposedPlayback(positionMs: Long? = null, playWhenReady: Boolean = true, enableVideo: Boolean = initialVideoEnabled) {
+        clockTimeline=null
+        clockWindow=Timeline.Window()
+        clockWindowIndex=-1
+        clockWindowStart=null
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null
@@ -2301,13 +2309,23 @@ class FeedPlayer(
     fun wallClockMs(): Long? = windowStartMs()?.let { it + player.currentPosition }
 
     /** The wall-clock time (epoch ms) of position zero, when the stream carries a clock. */
+    private var clockWindow=Timeline.Window()
+    private var clockTimeline:Timeline?=null
+    private var clockWindowIndex=-1
+    private var clockWindowStart:Long?=null
     fun windowStartMs(): Long? {
         archiveVodSession?.let { return it.archiveStartTimeMs }
         val timeline = player.currentTimeline
-        if (timeline.isEmpty || player.currentMediaItemIndex !in 0 until timeline.windowCount) return null
-        val window = timeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-        if (window.isPlaceholder || window.windowStartTimeMs == C.TIME_UNSET) return null
-        return window.windowStartTimeMs
+        val index=player.currentMediaItemIndex
+        if(clockTimeline===timeline&&clockWindowIndex==index)return clockWindowStart
+        val start=if(timeline.isEmpty||index !in 0 until timeline.windowCount)null else {
+            val window=timeline.getWindow(index,clockWindow)
+            window.windowStartTimeMs.takeUnless { window.isPlaceholder||it==C.TIME_UNSET }
+        }
+        clockTimeline=timeline
+        clockWindowIndex=index
+        clockWindowStart=start
+        return start
     }
 
     /** Rebuilds the diagnostics line. Called on player events and once a second by the tile. */
@@ -2380,6 +2398,10 @@ class FeedPlayer(
         try{retireMediaObserver?.invoke()}catch(error:Exception){
             Log.w("PitwallPlayback","RELEASE_MEDIA_OBSERVER_FAILED type=${error.javaClass.simpleName}")
         }
+        clockTimeline=null
+        clockWindow=Timeline.Window()
+        clockWindowIndex=-1
+        clockWindowStart=null
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null

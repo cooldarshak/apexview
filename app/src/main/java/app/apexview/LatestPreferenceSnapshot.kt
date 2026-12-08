@@ -9,6 +9,7 @@ internal class LatestPreferenceSnapshot<T>(
     private val executor:Executor,
     private val encode:(T)->String,
     private val publish:(String)->Unit,
+    private val failure:(Exception)->Unit={}
 ) {
     private var version=0L
     private var pending:Pair<Long,T>?=null
@@ -29,8 +30,14 @@ internal class LatestPreferenceSnapshot<T>(
                 if(closed){active=false;return}
                 pending.also{pending=null} ?: run{active=false;return}
             }
-            val encoded=encode(item.second)
-            synchronized(this){if(!closed&&version==item.first)publish(encoded)}
+            try {
+                val encoded=encode(item.second)
+                synchronized(this){if(!closed&&version==item.first)publish(encoded)}
+            } catch (error:Exception) {
+                // A malformed optional recent entry must not leave the
+                // writer permanently marked active and strand future saves.
+                failure(error)
+            }
         }
     }
     /** Final lifecycle save. Encoding may be synchronous only on explicit

@@ -11,9 +11,12 @@ import org.json.JSONObject
 internal object PlanROverlayEvidence {
     @Volatile private var active: Window? = null
 
-    @Synchronized fun begin(): Window {
+    val isActive get()=active!=null
+    val detailedEnabled get()=active?.detailed?:true
+
+    @Synchronized fun begin(detailed:Boolean=true): Window {
         check(active == null) { "Previous overlay observation has not retired" }
-        return Window(SystemClock.elapsedRealtime(),System.nanoTime()).also { active = it }
+        return Window(SystemClock.elapsedRealtime(),System.nanoTime(),detailed).also { active = it }
     }
 
     @Synchronized fun end(window: Window): JSONObject {
@@ -21,9 +24,31 @@ internal object PlanROverlayEvidence {
         return window.finish(SystemClock.elapsedRealtime())
     }
 
+    /** One binding per existing probe. Register once per window, then lock
+     * only that probe's exact entry (no shared monitor on every GL/UI draw).
+     * Binding never retains the identity after the window clears its entries. */
+    class Recorder {
+        private var window:Window?=null
+        private var entry:Window.Entry?=null
+        fun record(identity:Any,owner:String,durationNs:Long,count:Int,changed:Int,mediaTimeMs:Long?,nowMs:Long){
+            val current=active
+            if(current!==window){
+                window=current
+                entry=current?.entry(identity,owner)
+            }
+            current?.let { w ->
+                val bound=entry
+                if(bound==null)w.omit() else w.record(bound,durationNs,count,changed,mediaTimeMs,nowMs)
+            }
+        }
+    }
+    // Compatibility path for non-bound callers. Hot OverlayPerformanceProbe
+    // uses Recorder, not this registration scan.
     fun record(identity: Any, owner: String, durationNs: Long, count: Int,
                changed: Int, mediaTimeMs: Long?, nowMs: Long) {
-        active?.record(identity, owner, durationNs, count, changed, mediaTimeMs, nowMs)
+        val current=active ?: return
+        val entry=current.entry(identity,owner)
+        if(entry==null)current.omit() else current.record(entry,durationNs,count,changed,mediaTimeMs,nowMs)
     }
 
     fun recordWindow(identity:Any,role:String,vsyncNs:Long,totalNs:Long,gpuNs:Long,drawNs:Long,
@@ -31,7 +56,7 @@ internal object PlanROverlayEvidence {
         active?.recordWindow(identity,role,vsyncNs,totalNs,gpuNs,drawNs,deadlineNs,first,dropped)
     }
 
-    internal class Window(private val started: Long,private val startedNs:Long) {
+    internal class Window(private val started: Long,private val startedNs:Long, val detailed:Boolean=true) {
         private data class FrameOwner(val role:String,val index:Int,val frames:PlanRWindowFrameAccumulator)
         private val frameOwners=IdentityHashMap<Any,FrameOwner>()
         private var omittedFrameReports=0L
@@ -44,7 +69,7 @@ internal object PlanROverlayEvidence {
             }
             owner.frames.record(vsyncNs,totalNs,gpuNs,drawNs,deadlineNs,first,dropped)
         }
-        private class Entry(val owner: String, val index: Int) {
+        internal class Entry(val owner: String, val index: Int) {
             var samples = 0L
             var totalNs = 0L
             var maxNs = 0L
@@ -58,21 +83,25 @@ internal object PlanROverlayEvidence {
             val bins = LongArray(9)
         }
         private val entries = IdentityHashMap<Any, Entry>()
-        private var omittedSamples = 0L
-        private var closed = false
-        @Synchronized fun record(identity: Any, owner: String, durationNs: Long, count: Int,
-                                 changed: Int, mediaTimeMs: Long?, nowMs: Long) {
-            if (closed) return
-            val entry = entries[identity] ?: run {
-                if (entries.size >= 128) { omittedSamples++; return }
-                Entry(owner.take(100), entries.size).also { entries[identity] = it }
+        private val omittedSamples = java.util.concurrent.atomic.AtomicLong()
+        @Volatile private var closed = false
+        @Synchronized internal fun entry(identity:Any,owner:String):Entry?{
+            if(closed)return null
+            return entries[identity]?:run {
+                if(entries.size>=128)return null
+                Entry(owner.take(100),entries.size).also{entries[identity]=it}
             }
+        }
+        internal fun omit(){if(!closed)omittedSamples.incrementAndGet()}
+        internal fun record(entry:Entry,durationNs:Long,count:Int,changed:Int,mediaTimeMs:Long?,nowMs:Long)=synchronized(entry) {
+            if(closed)return@synchronized
             val ns = durationNs.coerceAtLeast(0L)
             entry.samples++
             entry.totalNs += ns
             entry.maxNs = maxOf(entry.maxNs, ns)
             entry.entities += count.coerceAtLeast(0)
             entry.changes += changed.coerceAtLeast(0)
+            if(detailed){
             val us = ns / 1_000L
             val bin = when {
                 us < 250 -> 0
@@ -86,6 +115,7 @@ internal object PlanROverlayEvidence {
                 else -> 8
             }
             entry.bins[bin]++
+            }
             if (mediaTimeMs != null && mediaTimeMs != entry.lastMedia) {
                 val previous = entry.lastMedia
                 if (previous != null) {
@@ -102,6 +132,7 @@ internal object PlanROverlayEvidence {
             val elapsed = (now - started).coerceAtLeast(1L)
             val rows = JSONArray()
             entries.values.sortedBy { it.index }.forEach { e ->
+                synchronized(e) {
                 var sum = 0L
                 val target = (e.samples * 95L + 99L) / 100L
                 val upper = longArrayOf(250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, -1)
@@ -113,11 +144,12 @@ internal object PlanROverlayEvidence {
                 rows.put(JSONObject().put("owner", e.owner).put("instance", e.index)
                     .put("samples", e.samples).put("workHz", e.samples * 1000.0 / elapsed)
                     .put("meanWorkUs", if (e.samples > 0) e.totalNs / e.samples / 1_000L else -1L)
-                    .put("p95BucketUpperUs", p95).put("maxWorkUs", e.maxNs / 1_000L)
+                    .put("p95BucketUpperUs", if(detailed)p95 else JSONObject.NULL).put("maxWorkUs", e.maxNs / 1_000L)
                     .put("entities", e.entities).put("changedEntities", e.changes)
                     .put("freshMediaSamples", e.fresh).put("freshMediaHz", e.fresh * 1000.0 / elapsed)
                     .put("maxFreshGapMs", e.maxGapMs).put("backwardsMedia", e.backwards)
-                    .put("bins", JSONArray(e.bins.toList())))
+                    .put("bins", if(detailed)JSONArray(e.bins.toList()) else JSONObject.NULL))
+                }
             }
             entries.clear()
             fun distribution(s:TimingBuckets.Snapshot):JSONObject=JSONObject()
@@ -137,7 +169,8 @@ internal object PlanROverlayEvidence {
             }
             frameOwners.clear()
             return JSONObject().put("scope", "ACTUAL_OVERLAY_WORK_NOT_PHYSICAL_FPS")
-                .put("durationMs", elapsed).put("omittedSamples", omittedSamples).put("owners", rows)
+                .put("observerDetail",if(detailed)"FULL_HISTOGRAM" else "LITE_EXACT_COUNTS")
+                .put("durationMs", elapsed).put("omittedSamples", omittedSamples.get()).put("owners", rows)
                 .put("windowMetricsScope","ANDROID_APP_WINDOW_NOT_VIDEO_LAYER_OR_PHYSICAL_SCANOUT")
                 .put("windowFrameMetrics",windows).put("omittedFrameReports",omittedFrameReports)
         }

@@ -301,8 +301,11 @@ impl Arena {
         // Wipe spare capacity as well, before any reuse across outputs.
         // Wipe initialized bytes once and initialize the spare tail once.
         // Resizing first would write the spare tail twice on every reuse.
-        bytes.fill(0);
-        bytes.resize(bytes.capacity(),0);
+        {
+            let _wipe=crate::engine::NativeTrace::begin(c"PitwallNativeFragmentWipe");
+            bytes.fill(0);
+            bytes.resize(bytes.capacity(),0);
+        }
         // A lease active at an explicit pressure trim must not recreate
         // the idle backing that trim just reclaimed. New leases may still
         // use the normal bounded cache; active readers remain untouched.
@@ -400,7 +403,13 @@ pub fn write_unpublished(id:i64, size:usize, write:impl FnOnce(&mut [u8])->i64)-
     arena().lock().ok()?.write_unpublished(id,size,write)
 }
 #[cfg(target_os = "android")]
-pub fn release(id: i64) -> bool { arena().lock().is_ok_and(|mut a| a.release(id)) }
+pub fn release(id: i64) -> bool {
+    let wait=crate::engine::NativeTrace::begin(c"PitwallNativeFragmentReleaseWait");
+    let Ok(mut a)=arena().lock() else{return false;};
+    drop(wait);
+    let _hold=crate::engine::NativeTrace::begin(c"PitwallNativeFragmentReleaseHold");
+    a.release(id)
+}
 #[cfg(target_os = "android")]
 pub fn trim() { if let Ok(mut a) = arena().lock() { a.trim_pressure(); } }
 #[cfg(target_os = "android")]

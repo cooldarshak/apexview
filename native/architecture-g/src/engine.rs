@@ -386,7 +386,10 @@ impl Engine {
             return INVALID;
         }
         let Some(deadline)=Instant::now().checked_add(Duration::from_millis(slack_ms)) else {return INVALID;};
+        let lock_wait=NativeTrace::begin(c"PitwallNativeSubmitLockWait");
         let mut s=self.shared.0.lock().expect("engine mutex");
+        drop(lock_wait);
+        let _lock_hold=NativeTrace::begin(c"PitwallNativeSubmitLockHold");
         if s.closed {return CLOSED;}
         if generation!=s.generation {return STALE;}
         let owned=matches!(command,Command::ClearAtlasOwned);
@@ -438,7 +441,11 @@ impl Engine {
             buffers.output=out;
         }
         let destination=&mut buffers.input[..len];
-        let rejected=if !fill(destination) {Some(INVALID)}
+        let filled={
+            let _copy=NativeTrace::begin(c"PitwallNativeInputFill");
+            fill(destination)
+        };
+        let rejected=if !filled {Some(INVALID)}
             else if Instant::now()>=deadline {Some(DEADLINE)} else {None};
         if let Some(code)=rejected {
             destination.fill(0);

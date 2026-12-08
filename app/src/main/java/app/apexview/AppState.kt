@@ -30,6 +30,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -2481,9 +2482,11 @@ class AppState(
         JSONObject().apply {
             snapshot.forEach { (id,seen)->put(id.toString(),JSONArray(listOf(seen.at,seen.watchedMs,seen.finished))) }
         }.toString()
-    },{encoded->prefs.edit().putString(PREF_HISTORY,encoded).apply()})
+    },{encoded->prefs.edit().putString(PREF_HISTORY,encoded).apply()},
+        {error->android.util.Log.w("PitwallWatch","History snapshot failed: ${error.javaClass.simpleName}")})
     private val watchRecentsWriter=LatestPreferenceSnapshot<List<SavedWatch>>(watchIo,{ SavedWatch.listToJson(it) },
-        {encoded->prefs.edit().putString(PREF_RECENTS,encoded).remove(PREF_SAVED_WATCH).apply()})
+        {encoded->prefs.edit().putString(PREF_RECENTS,encoded).remove(PREF_SAVED_WATCH).apply()},
+        {error->android.util.Log.w("PitwallWatch","Recent snapshot failed: ${error.javaClass.simpleName}")})
     private fun flushWatchPreferences(retire:Boolean=false){
         watchHistoryWriter.flush(history.toMap(),retire)
         watchRecentsWriter.flush(recents.toList(),retire)
@@ -2548,12 +2551,17 @@ class AppState(
         compositionBandwidthMeter.addEventListener(android.os.Handler(android.os.Looper.getMainLooper()), compositionBandwidthListener)
         power?.addThermalStatusListener(context.mainExecutor, thermalListener)
         if (settings.thermalPlaybackAdaptation) VideoThermalBudget.startupNotice(thermal)?.let { message = it }
-        // Feeds come and go, move, hide behind each other and off screen; twice a second is soon enough.
-        // Waits first: this runs while AppState is still being built, before the tiles exist.
+        // No periodic work while the catalogue has no playback owners.
+        // Keep the established visibility/animation watchdog only while a
+        // real viewer exists; explicit selection and thermal events still
+        // apply the budget immediately.
         scope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(500)
+            // This init block precedes tile-state construction.
+            kotlinx.coroutines.yield()
+            androidx.compose.runtime.snapshotFlow { tiles.isNotEmpty() }.collectLatest { active ->
+                if (!active) { speedHeld=false; return@collectLatest }
                 applyVideoBudget()
+                while (true) { kotlinx.coroutines.delay(500); applyVideoBudget() }
             }
         }
     }
@@ -2943,6 +2951,9 @@ class AppState(
         replayPreviewSavedCoverage = 0
     }
 
+    private data class ReplayIdentityMemo(val contentId:Long,val ref:SessionRef,val channelId:Int?,
+        val streamType:String,val platform:String,val playerType:String,val key:String)
+    private var replayIdentityMemo:ReplayIdentityMemo?=null
     private fun replayClockIdentity(tile: Tile): String? {
         val feed = tile.feed
         val stream = feed.sourceStream
@@ -2950,8 +2961,16 @@ class AppState(
         if (castPlaybackHandedOff || tile.contentId != timingContentId ||
             timing?.live == true || feed.player.isCurrentMediaItemLive
         ) return null
-        return "replayClock/${tile.contentId}/${ref.year}/${ref.sessionKey}/${tile.channel.channelId}/" +
+        val channelId=tile.channel.channelId
+        replayIdentityMemo?.let { memo ->
+            if(memo.contentId==tile.contentId && memo.ref===ref && memo.channelId==channelId &&
+                memo.streamType==stream.streamType && memo.platform==stream.requestedPlatform && memo.playerType==stream.playerType)
+                return memo.key
+        }
+        val key="replayClock/${tile.contentId}/${ref.year}/${ref.sessionKey}/$channelId/" +
             "${stream.streamType}/${stream.requestedPlatform}/${stream.playerType}"
+        replayIdentityMemo=ReplayIdentityMemo(tile.contentId,ref,channelId,stream.streamType,stream.requestedPlatform,stream.playerType,key)
+        return key
     }
 
     // Do not persist an inferred composed-route clock to a source-feed cache.
@@ -3923,7 +3942,7 @@ class AppState(
     /** Experimental only until matched device measurements justify promotion.
      * Warm one explicitly picked alternate from the current offer, never
      * initiate another PLAY or a decoder. */
-    private fun warmPickedMetadata(sheet: FeedPicker) {
+    private fun warmPickedMetadata(sheet: FeedPicker, allowDiagnosticWarm:Boolean=false) {
         val candidate = sheet.selected.lastOrNull()
         if (PlanRProduction.current?.profile == PlanRProductionProfile.DIRECT_SOURCE_PRELOAD) {
             warmDirectPickedSource(sheet,candidate)
@@ -3940,7 +3959,7 @@ class AppState(
         }
         val decline = when {
             !(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) -> "PROFILE"
-            PlanRBenchmarkRequest.running -> "SCRIPTED_COLD_BASELINE"
+            PlanRBenchmarkRequest.running && !allowDiagnosticWarm -> "SCRIPTED_COLD_BASELINE"
             !PlanRProduction.prefetch -> "PREFETCH_OFF"
             sheet.live || isTv || castingActive || castPlaybackHandedOff || decoderMode != DecoderMode.SINGLE -> "ROUTE"
             !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } -> "PLAYBACK_CONTEXT"
@@ -4054,6 +4073,8 @@ class AppState(
     private var selectionTraceJob: Job? = null
     private val selectionTraceOwners = mutableSetOf<FeedPlayer>()
     private var lastSelectionReport: JSONObject? = null
+    internal fun planVLatestSelectionTrace():JSONObject? =
+        selectionTrace?.report("IN_PROGRESS") ?: lastSelectionReport
     private var selectionCacheBaseline = emptyMap<String, Long>()
     var lastPlaybackActionError by mutableStateOf<String?>(null)
         private set
@@ -4355,6 +4376,8 @@ class AppState(
                     removalPreview = preview
                     previewOwner = preview
                     if (presentedSurvivor(atlas) != null && canvasW > 0f && canvasH > 0f) {
+                        selectionTrace?.takeIf { it.contentId==contentId }?.bindWindowIdentities(
+                            mapOf(directSurvivor.id to incumbent.sourceStream.profileLabel))
                         layoutRequest++
                         layoutIfRequested(canvasW, canvasH)
                     }
@@ -7217,17 +7240,24 @@ class AppState(
         return !feed.buffering && !composedArchiveFillingBuffer && feed.player.playbackState == Player.STATE_READY
     }
 
-    fun mapTimeMs(): Long? = if(BuildConfig.DEBUG)offlineHudProofClock?.let{if(offlinePlanJArchiveProof)it+castFramePositionMs else it} ?: mapTimeAt(castFramePositionMs)
-        else mapTimeAt(castFramePositionMs)
+    fun mapTimeMs(): Long? {
+        if(BuildConfig.DEBUG)offlineHudProofClock?.let { return if(offlinePlanJArchiveProof)it+castFramePositionMs else it }
+        val tile=leaderTile() ?: return null
+        val position=if(castPlaybackHandedOff)remoteCastClock.positionMs() else tile.feed.player.currentPosition
+        return mapTimeAt(position,tile)
+    }
 
-    internal fun mapTimeAt(position: Long): Long? {
-        val tile = leaderTile() ?: return null
+    internal fun mapTimeAt(position: Long): Long? = leaderTile()?.let { mapTimeAt(position,it) }
+
+    private fun mapTimeAt(position:Long,tile:Tile):Long? {
         val feed = tile.feed
         val current = if (castPlaybackHandedOff) remoteWallClockBaseMs ?: castSourceWallClockBaseMs
             else feed.windowStartMs()
-        val remembered = if (current == null && replayClockBaseMs != null && replayClockKey(tile) == replayClockKey)
+        val identity=replayClockIdentity(tile)
+        val remembered = if (current == null && replayClockBaseMs != null &&
+            !feed.isArchiveVodPlayback && identity == replayClockKey)
             replayClockBaseMs else null
-        val transition = replayTransitionClock.resolve(replayClockIdentity(tile), current)
+        val transition = replayTransitionClock.resolve(identity, current)
         val start = current ?: transition ?: remembered
         mapClockEstimated = start == null
         return (start ?: timing?.startUtcMs ?: return null) + position + mapOffsetMs
@@ -10599,9 +10629,13 @@ class AppState(
         benchmarkSeekDispatchAtMs = android.os.SystemClock.elapsedRealtime()
         benchmarkSeekDispatch++
     }
-    internal fun planRSeekClockMatches(target: Long): Boolean =
-        benchmarkSeekTargetMs == target && PlanSTransitionEvidence.positionMatches(
-            target, castFramePositionMs, android.os.SystemClock.elapsedRealtime() - benchmarkSeekDispatchAtMs)
+    internal fun planRSeekClockMatches(target: Long): Boolean {
+        if(benchmarkSeekTargetMs!=target)return false
+        val elapsed=android.os.SystemClock.elapsedRealtime()-benchmarkSeekDispatchAtMs
+        val permittedElapsed=if(PlanRBenchmarkRequest.overlayComparisonSpeed==1.5f)
+            (elapsed*playbackSpeed.toDouble()).toLong() else elapsed
+        return PlanSTransitionEvidence.positionMatches(target,castFramePositionMs,permittedElapsed)
+    }
     internal val benchmarkSeekPending get()=playbackWork.pendingSeek.targetMs!=null
     internal val benchmarkPlaybackOwner get()=protectedCompositionHost?.takeIf{singleDecoderSceneActive||protectedRollingSceneActive}?.feed?:leaderTile()?.feed
     internal fun planRObservationFields(includeCacheEvidence: Boolean = true):JSONObject{
@@ -10656,6 +10690,8 @@ class AppState(
             .put("codecFirstFrameAtMs",owner?.planRFirstFrameAtMs?:-1L).put("codecFirstFrameSerial",owner?.planRFirstFrameSerial?:-1L)
             .put("codecFirstFrameMediaPositionMs",owner?.planRFirstFrameMediaPositionMs?:-1L)
             .put("physicalPresentation",if(presentation!=null)"EXACT_CODEC_TEXTURE_EGL_TIMESTAMP" else "UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
+            .put("physicalVisualVerdict","UNVERIFIED")
+            .put("presentationEvidenceScope","CLEAR_WINDOW_EGL_TIMESTAMP_NOT_PHYSICAL_SCANOUT_SENSOR")
             .put("presentationGeneration",presentation?.identity?.generation?:-1L)
             .put("presentationSequence",presentation?.sequence?:-1L)
             .put("presentedCodecPtsUs",presentation?.identity?.ptsUs?:-1L)
@@ -10680,7 +10716,7 @@ class AppState(
     internal fun planRScenarioRouteAllowed(contentId:Long):Boolean =
         auth==AuthState.SIGNED_IN&&tiles.isNotEmpty()&&tiles.all{it.contentId==contentId}&&
         settings.decoderMode==DecoderMode.SINGLE&&decoderMode==DecoderMode.SINGLE&&
-        settings.nativeRustStitching&&playbackSpeed==1f&&!isLive&&!browsing&&!inPip&&
+        settings.nativeRustStitching&&(playbackSpeed==1f || playbackSpeed==1.5f && PlanRBenchmarkRequest.overlayComparisonSpeed==1.5f)&&!isLive&&!browsing&&!inPip&&
         !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
         !arranging&&!laptopActive&&focusTileId==null&&activeNamedLayoutId==null&&!radioOpen&&
         !replayClipRunning&&!replayClipRequested
@@ -10701,6 +10737,49 @@ class AppState(
             applyPickedFeedBatch(contentId,freed,adds,false)
         }
         return true
+    }
+
+    /** Explicit diagnostic through the real picker dispatcher, not the
+     * batch-only scenario route. Cold vs bounded warm dwell retains the
+     * same requested selection and owner. No additional authorization. */
+    internal suspend fun planVScenarioPickerSelect(contentId:Long,channels:List<Channel>,
+        dwellMs:Long,warm:Boolean,expirePrepared:Boolean=false):Boolean {
+        if(!PlanRBenchmarkRequest.running || !planRScenarioRouteAllowed(contentId) ||
+            busy||planRPreparationActive||benchmarkSeekPending||picker!=null||
+            dwellMs !in 0L..2_500L||channels.isEmpty()||channels.size>feedSelectionLimit||
+            channels.distinct().size!=channels.size)return false
+        val current=tiles.map{it.channel}
+        val catalogue=channelsByContent[contentId].orEmpty()
+        if(channels.any{it !in current&&it !in catalogue})return false
+        val removed=tiles.filter{it.channel !in channels}
+        if(removed.any{it.audible})return false
+        val original=tiles.map{it.id to it.feed}
+        cancelPickerWarmup()
+        pickerWarmupAttempts=0
+        val sheet=FeedPicker(contentId,titles[contentId].orEmpty(),false)
+        sheet.channels=catalogue
+        sheet.removing.addAll(removed.map{it.channel})
+        sheet.selected.addAll(channels.filter{it !in current})
+        picker=sheet
+        try {
+            if(warm)warmPickedMetadata(sheet,allowDiagnosticWarm=true)
+            if(dwellMs>0)kotlinx.coroutines.delay(dwellMs)
+            if(expirePrepared){
+                if(!warm)return false
+                val obsolete=pickerWarmupJob
+                cancelPickerWarmup()
+                if(obsolete!=null&&kotlinx.coroutines.withTimeoutOrNull(250L){obsolete.join();true}!=true)return false
+                finiteArchiveMetadataReuse.discardUnusedPickerWarmups()
+                if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT","PICKER_WARM result=EXPLICIT_WARM_INVALIDATION")
+            }
+            if(picker!==sheet || tiles.map{it.id to it.feed}!=original ||
+                !PlanRBenchmarkRequest.running || !planRScenarioRouteAllowed(contentId) ||
+                busy || planRPreparationActive || benchmarkSeekPending)return false
+            watchPicked()
+            return true
+        } finally {
+            if(picker===sheet)closePicker()
+        }
     }
 
     internal val planRScenarioLayoutReady get()=layoutDone==layoutRequest&&tiles.all{it.hasLayoutSlot}

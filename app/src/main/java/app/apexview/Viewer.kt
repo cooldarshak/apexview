@@ -1473,12 +1473,16 @@ internal fun PlaybackVideoCanvas(
         val retainClearOwner = app.settings.clearSceneOwnerReuseExperiment &&
             !app.protectedRollingSceneActive && !independentClearSurface &&
             !app.settings.independentTextureLatch && !windowCaptureRequired &&
-            !app.inPip && captureOverlay == null && bakedSession == null
+            !app.inPip && captureOverlay == null && bakedSession == null &&
+            scene.atlasGeneration>0L && !scene.codecFormatId.isNullOrBlank() &&
+            scene.atlasWidth>0 && scene.atlasHeight>0 && scene.sourceFrameRate>0.0
+        val retainedCompatibility=if(retainClearOwner)
+            Triple(scene.atlasWidth,scene.atlasHeight,scene.sourceFrameRate) else null
         // Generation-specific by default. The explicit trial retains only
         // the viewport EGL output; the renderer replaces the producer input
         // surface and fences every new frame against the new generation.
         key(host, scene.atlasGeneration.takeUnless { retainClearOwner }, app.protectedRollingSceneActive,
-            secureRolling, independentClearSurface, bakedSession, retainClearOwner) {
+            secureRolling, independentClearSurface, bakedSession, retainClearOwner,retainedCompatibility) {
         val presentationOwner=remember { Any() }
         DisposableEffect(viewerOutput,presentationOwner) {
             viewerOutput?.claim(presentationOwner)
