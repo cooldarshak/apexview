@@ -6258,9 +6258,9 @@ class AppState(
         var budgetReported = false
         var oneSecondReported = false
         var videoClockObserved = false
-        fun inspectPlayback() {
+        fun inspectPlayback(observed: ReplayPlayhead? = null, updatePublication: Boolean = true) {
             if (!timingWork.owns(timingOwner)) return
-            val sample = replayPlayhead(contentId, savedPosition)
+            val sample = observed ?: replayPlayhead(contentId, savedPosition)
             playhead.set(sample)
             val base = sample.videoUtcMs?.minus(sample.positionMs)
             val clockSource = when {
@@ -6275,7 +6275,7 @@ class AppState(
                 recordTimingDiagnostic("Replay clock source=$clockSource " +
                     "baseUtcMs=$base positionMs=${sample.positionMs} offsetMs=${sample.offsetMs}")
             }
-            timing?.let { last ->
+            if (updatePublication) timing?.let { last ->
                 publication.at(sample)?.let { visible ->
                     if (visible !== last) showTiming(visible)
                 }
@@ -6283,9 +6283,10 @@ class AppState(
             val session = timing
             val elapsed = android.os.SystemClock.elapsedRealtime() - trace
             val clock = session?.let { sample.utcAt(it.startUtcMs) }
+            val rows = if (session == null || clock == null) 0 else session.laps.count { it.value.hasRankAt(clock) }
+            val cars = if (session == null || clock == null || session.outline.size < 8) 0 else
+                session.tracks.count { it.value.hasPositionAt(clock) }
             if (session != null && clock != null && leaderTile()?.contentId == contentId) {
-                val rows = session.laps.count { it.value.hasRankAt(clock) }
-                val cars = if (session.outline.size < 8) 0 else session.tracks.count { it.value.hasPositionAt(clock) }
                 if ((rows > 0) != (towerStableMs != null)) {
                     towerStableMs = elapsed.takeIf { rows > 0 }
                     if (towerReadyMs == null) towerReadyMs = towerStableMs
@@ -6304,10 +6305,6 @@ class AppState(
             }
             if (budget != null) {
                 if (budget == 1) oneSecondReported = true else budgetReported = true
-                val rows = if (session == null || clock == null) 0 else
-                    session.laps.count { it.value.hasRankAt(clock) }
-                val cars = if (session == null || clock == null || session.outline.size < 8) 0 else
-                    session.tracks.count { it.value.hasPositionAt(clock) }
                 recordTimingDiagnostic("Replay ${budget}s checkpoint towerReadyMs=$towerReadyMs mapReadyMs=$mapReadyMs " +
                     "towerStableSinceMs=$towerStableMs mapStableSinceMs=$mapStableMs " +
                     "clockUtcMs=$clock positionMs=${sample.positionMs} rankedRows=$rows positionedCars=$cars " +
@@ -6349,7 +6346,7 @@ class AppState(
                         val partial = publication.offer(incoming, sample)
                         val changed = timing !== partial
                         if (changed) showTiming(partial)
-                        inspectPlayback()
+                        inspectPlayback(observed = sample, updatePublication = false)
                         // Cache the actual replay window once the independently
                         // parsed map and timing tower both have usable data.
                         // The remainder of the archive continues loading.
@@ -6358,7 +6355,7 @@ class AppState(
                             saveReplayPreview(contentId, playhead.get().positionMs)
                         }
                         recordTimingDiagnostic(
-                            "Partial data: source=${incoming.publicationStage} changed=$changed ${publication.backingFields(partial)} drivers=${partial.drivers.size}, laps=${partial.laps.size}, " +
+                            "Partial data: source=${incoming.publicationStage} changed=$changed ${if (DiagnosticLogs.recording) publication.backingFields(partial) else "primitiveScope=NOT_COLLECTED"} drivers=${partial.drivers.size}, laps=${partial.laps.size}, " +
                                 "cars=${partial.tracks.size}, outlinePoints=${partial.outline.size / 2} " +
                                 "trackFromUtcMs=${partial.firstTrackUtc} trackThroughUtcMs=${partial.lastTrackUtc}"
                         )
@@ -6377,7 +6374,7 @@ class AppState(
             archiveComplete = true
             inspectPlayback()
             recordTimingDiagnostic(
-                "Archive complete: ${publication.backingFields(loaded)} drivers=${loaded.drivers.size}, laps=${loaded.laps.size}, " +
+                "Archive complete: ${if (DiagnosticLogs.recording) publication.backingFields(loaded) else "primitiveScope=NOT_COLLECTED"} drivers=${loaded.drivers.size}, laps=${loaded.laps.size}, " +
                     "cars=${loaded.tracks.size}, outlinePoints=${loaded.outline.size / 2} " +
                     "towerReadyMs=$towerReadyMs mapReadyMs=$mapReadyMs"
             )

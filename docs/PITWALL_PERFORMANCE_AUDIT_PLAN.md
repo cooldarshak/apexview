@@ -6995,3 +6995,15 @@ This is local build evidence, not physical or release acceptance. GitHub
 Actions run 1131 on 629da5eb failed its combined JVM/lint/compiler step;
 check annotations reported suspicious indentation. Its failure does not
 qualify the merged revision. Local lint passed after integration.
+
+### SF-16/17/21/24/27 replay and HUD startup work reduction
+
+Avoid a duplicate player-clock read and duplicate publication selection on
+each partial replay timing publication. Skip older panel coverage lookups
+when a current or completed topic is authoritative. Reuse readiness counts
+at diagnostic checkpoints and omit backing-array accounting outside
+diagnostic recording. The coordinated HUD clock avoids no-op mutable
+snapshots while stationary and does not run for hidden legacy HUD consumers.
+The Cast capture owner, visible overlays/badges, and motion/metadata cadence
+remain admitted. Source checkpoint only, measured device improvement and
+consolidated tests pending.

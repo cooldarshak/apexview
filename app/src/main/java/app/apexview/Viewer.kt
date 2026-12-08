@@ -620,7 +620,11 @@ internal fun ViewerLayers(
     val combinedGeometry:PlanJCombinedGeometry?=null
     // Cast must not certify a new root epoch with old independently sampled
     // map metadata. One clock publishes motion and metadata atomically on seek.
-    val sharedHudClock=rememberHudMediaClock(app,captureOwnership!=null || (profile?.let{(it.coordinated||combinedRequested)&&activeRoles.isNotEmpty()} ?: OverlayAtlasExperiment.coordinated))
+    val hasLegacyHudClockConsumer = !app.inPip && (app.laptopActive || app.mapMode != MapMode.OFF ||
+        app.towerOpen || app.tiles.any { !it.protectedCompositionHidden && it.channel.racingNumber != null })
+    val sharedHudClock = rememberHudMediaClock(app, captureOwnership != null ||
+        (profile?.let { (it.coordinated || combinedRequested) && activeRoles.isNotEmpty() }
+            ?: (OverlayAtlasExperiment.coordinated && hasLegacyHudClockConsumer)))
     if(captureOwnership!=null&&sharedHudClock!=null){
         val token=remember(captureOwnership,sharedHudClock){Any()}
         val ready={sharedHudClock.epoch.longValue==app.hudClockEpoch}

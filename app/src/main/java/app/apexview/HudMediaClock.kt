@@ -39,15 +39,20 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
                     val old=clock.motion.longValue
                     val changed=now!=old||changedEpoch
                     val discontinuity=changedEpoch||now<old||kotlin.math.abs(now-old)>1_000L
-                    androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot{
-                        clock.motion.longValue=now
-                        clock.epoch.longValue=currentEpoch
-                        if(discontinuity||metaFrame==Long.MIN_VALUE||
-                            frame-metaFrame>=MAP_RENDER_INTERVAL_MS*1_000_000L||
-                            (!changed&&stationary==0)){
-                            clock.metadata.longValue=now;metaFrame=frame
+                    val metadataDue = discontinuity || metaFrame == Long.MIN_VALUE ||
+                        frame - metaFrame >= MAP_RENDER_INTERVAL_MS * 1_000_000L ||
+                        (!changed && stationary == 0)
+                    // A stationary clock still samples for seek/resume, but
+                    // does not allocate a mutable Compose snapshot if all its
+                    // published fields are already current.
+                    if (changed || metadataDue && clock.metadata.longValue != now) {
+                        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                            clock.motion.longValue = now
+                            clock.epoch.longValue = currentEpoch
+                            if (metadataDue) clock.metadata.longValue = now
                         }
                     }
+                    if (metadataDue) metaFrame = frame
                     stationary=if(changed)0 else (stationary+1).coerceAtMost(4)
                     previous=frame
                     probe.record(System.nanoTime()-started,1,if(changed)1 else 0)

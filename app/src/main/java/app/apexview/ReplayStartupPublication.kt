@@ -54,11 +54,6 @@ internal class ReplayStartupPublication {
         // anchored to a provisional heartbeat clock.
         val start = measuredMapClock ?: window?.startUtcMs ?: current.startUtcMs
         val utc = playhead.utcAt(start)
-        val windowMap = window?.tracks?.values?.any { it.hasPositionAt(utc) } == true
-        val windowTower = window != null && (window.previewTowerClockUtc ?: window.startUtcMs) == start &&
-            utc >= (window.previewTowerFromUtc ?: window.firstTrackUtc ?: Long.MAX_VALUE) &&
-            utc <= (if (window.previewTowerFromUtc == null) window.lastTrackUtc ?: Long.MIN_VALUE else window.towerThroughUtc) &&
-            window.laps.values.any { it.hasRankAt(utc) }
         val currentMap = indexed?.let {
             it.positionsIndexed || it.tracks.values.any { track -> track.hasPositionAt(utc) }
         } == true
@@ -68,10 +63,20 @@ internal class ReplayStartupPublication {
         // Cold-cache topic publication can arrive in independent batches. Keep
         // the last visible, clock-covered panel only if the new panel is partial.
         // An indexed empty panel is authoritative, never a reason to borrow rows.
-        val priorMap = lastMap?.takeIf { it.indexed || it.tracks.values.any { track -> track.hasPositionAt(utc) } }
+        // Completed/current topics are authoritative. Only walk the older
+        // backing timelines if a source selection can actually use them.
+        val priorMap = lastMap?.takeIf { it.indexed || !currentMap &&
+            it.tracks.values.any { track -> track.hasPositionAt(utc) } }
         val priorTower = lastTower?.takeIf { it.start == start && (it.indexed ||
-            utc >= (it.from ?: Long.MIN_VALUE) && utc <= it.through &&
+            !currentTower && utc >= (it.from ?: Long.MIN_VALUE) && utc <= it.through &&
                 it.laps.values.any { history -> history.hasRankAt(utc) }) }
+        val windowMap = !currentMap && priorMap?.indexed != true &&
+            window?.tracks?.values?.any { it.hasPositionAt(utc) } == true
+        val windowTower = !currentTower && priorTower?.indexed != true &&
+            window != null && (window.previewTowerClockUtc ?: window.startUtcMs) == start &&
+            utc >= (window.previewTowerFromUtc ?: window.firstTrackUtc ?: Long.MAX_VALUE) &&
+            utc <= (if (window.previewTowerFromUtc == null) window.lastTrackUtc ?: Long.MIN_VALUE else window.towerThroughUtc) &&
+            window.laps.values.any { it.hasRankAt(utc) }
         // An already completed topic cannot be displaced by a partial retry or
         // an old disk preview, even at a true coverage gap. A newer completed
         // topic remains authoritative, including an empty result.
