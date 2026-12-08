@@ -146,6 +146,7 @@ internal object PlanRProduction {
         }
         private val times=ArrayList<Long>()
         private val firstBytes=ArrayList<Long>()
+        private var eligibleTransferSamples=0L
         @Synchronized fun opened(){opened++}
         @Synchronized fun record(protocol:String,read:Long,wall:Long,first:Long,done:Boolean,error:Boolean,
                                  fallbackRoute:Boolean=false,failureKind:String="UNCLASSIFIED"){
@@ -171,7 +172,10 @@ internal object PlanRProduction {
             val usedFallback = fallbackRoute || actual=="fallback"
             if(expected!=null&&(usedFallback||actual!=expected))fallback++
             if(expected!=null&&!usedFallback&&actual==expected&&done&&!error&&read>0){matched++;matchedBytes+=read}
-            if(done&&!error&&read>0&&times.size<4096){times.add(wall);if(first>=0)firstBytes.add(first)}
+            if(done&&!error&&read>0){
+                eligibleTransferSamples++
+                if(times.size<4096){times.add(wall);if(first>=0)firstBytes.add(first)}
+            }
         }
         @Synchronized fun nativeProof(progressive:Boolean,earlyPictures:Int=0,overlapMs:Long=0L){
             nativeProofs++
@@ -215,12 +219,14 @@ internal object PlanRProduction {
             rollingGroups++
             rollingEarlyInspectedFeeds+=earlyInspected.coerceAtLeast(0)
         }
-        private fun percentile(values:List<Long>,p:Double):Long{
-            if(values.isEmpty())return -1
-            val sorted=values.sorted()
+        private fun percentile(sorted:List<Long>,p:Double):Long{
+            if(sorted.isEmpty())return -1
             return sorted[(kotlin.math.ceil(sorted.size*p).toInt()-1).coerceIn(0,sorted.lastIndex)]
         }
-        @Synchronized fun snapshot():JSONObject=JSONObject()
+        @Synchronized fun snapshot():JSONObject {
+            val sortedTimes=times.sorted()
+            val sortedFirst=firstBytes.sorted()
+            return JSONObject()
             .put("trial",id).put("profile",profile.name).put("opened",opened).put("closed",closed)
             .put("terminalStartupFailure",terminalStartupFailure?:JSONObject.NULL)
             .put("inFlight",(opened-closed).coerceAtLeast(0)).put("complete",complete)
@@ -257,9 +263,13 @@ internal object PlanRProduction {
             .put("nativeTransportFailures",JSONObject(nativeTransportFailures as Map<*,*>))
             .put("fetchGroups",fetchGroups).put("sourceCacheHits",sourceCacheHits)
             .put("rollingGroups",rollingGroups).put("rollingEarlyInspectedFeeds",rollingEarlyInspectedFeeds)
-            .put("transferSampleCount",times.size).put("transferP50Ms",percentile(times,.50))
-            .put("transferP95Ms",percentile(times,.95)).put("transferP99Ms",percentile(times,.99))
-            .put("p99Qualified",times.size>=100).put("firstByteP50Ms",percentile(firstBytes,.50))
+            .put("eligibleTransferSampleCount",eligibleTransferSamples)
+            .put("transferSamplePolicy","FIRST_4096_SUCCESSFUL_NONEMPTY_COMPLETIONS")
+            .put("transferSamplesOmitted",eligibleTransferSamples-times.size)
+            .put("transferSampleCount",times.size).put("transferP50Ms",percentile(sortedTimes,.50))
+            .put("transferP95Ms",percentile(sortedTimes,.95)).put("transferP99Ms",percentile(sortedTimes,.99))
+            .put("p99Qualified",times.size>=100).put("firstByteP50Ms",percentile(sortedFirst,.50))
             .put("rawTransferMs",JSONArray(times)).put("rawFirstByteMs",JSONArray(firstBytes))
+        }
     }
 }

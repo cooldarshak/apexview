@@ -13,6 +13,22 @@ class PlanRProductionProfileTest {
         assertFalse(PlanRProductionProfile.PROGRESSIVE_NATIVE.requiresFiniteClear)
         assertFalse(PlanRProductionProfile.NO_EARLY_INSPECTION.requiresFiniteClear)
     }
+    @Test fun transferSampleCapAndQuantilesAreExplicit(){
+        val trial=PlanRProduction.Trial(1,PlanRProductionProfile.STANDARD)
+        repeat(4100){i->
+            trial.opened()
+            trial.record("h2",1,i.toLong()+1,i.toLong(),true,false)
+        }
+        trial.opened()
+        trial.record("h2",1,99999,0,false,true)
+        val result=trial.snapshot()
+        assertEquals(4100L,result.getLong("eligibleTransferSampleCount"))
+        assertEquals(4096,result.getInt("transferSampleCount"))
+        assertEquals(4L,result.getLong("transferSamplesOmitted"))
+        assertEquals(2048L,result.getLong("transferP50Ms"))
+        assertEquals(4096,result.getJSONArray("rawTransferMs").length())
+        assertEquals("FIRST_4096_SUCCESSFUL_NONEMPTY_COMPLETIONS",result.getString("transferSamplePolicy"))
+    }
     @Test fun independentPrefixProofProbeIsBoundedAndProfileScoped(){
         val trial=PlanRProduction.Trial(1,PlanRProductionProfile.PROGRESSIVE_NATIVE)
         repeat(3){assertTrue(trial.claimPrefixUnitProbe());trial.recordPrefixUnitProbe(0)}

@@ -430,7 +430,9 @@ internal object PlanRProductionBenchmark {
                     var last=SystemClock.elapsedRealtime()
                     var stableRoute=true
                     var nextSample=last+5_000L
-                    val steadyStarted=last
+                    val steadyStarted=SystemClock.elapsedRealtime()
+                    val steadyCpuStart=Process.getElapsedCpuTime()
+                    last=steadyStarted
                     val end=steadyStarted+WINDOW_MS
                     while(SystemClock.elapsedRealtime()<end){
                         guard()
@@ -451,6 +453,7 @@ internal object PlanRProductionBenchmark {
                     // Seal actual playback counters at the same boundary as
                     // overlay work, before a potentially slow endpoint fd scan.
                     val steadyEnded=SystemClock.elapsedRealtime()
+                    val steadyCpuEnd=Process.getElapsedCpuTime()
                     guard()
                     if(app.benchmarkPlaybackOwner!==owner||app.benchmarkSeekDispatch!=dispatch||app.planRPreparationActive)
                         throw Stopped("Playback changed at measurement boundary")
@@ -501,7 +504,10 @@ internal object PlanRProductionBenchmark {
                         .put("deviceSampleIntervalMs",(lastSample.elapsed-first.elapsed).coerceAtLeast(0L))
                         .put("advancedMs",finalPosition-startPosition).put("bufferEpisodes",bufferEpisodes)
                         .put("bufferingMs",bufferingMs).put("systemSamples",samples)
-                        .put("cpuMs",lastSample.cpu-first.cpu)
+                        .put("cpuMs",steadyCpuEnd-steadyCpuStart)
+                        .put("cpuObservationMs",steadyEnded-steadyStarted)
+                        .put("cpuMeasurementScope","STEADY_PLAYBACK_BOUNDARY")
+                        .put("inventoryIntervalCpuMs",lastSample.cpu-first.cpu)
                         .put("energyStatus",powerStatus(samples))
                         .put("energyMwh",if(powerStatus(samples)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&lastSample.energyNwh!=Long.MIN_VALUE)
                             (first.energyNwh-lastSample.energyNwh)/1_000_000.0 else JSONObject.NULL)
@@ -683,6 +689,7 @@ internal object PlanRProductionBenchmark {
         val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val positionStart=app.castFramePositionMs
         val begin=SystemClock.elapsedRealtime()
+        val cpuBegin=Process.getElapsedCpuTime()
         val frames=JSONArray()
         val system=JSONArray().put(first.json())
         val overlayWindow=PlanROverlayEvidence.begin()
@@ -701,6 +708,7 @@ internal object PlanRProductionBenchmark {
         }
         guard()
         val ended=SystemClock.elapsedRealtime()
+        val cpuEnd=Process.getElapsedCpuTime()
         val final=app.planRObservationFields()
         val decoderEnd=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val rendered=if(decoderStart>=0&&decoderEnd>=decoderStart)decoderEnd-decoderStart else -1
@@ -723,7 +731,10 @@ internal object PlanRProductionBenchmark {
             .put("renderedBuffers",rendered).put("advancedMs",advanced)
             .put("systemSamples",system).put("samples",frames).put("overlayWork",overlay)
             .put("networkStart",networkStart).put("networkEndCumulative",networkEnd)
-            .put("cpuMs",last.cpu-first.cpu)
+            .put("cpuMs",cpuEnd-cpuBegin)
+            .put("cpuObservationMs",ended-begin)
+            .put("cpuMeasurementScope","STEADY_PLAYBACK_BOUNDARY")
+            .put("inventoryIntervalCpuMs",last.cpu-first.cpu)
             .put("energyStatus",powerStatus(system))
             .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
                 (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
