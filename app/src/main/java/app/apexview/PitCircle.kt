@@ -116,13 +116,20 @@ internal fun rememberPitBasis(app: AppState, timing: SessionTiming, now: Long): 
     val leaderLaps = leader?.let { timing.laps[it] }
 
     // The reference lap: the average of the leader's last few green laps, as MultiViewer has it.
-    val green = leaderLaps?.lapWindows(now).orEmpty().filter { (start, end) ->
-        leaderLaps!!.pitStops.none { (inUtc, outUtc) -> inUtc < end && outUtc > start } &&
-            timing.flags.at((start + end) / 2, app.settings.nativeRustStitching).track == TrackCondition.CLEAR
-    }.takeLast(PitWindow.REFERENCE_LAPS)
+    val completedIndex = leaderLaps?.crossingTimeline?.floorIndex(now) ?: -1
+    val native = app.settings.nativeRustStitching
+    val green = remember(leaderLaps, completedIndex, timing.flags, native) {
+        leaderLaps?.recentLapWindows(completedIndex, PitWindow.REFERENCE_LAPS) { start, end ->
+            leaderLaps.pitStops.none { (inUtc, outUtc) -> inUtc < end && outUtc > start } &&
+                timing.flags.at((start + end) / 2, native).track == TrackCondition.CLEAR
+        }.orEmpty()
+    }
     // Joined live part-way, no lap has been timed here yet: the leader's last lap, as F1 gives it.
-    val referenceMs = green.takeIf { it.isNotEmpty() }?.map { (start, end) -> end - start }?.average()?.toLong()
-        ?: leaderLaps?.typicalLapMs(now)
+    val historyPace = remember(leaderLaps, completedIndex, green) {
+        if (green.isNotEmpty()) green.sumOf { (start, end) -> end - start } / green.size
+        else leaderLaps?.typicalLapMs(now)
+    }
+    val referenceMs = historyPace
         ?: leaderLaps?.at(now)?.lastLap?.time?.let(PitWindow::lapTimeMs)
     // Laid out in time from the leader's latest green lap; distance stands in until there is one.
     val profileLap = green.lastOrNull()
@@ -138,7 +145,7 @@ internal fun rememberPitBasis(app: AppState, timing: SessionTiming, now: Long): 
     } ?: LapProfile.EVEN
 
     // What a stop costs: this session's stops, else the last measured here, else a typical stop.
-    val lane = remember(timing, projection) { PitWindow.pitLane(timing, ::progress) }
+    val lane = remember(timing.tracks, timing.laps, timing.geometry, projection) { PitWindow.pitLane(timing, ::progress) }
     LaunchedEffect(lane?.lossMs, timing.circuitKey) { lane?.let { app.rememberPitLoss(timing.circuitKey, it.lossMs) } }
     val saved = remember(timing.circuitKey) { app.savedPitLoss(timing.circuitKey) }
     val lossMs = lane?.lossMs ?: saved ?: PitWindow.TYPICAL_LOSS_MS
@@ -256,6 +263,7 @@ private fun PitCircle(app: AppState, timing: SessionTiming, width: Float, height
     val sampler = remember(timing, app.settings.nativeRustStitching) {
         OverlayPositionSampler(timing, OverlayPerformanceProbe("phone-pit-circle-position"), app.settings.nativeRustStitching)
     }
+    androidx.compose.runtime.DisposableEffect(sampler) { onDispose { sampler.close() } }
     val positionedCars = remember(timing, now, sampler) { sampler.sample(now) }
     val projection = remember(timing.geometry, app.settings.nativeRustStitching) {
         if (app.settings.nativeRustStitching) NativeCircuitProjection(timing.geometry) else null

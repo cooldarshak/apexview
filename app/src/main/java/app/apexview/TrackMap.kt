@@ -119,27 +119,62 @@ class MapFit private constructor(
          * The fit at whichever angle fills the box best, then turned a further [turn] degrees (the
          * user's own rotation), still fitted to the box.
          */
-        fun of(outline: FloatArray, width: Float, height: Float, margin: Float, turn: Float = 0f): MapFit? {
-            if (outline.size < 4 || outline.size % 2 != 0 || !width.isFinite() || !height.isFinite() ||
-                width <= 0f || height <= 0f || !margin.isFinite() || !turn.isFinite() ||
-                outline.any { !it.isFinite() } ||
-                (0 until outline.size step 2).none { outline[it] != outline[0] || outline[it + 1] != outline[1] }) return null
-            val safeMargin = margin.coerceIn(0f, minOf(width, height) * 0.45f)
-            var best: MapFit? = null
-            var bestDegrees = 0
-            for (degrees in 0 until 180 step 5) {
-                val fit = at(outline, width, height, safeMargin, degrees.toFloat())
-                if (best == null || fit.scale > best.scale) {
-                    best = fit
-                    bestDegrees = degrees
-                }
-            }
-            return if (turn == 0f) best else at(outline, width, height, safeMargin, bestDegrees + turn)
+        fun of(outline: FloatArray, width: Float, height: Float, margin: Float, turn: Float = 0f): MapFit? =
+            if (validBox(width, height, margin, turn)) angles(outline)?.fit(outline, width, height, margin, turn) else null
+
+        // Only published immutable session outlines use this cache. Input and painters
+        // can request the identical transform; values never retain their weak key.
+        private val publishedAngles = java.util.WeakHashMap<FloatArray, Angles>()
+        internal fun published(outline: FloatArray, width: Float, height: Float, margin: Float, turn: Float = 0f): MapFit? {
+            if (!validBox(width, height, margin, turn)) return null
+            val prior = synchronized(publishedAngles) { publishedAngles[outline] }
+            val prepared = prior ?: angles(outline)?.also {
+                synchronized(publishedAngles) { publishedAngles[outline] = it }
+            } ?: return null
+            return prepared.fit(outline, width, height, margin, turn)
         }
 
-        private fun at(outline: FloatArray, width: Float, height: Float, margin: Float, degrees: Float): MapFit {
-            val w = width - 2 * margin
-            val h = height - 2 * margin
+        private fun validBox(w: Float, h: Float, margin: Float, turn: Float) =
+            w.isFinite() && h.isFinite() && w > 0 && h > 0 && margin.isFinite() && turn.isFinite()
+
+        private fun angles(outline: FloatArray): Angles? {
+            if (outline.size < 4 || outline.size % 2 != 0 || outline.any { !it.isFinite() } ||
+                (0 until outline.size step 2).none { outline[it] != outline[0] || outline[it + 1] != outline[1] }) return null
+            return Angles(Array(36) { extent(outline, it * 5f) })
+        }
+
+        private class Angles(private val angles: Array<Extent>) {
+            private var previous: MapFit? = null
+            private var lastWidth = 0f
+            private var lastHeight = 0f
+            private var lastMargin = 0f
+            private var lastTurn = 0f
+
+            @Synchronized fun fit(outline: FloatArray, width: Float, height: Float, margin: Float, turn: Float): MapFit {
+                if (width == lastWidth && height == lastHeight && margin == lastMargin && turn == lastTurn)
+                    previous?.let { return it }
+                val safe = margin.coerceIn(0f, minOf(width, height) * 0.45f)
+                val w = width - 2 * safe
+                val h = height - 2 * safe
+                var best = 0
+                var scale = angles[0].scale(w, h)
+                for (i in 1 until angles.size) {
+                    val next = angles[i].scale(w, h)
+                    if (next > scale) { best = i; scale = next }
+                }
+                val e = if (turn == 0f) angles[best] else extent(outline, best * 5f + turn)
+                scale = e.scale(w, h)
+                lastWidth = width; lastHeight = height; lastMargin = margin; lastTurn = turn
+                return MapFit(e.c, e.s, scale, safe + (w - e.w * scale) / 2,
+                    safe + (h - e.h * scale) / 2, e.minX, e.maxY).also { previous = it }
+            }
+        }
+
+        private class Extent(val c: Float, val s: Float, val minX: Float, val maxY: Float, val w: Float, val h: Float) {
+            fun scale(width: Float, height: Float) = min(width / w, height / h)
+        }
+
+        private fun extent(outline: FloatArray, degrees: Float): Extent {
             val a = Math.toRadians(degrees.toDouble())
             val c = cos(a).toFloat()
             val s = sin(a).toFloat()
@@ -153,13 +188,7 @@ class MapFit private constructor(
                 minX = min(minX, rx); maxX = maxOf(maxX, rx)
                 minY = min(minY, ry); maxY = maxOf(maxY, ry)
             }
-            val scale = min(w / (maxX - minX), h / (maxY - minY))
-            return MapFit(
-                c, s, scale,
-                left = margin + (w - (maxX - minX) * scale) / 2,
-                top = margin + (h - (maxY - minY) * scale) / 2,
-                minX = minX, maxY = maxY,
-            )
+            return Extent(c, s, minX, maxY, maxX - minX, maxY - minY)
         }
     }
 
@@ -405,12 +434,28 @@ internal fun DriverFocusTargets(
     proofNumber: String? = null,
     proofFocused: ((Boolean) -> Unit)? = null,
 ) {
+    val positionsState = rememberUpdatedState(positions)
+    val membership = remember { DriverFocusMembership() }.update(positions)
+    DriverFocusNodes(membership, positionsState, half, rememberUpdatedState(onTap), rememberUpdatedState(onHold),
+        proofFocus, proofNumber, proofFocused)
+}
+
+internal class DriverFocusMembership {
+    private var numbers = emptyList<String>()
+    fun update(positions: List<Pair<String, Offset>>): List<String> {
+        if (numbers.size != positions.size || numbers.indices.any { numbers[it] != positions[it].first })
+            numbers = positions.map { it.first }
+        return numbers
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun DriverFocusNodes(numbers: List<String>, positions: State<List<Pair<String, Offset>>>, half: Float,
+    select: State<(String) -> Unit>, hold: State<(String) -> Unit>,
+    proofFocus: androidx.compose.ui.focus.FocusRequester?, proofNumber: String?, proofFocused: ((Boolean) -> Unit)?) {
     val target = with(LocalDensity.current) { (half * 2).toDp() }
-    val select = rememberUpdatedState(onTap)
-    val hold = rememberUpdatedState(onHold)
-    val byNumber=remember(positions){positions.toMap()}
-    val latestByNumber=rememberUpdatedState(byNumber)
-    positions.forEach { (number, _) ->
+    numbers.forEachIndexed { index, number ->
         key(number) {
             val interaction=rememberBakedInteractionSource("map-target:$number")
             val click=if(interaction==null)Modifier.combinedClickable(onLongClick={hold.value(number)}){select.value(number)}
@@ -418,7 +463,7 @@ internal fun DriverFocusTargets(
                     onLongClick={hold.value(number)}){select.value(number)}
             val remote=remember(number){DriverRemotePress()}
             Box(Modifier.offset {
-                val p = latestByNumber.value[number] ?: Offset.Zero
+                val p = positions.value.getOrNull(index)?.takeIf { it.first == number }?.second ?: Offset.Zero
                 IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt())
             }.size(target).then(
                 if(proofFocus!=null&&number==proofNumber)Modifier.focusRequester(proofFocus) else Modifier
@@ -474,7 +519,7 @@ private const val MARK_LABEL_DP = 15
 fun mapLineTouched(app: AppState, timing: SessionTiming, x: Float, y: Float, margin: Float, reach: Float): Boolean {
     val panel = app.activeMapPanel
     if (x < panel.x - reach || y < panel.y - reach || x > panel.x + panel.w + reach || y > panel.y + panel.h + reach) return false
-    val fit = MapFit.of(timing.outline, panel.w, panel.h, margin, panel.rotation) ?: return false
+    val fit = MapFit.published(timing.outline, panel.w, panel.h, margin, panel.rotation) ?: return false
     return fit.nearLine(timing.outline, x - panel.x, y - panel.y, reach)
 }
 
@@ -627,7 +672,7 @@ internal fun mapHandleScale(dx: Float, dy: Float, w: Float, h: Float): Float {
 internal fun trackControlAt(app: AppState, timing: SessionTiming, density: androidx.compose.ui.unit.Density,
     point: Offset): TrackControlHit? {
     val panel = app.activeMapPanel
-    val bounds = MapFit.of(timing.outline, panel.w, panel.h,
+    val bounds = MapFit.published(timing.outline, panel.w, panel.h,
         exteriorMapMargin(density, panel.w, panel.h, app.mapLabelSizeSp), panel.rotation)?.bounds(timing.outline)
         ?: return null
     val control = with(density) { 44.dp.toPx() }
@@ -643,7 +688,7 @@ private fun MapControls(app: AppState, timing: SessionTiming, onLockFocus: (Bool
     val panel = app.activeMapPanel
     val density = LocalDensity.current
     val bounds = remember(timing.outline, panel.w, panel.h, panel.rotation, density, app.mapLabelSizeSp) {
-        MapFit.of(timing.outline, panel.w, panel.h,
+        MapFit.published(timing.outline, panel.w, panel.h,
             exteriorMapMargin(density, panel.w, panel.h, app.mapLabelSizeSp), panel.rotation)?.bounds(timing.outline)
     } ?: return
     Box(Modifier.fillMaxSize()) {
@@ -797,10 +842,12 @@ private fun rememberTvMapHitCars(app:AppState,timing:SessionTiming,now:Long,owne
         val sampler=withContext(Dispatchers.Default){
             OverlayPositionSampler(timing,OverlayPerformanceProbe(owner),native)
         }
-        snapshotFlow{latestNow.value}.conflate().collect{clock->
-            val next=withContext(Dispatchers.Default){sampler.sample(clock)}
-            if(app.hudClockEpoch==epoch)cars=next
-        }
+        try {
+            snapshotFlow{latestNow.value}.conflate().collect{clock->
+                val next=withContext(Dispatchers.Default){sampler.sample(clock)}
+                if(app.hudClockEpoch==epoch)cars=next
+            }
+        } finally { sampler.close() }
     }
     return cars
 }
@@ -818,6 +865,8 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     val hitSampler=if(needsHits&&!app.isTv)remember(timing,app.settings.nativeRustStitching){
         OverlayPositionSampler(timing,OverlayPerformanceProbe("phone-track-position"),app.settings.nativeRustStitching)
     }else null
+    DisposableEffect(drawSampler) { onDispose { drawSampler.close() } }
+    DisposableEffect(hitSampler) { onDispose { hitSampler?.close() } }
     val cars = if(needsHits){
         if(app.isTv)rememberTvMapHitCars(app,timing,now,"tv-track-hit-position") else {
             val sampler=checkNotNull(hitSampler)
@@ -881,7 +930,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val density = LocalDensity.current
     if (width <= 0f || height <= 0f) return
     val fit = remember(timing.outline, width, height, turn, density, labelSizeSp) {
-        MapFit.of(timing.outline, width, height, margin = exteriorMapMargin(density, width, height, labelSizeSp), turn = turn)
+        MapFit.published(timing.outline, width, height, margin = exteriorMapMargin(density, width, height, labelSizeSp), turn = turn)
     } ?: return
     val nativeGeometry = remember(timing.geometry, nativeRequested) {
         if (nativeRequested) NativeCircuitProjection(timing.geometry) else null
@@ -1025,7 +1074,10 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     }
     // Both paths use the same painters. Raw rasters multiply every primitive
     // before compositing, never fade a precomposited map bitmap.
-    val events: DrawScope.(Float) -> Unit = remember(eventKey) {
+    val pitArc = remember(fit, timing.geometry, nativeGeometry, stop?.carProgress, stop?.ghostProgress) {
+        stop?.let { lazy { HeldPitArc.project(it.ghostProgress, it.carProgress, ::lapPoint) } }
+    }
+    val events: DrawScope.(Float) -> Unit = remember(eventKey, pitArc) {
         { modulation ->
             if (!flags.track.ending) drawFlags(flags, path, sectors, 3.5.dp.toPx(), 1f,modulation)
             drawSectorGlyphs(flags, sectors, 14.dp.toPx(),modulation) { f ->
@@ -1040,8 +1092,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     height - 4.dp.toPx() - above - text.size.height),alpha=modulation)
             }
             stop?.let {
-                drawPitStop(it, Color(timing.drivers[it.number]?.color
-                    ?: android.graphics.Color.WHITE), pitLabel,modulation=modulation) { f -> lapPoint(f) }
+                pitArc?.let { arc -> drawPitStop(arc.value, Color(timing.drivers[it.number]?.color
+                    ?: android.graphics.Color.WHITE), pitLabel, modulation) }
             }
         }
     }
@@ -1054,6 +1106,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         hudMapBackgroundFits(rasterWidth,rasterHeight,flags.track.ending)
     var rawPresented by remember(completeRaw,rawMarkers,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
+    HudDrawSubscription(sharedClock?.takeIf { motion?.positionMs === it.motion },
+        foregroundMode != TrackForegroundMode.STATIC_ONLY && (markerScene == null || composeNodes != null ||
+            bakedOwned || LocalHudCombinedRaw.current != null || (completeRaw || rawMarkers) && !rawPresented))
     val pendingMotion=if((completeRaw||rawMarkers)&&!rawPresented)remember{MapDotMotion()}else dotMotion
     if(bakedOwned&&(markerScene==null||foregroundMode!=TrackForegroundMode.FULL))BakedUnknownLayer()
     val background=if(completeRaw) remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending,opacity) {
@@ -1122,12 +1177,12 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 flags.track.safetyCar,currentSafetyLeader,
                 if(motion==null)now else null,if(motion==null)cars else null,
                 if(motion==null)safetyCar else null) {
-            OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
+            mapSpriteSource({ motion?.positionMs?.value ?: now }, background?.let { layers ->
+                { sprites -> layers.prepend(sprites, pulse.value) }
+            }) { mediaTime, markers, labels ->
                 val moving = motion?.carsAt(mediaTime)
                 dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
                 val maxLag = with(density) { 1.5.dp.toPx() }
-                val markers = ArrayList<OverlaySpritePlacement>(32)
-                val labels = ArrayList<OverlaySpritePlacement>(32)
                 fun add(number: String, state: LapState, raw: Offset) {
                     val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
                     if(PlanIHudTrace.enabled() && mediaTime%320L<40L){
@@ -1147,15 +1202,13 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     cars.forEach { (car, raw) -> add(car.number, car.state, raw) }
                     safetyCar?.let { markerScene.safety(it, markers) }
                 }
-                markers.addAll(labels) // Original labels are always the final drawing pass.
-                background?.prepend(markers,pulse.value)
-                OverlaySpriteFrame(w, h, markers)
             }.withRevision{
                 // Independent animation changes must wake a paused playhead.
                 // Epoch and exact pulse value are tracked structurally.
                 background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
                     ?: (sharedClock?.epoch?.value?:0L)
-            }.withMediaTime{it}
+            }.withMediaTime{it}.withFrameClock(sharedClock?.takeIf { motion?.positionMs === it.motion },
+                independentMotion = background != null && flags.track.ending)
             }
             // Alpha is recorded per primitive in the alternate assets, matching
             // the original ModulateAlpha ordering instead of fading a flattened
@@ -1316,10 +1369,14 @@ internal class RetainedMapMarkerScene(
     private val px = with(density) { 1.dp.toPx() }
     private val assets = LinkedHashMap<Key, Parts>(96, .75f, true)
     private var bytes = 0L
+    // Active visual key per driver, bounded by the same LRU ownership as the rasters.
+    private val currentKeys = HashMap<String, Key>()
     private fun asset(w: Int, h: Int, painter: DrawScope.() -> Unit) =
         OverlaySpriteAsset(w, h, density, direction, painter)
     private fun parts(number: String, state: LapState, stopped: Boolean): Parts {
-        val key = Key(number, state, stopped)
+        val current = currentKeys[number]
+        val key = if (current != null && current.state == state && current.stop == stopped) current
+            else Key(number, state, stopped).also { currentKeys[number] = it }
         assets[key]?.let { return it }
         val text = names[number]
         val cell = text?.let { cells.place(number, 0f, 0f) }
@@ -1352,7 +1409,9 @@ internal class RetainedMapMarkerScene(
             assets[key] = it; bytes += it.bytes
             while (assets.size > 96 || (assets.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
                 val iter = assets.entries.iterator()
-                bytes -= iter.next().value.bytes
+                val evicted = iter.next()
+                bytes -= evicted.value.bytes
+                if (currentKeys[evicted.key.number] == evicted.key) currentKeys.remove(evicted.key.number)
                 iter.remove()
             }
         }
@@ -1365,16 +1424,16 @@ internal class RetainedMapMarkerScene(
         }, -pad, -pad)
     }
     fun add(number: String, state: LapState, point: Offset, stopped: Boolean,
-        markers: MutableList<OverlaySpritePlacement>, labels: MutableList<OverlaySpritePlacement>) {
+        markers: OverlayPoseSink, labels: OverlayPoseSink) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
         val p = parts(number, state, stopped)
-        markers.add(OverlaySpritePlacement(p.marker.asset, point.x + p.marker.left, point.y + p.marker.top))
-        p.label?.let { labels.add(OverlaySpritePlacement(it.asset, point.x + it.left, point.y + it.top)) }
+        markers.place(p.marker.asset, point.x + p.marker.left, point.y + p.marker.top)
+        p.label?.let { labels.place(it.asset, point.x + it.left, point.y + it.top) }
     }
-    fun safety(point: Offset, markers: MutableList<OverlaySpritePlacement>) {
+    fun safety(point: Offset, markers: OverlayPoseSink) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
         val m = safetyMarker
-        markers.add(OverlaySpritePlacement(m.asset, point.x + m.left, point.y + m.top))
+        markers.place(m.asset, point.x + m.left, point.y + m.top)
     }
 }
 
@@ -1631,6 +1690,8 @@ private fun EdgeMapContents(app:AppState,timing:SessionTiming,width:Float,height
     val hitSampler=if(needsHits&&!app.isTv)remember(timing,app.settings.nativeRustStitching){
         OverlayPositionSampler(timing,OverlayPerformanceProbe("phone-edge-position"),app.settings.nativeRustStitching)
     }else null
+    DisposableEffect(drawSampler) { onDispose { drawSampler.close() } }
+    DisposableEffect(hitSampler) { onDispose { hitSampler?.close() } }
     val cars = if(needsHits){
         if(app.isTv)rememberTvMapHitCars(app,timing,now,"tv-edge-hit-position") else {
             val sampler=checkNotNull(hitSampler)
@@ -1868,7 +1929,10 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     } else null
     val edgeNodes=if(retainedEdge)remember(markerScene){OverlayNativeSpriteCache()}else null
     DisposableEffect(edgeNodes){onDispose{edgeNodes?.clear()}}
-    val events: DrawScope.(Float) -> Unit = remember(eventKey) {
+    val pitArc = remember(ribbon, stop?.carProgress, stop?.ghostProgress) {
+        stop?.let { lazy { HeldPitArc.project(it.ghostProgress, it.carProgress, ribbon::point) } }
+    }
+    val events: DrawScope.(Float) -> Unit = remember(eventKey, pitArc) {
         { modulation ->
         if (!flags.track.ending) drawFlags(flags, line, sectors, 2.5.dp.toPx(), 1f,modulation)
         drawSectorGlyphs(flags, sectors, 12.dp.toPx(),modulation) { f ->
@@ -1882,8 +1946,8 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 height - inset / 2 - 56.dp.toPx() - above - text.size.height),alpha=modulation)
         }
         stop?.let {
-            drawPitStop(it, Color(timing.drivers[it.number]?.color
-                ?: android.graphics.Color.WHITE), pitLabel, ribbon::point,modulation)
+            pitArc?.let { arc -> drawPitStop(arc.value, Color(timing.drivers[it.number]?.color
+                ?: android.graphics.Color.WHITE), pitLabel, modulation) }
         }
         }
     }
@@ -1894,6 +1958,9 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
     val completeRaw=!bakedOwned&&fullRawRequested&&markerScene!=null&&rawFits
     var rawPresented by remember(completeRaw,rawMarkers,LocalHudCombinedRaw.current){mutableStateOf(false)}
     val fullVisible=completeRaw&&rawPresented
+    HudDrawSubscription(LocalHudMediaClock.current?.takeIf { motion?.positionMs === it.motion },
+        markerScene == null || edgeNodes != null || bakedOwned || LocalHudCombinedRaw.current != null ||
+            (completeRaw || rawMarkers) && !rawPresented)
     if(bakedOwned&&markerScene==null)BakedUnknownLayer()
     val background=if(completeRaw)remember(circuit,events,eventKey,rasterWidth,rasterHeight,density,direction,flags.track.ending,opacity){
         HudMapBackground(rasterWidth,rasterHeight,density,direction,{circuit(opacity)},{events(opacity)},flags.track.ending){alpha->
@@ -1960,20 +2027,20 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 names,timing.geometry,nativeGeometry,taken,movingProjection,reusedCollisionRows,
                 stop?.number,flags.track.safetyCar,currentSafetyLeader,safetyCar,
                 if(motion==null)now else null,if(motion==null)cars else null) {
-            OverlaySpriteSource({ motion?.positionMs?.value ?: now }) { mediaTime, w, h ->
-                val sprites = ArrayList<OverlaySpritePlacement>(48)
+            mapSpriteSource({ motion?.positionMs?.value ?: now }, background?.let { layers ->
+                { sprites -> layers.prepend(sprites, pulse.value) }
+            }) { mediaTime, sprites, _ ->
                 foreground(mediaTime,
                     { number, state, point, stopped -> markerScene.marker(number, state, point, stopped, sprites) },
                     { number, state, _, point -> markerScene.label(number, state, point, sprites) },
                     { point -> markerScene.safety(point, sprites) })
-                background?.prepend(sprites,pulse.value)
-                OverlaySpriteFrame(w, h, sprites)
             }.withRevision{
                 // Independent animation changes must wake a paused playhead.
                 // Epoch and exact pulse value are tracked structurally.
                 background?.revision(sharedClock?.epoch?.value?:0L,pulse.value)
                     ?: (sharedClock?.epoch?.value?:0L)
-            }.withMediaTime{it}
+            }.withMediaTime{it}.withFrameClock(sharedClock?.takeIf { motion?.positionMs === it.motion },
+                independentMotion = background != null && flags.track.ending)
             }
             if(edgeNodes!=null){
                 Canvas(Modifier.fillMaxSize()){
@@ -2032,36 +2099,50 @@ internal class RetainedEdgeMarkerScene(
     private val radius = dotSizeDp * px
     private val pad = ceil(maxOf(radius * 1.3f + 4.5f * px, radius + 6f * px)).toInt().coerceAtLeast(1)
     private val textPad = ceil(px).toInt().coerceAtLeast(1)
-    private fun cached(key: Key, width: Int, height: Int, painter: DrawScope.() -> Unit): OverlaySpriteAsset {
+    private val markerKeys = HashMap<String, Key>()
+    private val labelKeys = HashMap<String, Key>()
+    private inline fun cached(number: String, state: LapState, stopped: Boolean, label: Boolean,
+                              create: () -> OverlaySpriteAsset): OverlaySpriteAsset {
+        val keys = if (label) labelKeys else markerKeys
+        val previous = keys[number]
+        val key = if (previous != null && previous.state == state && previous.stopped == stopped) previous
+            else Key(number, state, stopped, label).also { keys[number] = it }
         assets[key]?.let { return it }
-        val asset = OverlaySpriteAsset(width, height, density, direction, painter)
+        val asset = create()
         assets[key] = asset
         bytes += asset.bytes
         while (assets.size > 96 || (assets.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
             val iterator = assets.entries.iterator()
-            bytes -= iterator.next().value.bytes
+            val evicted = iterator.next()
+            bytes -= evicted.value.bytes
+            val index = if (evicted.key.label) labelKeys else markerKeys
+            if (index[evicted.key.number] == evicted.key) index.remove(evicted.key.number)
             iterator.remove()
         }
         return asset
     }
-    fun marker(number: String, state: LapState, point: Offset, stopped: Boolean, out: MutableList<OverlaySpritePlacement>) {
+    fun marker(number: String, state: LapState, point: Offset, stopped: Boolean, out: OverlayPoseSink) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
-        val color = Color(colors[number] ?: android.graphics.Color.WHITE)
-        val origin = Offset(pad.toFloat(), pad.toFloat())
-        val asset = cached(Key(number, state, stopped, false), pad * 2, pad * 2) {
-            drawCarVisual(color, showsPushLaps, state, origin, radius, opacity)
-            if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, alpha = opacity, style = Stroke(2.dp.toPx()))
+        val asset = cached(number, state, stopped, false) {
+            val color = Color(colors[number] ?: android.graphics.Color.WHITE)
+            val origin = Offset(pad.toFloat(), pad.toFloat())
+            OverlaySpriteAsset(pad * 2, pad * 2, density, direction) {
+                drawCarVisual(color, showsPushLaps, state, origin, radius, opacity)
+                if (stopped) drawCircle(Color.White, radius + 4.dp.toPx(), origin, alpha = opacity, style = Stroke(2.dp.toPx()))
+            }
         }
-        out.add(OverlaySpritePlacement(asset, point.x - pad, point.y - pad))
+        out.place(asset, point.x - pad, point.y - pad)
     }
-    fun label(number: String, state: LapState, point: Offset, out: MutableList<OverlaySpritePlacement>) {
+    fun label(number: String, state: LapState, point: Offset, out: OverlayPoseSink) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
         val text = names[number] ?: return
-        val alpha = (if (mapLabelDimmed(state)) .4f else 1f) * opacity
-        val asset = cached(Key(number, mapLabelVisualState(state), false, true), text.size.width + textPad * 2, text.size.height + textPad * 2) {
-            drawText(text, topLeft = Offset(textPad.toFloat(), textPad.toFloat()), alpha = alpha)
+        val asset = cached(number, mapLabelVisualState(state), false, true) {
+            val alpha = (if (mapLabelDimmed(state)) .4f else 1f) * opacity
+            OverlaySpriteAsset(text.size.width + textPad * 2, text.size.height + textPad * 2, density, direction) {
+                drawText(text, topLeft = Offset(textPad.toFloat(), textPad.toFloat()), alpha = alpha)
+            }
         }
-        out.add(OverlaySpritePlacement(asset, point.x - textPad, point.y - textPad))
+        out.place(asset, point.x - textPad, point.y - textPad)
     }
     private val safetyPad = ceil(maxOf(9.5f * px, scLabel.size.width / 2f + px, scLabel.size.height / 2f + px)).toInt().coerceAtLeast(1)
     private val safetyAsset by lazy {
@@ -2069,29 +2150,32 @@ internal class RetainedEdgeMarkerScene(
             drawSafetyCar(Offset(safetyPad.toFloat(), safetyPad.toFloat()), 7.5.dp.toPx(), scLabel, opacity)
         }
     }
-    fun safety(point: Offset, out: MutableList<OverlaySpritePlacement>) {
+    fun safety(point: Offset, out: OverlayPoseSink) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
-        out.add(OverlaySpritePlacement(safetyAsset, point.x - safetyPad, point.y - safetyPad))
+        out.place(safetyAsset, point.x - safetyPad, point.y - safetyPad)
     }
 }
 
-/**
- * A stop now for the held car, on a map whose lap runs through [point]: the stretch of track it
- * would drop back over, shaded, and a ring where it would come out.
- */
-internal fun DrawScope.drawPitStop(stop: PitStopNow, color: Color, label: TextLayoutResult, point: (Float) -> Offset) =
-    drawPitStop(stop,color,label,point,1f)
-private fun DrawScope.drawPitStop(stop:PitStopNow,color:Color,label:TextLayoutResult,modulation:Float,point:(Float)->Offset)=
-    drawPitStop(stop,color,label,point,modulation)
-private fun DrawScope.drawPitStop(stop: PitStopNow, color: Color, label: TextLayoutResult, point: (Float) -> Offset, modulation:Float) {
-    val span = (stop.carProgress - stop.ghostProgress).mod(1f)
-    val path = Path()
-    for (i in 0..PIT_STEPS) {
-        val p = point(stop.ghostProgress + span * i / PIT_STEPS)
-        if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+/** Immutable projected arc for the current pit prediction. Its strip, caption
+ * and marker can be recorded or rasterized repeatedly without projecting the lap again. */
+internal class HeldPitArc(val path: Path, val ghost: Offset) {
+    companion object {
+        fun project(start: Float, finish: Float, point: (Float) -> Offset): HeldPitArc {
+            val span = (finish - start).mod(1f)
+            val path = Path()
+            val ghost = point(start)
+            path.moveTo(ghost.x, ghost.y)
+            for (i in 1..PIT_STEPS) {
+                val p = point(start + span * i / PIT_STEPS)
+                path.lineTo(p.x, p.y)
+            }
+            return HeldPitArc(path, ghost)
+        }
     }
-    drawPath(path, PIT_PURPLE.copy(alpha = 0.6f), style = Stroke(10.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),alpha=modulation)
-    val out = point(stop.ghostProgress)
+}
+private fun DrawScope.drawPitStop(arc: HeldPitArc, color: Color, label: TextLayoutResult, modulation: Float) {
+    drawPath(arc.path, PIT_PURPLE.copy(alpha = 0.6f), style = Stroke(10.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),alpha=modulation)
+    val out = arc.ghost
     drawCircle(Color.Black.copy(alpha = 0.6f), 8.dp.toPx(), out,alpha=modulation)
     drawCircle(color, 7.dp.toPx(), out, style = Stroke(2.5.dp.toPx()),alpha=modulation)
     drawText(label, topLeft = out - Offset(label.size.width / 2f, label.size.height + 10.dp.toPx()),alpha=modulation)

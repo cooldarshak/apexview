@@ -13,8 +13,10 @@ internal object PlanJDevicePolicy {
 /** One local role selection; aliases do not share persisted device state. */
 internal data class PlanJSelection(val id: String = "J-MOB-00",
     val custom: PlanJProfileRegistry.Vector = PlanJProfileRegistry.Vector()) {
-    val entry get() = PlanJProfileRegistry.find(id) ?: PlanJProfileRegistry.mobile.first()
-    val vector get() = if (entry.kind == PlanJProfileRegistry.Kind.CUSTOM) custom else entry.vector
+    // The immutable registry and custom vector cannot change during this selection.
+    private val requestedEntry = PlanJProfileRegistry.find(id)
+    val entry = requestedEntry ?: PlanJProfileRegistry.mobile.first()
+    val vector = if (entry.kind == PlanJProfileRegistry.Kind.CUSTOM) custom else entry.vector
     /** Alias IDs persist as one representative so selecting another menu name
      * for the same vector does not create another engine or scene. */
     fun canonicalized():PlanJSelection {
@@ -22,7 +24,7 @@ internal data class PlanJSelection(val id: String = "J-MOB-00",
         return if(representative==null)this else copy(id=representative.id)
     }
     fun errors(): List<String> = when {
-        PlanJProfileRegistry.find(id) == null -> listOf("UNKNOWN_PROFILE")
+        requestedEntry == null -> listOf("UNKNOWN_PROFILE")
         entry.kind == PlanJProfileRegistry.Kind.DESIGN_PENDING -> listOf("DESIGN_PENDING")
         else -> vector?.productionErrors().orEmpty()
     }

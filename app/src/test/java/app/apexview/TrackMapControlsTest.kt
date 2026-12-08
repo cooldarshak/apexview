@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackMapControlsTest {
+    @Test fun movingTvTargetsRetainOrderedFocusMembership() {
+        val members = DriverFocusMembership()
+        val first = members.update(listOf("1" to androidx.compose.ui.geometry.Offset.Zero,
+            "4" to androidx.compose.ui.geometry.Offset(4f, 2f)))
+        val moved = members.update(listOf("1" to androidx.compose.ui.geometry.Offset(7f, 5f),
+            "4" to androidx.compose.ui.geometry.Offset.Zero))
+        org.junit.Assert.assertSame(first, moved)
+        org.junit.Assert.assertEquals(listOf("4"), members.update(listOf("4" to androidx.compose.ui.geometry.Offset.Zero)))
+        org.junit.Assert.assertEquals(listOf("1", "4"), first)
+    }
+
     @Test
     fun lockedMapControlHidesAfterItsTemporaryVisibilityExpiresOnTouchDevices() {
         assertTrue(shouldShowMapLockControl(mapLocked = true, isTv = false, temporarilyVisible = true))

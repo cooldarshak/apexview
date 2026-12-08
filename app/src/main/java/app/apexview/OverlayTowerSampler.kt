@@ -26,6 +26,11 @@ internal class OverlayTowerSampler(
     private val scratchTyres = HashMap<String, Tyre?>(tyreEntries.size)
     private val scratchSpeeds = HashMap<String, Pair<Int?, Int?>>()
     private val orderedRows = ArrayList<Pair<String, CardState>>(lapEntries.size)
+    private val priorNumbers = arrayOfNulls<String>(lapEntries.size)
+    private val priorPositions = IntArray(lapEntries.size)
+    private val permutation = IntArray(lapEntries.size)
+    private var priorCount = -1
+    private var priorNativeOrder = false
     // Reusable position/row index: the previous O(n²) instrumentation scan
     // allocated closures and repeatedly searched the entire tower on each
     // changed polling epoch. This map never escapes the single owner worker.
@@ -67,16 +72,25 @@ internal class OverlayTowerSampler(
             }
             scratchRows += row
         }
-        val nativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
-        val rows = if (nativeOrder) {
-            orderedRows.clear()
-            for (i in scratchRows.indices) orderedRows += scratchRows[nativeLookup!!.orderedIndex(i)]
-            orderedRows
-        } else {
-            scratchRows.sortBy { it.second.position ?: 99 }
-            scratchRows
+        // The permutation depends on source order (stable ties) and rank only.
+        // Changes to sectors, laps and speeds can reuse it.
+        val orderChanged = priorCount != scratchRows.size || scratchRows.indices.any { i ->
+            priorNumbers[i] != scratchRows[i].first || priorPositions[i] != (scratchRows[i].second.position ?: 99)
         }
-        nativeLookup?.report(nativeIndices && nativeOrder)
+        if (orderChanged) {
+            priorCount = scratchRows.size
+            priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
+            val fallback = if (priorNativeOrder) null else scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+            for (i in scratchRows.indices) {
+                priorNumbers[i] = scratchRows[i].first
+                priorPositions[i] = scratchRows[i].second.position ?: 99
+                permutation[i] = fallback?.get(i) ?: nativeLookup!!.orderedIndex(i)
+            }
+        }
+        orderedRows.clear()
+        for (i in scratchRows.indices) orderedRows.add(scratchRows[permutation[i]])
+        val rows = orderedRows
+        nativeLookup?.report(nativeIndices && priorNativeOrder)
         val tyres = scratchTyres
         // Fixed session keys: update existing nodes rather than recreate every poll.
         tyreEntries.forEachIndexed { slot, (number, log) ->
@@ -133,8 +147,8 @@ internal class OverlayTowerSampler(
         }
         val candidate = TowerSample(publishedRows, publishedHeader, publishedTyres, publishedSpeeds, publishedSectors)
         val previous = last
-        val same = previous != null && previous.visuallyEquals(candidate)
-        val changedRows = if (same || probe == null) 0 else {
+        // Each component already retained its previous instance on exact visual equality.
+        val changedRows = if (probe == null) 0 else {
             previousRowsByNumber.clear()
             previous?.rows?.forEach { (number, state) -> previousRowsByNumber[number] = state }
             rows.count { (number, state) ->
@@ -144,12 +158,11 @@ internal class OverlayTowerSampler(
                     previous?.speeds?.get(number) != speeds[number]
             }
         }
-        val published = if (same) previous!! else candidate
-        last = published
+        last = candidate
         lastMs = now
         lastSpeedSource = speedSource
         probe?.record(System.nanoTime() - started, rows.size, changedRows, mediaTimeMs=now)
-        return published
+        return candidate
     }
 }
 

@@ -9,6 +9,17 @@ internal data class TowerRegionVisualKeys(
     val sectors: Sector,
     val tyre: TyreRegion,
 ) {
+    /** The first four groups replay in original painter order on the same
+     * HWUI target: backdrop, identity, telemetry and lap/gap. No extra bitmap. */
+    fun commandGroups(): Array<Any> = arrayOf(
+        listOf(base.retired, base.selected, base.density),
+        listOf(base.name, base.position, base.positionChange, base.teamColor, base.density, base.fontScale),
+        listOf(base.gear, base.speed, base.density, base.fontScale),
+        listOf(base.lastLap, base.bestLap, base.interval, base.leader, base.lastPace, base.bestPace,
+            base.inPit, base.density, base.fontScale),
+        sectors, tyre,
+    )
+
     internal data class Base(
         val name: String, val position: String, val positionChange: Int?,
         val retired: Boolean, val inPit: Boolean, val selected: Boolean,

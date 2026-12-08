@@ -317,6 +317,21 @@ class HudPanelParityAndroidTest {
         }
     }
 
+    @Test fun splitTowerHwuiCommandsMatchUnsplitAtTheSameMediaTime() {
+        val original = OverlayAtlasExperiment.splitTowerCommands
+        try {
+            Harness().use { h ->
+                val f = Fixture(0, Host.HWUI, MapMode.TRACK, .65f, both = true, width = 720, height = 440)
+                OverlayAtlasExperiment.splitTowerCommands = false
+                h.set(f, 0, 2)
+                val expected = h.picture()
+                OverlayAtlasExperiment.splitTowerCommands = true
+                h.set(f, 0, 2)
+                parity("split HWUI tower translucent", expected, h.picture())
+            }
+        } finally { OverlayAtlasExperiment.splitTowerCommands = original }
+    }
+
     @Test fun actualTowerScrollMapTapHoldDpadAndPanelRecreation(){
         Harness().use{h->
             // One real Edge target at a known perimeter: verify actual tap

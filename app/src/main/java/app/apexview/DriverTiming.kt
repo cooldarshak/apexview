@@ -264,23 +264,37 @@ class DriverLaps internal constructor(
     }
 
     /** Each trip down the pit lane that came back out, as (in, out) UTC ms, from F1's InPit/PitOut. */
-    val pitStops: List<Pair<Long, Long>> by lazy {
+    private class PitSpells(val completed: List<Pair<Long, Long>>, val open: Long?)
+    private val pitSpells: PitSpells by lazy {
         val stops = mutableListOf<Pair<Long, Long>>()
         var inAt: Long? = null
         states.forEachIndexed { i, s ->
             if (s.inPit && inAt == null) inAt = snapshotTimeline[i]
             if (!s.inPit) inAt?.let { stops += it to snapshotTimeline[i]; inAt = null }
         }
-        stops
+        PitSpells(stops, inAt)
     }
+    val pitStops: List<Pair<Long, Long>> get() = pitSpells.completed
 
     /**
      * The driver's pace just before [utcMs]: the median of their last few laps, leaving out any
      * too slow or too fast to be laps run on track (a red flag, a lap counted twice).
      */
     fun typicalLapMs(utcMs: Long): Long? {
-        val laps = lapWindows(utcMs).map { (start, end) -> end - start }.takeLast(RECENT_LAPS).sorted()
-        return if (laps.isEmpty()) null else laps[laps.size / 2]
+        var index = crossingTimeline.floorIndex(utcMs)
+        if (index < 1) return null
+        val durations = LongArray(RECENT_LAPS)
+        var count = 0
+        var end = crossingTimeline[index]
+        while (index > 0 && count < durations.size) {
+            val start = crossingTimeline[--index]
+            val duration = end - start
+            if (duration in MIN_LAP_MS..MAX_LAP_MS) durations[count++] = duration
+            end = start
+        }
+        if (count == 0) return null
+        durations.sort(0, count)
+        return durations[count / 2]
     }
 
     /** Every lap finished by [utcMs] that could have been run on track, as (start, end) UTC ms, oldest first. */
@@ -289,6 +303,19 @@ class DriverLaps internal constructor(
             .filter { crossingTimeline[it] <= utcMs }
             .map { crossingTimeline[it - 1] to crossingTimeline[it] }
             .filter { (start, end) -> end - start in MIN_LAP_MS..MAX_LAP_MS }
+
+    internal fun recentLapWindows(completedIndex: Int, limit: Int,
+                                  accept: (Long, Long) -> Boolean): List<Pair<Long, Long>> {
+        val result = ArrayList<Pair<Long, Long>>(limit)
+        var i = completedIndex
+        while (i > 0 && result.size < limit) {
+            val end = crossingTimeline[i]
+            val start = crossingTimeline[--i]
+            if (end - start in MIN_LAP_MS..MAX_LAP_MS && accept(start, end)) result.add(start to end)
+        }
+        result.reverse()
+        return result
+    }
 
     internal fun hasRankAt(utcMs: Long): Boolean =
         states.getOrNull(snapshotTimeline.floorIndex(utcMs))?.position != null
@@ -302,10 +329,17 @@ class DriverLaps internal constructor(
 
     /** When the driver's current spell in the pit lane began, if they're in it at [utcMs]. */
     fun inPitSince(utcMs: Long): Long? {
-        var i = snapshotTimeline.floorIndex(utcMs)
+        val i = snapshotTimeline.floorIndex(utcMs)
         if (i < 0 || !states[i].inPit) return null
-        while (i > 0 && states[i - 1].inPit) i--
-        return snapshotTimeline[i]
+        val spans = pitSpells
+        spans.open?.let { if (it <= utcMs) return it }
+        var lo = 0
+        var hi = spans.completed.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (spans.completed[mid].first <= utcMs) lo = mid + 1 else hi = mid
+        }
+        return spans.completed.getOrNull(lo - 1)?.first
     }
 
     /** When the driver last crossed the line, by [utcMs]. */

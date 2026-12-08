@@ -245,7 +245,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     // LazyColumn mounted until the worker has a replacement from the same owner.
     val sessionOwner = timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,
         timing.live, timing.startUtcMs)
-    var sample by remember(app, sessionOwner) { mutableStateOf<TowerSample?>(null) }
+    var sample by remember(app, sessionOwner) { mutableStateOf<TowerSample?>(null, androidx.compose.runtime.referentialEqualityPolicy()) }
     var sampleMediaTime by remember(app, sessionOwner) { mutableStateOf<Long?>(null) }
     // Retain old rows locally while sampling, but never certify them as the
     // new seek epoch in a baked Cast frame. Even visually equal rows must
@@ -266,7 +266,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     }
     val currentTiming by rememberUpdatedState(timing)
     val sharedHudClock=LocalHudMediaClock.current
-    LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock,app.settings.speedUnit) {
+    LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock,app.settings.speedUnit,timing.isRace) {
         val probe = OverlayPerformanceProbe("phone-tv-tower-sample")
         var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
         val tvText=TowerVisibleTextCache(showPitInLast=currentTiming.isRace)
@@ -285,13 +285,23 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
             val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 android.os.Trace.beginSection("PitwallTowerSampleBuild")
                 try {
-                    if (!sampler.updateSource(source)) sampler = OverlayTowerSampler(source, probe, nativeRequested)
+                    val refreshed = !sampler.updateSource(source)
+                    if (refreshed) sampler = OverlayTowerSampler(source, probe, nativeRequested)
                     val raw=sampler.sample(now, speeds)
-                    if(!app.isTv)raw else if(raw===previousRaw && source.drivers===previousDrivers) checkNotNull(previousPrepared) else {
+                    if(raw===previousRaw && source.drivers===previousDrivers) checkNotNull(previousPrepared) else {
                         tvText.beginFrame()
                         val prepared=raw.rows.associate{(number,state)->number to tvText.prepare(number,source.drivers[number]?.tla?:number,state,raw.speeds[number]?.first,raw.speeds[number]?.second,unit,raw.normalizedSectors[number])}
                         tvText.endFrame()
-                        raw.copy(preparedText=prepared).also{previousRaw=raw;previousPrepared=it;previousDrivers=source.drivers}
+                        val prior = previousPrepared
+                        val candidate = raw.copy(preparedText=prepared)
+                        val result = when {
+                            prior == null -> candidate
+                            raw === previousRaw && prior.preparedText == prepared -> prior
+                            refreshed && prior.visuallyEquals(candidate) -> prior
+                            else -> candidate
+                        }
+                        previousRaw=raw;previousPrepared=result;previousDrivers=source.drivers
+                        result
                     }
                 }
                 finally { android.os.Trace.endSection() }
@@ -299,12 +309,12 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
             // If a newer immutable timing publication arrived during sampling,
             // do not publish the superseded result over its current state.
             // The existing display survives until the next complete sample.
-            if (app.hudClockEpoch==sampleEpoch && (sharedHudClock==null || sharedHudClock.epoch.value==sampleEpoch) && currentTiming === source) {
+            if (app.hudClockEpoch==sampleEpoch && (sharedHudClock==null || sharedHudClock.epoch.value==sampleEpoch) &&
+                currentTiming === source && (sample !== next || sampledEpoch != sampleEpoch || sampledSource !== source)) {
+                // Source/epoch acknowledgement can change independently of displayed rows.
                 androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                    if(sample==null||!sample!!.visuallyEquals(next)||sampledEpoch!=sampleEpoch||sampledSource!==source){
-                        sample = next
-                        sampleMediaTime = now
-                    }
+                    sample = next
+                    sampleMediaTime = now
                     sampledEpoch=sampleEpoch;sampledSource=source
                 }
             }

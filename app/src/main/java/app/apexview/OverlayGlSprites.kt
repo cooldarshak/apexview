@@ -22,7 +22,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val instancingRequested: Boolean = false,
     private val damageRequested: Boolean = false,
     swappyActivity:android.app.Activity?=null,
-    presentationEligible:Boolean=false, private val recording:Boolean=OverlayAtlasExperiment.recording) : AutoCloseable {
+    presentationEligible:Boolean=false, private val recording:Boolean=OverlayAtlasExperiment.recording,
+    private val translationGeometry: Boolean = OverlayAtlasExperiment.translationGeometry) : AutoCloseable {
     private val gpuAdmission = OverlayGpuAdmission.acquire()
     private val lease = try { SceneEglDisplays.acquire() }
         catch(error:Throwable){OverlayGpuAdmission.release(gpuAdmission);throw error}
@@ -52,6 +53,17 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private var atlasTexture = 0
     private var atlasSide = 0
     private var atlasRevision=0L
+    private var refusedAtlas: OverlaySpriteTopology? = null
+    private var residentTopology: OverlaySpriteTopology? = null
+    private var legacyTopology: OverlaySpriteTopology? = null
+    private val runEnds = IntArray(OVERLAY_MAX_PLACEMENTS)
+    private val runTextures = IntArray(OVERLAY_MAX_PLACEMENTS)
+    private var runCount = 0
+    private var splitStaticCount = 0
+    var textureRunBuilds = 0L
+        private set
+    var lastSplitGeometry = false
+        private set
     private val legacyDelta=OverlayGeometryDelta<OverlaySpritePlacement>()
     internal var geometryUploadBytes=0L
         private set
@@ -244,6 +256,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             val entry = iter.next()
             textureId[0] = entry.value.name
             GL.glDeleteTextures(1, textureId, 0)
+            legacyTopology = null
             bytes -= entry.value.bytes
             iter.remove()
         }
@@ -274,10 +287,13 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
     }
     private fun clearIndividualTextures() {
+        legacyTopology = null
         textures.values.forEach { textureId[0] = it.name; GL.glDeleteTextures(1, textureId, 0) }
         textures.clear(); bytes = 0L
     }
     private fun clearAtlas() {
+        residentTopology = null
+        refusedAtlas = null
         atlasRevision++
         if (atlasTexture != 0) {
             textureId[0] = atlasTexture; GL.glDeleteTextures(1, textureId, 0)
@@ -310,7 +326,14 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     }
     private fun prepareAtlas(frame: OverlaySpriteFrame, retained:OverlayRasterFrame): Boolean {
         if (!atlasRequested || frame.sprites.isEmpty()) return false
-        if (atlasTexture != 0 && frame.sprites.all { atlasRegions.containsKey(it.asset.damageId) }) return true
+        val topology = OverlaySpriteTopology.of(frame.sprites)
+        if (topology != null && topology === refusedAtlas) return false
+        if (atlasTexture != 0 && (topology != null && topology === residentTopology ||
+                frame.sprites.all { atlasRegions.containsKey(it.asset.damageId) })) {
+            residentTopology = topology
+            return true
+        }
+        residentTopology = null
         val assets = frame.sprites.map { it.asset }.distinct()
         // Telemetry often replaces a texture with an equal-sized one. Reuse
         // obsolete slots without reallocating/reuploading unchanged assets.
@@ -334,6 +357,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                         atlasRevision++
                         incrementalUploads++
                     }
+                    residentTopology = topology
                     return true
                 }catch(error:Exception) {
                     clearAtlas()
@@ -348,7 +372,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         // when membership changes; high-churn tower contents may be worse and
         // must be measured separately. A packing miss safely uses legacy sprites.
         clearAtlas()
-        if (layout == null) return false
+        if (layout == null) {
+            if (maxSide[0] > 0) refusedAtlas = topology
+            return false
+        }
         clearIndividualTextures()
         try {
             textureId[0] = 0
@@ -368,6 +395,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 uploadAtlasAsset(asset,region,retained)
                 atlasRegions[asset.damageId] = region
             }
+            residentTopology = topology
             return true
         } catch (error: Exception) {
             clearAtlas()
@@ -397,6 +425,46 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         GL.glEnable(GL.GL_SCISSOR_TEST); GL.glScissor(x,y,w,h)
         lastUsedDamage=true
     }
+    /** Same six vertices and VBO capacity as the baseline. Pure translations
+     * update just x/y. UV and full-panel clip occupy the remaining VBO region. */
+    private fun bindTranslationGeometry(frame: OverlaySpriteFrame, dirty: IntRange?) {
+        val positionCapacityBytes = OVERLAY_MAX_PLACEMENTS * 6 * 2 * 4
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, legacyVbo)
+        if (splitStaticCount < frame.sprites.size) {
+            vertices.clear()
+            val start = splitStaticCount
+            for (slot in start until frame.sprites.size) {
+                for (corner in 0 until 6) {
+                    val u = if (corner == 1 || corner == 4 || corner == 5) 1f else 0f
+                    val v = if (corner == 2 || corner == 3 || corner == 5) 1f else 0f
+                    vertices.put(u).put(v).put(0f).put(0f).put(1f).put(1f)
+                }
+            }
+            val bytes = vertices.position() * 4
+            vertices.flip()
+            GL.glBufferSubData(GL.GL_ARRAY_BUFFER, positionCapacityBytes + start * 6 * 24, bytes, vertices)
+            geometryUploadBytes += bytes
+            splitStaticCount = frame.sprites.size
+        }
+        if (dirty != null) {
+            vertices.clear()
+            for (index in dirty) {
+                val p = frame.sprites[index]
+                val x2 = p.x + p.asset.width
+                val y2 = p.y + p.asset.height
+                vertices.put(p.x).put(p.y).put(x2).put(p.y).put(p.x).put(y2)
+                vertices.put(p.x).put(y2).put(x2).put(p.y).put(x2).put(y2)
+            }
+            val bytes = vertices.position() * 4
+            vertices.flip()
+            GL.glBufferSubData(GL.GL_ARRAY_BUFFER, dirty.first * 48, bytes, vertices)
+            geometryUploadBytes += bytes
+        }
+        GL.glVertexAttribPointer(aPosition, 2, GL.GL_FLOAT, false, 8, 0)
+        GL.glVertexAttribPointer(aUv, 2, GL.GL_FLOAT, false, 24, positionCapacityBytes)
+        GL.glVertexAttribPointer(aClip, 4, GL.GL_FLOAT, false, 24, positionCapacityBytes + 8)
+    }
+
     fun draw(frame: OverlaySpriteFrame, swap: Boolean = true, retained:OverlayRasterFrame?=null) {
         if(retained==null) {
             OverlayRasterFrame.acquire(frame).use{draw(frame,swap,it)}
@@ -412,6 +480,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         GL.glActiveTexture(GL.GL_TEXTURE0)
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS)
         lastDrawCalls = 0
+        lastSplitGeometry = false
         lastUsedAtlas = prepareAtlas(frame,retained)
         lastUsedInstancing = false
         val instanceRenderer=instanced
@@ -429,17 +498,23 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 GL.glUseProgram(program)
             }
             if(lastUsedInstancing) {
+                legacyDelta.invalidate()
                 if(swap) swap()
                 return
             }
         }
+        instanced?.invalidateGeometry()
         GL.glUseProgram(program)
         GL.glEnableVertexAttribArray(aPosition); GL.glEnableVertexAttribArray(aUv);GL.glEnableVertexAttribArray(aClip)
-        val rev=if(lastUsedAtlas)atlasRevision else -1L
+        val split = translationGeometry && !lastUsedAtlas && legacyVbo != 0 && frame.sprites.all {
+            it.scaleX == 1f && it.scaleY == 1f && it.rotationDegrees == 0f && it.clip == null
+        }
+        val rev = if (split) -2L else if (lastUsedAtlas) atlasRevision else -1L
+        if (!split) splitStaticCount = 0
         try {
         val dirty=legacyDelta.changed(frame.sprites,frame.width,frame.height,rev)
         vertices.clear()
-        if(dirty!=null){
+        if(!split && dirty!=null){
         vertices.position(dirty.first*48)
         for (index in dirty) {
             val sprite=frame.sprites[index]
@@ -471,7 +546,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         }
         if (frame.sprites.isNotEmpty()) {
-            if(legacyVbo!=0) {
+            if (split) {
+                bindTranslationGeometry(frame, dirty)
+                lastSplitGeometry = true
+            } else if(legacyVbo!=0) {
                 GL.glBindBuffer(GL.GL_ARRAY_BUFFER,legacyVbo)
                 if(dirty!=null){
                     val start=dirty.first*48
@@ -500,16 +578,30 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 GL.glDrawArrays(GL.GL_TRIANGLES, 0, frame.sprites.size * 6)
                 lastDrawCalls = 1
             } else {
-            var first = 0
-            while (first < frame.sprites.size) {
-                val asset = frame.sprites[first].asset
-                var end = first + 1
-                while (end < frame.sprites.size && frame.sprites[end].asset === asset) end++
-                GL.glBindTexture(GL.GL_TEXTURE_2D, texture(asset,retained))
-                GL.glDrawArrays(GL.GL_TRIANGLES, first * 6, (end - first) * 6)
-                lastDrawCalls++
-                first = end
-            }
+                val topology = OverlaySpriteTopology.of(frame.sprites)
+                if (topology == null || topology !== legacyTopology) {
+                    legacyTopology = null
+                    textureRunBuilds++
+                    runCount = 0
+                    var first = 0
+                    while (first < frame.sprites.size) {
+                        val asset = frame.sprites[first].asset
+                        var end = first + 1
+                        while (end < frame.sprites.size && frame.sprites[end].asset === asset) end++
+                        runTextures[runCount] = texture(asset, retained)
+                        runEnds[runCount++] = end
+                        first = end
+                    }
+                    legacyTopology = topology
+                }
+                var first = 0
+                for (run in 0 until runCount) {
+                    val end = runEnds[run]
+                    GL.glBindTexture(GL.GL_TEXTURE_2D, runTextures[run])
+                    GL.glDrawArrays(GL.GL_TRIANGLES, first * 6, (end - first) * 6)
+                    lastDrawCalls++
+                    first = end
+                }
             }
         }
         } finally {

@@ -83,9 +83,28 @@ internal data class OverlaySpriteClip(val left:Float,val top:Float,val right:Flo
     init { require(left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() &&
         right>=left && bottom>=top) }
 }
-internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x: Float, val y: Float,
+internal open class OverlaySpritePlacement(val asset: OverlaySpriteAsset, open val x: Float, open val y: Float,
     val scaleX: Float = 1f, val scaleY: Float = 1f, val rotationDegrees: Float = 0f,
     val clip:OverlaySpriteClip?=null) {
+    fun copy(asset: OverlaySpriteAsset = this.asset, x: Float = this.x, y: Float = this.y,
+             scaleX: Float = this.scaleX, scaleY: Float = this.scaleY,
+             rotationDegrees: Float = this.rotationDegrees, clip: OverlaySpriteClip? = this.clip) =
+        OverlaySpritePlacement(asset, x, y, scaleX, scaleY, rotationDegrees, clip)
+
+    override fun equals(other: Any?): Boolean = this === other || other is OverlaySpritePlacement &&
+        asset === other.asset && x.toBits() == other.x.toBits() && y.toBits() == other.y.toBits() &&
+        scaleX.toBits() == other.scaleX.toBits() && scaleY.toBits() == other.scaleY.toBits() &&
+        rotationDegrees.toBits() == other.rotationDegrees.toBits() && clip == other.clip
+    override fun hashCode(): Int {
+        var result = asset.hashCode()
+        result = 31 * result + x.hashCode()
+        result = 31 * result + y.hashCode()
+        result = 31 * result + scaleX.hashCode()
+        result = 31 * result + scaleY.hashCode()
+        result = 31 * result + rotationDegrees.hashCode()
+        return 31 * result + (clip?.hashCode() ?: 0)
+    }
+
     fun transform(canvas: AndroidCanvas) {
         canvas.translate(x, y)
         if (rotationDegrees != 0f) canvas.rotate(rotationDegrees)
@@ -105,25 +124,83 @@ internal data class OverlaySpritePlacement(val asset: OverlaySpriteAsset, val x:
         } finally { canvas.restoreToCount(saved) }
     }
 }
+/** One producer owns the frame list until publication and never mutates it afterwards.
+ * Identity proves exact asset order and the full admission budget, independent of pose. */
+internal class OverlaySpriteTopology private constructor(private val ids: LongArray) {
+    private fun matches(sprites: List<OverlaySpritePlacement>): Boolean =
+        ids.size == sprites.size && ids.indices.all { ids[it] == sprites[it].asset.damageId }
+
+    class Frames {
+        private var previous: OverlaySpriteTopology? = null
+        fun snapshot(owned: List<OverlaySpritePlacement>): List<OverlaySpritePlacement> {
+            check(owned.size <= OVERLAY_MAX_PLACEMENTS)
+            val topology = previous?.takeIf { it.matches(owned) } ?: run {
+                val distinct = HashSet<OverlaySpriteAsset>()
+                var bytes = 0L
+                val ids = LongArray(owned.size) { index ->
+                    val asset = owned[index].asset
+                    if (distinct.add(asset)) {
+                        bytes = Math.addExact(bytes, asset.bytes)
+                        check(distinct.size <= 128 && bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
+                    }
+                    asset.damageId
+                }
+                OverlaySpriteTopology(ids).also { previous = it }
+            }
+            return Ordered(owned, topology)
+        }
+    }
+
+    private class Ordered(private val owned: List<OverlaySpritePlacement>, val topology: OverlaySpriteTopology) :
+        AbstractList<OverlaySpritePlacement>(), java.util.RandomAccess {
+        val slot = owned as? OverlayPoseSlots.Slot
+        override val size get() = owned.size
+        override fun get(index: Int) = owned[index]
+    }
+
+    companion object {
+        fun of(sprites: List<OverlaySpritePlacement>) = (sprites as? Ordered)?.topology
+        fun retain(sprites: List<*>) { (sprites as? Ordered)?.slot?.retain() }
+        fun release(sprites: List<*>) { (sprites as? Ordered)?.slot?.release() }
+    }
+}
+
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>,
     // Incomplete layout/capture is not an intentional transparent picture.
     val ready: Boolean = true, val stamp:HudFrameStamp?=null)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame) {
+    var leasedBuild: ((OverlayPoseSlots, Long, Int, Int) -> OverlaySpriteFrame)? = null
+    var frameClock: HudMediaClock? = null
+        private set
+    var hasIndependentMotion = false
+        private set
+    fun withFrameClock(owner: HudMediaClock?, independentMotion: Boolean = false) = apply {
+        frameClock = owner
+        hasIndependentMotion = independentMotion
+    }
     var contentRevision:()->Long={0L}
         private set
     var mediaTime:(Long)->Long?={null}
         private set
-    fun withRevision(read:()->Long)=OverlaySpriteSource(clock,build).also{it.contentRevision=read;it.mediaTime=mediaTime}
-    fun withMediaTime(read:(Long)->Long?)=OverlaySpriteSource(clock,build).also{it.contentRevision=contentRevision;it.mediaTime=read}
+    private fun configured(revision: () -> Long, media: (Long) -> Long?) =
+        OverlaySpriteSource(clock, build).also {
+            it.contentRevision = revision
+            it.mediaTime = media
+            it.leasedBuild = leasedBuild
+            it.frameClock = frameClock
+            it.hasIndependentMotion = hasIndependentMotion
+        }
+    fun withRevision(read:()->Long) = configured(read, mediaTime)
+    fun withMediaTime(read:(Long)->Long?) = configured(contentRevision, read)
 }
 
 /** Main-owner exact equality, including ordered transforms and immutable asset identity.
  * Output replacement always resets the gate even if the picture is unchanged. */
-internal class OverlayFrameDedup<T : Any> {
+internal class OverlayFrameDedup<T : Any>(private val retain: (T) -> Unit = {}, private val release: (T) -> Unit = {}) {
     private var submitted: T? = null
     fun needsSubmission(frame: T): Boolean = submitted != frame
-    fun markSubmitted(frame: T) { submitted = frame }
-    fun invalidate() { submitted = null }
+    fun markSubmitted(frame: T) { retain(frame); submitted?.let(release); submitted = frame }
+    fun invalidate() { submitted?.let(release); submitted = null }
 }
 
 /** LazyList layout can transition from empty to row zero at offset zero, or
@@ -171,7 +248,8 @@ internal class OverlayLatestFrame<T : Any>(private val discarded:(T)->Unit={}) {
 internal class OverlayFrameTicker(private val view: View,
     private val present: (OverlaySpriteFrame) -> Unit, private val owner: String, private val failure: () -> Unit,
     private val coordinated:Boolean=OverlayAtlasExperiment.coordinated,
-    private val recording:Boolean=OverlayAtlasExperiment.recording
+    private val recording:Boolean=OverlayAtlasExperiment.recording,
+    private val leasedPoses: Boolean = false
 ) : Choreographer.FrameCallback {
     private var source: OverlaySpriteSource? = null
     private var attached = false
@@ -190,10 +268,19 @@ internal class OverlayFrameTicker(private val view: View,
         private set
     private val probe = OverlayPerformanceProbe(owner)
     private val frameAssets = HashSet<OverlaySpriteAsset>(128)
-    private val submissions = OverlayFrameDedup<OverlaySpriteFrame>()
+    private val submissions = OverlayFrameDedup<OverlaySpriteFrame>(
+        { OverlaySpriteTopology.retain(it.sprites) }, { OverlaySpriteTopology.release(it.sprites) })
+    private var poseSlots: OverlayPoseSlots? = null
+    private var parkedClock: HudMediaClock? = null
+    private val demandWake: () -> Unit = { parkedClock = null; wake() }
+    private fun unpark() {
+        parkedClock?.unpark(demandWake)
+        parkedClock = null
+    }
     private fun validate(frame: OverlaySpriteFrame) {
         check(frame.width == view.width && frame.height == view.height)
         check(frame.sprites.size <= OVERLAY_MAX_PLACEMENTS)
+        val verified = OverlaySpriteTopology.of(frame.sprites) != null
         var bytes = 0L
         frameAssets.clear()
         try {
@@ -201,7 +288,7 @@ internal class OverlayFrameTicker(private val view: View,
                 check(sprite.x.isFinite() && sprite.y.isFinite() &&
                     sprite.scaleX.isFinite() && sprite.scaleX > 0f &&
                     sprite.scaleY.isFinite() && sprite.scaleY > 0f && sprite.rotationDegrees.isFinite())
-                if (frameAssets.add(sprite.asset)) {
+                if (!verified && frameAssets.add(sprite.asset)) {
                     bytes += sprite.asset.bytes
                     check(frameAssets.size <= 128 && bytes <= OVERLAY_SPRITE_BYTE_BUDGET)
                 }
@@ -209,7 +296,7 @@ internal class OverlayFrameTicker(private val view: View,
         } finally { frameAssets.clear() }
     }
     fun update(value: OverlaySpriteSource) {
-        if (source !== value) { source = value; dirty = true; wake() }
+        if (source !== value) { poseSlots?.clearIdle(); source = value; dirty = true; wake() }
     }
     fun attach() {
         if (attached) return
@@ -220,7 +307,9 @@ internal class OverlayFrameTicker(private val view: View,
     fun release(){detach();source=null;frameAssets.clear()}
     fun detach() {
         attached = false
+        unpark()
         submissions.invalidate()
+        poseSlots?.clearIdle()
         scheduler?.cancel(this); scheduler=null
         Choreographer.getInstance().removeFrameCallback(this)
     }
@@ -228,9 +317,11 @@ internal class OverlayFrameTicker(private val view: View,
         if(visible==shown)return
         visible=shown
         if(!shown){
+            unpark()
             scheduler?.cancel(this)
             Choreographer.getInstance().removeFrameCallback(this)
             submissions.invalidate()
+            poseSlots?.clearIdle()
             dirty=true
         }else invalidateScene()
     }
@@ -252,6 +343,7 @@ internal class OverlayFrameTicker(private val view: View,
         doFrame(frameTimeNanos)
     }
     private fun wake() {
+        unpark()
         unchangedFrames = 0
         if (attached) schedule(0L)
     }
@@ -262,33 +354,37 @@ internal class OverlayFrameTicker(private val view: View,
             val current = source
             if (current != null && view.width > 0 && view.height > 0 && view.isShown &&
                 view.windowVisibility == View.VISIBLE) {
-                val now = current.clock()
+                val now = current.frameClock?.beforeProducer(frameTimeNanos) ?: current.clock()
                 val revision=current.contentRevision()
                 val revised=revision!=lastRevision
                 val changedClock=now!=lastTime
                 unchangedFrames = if (dirty || revised || changedClock) 0 else (unchangedFrames + 1).coerceAtMost(4)
                 if (dirty || revised || (changedClock && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val start = System.nanoTime()
-                    val frame = current.build(now, view.width, view.height)
-                    // Exact dedup still checks ordered immutable placements;
-                    // validate only frames that can actually enter a producer.
-                    if (!readiness.observe(frame.ready, android.os.SystemClock.uptimeMillis())) {
-                        // Never post a transparent replacement for an incomplete scene.
-                        // Keep the last successful frame and retry even at a paused clock.
-                        dirty = true
-                        unchangedFrames = 4
-                        return
-                    }
-                    val changed = submissions.needsSubmission(frame)
-                    if (changed) {
-                        validate(frame)
-                        val stamped=if(recording)
-                            frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
-                        present(stamped)
-                        submissions.markSubmitted(frame)
-                    }
-                    probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=if(changed)current.mediaTime(now)else null)
-                    lastTime = now;lastRevision=revision; lastFrameNs = frameTimeNanos; dirty = false
+                    val builder = if (leasedPoses) current.leasedBuild else null
+                    val frame = if (builder == null) current.build(now, view.width, view.height)
+                        else builder(poseSlots ?: OverlayPoseSlots().also { poseSlots = it }, now, view.width, view.height)
+                    try {
+                        // Exact dedup still checks ordered immutable placements;
+                        // validate only frames that can actually enter a producer.
+                        if (!readiness.observe(frame.ready, android.os.SystemClock.uptimeMillis())) {
+                            // Never post a transparent replacement for an incomplete scene.
+                            // Keep the last successful frame and retry even at a paused clock.
+                            dirty = true
+                            unchangedFrames = 4
+                            return
+                        }
+                        val changed = submissions.needsSubmission(frame)
+                        if (changed) {
+                            validate(frame)
+                            val stamped=if(recording)
+                                frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
+                            present(stamped)
+                            submissions.markSubmitted(frame)
+                        }
+                        probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=if(changed)current.mediaTime(now)else null)
+                        lastTime = now;lastRevision=revision; lastFrameNs = frameTimeNanos; dirty = false
+                    } finally { OverlaySpriteTopology.release(frame.sprites) }
                 }
             } else {
                 // Visibility/zero-size transitions invalidate the last picture.
@@ -302,8 +398,16 @@ internal class OverlayFrameTicker(private val view: View,
             Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED owner=$owner", error)
             detach(); failure()
         } finally {
-            if (attached) schedule(overlayProducerRearmDelayMs(frameTimeNanos,lastFrameNs,
-                System.nanoTime(),unchangedFrames,dirty))
+            if (attached && visible) {
+                val current = source
+                val clock = current?.frameClock
+                if (clock != null && clock.paused && current.hasIndependentMotion == false &&
+                    unchangedFrames >= 4 && !dirty) {
+                    parkedClock = clock
+                    clock.park(demandWake)
+                } else schedule(overlayProducerRearmDelayMs(frameTimeNanos,lastFrameNs,
+                    System.nanoTime(),unchangedFrames,dirty))
+            }
         }
     }
 }
@@ -411,7 +515,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private var released=false
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)
-    }, "$role-gl-sample-submit", failed,coordinated,recording)
+    }, "$role-gl-sample-submit", failed,coordinated,recording,leasedPoses=true)
     init {
         isOpaque = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -601,6 +705,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
                         presentationEligible=surfaceOwnerThread!=null,recording=recording).also { gl = it }
                     val before = renderer.uploads
+                    val geometryBefore = renderer.geometryUploadBytes
+                    val runsBefore = renderer.textureRunBuilds
                     val incrementalBefore=renderer.incrementalUploads
                     val renderStarted = System.nanoTime()
                     val tracing = android.os.Trace.isEnabled()
@@ -650,6 +756,9 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             if(renderer.lastUsedInstancing) 1L else 0L, if(renderer.lastUsedDamage) 1L else 0L,
                             hintedFrames=if(hint.active) 1L else 0L,swappyFrames=if(renderer.lastUsedSwappy)1L else 0L,
                             fineFrames=if(frame.sprites.any{it.asset.fineTowerRegion})1L else 0L,
+                            geometryUploadBytes=renderer.geometryUploadBytes-geometryBefore,
+                            textureRunBuilds=renderer.textureRunBuilds-runsBefore,
+                            splitGeometryFrames=if(renderer.lastSplitGeometry)1L else 0L,
                             incrementalUploads=renderer.incrementalUploads-incrementalBefore,
                             maxWorkerTextureBytes=renderer.peakLogicalTextureBytes,
                             maxWorkerUploadScratchBytes=renderer.peakUploadScratchBytes)+renderer.takeFenceProof()+renderer.takePresentationProof())

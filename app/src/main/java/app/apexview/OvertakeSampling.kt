@@ -38,6 +38,8 @@ internal class OvertakeDistance {
  * samples, including a short live publication catch-up. No permanent event
  * thread, independent timer, or extrapolation beyond received positions. */
 internal class OvertakeFrameSampler {
+    private val hintWindow = OvertakeEventWindow<OvertakeHint> { it.utc }
+    private val restrictionWindow = OvertakeEventWindow<OvertakeRestriction> { it.utc }
     private var geometry:TrackGeometry?=null
     private var projection:NativeCircuitProjection?=null
     private var native=false
@@ -109,7 +111,7 @@ internal class OvertakeFrameSampler {
             projection=if(native)NativeCircuitProjection(t.geometry)else null
             distance.clear()
         }
-        val restrictions=t.overtakeRestrictions.filter{abs(it.utc-utc)<=2500L}
+        val restrictions=restrictionWindow.at(t.overtakeRestrictions, utc, 2500L)
         val ids=if(t.overtakeLiveRows.isEmpty())t.laps.keys else (t.laps.keys+t.overtakeLiveRows.keys)
         var subscriptionUtc:Long?=null
         val rows=ids.mapNotNull{id->
@@ -152,6 +154,49 @@ internal class OvertakeFrameSampler {
             val d=distance.at(car.number,utc,row.lap,progress.toDouble())?:return@mapIndexedNotNull null
             OvertakeCar(car.number,row.rank,d,row.gap,row.utc,row.active,row.gapUtc)
         }
-        return OvertakeFrame(utc,cars,condition,t.overtakeHints.filter{abs(it.utc-utc)<=12_500L},subscriptionUtc)
+        return OvertakeFrame(utc,cars,condition,hintWindow.at(t.overtakeHints, utc, 12_500L),subscriptionUtc)
+    }
+}
+
+
+/** Published event lists are immutable. Preserve the provider order on unordered inputs. */
+internal class OvertakeEventWindow<T>(private val utc: (T) -> Long) {
+    private var owner: List<T>? = null
+    private var ordered = false
+    private var first = -1
+    private var end = -1
+    private var cached = emptyList<T>()
+
+    fun at(events: List<T>, now: Long, radius: Long): List<T> {
+        require(radius >= 0)
+        if (owner !== events) {
+            owner = events
+            ordered = (1 until events.size).all { utc(events[it - 1]) <= utc(events[it]) }
+            first = -1
+            end = -1
+            cached = emptyList()
+        }
+        val low = if (now < Long.MIN_VALUE + radius) Long.MIN_VALUE else now - radius
+        val high = if (now > Long.MAX_VALUE - radius) Long.MAX_VALUE else now + radius
+        if (!ordered) return events.filter { utc(it) in low..high }
+        val begin = bound(events, low, false)
+        val limit = bound(events, high, true)
+        if (begin != first || limit != end) {
+            first = begin
+            end = limit
+            cached = if (begin == limit) emptyList() else events.subList(begin, limit)
+        }
+        return cached
+    }
+
+    private fun bound(events: List<T>, time: Long, inclusive: Boolean): Int {
+        var lo = 0
+        var hi = events.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val stamp = utc(events[mid])
+            if (stamp < time || inclusive && stamp == time) lo = mid + 1 else hi = mid
+        }
+        return lo
     }
 }

@@ -13,6 +13,15 @@ internal class OverlayPositionCursor(private val track: DriverTrack) {
     private val points = track.coordinates
     private val count = track.n
     private var lower = -1
+    private val firstTime = if (count > 0) times[0] else 0L
+    private val lastTime = if (count > 0) times[count - 1] else 0L
+    private var bracket = -1
+    private var start = 0L
+    private var end = 0L
+    private var startX = 0f
+    private var startY = 0f
+    private var deltaX = 0f
+    private var deltaY = 0f
     private var previousTime = Long.MIN_VALUE
     var x = 0f
         private set
@@ -24,11 +33,11 @@ internal class OverlayPositionCursor(private val track: DriverTrack) {
     /** Same start/end/gap semantics as DriverTrack.atOrFirst(). */
     fun sample(atMs: Long): Boolean {
         if (count == 0) return false
-        if (atMs < times[0]) {
+        if (atMs < firstTime) {
             x = points.xAt(0); y = points.yAt(0); previousTime = atMs; lower = 0
             return true
         }
-        if (atMs > times[count - 1]) {
+        if (atMs > lastTime) {
             previousTime = atMs
             lower = (count - 2).coerceAtLeast(0)
             return false
@@ -42,7 +51,7 @@ internal class OverlayPositionCursor(private val track: DriverTrack) {
         } else if (atMs < previousTime) {
             seekCount++
             lower = findInterval(atMs)
-        } else {
+        } else if (bracket != lower || atMs >= end) {
             var advanced = 0
             while (lower < count - 2 && times[lower + 1] <= atMs && advanced < 8) {
                 lower++; advanced++
@@ -53,12 +62,21 @@ internal class OverlayPositionCursor(private val track: DriverTrack) {
             }
         }
         previousTime = atMs
-        val hi = lower + 1
-        val span = times[hi] - times[lower]
+        if (bracket != lower) {
+            bracket = lower
+            val hi = lower + 1
+            start = times[lower]
+            end = times[hi]
+            startX = points.xAt(lower)
+            startY = points.yAt(lower)
+            deltaX = points.xAt(hi) - startX
+            deltaY = points.yAt(hi) - startY
+        }
+        val span = end - start
         if (span > 5_000L) return false
-        val f = if (span == 0L) 0f else (atMs - times[lower]).toFloat() / span
-        x = points.xAt(lower) + (points.xAt(hi) - points.xAt(lower)) * f
-        y = points.yAt(lower) + (points.yAt(hi) - points.yAt(lower)) * f
+        val f = if (span == 0L) 0f else (atMs - start).toFloat() / span
+        x = startX + deltaX * f
+        y = startY + deltaY * f
         return true
     }
 
@@ -92,7 +110,7 @@ internal class OverlayDrawCar(override val number: String) : OverlayMotionCar {
  * native archive retains compact Rust timestamp and exact coordinate owners;
  * unsupported values and live prefixes remain JVM arrays. Scratch is private.
  */
-internal class NativePositionBatch(timing: SessionTiming) {
+internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
     private val tracks = timing.tracks.values
     private val states = timing.tracks.keys.map { timing.states[it] }
     private val laps = timing.tracks.keys.map { timing.laps[it] }
@@ -103,7 +121,14 @@ internal class NativePositionBatch(timing: SessionTiming) {
     private val metadataHandles = LongArray(metadataOwners.size) { metadataOwners[it].handle }
     private val metadataCounts = IntArray(metadataOwners.size) { metadataOwners[it].size }
     private val metadataIndices = IntArray(metadataTimes.size)
-    private val metadataWindow = OverlayMetadataWindow(metadataTimes, metadataCounts)
+    private val validity = LongArray(3)
+    private var metadataValid = false
+    internal var metadataFloorBatches = 0L
+        private set
+    internal var metadataIntervalHits = 0L
+        private set
+    internal var boundSamples = 0L
+        private set
     fun state(index: Int): LapState =
         states[index]?.s?.getOrNull(metadataIndices[index]) ?: LapState.UNKNOWN
     fun retired(index: Int): Boolean =
@@ -121,24 +146,50 @@ internal class NativePositionBatch(timing: SessionTiming) {
         1 -> Long.MIN_VALUE
         else -> 0L
     } }
+    private var boundPositions: NativeHotPath.PositionSampler? = null
+    private var attemptedBinding = false
     val xy = FloatArray(counts.size * 2)
     val active = IntArray(counts.size)
     private var failed = false
     private var reported = false
     fun sample(now: Long, includeMetadata: Boolean = true): Boolean {
         if (failed) return false
+        if (!attemptedBinding) {
+            attemptedBinding = true
+            if (counts.isNotEmpty() && compactHandles.all { it != 0L } && positionHandles.all { it != 0L }) {
+                boundPositions = NativeHotPath.bindPositionSampler(compactHandles, positionHandles, counts,
+                    arrayOf(timeOwners, pointOwners))
+            }
+        }
         val positionOk = try {
-            NativeHotPath.samplePositionsPacked(times, xs, ys, counts, compactHandles, positionHandles, now, cursors, xy, active)
+            val bound = boundPositions
+            if (bound != null && bound.sample(now, cursors, xy, active)) {
+                boundSamples++
+                true
+            } else {
+                if (bound != null) {
+                    bound.close()
+                    boundPositions = null
+                    for (i in counts.indices) {
+                        cursors[i * 3] = -1L
+                        cursors[i * 3 + 1] = Long.MIN_VALUE
+                    }
+                }
+                NativeHotPath.samplePositionsPacked(times, xs, ys, counts, compactHandles, positionHandles, now, cursors, xy, active)
+            }
         } finally {
             java.lang.ref.Reference.reachabilityFence(timeOwners)
             java.lang.ref.Reference.reachabilityFence(pointOwners)
         }
-        // Live prefixes have exact JVM timestamp boundaries. For completed
-        // compact archives, keep the original batched JNI call: do not expand
-        // native histories or replace it with per-timestamp JNI reads.
-        val metadataOk = if (!includeMetadata || metadataWindow.contains(now)) true else try {
-            NativeHotPath.floorIndicesWithCompactTimes(metadataTimes, metadataCounts, metadataHandles, now, metadataIndices)
-                .also { if (it) metadataWindow.record(now, metadataIndices) }
+        // The native floor batch supplies the exact shared interval even for mixed packed/JVM histories.
+        val inInterval = metadataValid && now >= validity[0] && (validity[2] != 0L || now < validity[1])
+        val metadataOk = if (!includeMetadata) true else if (inInterval) {
+            metadataIntervalHits++
+            true
+        } else try {
+            metadataFloorBatches++
+            NativeHotPath.floorIndicesWithCompactWindow(metadataTimes, metadataCounts, metadataHandles,
+                now, metadataIndices, validity).also { metadataValid = it }
         } finally { java.lang.ref.Reference.reachabilityFence(metadataOwners) }
         if (!positionOk || !metadataOk) {
             failed = true
@@ -150,6 +201,16 @@ internal class NativePositionBatch(timing: SessionTiming) {
             android.util.Log.i("PitwallNativeHotPath", "MAP_ENGINE requested=RUST actual=RUST reason=BATCH_SAMPLED")
         }
         return true
+    }
+    private var closed = false
+    override fun close() {
+        if (closed) return
+        closed = true
+        if (DiagnosticLogs.recording) android.util.Log.i("PitwallOverlayPerf",
+            "MAP_SAMPLER_RETIRED boundSamples=$boundSamples metadataFloorBatches=$metadataFloorBatches metadataIntervalHits=$metadataIntervalHits")
+        failed = true
+        boundPositions?.close()
+        boundPositions = null
     }
     fun seekCount(): Long {
         var result = 0L
@@ -163,7 +224,9 @@ internal class OverlayPositionSampler(
     private val timing: SessionTiming,
     private val probe: OverlayPerformanceProbe? = null,
     nativeRequested: Boolean = false,
-) {
+) : AutoCloseable {
+    override fun close() { native?.close() }
+
     private class Entry(val id: String, val cursor: OverlayPositionCursor,
         private val states: StateLog?, private val laps: DriverLaps?) {
         var previousCar: Car? = null

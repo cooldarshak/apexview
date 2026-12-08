@@ -169,12 +169,8 @@ internal class OverlayMotionSource(
 )
 
 /** Three independently recorded tower regions: lap/telemetry, sectors and tyres. */
-internal class RetainedTowerRowLayers {
-    val regions = arrayOf(
-        RetainedTowerRenderNode(),
-        RetainedTowerRenderNode(),
-        RetainedTowerRenderNode(),
-    )
+internal class RetainedTowerRowLayers(split: Boolean = false) {
+    val regions = Array(if (split) 6 else 3) { RetainedTowerRenderNode() }
     fun discard() = regions.forEach { it.discard() }
 }
 

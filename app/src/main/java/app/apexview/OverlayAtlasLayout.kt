@@ -38,6 +38,7 @@ internal data class OverlayAtlasLayout(val side: Int, val regions: List<OverlayA
 internal object OverlayAtlasExperiment {
     @Volatile var requested = false
     @Volatile var recording = false
+    @Volatile var translationGeometry = false
     @Volatile var instancing = false
     @Volatile var damage = false
     @Volatile var coordinated = false
@@ -46,6 +47,7 @@ internal object OverlayAtlasExperiment {
     @Volatile var completeRawTower = false
     @Volatile var swappy = false
     @Volatile var fineTower = false
+    @Volatile var splitTowerCommands = false
     @Volatile var bakedRevisionReuse = false
 }
 
@@ -59,7 +61,8 @@ internal data class OverlayAtlasProof(val frames: Long = 0L, val atlasFrames: Lo
     val gpuFenceFailed:Long=0L,val maxGpuFenceObservationNs:Long=0L,
     val presentSupported:Long=0L,val presentRequested:Long=0L,val presentCompleted:Long=0L,
     val presentInvalid:Long=0L,val presentQueryFailed:Long=0L,val presentExpired:Long=0L,
-    val presentIdFailed:Long=0L,val maxPresentDelayNs:Long=0L) {
+    val presentIdFailed:Long=0L,val maxPresentDelayNs:Long=0L,
+    val geometryUploadBytes:Long=0L,val textureRunBuilds:Long=0L,val splitGeometryFrames:Long=0L) {
     operator fun plus(other: OverlayAtlasProof) = OverlayAtlasProof(frames + other.frames,
         atlasFrames + other.atlasFrames, fallbackFrames + other.fallbackFrames,
         drawCalls + other.drawCalls, uploads + other.uploads, instancedFrames + other.instancedFrames, damagedFrames + other.damagedFrames,
@@ -72,5 +75,7 @@ internal data class OverlayAtlasProof(val frames: Long = 0L, val atlasFrames: Lo
         maxOf(presentSupported,other.presentSupported),presentRequested+other.presentRequested,
         presentCompleted+other.presentCompleted,presentInvalid+other.presentInvalid,
         presentQueryFailed+other.presentQueryFailed,presentExpired+other.presentExpired,
-        presentIdFailed+other.presentIdFailed,maxOf(maxPresentDelayNs,other.maxPresentDelayNs))
+        presentIdFailed+other.presentIdFailed,maxOf(maxPresentDelayNs,other.maxPresentDelayNs),
+        geometryUploadBytes+other.geometryUploadBytes,textureRunBuilds+other.textureRunBuilds,
+        splitGeometryFrames+other.splitGeometryFrames)
 }

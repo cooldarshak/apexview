@@ -19,6 +19,112 @@ class OverlaySpriteRendererAndroidTest {
         drawRect(Color.Red)
         drawCircle(Color.Blue, 3f, Offset(8f, 8f))
     }
+    @Test fun poseSlotsNeverOverwritePendingFramesOrDeltaAndReleaseOnTrim() {
+        val asset = sprite()
+        val slots = OverlayPoseSlots()
+        val topology = OverlaySpriteTopology.Frames()
+        fun make(x: Long) = slots.capture(topology, x, 64, 64) { _, marks, labels ->
+            marks.place(asset, x.toFloat(), 0f)
+            labels.place(asset, 0f, x.toFloat())
+        }
+        val previous = checkNotNull(make(1))
+        val delta = OverlayGeometryDelta<OverlaySpritePlacement>()
+        delta.commit(previous.sprites, 64, 64, 0L)
+        OverlaySpriteTopology.release(previous.sprites)
+        val pending = checkNotNull(make(2))
+        val acquired = OverlayRasterFrame.acquire(pending)
+        OverlaySpriteTopology.release(pending.sprites)
+        val incoming = checkNotNull(make(3))
+        val incomingPose = incoming.sprites[0]
+        assertNull(make(4))
+        assertEquals(1f, previous.sprites[0].x, 0f)
+        assertEquals(2f, acquired.frame.sprites[0].x, 0f)
+        assertEquals(0..1, delta.changed(incoming.sprites, 64, 64, 0L))
+        OverlaySpriteTopology.release(incoming.sprites)
+        val next = checkNotNull(make(4))
+        assertSame(incomingPose, next.sprites[0])
+        slots.clearIdle()
+        assertEquals(1f, previous.sprites[0].x, 0f)
+        assertEquals(4f, next.sprites[0].x, 0f)
+        delta.invalidate()
+        acquired.close()
+        OverlaySpriteTopology.release(next.sprites)
+        val restored = checkNotNull(make(5))
+        assertEquals(5f, restored.sprites[0].x, 0f)
+        OverlaySpriteTopology.release(restored.sprites)
+        OverlayRasterOwnership.trimIdle()
+    }
+
+    @Test fun orderedTopologySurvivesTranslationButChangesOnReorderAndRetirement() {
+        val a = sprite()
+        val b = sprite()
+        val frames = OverlaySpriteTopology.Frames()
+        fun frame(x: Float, first: OverlaySpriteAsset, second: OverlaySpriteAsset) =
+            frames.snapshot(arrayListOf(OverlaySpritePlacement(first, x, 0f), OverlaySpritePlacement(second, 0f, x)))
+        val original = frame(0f, a, b)
+        val moved = frame(9f, a, b)
+        assertSame(OverlaySpriteTopology.of(original), OverlaySpriteTopology.of(moved))
+        assertEquals(0f, original[0].x, 0f)
+        val reordered = frame(9f, b, a)
+        assertNotSame(OverlaySpriteTopology.of(moved), OverlaySpriteTopology.of(reordered))
+        assertNotSame(OverlaySpriteTopology.of(reordered), OverlaySpriteTopology.of(frames.snapshot(arrayListOf())))
+        assertNull(OverlaySpriteTopology.of(listOf(OverlaySpritePlacement(a, 0f, 0f))))
+    }
+
+    @Test fun imperativeMotionOnlyBecomesObservableWhenCanvasRequestsIt() {
+        val clock = HudMediaClock(10, androidx.compose.runtime.mutableLongStateOf(10),
+            androidx.compose.runtime.mutableLongStateOf(0))
+        clock.tick = { frame -> clock.publish(frame); 0L }
+        assertEquals(30L, clock.beforeProducer(30))
+        assertFalse(clock.hasDrawReader)
+        clock.addDrawReader()
+        assertEquals(30L, clock.motion.value)
+        assertTrue(clock.hasDrawReader)
+        clock.addDrawReader()
+        clock.removeDrawReader()
+        assertEquals(50L, clock.beforeProducer(50))
+        assertEquals(50L, clock.motion.value)
+        clock.removeDrawReader()
+        assertFalse(clock.hasDrawReader)
+        clock.beforeProducer(60)
+        assertEquals(50L, clock.motion.value)
+        clock.addDrawReader()
+        assertEquals(60L, clock.motion.value)
+        clock.removeDrawReader()
+    }
+
+    @Test fun parkedMapWakesOnceOnDemandAndRetiredProducerDoesNotResume() {
+        val clock = HudMediaClock(10, androidx.compose.runtime.mutableLongStateOf(10),
+            androidx.compose.runtime.mutableLongStateOf(0))
+        var wakes = 0
+        val resume: () -> Unit = { wakes++ }
+        clock.setPlaybackPaused(true)
+        clock.park(resume)
+        clock.park(resume)
+        clock.signalDemand()
+        clock.signalDemand()
+        assertEquals(1, wakes)
+        clock.park(resume)
+        clock.unpark(resume)
+        clock.setPlaybackPaused(false)
+        assertEquals(1, wakes)
+        clock.setPlaybackPaused(true)
+        clock.park(resume)
+        clock.setPlaybackPaused(false)
+        assertEquals(2, wakes)
+    }
+
+    @Test fun heldPitProjectionVisitsEachArcVertexOnceIncludingAcrossStartLine() {
+        val visited = ArrayList<Float>()
+        val arc = HeldPitArc.project(.95f, .05f) { at ->
+            visited += at
+            androidx.compose.ui.geometry.Offset(at, 1f)
+        }
+        assertEquals(49, visited.size)
+        assertEquals(.95f, arc.ghost.x, .00001f)
+        assertEquals(1.05f, visited.last(), .00001f)
+    }
+
     @Test fun retainedRasterSetSurvivesMotionAndReleasesOnRetirement(){
         val a=sprite()
         val b=sprite()
@@ -160,6 +266,35 @@ class OverlaySpriteRendererAndroidTest {
         }
         val thread = Thread(task, "OverlayGlesInstrumentation").apply { start() }
         try { task.get(45, TimeUnit.SECONDS) } finally { thread.join(1000) }
+    }
+
+    @Test fun translationExperimentUploadsOnlyMovedPositionsAndMatchesLegacyOnRouteChanges() {
+        val assets = listOf(sprite(), sprite())
+        val first = OverlaySpriteFrame(64, 64, assets.mapIndexed { i, asset ->
+            OverlaySpritePlacement(asset, 7.5f + i * 9f, 12.25f + i * 5f)
+        })
+        val second = first.copy(sprites = listOf(first.sprites[0], first.sprites[1].copy(x = 20.5f)))
+        val clipped = second.copy(sprites = listOf(second.sprites[0].copy(rotationDegrees = 11f,
+            clip = OverlaySpriteClip(8f, 3f, 48f, 52f)), second.sprites[1]))
+        val task = FutureTask {
+            fun render(split: Boolean): List<ByteArray> =
+                OverlayGlSprites(null, 64, 64, translationGeometry = split).use { gl ->
+                    var priorBytes = 0L
+                    listOf(first, second, clipped, second).mapIndexed { i, frame ->
+                        gl.draw(frame, swap = false)
+                        if (i == 1 && gl.geometryVboActive)
+                            assertEquals(if (split) 48L else 192L, gl.geometryUploadBytes - priorBytes)
+                        priorBytes = gl.geometryUploadBytes
+                        val pixels = ByteBuffer.allocateDirect(64 * 64 * 4)
+                        GL.glReadPixels(0, 0, 64, 64, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixels)
+                        ByteArray(pixels.capacity()).also { pixels.get(it) }
+                    }
+                }
+            val expected = render(false)
+            render(true).forEachIndexed { i, pixels -> assertArrayEquals(expected[i], pixels) }
+        }
+        val thread = Thread(task, "PitwallSplitPoseTest").apply { start() }
+        try { task.get(30, TimeUnit.SECONDS) } finally { thread.join(1000) }
     }
 
     @Test fun atlasPreservesOrderedTranslucentPixelsAndReusesPage() {

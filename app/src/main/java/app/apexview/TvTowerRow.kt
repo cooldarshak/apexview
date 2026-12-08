@@ -110,7 +110,8 @@ internal fun TvTowerRow(
         if(renderContent) {
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val widthCache = remember { TowerTextWidthCache() }
-    val retained = remember(number) { RetainedTowerRowLayers() }
+    val split = OverlayAtlasExperiment.splitTowerCommands
+    val retained = remember(number, split) { RetainedTowerRowLayers(split) }
     val recordProbe = remember { OverlayPerformanceProbe("tower-region-record") }
     val replayProbe = remember { OverlayPerformanceProbe("tower-region-replay") }
     DisposableEffect(retained) { onDispose { retained.discard() } }
@@ -140,8 +141,9 @@ internal fun TvTowerRow(
     // RetainedTowerRenderNode now compares immutable visual keys structurally.
     // Passing the actual field data eliminates three remembered identity tokens
     // per row, and preserves existing display lists across equal snapshots.
-    val fieldKeys = remember(visualKeys.base, visualKeys.sectors, visualKeys.tyre) {
-        arrayOf<Any>(visualKeys.base, visualKeys.sectors, visualKeys.tyre)
+    val fieldKeys = remember(visualKeys, split) {
+        if (split) visualKeys.commandGroups()
+        else arrayOf<Any>(visualKeys.base, visualKeys.sectors, visualKeys.tyre)
     }
     // The decoder TextureView refreshes around 50 fps, but the tower state changes only
     // a few times per second. Rasterize each visible row to its own bounded hardware
@@ -169,10 +171,12 @@ internal fun TvTowerRow(
         // The base region paints the full-width highlight FIRST, preserving the
         // existing alpha, text placement and row state. Each following region
         // only contains its own column commands.
-        for (region in 0..2) {
-            val retainedRegion = retained.regions[region]
+        for (slot in fieldKeys.indices) {
+            val region = if (split) (slot - 3).coerceAtLeast(0) else slot
+            val basePart = if (split && slot < 4) slot else -1
+            val retainedRegion = retained.regions[slot]
             val recorded = if (hardware)
-                retainedRegion.beginIfChanged(fieldKeys[region], pixelWidth, pixelHeight,
+                retainedRegion.beginIfChanged(fieldKeys[slot], pixelWidth, pixelHeight,
                     region, unit)
             else destination
             if (recorded != null) {
@@ -183,11 +187,11 @@ internal fun TvTowerRow(
                 if (tracing) Trace.beginSection("PitwallTowerRowRecord")
                 try {
                     drawTowerRegion(canvas, paint, widthCache, region, size.width, size.height,
-                        unit, fontScale, driver, state, tyre, highlight, content)
+                        unit, fontScale, driver, state, tyre, highlight, content, basePart)
                 } finally {
                     canvas.restoreToCount(saved)
                     if (hardware) retainedRegion.finish(
-                        fieldKeys[region], pixelWidth, pixelHeight
+                        fieldKeys[slot], pixelWidth, pixelHeight
                     )
                     if (tracing) Trace.endSection()
                 }
@@ -203,14 +207,14 @@ internal fun TvTowerRow(
         // replayed with NO Kotlin text measuring or per-sector draw commands.
         val elapsed=System.nanoTime()-startedNs
         val mediaStamp=drawClock?.read()?:sampleMediaTimeMs
-        drawProbe?.record(elapsed, 3, changedRegions,mediaTimeMs=mediaStamp)
+        drawProbe?.record(elapsed, fieldKeys.size, changedRegions,mediaTimeMs=mediaStamp)
         if(destination.isHardwareAccelerated)hostedProof?.drawn("tower")
         if(planJ?.vector?.tower==PlanJProfileRegistry.TowerBackend.COMPOSE)
             planJ.activate("tower","COMPOSE",if(hardware)"retained_regions" else "direct_draw")
         if(PlanIHudTrace.enabled()){
             PlanIHudTrace.quality("tower-row-dirty-regions",changedRegions.toDouble())
             PlanIHudTrace.quality("tower-row-idle-replay",if(changedRegions==0)1.0 else 0.0)
-            if(changedRegions>0)PlanIHudTrace.record("tower-dirty-row",elapsed,3,changedRegions,mediaStamp)
+            if(changedRegions>0)PlanIHudTrace.record("tower-dirty-row",elapsed,fieldKeys.size,changedRegions,mediaStamp)
         }
     }
         }
@@ -261,8 +265,24 @@ internal class TowerVisibleTextCache(private val maxRows: Int = 32, private val 
             state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, kmh, gear,
             speedUnit, normalized, if (normalized == null) state.sectors else null,
             if (normalized == null) state.lapSectors else null)
-        rows[number]?.let { if (it.input == input) return it.text }
-        val text = TowerRowText.prepare(name, state, kmh, gear, speedUnit, normalized,showPitInLast)
+        val previous = rows[number]
+        val old = previous?.input
+        if (old == input) return checkNotNull(previous).text
+        val text = if (previous == null || old == null) {
+            TowerRowText.prepare(name, state, kmh, gear, speedUnit, normalized, showPitInLast)
+        } else {
+            val prior = previous.text
+            val lap = if (old.lastLap == input.lastLap && old.retired == input.retired &&
+                old.stopped == input.stopped && old.inPit == input.inPit) prior.lastLap else TowerTimedLapPolicy.display(state, showPitInLast)
+            val position = if (old.position == input.position) prior.position else input.position?.toString() ?: "–"
+            val gearText = if (old.gear == gear) prior.gearText else gear?.let { if (it == 0) "N" else it.toString() } ?: "–"
+            val speed = if (old.kmh == kmh && old.speedUnit == speedUnit) prior.speed
+                else kmh?.let { speedIn(it, speedUnit).toString() } ?: "–"
+            val sectors = normalized ?: if (old.normalized == null && old.current == input.current &&
+                old.previous == input.previous) prior.sectors else (0..2).map(state::towerSector)
+            TowerRowText(name, lap, input.bestLap?.ifBlank { "–" } ?: "–", position,
+                input.ahead ?: "–", input.leader ?: "–", gearText, speed, sectors, input.positionChange)
+        }
         rows[number] = Prepared(input, text)
         while (rows.size > maxRows) {
             val iterator = rows.entries.iterator(); iterator.next(); iterator.remove()

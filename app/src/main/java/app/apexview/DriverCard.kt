@@ -208,11 +208,14 @@ fun OnboardInfoBadge(
     badgeClock: State<Long>? = null,
     bakedRole:String?=null,
 ) {
-    // Keep the timing data lifecycle unchanged; visibility only controls the badge.
     val metrics = app.settings.onboardMetrics
-    LaunchedEffect(timing) { app.loadSpeeds(timing) }
-    val now = badgeClock?.value ?: rememberMapTime(app)
-    val state = timing.laps[number]?.at(now)
+    val showSpeed = OnboardMetric.SPEED in metrics
+    val showLap = OnboardMetric.LAP_TIME in metrics
+    val showSectors = OnboardMetric.SECTORS in metrics
+    if (showSpeed) LaunchedEffect(timing) { app.loadSpeeds(timing) }
+    val now = if (metrics.isEmpty()) 0L else badgeClock?.value ?: rememberMapTime(app)
+    val needsLapState = showLap || showSectors || OnboardMetric.GAP in metrics || OnboardMetric.POSITION in metrics
+    val state = if (needsLapState) timing.laps[number]?.at(now, includeRunningTime = showLap || showSectors) else null
     val driver = timing.drivers[number]
     val team = driver?.color?.let { Color(it) } ?: Color.White
     val fullName = (name?.substringAfterLast(' ') ?: driver?.tla ?: number).uppercase()
@@ -220,16 +223,17 @@ fun OnboardInfoBadge(
     val completed = state != null && state.lastLap != null &&
         state.runningMs != null && state.runningMs < LAP_SHOWN_MS
     val lapClock = when {
-        state == null -> null
+        !showLap || state == null -> null
         state.inPit -> "PIT" to Color.White
         completed -> state.lastLap!!.time to state.lastLap.pace.color(lap = true)
         state.runningMs != null -> running(state.runningMs) to Color.White
         else -> state.lastLap?.let { it.time to it.pace.color(lap = true) }
     }
-    val unit = app.settings.speedUnit
-    val kmh = timing.speeds[number]?.kmhAt(now)
-    val speedText = if (kmh == null) "--" else
-        "${speedIn(kmh, unit)}${if (unit == Settings.KMH) "km/h" else "mph"}"
+    val speedText = if (showSpeed) {
+        val unit = app.settings.speedUnit
+        val kmh = timing.speeds[number]?.kmhAt(now)
+        if (kmh == null) "--" else "${speedIn(kmh, unit)}${if (unit == Settings.KMH) "km/h" else "mph"}"
+    } else null
     // Narrow 334px TV thumbnails cannot display 125% text without overflow. Clamping the
     // effective font within that window preserves the user's setting for larger feeds.
     val widthFactor = (availableWidthDp / 190f).coerceIn(0.55f, 1f)
@@ -238,9 +242,9 @@ fun OnboardInfoBadge(
     OnboardBadgeContent(
         number = number, shownName = shownName,
         position = state?.position.takeIf { OnboardMetric.POSITION in metrics },
-        lapClock = lapClock.takeIf { OnboardMetric.LAP_TIME in metrics },
+        lapClock = lapClock,
         gapText = state?.gap.takeIf { OnboardMetric.GAP in metrics },
-        speedText = speedText.takeIf { OnboardMetric.SPEED in metrics },
+        speedText = speedText,
         sectorData = (if (completed) state?.lapSectors else state?.sectors)
             .takeIf { OnboardMetric.SECTORS in metrics },
         team = team, scale = scale, compact = compact, opacity = app.onboardBadgeOpacity,

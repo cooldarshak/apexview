@@ -24,7 +24,12 @@ internal class OverlayGeometryDelta<T>{
         return if(first<0)null else first..last
     }
     fun commit(items:List<T>,w:Int,h:Int,rev:Long){
-        previous=items;width=w;height=h;revision=rev
+        if (previous !== items) {
+            OverlaySpriteTopology.retain(items)
+            previous?.let { OverlaySpriteTopology.release(it) }
+            previous = items
+        }
+        width=w;height=h;revision=rev
     }
-    fun invalidate(){previous=null}
+    fun invalidate(){previous?.let { OverlaySpriteTopology.release(it) };previous=null}
 }

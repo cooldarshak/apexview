@@ -113,9 +113,13 @@ private const val FRESH_MS = 3_000L
 fun RadioPanel(app: AppState, timing: SessionTiming, width: Float, height: Float, feedScale: Float) {
     // Twice a second is plenty for a list.
     var now by remember(timing.radioBase) { mutableLongStateOf(0L) }
-    LaunchedEffect(timing.radioBase) {
-        while (true) {
-            now = app.mapTimeMs() ?: 0L
+    val sharedClock = LocalHudMediaClock.current
+    LaunchedEffect(timing.radioBase, sharedClock, app.playing, app.mapOffsetMs) {
+        if (!app.playing && sharedClock != null) {
+            // Frozen replay: only a seek, offset or source change requires another clock reading.
+            androidx.compose.runtime.snapshotFlow { sharedClock.metadata.longValue }.collect { now = it }
+        } else while (true) {
+            now = sharedClock?.metadata?.longValue ?: app.mapTimeMs() ?: 0L
             delay(500)
         }
     }
@@ -308,7 +312,7 @@ internal fun FloatingPanel(
                 spot.w = saved[2] * width
                 spot.h = saved[3] * height
             }
-            val gap = if (bounds == null) Layouts.largestFree(app.tileSlots(), width, height)?.takeIf { it.h >= h } else null
+            val gap = if (saved == null && bounds == null) Layouts.largestFree(app.tileSlots(), width, height)?.takeIf { it.h >= h } else null
             when {
                 saved != null -> {
                     spot.x = saved[0] * width

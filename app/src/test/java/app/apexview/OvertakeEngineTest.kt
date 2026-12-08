@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OvertakeEngineTest {
+    @Test fun indexedWindowPreservesDuplicateBoundariesAndSourceReplacement() {
+        val index = OvertakeEventWindow<Long> { it }
+        val source = listOf(0L, 10L, 10L, 20L, 40L, Long.MAX_VALUE)
+        val selected = index.at(source, 15L, 5L)
+        assertEquals(listOf(10L, 10L, 20L), selected)
+        assertSame(selected, index.at(source, 15L, 5L))
+        assertEquals(listOf(0L, 10L, 10L), index.at(source, 5L, 5L))
+        assertEquals(listOf(Long.MAX_VALUE), index.at(source, Long.MAX_VALUE, 5L))
+        assertEquals(listOf(20L, 10L, 10L), index.at(listOf(20L, 10L, 10L, 0L), 15L, 5L))
+        assertEquals(emptyList<Long>(), index.at(emptyList(), 15L, 5L))
+        assertEquals(listOf(10L, 10L, 20L), selected)
+    }
+
     private fun car(id:String,rank:Int,d:Double,t:Long,gap:Int?=null,active:Boolean=true)=OvertakeCar(id,rank,d,gap,t,active)
     private fun frame(t:Long,gap:Int,a:Double=4.101,b:Double=4.105,c:OvertakeCondition=OvertakeCondition.CLEAR,active:Boolean=true)=
         OvertakeFrame(t,listOf(car("VER",4,a,t,gap,active),car("HAM",3,b,t)),c)

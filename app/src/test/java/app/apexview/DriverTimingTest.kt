@@ -7,6 +7,19 @@ import org.junit.Test
 
 /** TimingData shaped like F1's: a list-style snapshot first, then index-keyed updates. */
 class DriverTimingTest {
+    @Test fun reverseLapSamplesMatchReferenceAfterSeekAndElapsedBoundaries() {
+        val crossings = longArrayOf(0, 80_000, 80_000, 165_000, 500_000, 581_000,
+            665_000, 748_000, 829_000, 911_000, 992_000)
+        val history = DriverLaps(longArrayOf(), emptyList(), crossings)
+        for (now in listOf(992_000L, 0L, 165_000L, 80_001L, 911_000L, 1_000_000L)) {
+            val reference = history.lapWindows(now)
+            val durations = reference.map { it.second - it.first }.takeLast(5).sorted()
+            assertEquals(durations.getOrNull(durations.size / 2), history.typicalLapMs(now))
+            val expected = reference.filter { it.first != 665_000L }.takeLast(3)
+            assertEquals(expected, history.recentLapWindows(crossings.floorIndex(now), 3) { start, _ -> start != 665_000L })
+        }
+    }
+
     private val t0 = 1_000_000L
 
     private val stream = listOf(

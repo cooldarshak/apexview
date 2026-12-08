@@ -25,6 +25,14 @@ class TowerRegionVisualKeysTest {
         TowerRowText.prepare(driver.tla, state, speed, gear, Settings.KMH),
         tyre, highlighted, 2f, 1f
     )
+    @Test fun retainedCommandExperimentLimitsSpeedAndGearToTelemetry() {
+        val original = keys().commandGroups()
+        val telemetry = keys(speed = 271, gear = 8).commandGroups()
+        assertEquals(listOf(2), original.indices.filter { original[it] != telemetry[it] })
+        val selected = keys(highlighted = true).commandGroups()
+        assertEquals(listOf(0), original.indices.filter { original[it] != selected[it] })
+    }
+
     @Test fun speedAndGearChangesInvalidateOnlyTheBaseRegion() {
         val original = keys()
         val later = keys(speed = 271, gear = 8)
