@@ -62,7 +62,7 @@ def expected_gates(mode, proof):
         gate("ArchiveSegmentDeliveryAndroidTest",2),
         gate("HevcSingleDecoderInstrumentationTest",2),gate("HevcComposedPlaybackInstrumentationTest",1),
         gate("ArchiveStartupPlaybackAndroidTest",3),gate("BakedCastEncodedAvAndroidTest",1),
-        gate("CastLifecycleAndroidTest",1),tls]
+        gate("CastLifecycleAndroidTest",1),gate("SingleFeedRelayoutAndroidTest",1),tls]
     minified = [gate("R4UpgradeSeedAndroidTest",1),gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     route_soak=[gate("R4RouteOwnershipSoakAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]

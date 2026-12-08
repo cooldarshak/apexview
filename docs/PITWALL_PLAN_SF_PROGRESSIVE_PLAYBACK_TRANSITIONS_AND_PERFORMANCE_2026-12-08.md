@@ -4,7 +4,7 @@
 **Branch:** `feature/architecture-g-rust-stitching`  
 **Baseline:** Build 1128, `90c91298275318fe7acdeff6a9286d0c046761e3`  
 **Scope:** SF-01 through SF-29 inclusive.  
-**Status:** Proposed correction plan; all items open pending implementation and evidence. This document does not change application code or certify a release.
+**Status:** SF-01 source implemented and host geometry verified. Android and physical acceptance are outstanding. SF-02 through SF-29 are open.
 
 ## 1. Objective and non-negotiable requirements
 
@@ -99,7 +99,7 @@ The marker `COLD_NATIVE_PREFIX_TRANSFER` was emitted despite `fullFrames=true` a
 
 ## 3. Full work breakdown
 
-All 29 entries are open. P0 = correctness or release-blocking objective; P1 = optimization required within this plan. A source-level implementation is distinct from passing automated and physical evidence.
+See the implementation record below for current status. P0 = correctness or release-blocking objective; P1 = optimization required within this plan. A source-level implementation is distinct from passing automated and physical evidence.
 
 ### SF-01 — Single-feed video uses available layout space (P0)
 Recalculate geometry on committed multi-to-single transitions, not old saved multiview slots. For automatic layouts, fit the largest aspect-correct 16:9 video in the available region respecting explicitly reserved tower/radio and screen bounds; do not reserve an overlapping map. Preserve user-directed custom geometry and explicit keep-clear choices; don't overwrite saved layouts. Inspect `AppState.layOut`, `layoutIfRequested`, `Layouts`, restored composition bounds and direct video/control slot agreement. Validate 8→1, 4→1, repeated transitions, portrait/landscape, TV, Snap, tower/map combinations.
@@ -231,4 +231,9 @@ For every SF-01–SF-29 record implementation status, exact source/test referenc
 - All applicable compilation, Rust and Kotlin regression, production-route and required instrumentation gates pass; physical acceptance remains explicit.
 - Diagnostic APKs may be used to gather physical evidence without representing a full release pass. Reuse only artifacts whose source/input identity is proven. Do not re-sign/relabel old binaries as new code.
 
-**Current status:** investigation and plan only. The exact blocked callback/allocation hot spots, native prefix rejection condition, full physical presentation and recovery qualification remain unverified. No implementation or build is authorized by committing this plan alone.
+## 7. Implementation record
+
+| Item | Source and automated evidence | Outstanding verification |
+|---|---|---|
+| SF-01 | **IMPLEMENTED_UNVERIFIED** for Android integration. **AUTOMATED_PASS** for host layout geometry. `AppState.kt`, `Layouts.kt` and `Viewer.kt` handle stale resume geometry, current reservations and the controls transform. The three new `LayoutsTest` cases reproduced the geometry defects on the 6981ecbd baseline; all 23 tests passed against the fix. The central ledger records route and build evidence. | The Gradle 9.3.1 download was blocked by network access. Android compilation and `SingleFeedRelayoutAndroidTest` remain unexecuted. Confirm actual phone/TV presentation on 8→1, 4→1 and 2→1, both removal routes, manual or named layouts, protected/rolling playback and relevant cast/capture output. |
+| SF-02 through SF-29 | **OPEN** | The Build 1128 atlas corruption, lack of qualified early delivery, lag and physical acceptance remain tracked by their original requirements. |

@@ -2742,7 +2742,10 @@ class AppState(
         .also { if (!prefs.contains(PREF_AUTO_RESIZE)) prefs.edit().putBoolean(PREF_AUTO_RESIZE, it).apply() })
         private set
     /** True once feeds have been moved by hand (or put back from a saved session). */
-    private var handPlaced = false
+    private var handPlaced by mutableStateOf(false)
+    internal val automaticSingleFeedLayout: Boolean
+        get() = tiles.size == 1 && !handPlaced && pendingNamedLayout == null &&
+            (layoutMode != LayoutMode.CUSTOM || savedLayout(1)?.fits(canvasW, canvasH) != true)
     /** What a fresh stream starts in; Save layout makes it the custom one. */
     private var defaultLayoutMode =
         prefs.getString(PREF_DEFAULT_LAYOUT, null)?.let { runCatching { LayoutMode.valueOf(it) }.getOrNull() } ?: LayoutMode.FEATURED
@@ -7453,9 +7456,17 @@ class AppState(
     fun layoutIfRequested(width: Float, height: Float) {
         if (layoutDone == layoutRequest) return
         layoutDone = layoutRequest
+        val observedSingle = if (DiagnosticLogs.recording) tiles.singleOrNull() else null
+        val previousSlot = observedSingle?.let { Slot(it.x, it.y, it.w) }
         try {
             layOut(width, height)
             finishNamedLayoutIfPending(width, height)
+            observedSingle?.let { tile ->
+                android.util.Log.i("PitwallLayout",
+                    "SINGLE_FEED_FIT mode=$layoutMode canvas=${width}x$height auto=$automaticSingleFeedLayout " +
+                        "previous=$previousSlot current=${Slot(tile.x, tile.y, tile.w)} " +
+                        "tower=${currentReservedTower()} map=${currentReservedMap()} radio=$radioDockArea")
+            }
         } finally {
             glideNextLayout = false
         }
@@ -7546,7 +7557,8 @@ class AppState(
         // Coming back to a session puts its feeds back where they were.
         if (composed == null) resumeLayout?.let { (boxes, layout) ->
             resumeLayout = null
-            if (layout.fits(fullWidth, fullHeight) && ordered.all { it.channel.key() in boxes }) {
+            if ((ordered.size != 1 || boxes.size == 1) &&
+                layout.fits(fullWidth, fullHeight) && ordered.all { it.channel.key() in boxes }) {
                 combinedOverlayPlan = null
                 ordered.forEach { tile ->
                     val b = boxes.getValue(tile.channel.key())
@@ -8770,7 +8782,8 @@ class AppState(
             return
         }
         if (!refit) {
-            keepOnScreen(width, height)
+            if (automaticSingleFeedLayout) layoutRequest++
+            else keepOnScreen(width, height)
             return
         }
         // Back on a screen shape these same feeds were arranged on by hand: put them back.
@@ -8793,7 +8806,8 @@ class AppState(
      * laid out for its small window, so they get a fresh fit. Any real layout reaches further.
      */
     fun refitIfShrunk() {
-        if (tiles.isEmpty() || canvasW <= 0f || arranging || laptopActive || focusTileId != null) return
+        if (tiles.isEmpty() || canvasW <= 0f || arranging || laptopActive || focusTileId != null ||
+            tiles.size == 1 && !automaticSingleFeedLayout) return
         val reach = SHRUNK_REACH
         if (tiles.maxOf { it.x + it.w } < canvasW * reach && tiles.maxOf { it.y + it.h } < canvasH * reach) {
             arrangements.remove(screenKey(canvasW, canvasH))
@@ -9361,7 +9375,7 @@ class AppState(
             stopAll()
             return
         }
-        if (focusTileId == tile.id) focusTileId = null
+        if (tiles.size == 1 || focusTileId == tile.id) focusTileId = null
         if (tile.audible||preparedSurvivor!=null) setAudio(tiles.first())
         if (bigTileId == tile.id) bigTileId = null
         leaderTile()?.contentId?.takeIf { it != timingContentId }?.let(::loadTiming)

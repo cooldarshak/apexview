@@ -11,6 +11,61 @@ class LayoutsTest {
     private val h = 1960f
 
     @Test
+    fun singleFeedRefitsAfterRepeatedMultiviewLayouts() {
+        val width = 1536f
+        val height = 716f
+        val towerWidth = 384f
+        for (count in listOf(8, 1, 4, 1, 2, 1, 8, 1)) {
+            val combined = Layouts.withCombinedOverlays(LayoutMode.FEATURED, count, width, height,
+                OverlayLayoutMode.DOCKED, tvTowerWidth = towerWidth)
+            val snap = Layouts.withSnapTower(LayoutMode.FEATURED, count, width, height, towerWidth, 100f)
+            assertEquals(count, combined.slots.size)
+            assertEquals(count, snap.slots.size)
+            if (count == 1) {
+                for (plan in listOf(combined, snap)) {
+                    val slot = plan.slots.single()
+                    assertEquals(plan.tower.x, slot.x + slot.w, 0.01f)
+                    assertEquals(1152f, slot.w, 0.01f)
+                    assertEquals(648f, slot.h, 0.01f)
+                }
+                assertTrue(snap.map.overlaps(snap.slots.single()))
+                assertTrue(!combined.map.overlaps(combined.slots.single()))
+            } else {
+                assertEquals(width * 0.66f, combined.feeds.w, 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun singleTvFeedKeepsTitleAndFooterSpaceWhenMapIsToggled() {
+        val width = 1536f
+        val height = 716f
+        val towerWidth = 384f
+        val alone = Layouts.withCombinedOverlays(LayoutMode.TV, 1, width, height,
+            OverlayLayoutMode.DOCKED, tvTowerWidth = towerWidth, mapVisible = false)
+        val withMap = Layouts.withCombinedOverlays(LayoutMode.TV, 1, width, height,
+            OverlayLayoutMode.DOCKED, tvTowerWidth = towerWidth)
+        assertEquals(Layouts.tvSingleLandscapeSlot(width, height, width - towerWidth), alone.slots.single())
+        assertEquals(alone.slots, withMap.slots)
+        assertEquals(0f, alone.map.w, 0f)
+        assertTrue(withMap.map.overlaps(withMap.slots.single()))
+    }
+
+    @Test
+    fun singleFeedWithReservedMapMaximizesPictureBeforeMapArea() {
+        // This workspace needs a separate band for the map. The minimum
+        // readable band leaves more room than a fixed quarter of the screen.
+        val width = 1000f
+        val height = 650f
+        val minimum = height * 0.22f
+        val layout = Layouts.withMap(LayoutMode.FEATURED, 1, width, height)
+        assertEquals((height - minimum) * 16f / 9f, layout.slots.single().w, 0.01f)
+        val map = requireNotNull(layout.map)
+        assertTrue(!map.overlaps(layout.slots.single()))
+        assertTrue(minOf(map.w, map.h) >= minimum - 0.01f)
+    }
+
+    @Test
     fun fourFeedsFitOnScreenWithoutOverlapping() {
         for (mode in LayoutMode.entries) {
             val slots = Layouts.place(mode, 4, w, h)

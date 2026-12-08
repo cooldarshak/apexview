@@ -377,8 +377,10 @@ fun ViewerScreen(app: AppState) {
     // controls animate can desynchronise its surface from Compose. TV chrome overlays in place.
     val fixedVideoGeometry = app.isTv || app.layoutMode == LayoutMode.TV || app.layoutMode.isF1Style ||
         app.radioDockArea != null
+    // A fitted single picture already accounts for its reserved panels. Put the
+    // controls over it so revealing them cannot shrink the picture a second time.
     val lift by animateFloatAsState(
-        if (!fixedVideoGeometry && app.chromeVisible && !app.castControllerOnly && !app.arranging && !app.laptopActive) 1f else 0f,
+        if (!fixedVideoGeometry && !app.automaticSingleFeedLayout && app.chromeVisible && !app.castControllerOnly && !app.arranging && !app.laptopActive) 1f else 0f,
         motion,
         label = "lift",
     )

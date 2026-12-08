@@ -115,7 +115,9 @@ object Layouts {
         mapVisible: Boolean = true,
         portrait: Boolean = height >= width,
     ): CombinedOverlayPlan {
-        if (!towerVisible || !mapVisible) {
+        val singleTvWithTower = mode == LayoutMode.TV && !portrait && towerVisible &&
+            n == 1 && overlayMode == OverlayLayoutMode.DOCKED
+        if ((!towerVisible || !mapVisible) && !singleTvWithTower) {
             val empty = Area(0f, 0f, 0f, 0f)
             if (!towerVisible && (!mapVisible || !portrait)) {
                 val feeds = Area(0f, 0f, width, height)
@@ -165,8 +167,9 @@ object Layouts {
                 map = Area(0f, workspace.y + towerHeight, width, workspace.h - towerHeight)
             }
         } else {
-            val feedFraction = 0.66f
-            feeds = Area(0f, 0f, width * feedFraction, height)
+            val feedWidth = if (n == 1) width - tvTowerWidth.coerceIn(tvTowerWidthRange(width, minimumTowerPx))
+                else width * 0.66f
+            feeds = Area(0f, 0f, feedWidth, height)
             workspace = Area(feeds.w, 0f, width - feeds.w, height)
             if (floating) {
                 tower = workspace
@@ -186,7 +189,8 @@ object Layouts {
             else place(mode, n, feeds.w, feeds.h, landscape = !portrait)).map { Slot(it.x + feeds.x, it.y + feeds.y, it.w) }
         }
         return CombinedOverlayPlan(slots, feeds, workspace, tower,
-            if (tvLandscape && slots.isNotEmpty()) logoMapOver(slots.first()) else map, floating)
+            if (!mapVisible) Area(0f, 0f, 0f, 0f)
+            else if (tvLandscape && slots.isNotEmpty()) logoMapOver(slots.first()) else map, floating)
     }
 
     /** A visible tower reserves an actual right-hand column, independent of timing readiness. */
@@ -568,17 +572,28 @@ object Layouts {
         fun score(slots: List<Slot>, map: Area?) =
             slots.sumOf { (it.w * it.h).toDouble() } + (map?.let { (it.w * it.h).toDouble() } ?: 0.0)
 
-        val candidates = mutableListOf<Arrangement>()
-        candidates += place(mode, n, width, height).let { Arrangement(it, largestFree(it, width, height)) }
+        fun arrange(slots: List<Slot>): Arrangement {
+            val map = if (n == 1) freeAreas(slots, width, height).firstOrNull {
+                min(it.w, it.h) >= minSide
+            } else largestFree(slots, width, height)
+            return Arrangement(slots, map)
+        }
+
+        val candidates = mutableListOf(arrange(place(mode, n, width, height)))
+        if (n == 1) {
+            // The picture and map must separate on at least one axis. Allow
+            // a small rounding margin so the fitted band still meets minSide.
+            val band = minSide + 0.001f
+            candidates += arrange(place(mode, n, (width - band).coerceAtLeast(0f), height))
+            candidates += arrange(place(mode, n, width, (height - band).coerceAtLeast(0f)))
+        }
         for (fraction in listOf(0.25f, 0.3f, 0.35f, 0.4f)) {
-            candidates += place(mode, n, width, height * (1 - fraction), width > height)
-                .let { Arrangement(it, largestFree(it, width, height)) }
-            candidates += place(mode, n, width * (1 - fraction), height, width > height)
-                .let { Arrangement(it, largestFree(it, width, height)) }
+            candidates += arrange(place(mode, n, width, height * (1 - fraction), width > height))
+            candidates += arrange(place(mode, n, width * (1 - fraction), height, width > height))
         }
         return candidates
             .filter { it.map != null && min(it.map.w, it.map.h) >= minSide }
-            .maxByOrNull { score(it.slots, it.map) }
+            .maxByOrNull { if (n == 1) it.slots.single().w.toDouble() else score(it.slots, it.map) }
             ?: candidates.first()
     }
 
@@ -642,7 +657,8 @@ object Layouts {
                     .maxByOrNull { it.w.toDouble() * it.h }
                 if (minMapSide != null && map == null) return@gapLoop
                 val picture = slots.sumOf { (it.w * it.h).toDouble() }
-                val score = picture + panelW.toDouble() * panelH + (map?.let { it.w.toDouble() * it.h } ?: 0.0)
+                val score = if (n == 1) picture
+                    else picture + panelW.toDouble() * panelH + (map?.let { it.w.toDouble() * it.h } ?: 0.0)
                 if (preferred != null && !bestKeepsTower || (preferred != null) == bestKeepsTower && score > bestScore) {
                     bestKeepsTower = preferred != null
                     bestScore = score

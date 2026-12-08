@@ -623,6 +623,7 @@ run_extra_integration_gate app.apexview.tiled.HevcComposedPlaybackInstrumentatio
 run_extra_integration_gate app.apexview.tiled.ArchiveStartupPlaybackAndroidTest 'OK (3 tests)'
 run_extra_integration_gate app.apexview.scene.BakedCastEncodedAvAndroidTest 'OK (1 test)'
 run_extra_integration_gate app.apexview.cast.CastLifecycleAndroidTest 'OK (1 test)'
+run_extra_integration_gate app.apexview.SingleFeedRelayoutAndroidTest 'OK (1 test)'
 
 run_tls_gate
 fi
