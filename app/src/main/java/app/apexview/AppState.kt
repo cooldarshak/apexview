@@ -10213,10 +10213,19 @@ class AppState(
         } else null
         val fields = JSONObject().put("route",route).put("positionMs",castFramePositionMs)
         if (includeCacheEvidence) fields
+            .put("sourceRenditions", JSONObject().also { sizes ->
+                for (tile in tiles) {
+                    val label = tile.feed.sourceStream.profileLabel
+                    val size = actualSourceRendition(label)
+                    sizes.put(label, if (size == null) JSONObject.NULL else JSONArray().put(size.first).put(size.second))
+                }
+            })
             .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
             .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.apexview.tiled.ClearCompositionCertificates.process.lookupTotals()))
         return fields
+            .put("presentationPath", if (castingActive || castPlaybackHandedOff) "REMOTE" else owner?.planSOutputPath() ?: "UNATTACHED")
+            .put("outputDisplayId", owner?.planSOutputDisplayId() ?: JSONObject.NULL)
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)

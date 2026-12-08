@@ -7,6 +7,7 @@ separate and requires physical device/trace evidence which this JSON cannot prov
 from __future__ import annotations
 
 import argparse
+import math
 import json
 import re
 from pathlib import Path
@@ -119,9 +120,12 @@ def metric_comparison(baseline: dict, candidate: dict) -> dict:
         graphics = [s["deviceEvidence"]["graphicsPssKiB"] for s in samples
                     if valid(s.get("deviceEvidence", {}).get("graphicsPssKiB"))]
         thermal = [s["thermalStatus"] for s in samples if valid(s.get("thermalStatus"))]
+        temperature = [s["batteryTemperatureTenthsC"] for s in samples if valid(s.get("batteryTemperatureTenthsC"))]
         result = {"cpuMs": cell.get("cpuMs"), "peakPssKiB": max(pss, default=None),
                   "peakGraphicsPssKiB": max(graphics, default=None),
                   "peakThermalStatus": max(thermal, default=None),
+                  "peakBatteryTemperatureTenthsC": max(temperature, default=None),
+                  "deviceDischargeEnergyMwh": cell.get("energyMwh") if cell.get("energyStatus") == "DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION" else None,
                   "advancedMs": cell.get("advancedMs"), "renderedBuffers": cell.get("renderedBuffers")}
         if len(samples) >= 2:
             first = samples[0].get("deviceEvidence", {}).get("artCumulative", {})
@@ -163,12 +167,143 @@ def metric_comparison(baseline: dict, candidate: dict) -> dict:
     return {"status": "DECLARED_WORKLOAD_MATCH_NOT_PHYSICAL_QUALIFICATION", "metrics": metrics}
 
 
+def matched_device_windows(baseline: dict, candidate: dict, axis: str) -> dict:
+    """Qualify only sampled matched workload, never actual physical scanout.
+
+    Axis is explicit: same-build renderer/refresh experiments vary exactly
+    one declared setting. Unsupported or changed conditions remain unverified.
+    """
+    reasons = []
+    def valid_number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    def reject(message):
+        reasons.append(message)
+    if axis not in ("renderer", "refresh", "same"):
+        raise ValueError("unknown comparison axis")
+    for name, report in (("baseline", baseline), ("candidate", candidate)):
+        if report.get("kind") != "REAL_MATCHED_DEVICE_WINDOWS" or report.get("result") != "COMPLETE":
+            reject(name + ": incomplete or wrong suite")
+        if report.get("restoredOriginalSelectionAndVisualMode") is not True:
+            reject(name + ": selection not restored")
+        if report.get("networkRouteStable") is not True or report.get("networkAtStart") != report.get("networkAtEnd"):
+            reject(name + ": network continuity not established")
+        if (report.get("networkAtStart") or {}).get("validated") is not True:
+            reject(name + ": unvalidated network")
+    for key in ("device", "tv", "profile", "contentId", "matchedConfiguration",
+                "layout", "mapMode", "tower", "windowMs", "networkAtStart"):
+        if baseline.get(key) is None or baseline.get(key) != candidate.get(key):
+            reject("workload differs: " + key)
+    if axis != "same" and (not baseline.get("sourceSha") or baseline.get("sourceSha") != candidate.get("sourceSha")):
+        reject("renderer/refresh comparison requires same source build")
+    anchors = [r.get("anchorMs") for r in (baseline, candidate)]
+    if not all(valid_number(a) for a in anchors) or abs(anchors[0]-anchors[1]) > 1000:
+        reject("replay anchors differ by more than one second or unavailable")
+    requested = [r.get("clearSurfaceRequested") for r in (baseline, candidate)]
+    if not all(isinstance(v, bool) for v in requested) or (requested[0] != requested[1]) != (axis == "renderer"):
+        reject("requested clear renderer not matched to axis")
+
+    summaries = []
+    def cell(report, count, name):
+        items = [c for c in report.get("cells", []) if c.get("feeds") == count]
+        if len(items) != 1 or items[0].get("result") != "OBSERVED" or items[0].get("geometryVerdict") != "PASS":
+            reject(f"{name} {count}: steady geometry/readiness unverified")
+            return None
+        c = items[0]
+        if not valid_number(c.get("durationMs")) or c["durationMs"] < 60_000:
+            reject(f"{name} {count}: short measurement")
+        frames = [c.get("start", {}), *c.get("samples", []), c.get("end", {})]
+        paths = {f.get("presentationPath") for f in frames}
+        ids = {f.get("outputDisplayId") for f in frames}
+        if len(frames) < 3 or len(paths) != 1 or None in paths or "UNATTACHED" in paths or len(ids) != 1 or None in ids:
+            reject(f"{name} {count}: unstable/missing output owner")
+        if any(f.get("localActiveVideoDecoders") != 1 for f in frames):
+            reject(f"{name} {count}: one decoder not continuously observed")
+        dimensions = [f["sourceRenditions"] for f in frames if "sourceRenditions" in f]
+        def known_sizes(d):
+            return isinstance(d, dict) and len(d) == count and all(
+                isinstance(v, list) and len(v) == 2 and all(valid_number(x) and x > 0 for x in v)
+                for v in d.values())
+        if len(dimensions) < 3 or not all(known_sizes(d) and d == dimensions[0] for d in dimensions):
+            reject(f"{name} {count}: actual source renditions unknown or changed")
+        observations = c.get("systemSamples", [])
+        ev = [o.get("deviceEvidence", {}) for o in observations]
+        hz = [e.get("displayRefreshHz") for e in ev]
+        if len(ev) < 3 or not all(e.get("displayEvidenceScope") == "ATTACHED_VIDEO_OUTPUT" and e.get("displayId") in ids
+                                  for e in ev) or not all(valid_number(h) and h > 0 for h in hz):
+            reject(f"{name} {count}: attached display refresh unavailable")
+            hz = []
+        fixed = {}
+        for key in ("brightnessSetting", "brightnessMode", "batteryPlugged", "powerSaveMode"):
+            values = [e.get(key) for e in ev]
+            if not values or any(v is None or v == -1 for v in values) or any(v != values[0] for v in values):
+                reject(f"{name} {count}: unstable/unknown {key}")
+            else:
+                fixed[key] = values[0]
+        temperatures = [o.get("batteryTemperatureTenthsC") for o in observations]
+        thermals = [o.get("thermalStatus") for o in observations]
+        if not temperatures or not all(valid_number(t) for t in temperatures):
+            reject(f"{name} {count}: temperature unavailable")
+            temperatures = []
+        if not thermals or not all(valid_number(t) and t < 4 for t in thermals):
+            reject(f"{name} {count}: thermal unavailable or critical")
+            thermals = []
+        return {"path": next(iter(paths)) if len(paths) == 1 else None,
+                "displayId": next(iter(ids)) if len(ids) == 1 else None,
+                "sizes": dimensions[0] if dimensions else None, "hz": hz, "fixed": fixed,
+                "temperature": temperatures, "thermal": thermals}
+
+    for count in (1, 4, 8):
+        a, b = cell(baseline, count, "baseline"), cell(candidate, count, "candidate")
+        if a is None or b is None:
+            continue
+        if a["sizes"] != b["sizes"] or a["fixed"] != b["fixed"] or a["displayId"] != b["displayId"]:
+            reject(f"{count}: actual source quality/display/device settings differ")
+        if a["thermal"] and b["thermal"] and a["thermal"][0] != b["thermal"][0]:
+            reject(f"{count}: starting thermal status differs")
+        if a["temperature"] and b["temperature"] and abs(a["temperature"][0]-b["temperature"][0]) > 20:
+            reject(f"{count}: starting battery temperature differs by over 2 C")
+        if axis == "renderer" and count > 1:
+            expect = ["COMPOSED_SURFACE_VIEW" if v else "COMPOSED_TEXTURE_VIEW" for v in requested]
+            if [a["path"], b["path"]] != expect:
+                reject(f"{count}: requested clear renderer was not actually attached")
+        elif a["path"] != b["path"]:
+            reject(f"{count}: output path changed outside comparison axis")
+        if a["hz"] and b["hz"]:
+            if axis == "refresh":
+                bands = []
+                for h in (a["hz"], b["hz"]):
+                    bands.append(60 if all(57 <= v <= 63 for v in h) else
+                                 120 if all(114 <= v <= 126 for v in h) else None)
+                if set(bands) != {60,120}:
+                    reject(f"{count}: sampled refresh is not stable 60 vs 120 Hz")
+            elif max(a["hz"]+b["hz"])-min(a["hz"]+b["hz"]) > 3:
+                reject(f"{count}: sampled refresh varies outside comparison axis")
+        summaries.append({"feeds":count, "baselinePath":a["path"], "candidatePath":b["path"],
+                          "baselineRefreshRange": [min(a["hz"]),max(a["hz"])] if a["hz"] else None,
+                          "candidateRefreshRange": [min(b["hz"]),max(b["hz"])] if b["hz"] else None,
+                          "baselineThermalPeak":max(a["thermal"],default=None),
+                          "candidateThermalPeak":max(b["thermal"],default=None)})
+    result = {"status":"UNVERIFIED_DEVICE_CONDITIONS" if reasons else "SAMPLED_MATCH_NOT_PHYSICAL_QUALIFICATION",
+              "axis":axis, "reasons":reasons, "windows":summaries, "releaseQualified":False}
+    if not reasons:
+        result["metrics"] = metric_comparison(baseline,candidate)["metrics"]
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--device-axis", choices=("same","renderer","refresh"),
+                        help="Compare matched 1/4/8 device windows with explicit single-variable axis")
     args = parser.parse_args()
     candidate = json.loads(args.candidate.read_text())
+    if args.device_axis:
+        if not args.baseline:
+            parser.error("--device-axis requires --baseline")
+        result = matched_device_windows(json.loads(args.baseline.read_text()),candidate,args.device_axis)
+        print(json.dumps(result, indent=2))
+        return 0 if result["status"] == "SAMPLED_MATCH_NOT_PHYSICAL_QUALIFICATION" else 1
     result = evaluate(candidate)
     if args.baseline:
         result["comparison"] = metric_comparison(json.loads(args.baseline.read_text()), candidate)

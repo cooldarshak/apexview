@@ -248,6 +248,26 @@ class FeedPlayer(
     // scene's selection.
     private var outputDisplayOwner: Any? = null
 
+    /** Actual attached presentation owner, not the requested renderer flag.
+     * A missing/detached owner is explicitly unqualified. No protected pixels. */
+    internal fun planSOutputPath(): String {
+        if (outputCadence.composedSingle) return when (outputDisplayOwner) {
+            is app.apexview.scene.SingleDecoderSceneView -> "COMPOSED_TEXTURE_VIEW"
+            is app.apexview.scene.ProtectedDecoderSceneView -> "COMPOSED_SURFACE_VIEW"
+            else -> "UNATTACHED"
+        }
+        val view = directView?.takeIf { directPresentation.owns(it) && it.isAttachedToWindow } ?: return "UNATTACHED"
+        return when (view.videoSurfaceView) {
+            is android.view.TextureView -> "DIRECT_TEXTURE_VIEW"
+            is android.view.SurfaceView -> "DIRECT_SURFACE_VIEW"
+            else -> "UNATTACHED"
+        }
+    }
+
+    internal fun planSOutputDisplayId(): Int? =
+        if (outputCadence.composedSingle) outputCadence.activeDisplayId.takeIf { outputDisplayOwner != null && it >= 0 }
+        else directView?.takeIf { directPresentation.owns(it) && it.isAttachedToWindow }?.display?.displayId
+
     internal fun setComposedOutputDisplay(owner: Any, displayId: Int?) {
         if (displayId == null) {
             if (outputDisplayOwner !== owner) return

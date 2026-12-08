@@ -735,6 +735,8 @@ fun SettingsScreen(app: AppState) {
                             SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
                             SettingRow("Run automatic progressive Rust playback test",onClick={PlanRProductionBenchmark.startProgressiveScenarios(app)})
                             SettingsHint("Start with one audible replay feed. Tests stationary cold composition, 1/4/8 feeds, forward/back seeks, feed removal and a controlled app-only media interruption. Run once on Wi-Fi and once on mobile data; Android network settings are not changed.")
+                            SettingRow("Run matched 1/4/8 device windows",onClick={PlanRProductionBenchmark.startDeviceWindows(app)})
+                            SettingsHint("Three 60-second windows at the current overlay, quality, renderer and refresh setting. Run separately at 60 Hz and 120 Hz, or TextureView and clear SurfaceView; controls remain yours. Reports actual attached output, sampled refresh, thermal and rendition evidence, not physical scanout.")
                             SettingRow("Run real 1/4/8-feed transition matrix",onClick={PlanRProductionBenchmark.startScenarios(app)})
                             SettingsHint("Start with one feed in an ordinary replay layout. Tests four overlay combinations for 60 seconds each. Stopping retains the current selection.")
                             SettingRow("Observe current live / replay / Cast session",onClick={PlanRProductionBenchmark.startObservation(app)})

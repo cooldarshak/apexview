@@ -1,5 +1,5 @@
 import unittest
-from plan_sf_acceptance import evaluate, metric_comparison
+from plan_sf_acceptance import evaluate, metric_comparison, matched_device_windows
 
 
 def complete():
@@ -21,8 +21,51 @@ def complete():
         "networkAtEnd": {"transport": "WIFI", "validated": True},
     }
 
+def device_windows(renderer=False, refresh=60):
+    r = complete()
+    r.update(kind="REAL_MATCHED_DEVICE_WINDOWS",device="fixture",tv=False,profile="STANDARD",
+             contentId=42,matchedConfiguration="fixed",layout="GRID",mapMode="TRACK",
+             tower=True,windowMs=60000,anchorMs=1000,clearSurfaceRequested=renderer)
+    for c in r["cells"]:
+        count=c["feeds"]
+        frame=dict(presentationPath="DIRECT_SURFACE_VIEW" if count==1 else
+                   "COMPOSED_SURFACE_VIEW" if renderer else "COMPOSED_TEXTURE_VIEW",
+                   outputDisplayId=0,localActiveVideoDecoders=1,
+                   sourceRenditions={f"feed{i}":[1920,1080] for i in range(count)})
+        sample=dict(thermalStatus=1,batteryTemperatureTenthsC=320,pssKiB=100,
+                    deviceEvidence=dict(displayEvidenceScope="ATTACHED_VIDEO_OUTPUT",
+                        displayId=0,displayRefreshHz=refresh,brightnessSetting=100,
+                        brightnessMode=0,batteryPlugged=0,powerSaveMode=False))
+        import copy
+        c.update(start=copy.deepcopy(frame),end=copy.deepcopy(frame),samples=[copy.deepcopy(frame)],
+                 systemSamples=[copy.deepcopy(sample) for _ in range(3)], durationMs=60000)
+    return r
+
 
 class PlanSfAcceptanceTest(unittest.TestCase):
+    def test_device_renderer_compares_actual_attachments_not_requested_flag(self):
+        a,b=device_windows(),device_windows(renderer=True)
+        self.assertEqual("SAMPLED_MATCH_NOT_PHYSICAL_QUALIFICATION", matched_device_windows(a,b,"renderer")["status"])
+        b["cells"][1]["samples"][0]["presentationPath"]="COMPOSED_TEXTURE_VIEW"
+        self.assertEqual("UNVERIFIED_DEVICE_CONDITIONS",matched_device_windows(a,b,"renderer")["status"])
+
+    def test_refresh_match_does_not_accept_adaptive_switch_or_changed_quality(self):
+        a,b=device_windows(),device_windows(refresh=120)
+        self.assertEqual("SAMPLED_MATCH_NOT_PHYSICAL_QUALIFICATION",matched_device_windows(a,b,"refresh")["status"])
+        b["cells"][2]["systemSamples"][1]["deviceEvidence"]["displayRefreshHz"]=60
+        self.assertEqual("UNVERIFIED_DEVICE_CONDITIONS",matched_device_windows(a,b,"refresh")["status"])
+        b=device_windows(refresh=120)
+        b["cells"][2]["end"]["sourceRenditions"]["feed0"]=[1280,720]
+        self.assertEqual("UNVERIFIED_DEVICE_CONDITIONS",matched_device_windows(a,b,"refresh")["status"])
+
+    def test_device_match_rejects_critical_thermal_and_route_change(self):
+        a,b=device_windows(),device_windows()
+        b["cells"][0]["systemSamples"][1]["thermalStatus"]=4
+        b["networkRouteStable"]=False
+        result=matched_device_windows(a,b,"same")
+        self.assertEqual("UNVERIFIED_DEVICE_CONDITIONS",result["status"])
+        self.assertFalse(result["releaseQualified"])
+
     def test_internal_pass_never_claims_release_or_physical(self):
         result = evaluate(complete())
         self.assertEqual("PASS", result["internalCorrectness"])
