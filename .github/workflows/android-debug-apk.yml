@@ -71,7 +71,7 @@ permissions:
 # superseded run on that branch; a failed compiler/test never publishes an APK.
 concurrency:
   group: pitwall-debug-${{ github.workflow }}-${{ github.ref }}-${{ inputs.plan_i_phase && inputs.plan_i_phase != 'none' && format('plan-i-{0}', inputs.plan_i_phase) || inputs.resume_run_id && format('resume-{0}', inputs.resume_run_id) || inputs.android_unit_proof_only && 'android-unit-proof' || inputs.host_proof_only && 'host-proof' || inputs.android_emulator_proof_only && inputs.rust_feed_matrix_proof && format('rust-feed-{0}', inputs.rust_research_tier || 'focused') || inputs.android_emulator_proof_only && format('emulator-proof-{0}', inputs.android_test_layout || 'parallel') || 'apk' }}
-  cancel-in-progress: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') }}
+  cancel-in-progress: ${{ inputs.plan_i_phase == '' || inputs.plan_i_phase == 'none' }}
 
 jobs:
   validate_repair_dispatch:
@@ -4489,10 +4489,6 @@ jobs:
     env:
       PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
       PITWALL_ENABLE_HUD_SWAPPY: '1'
-      PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/plan-v-native/abi
-      PITWALL_HUD_SWAPPY_JNI_DIR: ${{ runner.temp }}/plan-v-candidate/hud-jni
-      APEXVIEW_HEVC_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/metadata-test
-      APEXVIEW_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/phone-test-assets
     steps:
       - uses: actions/checkout@v4
         with:
@@ -4549,6 +4545,11 @@ jobs:
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
           chmod 600 keystore.properties
       - name: Assemble current phone and harness with focused Plan U/V regression
+        env:
+          PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/plan-v-native/abi
+          PITWALL_HUD_SWAPPY_JNI_DIR: ${{ runner.temp }}/plan-v-candidate/hud-jni
+          APEXVIEW_HEVC_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/metadata-test
+          APEXVIEW_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/phone-test-assets
         run: |
           set -euo pipefail
           chmod +x gradlew
