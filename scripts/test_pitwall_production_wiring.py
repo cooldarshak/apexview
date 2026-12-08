@@ -259,9 +259,16 @@ class ProductionWiringTests(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             if "ExoPlayer.Builder(" in source:
                 found[path.name] = source.count("ExoPlayer.Builder(")
-                self.assertEqual(source.count("ExoPlayer.Builder("),
-                                 source.count("PitwallPlayerMemoryPolicy.build("), path.name)
-        self.assertEqual(found, {"FeedPlayer.kt": 1, "AppState.kt": 1,
+                if path.name == "DirectSourcePreload.kt":
+                    self.assertIn(".setLoadControl(loadControl)", source)
+                    self.assertIn("builder.buildExoPlayer(ExoPlayer.Builder(context))", source)
+                    self.assertIn("PRELOAD_STATUS_SOURCE_PREPARED", source)
+                    self.assertNotIn("specifiedRangeLoaded", source)
+                    self.assertIn("PitwallPlayerMemoryPolicy.loadControl(", contents("app/src/main/java/app/apexview/FeedPlayer.kt"))
+                else:
+                    self.assertEqual(source.count("ExoPlayer.Builder("),
+                                     source.count("PitwallPlayerMemoryPolicy.build("), path.name)
+        self.assertEqual(found, {"FeedPlayer.kt": 1, "DirectSourcePreload.kt": 1, "AppState.kt": 1,
                                  "PitwallReceiverActivity.kt": 1, "HevcComposedPlayback.kt": 1})
         for path in root.rglob("*.kt"):
             if path.name != "PitwallPlayerMemoryPolicy.kt":
@@ -810,7 +817,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("tile.feed !== requestedOwner", switch)
         self.assertIn("tile.channel != requestedChannel", switch)
         self.assertIn("startWithVideo = false", switch)
-        self.assertLess(switch.index("val feed = newFeed("), switch.index("stopProtectedCompositionPresentation("))
+        self.assertLess(switch.index("val feed = preloaded ?: newFeed("), switch.index("stopProtectedCompositionPresentation("))
+        self.assertLess(switch.index("directCandidate?.take(stream,start)"), switch.index("old.release()"))
         self.assertLess(switch.index("feed.setAudible(false)"), switch.index("old.release()"))
         self.assertLess(switch.index("old.release()"), switch.index("tile.feed = feed"))
         self.assertIn("if (tile.feed !== feed) retirePlaybackOwners", switch)

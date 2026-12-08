@@ -4,15 +4,15 @@ from plan_sf_acceptance import evaluate, metric_comparison, matched_device_windo
 
 def complete():
     return {
-        "kind": "REAL_PROGRESSIVE_PLAYBACK_SUITE", "schema": 4, "result": "COMPLETE",
+        "kind": "REAL_PROGRESSIVE_PLAYBACK_SUITE", "schema": 5, "result": "COMPLETE",
         "restoredOriginalSelectionAndVisualMode": True, "sourceSha": "a"*40,
         "networkCumulative": {"nativeFallbacks": 0},
         "actions": [{"action": f"TRANSITION_{a}_TO_{b}", "actionReadinessVerdict": "PASS",
-                     "geometryVerdict": "PASS"} for a in range(1,9) for b in range(1,9) if a != b]
+                     "geometryVerdict": "PASS", "programmeVerdict":"PASS"} for a in range(1,9) for b in range(1,9) if a != b]
                    + [{"action": f"EQUAL_COUNT_{kind}_{n}", "actionReadinessVerdict": "PASS",
-                       "geometryVerdict": "PASS"} for n in range(2,9) for kind in ("REPLACE","RESTORE")]
+                       "geometryVerdict": "PASS", "programmeVerdict":"PASS"} for n in range(2,9) for kind in ("REPLACE","RESTORE")]
                    + [{"action": f"QUALITY_{kind}_{n}", "actionReadinessVerdict": "PASS",
-                       "geometryVerdict": "PASS"} for n in range(1,9) for kind in ("CHANGE","RESTORE")],
+                       "geometryVerdict": "PASS", "programmeVerdict":"PASS"} for n in range(1,9) for kind in ("CHANGE","RESTORE")],
         "cells": [{"feeds": n, "result": "OBSERVED", "geometryVerdict": "PASS"} for n in (1,4,8)],
         "progressiveEvidence": {"renderBeforeParent": 1, "fault": {
             "thrown": True, "earlyRead": True, "retryVerified": True}},

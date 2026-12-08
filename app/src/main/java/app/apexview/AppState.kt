@@ -2669,6 +2669,28 @@ class AppState(
     private var pickerWarmupJob: Job? = null
     private var pickerWarmupCandidate: Channel? = null
     private var pickerWarmupAttempts = 0
+    /** Only the explicit direct-source profile uses this owner. No alternate
+     * PLAY, archive preparation, sample or decoder before the user's commit. */
+    private class DirectPickerPreload(
+        val channel: Channel, val stream: PlayInfo,
+        private var feed: FeedPlayer?, private val reservation: AutoCloseable,
+        private val expires: Long, private val current: () -> Boolean,
+    ) : AutoCloseable {
+        fun valid(): Boolean = feed != null && android.os.SystemClock.elapsedRealtime() < expires && current()
+        fun take(expected: PlayInfo, positionMs: Long): FeedPlayer? {
+            val staged = feed?.takeIf { valid() && stream == expected && it.directPreloadReady } ?: return null
+            if (!staged.activateDirectPreload(positionMs)) return null
+            feed = null
+            reservation.close()
+            return staged
+        }
+        override fun close() {
+            val staged = feed ?: return
+            feed = null
+            try { staged.release() } finally { reservation.close() }
+        }
+    }
+    private var directPickerPreload: DirectPickerPreload? = null
     /** Home's scroll position and each row's, kept while pages come and go. */
     val homeList = LazyListState()
     private val rowStates = mutableMapOf<String, LazyListState>()
@@ -3736,6 +3758,93 @@ class AppState(
         pickerWarmupJob?.cancel()
         pickerWarmupJob = null
         pickerWarmupCandidate = null
+        directPickerPreload?.let { candidate ->
+            directPickerPreload = null
+            runCatching { candidate.close() }.onFailure {
+                android.util.Log.w("PitwallPlanS", "S12_DIRECT_PRELOAD_RETIRE_FAILED type=${it.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Source-only Media3 preload for the exact explicit one-to-one direct
+     * replay replacement. It is the eventual staged feed, not a duplicate
+     * archive player; both its audio and video tracks remain disabled. */
+    private fun warmDirectPickedSource(sheet: FeedPicker, candidate: Channel?) {
+        val tile = tiles.singleOrNull()
+        val trial = PlanRProduction.current
+        val eligible = tile != null && candidate != null && sheet.selected.size == 1 &&
+            sheet.removing.size == 1 && tile.channel in sheet.removing && tile.contentId == sheet.contentId
+        if (!eligible) { cancelPickerWarmup(); return }
+        if (pickerWarmupCandidate == candidate) return
+        cancelPickerWarmup()
+        if (trial?.profile != PlanRProductionProfile.DIRECT_SOURCE_PRELOAD || PlanRProductionBenchmark.running ||
+            sheet.live || isLive || isTv || !playing || tile == null || candidate == null ||
+            tile.feed.player.isCurrentMediaItemLive || tile.feed.buffering || tile.feed.player.totalBufferedDuration < 4_000L ||
+            singleDecoderSceneActive || protectedRollingSceneActive || archiveCompositionStarting ||
+            planRPreparationActive || benchmarkSeekPending || busy || pickerWarmupAttempts >= 2 ||
+            castBusy || castingActive || castPlaybackHandedOff || externalDisplayActive || externalDisplayRequested ||
+            replayClipRequested || replayClipRunning || inPip) return
+        val offer = sessions[sheet.contentId] ?: return
+        val stream = runCatching { offer.channelStream(candidate,sheet.contentId) }.getOrNull() ?: return
+        if (stream.licenseUrl != null || Uri.parse(stream.url).scheme != "https" ||
+            ManifestProtocol.fromUrl(stream.url) !in setOf(ManifestProtocol.HLS,ManifestProtocol.DASH)) return
+        val authOwner = api
+        val token = api.ascendon ?: return
+        val entitlement = api.entitlement ?: return
+        val old = tile.feed
+        val oldChannel = tile.channel
+        val configuration = listOf(settings.platform,settings.softwareDrm,settings.commentary,
+            settings.captionLanguage,settings.videoQualityForFeed(stream.profileLabel),settings.decoderMode)
+        val network = PlanSProgressiveNetwork.observe(context)
+        if (!network.validated) return
+        fun stillCurrent() = auth == AuthState.SIGNED_IN && api === authOwner && api.ascendon == token &&
+            api.entitlement == entitlement && PlanRProduction.current === trial &&
+            !PlanRProductionBenchmark.running && DiagnosticLogs.recording && playing &&
+            (context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1) in 0..2 &&
+            sessions[sheet.contentId] === offer && tiles.singleOrNull() === tile && tile.feed === old && tile.channel == oldChannel &&
+            !singleDecoderSceneActive && !protectedRollingSceneActive && !archiveCompositionStarting &&
+            !castBusy && !castingActive && !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
+            !replayClipRequested && !replayClipRunning && !inPip && !benchmarkSeekPending &&
+            listOf(settings.platform,settings.softwareDrm,settings.commentary,settings.captionLanguage,
+                settings.videoQualityForFeed(stream.profileLabel),settings.decoderMode) == configuration &&
+            PlanSProgressiveNetwork.observe(context) == network
+        pickerWarmupCandidate = candidate
+        pickerWarmupAttempts++
+        val epoch = pickerWarmupEpoch.get()
+        pickerWarmupJob = scope.launch {
+            val headroom = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.apexview.tiled.NativeStitchingDeviceBudget.sample(context)?.takeUnless {
+                    it.lowRam || it.lowMemory || app.apexview.tiled.NativeStitchingDeviceBudget.observePressure(it)
+                }
+            } ?: return@launch
+            if (picker !== sheet || pickerWarmupEpoch.get() != epoch || !stillCurrent() ||
+                (context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1) !in 0..2) return@launch
+            val reservation = app.apexview.tiled.SpeculativeMemoryAdmission.process.tryReserve(
+                8L*1024*1024,app.apexview.tiled.SpeculativeMemoryAdmission.limit(headroom)) ?: return@launch
+            var holder: DirectPickerPreload? = null
+            try {
+                val expires = android.os.SystemClock.elapsedRealtime() + DirectSourcePreload.TTL_MS
+                val feed = makeFeed(stream,C.TIME_UNSET,startWithVideo=false,preferFastStart=true,
+                    directPreloadOnly=true)
+                holder = DirectPickerPreload(candidate,stream,feed,reservation,expires,::stillCurrent)
+                directPickerPreload = holder
+                // Scope checks remain bounded; the source itself is owned by
+                // the same manager until commit or disposal, never a cache.
+                while (holder.valid() && picker === sheet) kotlinx.coroutines.delay(200)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.i("PitwallPlanS","S12_DIRECT_PRELOAD_DECLINED type=${error.javaClass.simpleName}")
+            } finally {
+                if (holder == null) reservation.close()
+                else if (directPickerPreload === holder) {
+                    directPickerPreload = null
+                    runCatching { holder.close() }.onFailure {
+                        android.util.Log.w("PitwallPlanS","S12_DIRECT_PRELOAD_RETIRE_FAILED type=${it.javaClass.simpleName}")
+                    }
+                }
+            }
+        }
     }
 
     /** Experimental only until matched device measurements justify promotion.
@@ -3743,6 +3852,10 @@ class AppState(
      * initiate another PLAY or a decoder. */
     private fun warmPickedMetadata(sheet: FeedPicker) {
         val candidate = sheet.selected.lastOrNull()
+        if (PlanRProduction.current?.profile == PlanRProductionProfile.DIRECT_SOURCE_PRELOAD) {
+            warmDirectPickedSource(sheet,candidate)
+            return
+        }
         if (candidate == pickerWarmupCandidate) return
         cancelPickerWarmup()
         val trial = PlanRProduction.current ?: return
@@ -3875,6 +3988,14 @@ class AppState(
             }
         }
         if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) return
+        // Only an exact one-to-one direct replacement can consume the
+        // staged owner. Detach it before closing the picker; all other
+        // selection changes retire it with the existing warmup lifetime.
+        val directCandidate = directPickerPreload?.takeIf {
+            sheet.selected.size == 1 && sheet.removing.size == 1 &&
+                sheet.selected.single() == it.channel && it.valid()
+        }
+        if (directCandidate != null) directPickerPreload = null
         cancelPickerWarmup()
         // Silent tiles are swapped first, so the audio stays on the main broadcast.
         val freed = tiles.filter { it.contentId == sheet.contentId && it.channel in sheet.removing }
@@ -3886,9 +4007,10 @@ class AppState(
         when {
             freed.isEmpty() -> addFeeds(sheet.contentId, adds, fromStart)
             freed.size == 1 && adds.isEmpty() -> remove(freed.single())
-            freed.size == 1 && adds.size == 1 -> switchFeed(freed.single(), adds.single())
+            freed.size == 1 && adds.size == 1 -> switchFeed(freed.single(), adds.single(), directCandidate)
             else -> applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)
         }
+        if (directCandidate != null && (freed.size != 1 || adds.size != 1)) directCandidate.close()
         closePicker()
         browsing = false
     }
@@ -6201,7 +6323,8 @@ class AppState(
         preferFastStart: Boolean = false,
     ) = makeFeed(stream, startMs, startWithVideo, preferFastStart).also { it.setBaseSpeed(playbackSpeed) }
 
-    private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false):FeedPlayer {
+    private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false,
+                         directPreloadOnly: Boolean = false):FeedPlayer {
         val tap=if(settings.decoderMode==DecoderMode.SINGLE&&tiles.isEmpty()&&!castPlaybackHandedOff)
             app.apexview.tiled.DirectFiniteArchiveTap(context.applicationContext,
                 finiteArchiveMetadataReuse.scope(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty()))
@@ -6225,6 +6348,7 @@ class AppState(
         mediaSourceDecorator=tap?.let{it::decorate},
         manifestObserver=tap?.let{it::manifest},
         retireMediaObserver=tap?.let{it::close},
+        directPreloadOnly=directPreloadOnly,
     ).also { if (castPlaybackHandedOff) it.suspendForRemotePlayback(true) }
     }
 
@@ -6951,19 +7075,21 @@ class AppState(
     }
 
     /** Puts another channel in the tile, keeping its place, size and audio. */
-    fun switchFeed(tile: Tile, channel: Channel) {
+    fun switchFeed(tile: Tile, channel: Channel) = switchFeed(tile,channel,null)
+
+    private fun switchFeed(tile: Tile, channel: Channel, directCandidate: DirectPickerPreload?) {
         tileMenu = null
-        if (channel == tile.channel) return
+        if (channel == tile.channel) { directCandidate?.close(); return }
         val restartComposition = settings.decoderMode == DecoderMode.SINGLE || isTv && playbackWork.captureJob != null
         // The feed up top in laptop mode switched from its own menu: offer the way back too.
         if (laptopActive && tile.id == bigTileId) rememberBroadcast()
         val requestedOwner = tile.feed
         val requestedChannel = tile.channel
-        task("Switching to ${channel.title}", playbackOffer = true) {
+        val switchJob = taskWithJob("Switching to ${channel.title}", playbackOffer = true) {
             val failures = mutableListOf<String>()
             val stream = streamFor(tile.contentId, channel, failures, standalone = isTclG09() && tiles.size == 1)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (tile !in tiles || tile.feed !== requestedOwner || tile.channel != requestedChannel) return@task
+            if (tile !in tiles || tile.feed !== requestedOwner || tile.channel != requestedChannel) return@taskWithJob
             val old = requestedOwner
             // Start where the tile was (switching the leader from the start once pulled every
             // other feed back with it), allowing for the time a feed takes to start while playing,
@@ -6991,9 +7117,18 @@ class AppState(
             // Construct the replacement without a video decoder before changing
             // active capture ownership. A failed constructor must not dismantle
             // the current scene. Keep the replacement silent until ownership transfers.
-            val feed = newFeed(stream, start, startWithVideo = false,
+            val preloaded = try {
+                if (tiles.size == 1 && !singleDecoderSceneActive && !protectedRollingSceneActive && start != C.TIME_UNSET)
+                    directCandidate?.take(stream,start) else null
+            } catch (error: Exception) {
+                android.util.Log.i("PitwallPlanS","S12_DIRECT_PRELOAD_HANDOFF_DECLINED type=${error.javaClass.simpleName}")
+                null
+            }
+            if (preloaded == null) directCandidate?.close()
+            val feed = preloaded ?: newFeed(stream, start, startWithVideo = false,
                 preferFastStart = tile.contentId in knownArchiveContentIds)
             try {
+                if (preloaded != null) feed.setBaseSpeed(playbackSpeed)
                 feed.player.playWhenReady = false
                 feed.setAudible(false)
                 if (decoderMode == DecoderMode.SINGLE && tiles.size > 1)
@@ -7060,6 +7195,18 @@ class AppState(
                     android.util.Log.w("PitwallPlayback","SWITCH_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
                 }
             }
+        }
+        // A cancelled queued offer may never enter its coroutine. The
+        // explicit source owner must still retire on the player app looper.
+        if (directCandidate != null) {
+            val main = android.os.Handler(context.mainLooper)
+            fun retireCandidate() {
+                runCatching { directCandidate.close() }.onFailure {
+                    android.util.Log.w("PitwallPlanS","S12_DIRECT_PRELOAD_RETIRE_FAILED type=${it.javaClass.simpleName}")
+                }
+            }
+            main.postDelayed(::retireCandidate, DirectSourcePreload.TTL_MS)
+            switchJob.invokeOnCompletion { main.post(::retireCandidate) }
         }
     }
 
@@ -10213,6 +10360,9 @@ class AppState(
         } else null
         val fields = JSONObject().put("route",route).put("positionMs",castFramePositionMs)
         if (includeCacheEvidence) fields
+            .put("programmeEvidence", captionSourceFeed?.planSProgrammeEvidence(
+                tiles.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel,mutedAll,settings.subtitles)
+                ?: JSONObject().put("verdict","UNVERIFIED").put("reason","NO_PROGRAMME_OWNER"))
             .put("sourceRenditions", JSONObject().also { sizes ->
                 for (tile in tiles) {
                     val label = tile.feed.sourceStream.profileLabel
@@ -10580,6 +10730,10 @@ class AppState(
     private var taskMessageOwner: Any? = null
 
     private fun task(what: String, playbackOffer: Boolean = false, block: suspend () -> Unit) {
+        taskWithJob(what,playbackOffer,block)
+    }
+
+    private fun taskWithJob(what: String, playbackOffer: Boolean = false, block: suspend () -> Unit): Job {
         val run: suspend CoroutineScope.() -> Unit = {
             runningTasks++
             busy = true
@@ -10611,7 +10765,7 @@ class AppState(
                 busy = runningTasks > 0
             }
         }
-        if (playbackOffer) playbackWork.launchOffer(scope, run) else scope.launch(block = run)
+        return if (playbackOffer) playbackWork.launchOffer(scope, run) else scope.launch(block = run)
     }
 
     companion object {

@@ -35,9 +35,10 @@ internal object PlanRMediaTransport {
     @Volatile private var context:Context?=null
     fun configure(value:Context?){if(value!=null)context=value.applicationContext}
     fun context()=context
-    private class Marker{
+    private class Marker(val connections:PlanSConnectionEvents?=null){
         @Volatile var protocol="unknown"
         @Volatile var fallback=false
+        @Volatile var connectionEventsObserved=false
     }
     private val diagnosticSequence=java.util.concurrent.atomic.AtomicLong(0L)
     private class OrdinaryPools {
@@ -81,6 +82,18 @@ internal object PlanRMediaTransport {
         .protocols(protocols).connectTimeout(8,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
         .connectionPool(okhttp3.ConnectionPool(3,30,TimeUnit.SECONDS))
         .followSslRedirects(false)
+        .eventListenerFactory { call ->
+            val marker = call.request().tag(Marker::class.java)
+            val events = marker?.connections
+            if(events!=null)marker?.connectionEventsObserved=true
+            if(events==null)okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
+                override fun dnsStart(call:Call,domainName:String)=events.dnsStarted()
+                override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy)=events.connectStarted()
+                override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?)=events.connectCompleted()
+                override fun secureConnectEnd(call:Call,handshake:okhttp3.Handshake?){if(handshake!=null)events.tlsCompleted()}
+                override fun connectionAcquired(call:Call,connection:okhttp3.Connection)=events.acquired()
+            }
+        }
         .addNetworkInterceptor{chain->
             val original=chain.call().request()
             val next=chain.request()
@@ -188,7 +201,7 @@ internal object PlanRMediaTransport {
             check(source==null)
             lastResponseCode = -1
             trial=session.trial()
-            marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;responseRecorded=false
+            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;responseRecorded=false
             val profile=trial?.profile?:PlanRProductionProfile.STANDARD
             val pools = scopedPools()
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
@@ -303,6 +316,7 @@ internal object PlanRMediaTransport {
                 if (!responseRecorded) {
                 responseRecorded=true
                 observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback)
+                if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
                     if (failed || sequence <= 16L || sequence % 16L == 0L)

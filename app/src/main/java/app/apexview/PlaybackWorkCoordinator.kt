@@ -98,7 +98,7 @@ internal class PlaybackWorkCoordinator(
         }.invokeOnCompletion { owner.cleanup.complete(false) }
     }
 
-    fun launchOffer(scope: CoroutineScope, work: suspend CoroutineScope.() -> Unit) {
+    fun launchOffer(scope: CoroutineScope, work: suspend CoroutineScope.() -> Unit): Job {
         cancelOffer()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -111,6 +111,7 @@ internal class PlaybackWorkCoordinator(
         }
         offerJob = job
         job.start()
+        return job
     }
 
     fun cancelOffer() {

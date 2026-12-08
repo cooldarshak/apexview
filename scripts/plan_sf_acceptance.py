@@ -16,7 +16,7 @@ from pathlib import Path
 def evaluate(report: dict) -> dict:
     failures: list[str] = []
     unverified: list[str] = []
-    if report.get("kind") != "REAL_PROGRESSIVE_PLAYBACK_SUITE" or report.get("schema", 0) < 4:
+    if report.get("kind") != "REAL_PROGRESSIVE_PLAYBACK_SUITE" or report.get("schema", 0) < 5:
         unverified.append("report lacks current focused-suite evidence schema")
     if report.get("result") != "COMPLETE":
         failures.append("suite did not complete")
@@ -37,12 +37,12 @@ def evaluate(report: dict) -> dict:
     completed = set()
     for action in actions:
         name = action.get("action", "UNKNOWN")
-        if action.get("actionReadinessVerdict") == "FAIL" or action.get("geometryVerdict") == "FAIL":
+        if action.get("actionReadinessVerdict") == "FAIL" or action.get("geometryVerdict") == "FAIL" or action.get("programmeVerdict") == "FAIL":
             failures.append(f"{name}: readiness or geometry failed")
         if name in expected:
             if name in completed:
                 failures.append(f"{name}: duplicate directed transition")
-            if action.get("actionReadinessVerdict") == "PASS" and action.get("geometryVerdict") == "PASS":
+            if action.get("actionReadinessVerdict") == "PASS" and action.get("geometryVerdict") == "PASS" and action.get("programmeVerdict") == "PASS":
                 completed.add(name)
             else:
                 unverified.append(f"{name}: missing readiness or geometry proof")
@@ -53,7 +53,7 @@ def evaluate(report: dict) -> dict:
     equal_passed = set()
     for name in sorted(required_equal):
         matches = [a for a in actions if a.get("action") == name]
-        if len(matches) == 1 and matches[0].get("actionReadinessVerdict") == "PASS" and matches[0].get("geometryVerdict") == "PASS":
+        if len(matches) == 1 and matches[0].get("actionReadinessVerdict") == "PASS" and matches[0].get("geometryVerdict") == "PASS" and matches[0].get("programmeVerdict") == "PASS":
             equal_passed.add(name)
         elif len(matches) > 1:
             failures.append(f"{name}: duplicate equal-count action")

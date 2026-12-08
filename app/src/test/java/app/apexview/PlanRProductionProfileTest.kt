@@ -4,8 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanRProductionProfileTest {
-    @Test fun allFifteenProfilesRemainExplicitAndProgressiveIsNotFiniteOnly(){
-        assertEquals(15,PlanRProductionProfile.entries.size)
+    @Test fun allSixteenProfilesRemainExplicitAndProgressiveIsNotFiniteOnly(){
+        assertEquals(16,PlanRProductionProfile.entries.size)
         assertEquals(setOf(PlanRProductionProfile.NO_PREFETCH,PlanRProductionProfile.NO_REUSE,
             PlanRProductionProfile.SOURCE_ORDER,PlanRProductionProfile.FULL_RUST_PROOF,
             PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4),

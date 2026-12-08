@@ -252,6 +252,8 @@ internal object PlanRProductionBenchmark {
         if(observeOnly){executeObservation(app,view);return}
         val context=view.context.applicationContext
         val identity=signature(app)
+        val actualNetworkAtStart=PlanSProgressiveNetwork.observe(context)
+        var nextActualNetworkCheck=0L
         val original=app.castFramePositionMs
         val anchor=minOf(3_600_000L,(app.durationMs-90_000L).coerceAtLeast(0L))
         val initialFeeds=app.tiles.size
@@ -261,18 +263,25 @@ internal object PlanRProductionBenchmark {
         var pausedByRunner=false
         var standardRestored=false
         val modes=if(initialFeeds==1)PlanRProductionProfile.entries.filter{it==PlanRProductionProfile.STANDARD||it.transportTrial}
-            else PlanRProductionProfile.entries
+            else PlanRProductionProfile.entries.filter { it != PlanRProductionProfile.DIRECT_SOURCE_PRELOAD }
         val attempted=mutableSetOf<String>()
         val report=JSONObject().put("schema",1).put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA)
             .put("device",Build.FINGERPRINT).put("tv",app.isTv).put("feeds",initialFeeds)
             .put("anchorMs",anchor).put("windowMs",WINDOW_MS).put("workload",identity)
             .put("physicalPresentation","NOT_MEASURED_BY_CODEC_CALLBACK")
             .put("startupPercentileQualified",false).put("stages",rows)
+            .put("actualNetworkAtStart",actualNetworkAtStart.json())
         fun guard(allowPaused:Boolean=false){
             if(stopRequested||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||!view.isShown||
                 app.inPip||app.castingActive||app.externalDisplayActive||app.isLive||app.playbackSpeed!=1f||
                 app.decoderMode.name!="SINGLE"||signature(app)!=identity||(!allowPaused&&!app.playing))
                 throw Stopped("Playback, workload or diagnostics changed")
+            val now=SystemClock.elapsedRealtime()
+            if(now>=nextActualNetworkCheck){
+                nextActualNetworkCheck=now+1_000L
+                if(!actualNetworkAtStart.validated || PlanSProgressiveNetwork.observe(context)!=actualNetworkAtStart)
+                    throw Stopped("Actual default network changed or is not validated; repeat profiles separately")
+            }
         }
         suspend fun awaitReady(limit:Long,description:String,failOnPlayerError:Boolean=false,predicate:()->Boolean){
             val end=SystemClock.elapsedRealtime()+limit
@@ -877,10 +886,10 @@ internal object PlanRProductionBenchmark {
         val originalVisual=Triple(app.layoutMode,app.mapMode,app.towerOpen)
         val configuration=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
-            app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation).joinToString("|")
+            app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll).joinToString("|")
         fun configurationNow()=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
-            app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation).joinToString("|")
+            app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll).joinToString("|")
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment
         val progressive=progressiveScenarios
         val deviceWindows=deviceWindowsOnly
@@ -890,7 +899,7 @@ internal object PlanRProductionBenchmark {
         val rows=JSONArray()
         val actions=JSONArray()
         val reported=mutableSetOf<String>()
-        val report=JSONObject().put("schema",4).put("kind",when{
+        val report=JSONObject().put("schema",5).put("kind",when{
             progressive->"REAL_PROGRESSIVE_PLAYBACK_SUITE"
             deviceWindows->"REAL_MATCHED_DEVICE_WINDOWS"
             else->"REAL_LOCAL_SCENARIO_MATRIX"})
@@ -1002,10 +1011,13 @@ internal object PlanRProductionBenchmark {
                         after.optLong("presentationGeneration",-1L)!=before.optLong("presentationGeneration",-1L) ||
                         after.optLong("presentationSequence",-1L)>before.optLong("presentationSequence",-1L))
                 val visualEvidence = if (outcome == "READY") app.planSVisualEvidence() else null
+                val programmeVerdict=if(outcome=="READY") PlanSProgrammeEvidence.transition(
+                    before.optJSONObject("programmeEvidence"),after.optJSONObject("programmeEvidence")) else null
                 actions.put(JSONObject().put("action",name).put("result",outcome)
                     .put("actionReadinessVerdict",readinessVerdict)
                     .put("geometryVerdict",visualEvidence?.verdict?.name ?: "NOT_EXERCISED")
                     .put("geometryReason",visualEvidence?.reason ?: "ACTION_NOT_READY")
+                    .put("programmeVerdict",programmeVerdict?.name ?: "NOT_EXERCISED")
                     .put("physicalVisualVerdict",if(readinessVerdict=="PASS")"UNVERIFIED" else "NOT_EXERCISED")
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
@@ -1028,6 +1040,9 @@ internal object PlanRProductionBenchmark {
                     .put("progressiveAfter",diagnosticRun?.snapshot()?:JSONObject.NULL))
                 check(visualEvidence?.verdict != PlanSVisualEvidence.Verdict.FAIL) {
                     "Action failed geometry qualification: ${visualEvidence?.reason}"
+                }
+                check(programmeVerdict != PlanSProgrammeEvidence.Verdict.FAIL) {
+                    "Action failed selected programme/CC ownership qualification"
                 }
             }
         }
@@ -1210,6 +1225,21 @@ internal object PlanRProductionBenchmark {
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
             seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
             restored=expected==setOf(originalChannel)&&visual==originalVisual
+            if(deviceWindows&&restored){
+                val retirementOwner=checkNotNull(app.benchmarkPlaybackOwner)
+                val atReturn=sample(context,true,retirementOwner.planSOutputDisplayId())
+                val until=SystemClock.elapsedRealtime()+10_000L
+                while(SystemClock.elapsedRealtime()<until){
+                    guard()
+                    if(app.benchmarkPlaybackOwner!==retirementOwner || app.observedActiveVideoDecoders!=1)
+                        throw Stopped("Single-feed retirement owner changed")
+                    delay(250L)
+                }
+                val settled=sample(context,true,retirementOwner.planSOutputDisplayId())
+                guard()
+                report.put("singleFeedRetirement",JSONObject().put("afterRestore",atReturn.json())
+                    .put("afterTenSecondObservation",settled.json()).put("scope","PROCESS_SAMPLES_NOT_GRAPHICS_RESIDENCY_PROOF"))
+            }
         }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
         catch(error:CancellationException){result="CANCELLED";throw error}
         catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
@@ -1239,14 +1269,18 @@ internal object PlanRProductionBenchmark {
                 // geometry, early/retry and physical evidence are separate.
                 val actionRows=(0 until actions.length()).mapNotNull { actions.optJSONObject(it) }
                 val internalFailed=actionRows.any {
-                    it.optString("actionReadinessVerdict")=="FAIL" || it.optString("geometryVerdict")=="FAIL"
+                    it.optString("actionReadinessVerdict")=="FAIL" || it.optString("geometryVerdict")=="FAIL" || it.optString("programmeVerdict")=="FAIL"
                 } || (0 until rows.length()).any {
                     rows.optJSONObject(it)?.optString("result")=="GEOMETRY_FAILED"
                 }
                 val directedName=Regex("TRANSITION_[1-8]_TO_[1-8]")
-                val directedPassed=actionRows.filter {
+                val directedGeometryPassed=actionRows.filter {
                     directedName.matches(it.optString("action"))&&
                         it.optString("actionReadinessVerdict")=="PASS"&&it.optString("geometryVerdict")=="PASS"
+                }.map{it.optString("action")}.distinct().size
+                val directedPassed=actionRows.filter {
+                    directedName.matches(it.optString("action"))&&
+                        it.optString("actionReadinessVerdict")=="PASS"&&it.optString("geometryVerdict")=="PASS"&&it.optString("programmeVerdict")=="PASS"
                 }.map{it.optString("action")}.distinct().size
                 val requiredEqualCountActions=(2..8).flatMap { count ->
                     listOf("EQUAL_COUNT_REPLACE_$count","EQUAL_COUNT_RESTORE_$count")
@@ -1256,12 +1290,12 @@ internal object PlanRProductionBenchmark {
                 val provenEqualCountActions=requiredEqualCountActions.count { name ->
                     val matches=actionRows.filter { it.optString("action")==name }
                     matches.size==1 && matches.single().let {
-                        it.optString("actionReadinessVerdict")=="PASS"&&it.optString("geometryVerdict")=="PASS"
+                        it.optString("actionReadinessVerdict")=="PASS"&&it.optString("geometryVerdict")=="PASS"&&it.optString("programmeVerdict")=="PASS"
                     }
                 }
                 val endingNetwork=PlanSProgressiveNetwork.observe(context)
                 val routeStable=startingNetwork!=null && startingNetwork==endingNetwork
-                report.put("equalCountActionGeometryPasses",provenEqualCountActions)
+                report.put("equalCountActionEvidencePasses",provenEqualCountActions)
                     .put("equalCountActionGeometryRequired",requiredEqualCountActions.size)
                     .put("networkRouteStable",routeStable)
                 report.put("internalEvidenceVerdict",when{
@@ -1277,7 +1311,8 @@ internal object PlanRProductionBenchmark {
                             }!=false
                         } ->"UNVERIFIED"
                     else->"PASS_INTERNAL_ONLY"
-                }).put("directedTransitionGeometryPasses",directedPassed)
+                }).put("directedTransitionGeometryPasses",directedGeometryPassed)
+                    .put("directedTransitionEvidencePasses",directedPassed)
                     .put("physicalAcceptance","UNVERIFIED")
                 report.put("networkAtEnd",endingNetwork.json())
                     .put("actualRadioSwitch","USER_REQUIRED_FOR_SECOND_NETWORK")
@@ -1316,7 +1351,8 @@ internal object PlanRProductionBenchmark {
         val chosen=profile
         val trial=PlanRProduction.current?.takeIf{it.profile==chosen}?:PlanRProduction.select(chosen)
         val frames=JSONArray();val device=JSONArray()
-        val report=JSONObject().put("schema",2).put("kind","REAL_ROUTE_OBSERVATION")
+        val networkRecovery=PlanSNetworkRecoveryTracker()
+        val report=JSONObject().put("schema",3).put("kind","REAL_ROUTE_OBSERVATION")
             .put("run",runId).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
             .put("tv",app.isTv).put("profile",chosen.name).put("matchedReplay",false)
             .put("physicalPresentation","UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
@@ -1337,13 +1373,23 @@ internal object PlanRProductionBenchmark {
             val begin=SystemClock.elapsedRealtime();val beginNs=System.nanoTime()
             DiagnosticLogs.append(context,"PLAN_R_OBSERVE_BEGIN run=$runId elapsedMs=$begin monoNs=$beginNs profile=${chosen.name} traceStarted=$traceStarted")
             overlayWindow=PlanROverlayEvidence.begin()
-            val end=begin+WINDOW_MS;var nextSystem=begin
+            val end=begin+WINDOW_MS;var nextSystem=begin;var nextNetwork=begin
             while(SystemClock.elapsedRealtime()<end){
                 if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||profile!=chosen)
                     throw Stopped("Observation ended by user or lifecycle")
                 val now=SystemClock.elapsedRealtime()
-                frames.put(app.planRObservationFields(includeCacheEvidence = now >= nextSystem).put("elapsedMs",now).put("monoNs",System.nanoTime()).put("workload",signature(app)))
-                if(now>=nextSystem){device.put(sample(context).json());nextSystem=now+5_000L}
+                val workload=signature(app)
+                val frame=app.planRObservationFields(includeCacheEvidence = now >= nextSystem).put("elapsedMs",now).put("monoNs",System.nanoTime()).put("workload",workload)
+                if(now>=nextNetwork){
+                    val observed=PlanSProgressiveNetwork.observe(context)
+                    networkRecovery.observe(now,observed,PlanSNetworkRecoveryTracker.Playback(workload,
+                        app.benchmarkPlaybackOwner,app.benchmarkSeekDispatch,app.playing,
+                        frame.optBoolean("buffering"),frame.optLong("positionMs",-1L)))
+                    frame.put("actualDefaultNetwork",observed.json())
+                    nextNetwork=now+500L
+                }
+                frames.put(frame)
+                if(now>=nextSystem){device.put(sample(context,outputDisplayId=app.benchmarkPlaybackOwner?.planSOutputDisplayId()).json());nextSystem=now+5_000L}
                 status="Observing actual playback: ${(now-begin)/1000}/60 seconds"
                 delay(250L)
             }
@@ -1355,6 +1401,7 @@ internal object PlanRProductionBenchmark {
             if(traceStarted&&result!="COMPLETE"&&ShizukuDiagnostics.traceActive)ShizukuDiagnostics.cancelTrace()
             val finalNow=SystemClock.elapsedRealtime()
             report.put("result",result).put("endElapsedMs",finalNow).put("network",trial.snapshot())
+                .put("networkRecoveryObservation",networkRecovery.snapshot(finalNow))
                 .put("energyStatus",powerStatus(device))
                 .put("traceState",if(traceStarted)"SEPARATE_SHIZUKU_EXPORT" else "NOT_STARTED")
             if(PlanRProduction.current===trial){

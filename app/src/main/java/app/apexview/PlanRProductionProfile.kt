@@ -14,6 +14,7 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     RUST_HTTP1("Rust HTTP/1.1","Native reqwest / Tokio, Android system trust roots"),
     RUST_HTTP2("Rust HTTP/2","Native reqwest / Tokio, negotiated HTTP/2"),
     RUST_HTTP3("Rust HTTP/3","Native reqwest / Tokio QUIC, negotiated HTTP/3"),
+    DIRECT_SOURCE_PRELOAD("Direct source preload","Opt-in picker replacement: Media3 source preparation only; same staged player/allocator, no extra decoder or archive prefetch"),
     NO_PREFETCH("No speculative prefetch","Compare against bounded startup and subsequent-group prefetch"),
     NO_REUSE("No optional source reuse","Disable cross-session clear replay fragment and metadata reuse"),
     SOURCE_ORDER("Source-order scheduling","Compare measured slow-source-first submission with source order"),
@@ -129,6 +130,19 @@ internal object PlanRProduction {
         private var rollingGroups=0L
         private var rollingEarlyInspectedFeeds=0L
         private val protocols=linkedMapOf<String,Long>()
+        private var connectionCallsObserved=0L
+        private var dnsStarts=0L
+        private var connectStarts=0L
+        private var connectCompleted=0L
+        private var tlsHandshakes=0L
+        private var connectionFresh=0L
+        private var connectionReuse=0L
+        @Synchronized fun recordConnectionEvents(events:PlanSConnectionEvents.Snapshot){
+            connectionCallsObserved++
+            dnsStarts+=events.dnsStarted;connectStarts+=events.connectsStarted
+            connectCompleted+=events.connectsCompleted;tlsHandshakes+=events.tlsHandshakes
+            connectionFresh+=events.acquiredAfterConnect;connectionReuse+=events.acquiredWithoutConnect
+        }
         private val times=ArrayList<Long>()
         private val firstBytes=ArrayList<Long>()
         @Synchronized fun opened(){opened++}
@@ -211,6 +225,11 @@ internal object PlanRProduction {
             .put("partial",partial).put("failed",failed).put("bytes",bytes)
             .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
             .put("protocolFallbackOrUnknown",fallback).put("actualProtocols",JSONObject(protocols as Map<*,*>))
+            .put("okHttpConnectionEvents",JSONObject().put("callsObserved",connectionCallsObserved)
+                .put("dnsStarted",dnsStarts).put("connectsStarted",connectStarts).put("connectsCompleted",connectCompleted)
+                .put("tlsHandshakesCompleted",tlsHandshakes).put("acquiredAfterConnect",connectionFresh)
+                .put("acquiredWithoutConnect",connectionReuse)
+                .put("scope","OKHTTP_CALL_EVENTS_ONLY_NATIVE_AND_QUIC_UNMEASURED"))
             .put("nativeAdmissionFailures",JSONObject(nativeAdmissionFailures as Map<*,*>))
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
             .put("nativeIndependentProofs",nativeIndependentProofs)

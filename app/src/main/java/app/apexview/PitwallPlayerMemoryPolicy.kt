@@ -22,7 +22,16 @@ internal object PitwallPlayerMemoryPolicy {
         role: Role,
         archive: ArchiveForwardBufferPolicy? = null,
         archiveSoftBudgetMiB: Int = 55,
-    ): ExoPlayer {
+    ): ExoPlayer = builder.setLoadControl(loadControl(allocator, role, archive, archiveSoftBudgetMiB)).build()
+
+    /** Shared by an explicitly staged direct source and its eventual player.
+     * The source-only preload stage never selects tracks or loads samples. */
+    fun loadControl(
+        allocator: DefaultAllocator,
+        role: Role,
+        archive: ArchiveForwardBufferPolicy? = null,
+        archiveSoftBudgetMiB: Int = 55,
+    ): LoadControl {
         check((role == Role.FEED) == (archive != null))
         val control = DefaultLoadControl.Builder().setAllocator(allocator).apply {
             when (role) {
@@ -36,6 +45,6 @@ internal object PitwallPlayerMemoryPolicy {
         val selected: LoadControl = if (archive != null)
             ArchiveMeasuredLoadControl(control, archive, archiveSoftBudgetMiB) { allocator.totalBytesAllocated.toLong() }
         else control
-        return builder.setLoadControl(selected).build()
+        return selected
     }
 }

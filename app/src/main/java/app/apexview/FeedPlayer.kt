@@ -145,6 +145,7 @@ class FeedPlayer(
     private val mediaSourceDecorator: ((DataSource.Factory)->DataSource.Factory)? = null,
     private val manifestObserver: ((Any?)->Unit)? = null,
     private val retireMediaObserver: (() -> Unit)? = null,
+    private val directPreloadOnly: Boolean = false,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -153,6 +154,18 @@ class FeedPlayer(
         private set
 
     val player: ExoPlayer
+    private var directSourcePreload: DirectSourcePreload? = null
+    internal val directPreloadReady get() = directSourcePreload?.ready == true
+
+    /** Called once at the actual user switch, after exact scope validation. */
+    internal fun activateDirectPreload(positionMs: Long): Boolean {
+        val source = directSourcePreload?.take(originalMediaItem) ?: return false
+        player.setMediaSource(source, positionMs.coerceAtLeast(0L))
+        player.playWhenReady = false
+        player.prepare()
+        return true
+    }
+
     private val directPresentation = DirectPresentationOwner<androidx.media3.ui.PlayerView>(::transferDirectPresentation)
     private val directLifecycle = DirectSurfaceLifecycle()
     private var directView: androidx.media3.ui.PlayerView? = null
@@ -257,16 +270,17 @@ class FeedPlayer(
             else -> "UNATTACHED"
         }
         val view = directView?.takeIf { directPresentation.owns(it) && it.isAttachedToWindow } ?: return "UNATTACHED"
-        return when (view.videoSurfaceView) {
-            is android.view.TextureView -> "DIRECT_TEXTURE_VIEW"
-            is android.view.SurfaceView -> "DIRECT_SURFACE_VIEW"
+        return when (val output=view.videoSurfaceView) {
+            is android.view.TextureView -> if(output.isAvailable)"DIRECT_TEXTURE_VIEW" else "UNATTACHED"
+            is android.view.SurfaceView -> if(directLifecycle.surface!=null)"DIRECT_SURFACE_VIEW" else "UNATTACHED"
             else -> "UNATTACHED"
         }
     }
 
     internal fun planSOutputDisplayId(): Int? =
         if (outputCadence.composedSingle) outputCadence.activeDisplayId.takeIf { outputDisplayOwner != null && it >= 0 }
-        else directView?.takeIf { directPresentation.owns(it) && it.isAttachedToWindow }?.display?.displayId
+        else directView?.takeIf { directPresentation.owns(it) && it.isAttachedToWindow &&
+            planSOutputPath()!="UNATTACHED" }?.display?.displayId
 
     internal fun setComposedOutputDisplay(owner: Any, displayId: Int?) {
         if (displayId == null) {
@@ -568,6 +582,51 @@ class FeedPlayer(
     internal val selectedVideoTrackCount: Int get() = player.currentTracks.groups.sumOf { group ->
         if (group.type == C.TRACK_TYPE_VIDEO) (0 until group.mediaTrackGroup.length).count { group.isTrackSelected(it) } else 0
     }
+    /** Exact selected programme/CC owner at action or system-sample
+     * boundaries. Never log raw group IDs, URIs or DRM metadata. */
+    internal fun planSProgrammeEvidence(expectedLabel: String?, muted: Boolean, captionsRequested: Boolean): org.json.JSONObject {
+        val tracks = player.currentTracks.groups
+        val audio = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val captions = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
+        // An adaptive group can flag several formats; that is still
+        // one programme, not multiple simultaneous audio decoders.
+        fun selected(groups: List<androidx.media3.common.Tracks.Group>) = groups.count { it.isSelected }
+        fun offered(groups: List<androidx.media3.common.Tracks.Group>) =
+            groups.any { g -> (0 until g.length).any(g::isTrackSupported) }
+        fun language(groups: List<androidx.media3.common.Tracks.Group>) = org.json.JSONArray().also { array ->
+            for (g in groups) for(i in 0 until g.length) if(g.isTrackSelected(i)) {
+                val lang=g.getTrackFormat(i).language?.takeIf { it.matches(Regex("[A-Za-z0-9-]{1,20}")) }
+                array.put(lang ?: org.json.JSONObject.NULL)
+            }
+        }
+        val archive = archiveVodSession != null
+        val audioSelected = selected(audio)
+        val captionSelected = selected(captions)
+        val ownerLabel = if(archive)archiveProgrammeLabel else sourceStream.profileLabel
+        fun childMatches(groups: List<androidx.media3.common.Tracks.Group>, expected: Int?): Boolean? {
+            if(expected==null)return null
+            val group=groups.singleOrNull { it.isSelected } ?: return null
+            return ArchiveAudioSelectionPlan.childIndex(group.mediaTrackGroup.id)?.let { it==expected }
+        }
+        val labelMatches = if(expectedLabel==null || ownerLabel==null)null else expectedLabel==ownerLabel
+        val audioMatches = if(audioSelected==0)null else if(labelMatches!=true)labelMatches else if(archive)
+            childMatches(audio,archiveSelectedAudioUri?.let { archiveAudioChildren.indexOf(it)+1 } ?: 0)
+            else true
+        val captionMatches = if(captionSelected==0)null else if(labelMatches!=true)labelMatches else if(archive)
+            childMatches(captions,archiveCaptionChildren[archiveProgrammeLabel]) else true
+        val audioOffered = offered(audio)
+        val captionsOffered = if(archive)availableCaptionTracks.isNotEmpty() else offered(captions)
+        val verdict=PlanSProgrammeEvidence.check(PlanSProgrammeEvidence.Input(muted,captionsRequested,
+            audioOffered,audioSelected,audioMatches,captionsOffered,captionSelected,captionMatches))
+        return org.json.JSONObject().put("expectedProgramme",expectedLabel ?: org.json.JSONObject.NULL)
+            .put("ownerProgramme",ownerLabel ?: org.json.JSONObject.NULL)
+            .put("audioGroupsSelected",audioSelected).put("audioOffered",audioOffered)
+            .put("captionGroupsSelected",captionSelected).put("captionOffered",captionsOffered)
+            .put("audioLanguages",language(audio)).put("captionLanguages",language(captions))
+            .put("audioVerdict",verdict.audio.name).put("captionVerdict",verdict.captions.name)
+            .put("verdict",verdict.combined.name).put("scope","SELECTED_TRACKS_NOT_AUDIBLE_OR_VISIBLE")
+    }
+
     internal fun compositionPlaybackEvidence(): String {
         val counters = player.videoDecoderCounters
         counters?.ensureUpdated()
@@ -756,11 +815,23 @@ class FeedPlayer(
         // Starts once a second of picture is in rather than the default 2.5 (2 rather than 5 after
         // a stall): F1's chunks are almost 6 s each, so a feed starting mid-chunk otherwise waits
         // for the next one too.
-        player = PitwallPlayerMemoryPolicy.build(
-            ExoPlayer.Builder(context, ThinningRenderersFactory(context, outputCadence))
+        val renderers = ThinningRenderersFactory(context, outputCadence)
+        val bandwidth = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)
+        player = if (directPreloadOnly) {
+            // Only one source-prepared candidate, no separate active player.
+            // Preserve the normal factory, per-feed allocator and track policy.
+            check(!offlineHudProof && !startWithVideo && stream.licenseUrl == null)
+            val (staged, preload) = DirectSourcePreload.build(context, sources, renderers,
+                sourceTrackSelector, bandwidth, PitwallPlayerMemoryPolicy.loadControl(
+                    playbackAllocator, PitwallPlayerMemoryPolicy.Role.FEED, archiveForwardBuffers,
+                    initialArchiveSoftBudgetMiB))
+            directSourcePreload = preload
+            staged
+        } else PitwallPlayerMemoryPolicy.build(
+            ExoPlayer.Builder(context, renderers)
                 .setMediaSourceFactory(sources)
                 .setTrackSelector(sourceTrackSelector)
-                .setBandwidthMeter(androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)),
+                .setBandwidthMeter(bandwidth),
             playbackAllocator, PitwallPlayerMemoryPolicy.Role.FEED, archiveForwardBuffers,
             initialArchiveSoftBudgetMiB)
         Media3MemoryOwners.register(playbackAllocator, "feed-$diagnosticId", sourceAllocations)
@@ -1293,7 +1364,15 @@ class FeedPlayer(
             .setMimeType(if (isHls) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD)
             .build()
         originalMediaItem = item
-        if (!offlineHudProof) {
+        if (directPreloadOnly) {
+            // The Media3 player remains idle with no item: no video/audio/text
+            // decoder. Only the manager prepares this exact authorized source.
+            try { requireNotNull(directSourcePreload).begin(item) }
+            catch(error:Exception) {
+                try { release() } catch(retire:Exception) { error.addSuppressed(retire) }
+                throw error
+            }
+        } else if (!offlineHudProof) {
             playbackEvent("startup-created","createdMs=$createdAt")
             if (startMs == C.TIME_UNSET) player.setMediaItem(item) else player.setMediaItem(item, startMs)
             player.playWhenReady = true
@@ -2279,7 +2358,10 @@ class FeedPlayer(
             }
         } finally {
             try {
-                Media3MemoryOwners.retire(playbackAllocator, playerReleased)
+                try { directSourcePreload?.close() } finally {
+                    directSourcePreload = null
+                    Media3MemoryOwners.retire(playbackAllocator, playerReleased)
+                }
             } finally {
                 try { archive?.close() } finally { protectedSource?.release() }
             }
