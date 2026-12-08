@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -11,8 +12,14 @@ class CompileCacheTest(unittest.TestCase):
         self.assertIn('task.class.name.contains("KotlinCompile")',INIT)
         self.assertIn('doNotCacheIf("CI cache is compiler-only") { !(compiler || androidBytecode) }',INIT)
         self.assertIn("task.outputs.upToDateWhen { false }",INIT)
-        self.assertEqual(2,WF.count("--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle"))
-        self.assertEqual(2,WF.count("path: ${{ runner.temp }}/pitwall-gradle-compile-cache"))
+        blocks = re.split(r"(?m)^  ([a-z0-9_]+):\n", WF.split("\njobs:\n", 1)[1])
+        jobs = dict(zip(blocks[1::2], blocks[2::2]))
+        expected = {"build": 2, "plan_s_1126_repair_prepare": 1, "plan_s_layout_diagnostic": 1}
+        for marker in (
+            "--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle",
+            "path: ${{ runner.temp }}/pitwall-gradle-compile-cache",
+        ):
+            self.assertEqual(expected, {name: block.count(marker) for name, block in jobs.items() if marker in block})
         self.assertNotIn("configuration-cache/",WF)
         save=WF.split("name: Save bounded compiler-only Gradle task cache",1)[1].split("- name:",1)[0]
         self.assertIn("success() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'",save)

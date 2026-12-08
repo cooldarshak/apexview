@@ -68,7 +68,17 @@ class RecoveryTests(unittest.TestCase):
             elif name=="plan_s_device_diagnostic":
                 self.assertIn("inputs.plan_i_phase == 'plan-s-device-diagnostic'",block)
                 self.assertNotIn("inputs.plan_i_phase == 'campaign-focus-recovery'",block)
-            else:self.assertIn("inputs.plan_i_phase != 'campaign-focus-recovery'",block,name)
+            elif name in ("plan_s_1126_repair_prepare", "plan_s_layout_diagnostic"):
+                condition = next(line for line in block.splitlines() if line.startswith("    if:"))
+                self.assertIn("inputs.plan_i_phase == 'plan-s-device-diagnostic'", condition)
+                checkpoint = ("47870515345:fixture-repair" if name == "plan_s_1126_repair_prepare"
+                              else "47878275418:layout-diagnostic")
+                self.assertIn(f"inputs.resume_run_id == '{checkpoint}'", condition)
+            elif name in ("plan_s_1126_repair_workers", "plan_s_1126_repair_performance", "plan_s_1126_repair_diagnostic"):
+                condition = next(line for line in block.splitlines() if line.startswith("    if:"))
+                self.assertTrue(condition.startswith("    if: ${{ needs.plan_s_1126_repair_prepare.result == 'success'"))
+            else:
+                self.assertIn("inputs.plan_i_phase != 'campaign-focus-recovery'", block, name)
         runner=(ROOT/"scripts/plan_i_continuous.py").read_text()
         self.assertLess(runner.index('ci_resume.dump(directory/"execution-provenance.json"'),runner.rindex("measured=parse_session(directory,session,lookup)"))
 
