@@ -108,6 +108,21 @@ internal class ProgressiveNetworkCapture(
                 recordDeliveryDecline("LOCAL_UNIT_ADMISSION_OR_NATIVE_PACKAGING_DECLINED")
                 return
             }
+            if (descriptor.size == 1) {
+                val reason = when (descriptor[0].toInt()) {
+                    1 -> "LOCAL_UNIT_NATIVE_EXTENT"
+                    2 -> "LOCAL_UNIT_NATIVE_UNSUPPORTED"
+                    3 -> "LOCAL_UNIT_NATIVE_PROTECTED"
+                    4 -> "LOCAL_UNIT_NATIVE_METADATA"
+                    5 -> "LOCAL_UNIT_NATIVE_LIMIT"
+                    6 -> "LOCAL_UNIT_NATIVE_CAPACITY"
+                    7 -> "LOCAL_UNIT_NATIVE_TIMING"
+                    8 -> "LOCAL_UNIT_NATIVE_NAL"
+                    else -> "LOCAL_UNIT_NATIVE_UNKNOWN_DECLINE"
+                }
+                recordDeliveryDecline(reason)
+                return
+            }
             var lease:NativeFragmentLease?=null
             try{
                 require(descriptor.size>=20)

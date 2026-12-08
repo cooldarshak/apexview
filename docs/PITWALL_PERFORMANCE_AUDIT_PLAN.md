@@ -6923,3 +6923,7 @@ S-04/S-17/S-27/S-34: finite metadata published for reuse now requires the exact 
 S-18/S-28: the optional range reader distinguishes socket timeouts from thread cancellation and retains the existing transient-error propagation policy. Within one trial and factory, a proven unsupported discovery probe suppresses repeat probes for the same exact entity and range for 15 seconds, with at most 24 entries per trial. The optimization is skipped with per-request headers. Repeated calls still follow the ordinary validated request path. S-37 diagnostics add bounded counts of mapped, ranged, protected and gap-marked HLS segments.
 
 Added Kotlin regressions for conflicting freshness headers and lifetime cache counters. Exact-source GitHub Actions and physical measurements remain pending. Mandatory Rust stitching and the existing DRM and quality admission rules are preserved.
+
+### 2026-12-08 — Plan S native progressive decline attribution
+
+S-06/S-07: distinguish native extent, unsupported layout, protection, metadata, limit, capacity, timing and NAL rejections at the JNI delivery-unit boundary. Failure codes carry no lease, and successful descriptors retain their existing format. Kotlin records each decline category once per capture group. Existing validation and the complete-parent route are unchanged. The next consolidated run must rebuild Android Rust libraries and verify the JNI path. The exact decline in authorized media and render-before-parent acceptance still require a device run.

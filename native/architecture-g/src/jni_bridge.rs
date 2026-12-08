@@ -1693,7 +1693,25 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_deliver
         let mut progressive=progressive_registry().lock().ok()?;
         let (id,stream)=progressive.active.as_mut()?;
         if *id!=handle{return None;}
-        let (unit,clock,init)=stream.delivery_unit(ordinal,cap,start,duration,step).ok()?;
+        // Single-byte results are typed declines and never carry a lease.
+        // Keep the existing >=20-byte success descriptor stable.
+        let (unit,clock,init)=match stream.delivery_unit(ordinal,cap,start,duration,step) {
+            Ok(unit)=>unit,
+            Err(error)=>{
+                use crate::bmff::Error;
+                let code=match error {
+                    Error::Extent=>1,
+                    Error::Unsupported=>2,
+                    Error::Protected=>3,
+                    Error::Metadata=>4,
+                    Error::Limit=>5,
+                    Error::Capacity=>6,
+                    Error::Timing=>7,
+                    Error::Nal=>8,
+                };
+                return env.byte_array_from_slice(&[code]).ok().map(|array|array.into_raw());
+            }
+        };
         if init.len()>2*1024*1024{return None;}
         let mut descriptor=Vec::new();
         descriptor.try_reserve_exact(20usize.checked_add(init.len())?).ok()?;
