@@ -1,0 +1,50 @@
+package app.apexview
+
+import java.util.concurrent.Executor
+
+/** Conflates immutable preference snapshots, serializes outside the UI/lock,
+ * and excludes stale asynchronous writes after an explicit final flush.
+ * All posted work holds only the copied snapshot, not Compose state. */
+internal class LatestPreferenceSnapshot<T>(
+    private val executor:Executor,
+    private val encode:(T)->String,
+    private val publish:(String)->Unit,
+) {
+    private var version=0L
+    private var pending:Pair<Long,T>?=null
+    private var active=false
+    private var closed=false
+
+    fun submit(value:T) {
+        val schedule=synchronized(this){
+            if(closed)return
+            pending=++version to value
+            if(active)false else {active=true;true}
+        }
+        if(schedule)executor.execute(::drain)
+    }
+    private fun drain(){
+        while(true){
+            val item=synchronized(this){
+                if(closed){active=false;return}
+                pending.also{pending=null} ?: run{active=false;return}
+            }
+            val encoded=encode(item.second)
+            synchronized(this){if(!closed&&version==item.first)publish(encoded)}
+        }
+    }
+    /** Final lifecycle save. Encoding may be synchronous only on explicit
+     * background/close; periodic playback never awaits this writer. */
+    fun flush(value:T,retire:Boolean=false) {
+        val stamp=synchronized(this){
+            if(closed)return
+            pending=null
+            ++version
+        }
+        val encoded=encode(value)
+        synchronized(this){
+            if(!closed&&version==stamp)publish(encoded)
+            if(retire){closed=true;pending=null}
+        }
+    }
+}

@@ -1,0 +1,37 @@
+package app.apexview
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.util.concurrent.Executor
+
+class LatestPreferenceSnapshotTest {
+    @Test fun coalescesPendingSnapshotsAndNeverOverwritesFinalFlush() {
+        val queued=ArrayDeque<Runnable>()
+        val written=mutableListOf<String>()
+        val writer=LatestPreferenceSnapshot<Int>(Executor{queued.add(it)},Int::toString,{written.add(it)})
+        writer.submit(1)
+        writer.submit(2)
+        writer.submit(3)
+        assertEquals(1,queued.size)
+        queued.removeFirst().run()
+        assertEquals(listOf("3"),written)
+        writer.submit(4)
+        writer.flush(5,retire=true)
+        queued.removeFirst().run()
+        writer.submit(6)
+        assertEquals(emptyList<Runnable>(),queued.toList())
+        assertEquals(listOf("3","5"),written)
+    }
+    @Test fun newerSnapshotPublishedWhileOldEncodingIsDiscarded() {
+        val queued=ArrayDeque<Runnable>()
+        val written=mutableListOf<String>()
+        lateinit var writer:LatestPreferenceSnapshot<Int>
+        writer=LatestPreferenceSnapshot(Executor{queued.add(it)},{
+            if(it==1)writer.submit(2)
+            it.toString()
+        },{written.add(it)})
+        writer.submit(1)
+        queued.removeFirst().run()
+        assertEquals(listOf("2"),written)
+    }
+}

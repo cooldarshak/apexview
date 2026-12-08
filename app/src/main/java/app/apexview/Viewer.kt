@@ -264,12 +264,15 @@ private fun clearOf(cutouts: List<android.graphics.Rect>, width: Float, top: Flo
 @Composable
 fun ViewerScreen(app: AppState) {
     val view = LocalView.current
-    LaunchedEffect(app,PlanRProductionBenchmark.request){
-        if(PlanRProductionBenchmark.running)PlanRProductionBenchmark.execute(app,view)
+    LaunchedEffect(app,PlanRBenchmarkRequest.request){
+        PlanRBenchmarkRequest.executeIfRequested(app,view)
     }
-    LaunchedEffect(PlanRProductionBenchmark.profile,PlanRProductionBenchmark.running){PlanRProductionBenchmark.prepareManualHttp3(view.context)}
-    LaunchedEffect(app,PlanJAutoBenchmark.request){
-        if(PlanJAutoBenchmark.running)PlanJAutoBenchmark.execute(app,view)
+    LaunchedEffect(PlanRBenchmarkRequest.profile, PlanRBenchmarkRequest.running) {
+        if (PlanRBenchmarkRequest.profile != PlanRProductionProfile.STANDARD && !PlanRBenchmarkRequest.running)
+            PlanRBenchmarkRequest.prepare?.invoke(view.context)
+    }
+    LaunchedEffect(app,PlanJBenchmarkRequest.request){
+        PlanJBenchmarkRequest.executeIfRequested(app,view)
     }
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -688,24 +691,26 @@ internal fun ViewerLayers(
             val atlas = host?.let(app::installedAtlasFor)
             val submitted = viewerOutput?.submitted?.takeIf { it.atlasGeneration == atlas?.generation }
             val preview = app.preparingPreviewTile
-            app.tiles.forEach { tile ->
-                val window = submitted?.windows?.firstOrNull { w ->
-                    w.id == tile.id && atlas?.sourceLabels?.getOrNull(w.source) == tile.feed.sourceStream.profileLabel
-                }
-                val visible = when {
+            fun presentedWindow(tile: Tile) = submitted?.windows?.firstOrNull { window ->
+                window.id == tile.id && atlas?.sourceLabels?.getOrNull(window.source) == tile.feed.sourceStream.profileLabel
+            }
+            fun visible(tile: Tile, window: app.apexview.scene.VideoWindow?) =
+                !tile.protectedCompositionHidden && (popped == null || tile === popped) && when {
                     host != null && viewerOutput != null -> window != null
                     app.awaitingLocalMultiview -> tile === preview
                     else -> true
                 }
-                if (visible && !tile.protectedCompositionHidden && (popped == null || tile === popped)) {
-                    val slot = when {
-                        preview === tile -> previewSlot(width, height)
-                        window != null && (window.x != tile.x || window.y != tile.y || window.width != tile.w) ->
-                            Slot(window.x, window.y, window.width)
-                        else -> tvStartupSlot(app, width, height)
-                    }
+            fun presentedSlot(tile: Tile, window: app.apexview.scene.VideoWindow?) = when {
+                preview === tile -> previewSlot(width, height)
+                window != null && (window.x != tile.x || window.y != tile.y || window.width != tile.w) ->
+                    Slot(window.x, window.y, window.width)
+                else -> tvStartupSlot(app, width, height)
+            }
+            app.tiles.forEach { tile ->
+                val window = presentedWindow(tile)
+                if (visible(tile, window)) {
                     key(tile.id) { TileView(app, tile, controlsOnly = true,
-                        presetSlot = slot, presentedHeight = window?.height, badgeClock = badgeClock) }
+                        presetSlot = presentedSlot(tile, window), presentedHeight = window?.height, badgeClock = badgeClock) }
                 }
             }
             if (app.inPip) return@Box
@@ -740,8 +745,11 @@ internal fun ViewerLayers(
             }
             // The feeds' headers, above the map so its cars never cover a speaker or a menu.
             Box(Modifier.fillMaxSize().zIndex(1.5e9f)) {
-                app.tiles.filterNot { it.protectedCompositionHidden }.forEach { tile ->
-                    key(tile.id) { TileHeader(app, tile) }
+                app.tiles.forEach { tile ->
+                    val window = presentedWindow(tile)
+                    if (visible(tile, window)) key(tile.id) {
+                        TileHeader(app, tile, presentedSlot(tile, window), window?.z ?: tile.z)
+                    }
                 }
             }
             // Tile-test diagnostics belong to the whole test surface, not the first feed.
@@ -1462,9 +1470,29 @@ internal fun PlaybackVideoCanvas(
         // The renderer's callbacks capture this composition's readiness state.
         // Recreate the whole owner on host/backend changes, not just the Boolean.
         val bakedSession = privateSession
-        key(host, scene.atlasGeneration, app.protectedRollingSceneActive, secureRolling, independentClearSurface, bakedSession) {
+        val retainClearOwner = app.settings.clearSceneOwnerReuseExperiment &&
+            !app.protectedRollingSceneActive && !independentClearSurface &&
+            !app.settings.independentTextureLatch && !windowCaptureRequired &&
+            !app.inPip && captureOverlay == null && bakedSession == null
+        // Generation-specific by default. The explicit trial retains only
+        // the viewport EGL output; the renderer replaces the producer input
+        // surface and fences every new frame against the new generation.
+        key(host, scene.atlasGeneration.takeUnless { retainClearOwner }, app.protectedRollingSceneActive,
+            secureRolling, independentClearSurface, bakedSession, retainClearOwner) {
+        val presentationOwner=remember { Any() }
+        DisposableEffect(viewerOutput,presentationOwner) {
+            viewerOutput?.claim(presentationOwner)
+            onDispose { viewerOutput?.clear(presentationOwner) }
+        }
         var composedGlReady by remember {
             mutableStateOf(false)
+        }
+        val submitScene: (app.apexview.scene.VideoScene)->Unit = { actual ->
+            // A bounded output is in translated coordinates. Publish the
+            // exact original scene only when the renderer confirms that
+            // particular model, not merely when a first-frame flag is set.
+            if(actual==outputScene && app.installedAtlasFor(host)?.generation==scene.atlasGeneration)
+                viewerOutput?.publish(presentationOwner,scene)
         }
         // This must happen as soon as the composed scene activates, not after
         // a later user interaction. It also provides direct evidence that the
@@ -1482,9 +1510,6 @@ internal fun PlaybackVideoCanvas(
                     "renderer=$renderer clearSurfaceAB=$independentClearSurface " +
                     "captureRequiresTexture=$windowCaptureRequired " +
                     "physicalVideoPresentation=NOT_MEASURED")
-        }
-        androidx.compose.runtime.SideEffect {
-            viewerOutput?.submitted = scene.takeIf { composedGlReady && it.windows.isNotEmpty() }
         }
         var view by remember {
             mutableStateOf<SingleDecoderSceneView?>(null)
@@ -1595,29 +1620,36 @@ internal fun PlaybackVideoCanvas(
                             } else app.failSingleDecoderScene(error)
                         }
                         onOutputSize = app::reportSceneOutputSize
-                        onOutputLost = { composedGlReady = false }
+                        onOutputLost = { composedGlReady = false; viewerOutput?.invalidate(presentationOwner) }
                         onFirstFrame = { composedGlReady = true }
                     }
-                }, update = { it.bind(host.player, outputScene, app.playbackSpeed, host.sceneCodecCorrelation) },
-                    onRelease = { it.release() }, modifier = outputModifier)
+                }, update = {
+                    it.onSceneSubmitted=submitScene
+                    it.bind(host.player, outputScene, app.playbackSpeed, host.sceneCodecCorrelation)
+                }, onRelease = { viewerOutput?.invalidate(presentationOwner); it.release() }, modifier = outputModifier)
             }
         } else {
             // Capture-compatible TextureView, also the controlled A/B baseline.
             AndroidView(factory = { context -> SingleDecoderSceneView(context,
                 independentLatchEnabled = app.settings.independentTextureLatch,
-                castGroup = if (captureOverlay != null) bakedSession?.graphicsGroup else null).apply {
+                castGroup = if (captureOverlay != null) bakedSession?.graphicsGroup else null,
+                allowClearAtlasOwnerReuse=retainClearOwner).apply {
                 onDisplaySelected = { displayId -> host.setComposedOutputDisplay(this, displayId) }
                 onFailure = { reason ->
                     if (captureOverlay != null) {
                         if (app.bakedCastSession === bakedSession) bakedSession?.captureFailed(reason)
+                    } else if (retainClearOwner) {
+                        app.settings.updateClearSceneOwnerReuseExperiment(false)
                     } else if (app.bakedCastSession == null) app.failSingleDecoderScene(reason)
                 }
                 onOutputSize = app::reportSceneOutputSize
-                onOutputLost = { composedGlReady = false }
+                onOutputLost = { composedGlReady = false; viewerOutput?.invalidate(presentationOwner) }
                 onFirstFrame = { composedGlReady = true }
                 view = this
-            } }, update = { it.bind(host.player, outputScene, app.playbackSpeed, host.sceneCodecCorrelation) },
-                onRelease = { it.release() }, modifier = outputModifier)
+            } }, update = {
+                it.onSceneSubmitted=submitScene
+                it.bind(host.player, outputScene, app.playbackSpeed, host.sceneCodecCorrelation)
+            }, onRelease = { viewerOutput?.invalidate(presentationOwner); it.release() }, modifier = outputModifier)
         }
             // Custom clear HEVC and Widevine HEVC scenes do not host PlayerView.
             // Display only actual Media3 cues above the single decoded surface.
@@ -1663,7 +1695,17 @@ private fun ViewerComposedCaptions(app: AppState) {
 }
 
 internal class ViewerOutput {
+    private var owner:Any?=null
     var submitted by mutableStateOf<app.apexview.scene.VideoScene?>(null)
+        private set
+    fun claim(next:Any) {
+        if(owner!==next){owner=next;submitted=null}
+    }
+    fun publish(expected:Any,scene:app.apexview.scene.VideoScene) {
+        if(owner===expected)submitted=scene.takeIf{it.windows.isNotEmpty()}
+    }
+    fun invalidate(expected:Any) { if(owner===expected)submitted=null }
+    fun clear(expected:Any) { if(owner===expected){owner=null;submitted=null} }
 }
 
 private fun previewSlot(width: Float, height: Float): Slot {
@@ -1746,7 +1788,11 @@ private fun TileView(
         val textureView = useTextureViewForFeed(tile.feed.usesSoftwareDrm,
             if (app.preparingPreviewTile === tile) 1 else app.tiles.count { !it.protectedCompositionHidden })
         val presentationFeed = tile.feed
-        key(tile.id, textureView, presentationFeed) {
+        val reusableDirect = app.tiles.size == 1 && !textureView && !app.inPip &&
+            !app.castingActive && !app.externalDisplayActive && !app.replayClipRunning &&
+            !app.replayClipRequested && !app.castControllerOnly && app.settings.decoderMode == DecoderMode.SINGLE
+        key(tile.id, textureView, presentationFeed.usesSoftwareDrm, presentationFeed.takeUnless { reusableDirect }) {
+            val binding = remember { DirectTileBinding() }
             AndroidView(
                 factory = { context ->
                     val layout = if (textureView) R.layout.player_texture else R.layout.player_surface
@@ -1764,10 +1810,10 @@ private fun TileView(
                     }
                 },
                 update = {
-                    presentationFeed.attachDirectPresentation(it)
+                    binding.attach(it, presentationFeed)
                     it.subtitleView?.applyCaptionAppearance(app.settings.captionAppearance)
                 },
-                onRelease = { presentationFeed.detachDirectPresentation(it) },
+                onRelease = binding::release,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1976,6 +2022,28 @@ private fun Modifier.remoteFeedEdit(app: AppState, tile: Tile, resize: Boolean):
         .semantics { contentDescription = if (editing) "$description with arrows, OK to finish" else "$description: ${tile.channel.title}" }
 }
 
+/** A stable physical surface can outlive its camera. Never detach a new binding
+ * in a delayed release of its predecessor, including a rejected platform attach. */
+@OptIn(UnstableApi::class)
+private class DirectTileBinding {
+    private var owner: FeedPlayer? = null
+
+    fun attach(view: PlayerView, next: FeedPlayer) {
+        if (owner !== next) {
+            owner?.detachDirectPresentation(view)
+            if (view.player != null && view.player !== next.player) return
+            owner = next
+        }
+        next.attachDirectPresentation(view)
+    }
+
+    fun release(view: PlayerView) {
+        val retiring = owner
+        owner = null
+        retiring?.detachDirectPresentation(view)
+    }
+}
+
 /** A visible TV diagnostic panel while live/archive timing is being resolved. */
 @Composable
 private fun TvOverlayPending(
@@ -2095,15 +2163,15 @@ internal data class HudProofTileFocus(val id:Int,val requester:FocusRequester,va
 internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<HudProofTileFocus?>{null}
 
 @Composable
-private fun TileHeader(app: AppState, tile: Tile) {
+private fun TileHeader(app: AppState, tile: Tile, slot: Slot?, presentedZ: Float) {
     val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.id==tile.id} else null
     val density = LocalDensity.current
     val fade = tween<Float>(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut)
     Box(
         Modifier
-            .offset { IntOffset(tile.x.roundToInt(), tile.y.roundToInt()) }
-            .width(with(density) { tile.w.toDp() })
-            .zIndex(tile.z)
+            .offset { IntOffset((slot?.x ?: tile.x).roundToInt(), (slot?.y ?: tile.y).roundToInt()) }
+            .width(with(density) { (slot?.w ?: tile.w).toDp() })
+            .zIndex(presentedZ)
     ) {
         AnimatedVisibility(app.chromeVisible && !app.castControllerOnly, Modifier.fillMaxWidth(), enter = fadeIn(fade), exit = fadeOut(fade)) {
             if(transition.isRunning)BakedUnknownLayer()

@@ -205,6 +205,12 @@ class Settings(context: Context) {
         clearSceneSurfaceExperiment = value
         prefs.edit().putBoolean(planJKey("clearSceneSurfaceExperiment"), value).apply()
     }
+    /** Session-only compatible clear renderer ownership experiment.
+     * Default remains the qualified generation-specific owner. */
+    var clearSceneOwnerReuseExperiment by mutableStateOf(false)
+        private set
+    fun updateClearSceneOwnerReuseExperiment(value:Boolean) { clearSceneOwnerReuseExperiment=value }
+
     // Retired user-facing trials. Test B did not qualify the guarded loading
     // policy; mixed atlases cannot use the compact candidate. Keep the tested
     // baseline regardless of saved experimental values from older installs.
