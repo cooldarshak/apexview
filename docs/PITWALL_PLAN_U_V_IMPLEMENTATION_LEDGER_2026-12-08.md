@@ -1,0 +1,69 @@
+# Plan U + V implementation and qualification ledger — 8 December 2026
+
+Scope: the approved Plan U (U-00–31) and Plan V (V-01–32), on the existing Rust single-decoder branch. This is the source-delivery register, not a physical-device performance report. The 1142 baseline remains the reference. No measured improvement, transport protocol winner, instant-playback guarantee, or fixed CPU ceiling follows from merging source.
+
+## Implementation lineage
+
+| Source checkpoint | Main changes |
+|---|---|
+| a2c57c97 | Aligned elapsed/CPU boundaries, CPU sample provenance, once-sorted distributions |
+| 3e73a4a6 | Native completion ABI and waits, packed floor validity and bound position sampler, exact memory/pin and playlist index accounting |
+| ed9ff1b6 | Static clear DASH reuse scoped to exact authorization/network/trial and freshness |
+| 3ffb08b0 | Clear native geometry and history descriptor reuse, bounded scratch, prefix digest and progressive delivery accounting |
+| 42b45ca6 | Transactional viewer selection, surviving-camera layout, owner-stamped output, picker/direct-route preparation |
+| 4e867a2a | Render-owner qualification, clear SurfaceView batching, Cast/external/browser/relay owner work |
+| f0a9380a | Diagnostic verifier isolation, replay publication, typed programme preparation and selection presentation proof |
+| 78db3099 | Focused candidate workflow (with follow-up fixture and wiring corrections) |
+| b93fa894 | Independently scoped transport trials, ordinary-picker tests, CPU factorial/endurance, immutable metadata improvements |
+| 060b5cea | Coalesced persistence, diagnostic recording, shared replay clock, bounded ownership trace |
+| Subsequent HUD and workflow commits | Motion-only leases, subscriber and clock demand, retained topology, tower and optional mode work, focused qualification |
+
+## V checkpoint mapping
+
+"Source" describes the delivered change. "Trial" means a guarded experimental mechanism or measurement-only change; it is not promoted by default. "Conditional" means changes whose correctness/performance prerequisites in the approved plans are not yet measured; no unsupported feature or speculative architecture is enabled. All actual phone/TV, live, Cast, network and long-run acceptance remains independently pending.
+
+| V | U crosswalk | Source/conditional disposition and acceptance |
+|---|---|---|
+| 01 | 00,01 | CPU+wall same window, PSS/JSON outside denominator, counts/sample coverage. Physical A/A and baseline match pending. |
+| 02 | 23 | Exact EGL correlation/error and scene stamp, evidence scope explicit (not display scanout); marked fixtures and moving-camera callbacks. Physical marked layout/motion still required. |
+| 03 | 11,23,31 | Retained incumbent survivor crop + final bounds, presented set separate while direct route prepares, tower/map independent. Test continuously visible tower 5→1, batch and repeated remove; exact pixels, not bounds alone. |
+| 04 | 11,17 | Staged direct/clear ownership, refreshed replay anchor, silent preparation and exact token; no additional hardware decoder. Rapid tap/cancel, pause/seek/audio and expiry test pending. |
+| 05 | 07,23 | Presented camera mapping and chrome, exact scene submission callback, selection intent separate and bounded failure. Wrong-camera/blank and accessibility checks required. |
+| 06 | 17 | Warm picker promotion by exact source/anchor, joins bounded job, cancellation/expiry and ordinary picker cold/dwell/invalidated diagnostics. Compare actual warmed use and moving presentation. |
+| 07 | 11,17 | Indexed finite alignment, fresh DASH/offer/init metadata, programme sidecar classification and admission, source-phase observability. Actual provider body/first-frame delay and quality boundary to be measured. |
+| 08 | 14,17,18 | Compatible input metadata retention, staged foreground generation and incumbent, bounded exact owner retirement. Trial compatible renderer physical host; no extra decoder. |
+| 09 | 01,11 | Lightweight benchmark request gate, runner split and lazy activation; no idle heavy verifier. Reproduce original lifecycle stalls and trace header independently; no claim that all Compose jank is gone. |
+| 10 | 12,21 | Worker replay core/preview publication with epoch, coalesced status; route and attach/prepare timestamps. Authenticated and cold process comparison required. |
+| 11 | 01 | Bound probe entry instead of shared registry monitor; lean observer and detailed mode, exact cumulative work/gaps and histogram coverage. A/A observer-cost confirmation required. |
+| 12 | 02,04 | Packed floor window + shared clock/source identity + metadata/motion demand. Owner/replay/live/seek/late corrections parity. |
+| 13 | 03,22 | Retained immutable native position sampler owner and brackets, fallback parity. Exact timestamp and missing position tests; physical cadence. |
+| 14 | 05,24 | Bounded leased pose slots and immutable topology, position-only geometry trial; no default split-VBO promotion absent pixel and CPU win. |
+| 15 | 07,10 | Shared clock and demand, retained map transform/static circuit, unchanged publication suppression; moving cadence and geometry unchanged. |
+| 16 | 06,07 | Worker canonical tower row revisions and stable per-field formatting, badge demand apart from map; verify late corrections, race/qualifying and TV scrolling/focus. |
+| 17 | 23 | Clear SurfaceView batching, owner-scoped EGL/correlation, explicit compatible clear renderer reuse trial, protected path unchanged. Physical renderer qualification gates default promotion. |
+| 18 | 08,09,10,24,29 | Exact optional history/sampling, lap summaries, Edge/Pit and fit, paused radio. Optional shader interpolation/streaming resampling/combined host only after evidence, no slowdown substituted. |
+| 19 | 13 | Native clear configuration/geometry/cache header reuse exact ordered cells; malformed and replacement init remain checked. |
+| 20 | 14 | Separate completion CV, timeout/close/retirement; no successful 2ms polling. Ensure deadline and cancel/seek stress. |
+| 21 | 15 | Clear bounded prepared scratch and validated static input plan, one-pass moof parse; independent validation retained. |
+| 22 | 16 | Exact incremental cache/owner/pin totals, trace native shared lock/fill/wipe. Conditional private reservation/wipe move not done without measured lock contention and memory/wipe proof. |
+| 23 | 18 | Typed independent early-prefix admission/counts, raw SHA digest correctness, changed-feed-only drain, fallback remains fail-closed. No early delivery claim without real independent prefix use/fault proof. |
+| 24 | 12,21,22 | Latest immutable preference snapshot ordering, preview worker/range ownership, exact compact history, live topic reuse/typed control. Long-live capture and selection/persistence restoration gates. |
+| 25 | 19,20,29 | Exact reference rational/geometry and raw digest changes; protected processing and validation deliberately intact. Lazy optional work only where eligible; unmeasured optional runtime algorithms held. |
+| 26 | 25–28 | Cast versioned geometry, packet/worker scope, receiver frame callback/dirty viewport, indexed sidecar/relay, baked wait/cancel and proof. Separate Cast/device qualification. |
+| 27 | 30 | Explicit in-app transport comparison with independent provider/compositor configuration; scoped, cancelable and restored. Existing default remains. |
+| 28 | 30 | OkHttp declared H1/H2, Cronet actual H2/H3 and Rust observed H1/H2/H3 eligibility; observed mixed/fallback recorded and excluded from qualifying exact arms. |
+| 29 | 30 | Phase/sample provenance and native observed response, queue/cancel/body, exact cache scope. Conditional network callback snapshot/private read scratch or range policy not applied absent qualified same-protocol win. |
+| 30 | 30 | Controlled crossover order, persisted evidence and paired comparison, explicit unsupported/missing results. No unconditional protocol change. |
+| 31 | 00–29 | In-app matched OFF/MAP/TOWER/BOTH on 1/4/8 at 1×/1.5×, 120s steady, repeated counterbalanced blocks, endurance and lean/full evidence. No fixed CPU floor. Physical trace, repeated measurement and optimization loop remain. |
+| 32 | 31 | Focused unit/native/marked fixture workflow, current native ABI provenance and signed APK candidate. Actual full 56 directed + quality + physical acceptance remains mandatory before release. |
+
+U-00 through U-31 are accounted for by the crosswalk above (each U is explicitly listed individually or within a contiguous range). Neither plan permits treating an unmeasured conditional optimization as a demonstrated win. U-31/V-32 device qualification is separate from coding completion; the focused candidate is not a release certificate.
+
+## Validation and next evidence
+
+- Preserve the current ordinary playback default, strict hardware single-decoder limit, full visible HUD, entitlement and authorization, quality, audio and captions.
+- Test local source/ABI and marked fixture correctness before triggering the focused phone workflow; its signing/ABI/fixture evidence is bound to the candidate hash, not to an earlier tested native binary.
+- Physical Samsung: five→one with map and tower continually on, ordinary picker cold/warm/expired and same-count replacement, rapid cancel/seek, quality changes, first correct moving picture and longest incumbent freeze.
+- CPU: compare 1/4/8 at matched speed/network/rung/thermal on phone and separately TV; no raw 1142 vs candidate comparison with unequal conditions. Use the overlay comparison and full diagnostic A/A; do not present an emulator-only result as TV CPU evidence.
+- Network: screen actual protocol per request; compare matched same-protocol provider and within-provider H2/H3 separately, then progressive only in its separate trial. A configured protocol is not a negotiated protocol.
+

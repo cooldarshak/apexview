@@ -2941,9 +2941,11 @@ class AppState(
     // Main owns epoch changes; IO readers observe the scalar only. A normal
     // advancing media clock does not create a new preview generation.
     private val replayPreviewGeneration = java.util.concurrent.atomic.AtomicLong()
-    internal val hudClockEpoch:Long get()=replayPreviewGeneration.get()
+    internal var hudClockEpoch by mutableLongStateOf(0L)
+        private set
+    private fun advanceHudClockEpoch(){hudClockEpoch=replayPreviewGeneration.incrementAndGet()}
     private fun invalidateReplayPreviewWork() {
-        replayPreviewGeneration.incrementAndGet()
+        advanceHudClockEpoch()
         replayPreviewWrite?.cancel()
         replayPreviewWrite = null
         replayPreviewContent = null
@@ -7128,7 +7130,7 @@ class AppState(
         check(BuildConfig.DEBUG&&tiles.isEmpty())
         check(width>0&&height>0&&opacity in 0f..1f&&towerAlpha in 0f..1f&&mapFraction in .25f.. .75f&&towerScale>0f)
         offlineHudProofClock=clock
-        if(timing!==session)replayPreviewGeneration.incrementAndGet()
+        if(timing!==session)advanceHudClockEpoch()
         timing=session
         layoutMode=LayoutMode.CUSTOM
         snapMode=false
@@ -7231,7 +7233,7 @@ class AppState(
     internal fun updateOfflineHudProofClock(clock:Long){
         check(BuildConfig.DEBUG&&offlineHudProofClock!=null&&tiles.isEmpty())
         offlineHudProofClock=clock
-        replayPreviewGeneration.incrementAndGet()
+        advanceHudClockEpoch()
     }
     internal fun overtakePlaybackReady(): Boolean {
         if (!playing || inPip || benchmarkSeekPending || mapClockEstimated) return false
@@ -9025,11 +9027,14 @@ class AppState(
     // Radio transcripts, from the phone's own speech recogniser.
 
     private val transcriber by lazy { RadioTranscriber(context) }
-    private val transcriptStore = context.getSharedPreferences("radioText", Context.MODE_PRIVATE)
-    /** Use the exact source URL, never an ambiguous session-relative filename. */
-    private val transcripts = mutableStateMapOf<String, String>().apply {
-        transcriptStore.all.forEach { (k, v) ->
-            if (k.startsWith("https://") && v is String && v != NO_WORDS) put(k, v)
+    private val transcriptStore by lazy { context.getSharedPreferences("radioText", Context.MODE_PRIVATE) }
+    /** Only open persisted transcripts at first radio use, never on cold viewer
+     * startup. Keep exact source identity and original consent/lookup behavior. */
+    private val transcripts by lazy {
+        mutableStateMapOf<String, String>().apply {
+            transcriptStore.all.forEach { (k, v) ->
+                if (k.startsWith("https://") && v is String && v != NO_WORDS) put(k, v)
+            }
         }
     }
     var radioTranscriptionEnabled by mutableStateOf(prefs.getBoolean("radioTranscriptionConsentV1", false))
