@@ -3909,7 +3909,7 @@ jobs:
 
   plan_s_device_diagnostic:
     name: Publish existing exact APK for physical diagnostics (not full release)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id != '47870515345:fixture-repair' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id != '47870515345:fixture-repair' && inputs.resume_run_id != '47878275418:layout-diagnostic' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -4179,4 +4179,95 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             ${{ runner.temp }}/repair/provenance.json
           if-no-files-found: error
+          retention-days: 14
+
+
+  plan_s_layout_diagnostic:
+    name: Build player Layout diagnostic APK using verified native libraries
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-s-device-diagnostic' && inputs.resume_run_id == '47878275418:layout-diagnostic' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact earlier APK and unchanged native inputs; stage its four Rust ABIs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/plan_s_layout_diagnostic.py prepare "$RUNNER_TEMP/layout-diagnostic"
+      - name: Verify focused player action and existing strict Rust wiring
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_plan_s_automatic_progressive.py'
+          python3 -m unittest discover -s scripts -p 'test_pitwall_strict_native_routes.py'
+          python3 -m unittest discover -s scripts -p 'test_pitwall_production_wiring.py'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Prepare stable Android target and signer
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ ! -s "$sdk/platforms/android-36/android.jar" ] || [ ! -x "$sdk/build-tools/36.0.0/apksigner" ]; then
+            sdkmanager "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
+          fi
+          test -s "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/build-tools/36.0.0/apksigner"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore prior compiler-only cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-gradle-compile-cache
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-47870515345-1
+          restore-keys: |
+            pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-
+      - name: Configure persistent APK signing
+        env:
+          APK_SIGNING_KEYSTORE_BASE64: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          APK_SIGNING_STORE_PASSWORD: ${{ secrets.APK_SIGNING_STORE_PASSWORD }}
+          APK_SIGNING_KEY_ALIAS: ${{ secrets.APK_SIGNING_KEY_ALIAS }}
+          APK_SIGNING_KEY_PASSWORD: ${{ secrets.APK_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in APK_SIGNING_KEYSTORE_BASE64 APK_SIGNING_STORE_PASSWORD APK_SIGNING_KEY_ALIAS APK_SIGNING_KEY_PASSWORD; do
+            test -n "${!name:-}"
+          done
+          key="$RUNNER_TEMP/apexview-update-key.p12"
+          printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
+          chmod 600 keystore.properties
+      - name: Run focused Kotlin regression tests then assemble the new app
+        env:
+          PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/layout-diagnostic/jni
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export PITWALL_BUILT_AT="$(LC_ALL=C date -u '+%b %-d, %H:%M')"
+          flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
+          ./gradlew "${flags[@]}" :app:testDebugUnitTest --tests 'app.apexview.PlanSProgressiveFaultTest' --tests 'app.apexview.PlanSTransitionEvidenceTest' --tests 'app.apexview.PlanRScenarioScheduleTest' --tests 'app.apexview.PlanRNativeFallbackPolicyTest'
+          ./gradlew "${flags[@]}" :app:assembleDebug
+      - name: Verify newly signed APK and byte-identical Rust libraries
+        run: python3 scripts/plan_s_layout_diagnostic.py verify "$RUNNER_TEMP/layout-diagnostic"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-plan-s-player-layout-diagnostic-NOT-RELEASE
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/layout-diagnostic/provenance.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-s-layout-diagnostic-unit-results
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
           retention-days: 14

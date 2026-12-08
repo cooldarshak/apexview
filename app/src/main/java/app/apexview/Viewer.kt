@@ -2604,6 +2604,10 @@ private fun LayoutSheet(app: AppState) {
                     if(PlanRProductionBenchmark.running){
                         PlayerSecondaryButton("Stop Plan R recording"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
                     }else{
+                        // The focused Plan S run must be available from the active
+                        // player, not just the main Settings screen.
+                        PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}
+                        Text("Start with one audible replay feed at 1× in an ordinary Grid or Main + strip layout. Tests 1/4/8 feeds, seeks and a controlled interruption. Run separately on Wi-Fi and mobile data.",style=Type.footnote)
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
                         PlayerSecondaryButton("Run real 1/4/8-feed transition matrix"){PlanRProductionBenchmark.startScenarios(app)}
                         PlayerSecondaryButton("Observe actual live / replay / Cast playback"){PlanRProductionBenchmark.startObservation(app)}
