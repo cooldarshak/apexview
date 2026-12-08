@@ -47,6 +47,7 @@ class ArchiveCompositionStartupTest {
 
     @Test fun coldNativeProofDoesNotCompeteWithAnUnrenderedFallbackOnAnyDevice() {
         assertTrue(deferColdArchiveFallback(true, false, false, false))
+        assertFalse(deferColdArchiveFallback(true, false, false, false, visibleSurvivor = true))
         assertFalse(deferColdArchiveFallback(false, false, false, false))
         assertFalse(deferColdArchiveFallback(true, true, false, false))
         assertFalse(deferColdArchiveFallback(true, false, true, false))

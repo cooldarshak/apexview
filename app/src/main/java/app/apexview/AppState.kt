@@ -4256,14 +4256,13 @@ class AppState(
                 val preview = if (single && !keepHost && finalCount>=2 && !castPlaybackHandedOff &&
                     !castingActive && !castBusy && protectedCompositionHost==null &&
                     observedActiveVideoDecoders==1) {
-                    tiles.firstOrNull { it !in changed && it.audible &&
-                        it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount==1 }
+                    renderedDirectSurvivor(tiles.filter { it !in changed })
                 } else null
                 singleDecoderFallbackTileId = preview?.id
                 if (single && finalCount>=2 && !keepHost) tiles.forEach {
                     if (it !== preview) {
-                        it.feed.player.playWhenReady=false
                         it.feed.setProtectedCompositionVideoRole(false,1,1)
+                        it.feed.player.playWhenReady=preview != null && it !in changed && it.audible && playing
                     }
                 }
                 // Retire the old players before granting their replacements
@@ -4524,9 +4523,10 @@ class AppState(
         // composed input attached on the phone. Cold proof on either form
         // factor must not compete with an unrendered fallback. A visible
         // picture, Cast route and active composition remain untouched.
+        val renderedPreview = renderedDirectSurvivor(selected)
         val deferredColdFallback = app.apexview.tiled.deferColdArchiveFallback(
             settings.nativeRustStitching, retainingPreviousScene,
-            castingActive || castPlaybackHandedOff, host.feed.hasRenderedFirstFrame)
+            castingActive || castPlaybackHandedOff, host.feed.hasRenderedFirstFrame, visibleSurvivor = renderedPreview != null)
         if (deferredColdFallback) {
             singleDecoderFallbackTileId = null
             selected.forEach { it.feed.player.playWhenReady = false }
@@ -4566,7 +4566,8 @@ class AppState(
                                         validateSelection()
                                         app.apexview.tiled.ArchiveStartupClock(
                                             programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
-                                            playbackSpeed, host.feed.hasRenderedFirstFrame &&
+                                            playbackSpeed, (host.feed.hasRenderedFirstFrame ||
+                                                renderedPreview?.feed?.player?.isPlaying == true) &&
                                                 programmeClockFeed.player.isPlaying && playing)
                                     }
                                 }) else null)
@@ -6115,6 +6116,16 @@ class AppState(
     /** Keep ordinary authorized video and the selected programme available
      * when composition fails or needs a genuine incompatible host handoff.
      * Only the actual outstanding decoder (if any) may keep the video role. */
+    private fun renderedDirectSurvivor(candidates: List<Tile>): Tile? {
+        if (protectedCompositionHost != null || observedActiveVideoDecoders != 1 ||
+            compositionReleaseGateOwner != null || castingActive || castPlaybackHandedOff ||
+            externalDisplayActive || externalDisplayRequested || replayClipRunning || replayClipRequested) return null
+        return candidates.singleOrNull { tile ->
+            !tile.protectedCompositionHidden && tile.feed.archiveSceneSession == null &&
+                tile.feed.hasRenderedFirstFrame && tile.feed.activeVideoDecoderCount == 1
+        }
+    }
+
     private fun resumeLocalSingleFallback(selected:List<Tile>,preferred:Tile?=null):Boolean {
         if(settings.decoderMode!=DecoderMode.SINGLE||protectedCompositionHost!=null||
             castingActive||castBusy||castPlaybackHandedOff||externalDisplayActive||externalDisplayRequested||
@@ -6332,12 +6343,11 @@ class AppState(
                 !externalDisplayActive && !externalDisplayRequested &&
                 !replayClipRunning && !replayClipRequested &&
                 protectedCompositionHost == null && observedActiveVideoDecoders == 1)
-                tiles.singleOrNull()?.takeIf { it.contentId == contentId && it.audible &&
-                    it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount == 1 }
+                renderedDirectSurvivor(tiles.filter { it.contentId == contentId })
                 else null
             if (directPreview != null) singleDecoderFallbackTileId = directPreview.id
             if (preparingSingle) tiles.forEach {
-                if (it !== directPreview &&
+                if (it !== directPreview && !(directPreview != null && it.audible) &&
                     (!keepFiniteHost || it !== protectedCompositionHost && it !== protectedCompositionAudioMaster))
                     it.feed.player.playWhenReady = false
             }

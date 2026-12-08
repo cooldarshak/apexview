@@ -3,8 +3,8 @@ package app.apexview.tiled
 /** Preserve an already visible picture. Build 910 proved that a cold,
  * unrendered phone fallback also competes with Rust proof/decoder ownership. */
 internal fun deferColdArchiveFallback(nativeRequested: Boolean,
-                                      replacing: Boolean, casting: Boolean, rendered: Boolean): Boolean =
-    nativeRequested && !replacing && !casting && !rendered
+                                      replacing: Boolean, casting: Boolean, rendered: Boolean, visibleSurvivor: Boolean = false): Boolean =
+    nativeRequested && !replacing && !casting && !rendered && !visibleSurvivor
 
 /** A visible, advancing fallback can cover one current-segment warmup.
  * Cold starts and existing composition/Cast owners never do speculative work.

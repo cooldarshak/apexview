@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T continuity during clear replay preparation, December 8
+
+The only selected direct decoder with a rendered frame may continue showing its camera during a feed change, including when a different tile owns programme audio. A superseded tile or a player in a decoder-release handoff is ineligible. The clear archive preflight now checks this surviving picture when deciding whether to suppress cold fallback and samples the moving programme playhead. The test covers a cold prospective host with a visible survivor. Same-device camera identity, freeze duration and clock continuity still need comparison.
+
 ## Plan T picker measurements, December 8
 
 Opt-in diagnostics give each applied picker selection, tile replacement or removal, and scripted selection an ID. For local clear multiview, the result records the first of two advancing compositor-timestamped frames from the requested atlas and the longest gap between qualified timestamps. Missing timestamps can enlarge this gap. Camera pixels and physical freezes still require marked footage or a phone recording. The direct path records offer and player preparation separately from the codec callback. The diagnostics panel retains the latest playback action error. No handset timing improvement is claimed from this instrumentation.
