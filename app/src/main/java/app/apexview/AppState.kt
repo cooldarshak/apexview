@@ -92,9 +92,26 @@ class AppState(
     private var protectedCompositionAudioMaster: Tile? = null
     private var nativeArchiveTiles by mutableStateOf<List<Tile>>(emptyList())
     private data class ProtectedRollingScene(
-        val sourceLabels: List<String>,
-        val layout: app.apexview.tiled.ProtectedHevcSceneGeometry.Layout
-    )
+        val descriptor: app.apexview.scene.InstalledAtlasDescriptor,
+        val layout: app.apexview.tiled.ProtectedHevcSceneGeometry.Layout,
+    ) {
+        val sourceLabels: List<String> get() = descriptor.sourceLabels
+    }
+
+    private fun installedRollingScene(
+        host: FeedPlayer,
+        labels: List<String>,
+        layout: app.apexview.tiled.ProtectedHevcSceneGeometry.Layout,
+    ): ProtectedRollingScene {
+        val geometry = layout.geometry
+        return ProtectedRollingScene(app.apexview.scene.InstalledAtlasDescriptor(
+            host, labels, layout.atlasWidth, layout.atlasHeight, layout.codedWidth, layout.codedHeight,
+            geometry.atlasColumns, geometry.codedWidth, geometry.codedHeight,
+            geometry.displayWidth, geometry.displayHeight,
+            geometry.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
+            layout.frameRate,
+        ), layout)
+    }
     private var protectedRollingScene by mutableStateOf<ProtectedRollingScene?>(null)
     val protectedRollingSceneActive: Boolean
         get() = protectedRollingScene != null && protectedCompositionHost != null
@@ -2324,46 +2341,29 @@ class AppState(
         }
         message = reason
     }
+    internal fun installedAtlasFor(host: FeedPlayer): app.apexview.scene.InstalledAtlasDescriptor? =
+        if (protectedRollingSceneActive) protectedRollingScene?.descriptor?.takeIf { it.owner === host }
+        else host.installedArchiveAtlas
+
     fun videoScene(width: Float, height: Float): app.apexview.scene.VideoScene? {
-        val rolling = protectedRollingScene
-        if (protectedRollingSceneActive && rolling != null && width > 0f && height > 0f) {
-            val labels = rolling.sourceLabels
-            val geometry = rolling.layout.geometry
-            val windows = (if (inPip) listOfNotNull(pipTile()) else tiles).mapNotNull { tile ->
-                val sourceIndex = labels.indexOf(tile.feed.sourceStream.profileLabel)
-                if (sourceIndex < 0 || tile.w <= 0f || tile.h <= 0f) null
-                else if (inPip) app.apexview.scene.VideoWindow(
-                    tile.id, sourceIndex, 0f, 0f, width, height, tile.z)
-                else app.apexview.scene.VideoWindow(
-                    tile.id, sourceIndex, tile.x, tile.y, tile.w, tile.h, tile.z)
-            }
-            require(windows.isNotEmpty() &&
-                windows.map { it.source }.distinct().size == windows.size) {
-                "Protected scene window mapping lost its source identity"
-            }
-            return app.apexview.scene.VideoScene(
-                width, height, rolling.layout.atlasWidth, rolling.layout.atlasHeight,
-                labels.size, windows, geometry.atlasColumns, geometry.codedWidth,
-                geometry.codedHeight, geometry.displayWidth, geometry.displayHeight,
-                geometry.mixedSourceRects.map {
-                    app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height)
-                }, rolling.layout.frameRate
-            )
+        val host = protectedRollingScenePlayer ?: singleDecoderScenePlayer ?: return null
+        return installedAtlasFor(host)?.let { videoScene(width, height, it) }
+    }
+
+    internal fun videoScene(
+        width: Float, height: Float, atlas: app.apexview.scene.InstalledAtlasDescriptor,
+    ): app.apexview.scene.VideoScene? {
+        if (atlas.sourceLabels.isEmpty() || width <= 0f || height <= 0f) return null
+        val windows = (if (inPip) listOfNotNull(pipTile()) else tiles).mapNotNull { tile ->
+            val source = atlas.sourceLabels.indexOf(tile.feed.sourceStream.profileLabel)
+            if (source < 0 || tile.w <= 0f || tile.h <= 0f) null
+            else if (inPip) app.apexview.scene.VideoWindow(tile.id, source, 0f, 0f, width, height, tile.z)
+            else app.apexview.scene.VideoWindow(tile.id, source, tile.x, tile.y, tile.w, tile.h, tile.z)
         }
-        val host = singleDecoderScenePlayer ?: return null
-        val session = host.archiveSceneSession ?: return null
-        val labels = host.archiveSceneLabels
-        if (labels.isEmpty() || width <= 0 || height <= 0) return null
-        return app.apexview.scene.VideoScene(width, height, host.archiveSceneWidth, host.archiveSceneHeight, labels.size,
-            (if (inPip) listOfNotNull(pipTile()) else tiles).mapNotNull { tile ->
-                val source = labels.indexOf(tile.feed.sourceStream.profileLabel)
-                if (source < 0 || tile.w <= 0 || tile.h <= 0) null else if (inPip)
-                    app.apexview.scene.VideoWindow(tile.id, source, 0f, 0f, width, height, tile.z)
-                else app.apexview.scene.VideoWindow(tile.id, source, tile.x, tile.y, tile.w, tile.h, tile.z)
-            }, session.atlasColumns, session.sourceCodedWidth, session.sourceCodedHeight,
-            session.sourceDisplayWidth, session.sourceDisplayHeight,
-            session.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
-            session.frameRate)
+        if (protectedRollingSceneActive) require(
+            windows.isNotEmpty() && windows.map { it.source }.distinct().size == windows.size
+        ) { "Protected scene window mapping lost its source identity" }
+        return atlas.scene(width, height, windows)
     }
     private fun logStitchingEngine(path: NativeStitchingSelection.Path) {
         // A production candidate is not yet a published Rust fragment.
@@ -5161,7 +5161,7 @@ class AppState(
                         // This state is the final activation signal, including
                         // after orientation changes and repeated seek/restarts.
                         recordProtectedRenditions(labels, window.sourceGeometry)
-                        protectedRollingScene = ProtectedRollingScene(labels.toList(), scene)
+                        protectedRollingScene = installedRollingScene(host.feed, labels, scene)
                         singleDecoderFallbackTileId=null
                         if (finiteTransitionRetired) applyCaptionPreference()
                         android.util.Log.i("ApexviewSingleDecoder",
@@ -5277,7 +5277,7 @@ class AppState(
                         rollingPublication.published(requireNotNull(outputVersion))
                         recordProtectedRenditions(labels, updated.sourceGeometry)
                         if (protectedRollingScene?.layout != nextLayout) {
-                            protectedRollingScene = ProtectedRollingScene(labels.toList(), nextLayout)
+                            protectedRollingScene = installedRollingScene(host.feed, labels, nextLayout)
                             android.util.Log.i("ApexviewSingleDecoder",
                                 "F1_PROTECTED_SCENE_GEOMETRY_CHANGED atlas=" +
                                 nextLayout.atlasWidth + "x" + nextLayout.atlasHeight +
@@ -5615,7 +5615,7 @@ class AppState(
                                 showProtectedCompositionPresentation(host, selectedTiles, audioTile, sceneLayout = true)
                                 check(protectedCompositionHost===host)
                                 recordProtectedRenditions(labels,outputWindow.sourceGeometry)
-                                protectedRollingScene = ProtectedRollingScene(labels.toList(), layout)
+                                protectedRollingScene = installedRollingScene(host.feed, labels, layout)
                                 singleDecoderFallbackTileId=null
                                 archiveCompositionStarting=false
                                 composedPlaybackStarted=true
@@ -5636,7 +5636,7 @@ class AppState(
                             publication.published(requireNotNull(latestOutputVersion))
                             recordProtectedRenditions(labels, outputWindow.sourceGeometry)
                             if (protectedRollingScene?.layout != layout) {
-                                protectedRollingScene = ProtectedRollingScene(labels.toList(), layout)
+                                protectedRollingScene = installedRollingScene(host.feed, labels, layout)
                                 android.util.Log.i("ApexviewSingleDecoder",
                                     "F1_LIVE_SCENE_GEOMETRY_CHANGED atlas=${layout.atlasWidth}x${layout.atlasHeight} " +
                                     "sourceCrops=${layout.geometry.mixedSourceRects.size}")

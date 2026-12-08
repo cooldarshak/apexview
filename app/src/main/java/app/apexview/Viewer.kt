@@ -1383,11 +1383,12 @@ internal fun PlaybackVideoCanvas(
 ) {
     // Independently invalidated nested Compose scopes must not adopt a new owner.
     if (captureOverlay != null && (privateSession == null || app.bakedCastSession !== privateSession)) return
-    val scene = app.videoScene(width, height)
-    val host = app.singleDecoderScenePlayer ?: app.protectedRollingScenePlayer
+    val host = app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer
+    val atlas = host?.let(app::installedAtlasFor)
+    val scene = atlas?.let { app.videoScene(width, height, it) }
     // A private clear presentation must never fall through to ordinary or
     // protected source-player rendering when the composed archive changes.
-    if (captureOverlay != null && (host?.archiveSceneSession == null || app.protectedRollingSceneActive)) {
+    if (captureOverlay != null && (atlas == null || app.protectedRollingSceneActive)) {
         LaunchedEffect(privateSession) {
             if (app.bakedCastSession === privateSession) privateSession?.captureFailed("Authorized clear scene changed")
         }
@@ -1436,13 +1437,14 @@ internal fun PlaybackVideoCanvas(
         // This must happen as soon as the composed scene activates, not after
         // a later user interaction. It also provides direct evidence that the
         // decoded atlas is routed into the full-canvas compositor.
-        LaunchedEffect(host, scene.sources, scene.atlasWidth, scene.atlasHeight,
+        LaunchedEffect(host, scene.atlasGeneration, scene.sources, scene.atlasWidth, scene.atlasHeight,
             app.protectedRollingSceneActive, independentClearSurface, windowCaptureRequired) {
             val renderer = if (app.protectedRollingSceneActive || independentClearSurface)
                 "SurfaceView" else "TextureView"
             android.util.Log.i("ApexviewSingleDecoder",
                 "F1_SCENE_UI_BOUND outputCanvas=${width.toInt()}x${height.toInt()} " +
                     "atlas=${scene.atlasWidth}x${scene.atlasHeight} " +
+                    "generation=${scene.atlasGeneration} codedAtlas=${atlas?.codedWidth}x${atlas?.codedHeight} " +
                     "sources=${scene.sources} windows=${scene.windows.size} " +
                     "backend=${if (app.protectedRollingSceneActive) "ROLLING_PROTECTED" else "CLEAR_ARCHIVE"} " +
                     "renderer=$renderer clearSurfaceAB=$independentClearSurface " +

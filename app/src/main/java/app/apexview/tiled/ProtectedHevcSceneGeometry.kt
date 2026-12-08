@@ -10,7 +10,9 @@ internal object ProtectedHevcSceneGeometry {
         val atlasWidth: Int,
         val atlasHeight: Int,
         val geometry: ProtectedHevcLiveComposition.SourceGeometry,
-        val frameRate: Double
+        val frameRate: Double,
+        val codedWidth: Int = atlasWidth,
+        val codedHeight: Int = atlasHeight,
     )
 
     fun fromWindow(window: ProtectedHevcLiveComposition.OutputWindow, feeds: Int,
@@ -58,7 +60,8 @@ internal object ProtectedHevcSceneGeometry {
         require(fps.isFinite() && fps in 1.0..120.0) {
             "Protected frame rate is invalid"
         }
-        return Layout(width, height, source, fps)
+        val atlasSps = requireNotNull(track.hevcConfiguration).sps.single()
+        return Layout(width, height, source, fps, atlasSps.width, atlasSps.height)
     }
 
     /** Equal-quality feeds use one selected HEVC source tile each. */

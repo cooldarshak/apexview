@@ -265,7 +265,22 @@ class FeedPlayer(
     private lateinit var originalMediaItem: MediaItem
     private lateinit var drmManager: DefaultDrmSessionManager
     private var protectedLiveDashSource: ProtectedHevcLiveDashSource? = null
+    internal var installedArchiveAtlas by mutableStateOf<app.apexview.scene.InstalledAtlasDescriptor?>(null)
+        private set
     private var archiveVodSession: HevcArchiveVodSession? = null
+        set(value) {
+            field = value
+            if (value == null) installedArchiveAtlas = null
+        }
+
+    private fun archiveAtlasDescriptor(session: HevcArchiveVodSession) =
+        app.apexview.scene.InstalledAtlasDescriptor(
+            this, session.sourceLabels, session.width, session.height, session.codedWidth,
+            session.codedHeight, session.atlasColumns, session.sourceCodedWidth,
+            session.sourceCodedHeight, session.sourceDisplayWidth, session.sourceDisplayHeight,
+            session.mixedSourceRects.map { app.apexview.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
+            session.frameRate,
+        )
     private var archiveSelectedAudioUri: Uri? = null
     private var archiveAudioChildren: List<Uri> = emptyList()
     private var archiveCaptionChildren: Map<String, Int> = emptyMap()
@@ -1492,6 +1507,7 @@ class FeedPlayer(
             session.startupStage("HOST_EXACT_INSTALLED_SOURCE_REUSED")
             return
         }
+        val candidateAtlas = archiveAtlasDescriptor(session)
         val audioUri = requireNotNull(session.audioUris[programme] ?: session.audioUri.takeIf { programme == session.clockLabel }) {
             "Archive native audio was not validated"
         }
@@ -1606,6 +1622,7 @@ class FeedPlayer(
                 archiveVodSession != null || protectedLiveDashSource != null
             throw failure
         }
+        installedArchiveAtlas = candidateAtlas
         // Media3's loader/source replacement must precede retiring old CMAF bytes.
         try {
             if (previousArchive !== session) previousArchive?.close()
@@ -2034,6 +2051,7 @@ class FeedPlayer(
     internal fun installOfflinePlanJArchive(session:HevcArchiveVodSession){
         check(BuildConfig.DEBUG&&offlineHudProof&&sourceStream.licenseUrl==null&&player.mediaItemCount==0&&archiveVodSession==null)
         check(sourceStream.profileLabel in session.sourceLabels&&session.audioUri==null&&session.audioUris.isEmpty())
+        val candidateAtlas = archiveAtlasDescriptor(session)
         archiveVodSession=session
         outputCadence.composedSingle=session.sourceLabels.size>1
         parkedForArchive=false
@@ -2050,6 +2068,7 @@ class FeedPlayer(
         player.playWhenReady=true
         player.prepare()
         updateMemoryOwner()
+        installedArchiveAtlas = candidateAtlas
     }
 
     internal fun publishOfflineHudProofVisual(statusText: String, errorText: String? = null, waiting: Boolean = false) {

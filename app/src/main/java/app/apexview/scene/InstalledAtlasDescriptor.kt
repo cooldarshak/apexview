@@ -1,0 +1,34 @@
+package app.apexview.scene
+
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
+
+/** Source geometry published after the host installs an atlas. Window layout is independent. */
+internal class InstalledAtlasDescriptor(
+    val owner: Any,
+    labels: List<String>,
+    val displayWidth: Int,
+    val displayHeight: Int,
+    val codedWidth: Int,
+    val codedHeight: Int,
+    val columns: Int,
+    val sourceCodedWidth: Int,
+    val sourceCodedHeight: Int,
+    val sourceDisplayWidth: Int,
+    val sourceDisplayHeight: Int,
+    rects: List<VideoSourceRect>,
+    val frameRate: Double,
+) {
+    val generation: Long = nextGeneration.incrementAndGet()
+    val sourceLabels: List<String> = Collections.unmodifiableList(ArrayList(labels))
+    val sourceRects: List<VideoSourceRect> = Collections.unmodifiableList(ArrayList(rects))
+
+    fun scene(width: Float, height: Float, windows: List<VideoWindow>): VideoScene =
+        VideoScene(width, height, displayWidth, displayHeight, sourceLabels.size, windows,
+            columns, sourceCodedWidth, sourceCodedHeight, sourceDisplayWidth, sourceDisplayHeight,
+            sourceRects, frameRate, atlasGeneration = generation)
+
+    private companion object {
+        val nextGeneration = AtomicLong()
+    }
+}

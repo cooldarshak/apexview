@@ -13,7 +13,8 @@ data class VideoScene(val width: Float, val height: Float, val atlasWidth: Int,
                       val sourceCodedHeight: Int = atlasHeight, val sourceDisplayWidth: Int = sourceCodedWidth,
                       val sourceDisplayHeight: Int = sourceCodedHeight,
                       val sourceRects: List<VideoSourceRect> = emptyList(),
-                      val sourceFrameRate: Double = 0.0) {
+                      val sourceFrameRate: Double = 0.0,
+                      val atlasGeneration: Long = 0L) {
     /**
      * Only encoded picture geometry changes require a newly latched codec frame.
      * Drag/resize/layout/popup changes affect GL quads, not the decoded atlas.
