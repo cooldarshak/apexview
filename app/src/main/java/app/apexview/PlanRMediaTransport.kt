@@ -19,6 +19,7 @@ import com.google.android.gms.tasks.Tasks
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import org.chromium.net.CronetProvider
 import org.chromium.net.CronetEngine
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -35,7 +36,7 @@ internal object PlanRMediaTransport {
     @Volatile private var context:Context?=null
     fun configure(value:Context?){if(value!=null)context=value.applicationContext}
     fun context()=context
-    private class Marker(val connections:PlanSConnectionEvents?=null){
+    private class Marker(val connections:PlanSConnectionEvents?=null, val sample:PlanVTransportAttempt.Request?=null){
         @Volatile var protocol="unknown"
         @Volatile var fallback=false
         @Volatile var callCancelled=false
@@ -71,6 +72,8 @@ internal object PlanRMediaTransport {
             ordinaryPools = OrdinaryPools()
             if (poolScope != null) {
                 old.retire()
+                comparedPools?.second?.retire()
+                comparedPools = null
                 retireNative()
                 retireHttp3()
             }
@@ -79,6 +82,38 @@ internal object PlanRMediaTransport {
         return ordinaryPools
     }
     fun refreshScope() { scopedPools() }
+    private data class MetadataScope(val network: Long, val authorization: Long, val trial: Long?)
+    /** Only perform this check at an optional metadata lookup/publication boundary. */
+    fun metadataCacheScope(): Any? {
+        val network = runCatching { context?.getSystemService(ConnectivityManager::class.java)
+            ?.activeNetwork?.networkHandle }.getOrNull() ?: return null
+        if (network == 0L) return null
+        return MetadataScope(network, authorizationEpoch.get(), PlanRProduction.current?.id)
+    }
+
+    private var comparedPools: Pair<PlanRProduction.Trial, OrdinaryPools>? = null
+
+    /** Each comparison gets a new cold application pool. Ordinary playback retains its own pool. */
+    @Synchronized fun beginComparison(owner: PlanRProduction.Trial) {
+        check(owner.comparison != null && PlanRProduction.current === owner)
+        scopedPools()
+        retireComparison()
+        comparedPools = owner to OrdinaryPools()
+    }
+
+    @Synchronized fun retireComparison() {
+        comparedPools?.second?.retire()
+        comparedPools = null
+        retireNative()
+        retireHttp3()
+    }
+
+    @Synchronized private fun poolsFor(trial: PlanRProduction.Trial?): OrdinaryPools {
+        val normal = scopedPools()
+        if (trial?.comparison == null) return normal
+        return comparedPools?.takeIf { it.first === trial }?.second
+            ?: throw IOException("Transport comparison retired")
+    }
     private fun client(protocols:List<Protocol>)=OkHttpClient.Builder()
         .protocols(protocols).connectTimeout(8,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
         .connectionPool(okhttp3.ConnectionPool(3,30,TimeUnit.SECONDS))
@@ -89,11 +124,17 @@ internal object PlanRMediaTransport {
             if(events!=null)marker?.connectionEventsObserved=true
             if(events==null)okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
                 override fun callFailed(call: Call, ioe: java.io.IOException) { marker?.callCancelled = call.isCanceled() }
-                override fun dnsStart(call:Call,domainName:String)=events.dnsStarted()
-                override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy)=events.connectStarted()
-                override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?)=events.connectCompleted()
-                override fun secureConnectEnd(call:Call,handshake:okhttp3.Handshake?){if(handshake!=null)events.tlsCompleted()}
-                override fun connectionAcquired(call:Call,connection:okhttp3.Connection)=events.acquired()
+                override fun dnsStart(call:Call,domainName:String){ events.dnsStarted(); marker?.sample?.dnsStartNs=SystemClock.elapsedRealtimeNanos() }
+                override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<java.net.InetAddress>){marker?.sample?.dnsEndNs=SystemClock.elapsedRealtimeNanos()}
+                override fun secureConnectStart(call:Call){marker?.sample?.tlsStartNs=SystemClock.elapsedRealtimeNanos()}
+                override fun responseHeadersEnd(call:Call,response:okhttp3.Response){marker?.sample?.headersNs=SystemClock.elapsedRealtimeNanos()}
+                override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy){events.connectStarted();marker?.sample?.connectStartNs=SystemClock.elapsedRealtimeNanos()}
+                override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?){events.connectCompleted();marker?.sample?.connectEndNs=SystemClock.elapsedRealtimeNanos()}
+                override fun secureConnectEnd(call:Call,handshake:okhttp3.Handshake?){if(handshake!=null){events.tlsCompleted();marker?.sample?.tlsEndNs=SystemClock.elapsedRealtimeNanos()}}
+                override fun connectionAcquired(call:Call,connection:okhttp3.Connection){
+                    events.acquired()
+                    marker?.sample?.let { it.acquiredConnectionWithoutConnect = it.connectStartNs == 0L }
+                }
             }
         }
         .addNetworkInterceptor{chain->
@@ -106,7 +147,7 @@ internal object PlanRMediaTransport {
             response
         }.build()
 
-    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService){
+    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService,val comparison:PlanVTransportAttempt?){
         var readers=0
         var retiring=false
     }
@@ -117,20 +158,33 @@ internal object PlanRMediaTransport {
     fun prepareHttp3(value:Context):Boolean{
         configure(value)
         val scoped = scopedPools()
+        val trial = PlanRProduction.current
         synchronized(lock){if(provider!=null)return true}
+        fun engine(): CronetEngine? {
+            val comparison = trial?.comparison ?: return CronetUtil.buildCronetEngine(value.applicationContext)
+            // Matched native provider for the H2 control and H3 candidate. The Java fallback is ineligible.
+            val eligible = CronetProvider.getAllProviders(value.applicationContext)
+                .filter { it.isEnabled && it.name != CronetProvider.PROVIDER_NAME_FALLBACK }
+                .sortedWith(compareBy({ it.name }, { it.version }))
+            return eligible.firstOrNull()?.createBuilder()?.enableHttp2(true)
+                ?.enableQuic(comparison.arm == PlanVTransportArm.CRONET_H3)?.build()
+        }
         val built=runCatching{
-            CronetUtil.buildCronetEngine(value.applicationContext) ?: run {
+            engine() ?: run {
                 Tasks.await(CronetProviderInstaller.installProvider(value.applicationContext),20,TimeUnit.SECONDS)
-                CronetUtil.buildCronetEngine(value.applicationContext)
+                engine()
             }
         }.getOrNull()?:return false
-        val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}})
+        val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}},trial?.comparison)
         // Compare before taking the provider lock: scope retirement takes
         // the transport monitor then the provider lock, never the reverse.
         synchronized(this) {
             val sameScope = scopedPools() === scoped
             synchronized(lock){
-                if(sameScope&&provider==null&&PlanRProduction.mode==PlanRProductionProfile.HTTP3){provider=created;return true}
+                if(sameScope && provider==null && trial != null && PlanRProduction.current===trial &&
+                        trial.transportProfile==PlanRProductionProfile.HTTP3){
+                        provider=created;trial.comparison?.providerVersion=built.versionString;return true
+                    }
             }
         }
         dispose(created)
@@ -144,10 +198,11 @@ internal object PlanRMediaTransport {
     }
     @Synchronized fun retireNative(){NativePlanRMediaSource.retire()}
     @Synchronized fun prepareNative(profile:PlanRProductionProfile):Boolean{
-        if(profile.rustProtocol==0||PlanRProduction.mode!=profile)return false
+        val trial=PlanRProduction.current
+        if(profile.rustProtocol==0||trial?.transportProfile!=profile)return false
         val scoped = scopedPools()
         val ready=NativePlanRMediaSource.prepare(profile.rustProtocol)
-        if(scopedPools() !== scoped || PlanRProduction.mode!=profile){NativePlanRMediaSource.retire();return false}
+        if(scopedPools() !== scoped || PlanRProduction.current!==trial){NativePlanRMediaSource.retire();return false}
         return ready
     }
     fun retireHttp3(){
@@ -158,7 +213,9 @@ internal object PlanRMediaTransport {
         }
         disposeNow?.let(::dispose)
     }
-    private fun acquire():Provider?=synchronized(lock){provider?.also{it.readers++}}
+    private fun acquire(trial: PlanRProduction.Trial?):Provider?=synchronized(lock){
+        provider?.takeIf { it.comparison===trial?.comparison }?.also{it.readers++}
+    }
     private fun release(value:Provider){
         val disposeNow=synchronized(lock){
             check(value.readers>0);value.readers--;value.retiring&&value.readers==0
@@ -217,24 +274,30 @@ internal object PlanRMediaTransport {
             check(source==null)
             lastResponseCode = -1
             trial=session.trial()
-            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
-            val profile=trial?.profile?:PlanRProductionProfile.STANDARD
-            val pools = scopedPools()
+            val request=trial?.comparison?.issue(SystemClock.elapsedRealtimeNanos(),dataSpec.uri.toString(), dataSpec.uri.lastPathSegment,
+                dataSpec.httpMethodString, dataSpec.position, dataSpec.length)
+            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null,request);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
+            val profile=trial?.transportProfile?:PlanRProductionProfile.STANDARD
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
                 (dataSpec.httpMethod==DataSpec.HTTP_METHOD_GET||dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
             trial?.opened()
             // Use the observed ordinary HTTP pool for an eligible admission
             // fallback. Keep route fallback distinct from negotiated protocol.
+            lateinit var pools: OrdinaryPools
             fun observedOrdinary():DataSource {
                 val requestMarker=marker
-                val calls=Call.Factory{request->pools.http2.newCall(request.newBuilder()
+                requestMarker.sample?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
+                val pool=pools.http2
+                val calls=Call.Factory{request->pool.newCall(request.newBuilder()
                     .tag(Marker::class.java,requestMarker).build())}
                 return OkHttpDataSource.Factory(calls).setUserAgent(userAgent)
                     .setDefaultRequestProperties(headers).createDataSource()
             }
             try{
+                pools=poolsFor(trial)
                 val selected=if(eligible)when(profile){
                     PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2->{
+                        request?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
                         val selectedClient=if(profile==PlanRProductionProfile.HTTP1)pools.http1 else pools.http2
                         val requestMarker=marker
                         val calls=Call.Factory{request->selectedClient.newCall(request.newBuilder().tag(Marker::class.java,requestMarker).build())}
@@ -242,20 +305,26 @@ internal object PlanRMediaTransport {
                     }
                     PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->{
                         if(!NativePlanRMediaSource.eligible(dataSpec,profile.rustProtocol)){
-                            marker.fallback=true;observedOrdinary()
+                            marker.fallback=true;request?.fallback="INELIGIBLE_NATIVE";observedOrdinary()
                         }else{
                             val requestMarker=marker
                             val requestTrial=trial
+                            request?.let { it.provider="RUST_REQWEST";it.actualProviderVersion="0.12.28" }
                             NativePlanRMediaSource(profile.rustProtocol,userAgent,headers,
-                                onFailure={reason->requestTrial?.nativeTransportFailure(reason)}){actual->requestMarker.protocol=actual}
+                                onFailure={reason->requestTrial?.nativeTransportFailure(reason)},
+                                onNativeOpenTiming={admission,headersWait->
+                                    requestMarker.sample?.nativeAdmissionNs=admission
+                                    requestMarker.sample?.nativeHeadersWaitNs=headersWait
+                                }){actual->requestMarker.protocol=actual}
                         }
                     }
                     PlanRProductionProfile.HTTP3->{
-                        val owner=acquire()
-                        if(owner==null){marker.fallback=true;observedOrdinary()}else{
+                        val owner=acquire(trial)
+                        if(owner==null){marker.fallback=true;request?.fallback="CRONET_UNAVAILABLE";observedOrdinary()}else{
+                            request?.let { it.provider="CRONET";it.actualProviderVersion=owner.engine.versionString }
                             provider=owner
                             val requestMarker=marker
-                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty()},owner.callbacks)
+                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty();requestMarker.sample?.headersNs=SystemClock.elapsedRealtimeNanos()},owner.callbacks)
                                 .setUserAgent(userAgent).setDefaultRequestProperties(headers)
                                 .setConnectionTimeoutMs(8_000).setReadTimeoutMs(8_000).createDataSource()
                         }
@@ -267,7 +336,7 @@ internal object PlanRMediaTransport {
                         observedOrdinary()
                     }
                 }else{
-                    if(profile.transportTrial)marker.fallback=true
+                    if(profile.transportTrial || trial?.comparison!=null){marker.fallback=true;request?.fallback="INELIGIBLE_REQUEST"}
                     baseline.createDataSource()
                 }
                 source=selected
@@ -277,6 +346,7 @@ internal object PlanRMediaTransport {
                     // No fallback for TLS, HTTP authorization, redirects, range
                     // validation, partial transfer or cancellation failures.
                     check(selected is NativePlanRMediaSource && PlanRProduction.canUseNativeAdmissionFallback(admission.code))
+                    request?.fallback="NATIVE_ADMISSION_${admission.code}"
                     trial?.nativeAdmissionFailure(admission.code)
                     selected.close()
                     source=null
@@ -286,6 +356,13 @@ internal object PlanRMediaTransport {
                     source=ordinary
                     listeners.forEach(ordinary::addTransferListener)
                     ordinary.open(dataSpec)
+                }
+                request?.let {
+                    it.openEndNs=SystemClock.elapsedRealtimeNanos()
+                    val actual=source
+                    val validators=actual?.responseHeaders.orEmpty().entries.filter { header -> header.key.equals("ETag",true) }
+                        .flatMap { header -> header.value }
+                    trial?.comparison?.response(it,actual?.uri?.toString(),validators)
                 }
                 lastResponseCode = planRResponseCode()
                 return expected
@@ -299,7 +376,16 @@ internal object PlanRMediaTransport {
         override fun read(buffer:ByteArray,offset:Int,length:Int):Int{
             try{
                 val count=checkNotNull(source).read(buffer,offset,length)
-                if(count>0){if(first<0)first=SystemClock.elapsedRealtime()-started;bytes+=count}
+                if(count>0){
+                    if(first<0)first=SystemClock.elapsedRealtime()-started
+                    marker.sample?.let { sample ->
+                        val now=SystemClock.elapsedRealtimeNanos()
+                        if(sample.firstReadNs==0L)sample.firstReadNs=now
+                        sample.lastReadNs=now
+                        trial?.comparison?.transferred?.addAndGet(count.toLong())
+                    }
+                    bytes+=count
+                }
                 else if(count==C.RESULT_END_OF_INPUT)eof=true
                 return count
             }catch(error:Exception){recordFailure(error);throw error}
@@ -332,7 +418,11 @@ internal object PlanRMediaTransport {
                 if (!responseRecorded) {
                 responseRecorded=true
                 val reason = if (marker.callCancelled && failureKind != "SOCKET_TIMEOUT") "CANCELLED_CALL" else failureKind
-                observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback,reason)
+                marker.sample?.let { request ->
+                        observed?.comparison?.finish(request,marker.protocol,bytes,lastResponseCode,
+                            if(failed)reason else if(complete)"COMPLETE" else "PARTIAL",expected,SystemClock.elapsedRealtimeNanos())
+                    }
+                    observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback,reason)
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()

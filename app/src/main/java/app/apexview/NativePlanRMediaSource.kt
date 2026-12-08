@@ -28,6 +28,7 @@ internal class NativeMediaAdmissionException(val code:Long):IOException(
 internal class NativePlanRMediaSource(
     private val mode:Int,private val userAgent:String,private val defaults:Map<String,String>,
     private val onFailure:(String)->Unit={},
+    private val onNativeOpenTiming: ((Long,Long)->Unit)? = null,
     private val onProtocol:(String)->Unit
 ):BaseDataSource(true),PlanRHttpStatus {
     companion object{
@@ -125,7 +126,13 @@ internal class NativePlanRMediaSource(
                     if(count !in 0..256)throw IOException("Native media header count")
                     val h=linkedMapOf<String,MutableList<String>>()
                     repeat(count){val key=field();h.getOrPut(key){mutableListOf()}.add(field())}
-                    if(input.available()!=0)throw IOException("Native media trailing metadata")
+                    if(input.available()==16){
+                    val headersWait=input.readLong()
+                    val admission=input.readLong()
+                    if(headersWait<0 || admission<0)throw IOException("Invalid native media timing")
+                    onNativeOpenTiming?.invoke(admission,headersWait)
+                }
+                if(input.available()!=0)throw IOException("Native media trailing metadata")
                     headers=h
                     size
                 }

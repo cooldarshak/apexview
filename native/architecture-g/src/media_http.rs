@@ -192,7 +192,9 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
     // reqwest 0.12.28 constructs its read-timeout Sleep in send(),
     // before the returned future is polled. Defer construction into the
     // Tokio runtime: calling send() on the JNI loader thread panics.
+    let send_started = Instant::now();
     let response=interruptible(async move {request.send().await},cancelled)?;
+    let headers_wait_ns = i64::try_from(send_started.elapsed().as_nanos()).unwrap_or(i64::MAX);
     let status=response.status().as_u16();
     let remaining=if head{Some(0)}else{strict_range(&response,start,length)?};
     let mut metadata=Vec::new();
@@ -204,6 +206,8 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
     if count>256{return Err(INVALID);}
     metadata.extend_from_slice(&(count as u32).to_be_bytes());
     for (name,value) in response.headers(){append(&mut metadata,name.as_str().as_bytes())?;append(&mut metadata,value.as_bytes())?;}
+    // Optional fixed timing suffix consumed by the matching Android adapter. All durations are monotonic.
+    metadata.extend_from_slice(&headers_wait_ns.to_be_bytes());
     Ok(Body{response,metadata,pending:Vec::new(),offset:0,remaining})
 }
 // A reserved slot must retire even on unwind, early validation failure,
@@ -238,9 +242,12 @@ fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Clie
 }
 pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,mut cancelled:impl FnMut()->bool)->Result<i64>{
     if start<0||length==0||length< -1{return Err(INVALID);}
+    let admission_started = Instant::now();
     let (mut reservation,client)=reserve(mode,&mut cancelled)?;
-    let response=catch_unwind(AssertUnwindSafe(||make_body(client,mode,packet,head,start as u64,
+    let admission_ns = i64::try_from(admission_started.elapsed().as_nanos()).unwrap_or(i64::MAX);
+    let mut response=catch_unwind(AssertUnwindSafe(||make_body(client,mode,packet,head,start as u64,
         u64::try_from(length).ok(),&mut cancelled))).map_err(|_|PANIC)??;
+    response.metadata.extend_from_slice(&admission_ns.to_be_bytes());
     if cancelled(){return Err(CANCELLED);}
     {
         let mut s=state().lock().map_err(|_|IO)?;

@@ -1,0 +1,78 @@
+package app.apexview
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.pow
+
+/** Block is the unit of repetition. Incomplete, fallback, mixed-resource and unmatched rows stay in the report. */
+internal object PlanVTransportComparisonResults {
+    fun compare(rows: JSONArray, config: PlanVTransportConfig): JSONArray {
+        val attempts=(0 until rows.length()).map { rows.getJSONObject(it) }
+        val results=JSONArray()
+        for (reference in config.arms) for (candidate in config.arms.drop(config.arms.indexOf(reference)+1)) {
+            val pairs=JSONArray()
+            val cold=mutableListOf<Long>()
+            val warm=mutableListOf<Long>()
+            val cpu=mutableListOf<Long>()
+            for (block in 0 until config.blocks) {
+                val a=attempts.singleOrNull { it.optInt("block")==block && it.optString("arm")==reference.name }
+                val b=attempts.singleOrNull { it.optInt("block")==block && it.optString("arm")==candidate.name }
+                val pair=JSONObject().put("block",block)
+                val common=when {
+                    a==null || b==null -> "MISSING_ARM"
+                    a.optString("result")!="OBSERVED" || b.optString("result")!="OBSERVED" -> "FAILED_OR_UNAVAILABLE_ARM"
+                    a.optString("route")!=b.optString("route") -> "UNMATCHED_RENDITION_OR_ROUTE"
+                    else -> null
+                }
+                fun diff(phase:String,key:String,list:MutableList<Long>) {
+                    val why=common ?: when {
+                        !a!!.optBoolean("${phase}Qualified") || !b!!.optBoolean("${phase}Qualified") -> "UNQUALIFIED_REQUESTS"
+                        !a.optBoolean("${phase}EntityProof") || !b.optBoolean("${phase}EntityProof") -> "UNVERIFIED_ENTITY_BYTES"
+                        a.optString("${phase}Cohort")!=b.optString("${phase}Cohort") -> "UNMATCHED_RESOURCE_COHORT"
+                        a.optString("${phase}Groups")!=b.optString("${phase}Groups") -> "UNMATCHED_FETCH_OR_CACHE"
+                        else -> null
+                    }
+                    pair.put("${phase}Verdict",why ?: "MATCHED")
+                    if (reference==PlanVTransportArm.STANDARD && candidate==PlanVTransportArm.OKHTTP_H2)
+                        pair.put("${phase}IsIdenticalOkHttpH2Control",why==null &&
+                            a?.optJSONArray("${phase}Protocols")?.toString()=="[\"h2\"]")
+                    if (why==null) {
+                        val delta=b!!.getLong(key)-a!!.getLong(key)
+                        list.add(delta);pair.put("${key}Delta",delta)
+                    }
+                }
+                diff("cold","coldCodecMs",cold)
+                diff("warm","warmCodecMs",warm)
+                diff("steady","cpuMs",cpu)
+                pairs.put(pair)
+            }
+            results.put(JSONObject().put("reference",reference.name).put("candidate",candidate.name)
+                .put("deltaScope","CANDIDATE_MINUS_REFERENCE").put("blocks",pairs)
+                .put("coldCodecMs",distribution(cold)).put("warmCodecMs",distribution(warm))
+                .put("steadyCpuMs",distribution(cpu))
+                .put("releaseDecision","PHYSICAL_PICTURE_AND_RESOURCE_REVIEW_REQUIRED"))
+        }
+        return results
+    }
+
+    /** Distribution-free exact sign interval for a population median, independent blocks only. */
+    fun distribution(values:List<Long>): JSONObject {
+        val sorted=values.sorted()
+        val n=sorted.size
+        val result=JSONObject().put("pairs",n)
+        if (n==0) return result
+        result.put("median", (sorted[(n-1)/2].toDouble()+sorted[n/2].toDouble())/2)
+        var term=0.5.pow(n)
+        var tail=term
+        var rank=-1
+        for (k in 0 until n/2) {
+            if(2*tail>0.05)break
+            rank=k
+            term *= (n-k).toDouble()/(k+1)
+            tail += term
+        }
+        result.put("median95Low", if(rank>=0)sorted[rank] else JSONObject.NULL)
+            .put("median95High", if(rank>=0)sorted[n-1-rank] else JSONObject.NULL)
+        return result
+    }
+}

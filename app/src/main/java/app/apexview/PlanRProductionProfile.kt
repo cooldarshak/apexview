@@ -37,21 +37,26 @@ internal object PlanRProduction {
         private set
     val mode get()=current?.profile?:PlanRProductionProfile.STANDARD
     fun select(profile:PlanRProductionProfile):Trial=Trial(sequence.incrementAndGet(),profile).also{current=it}
+    fun compare(pipeline: PlanRProductionProfile, attempt: PlanVTransportAttempt): Trial {
+        require(pipeline == PlanRProductionProfile.STANDARD || pipeline == PlanRProductionProfile.PROGRESSIVE_NATIVE)
+        return Trial(sequence.incrementAndGet(), pipeline, attempt).also { current = it }
+    }
     fun reset(){current=null}
     /** Experimental networking must be explicitly owned by this media source.
      * Non-transport trials only observe the normal network path. */
     fun mediaTrial(owner:Trial?,selected:Trial?=current):Trial? =
-        selected?.takeIf{!it.profile.transportTrial||it===owner}
+        selected?.takeIf{it.comparison==null && !it.profile.transportTrial || it===owner}
     fun canUseNativeAdmissionFallback(code:Long):Boolean = code == -4L || code == -7L
     val prefetch get()=mode!=PlanRProductionProfile.NO_PREFETCH
     val reuse get()=mode!=PlanRProductionProfile.NO_REUSE
     val earlyInspection get()=mode!=PlanRProductionProfile.NO_EARLY_INSPECTION
 
-    internal class Trial(val id:Long,val profile:PlanRProductionProfile) {
+    internal class Trial(val id:Long,val profile:PlanRProductionProfile,val comparison:PlanVTransportAttempt?=null) {
+        val transportProfile get() = comparison?.arm?.profile ?: profile
         @Volatile var terminalStartupFailure:String?=null
             private set
         fun failStrictHttp3Startup(reason:String):Boolean{
-            if(profile!=PlanRProductionProfile.RUST_HTTP3||
+            if(transportProfile!=PlanRProductionProfile.RUST_HTTP3||
                 reason !in setOf("Native media transport unavailable","Native media timeout"))return false
             terminalStartupFailure=reason
             return true
@@ -161,7 +166,7 @@ internal object PlanRProduction {
                 else->"unknown"
             }
             protocols[actual]=(protocols[actual]?:0L)+1
-            val expected=when(profile){
+            val expected=comparison?.arm?.protocol ?: when(transportProfile){
                 PlanRProductionProfile.HTTP1,PlanRProductionProfile.RUST_HTTP1->"http/1.1"
                 PlanRProductionProfile.HTTP2,PlanRProductionProfile.RUST_HTTP2->"h2"
                 PlanRProductionProfile.HTTP3,PlanRProductionProfile.RUST_HTTP3->"h3"

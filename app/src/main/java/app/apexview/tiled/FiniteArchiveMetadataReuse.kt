@@ -15,7 +15,9 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
                            val initDigest:String,val startUs:Long,val durationUs:Long,val discontinuity:Int)
     private data class PlaylistEntry(val value:HlsPlaylist,val expires:Long,val weight:Int,
                                      var unusedWarmup:Boolean=false)
-    private data class InitEntry(val bytes:ByteArray,val expires:Long,var unusedWarmup:Boolean=false)
+    data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
+    private data class InitEntry(val bytes:ByteArray,val expires:Long,var unusedWarmup:Boolean=false,
+                                 var directProof:DirectInitProof?=null)
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
@@ -31,6 +33,21 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     /** Lifetime totals. Sampling does not lock the cache or identify any source URL. */
     fun lookupTotals(): Map<String, Long> =
         Lookup.entries.associate { it.name to lookups.get(it.ordinal) }
+
+    /** Explicit diagnostic stale-input case. Preserve consumed/ordinary entries, media tickets and playback epochs. */
+    @Synchronized fun discardUnusedPickerWarmups() {
+        val lists=playlists.entries.iterator()
+        while(lists.hasNext())if(lists.next().value.unusedWarmup){
+            lists.remove();count(Lookup.WARMED_PLAYLIST_DISCARDED)
+        }
+        val initializations=inits.entries.iterator()
+        while(initializations.hasNext()){
+            val entry=initializations.next().value
+            if(entry.unusedWarmup){
+                entry.bytes.fill(0);initializations.remove();count(Lookup.WARMED_INIT_DISCARDED)
+            }
+        }
+    }
 
     private var fragmentBytes=0L
     private var mediaEpoch=0L
@@ -81,6 +98,10 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         fun initialization(key:InitKey,speculative:Boolean=false):ByteArray?=owner.initialization(epoch,key,speculative)
         fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean=false)=
             owner.rememberInit(epoch,key,bytes,ttl,warmup)
+        fun directInitProof(key:InitKey, inspect:(ByteArray)->DirectInitProof?): DirectInitProof? =
+            owner.directInitProof(epoch,key,inspect)
+        fun rememberDirectInit(key:InitKey,bytes:ByteArray,ttl:Long,proof:DirectInitProof): Boolean =
+            owner.rememberInit(epoch,key,bytes,ttl,false,proof)
         fun fragmentTicket():Long?=owner.fragmentTicket(epoch)
         fun fragment(key:FragmentKey,budget:Long=MAX_FRAGMENT_BYTES):ByteArray?=owner.fragment(epoch,key,budget)
         fun rememberFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?=fragmentTicket())=
@@ -112,6 +133,25 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)
         }
         return entry?.bytes?.copyOf()
+    }
+    /** Only the immutable parse of the current, unexpired entry may be reused. */
+    private fun directInitProof(epoch:Long,key:InitKey,inspect:(ByteArray)->DirectInitProof?): DirectInitProof? {
+        val entry:InitEntry
+        val copy:ByteArray
+        synchronized(this) {
+            if(epoch!=generation)return null
+            prune()
+            entry=inits[key] ?: run { count(Lookup.INIT_MISS);return null }
+            count(Lookup.INIT_HIT)
+            if(entry.unusedWarmup){entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)}
+            entry.directProof?.let{return it}
+            copy=entry.bytes.copyOf()
+        }
+        val parsed=try { inspect(copy) } finally { copy.fill(0) }
+        return synchronized(this) {
+            if(parsed==null || epoch!=generation || inits[key]!==entry || entry.expires<=nowMs())null
+            else {entry.directProof=parsed;parsed}
+        }
     }
     @Synchronized private fun fragmentTicket(epoch:Long):Long?=
         mediaEpoch.takeIf{epoch==generation&&mediaAllowed}
@@ -208,13 +248,13 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)
         return true
     }
-    @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean): Boolean {
+    @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean,proof:DirectInitProof?=null): Boolean {
         if(epoch!=generation||ttl<=0||bytes.size !in 1..64*1024)return false
         // Fail closed even if protection metadata was outside the parsed track.
         if((0..bytes.size-4).any{i->bytes[i]==112.toByte()&&bytes[i+1]==115.toByte()&&
             bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return false
         prune()
-        inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL),warmup))?.let{
+        inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL),warmup,proof))?.let{
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             it.bytes.fill(0)
         }

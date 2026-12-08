@@ -50,6 +50,7 @@ internal class HevcArchiveVodSession(
     private val requireNativeOutput: Boolean = false,
     private val preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null,
 ) : AutoCloseable {
+    private val transportAttempt = app.apexview.PlanRProduction.current?.comparison
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
                 val initializationMap: HlsMediaPlaylist.Segment)
@@ -1575,7 +1576,7 @@ internal class HevcArchiveVodSession(
                 val offset = requireNotNull(last.baseDecodeTimeTicks) - scaleUs(groups[number].startUs, trackScale)
                 checkOpen()
                 val verificationMs = (System.nanoTime() - verificationStarted) / 1_000_000L
-                var atlasDiagnostic: String? = null
+                var atlasDiagnostic: (() -> String)? = null
                 // Protect only state ownership/publication. Debug/ART counters and logcat
                 // writes can block on JVM/system locks and must not delay a foreground
                 // DataSource request behind a speculative producer's cacheLock.
@@ -1611,56 +1612,63 @@ internal class HevcArchiveVodSession(
                                     (i / atlasColumns) * sourceSps.height, source.sps)
                             }
                         } else emptyList()
-                        val uniqueSourcePixels = mixedInputs.sumOf { it.sps.width.toLong() * it.sps.height }
-                        val decodedPixels = composed.codedWidth.toLong() * composed.codedHeight
-                        val areaEvidence = HevcAtlasAreaEvidence.classify(decodedPixels, uniqueSourcePixels,
-                            mixedAtlas?.let { it.smallestAreaProven && !it.searchBudgetLimited } == true,
-                            mixedAtlas?.rectangleLowerBoundPixels)
-                        // This identifies the exact publication, not decoder selection or presentation.
-                        // Scalar dimensions only: never log source URLs, tokens, IDs or payload.
-                        val sourceGeometry = mixedInputs.mapIndexed { i, source ->
-                            val pps = source.pps
-                            val tileCols = if (pps.tilesEnabled) pps.numTileColumns else 1
-                            val tileRows = if (pps.tilesEnabled) pps.numTileRows else 1
-                            "${i}:${source.sps.width}x${source.sps.height}:" +
-                                "${source.sps.displayWidth}x${source.sps.displayHeight}:" +
-                                "${source.sps.ctbSize}:${tileCols}x${tileRows}"
-                        }.joinToString(",")
-                        val outputIdentity = ClearAtlasCodecIdentity.fingerprint(
-                            outputTrack.hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
-                        val sourceParameterSets = validatedInitializations.joinToString(",") { source ->
-                            ClearAtlasCodecIdentity.fingerprint(source.tracks.single().hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
+                        val publicationMs = android.os.SystemClock.elapsedRealtime()
+                        val publishedRects = mixedSourceRects
+                        val publishedColumns = atlasColumns
+                        val publishedRows = atlasRows
+                        // Only freeze immutable metadata/coordinates under the publication lock.
+                        atlasDiagnostic = {
+                            val uniqueSourcePixels = mixedInputs.sumOf { it.sps.width.toLong() * it.sps.height }
+                            val decodedPixels = composed.codedWidth.toLong() * composed.codedHeight
+                            val areaEvidence = HevcAtlasAreaEvidence.classify(decodedPixels, uniqueSourcePixels,
+                                mixedAtlas?.let { it.smallestAreaProven && !it.searchBudgetLimited } == true,
+                                mixedAtlas?.rectangleLowerBoundPixels)
+                            // This identifies the exact publication, not decoder selection or presentation.
+                            // Scalar dimensions only: never log source URLs, tokens, IDs or payload.
+                            val sourceGeometry = mixedInputs.mapIndexed { i, source ->
+                                val pps = source.pps
+                                val tileCols = if (pps.tilesEnabled) pps.numTileColumns else 1
+                                val tileRows = if (pps.tilesEnabled) pps.numTileRows else 1
+                                "${i}:${source.sps.width}x${source.sps.height}:" +
+                                    "${source.sps.displayWidth}x${source.sps.displayHeight}:" +
+                                    "${source.sps.ctbSize}:${tileCols}x${tileRows}"
+                            }.joinToString(",")
+                            val outputIdentity = ClearAtlasCodecIdentity.fingerprint(
+                                outputTrack.hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
+                            val sourceParameterSets = validatedInitializations.joinToString(",") { source ->
+                                ClearAtlasCodecIdentity.fingerprint(source.tracks.single().hevcConfiguration?.parameterSetFingerprints.orEmpty()) ?: "UNKNOWN"
+                            }
+                            val sourceCoding = mixedInputs.mapIndexed { i, source ->
+                                val sp = source.sps
+                                "$i:${sp.profileTierLevel.profileIdc}:${sp.profileTierLevel.levelIdc}:" +
+                                    "${sp.bitDepthLuma}:${sp.bitDepthChroma}:${sp.chromaFormatIdc}"
+                            }.joinToString(",")
+                            val sourceCrops = mixedInputs.joinToString(",") { source ->
+                                source.sps.let { "${it.conformanceWindowLeft}:${it.conformanceWindowRight}:${it.conformanceWindowTop}:${it.conformanceWindowBottom}" }
+                            }
+                            val visibleRects = publishedRects.joinToString(",") { "${it.x}:${it.y}:${it.width}:${it.height}" }
+                            "ARCHIVE_VOD_ATLAS atlasSession=$atlasDiagnosticSession atlasEpoch=$epoch " +
+                                "atlasPublicationElapsedMs=$publicationMs " +
+                                "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
+                                "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
+                                "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
+                                "sourceCrops=$sourceCrops visibleRects=$visibleRects " +
+                                "atlasParameterSets=$outputIdentity sourceParameterSets=$sourceParameterSets " +
+                                "feeds=${sourceInputs.size} cells=${publishedColumns}x${publishedRows} " +
+                                "compactTrial=${compact != null} mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
+                                "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
+                                "decodedPixels=$decodedPixels uniqueSourcePixels=$uniqueSourcePixels " +
+                                "atlasExtraPixels=${decodedPixels - uniqueSourcePixels} " +
+                                "atlasShapesEvaluated=${mixedAtlas?.evaluatedShapes ?: 0} " +
+                                "atlasGridValidationsRejected=${mixedAtlas?.rejectedGridValidations ?: 0} " +
+                                "atlasDecoderCandidatesRejected=${mixedAtlas?.rejectedDecoderCapabilities ?: 0} " +
+                                "atlasRectBoundMax=${maximumOutputWidth}x${HevcArchiveAtlasPlan.MAX_CODED_HEIGHT} " +
+                                "atlasRectBoundPixels=${mixedAtlas?.rectangleLowerBoundPixels ?: 0L} " +
+                                "atlasSearchNodes=${mixedAtlas?.searchNodes ?: 0L} " +
+                                "atlasMinimumAreaProven=${areaEvidence == HevcAtlasAreaEvidence.SOURCE_LOWER_BOUND || areaEvidence == HevcAtlasAreaEvidence.RECTANGLE_LOWER_BOUND} " +
+                                "atlasProofScope=$areaEvidence " +
+                                "atlasSearchBudgetLimited=${mixedAtlas?.searchBudgetLimited ?: false}"
                         }
-                        val sourceCoding = mixedInputs.mapIndexed { i, source ->
-                            val sp = source.sps
-                            "$i:${sp.profileTierLevel.profileIdc}:${sp.profileTierLevel.levelIdc}:" +
-                                "${sp.bitDepthLuma}:${sp.bitDepthChroma}:${sp.chromaFormatIdc}"
-                        }.joinToString(",")
-                        val sourceCrops = mixedInputs.joinToString(",") { source ->
-                            source.sps.let { "${it.conformanceWindowLeft}:${it.conformanceWindowRight}:${it.conformanceWindowTop}:${it.conformanceWindowBottom}" }
-                        }
-                        val visibleRects = mixedSourceRects.joinToString(",") { "${it.x}:${it.y}:${it.width}:${it.height}" }
-                        atlasDiagnostic = "ARCHIVE_VOD_ATLAS atlasSession=$atlasDiagnosticSession atlasEpoch=$epoch " +
-                            "atlasPublicationElapsedMs=${android.os.SystemClock.elapsedRealtime()} " +
-                            "atlasCoded=${composed.codedWidth}x${composed.codedHeight} " +
-                            "atlasDisplay=${composed.displayWidth}x${composed.displayHeight} " +
-                            "atlasRate=$frameRateNumerator/$frameRateDenominator sourceGeometry=$sourceGeometry sourceCoding=$sourceCoding " +
-                            "sourceCrops=$sourceCrops visibleRects=$visibleRects " +
-                            "atlasParameterSets=$outputIdentity sourceParameterSets=$sourceParameterSets " +
-                            "feeds=${sourceInputs.size} cells=${atlasColumns}x${atlasRows} " +
-                            "compactTrial=${compact != null} mixed=$mixed sourceCoded=${sourceSps.width}x${sourceSps.height} " +
-                            "sourceDisplay=${sourceSps.displayWidth}x${sourceSps.displayHeight} ctb=${sourceSps.ctbSize} " +
-                            "decodedPixels=$decodedPixels uniqueSourcePixels=$uniqueSourcePixels " +
-                            "atlasExtraPixels=${decodedPixels - uniqueSourcePixels} " +
-                            "atlasShapesEvaluated=${mixedAtlas?.evaluatedShapes ?: 0} " +
-                            "atlasGridValidationsRejected=${mixedAtlas?.rejectedGridValidations ?: 0} " +
-                            "atlasDecoderCandidatesRejected=${mixedAtlas?.rejectedDecoderCapabilities ?: 0} " +
-                            "atlasRectBoundMax=${maximumOutputWidth}x${HevcArchiveAtlasPlan.MAX_CODED_HEIGHT} " +
-                            "atlasRectBoundPixels=${mixedAtlas?.rectangleLowerBoundPixels ?: 0L} " +
-                            "atlasSearchNodes=${mixedAtlas?.searchNodes ?: 0L} " +
-                            "atlasMinimumAreaProven=${areaEvidence == HevcAtlasAreaEvidence.SOURCE_LOWER_BOUND || areaEvidence == HevcAtlasAreaEvidence.RECTANGLE_LOWER_BOUND} " +
-                            "atlasProofScope=$areaEvidence " +
-                            "atlasSearchBudgetLimited=${mixedAtlas?.searchBudgetLimited ?: false}"
                     } else {
                         require(initialization!!.matches(composed.initializationSegment)) {
                             "Archive representation changed its initialization"
@@ -1693,7 +1701,7 @@ internal class HevcArchiveVodSession(
                 if(sourceInputs.size>1&&produced.nativeEpoch==null)planRTrial?.nativeFallback(nativeClear.decision.reason)
                 if (produced.nativeEpoch != null) android.util.Log.i("ApexviewSingleDecoder",
                     nativeClear.decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))
-                atlasDiagnostic?.let { android.util.Log.i("ApexviewSingleDecoder", it) }
+                atlasDiagnostic?.let { format -> android.util.Log.i("ApexviewSingleDecoder", format()) }
                 fillerDiagnostic?.let { android.util.Log.i("ApexviewSingleDecoder", it) }
                 val worker = if (Thread.currentThread().name == "ApexviewVodWarm") "PREFETCH" else "PLAYBACK"
                 val allocatedDuringProduction = allocatedAtStart?.let { first ->
@@ -1772,6 +1780,7 @@ internal class HevcArchiveVodSession(
     private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
                       prepareReference:Boolean=false,networkCapture:ProgressiveNetworkCapture?=null): List<FetchedFeed> {
         val planRTrial=app.apexview.PlanRProduction.current
+        val transportPhase=transportAttempt?.phase
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
@@ -1925,6 +1934,8 @@ internal class HevcArchiveVodSession(
                     "feedQueueMs=${queueMs.joinToString(",")} feedReadMs=${readMs.joinToString(",")} " +
                     "feedBytes=${readBytes.joinToString(",")} sourceCacheHits=${cacheHits.count{it}} sourceReuseBudget=$fragmentBudget workers=${lane.corePoolSize} submitOrder=${order.joinToString(",")} feedOrder=SOURCE_INDEX " +
                     "groupElapsedMs=${(System.nanoTime() - fetchStartedNs) / 1_000_000L}")
+            if (transportPhase != null) transportAttempt?.group(transportPhase,number,lane.corePoolSize,order.toList(),
+                cacheHits.count{it},lane===fetchers,queueMs,readMs,System.nanoTime()-fetchStartedNs)
             planRTrial?.group(cacheHits.count{it})
             return result
         } catch (error: Exception) {
@@ -2183,13 +2194,20 @@ internal class HevcArchiveVodSession(
             val clock = inputs.firstOrNull { it.label == clockLabel } ?: inputs.first()
             val usePdt = inputs.all { it.playlist.hasProgramDateTime }
             val offsets = inputs.map { if (usePdt) it.playlist.startTimeUs - clock.playlist.startTimeUs else 0L }
-            val starts = inputs.mapIndexed { i, input -> input.playlist.segments.map { it.relativeStartTimeUs + offsets[i] } }
+            val starts = inputs.mapIndexed { i, input -> LongArray(input.playlist.segments.size) { j -> input.playlist.segments[j].relativeStartTimeUs + offsets[i] } }
             val parents = clock.playlist.segments.mapNotNull { reference ->
                 val indexes = inputs.indices.map { i ->
                     val found = starts[i].binarySearch(reference.relativeStartTimeUs)
                     if (found >= 0) found else {
                         val at = -found - 1
-                        listOf(at - 1, at).filter { it in starts[i].indices }.minByOrNull { abs(starts[i][it] - reference.relativeStartTimeUs) } ?: -1
+                        val left=at-1
+                        val source=starts[i]
+                        when {
+                            left !in source.indices -> at.takeIf { it in source.indices } ?: -1
+                            at !in source.indices -> left
+                            abs(source[left]-reference.relativeStartTimeUs)<=abs(source[at]-reference.relativeStartTimeUs)->left
+                            else->at
+                        }
                     }
                 }
                 if (indexes.indices.any { i -> indexes[i] < 0 || abs(starts[i][indexes[i]] - reference.relativeStartTimeUs) > 250_000 }) null else {

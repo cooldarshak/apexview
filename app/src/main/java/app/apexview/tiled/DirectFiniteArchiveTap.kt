@@ -86,6 +86,11 @@ internal class DirectFiniteArchiveTap(
     private fun admit(source:DataSource,spec:DataSpec,size:Long):Capture?{
         val p=playlist?:return null
         if(closed||!p.hasEndTag||source.uri!=spec.uri)return null
+        if(!app.apexview.PlanRProduction.reuse || spec.httpMethod!=DataSpec.HTTP_METHOD_GET || spec.httpBody!=null ||
+            spec.uri.scheme!="https" || spec.httpRequestHeaders.isNotEmpty() || size !in 1..MAX_CAPTURE)return null
+        val indexed=index?.takeIf{it.playlist===p}
+        val known=if(indexed==null)null else indexed.resources[Resource(spec.uri.toString(),spec.position,spec.length)] ?: return null
+        if(known!=null && known.segment==null && size>64*1024)return null
         val ttl=directResponseFreshness(source.responseHeaders,spec.position,spec.length,size)
         if(ttl<=0||size !in 1..MAX_CAPTURE)return null
         val ticket=scope.fragmentTicket()?:return null
@@ -94,7 +99,7 @@ internal class DirectFiniteArchiveTap(
         val budget=minOf(FiniteArchiveMetadataReuse.MAX_FRAGMENT_BYTES,
             (headroom.available-headroom.threshold)/32,headroom.jvmHeadroom/16)
         if(size>budget)return null
-        val candidate=candidate(spec)?:return null
+        val candidate=known?:candidate(spec)?:return null
         if(candidate.segment==null&&size>64*1024)return null
         // Account both the temporary direct copy and the final cache copy.
         val reservation=SpeculativeMemoryAdmission.process.tryReserve(size*2,
@@ -151,35 +156,41 @@ internal class DirectFiniteArchiveTap(
         val initKey=FiniteArchiveMetadataReuse.InitKey(map.uri,map.offset,map.length)
         val segment=candidate.segment
         if(segment==null){
-            val report=CmafBoxInspector.inspect(c.bytes)
-            if(clearVideoInitialization(report))scope.rememberInit(initKey,c.bytes,ttl)
+            val proof=directProof(c.bytes) ?: return
+            scope.rememberDirectInit(initKey,c.bytes,ttl,proof)
             return
         }
-        val init=scope.initialization(initKey)?:return
-        try{
-            val initial=CmafBoxInspector.inspect(init)
-            if(!clearVideoInitialization(initial))return
-            val report=CmafBoxInspector.inspect(c.bytes,initial)
-            if(report.errors.isNotEmpty()||report.tracks.any{it.encrypted}||report.fragments.size!=1)return
-            val fragment=report.fragments.single()
-            if(fragment.trackId!=initial.tracks.single().trackId||
-                fragment.timescale!=initial.tracks.single().timescale||
-                fragment.sampleEncryptionBoxPresent||fragment.sampleAuxiliarySizesPresent||
-                fragment.sampleAuxiliaryOffsetsPresent||fragment.sampleGroupDescriptionPresent||
-                fragment.sampleToGroupPresent||fragment.sampleGroupEncryptionPresent||
-                !fragment.timingComplete||
-                fragment.sampleTimings.firstOrNull()?.sampleFlags?.let{it and 0x10000L==0L}!=true)return
-            val key=FiniteArchiveMetadataReuse.FragmentKey(
-                UriUtil.resolveToUri(candidate.playlist.baseUri,segment.url).toString(),
-                segment.byteRangeOffset,segment.byteRangeLength,ClearCompositionCertificates.digest(init),
-                segment.relativeStartTimeUs,segment.durationUs,
-                candidate.playlist.discontinuitySequence+segment.relativeDiscontinuitySequence)
-            if(!closed&&playlist===candidate.playlist){
-                scope.rememberFragment(key,c.bytes,c.expires-now(),c.budget,c.ticket)
-                if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("ApexviewSingleDecoder",
-                    "ARCHIVE_DIRECT_SOURCE_OBSERVED bytes=${c.bytes.size} scope=FINITE_CLEAR")
-            }
-        }finally{init.fill(0)}
+        val proof=scope.directInitProof(initKey,::directProof)?:return
+        val initial=proof.report
+        val report=CmafBoxInspector.inspect(c.bytes,initial)
+        if(report.errors.isNotEmpty()||report.tracks.any{it.encrypted}||report.fragments.size!=1)return
+        val fragment=report.fragments.single()
+        if(fragment.trackId!=initial.tracks.single().trackId||
+            fragment.timescale!=initial.tracks.single().timescale||
+            fragment.sampleEncryptionBoxPresent||fragment.sampleAuxiliarySizesPresent||
+            fragment.sampleAuxiliaryOffsetsPresent||fragment.sampleGroupDescriptionPresent||
+            fragment.sampleToGroupPresent||fragment.sampleGroupEncryptionPresent||
+            !fragment.timingComplete||
+            fragment.sampleTimings.firstOrNull()?.sampleFlags?.let{it and 0x10000L==0L}!=true)return
+        val key=FiniteArchiveMetadataReuse.FragmentKey(
+            UriUtil.resolveToUri(candidate.playlist.baseUri,segment.url).toString(),
+            segment.byteRangeOffset,segment.byteRangeLength,proof.digest,
+            segment.relativeStartTimeUs,segment.durationUs,
+            candidate.playlist.discontinuitySequence+segment.relativeDiscontinuitySequence)
+        if(!closed&&playlist===candidate.playlist){
+            scope.rememberFragment(key,c.bytes,c.expires-now(),c.budget,c.ticket)
+            if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("ApexviewSingleDecoder",
+                "ARCHIVE_DIRECT_SOURCE_OBSERVED bytes=${c.bytes.size} scope=FINITE_CLEAR")
+        }
+    }
+    private fun directProof(bytes:ByteArray):FiniteArchiveMetadataReuse.DirectInitProof? {
+        val report=CmafBoxInspector.inspect(bytes)
+        if(!clearVideoInitialization(report))return null
+        // The fragment inspector consumes track metadata and trex; avoid retaining any raw init NAL.
+        val track=report.tracks.single()
+        val config=requireNotNull(track.hevcConfiguration).copy(rawVpsNals=emptyList(),rawSpsNals=emptyList(),rawPpsNals=emptyList())
+        val reusable=report.copy(tracks=listOf(track.copy(hevcConfiguration=config)))
+        return FiniteArchiveMetadataReuse.DirectInitProof(reusable,ClearCompositionCertificates.digest(bytes))
     }
     private fun clearVideoInitialization(report:CmafBoxInspector.Report):Boolean{
         val track=report.tracks.singleOrNull()?:return false

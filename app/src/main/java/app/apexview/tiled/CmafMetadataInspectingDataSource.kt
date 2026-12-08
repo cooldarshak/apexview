@@ -28,7 +28,8 @@ internal class CmafMetadataInspectingDataSource(
         require(maxCaptureBytes >= 16) { "Capture limit must be at least one small BMFF box" }
     }
 
-    private var captureBuffer = ByteArray(0)
+    private val prefixBuffer = ByteArray(8)
+    private var captureBuffer = prefixBuffer
     private var captureSize = 0
     private var captureDisabled = false
     private var captureAccepted = false
@@ -155,7 +156,7 @@ internal class CmafMetadataInspectingDataSource(
         if (captureBuffer.size >= required) return
         val nextSize = minOf(
             maxCaptureBytes,
-            maxOf(required, if (captureBuffer.isEmpty()) INITIAL_BUFFER_BYTES else captureBuffer.size * 2)
+            maxOf(required, if (captureBuffer === prefixBuffer) INITIAL_BUFFER_BYTES else captureBuffer.size * 2)
         )
         val previous = captureBuffer
         val next = ByteArray(nextSize)
@@ -174,7 +175,7 @@ internal class CmafMetadataInspectingDataSource(
 
     private fun wipeBuffer() {
         if (captureBuffer.isNotEmpty()) Arrays.fill(captureBuffer, 0.toByte())
-        captureBuffer = ByteArray(0)
+        captureBuffer = prefixBuffer
         captureSize = 0
     }
 

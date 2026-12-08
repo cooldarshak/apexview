@@ -4,6 +4,53 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FiniteArchiveMetadataReuseTest{
+    @Test fun explicitPickerInvalidationRetainsConsumedOrdinaryAndFragmentEpoch(){
+        val cache=FiniteArchiveMetadataReuse{200L}
+        val scope=cache.scope("ua","token","entitlement")
+        val unused=FiniteArchiveMetadataReuse.InitKey("unused",0,1)
+        val consumed=unused.copy(uri="consumed")
+        val ordinary=unused.copy(uri="ordinary")
+        scope.rememberInit(unused,byteArrayOf(1),100,true)
+        scope.rememberInit(consumed,byteArrayOf(2),100,true)
+        assertArrayEquals(byteArrayOf(2),scope.initialization(consumed))
+        scope.rememberInit(ordinary,byteArrayOf(3),100)
+        val epoch=scope.fragmentTicket()
+        cache.discardUnusedPickerWarmups()
+        assertNull(scope.initialization(unused))
+        assertArrayEquals(byteArrayOf(2),scope.initialization(consumed))
+        assertArrayEquals(byteArrayOf(3),scope.initialization(ordinary))
+        assertEquals(1L,cache.lookupTotals()["WARMED_INIT_DISCARDED"])
+        assertEquals(epoch,scope.fragmentTicket())
+    }
+    @Test fun directInitProofIsBoundToExactFreshEntryAndNeverKeepsBorrowedBytes(){
+        var now=0L
+        val cache=FiniteArchiveMetadataReuse{now}
+        val scope=cache.scope("ua","token","entitlement")
+        val key=FiniteArchiveMetadataReuse.InitKey("init",0,3)
+        val report=CmafBoxInspector.Report(null,emptyList(),emptyList(),emptyList(),emptyList(),false,emptyList())
+        var inspections=0
+        var inspectedBytes:ByteArray?=null
+        fun inspect(bytes:ByteArray):FiniteArchiveMetadataReuse.DirectInitProof {
+            inspectedBytes=bytes;inspections++
+            return FiniteArchiveMetadataReuse.DirectInitProof(report,bytes.first().toString())
+        }
+        scope.rememberInit(key,byteArrayOf(1,2,3),100)
+        assertEquals("1",scope.directInitProof(key,::inspect)?.digest)
+        assertArrayEquals(byteArrayOf(0,0,0),inspectedBytes)
+        assertEquals("1",scope.directInitProof(key,::inspect)?.digest)
+        assertEquals(1,inspections)
+        scope.rememberInit(key,byteArrayOf(2,2,2),100)
+        assertEquals("2",scope.directInitProof(key,::inspect)?.digest)
+        assertEquals(2,inspections)
+        now=100
+        assertNull(scope.directInitProof(key,::inspect))
+        scope.rememberInit(key,byteArrayOf(3,3,3),100)
+        assertNull(scope.directInitProof(key){ bytes->
+            scope.rememberInit(key,byteArrayOf(4,4,4),100)
+            inspect(bytes)
+        })
+        assertEquals("4",scope.directInitProof(key,::inspect)?.digest)
+    }
     @Test fun exactAuthenticationGenerationAndExpiry(){
         var now=1000L
         val cache=FiniteArchiveMetadataReuse{now}

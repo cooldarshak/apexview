@@ -460,6 +460,38 @@ private fun SettingsSection(
 }
 
 @Composable
+private fun PlanVOverlayControls(app:AppState) {
+    var detailed by remember { mutableStateOf(false) }
+    var endurance by remember { mutableStateOf(4) }
+    SwitchRow("Detailed overlay comparison sampling",detailed){detailed=it}
+    SettingRow("Compare map and tower CPU",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(detailed=detailed))})
+    SettingsHint("Start with one audible replay feed at 1x or 1.5x. Runs four counterbalanced 120-second windows per overlay setting at 1, 4 and 8 feeds, with 10 seconds of warmup before each. Each completed window is saved locally.")
+    SettingsDropdown("Endurance feed count",listOf(1,4,8),endurance,{it.toString()},{endurance=it})
+    SettingRow("Run 10-minute overlay endurance",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(endurance,detailed))})
+}
+
+@Composable
+private fun PlanVTransportControls(app: AppState) {
+    var confirm by remember { mutableStateOf(false) }
+    var reference by remember { mutableStateOf(PlanVTransportArm.OKHTTP_H2) }
+    var candidate by remember { mutableStateOf(PlanVTransportArm.CRONET_H3) }
+    var pipeline by remember { mutableStateOf(PlanRProductionProfile.STANDARD) }
+    SwitchRow("Confirm a pair of transports",confirm){confirm=it}
+    if(confirm){
+        SettingsDropdown("Reference transport",PlanVTransportArm.entries.toList(),reference,{it.name},{reference=it})
+        SettingsDropdown("Candidate transport",PlanVTransportArm.entries.toList(),candidate,{it.name},{candidate=it})
+    }
+    SettingsDropdown("Fixed comparison pipeline",listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE),
+        pipeline,{it.title},{pipeline=it})
+    if(!confirm || reference!=candidate){
+        SettingRow("Compare media transports",onClick={
+            PlanRProductionBenchmark.startTransport(app,PlanVTransportConfig(reference,if(confirm)candidate else null,pipeline))
+        })
+    }
+    SettingsHint("Uses the selected 1, 4 or 8 local replay feeds. Screening covers eight balanced blocks. Confirmation covers ten paired blocks. Each attempt restarts twice at the same replay position and plays for 60 seconds. Each run pauses after 20 minutes or approximately 512 MiB (96 MiB on a metered network). Select Compare again with the same setup to continue.")
+}
+
+@Composable
 private fun SettingsHint(message: String) {
     Text(message, style = Type.footnote,
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp))
@@ -698,6 +730,7 @@ fun SettingsScreen(app: AppState) {
                     SettingsSubheading("Rendering")
                     PlanJRenderingSettings(app)
                     if(app.isTv||s.mobileRendererExperiments){
+                        SwitchRow("Retain compatible clear renderer",s.clearSceneOwnerReuseExperiment,s::updateClearSceneOwnerReuseExperiment)
                         SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
                         SettingsHint("Experimental independent video surface for compatible clear replays. Turning it off uses the existing TextureView path. Some devices capture independent surfaces differently. Protected video and Cast capture rules are unchanged. Applies to the next playback.")
                         SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)
@@ -712,7 +745,7 @@ fun SettingsScreen(app: AppState) {
                     openSection == "diagnostics", { toggle("diagnostics") }) {
                     if(!app.isTv){
                         SwitchRow("Developer rendering experiments",s.mobileRendererExperiments){enabled->
-                            if(!PlanJAutoBenchmark.running)s.updateMobileRendererExperiments(enabled)
+                            if(!PlanJBenchmarkRequest.running)s.updateMobileRendererExperiments(enabled)
                         }
                         SettingsHint("Temporary renderer comparison controls for this phone only. Off on app restart. Turning off restores GLES + HWUI; TV settings are independent.")
                     }
@@ -727,11 +760,14 @@ fun SettingsScreen(app: AppState) {
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {
                         SettingsSubheading("Plan R real playback benchmarks")
-                        SettingsDropdown("Playback diagnostic profile", PlanRProductionProfile.entries.toList(), PlanRProductionBenchmark.profile, { it.title }, { PlanRProductionBenchmark.selectManual(app,it) })
-                        SettingsHint(PlanRProductionBenchmark.profile.description)
+                        SettingsDropdown("Playback diagnostic profile", PlanRProductionProfile.entries.toList(), PlanRBenchmarkRequest.profile, { it.title }, { PlanRProductionBenchmark.selectManual(app,it) })
+                        SettingsHint(PlanRBenchmarkRequest.profile.description)
                         SettingsHint(PlanRProductionBenchmark.status)
-                        if(PlanRProductionBenchmark.running) SettingRow("Stop Plan R benchmark",onClick={PlanRProductionBenchmark.stop()})
+                        if(PlanRBenchmarkRequest.running) SettingRow("Stop Plan R benchmark",onClick={PlanRProductionBenchmark.stop()})
                         else {
+                            PlanVTransportControls(app)
+                            SettingRow("Compare ordinary picker preparation",onClick={PlanRProductionBenchmark.startPickerComparison(app)})
+                            PlanVOverlayControls(app)
                             SettingRow("Run automatic Plan R comparison",onClick={PlanRProductionBenchmark.start(app)})
                             SettingRow("Run automatic progressive Rust playback test",onClick={PlanRProductionBenchmark.startProgressiveScenarios(app)})
                             SettingsHint("Start with one audible replay feed. Tests stationary cold composition, 1/4/8 feeds, forward/back seeks, feed removal and a controlled app-only media interruption. Run once on Wi-Fi and once on mobile data; Android network settings are not changed.")
@@ -745,7 +781,11 @@ fun SettingsScreen(app: AppState) {
                         }
                         SettingsHint("Uses selected replay and feeds on this device. Protocol fallback is not a successful protocol test. Profiles reset when diagnostic logging is disabled or the app restarts.")
                         val planRContext=androidx.compose.ui.platform.LocalContext.current
-                        LaunchedEffect(PlanRProductionBenchmark.profile,PlanRProductionBenchmark.running){PlanRProductionBenchmark.prepareManualHttp3(planRContext)}
+                        LaunchedEffect(PlanRBenchmarkRequest.profile, PlanRBenchmarkRequest.running) {
+                            if (!PlanRBenchmarkRequest.running && PlanRBenchmarkRequest.profile != PlanRProductionProfile.STANDARD) {
+                                PlanRBenchmarkRequest.prepare?.invoke(planRContext)
+                            }
+                        }
                         SettingRow("Log status", DiagnosticLogs.status)
                         if(!app.isTv){
                             val diagnosticContext=androidx.compose.ui.platform.LocalContext.current

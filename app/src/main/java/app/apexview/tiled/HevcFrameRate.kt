@@ -22,6 +22,10 @@ internal fun reducePositiveHevcFrameRate(numerator: Long, denominator: Long): Pa
  */
 internal fun scaleHevcMicrosToTicks(micros: Long, scale: Long): Long {
     require(scale > 0L)
+    // Replay clocks fit a signed product in the common path. An overflowing
+    // intermediate might still produce a valid quotient: retain exact fallback.
+    try { return Math.multiplyExact(micros, scale) / 1_000_000L }
+    catch (_: ArithmeticException) { /* exact arbitrary-precision fallback */ }
     val value = java.math.BigInteger.valueOf(micros)
         .multiply(java.math.BigInteger.valueOf(scale))
         .divide(java.math.BigInteger.valueOf(1_000_000L))
