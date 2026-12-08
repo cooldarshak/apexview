@@ -1,6 +1,6 @@
 # Plan T — Instant multiview playback
 
-**Plan T is ready for approval.** The proposal is to carry out the work in order, with the phone’s visible picture as the acceptance test for each step. Keep Architecture G’s single-decoder Rust composition, Media3 playback and the Standard transport for production. Use Build 1138 as the current comparison and Build 1128 as a historical control. This plan covers the Galaxy replay regression first. Live, protected playback, TV and Cast need their own results before a shared default changes.
+**Plan T was approved on December 8.** Work proceeds in order, with the phone’s visible picture as the acceptance test for each step. Keep Architecture G’s single-decoder Rust composition, Media3 playback and the Standard transport for production. Use Build 1138 as the current comparison and Build 1128 as a historical control. This plan covers the Galaxy replay regression first. Live, protected playback, TV and Cast need their own results before a shared default changes.
 
 ## What the re-audit establishes
 
@@ -45,7 +45,7 @@ The exact F1 APK contains Go HTTP and HTTP/2 implementations, OkHttp, and Media3
 
 Promote a change only after repeated, interleaved same-device trials show a meaningful reduction in tap-to-first-correct-frame, including tail latency, while keeping freezes, errors, bytes and memory within the accepted baseline. Report the network class where it helps. Preserve the user’s manual quality choice. A 10 MB cold fetch at 25 Mbit/s alone takes roughly 3.2 s before processing. The credible route to a subsecond switch is preparing the needed data before the tap or consuming a smaller valid unit.
 
-## Approval sequence
+## Implementation and acceptance sequence
 
 | ID | Work after approval | Acceptance evidence |
 |---|---|---|
@@ -59,4 +59,8 @@ Promote a change only after repeated, interleaved same-device trials show a mean
 
 **Proposed latency goals** follow Plan S. Allow 16–50 ms for a layout-only change, 100–300 ms for a prepared single feed, 200–500 ms for prepared four-feed startup or replacement, 300–800 ms for a prepared eight-feed scene, and 0.8–2 s for a cold start on a defined good network. The phone has yet to demonstrate these goals across the matrix. A prepared change should keep moving video visible without a full-screen preparation overlay. Publish cold and warm distributions separately and keep unsupported sources visible in the results. [Plan S acceptance targets](PITWALL_PLAN_S_BUILD_1118_CONSOLIDATED_REVIEW_AND_IMPLEMENTATION_2026-12-07.md#acceptance-targets-aspirational-not-achieved)
 
-The existing local five-to-one experiment predates this plan. Its marked-picture test failed, it has not been pushed, and there is no new phone APK from it. Plan T is awaiting approval.
+### T-01 implementation and acceptance
+
+Removing the last onboard now fits the remaining tile to the current canvas and overlay reservations before Compose can attach the direct player surface. Both the individual removal and picker batch use the same layout solver. The Android pixel test uses a marked 16:9 broadcast with the tower and track map settings held constant. All four edges reached the expected area both on a fresh single-feed launch and after applying a five-to-one selection. A second Android test covered individual removal followed by landscape and portrait resizes.
+
+Samsung acceptance is pending. At the same replay position with Main + strip, map and tower on, remove all four onboards, first together and then individually. The broadcast should immediately occupy the available aspect-fit area up to the tower. Compare with a fresh single-feed view using identical settings.

@@ -922,10 +922,10 @@ class ProductionWiringTests(unittest.TestCase):
 
     def test_plan_r_batch_picker_and_rolling_controls(self):
         state = contents("app/src/main/java/app/apexview/AppState.kt")
-        picker = state.split("fun watchPicked(",1)[1].split("private fun applyPickedFeedBatch(",1)[0]
+        picker = state.split("fun watchPicked(",1)[1].split("fun applyPickedFeedBatch(",1)[0]
         self.assertNotIn("while (freed.isNotEmpty()", picker)
         self.assertIn("applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)", picker)
-        batch = state.split("private fun applyPickedFeedBatch(",1)[1].split("private fun startArchiveSingleDecoderComposition(",1)[0]
+        batch = state.split("fun applyPickedFeedBatch(",1)[1].split("private fun startArchiveSingleDecoderComposition(",1)[0]
         self.assertEqual(batch.count("task("),1)
         self.assertEqual(batch.count("startArchiveSingleDecoderComposition("),1)
         self.assertLess(batch.index("offers[channel] = stream"),batch.index("stopProtectedCompositionPresentation("))

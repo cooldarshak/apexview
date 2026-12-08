@@ -4029,7 +4029,7 @@ class AppState(
      * The F1 PLAY mutex still owns authorization. Never stage a video decoder;
      * the final selection is committed without a suspension on the UI owner.
      * Failed offers leave the selected players and atlas intact. */
-    private fun applyPickedFeedBatch(contentId:Long, freed:List<Tile>, adds:List<Channel>, fromStart:Boolean) {
+    internal fun applyPickedFeedBatch(contentId:Long, freed:List<Tile>, adds:List<Channel>, fromStart:Boolean) {
         val snapshot = tiles.map { it.id to it.feed }
         val single = settings.decoderMode == DecoderMode.SINGLE
         val finalCount = tiles.size - freed.size + adds.size
@@ -4215,7 +4215,7 @@ class AppState(
                 if (!keepHost) setAudio(audio)
                 else applyCaptionPreference()
                 leaderTile()?.contentId?.takeIf { it!=timingContentId }?.let(::loadTiming)
-                layoutRequest++
+                requestFeedSelectionLayout(plan.removals.isNotEmpty())
                 if (single && tiles.size>=2) {
                     if (preview != null) preview.feed.player.playWhenReady=playing
                     applyVideoBudget()
@@ -7757,6 +7757,17 @@ class AppState(
         }
     }
 
+    private fun requestFeedSelectionLayout(removedFeeds: Boolean) {
+        layoutRequest++
+        // The direct SurfaceView can be created in the same composition that removes
+        // the atlas. Give it the final single-camera bounds on its first measurement.
+        if (removedFeeds && tiles.size == 1 && canvasW > 0f && canvasH > 0f &&
+            !inPip && !castControllerOnly && !externalDisplayActive && bakedCastSession == null) {
+            glideNextLayout = false
+            layoutIfRequested(canvasW, canvasH)
+        }
+    }
+
     private fun currentReservedMap(): Area? = activeMapPanel.takeIf {
         mapMode.inWindow && !trackLogoAnchored && it.placed && it.w > 0f && it.h > 0f &&
             (mapReserve || layoutMode == LayoutMode.TV ||
@@ -9666,7 +9677,7 @@ class AppState(
         leaderTile()?.contentId?.takeIf { it != timingContentId }?.let(::loadTiming)
         // The rest close up to fill the space.
         handPlaced = false
-        layoutRequest++
+        requestFeedSelectionLayout(removedFeeds = true)
         if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
         if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(tile.contentId)
         else {
