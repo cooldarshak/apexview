@@ -45,6 +45,8 @@ internal class BakedCastOverlay(
     private val content = RenderNode("PitwallCastViewerLayers")
     private var revision = 0L
     private var recorded = false
+    private var actualRecordings = 0L
+    internal fun recordingCountForProof():Long { check(BuildConfig.DEBUG); return actualRecordings }
     private val proofRejected=mutableStateOf(false)
     private val captureWake=androidx.compose.runtime.mutableLongStateOf(0L)
     private var lastWake=0L
@@ -92,6 +94,7 @@ internal class BakedCastOverlay(
                 content.endRecording()
             }
             recorded = true
+            if(BuildConfig.DEBUG)actualRecordings++
             viewerRevisions?.recorded()
             val next=viewerRevisions?.revision()?.let{SealedPicture(width,height,it.toList())}
             // Direct fixture revisions still advance on every recording.

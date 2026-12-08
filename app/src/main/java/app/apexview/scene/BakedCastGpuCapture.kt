@@ -20,7 +20,14 @@ internal class BakedCastGpuCapture(
     private val drawVideo: (VideoTarget) -> Unit,
     private val detachVideo: (VideoTarget) -> Unit,
     private val castGroup: Long? = null,
+    // Offline software-emulator diagnostic only, not a production or CI
+    // deadline change. Actual Cast always uses the bounded normal deadline.
+    private val offlineProofDeadlineMs: Long? = null,
 ) : AutoCloseable {
+    init {
+        require(offlineProofDeadlineMs == null ||
+            app.apexview.BuildConfig.DEBUG && castGroup == null && offlineProofDeadlineMs in 2_000L..5_000L)
+    }
     internal class VideoTarget(val surface: Surface, val width: Int, val height: Int, val fail: (Exception) -> Unit) {
         private val retirement = ProducerRetirement()
         val closed get() = retirement.closed
@@ -98,7 +105,7 @@ internal class BakedCastGpuCapture(
             fail(request, IllegalStateException("Timed out drawing clear Cast layers: videoReady=${request.videoReady} overlayReady=${request.uiReady} placementReady=${request.placement != null} elapsedMs=$elapsedMs producer=${request.producerState}"))
         }
         pending = request
-        val deadlineMs = if (deliveredFrame) 750L else 2_000L
+        val deadlineMs = offlineProofDeadlineMs ?: if (deliveredFrame) 750L else 2_000L
         if (!gl.postDelayed(request.timeout, deadlineMs)) {
             fail(request, IllegalStateException("Cast capture owner queue closed"))
             return

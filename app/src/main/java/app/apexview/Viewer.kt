@@ -151,6 +151,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -691,27 +692,31 @@ internal fun ViewerLayers(
             val host = app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer
             val atlas = host?.let(app::installedAtlasFor)
             val submitted = viewerOutput?.submitted?.takeIf { it.atlasGeneration == atlas?.generation }
-            val preview = app.preparingPreviewTile
+            // Baked Capture owns an independent video plane; a local
+            // multi-feed activation state cannot suppress its tile painters.
+            // When that route has a tracked atlas, exact submitted windows
+            // are still the required camera/geometry evidence.
+            val independentCapture = captureOverlay != null || controllerOnly
+            val preview = if(independentCapture) null else app.preparingPreviewTile
             fun presentedWindow(tile: Tile) = submitted?.windows?.firstOrNull { window ->
                 window.id == tile.id && atlas?.sourceLabels?.getOrNull(window.source) == tile.feed.sourceStream.profileLabel
             }
             fun visible(tile: Tile, window: app.apexview.scene.VideoWindow?) =
-                !tile.protectedCompositionHidden && (popped == null || tile === popped) && when {
-                    host != null && viewerOutput != null -> window != null
-                    app.awaitingLocalMultiview -> tile === preview
-                    else -> true
-                }
+                viewerTileControlVisible(hidden=tile.protectedCompositionHidden,
+                    pipVisible=popped==null||tile===popped, tracksAtlasOutput=host!=null&&viewerOutput!=null,
+                    hasSubmittedWindow=window!=null, independentCapture=independentCapture,
+                    awaitingLocalMultiview=app.awaitingLocalMultiview, localPreview=tile===preview)
             fun presentedSlot(tile: Tile, window: app.apexview.scene.VideoWindow?) = when {
                 preview === tile -> previewSlot(width, height)
                 window != null && (window.x != tile.x || window.y != tile.y || window.width != tile.w) ->
                     Slot(window.x, window.y, window.width)
-                else -> tvStartupSlot(app, width, height)
+                else -> if(independentCapture)null else tvStartupSlot(app, width, height)
             }
             // Match the committed encoded window's painter order. On baked
             // capture explicitly move keyed children into that order as well:
             // a retained parent RenderNode must record the exact changed order,
             // not merely a new root revision with old child stacking.
-            val paintTiles = if (captureOwnership != null || submitted != null)
+            val paintTiles = if (captureOverlay != null || submitted != null)
                 app.tiles.sortedWith(compareBy<Tile> { presentedWindow(it)?.z ?: it.z }
                     .thenBy { tile -> presentedWindow(tile)?.let { submitted?.windows?.indexOf(it) }
                         ?: app.tiles.indexOf(tile) })
@@ -755,7 +760,14 @@ internal fun ViewerLayers(
                 }
             }
             // The feeds' headers, above the map so its cars never cover a speaker or a menu.
-            Box(Modifier.fillMaxSize().zIndex(1.5e9f)) {
+            val painterProof = if (BuildConfig.DEBUG) LocalHudProofTilePainter.current else null
+            Box(Modifier.fillMaxSize().zIndex(1.5e9f).then(
+                if(painterProof==null)Modifier else Modifier.drawWithContent {
+                    painterProof.trace("HEADER_PARENT_DRAW order="+paintTiles.joinToString(",") { tile ->
+                        "${tile.id}:${presentedWindow(tile)?.z ?: tile.z}"
+                    }+" size=$size")
+                    drawContent()
+                })) {
                 paintTiles.forEach { tile ->
                     val window = presentedWindow(tile)
                     if (visible(tile, window)) key(tile.id) {
@@ -1709,6 +1721,16 @@ private fun ViewerComposedCaptions(app: AppState) {
         app.settings.captionAppearance, Modifier.fillMaxSize())
 }
 
+/** A local activation preview is not video evidence for a separate capture
+ * route. An exact tracked atlas still takes precedence over either route. */
+internal fun viewerTileControlVisible(hidden:Boolean,pipVisible:Boolean,tracksAtlasOutput:Boolean,
+    hasSubmittedWindow:Boolean,independentCapture:Boolean,awaitingLocalMultiview:Boolean,
+    localPreview:Boolean):Boolean {
+    if(hidden||!pipVisible)return false
+    if(tracksAtlasOutput)return hasSubmittedWindow
+    return independentCapture||!awaitingLocalMultiview||localPreview
+}
+
 internal class ViewerOutput {
     private var owner:Any?=null
     var submitted by mutableStateOf<app.apexview.scene.VideoScene?>(null)
@@ -2191,10 +2213,15 @@ private fun TargetGlow(on: Boolean, role:String) {
 /** Debug-only focus access to the real tile header, not a substitute painter. */
 internal data class HudProofTileFocus(val id:Int,val requester:FocusRequester,val onFocus:(Boolean)->Unit)
 internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<HudProofTileFocus?>{null}
+/** Offline clear fixture draws only: record actual placement/draw order, not
+ * requested state alone. Never enabled during authenticated playback. */
+internal data class HudProofTilePainter(val trace:(String)->Unit,val markHeaders:Boolean=false)
+internal val LocalHudProofTilePainter = androidx.compose.runtime.compositionLocalOf<HudProofTilePainter?> { null }
 
 @Composable
 private fun TileHeader(app: AppState, tile: Tile, slot: Slot?, presentedZ: Float) {
     val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.id==tile.id} else null
+    val painterProof=if(BuildConfig.DEBUG) LocalHudProofTilePainter.current else null
     val density = LocalDensity.current
     val fade = tween<Float>(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut)
     Box(
@@ -2208,6 +2235,21 @@ private fun TileHeader(app: AppState, tile: Tile, slot: Slot?, presentedZ: Float
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .then(if(painterProof==null)Modifier else Modifier
+                        .onGloballyPositioned { c -> painterProof.trace("HEADER_LAYOUT id=${tile.id} z=$presentedZ root=${c.boundsInRoot()} bounds=${c.boundsInWindow()} size=${c.size}") }
+                        .drawWithContent {
+                            painterProof.trace("HEADER_DRAW id=${tile.id} z=$presentedZ size=$size color=${tile.channel.teamColor}")
+                            drawContent()
+                            // An explicit offline marker belongs to this actual
+                            // header painter. Its solid region survives the
+                            // fixture's 64x64 hardware downscale and proves
+                            // stacking of the entire retained Row, not text
+                            // antialiasing at a subpixel overlap.
+                            if(painterProof.markHeaders)tile.channel.teamColor?.let { color ->
+                                val side=minOf(40f,size.width,size.height)
+                                if(side>0f)drawRect(Color(color),size=androidx.compose.ui.geometry.Size(side,side))
+                            }
+                        })
                     .bakedVisual("tile:${tile.id}:header",listOf(tile.channel.title,tile.channel.teamColor,
                         tile.pinned,app.tiles.size,app.isMainTile(tile),tile.audible,app.mutedAll,
                         presentedZ,slot))

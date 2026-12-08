@@ -23,6 +23,7 @@ import app.apexview.AppState
 import app.apexview.FeedPlayer
 import app.apexview.PlayInfo
 import app.apexview.Channel
+import app.apexview.DecoderMode
 import app.apexview.Tile
 import app.apexview.SpeedLog
 import app.apexview.OnboardMetric
@@ -35,6 +36,8 @@ import app.apexview.TrackFlags
 import app.apexview.LocalHudProofFlagAlpha
 import app.apexview.HudProofTileFocus
 import app.apexview.LocalHudProofTileFocus
+import app.apexview.LocalHudProofTilePainter
+import app.apexview.HudProofTilePainter
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -135,6 +138,7 @@ class BakedCastCaptureAndroidTest {
 
     private fun verifyCapture(nested:Boolean,production:Boolean=false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val slowEmulator=InstrumentationRegistry.getArguments().getString("slowEmulator")=="true"
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, SingleDecoderSceneTestActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -142,6 +146,7 @@ class BakedCastCaptureAndroidTest {
         val ownership=if(production)BakedViewerRevisions()else null
         val appScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
         var app:AppState?=null
+        var originalRequestedDecoder:DecoderMode?=null
         var offlineFeed:FeedPlayer?=null
         var productionView:ComposeView?=null
         val tileFocus=FocusRequester()
@@ -149,6 +154,20 @@ class BakedCastCaptureAndroidTest {
         val awayFocus=FocusRequester()
         val awayFocused=java.util.concurrent.atomic.AtomicBoolean(false)
         val focusProof=HudProofTileFocus(991,tileFocus){tileFocused.set(it)}
+        val painterTrace=ArrayDeque<String>()
+        val headerLayouts=mutableMapOf<Int,String>()
+        val headerDraws=mutableMapOf<Int,String>()
+        val painterProof=HudProofTilePainter(trace={ message ->
+            if(painterTrace.size>=240)painterTrace.removeFirst()
+            painterTrace.addLast(message)
+            if(message.startsWith("HEADER_LAYOUT id=")||message.startsWith("HEADER_DRAW id=")){
+                val id=message.substringAfter("id=").substringBefore(' ').toIntOrNull()
+                if(id!=null){
+                    if(message.startsWith("HEADER_LAYOUT"))headerLayouts[id]=message
+                    else headerDraws[id]=message
+                }
+            }
+        },markHeaders=true)
         val timing=if(production)offlineHudTiming()else null
         val cueFixture=if(production)OfflineHudCuePlayer()else null
         val videoColor=java.util.concurrent.atomic.AtomicInteger(Color.RED)
@@ -208,7 +227,7 @@ class BakedCastCaptureAndroidTest {
                                 canvas.drawColor(videoColor.get())
                                 canvas.drawRect(0f, 0f, 64f, 8f, android.graphics.Paint().apply { color = Color.BLUE })
                             } finally { target.surface.unlockCanvasAndPost(canvas) }
-                        }, {})
+                        }, {}, offlineProofDeadlineMs=if(slowEmulator)5_000L else null)
                     }
                     capture!!.requestFrame({ placement ->
                         try {
@@ -229,7 +248,7 @@ class BakedCastCaptureAndroidTest {
                     }, ::failed)
                 } catch (failure: Exception) { failed(failure) }
             }
-            assertTrue("No GPU Cast test frame", done.await(10, TimeUnit.SECONDS))
+            assertTrue("No GPU Cast test frame", done.await(if(slowEmulator)25L else 10L, TimeUnit.SECONDS))
             error.get()?.let { throw AssertionError("GPU Cast capture failed", it) }
             return pixels
         }
@@ -253,12 +272,14 @@ class BakedCastCaptureAndroidTest {
             instrumentation.runOnMainSync {
                 if(nested) {child=RenderNode("PitwallNestedRevisionProof").apply{setPosition(0,0,64,64)};recordChild(false)}
                 if(production){app=AppState(activity,appScope,"PitwallOfflineProof","0"){}.apply{
+                    originalRequestedDecoder=settings.decoderMode
+                    settings.updateDecoderMode(DecoderMode.SINGLE)
                     installOfflineHudProof(checkNotNull(timing),8_000L,640f,400f)
                     installOfflineHudProofCaptions(checkNotNull(cueFixture).player)
                 }}
                 val view = ComposeView(activity).apply {
                     setContent {
-                        if(production){AppTheme { CompositionLocalProvider(LocalHudProofFlagAlpha provides flagAlpha,LocalHudProofTileFocus provides focusProof){
+                        if(production){AppTheme { CompositionLocalProvider(LocalHudProofFlagAlpha provides flagAlpha,LocalHudProofTileFocus provides focusProof,LocalHudProofTilePainter provides painterProof){
                             Box(Modifier.fillMaxSize()){
                                 ViewerLayers(checkNotNull(app),640f,400f,Modifier,0f,0f,0f,0f,0,0,
                                     emptyList(),false,true,overlay,true,ownership)
@@ -344,12 +365,60 @@ class BakedCastCaptureAndroidTest {
                 assertEquals("Seek capture vs fresh differ: mismatched channels",0,mismatched)
                 var revision=awaitRevision()
                 var prior=movedPixels
+                fun diff(a:ByteBuffer,b:ByteBuffer):String {
+                    var count=0;var maxDelta=0;var left=64;var top=64;var right=-1;var bottom=-1
+                    for(pixel in 0 until 64*64){
+                        val delta=(0..3).maxOf{c->kotlin.math.abs((a.get(pixel*4+c).toInt() and 255)-(b.get(pixel*4+c).toInt() and 255))}
+                        maxDelta=maxOf(maxDelta,delta)
+                        if(delta>2){count++;left=minOf(left,pixel%64);right=maxOf(right,pixel%64);top=minOf(top,63-pixel/64);bottom=maxOf(bottom,63-pixel/64)}
+                    }
+                    return "pixels=$count maxDelta=$maxDelta bounds=$left,$top-$right,$bottom"
+                }
+                fun markers(b:ByteBuffer):String {
+                    fun marker(cyan:Boolean):String {
+                        val hits=(0 until 64*64).filter { pixel ->
+                            val r=b.get(pixel*4).toInt() and 255;val g=b.get(pixel*4+1).toInt() and 255;val bl=b.get(pixel*4+2).toInt() and 255
+                            if(cyan) r<100&&g>130&&bl>130 else r>130&&g>130&&bl<100
+                        }
+                        return "${hits.size}:${hits.take(40).joinToString(";"){"${it%64},${63-it/64}"}}"
+                    }
+                    return "cyan=${marker(true)} yellow=${marker(false)}"
+                }
                 fun changed(label:String,requirePixels:Boolean=true,update:()->Unit){
-                    instrumentation.runOnMainSync{update()}
+                    instrumentation.runOnMainSync{painterTrace.clear();update()}
+                    val previousRevision=revision
                     revision=awaitRevision(revision,label)
                     val actual=read()
-                    if(requirePixels)assertFalse("$label did not change the actual capture",same(prior,actual))
-                    assertTrue("$label differs from forced fresh",same(actual,read(forceFresh=true)))
+                    val retainedSubmits=checkNotNull(capture).overlaySubmitCount
+                    val retainedReuses=checkNotNull(capture).overlayReuseCount
+                    val fresh=read(forceFresh=true)
+                    if(requirePixels&&same(prior,actual)||!same(actual,fresh)){
+                        var initialTrace=""
+                        var oldRecordings=0L
+                        instrumentation.runOnMainSync{
+                            initialTrace=painterTrace.joinToString("|")
+                            painterTrace.clear()
+                            oldRecordings=overlay.recordingCountForProof()
+                            overlay.requestRecording()
+                        }
+                        val deadline=android.os.SystemClock.uptimeMillis()+3_000L
+                        var observedRecordings=oldRecordings
+                        while(android.os.SystemClock.uptimeMillis()<deadline&&observedRecordings==oldRecordings){
+                            instrumentation.runOnMainSync{observedRecordings=overlay.recordingCountForProof()}
+                            if(observedRecordings==oldRecordings)android.os.SystemClock.sleep(40)
+                        }
+                        val rootFresh=read(forceFresh=true)
+                        var newTrace=""
+                        instrumentation.runOnMainSync{newTrace=painterTrace.joinToString("|")+
+                            "|readiness="+overlay.captureReadiness()}
+                        val message="$label retainedDiff=${diff(prior,actual)} forcedDiff=${diff(prior,fresh)} retainedVsForced=${diff(actual,fresh)} rootFreshDiff=${diff(prior,rootFresh)} "+
+                            "submits=$retainedSubmits reuses=$retainedReuses rootRecordings=$oldRecordings->$observedRecordings revisions=$previousRevision->$revision "+
+                            "markersBefore=${markers(prior)} retained=${markers(actual)} forced=${markers(fresh)} rootFresh=${markers(rootFresh)}"
+                        android.util.Log.e("PitwallPainterProof",message)
+                        android.util.Log.e("PitwallPainterProof","initialTrace=$initialTrace")
+                        android.util.Log.e("PitwallPainterProof","rootRefreshTrace=$newTrace")
+                        throw AssertionError(message+" initialTrace=$initialTrace rootRefreshTrace=$newTrace")
+                    }
                     prior=actual
                 }
                 val current=checkNotNull(timing)
@@ -441,6 +510,22 @@ class BakedCastCaptureAndroidTest {
                     tile.hasLayoutSlot=true
                     app!!.showChrome()
                 }
+                fun requireMarker(pixels:ByteBuffer,cyan:Boolean,label:String){
+                    // Center of the actual Row's 40x40-pixel marker, mapped
+                    // into 64x64 output (GL readback is bottom-up).
+                    val x=((tile.x+20f)*64f/640f).toInt()
+                    val y=((tile.y+20f)*64f/400f).toInt()
+                    val colors=mutableListOf<List<Int>>()
+                    for(dy in -1..1)for(dx in -1..1){
+                        val index=((63-y-dy)*64+x+dx)*4
+                        colors.add((0..2).map{pixels.get(index+it).toInt() and 255})
+                    }
+                    var trace=emptyList<String>()
+                    instrumentation.runOnMainSync{trace=painterTrace.toList()}
+                    assertTrue("$label must show the actual solid ${if(cyan)"cyan" else "yellow"} header marker at $x,$y, got $colors; trace=$trace",
+                        colors.any{(r,g,b)->if(cyan)r<60&&g>190&&b>190 else r>190&&g>190&&b<60})
+                }
+                requireMarker(prior,true,"First header")
                 val second=Tile(992,0L,Channel("Offline driver three",3,racingNumber=3,
                     driverName="Driver Three",teamColor=Color.YELLOW),checkNotNull(offlineFeed)).apply{
                     x=tile.x;y=tile.y;w=tile.w;h=tile.h;z=2f
@@ -451,14 +536,25 @@ class BakedCastCaptureAndroidTest {
                     assertTrue("Header fixtures must genuinely overlap",tile.x==second.x&&tile.y==second.y&&tile.w==second.w)
                     app!!.tiles.add(second)
                 }
+                instrumentation.runOnMainSync{
+                    assertTrue("Fixture must exercise both actual header layouts and draws, not invisible placeholders; layout=$headerLayouts draw=$headerDraws",
+                        setOf(991,992).all{it in headerLayouts&&it in headerDraws})
+                    // The synthetic clear video source is owned by the
+                    // capture fixture, even when local playback would be
+                    // classified as pending without a local decoder.
+                    assertTrue("Fixture must exercise local-pending/capture distinction", app!!.awaitingLocalMultiview)
+                }
                 val secondOnTop=prior
+                requireMarker(secondOnTop,false,"Second header on top")
                 changed("tile painter order"){
                     assertTrue("Both actual headers must be visible",app!!.chromeVisible)
                     tile.z=3f
                 }
+                requireMarker(prior,true,"First header on top")
                 // Restore the original painter order and require the exact
                 // same output, with the usual fresh-capture parity check.
                 changed("reverse tile painter order"){tile.z=1f}
+                requireMarker(prior,false,"Restored second header")
                 assertTrue("Restored painter order must restore marked pixels",same(secondOnTop,prior))
                 changed("remove overlapping tile"){app!!.tiles.remove(second)}
                 changed("thermal hold message") {tile.coolingOff=true}
@@ -547,7 +643,11 @@ class BakedCastCaptureAndroidTest {
                 } finally { closed.countDown(); thread.quitSafely() }
             }
             closed.await(5, TimeUnit.SECONDS)
-            instrumentation.runOnMainSync { appScope.cancel();app?.tiles?.clear();offlineFeed?.release();app?.close();activity.finish() }
+            instrumentation.runOnMainSync {
+                appScope.cancel();app?.tiles?.clear();offlineFeed?.release()
+                originalRequestedDecoder?.let{app?.settings?.updateDecoderMode(it)}
+                app?.close();activity.finish()
+            }
         }
     }
 }
