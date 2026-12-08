@@ -6,6 +6,15 @@ import java.nio.ByteBuffer
 import java.io.IOException
 
 class ProgressiveCmafLocalReadTest {
+    @Test fun nativeUnitAdmissionWaitsForEveryPictureInTheUnit() {
+        assertFalse(progressiveUnitReady(0, 0))
+        assertTrue(progressiveUnitReady(0, 1))
+        for (ordinal in 1..511) {
+            assertFalse(progressiveUnitReady(ordinal, ordinal * 8))
+            assertTrue(progressiveUnitReady(ordinal, ordinal * 8 + 1))
+        }
+    }
+
     private fun view(parent:ByteArray,release:()->Unit={}):ProgressiveCmafView{
         val count=(parent.size-148)/3
         val desc=ByteBuffer.allocate(8+count*124).putInt(count).putInt(148)

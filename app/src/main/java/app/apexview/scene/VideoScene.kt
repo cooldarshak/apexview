@@ -31,6 +31,21 @@ data class VideoScene(val width: Float, val height: Float, val atlasWidth: Int,
             sourceDisplayHeight == other.sourceDisplayHeight &&
             sourceRects == other.sourceRects
 
+    /** Keep the installed cameras in their last complete layout while a different
+     * selection is preparing. IDs can be reused for a replacement camera. */
+    internal fun duringSelection(previous: VideoScene?, selectionMatches: Boolean, inPip: Boolean): VideoScene {
+        if (selectionMatches || inPip || previous == null || previous.windows.isEmpty() ||
+            !sameEncodedAtlasAs(previous)) return this
+        if (width == previous.width && height == previous.height) return previous
+        val scale = minOf(width / previous.width, height / previous.height)
+        val left = (width - previous.width * scale) / 2f
+        val top = (height - previous.height * scale) / 2f
+        return copy(windows = previous.windows.map { w ->
+            w.copy(x = left + w.x * scale, y = top + w.y * scale,
+                width = w.width * scale, height = w.height * scale)
+        })
+    }
+
     data class OutputBounds(val left: Int, val top: Int, val width: Int, val height: Int) {
         val pixels: Long get() = width.toLong() * height
     }

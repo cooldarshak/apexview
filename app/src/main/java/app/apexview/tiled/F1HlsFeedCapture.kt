@@ -307,8 +307,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 val requiredOffers = indexedOffers.filter { it.second.feed.label in required }
                 val optionalOffers = indexedOffers.filter { it.second.feed.label in selectableAudioUris && it.second.feed.label !in required }
                     .associateBy { it.second.feed.label }
-                suspend fun captions(index: Int, offer: Offer): ArchiveCaptionSource? =
-                    archiveCaptionSource(offer, playlists[index], clockPlaylist)
+                suspend fun captions(index: Int, offer: Offer, workers: Int = 1): ArchiveCaptionSource? =
+                    archiveCaptionSource(offer, playlists[index], clockPlaylist, workers)
                 coroutineScope {
                     val requiredTracks = async {
                         val audioTask = async {
@@ -319,7 +319,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         }
                         val captionTask = async {
                             val sources = mapArchiveFeedsBounded(requiredOffers, concurrency = 1) { (index, offer) ->
-                                captions(index, offer)?.let { offer.feed.label to it }
+                                captions(index, offer, workers = 2)?.let { offer.feed.label to it }
                             }.filterNotNull().toMap()
                             sources to android.os.SystemClock.elapsedRealtime()
                         }
@@ -1023,7 +1023,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             })
 
     private suspend fun archiveCaptionSource(
-        offer: Offer, programmeVideo: HlsMediaPlaylist, clockVideo: HlsMediaPlaylist,
+        offer: Offer, programmeVideo: HlsMediaPlaylist, clockVideo: HlsMediaPlaylist, workers: Int = 1,
     ): ArchiveCaptionSource? {
         val master = offer.master ?: return null
         val subtitleGroup = offer.subtitleGroupId ?: return null
@@ -1035,7 +1035,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         // A missing or protected alternate text playlist must not break clear
         // video startup. Only independently inspected finite clear offers join
         // the native archive merge; no request for encryption keys is made.
-        val actual = declared.mapNotNull { entry ->
+        val actual = mapArchiveFeedsBounded(declared, concurrency = workers) { entry ->
             coroutineContext.ensureActive()
             try {
                 val media = runInterruptible { parse(requireNotNull(entry.value.url), master) } as? HlsMediaPlaylist
@@ -1052,7 +1052,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 android.util.Log.w("ApexviewPlaybackOffer", "ARCHIVE_CAPTION_PROBE_FAILED type=${error.javaClass.simpleName}")
                 null
             }
-        }
+        }.filterNotNull()
         if (actual.isEmpty()) return null
         val keys = listOf(androidx.media3.common.StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_VARIANT, variant)) +
             actual.map { androidx.media3.common.StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE, it.index) }

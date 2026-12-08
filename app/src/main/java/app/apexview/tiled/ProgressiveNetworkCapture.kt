@@ -45,6 +45,7 @@ internal class ProgressiveNetworkCapture(
     private var firstUnitProbeAttempted=false
     @Volatile private var deliveryOrdinal=0
     @Volatile private var diagnosticFaultScope:app.apexview.PlanSProgressiveFault.Scope?=null
+    private var deliveryRejected = false
     private var attemptedOrdinal=-1
     private var attemptedPictures=-1
     private var deliveryStart=0L
@@ -94,7 +95,10 @@ internal class ProgressiveNetworkCapture(
             }
             return
         }
-        while (deliveryOrdinal < latestPictures) {
+        if (deliveryRejected) return
+        // The native stream packages the IDR alone, then eight pictures
+        // per continuation unit. The validated parent supplies a short tail.
+        while (progressiveUnitReady(deliveryOrdinal, latestPictures)) {
             if (deliveryCapacity?.invoke() != true) {
                 recordDeliveryDecline("LOCAL_UNIT_READER_NOT_ACCEPTING")
                 return
@@ -127,6 +131,10 @@ internal class ProgressiveNetworkCapture(
                     8 -> "LOCAL_UNIT_NATIVE_NAL"
                     else -> "LOCAL_UNIT_NATIVE_UNKNOWN_DECLINE"
                 }
+                // Timing, protection and NAL type come from the fully parsed
+                // moof and staged unit. Another HTTP chunk cannot change them.
+                // Keep validating the complete parent on this same download.
+                deliveryRejected = when (descriptor[0].toInt()) { 2, 3, 7, 8 -> true; else -> false }
                 recordDeliveryDecline(reason)
                 return
             }
@@ -395,3 +403,6 @@ internal class ProgressiveNetworkCapture(
         return packet.array()
     }
 }
+
+internal fun progressiveUnitReady(ordinal: Int, stagedPictures: Int): Boolean =
+    ordinal in 0..512 && stagedPictures >= 1 + ordinal * 8

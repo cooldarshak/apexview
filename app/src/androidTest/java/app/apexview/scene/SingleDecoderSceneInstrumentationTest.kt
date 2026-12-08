@@ -103,6 +103,17 @@ class SingleDecoderSceneInstrumentationTest {
             }
             try {
                 assertTrue("The two atlas cameras must show different source pixels", patchDifference(original, 0, 0, original, 400, 300) > 15)
+                // Select a third camera before its atlas is ready. Both installed
+                // cameras must still occupy their original slots, with distinct pixels.
+                instrumentation.runOnMainSync {
+                    val installed = scene(listOf(a, b))
+                    val requested = scene(listOf(a.copy(width = 200f), b.copy(x = 0f)))
+                    view!!.bind(playback!!.player,
+                        requested.duringSelection(installed, selectionMatches = false, inPip = false))
+                }
+                captureUntil { held -> patchDifference(original, 0, 0, held, 0, 0) < 6 &&
+                    patchDifference(original, 400, 300, held, 400, 300) < 6 &&
+                    patchDifference(held, 0, 0, held, 400, 300) > 15 }.recycle()
                 instrumentation.runOnMainSync {
                     view!!.bind(playback!!.player, scene(listOf(a.copy(x = 400f, y = 300f), b.copy(x = 0f, y = 0f))))
                 }

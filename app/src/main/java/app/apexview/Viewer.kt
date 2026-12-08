@@ -452,6 +452,7 @@ fun ViewerScreen(app: AppState) {
                     side * ((1f - liftScale) * size.height - sheetShift)
             }
         val controllerOnly = app.castControllerOnly
+        val output = remember(app) { ViewerOutput() }
         Box(Modifier.fillMaxSize().then(videoTransform)) {
             if (app.castPlaybackHandedOff || app.externalDisplayActive || app.bakedCastSession != null || app.bakedRecoveryPending) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -460,12 +461,12 @@ fun ViewerScreen(app: AppState) {
                         Text("Use this phone to control playback and arrange the TV video windows.", style = Type.subhead)
                     }
                 }
-            } else PlaybackVideoCanvas(app, width, height, window, viewerBounds)
+            } else PlaybackVideoCanvas(app, width, height, window, viewerBounds, viewerOutput = output)
 
         }
 
         if (!controllerOnly) ViewerLayers(app, width, height, videoTransform, lift, band, edgeInset,
-            cornerRadius, screenMotionMs, chromeMotionMs, cutouts, compactWidth, false, null, false)
+            cornerRadius, screenMotionMs, chromeMotionMs, cutouts, compactWidth, false, null, false, viewerOutput = output)
         // Sibling of the retained Cast overlay; never recorded into TV output.
         if (controllerOnly) {
             Box(Modifier.fillMaxSize().zIndex(CHROME_Z + 10).background(Ink.background)
@@ -549,6 +550,7 @@ internal fun ViewerLayers(
     compactWidth: Boolean, controllerOnly: Boolean, captureOverlay: BakedCastOverlay?,
     captureCaptions: Boolean,
     captureOwnership:BakedViewerRevisions?=null,
+    viewerOutput: ViewerOutput? = null,
 ) {
     val density = LocalDensity.current
     // Only HUD ownership changes. The video composition and its player
@@ -682,10 +684,28 @@ internal fun ViewerLayers(
                     app.tiles.count { !it.protectedCompositionHidden && it.channel.racingNumber != null })) {
                 rememberMapTimeState(app)
             } else null
+            val host = app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer
+            val atlas = host?.let(app::installedAtlasFor)
+            val submitted = viewerOutput?.submitted?.takeIf { it.atlasGeneration == atlas?.generation }
+            val preview = app.preparingPreviewTile
             app.tiles.forEach { tile ->
-                if (!tile.protectedCompositionHidden && (popped == null || tile === popped)) {
+                val window = submitted?.windows?.firstOrNull { w ->
+                    w.id == tile.id && atlas?.sourceLabels?.getOrNull(w.source) == tile.feed.sourceStream.profileLabel
+                }
+                val visible = when {
+                    host != null && viewerOutput != null -> window != null
+                    app.awaitingLocalMultiview -> tile === preview
+                    else -> true
+                }
+                if (visible && !tile.protectedCompositionHidden && (popped == null || tile === popped)) {
+                    val slot = when {
+                        preview === tile -> previewSlot(width, height)
+                        window != null && (window.x != tile.x || window.y != tile.y || window.width != tile.w) ->
+                            Slot(window.x, window.y, window.width)
+                        else -> tvStartupSlot(app, width, height)
+                    }
                     key(tile.id) { TileView(app, tile, controlsOnly = true,
-                        presetSlot = tvStartupSlot(app, width, height), badgeClock = badgeClock) }
+                        presetSlot = slot, presentedHeight = window?.height, badgeClock = badgeClock) }
                 }
             }
             if (app.inPip) return@Box
@@ -906,13 +926,14 @@ internal fun BakedPresentationCanvas(app: AppState, window: android.view.Window,
     val captureOwnership=remember(session){if(OverlayAtlasExperiment.bakedRevisionReuse)BakedViewerRevisions()else null}
     val overlay = remember(session) { BakedCastOverlay({ BakedCastVideoPlacement.viewer(1f, 1f, 0f) },
         Ink.background.toArgb(),viewerRevisions=captureOwnership) }
+    val output = remember(session) { ViewerOutput() }
     val reducedMotion = LocalReduceMotion.current
     val motion = if (reducedMotion) 0 else Motion.SCREEN_MS
     Box(Modifier.fillMaxSize().background(Ink.background)) {
-        PlaybackVideoCanvas(app, width, height, window, Rect(0, 0, sourceWidth, sourceHeight), overlay, true, session)
+        PlaybackVideoCanvas(app, width, height, window, Rect(0, 0, sourceWidth, sourceHeight), overlay, true, session, output)
         ViewerLayers(app, width, height, Modifier, 0f, 0f, with(density) { 30.dp.toPx() },
             rememberScreenCornerRadius(), motion, 0, emptyList(), with(density) { width.toDp() } < 600.dp,
-            true, overlay, true,captureOwnership)
+            true, overlay, true,captureOwnership, output)
     }
 }
 
@@ -1386,12 +1407,17 @@ internal fun PlaybackVideoCanvas(
     captureWindow: android.view.Window? = null, viewerBounds: Rect? = null,
     captureOverlay: BakedCastOverlay? = null, captionsInViewerOverlay: Boolean = false,
     privateSession: app.apexview.cast.BakedCastLiveSession? = null,
+    viewerOutput: ViewerOutput? = null,
 ) {
     // Independently invalidated nested Compose scopes must not adopt a new owner.
     if (captureOverlay != null && (privateSession == null || app.bakedCastSession !== privateSession)) return
     val host = app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer
     val atlas = host?.let(app::installedAtlasFor)
-    val scene = atlas?.let { app.videoScene(width, height, it) }
+    val requested = atlas?.let { app.videoScene(width, height, it) }
+    var previous by remember(atlas, app.inPip) { mutableStateOf<app.apexview.scene.VideoScene?>(null) }
+    val selectionMatches = atlas == null || app.tiles.all { it.feed.sourceStream.profileLabel in atlas.sourceLabels }
+    val scene = requested?.duringSelection(previous, selectionMatches, app.inPip)
+    androidx.compose.runtime.SideEffect { previous = scene }
     // A private clear presentation must never fall through to ordinary or
     // protected source-player rendering when the composed archive changes.
     if (captureOverlay != null && (atlas == null || app.protectedRollingSceneActive)) {
@@ -1456,6 +1482,9 @@ internal fun PlaybackVideoCanvas(
                     "renderer=$renderer clearSurfaceAB=$independentClearSurface " +
                     "captureRequiresTexture=$windowCaptureRequired " +
                     "physicalVideoPresentation=NOT_MEASURED")
+        }
+        androidx.compose.runtime.SideEffect {
+            viewerOutput?.submitted = scene.takeIf { composedGlReady && it.windows.isNotEmpty() }
         }
         var view by remember {
             mutableStateOf<SingleDecoderSceneView?>(null)
@@ -1593,6 +1622,9 @@ internal fun PlaybackVideoCanvas(
             // Custom clear HEVC and Widevine HEVC scenes do not host PlayerView.
             // Display only actual Media3 cues above the single decoded surface.
             if (!captionsInViewerOverlay) ViewerComposedCaptions(app)
+            if (composedGlReady && captureOverlay == null && !app.inPip) {
+                BufferingRing(host, Modifier.align(Alignment.Center), "scene:buffering")
+            }
             if (!composedGlReady) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
                     contentAlignment = Alignment.Center) {
@@ -1601,22 +1633,20 @@ internal fun PlaybackVideoCanvas(
             }
         }
         } // host/backend output owner
-    } else if (captureOverlay != null || (app.sceneActivationPreparing && app.preparingPreviewTile == null)) {
+    } else if (captureOverlay != null || ((app.awaitingLocalMultiview || app.sceneActivationPreparing) && app.preparingPreviewTile == null)) {
         // This visible state follows actual capture/decoder readiness, not a delay.
         // Keep source playback budget unchanged; do not reveal an incomplete grid.
         Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
             contentAlignment = Alignment.Center) {
-            Text("Preparing ${app.tiles.size}-feed single-decoder scene",
+            Text(app.singleDecoderFailure ?: "Preparing ${app.tiles.size}-feed single-decoder scene",
                 style = Type.subhead.copy(color = Ink.primary))
         }
     } else {
         val popped = if (app.inPip) app.pipTile() else null
         val preview = app.preparingPreviewTile
-        val previewWidth = minOf(width, height * 16f / 9f)
         app.tiles.filter { !it.protectedCompositionHidden && (popped == null || it === popped) &&
             (preview == null || it === preview) }.forEach { tile ->
-            val slot = if (preview === tile) Slot((width - previewWidth) / 2f,
-                (height - previewWidth * 9f / 16f) / 2f, previewWidth) else tvStartupSlot(app, width, height)
+            val slot = if (preview === tile) previewSlot(width, height) else tvStartupSlot(app, width, height)
             key(tile.id) { TileView(app, tile, videoOnly = true, presetSlot = slot) }
         }
     }
@@ -1630,6 +1660,15 @@ private fun ViewerComposedCaptions(app: AppState) {
     val captionFeed = app.captionSourceFeed
     ComposedCaptionOverlay(captionFeed?.player, app.settings.subtitles && captionFeed?.captionOutputReady == true,
         app.settings.captionAppearance, Modifier.fillMaxSize())
+}
+
+internal class ViewerOutput {
+    var submitted by mutableStateOf<app.apexview.scene.VideoScene?>(null)
+}
+
+private fun previewSlot(width: Float, height: Float): Slot {
+    val w = minOf(width, height * 16f / 9f)
+    return Slot((width - w) / 2f, (height - w * 9f / 16f) / 2f, w)
 }
 
 private fun tvStartupSlot(app: AppState, width: Float, height: Float): Slot? =
@@ -1655,6 +1694,7 @@ private val overlayShadow = androidx.compose.ui.graphics.Shadow(Color.Black, blu
 private fun TileView(
     app: AppState, tile: Tile, videoOnly: Boolean = false, controlsOnly: Boolean = false,
     presetSlot: Slot? = null,
+    presentedHeight: Float? = null,
     badgeClock: State<Long>? = null,
 ) {
     if (videoOnly && presetSlot == null && !tile.hasLayoutSlot && !app.inPip) return
@@ -1675,13 +1715,13 @@ private fun TileView(
                     .offset { IntOffset((presetSlot?.x ?: tile.x).roundToInt(), (presetSlot?.y ?: tile.y).roundToInt()) }
                     .requiredSize(
                         with(density) { (presetSlot?.w ?: tile.w).toDp() },
-                        with(density) { (presetSlot?.h ?: tile.h).toDp() },
+                        with(density) { (presentedHeight ?: presetSlot?.h ?: tile.h).toDp() },
                     )
             )
             .zIndex(tile.z)
             .helpAnchor(app, "tile:${tile.id}")
             .then(if (controlsOnly) Modifier else Modifier.background(Color.Black))
-            .then(if (!controlsOnly || app.inPip) Modifier else Modifier.drawWithContent {
+            .then(if (!controlsOnly || app.inPip || presetSlot != null) Modifier else Modifier.drawWithContent {
                 // Video is drawn in a separate layer. Its higher windows must still occlude
                 // a lower window's labels/cards, just as they did inside each old PlayerView.
                 // Keep the input layer transparent, so masking it never covers the video.
@@ -1763,8 +1803,8 @@ private fun TileView(
         // The source data and sector colours are the same as the previous bottom DriverCard.
         val number = tile.channel.racingNumber?.toString()
         val timing = app.timing
-        val tileWidth = with(density) { tile.w.toDp() }
-        val tileHeight = with(density) { tile.h.toDp() }
+        val tileWidth = with(density) { (presetSlot?.w ?: tile.w).toDp() }
+        val tileHeight = with(density) { (presentedHeight ?: presetSlot?.h ?: tile.h).toDp() }
         if (number != null && timing != null) {
             val narrow = tileWidth < CARD_MIN_TILE
             val badgeWidth = (tileWidth - 8.dp).coerceAtLeast(1.dp)
@@ -1834,7 +1874,8 @@ private fun TileView(
             )
         }
 
-        if (presentedFeed.problem == null && !tile.coolingOff && !tile.heldForSpeed && !tile.heldForDecoder) {
+        if (presentedFeed === tile.feed && app.singleDecoderScenePlayer == null && app.protectedRollingScenePlayer == null &&
+            presentedFeed.problem == null && !tile.coolingOff && !tile.heldForSpeed && !tile.heldForDecoder) {
             BufferingRing(presentedFeed, Modifier.align(Alignment.Center),"tile:${tile.id}:buffering")
         }
 

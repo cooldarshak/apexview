@@ -69,6 +69,24 @@ class InstalledAtlasDescriptorTest {
         }
     }
 
+    @Test fun changingSelectionRetainsBothCamerasAndTheirSlotsUntilReplacementIsInstalled() {
+        val descriptor = atlas(Any(), listOf("main", "driver"))
+        val windows = listOf(VideoWindow(1, 0, 0f, 0f, 320f, 180f, 0f),
+            VideoWindow(2, 1, 320f, 0f, 160f, 90f, 1f))
+        val playing = descriptor.scene(480f, 240f, windows)
+        val partial = descriptor.scene(480f, 240f, listOf(windows.first().copy(width = 180f)))
+        assertEquals(playing, partial.duringSelection(playing, selectionMatches = false, inPip = false))
+        assertEquals(partial, partial.duringSelection(playing, selectionMatches = true, inPip = false))
+        assertEquals(partial, partial.duringSelection(playing, selectionMatches = false, inPip = true))
+        val rotated = partial.copy(width = 240f, height = 480f)
+            .duringSelection(playing, selectionMatches = false, inPip = false)
+        assertEquals(windows.map { it.source }, rotated.windows.map { it.source })
+        assertEquals(180f, rotated.windows.first().y, 0f)
+        assertEquals(160f, rotated.windows.first().width, 0f)
+        val replaced = atlas(Any(), listOf("other", "main")).scene(480f, 240f, windows)
+        assertEquals(replaced, replaced.duringSelection(playing, selectionMatches = false, inPip = false))
+    }
+
     private fun atlas(owner: Any, labels: List<String>, crops: List<VideoSourceRect> = emptyList()) =
         InstalledAtlasDescriptor(owner, labels, 1936, 540, 1952, 544, 2,
             976, 544, 960, 540, crops, 50.0)

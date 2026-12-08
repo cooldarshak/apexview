@@ -173,7 +173,7 @@ class FeedPlayer(
         androidx.media3.ui.PlayerView.switchTargetView(player, old, next)
     }
     internal fun attachDirectPresentation(view: androidx.media3.ui.PlayerView) {
-        if (directPresentation.owns(view) || memoryOwnerRetired) return
+        if (archiveSceneLabels.size > 1 || directPresentation.owns(view) || memoryOwnerRetired) return
         try {
             directPresentation.attach(view)
             if (!directPresentation.owns(view)) return
@@ -1712,6 +1712,12 @@ class FeedPlayer(
         val previousProgramme = archiveProgrammeLabel
         val previousCaptionChildren = archiveCaptionChildren
         val previousSelection = player.trackSelectionParameters
+        // Compose retires AndroidView on a later pass. Revoke the direct
+        // surface before Media3 can send it even one frame of the packed atlas.
+        if (session.sourceLabels.size > 1) directView?.let { view ->
+            detachDirectPresentation(view)
+            check(view.player !== player) { "Direct video surface is still attached during archive handoff" }
+        }
         archiveVodSession = session
         protectedLiveDashSource = null
         archiveAudioChildren = emptyList() // Old-source track events cannot select a new child.

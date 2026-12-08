@@ -203,9 +203,12 @@ class AppState(
     val sceneActivationPreparing: Boolean
         get() = archiveCompositionStarting && decoderMode == DecoderMode.SINGLE &&
             tiles.size > 1 && nativeArchiveTiles.isEmpty() && protectedRollingScene == null
+    internal val awaitingLocalMultiview: Boolean
+        get() = settings.decoderMode == DecoderMode.SINGLE && tiles.size > 1 &&
+            protectedCompositionHost == null && !castingActive && !castPlaybackHandedOff &&
+            !externalDisplayActive && !externalDisplayRequested
     val preparingPreviewTile: Tile?
-        get() = if (sceneActivationPreparing && !castingActive && !castPlaybackHandedOff &&
-            !externalDisplayActive && !externalDisplayRequested)
+        get() = if (awaitingLocalMultiview)
             tiles.firstOrNull { it.id == singleDecoderFallbackTileId && !it.protectedCompositionHidden }
         else null
     var lastCompositionFailure by mutableStateOf<String?>(null)
@@ -3865,11 +3868,11 @@ class AppState(
         }
         if (candidate == pickerWarmupCandidate) return
         cancelPickerWarmup()
-        val trial = PlanRProduction.current ?: return
-        // Allow the same authorized metadata operation to establish a
-        // connection in explicitly selected transport trials too. Never
-        // implicitly warm a scripted cold trial or the standard route.
-        if (!(trial.profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || trial.profile.transportTrial) ||
+        val trial = PlanRProduction.current
+        val profile = trial?.profile ?: PlanRProductionProfile.STANDARD
+        // Resolve the picked replay's authorized metadata while the picker is
+        // open. Scripted cold measurements retain their independent baseline.
+        if (!(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) ||
             PlanRProductionBenchmark.running || !PlanRProduction.prefetch || sheet.live || isTv || !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } ||
             planRPreparationActive || benchmarkSeekPending || pickerWarmupAttempts >= 2 || candidate == null ||
             decoderMode != DecoderMode.SINGLE || castingActive || castPlaybackHandedOff) return
@@ -3913,11 +3916,11 @@ class AppState(
                                     PlanSProgressiveNetwork.observe(context) == network
                             }
                         }
-                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${trial.profile.name} result=${if(warmed==true)"VALIDATED_METADATA" else "DECLINED_OR_TIMEOUT"} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${profile.name} result=${if(warmed==true)"VALIDATED_METADATA" else "DECLINED_OR_TIMEOUT"} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${trial.profile.name} result=DECLINED type=${failure.javaClass.simpleName}")
+                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${profile.name} result=DECLINED type=${failure.javaClass.simpleName}")
                     } finally { capture.reset() }
                 }
             }
@@ -4451,7 +4454,6 @@ class AppState(
             android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_COLD_PROOF sourceVideoDeferred=true tv=$isTv")
         } else if (!retainingPreviousScene) resumeNativeFallback() else applyVideoBudget()
         archiveCompositionStarting = true
-        message = SINGLE_DECODER_ACTIVATING
         diagnostic()
         playbackWork.launchCapture(scope, onRetirementFailure = {
             if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
@@ -4756,7 +4758,6 @@ class AppState(
                         !playing -> "PAUSED"
                         else -> "ACTIVE"
                     }
-                    if ((phase == "ACTIVE" || phase == "PAUSED") && message == SINGLE_DECODER_ACTIVATING) message = null
                     if (!browsing && host.feed.player.playbackState == Player.STATE_READY && !host.feed.hasRenderedFirstFrame) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (readySince == null) readySince = now
@@ -5166,7 +5167,6 @@ class AppState(
             "ROLLING_PREFLIGHT_RENDERED_FALLBACK retained=true activeVideoDecoders=1")
         archiveCompositionStarting = true
         diagnostics()
-        message = SINGLE_DECODER_ACTIVATING
         playbackWork.launchCapture(scope, onRetirementFailure = {
             archiveCompositionStarting = false
             singleDecoderFailure = "Previous composition resources could not be retired safely. Restart Pitwall before retrying single decoder."
@@ -5478,7 +5478,6 @@ class AppState(
                     if (composedFirstFrameSeen && host.feed.activeVideoDecoderHardware == "hardware NO") {
                         throw IOException("Composed playback selected a software video decoder")
                     }
-                    if (playback == "ACTIVE" && message == SINGLE_DECODER_ACTIVATING) message = null
                     val captureStarted=android.os.SystemClock.elapsedRealtime()
                     val snapshot = capture.captureAtPosition(group, feeds, programmePosition,
                         growingReference = growingReference(), allowGrowing = true)
@@ -5983,7 +5982,6 @@ class AppState(
         // Revoke the publisher BEFORE cancelling; a late catch/finally must never
         // expose a historical CANCELLED result after native playback resumes.
         invalidateCompositionDiagnostic()
-        if (message == SINGLE_DECODER_ACTIVATING) message = null
         val wasStarting = archiveCompositionStarting
         compositionReleaseGateOwner=null
         archiveCompositionStarting = false
@@ -10789,7 +10787,6 @@ class AppState(
     }
 
     companion object {
-        private const val SINGLE_DECODER_ACTIVATING = "Single decoder activation in progress."
         private const val SINGLE_DECODER_AUTO_RETRIES = 2
         const val MAX_FEEDS = 4
         const val MAX_SINGLE_DECODER_FEEDS = 24

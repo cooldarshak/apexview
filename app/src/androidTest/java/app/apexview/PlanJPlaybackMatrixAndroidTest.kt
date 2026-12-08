@@ -39,6 +39,7 @@ class PlanJPlaybackMatrixAndroidTest {
         val before=prefs.all.filterKeys{it in keys}
         var state:AppState?=null;var view:ComposeView?=null;var feed:FeedPlayer?=null
         var previousLogging=false
+        val output = ViewerOutput()
         val width=800f;val height=600f
         try{
             inst.runOnMainSync{
@@ -63,8 +64,8 @@ class PlanJPlaybackMatrixAndroidTest {
                 assertTrue(a.towerHeightBounds()?.h==a.towerSpot.h)
                 a.setOfflinePlanJArchiveScope(false,false)
                 val v=ComposeView(activity).apply{setContent{AppTheme{Box(Modifier.fillMaxSize()){
-                    PlaybackVideoCanvas(a,width,height)
-                    ViewerLayers(a,width,height,Modifier,0f,0f,0f,0f,0,0,emptyList(),false,false,null,false)
+                    PlaybackVideoCanvas(a,width,height,viewerOutput = output)
+                    ViewerLayers(a,width,height,Modifier,0f,0f,0f,0f,0,0,emptyList(),false,false,null,false,viewerOutput = output)
                 }}}}
                 view=v;activity.root.addView(v,FrameLayout.LayoutParams(width.toInt(),height.toInt()))
             }
@@ -113,6 +114,15 @@ class PlanJPlaybackMatrixAndroidTest {
             await("benchmark actual post-rewind progression"){
                 PlanJAutoSchedule.progressed(settledPosition,a.castFramePositionMs,settledFrames,
                     checkNotNull(player.videoDecoderCounters).renderedOutputBufferCount)&&player.isPlaying
+            }
+            if (n > 1) await("all installed camera windows reached the viewer") {
+                val atlas = a.installedAtlasFor(f)
+                val presented = output.submitted
+                atlas != null && presented != null && presented.atlasGeneration == atlas.generation &&
+                    presented.windows.size == n && a.tiles.all { tile ->
+                        presented.windows.any { it.id == tile.id &&
+                            atlas.sourceLabels[it.source] == tile.feed.sourceStream.profileLabel }
+                    }
             }
             val owner=app.apexview.scene.SceneGraphicsOwners.process.snapshot().keys.toSet()
             var initCount=0
