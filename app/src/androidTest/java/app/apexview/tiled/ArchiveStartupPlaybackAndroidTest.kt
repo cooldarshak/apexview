@@ -43,7 +43,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ArchiveStartupPlaybackAndroidTest {
     private data class Fixture(val init: ByteArray, val media: List<ByteArray>, val playlist: HlsMediaPlaylist)
-    private fun fixture(dir: File): Fixture {
+    private fun fixture(dir: File, repetitions: Int = 1): Fixture {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val bytes = instrument.context.assets.open("hevc_tizen_cmaf_grid.mp4").use { it.readBytes() }
         val boxes = mutableListOf<Triple<String, Int, Int>>()
@@ -59,9 +59,20 @@ class ArchiveStartupPlaybackAndroidTest {
         require(first > 0)
         val init = bytes.copyOfRange(0, boxes[first].second)
         val report = CmafBoxInspector.inspect(init)
-        val fragments = boxes.drop(first).chunked(2).map {
+        val encodedFragments = boxes.drop(first).chunked(2).map {
             require(it.size == 2 && it[0].first == "moof" && it[1].first == "mdat")
             bytes.copyOfRange(it[0].second, it[1].third)
+        }
+        val fragments = if (repetitions == 1) encodedFragments else {
+            val durations = encodedFragments.map { media ->
+                requireNotNull(CmafBoxInspector.inspect(media, report).fragments.single().totalDurationTicks)
+            }
+            var decodeTime = 0L
+            List(encodedFragments.size * repetitions) { index ->
+                val source = index % encodedFragments.size
+                app.apexview.RustFeedBenchmarkFixture.retime(encodedFragments[source], index + 1, decodeTime)
+                    .also { decodeTime += durations[source] }
+            }
         }
         val durationUs = fragments.map { media ->
             val fragment = CmafBoxInspector.inspect(media, report).fragments.single()
@@ -229,7 +240,9 @@ class ArchiveStartupPlaybackAndroidTest {
                 activity.root.addView(view, android.widget.FrameLayout.LayoutParams(320,180))
             }
             assertTrue("Real visible fallback SurfaceView not created",surfaceReady.await(10,TimeUnit.SECONDS))
-            val data = fixture(dir)
+            // The two-second source would wrap during the real SurfaceView check.
+            // Use a longer, monotonic fixture so returning to zero cannot pass the clock test.
+            val data = fixture(dir, repetitions = 12)
             fun createArchive() = HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()), listOf(
                 HevcArchiveVodSession.Input("fixture", data.playlist, null, data.init.copyOf(),
                     CmafBoxInspector.inspect(data.init), requireNotNull(data.playlist.segments.first().initializationSegment))
@@ -294,7 +307,7 @@ class ArchiveStartupPlaybackAndroidTest {
                     fallback = owner
                     watch(owner.player)
                     owner.setVideoSurface(checkNotNull(surfaceView.get()).holder.surface)
-                    owner.player.repeatMode = Player.REPEAT_MODE_ONE
+                    owner.player.repeatMode = Player.REPEAT_MODE_OFF
                     owner.player.seekTo(position)
                     owner.prepare()
                 }
@@ -333,7 +346,7 @@ class ArchiveStartupPlaybackAndroidTest {
             // cancellation after release, and failure after new host installation.
             for (scenario in listOf("SUCCESS","PREFLIGHT_CANCEL","RELEASE_CANCEL","HOST_FAILURE")) {
                 oldReleased = false
-                startFallback(0L); waitFrame()
+                startFallback(4_000L); waitFrame()
                 assertEquals(1,active.get())
                 var target = 0L
                 var releasedAt = 0L

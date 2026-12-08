@@ -99,7 +99,7 @@ internal class RustFeedBenchmarkFixture private constructor(
             return result
         }
         private fun sha(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
-        private fun retime(fragment:ByteArray,sequence:Int,decodeTime:Long):ByteArray{
+        internal fun retime(fragment:ByteArray,sequence:Int,decodeTime:Long):ByteArray{
             val bytes=fragment.copyOf()
             val moof=boxes(bytes).first().also{require(it.name=="moof")}
             val children=boxes(bytes,moof.start+8,moof.end)
