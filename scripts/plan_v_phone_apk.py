@@ -27,6 +27,7 @@ FIXTURE_INPUTS = ("tools/generate_hevc_fixtures.py", "tools/generate_hevc_tile_f
                   "tools/generate_hevc_tile_2x2_fixtures.py", "tools/validate_hevc_tizen_grid_composer.py",
                   "tools/validate_hevc_cmaf_grid.py", "tools/validate_hevc_output_parameters.py")
 REQUIRED_CLASSES = {
+    "app.apexview.CastHandoffTest",
     "app.apexview.SelectionPresentationTraceTest", "app.apexview.HudPresentationProbeTest",
     "app.apexview.PlanROverlayEvidenceTest", "app.apexview.PlanVOverlayComparisonTest","app.apexview.OverlayPerformanceProbeTest",
     "app.apexview.ViewerOutputTest", "app.apexview.PlanVTransportComparisonTest",

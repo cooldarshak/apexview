@@ -11,6 +11,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class CastHandoffTest {
+    @Test @Config(sdk = [36]) fun diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline() {
+        val recording = DiagnosticLogs::class.java.getDeclaredField("recording").apply { isAccessible = true }
+        val previous = recording.getBoolean(DiagnosticLogs)
+        recording.setBoolean(DiagnosticLogs, true)
+        try {
+            for ((suffix, type) in listOf("m3u8" to "HLS", "mpd" to "DASH")) {
+                val feed = FeedPlayer(RuntimeEnvironment.getApplication(),
+                    PlayInfo("https://127.0.0.1:1/unused.$suffix", null, type),
+                    "", "", "Pitwall-test", false, true, "en")
+                try {
+                    assertNull(feed.windowStartMs())
+                    assertTrue(feed.player.mediaItemCount > 0)
+                } finally { feed.release() }
+            }
+        } finally { recording.setBoolean(DiagnosticLogs, previous) }
+    }
+
     @Test fun externalDisplayRequires720pAndRestoresTheSavedQualityCap() {
         val feed = FeedPlayer(RuntimeEnvironment.getApplication(),
             PlayInfo("https://127.0.0.1:1/unused.mpd", null, "DASH"), "", "", "Pitwall-test", false, true, "en",
