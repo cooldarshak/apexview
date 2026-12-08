@@ -329,7 +329,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         // This scope is owned by the session, not the disposable
                         // capture worker. It holds only exact authorized offers
                         // and playlist metadata; no source CMAF initialization.
-                        preparedSession.discoverOptionalTracks(optionalOffers.keys.toList()) { label ->
+                        preparedSession.discoverOptionalTracks(optionalOffers.keys.toList(), deferUntilPlayback = startupClock != null) { label ->
                             val (index, offer) = optionalOffers.getValue(label)
                             HevcArchiveVodSession.ProgrammeOffer(stableAudio(index, offer), captions(index, offer))
                         }

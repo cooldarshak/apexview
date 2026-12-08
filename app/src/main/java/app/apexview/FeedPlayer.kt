@@ -1174,6 +1174,7 @@ class FeedPlayer(
                 }
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
+                archive?.startOptionalProgrammeDiscovery()
                 firstFrameRendered = true
                 planRFirstFrameSerial++
                 planRFirstFrameAtMs = renderTimeMs

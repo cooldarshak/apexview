@@ -9709,8 +9709,8 @@ class AppState(
 
     private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
     fun stopAll() {
-        lastCompositionFailure = null
         rollingRouteHint.clear()
+        lastCompositionFailure = null
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
         playbackWork.cancelOffer()

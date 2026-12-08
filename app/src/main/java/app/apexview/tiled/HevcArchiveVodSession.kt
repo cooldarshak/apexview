@@ -80,9 +80,9 @@ internal class HevcArchiveVodSession(
     /** Alternate programmes are discovered after the primary is validated.
      * Their exact authorized offer and metadata are captured by the loader.
      * A consumer can wait for its requested programme, never the entire list. */
-    internal fun discoverOptionalTracks(labels: List<String>, load: suspend (String) -> ProgrammeOffer) {
+    internal fun discoverOptionalTracks(labels: List<String>, deferUntilPlayback: Boolean, load: suspend (String) -> ProgrammeOffer) {
         require(labels.all { it in audioUris })
-        sidecars.start(labels, load) { label, offer ->
+        sidecars.start(labels, load, deferUntilPlayback) { label, offer ->
             synchronized(cacheLock) {
                 checkOpen()
                 require(offer.stableAudio == null || audioUris[label] == offer.stableAudio)
@@ -93,6 +93,8 @@ internal class HevcArchiveVodSession(
             }
         }
     }
+
+    internal fun startOptionalProgrammeDiscovery() = sidecars.playbackStarted()
 
     internal fun programmePending(label: String): Boolean = sidecars.isPending(label)
     internal suspend fun awaitProgramme(label: String) = sidecars.await(label)

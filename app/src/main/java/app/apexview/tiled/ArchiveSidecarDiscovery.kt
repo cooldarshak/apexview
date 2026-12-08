@@ -23,18 +23,18 @@ internal class ArchiveSidecarDiscovery<T>(
     private val owner = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + owner)
     private val lanes = Semaphore(concurrency.also { require(it in 1..4) })
-    private val pending = linkedMapOf<String, CompletableDeferred<Unit>>()
+    private data class Pending(val job: Job, val done: CompletableDeferred<Unit>)
+    private val pending = linkedMapOf<String, Pending>()
     private var closed = false
     private var started = false
 
-    fun start(labels: List<String>, load: suspend (String) -> T, publish: (String, T) -> Unit) {
+    fun start(labels: List<String>, load: suspend (String) -> T, deferUntilPlayback: Boolean = false, publish: (String, T) -> Unit) {
         val jobs = synchronized(lock) {
             check(!closed && !started)
             require(labels.size <= 8 && labels.distinct().size == labels.size)
             started = true
             labels.map { label ->
                 val done = CompletableDeferred<Unit>()
-                pending[label] = done
                 val job = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         lanes.withPermit {
@@ -49,9 +49,10 @@ internal class ArchiveSidecarDiscovery<T>(
                         runCatching { failure(label, error) }
                     }
                 }
+                pending[label] = Pending(job, done)
                 job.invokeOnCompletion { cause ->
                     synchronized(lock) {
-                        if (pending[label] === done) pending.remove(label)
+                        if (pending[label]?.done === done) pending.remove(label)
                     }
                     if (cause is CancellationException) done.cancel(cause)
                     else done.complete(Unit)
@@ -59,6 +60,11 @@ internal class ArchiveSidecarDiscovery<T>(
                 job
             }
         }
+        if (!deferUntilPlayback) jobs.forEach { it.start() }
+    }
+
+    fun playbackStarted() {
+        val jobs = synchronized(lock) { pending.values.map { it.job } }
         jobs.forEach { it.start() }
     }
 
@@ -69,7 +75,8 @@ internal class ArchiveSidecarDiscovery<T>(
             if (closed) throw CancellationException("Archive sidecars retired")
             pending[label]
         }
-        completion?.await()
+        completion?.job?.start()
+        completion?.done?.await()
     }
 
     override fun close() {
@@ -78,7 +85,7 @@ internal class ArchiveSidecarDiscovery<T>(
             closed = true
             pending.values.toList().also { pending.clear() }
         }
-        cancelled.forEach { it.cancel() }
+        cancelled.forEach { it.done.cancel() }
         owner.cancel()
     }
 }

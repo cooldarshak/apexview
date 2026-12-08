@@ -7,6 +7,21 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class ArchiveSidecarDiscoveryTest {
+    @Test fun deferredAlternatesOnlyUseBandwidthOnSelectionOrAfterVideoStarts() = runBlocking {
+        val loaded = ConcurrentHashMap.newKeySet<String>()
+        ArchiveSidecarDiscovery<String>(this).use { discovery ->
+            discovery.start(listOf("a", "b"), { loaded.add(it); it }, deferUntilPlayback = true) { _, _ -> }
+            yield()
+            assertTrue(loaded.isEmpty())
+            discovery.await("b")
+            assertEquals(setOf("b"), loaded)
+            assertTrue(discovery.isPending("a"))
+            discovery.playbackStarted()
+            discovery.await("a")
+            assertEquals(setOf("a", "b"), loaded)
+        }
+    }
+
     @Test fun boundedDiscoveryDoesNotWaitForUnselectedProgramme() = runBlocking {
         withTimeout(5_000) {
             val entered = AtomicInteger()
