@@ -433,11 +433,33 @@ class BakedCastCaptureAndroidTest {
                 changed("actual tile header focus release",requirePixels=false){check(awayFocus.requestFocus())}
                 assertTrue("Alternate target never gained focus",awayFocused.get())
                 assertFalse("Header retained focus",tileFocused.get())
-                val second=Tile(992,0L,Channel("Offline driver three",3,racingNumber=3,driverName="Driver Three"),checkNotNull(offlineFeed)).apply{
-                    x=100f;y=140f;w=430f;h=240f;z=2f
+                // Use coincident, distinguishable real header and badge painters.
+                // At 64x64, loosely overlapping transparent header edges can
+                // legitimately collapse to identical quantized output pixels.
+                changed("first marked header") {
+                    tile.channel=tile.channel.copy(teamColor=Color.CYAN)
+                    tile.hasLayoutSlot=true
+                    app!!.showChrome()
                 }
-                changed("second overlapping tile"){app!!.tiles.add(second)}
-                changed("tile painter order"){tile.z=3f}
+                val second=Tile(992,0L,Channel("Offline driver three",3,racingNumber=3,
+                    driverName="Driver Three",teamColor=Color.YELLOW),checkNotNull(offlineFeed)).apply{
+                    x=tile.x;y=tile.y;w=tile.w;h=tile.h;z=2f
+                    hasLayoutSlot=true
+                }
+                changed("second overlapping tile"){
+                    assertTrue("Chrome must remain visible during the painter-order oracle",app!!.chromeVisible)
+                    assertTrue("Header fixtures must genuinely overlap",tile.x==second.x&&tile.y==second.y&&tile.w==second.w)
+                    app!!.tiles.add(second)
+                }
+                val secondOnTop=prior
+                changed("tile painter order"){
+                    assertTrue("Both actual headers must be visible",app!!.chromeVisible)
+                    tile.z=3f
+                }
+                // Restore the original painter order and require the exact
+                // same output, with the usual fresh-capture parity check.
+                changed("reverse tile painter order"){tile.z=1f}
+                assertTrue("Restored painter order must restore marked pixels",same(secondOnTop,prior))
                 changed("remove overlapping tile"){app!!.tiles.remove(second)}
                 changed("thermal hold message") {tile.coolingOff=true}
                 changed("decoder hold message") {tile.coolingOff=false;tile.heldForDecoder=true}

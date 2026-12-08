@@ -659,6 +659,7 @@ internal fun ViewerLayers(
             app.hinge,app.settings.mapDriverSelection,app.targetCount,lift,band,edgeInset,cornerRadius,
             app.countdownOverScreen,app.settings.captionAppearance,app.settings.subtitles,
             app.combinedOverlayPlan,app.castPlaybackHandedOff,app.externalDisplayActive,
+            viewerOutput?.submitted,
             app.tiles.map{listOf(it.id,it.x,it.y,it.w,it.h,it.z,it.protectedCompositionHidden)})
         androidx.compose.runtime.SideEffect{captureOwnership.configure(rootKey,roles)}
     }
@@ -706,11 +707,21 @@ internal fun ViewerLayers(
                     Slot(window.x, window.y, window.width)
                 else -> tvStartupSlot(app, width, height)
             }
-            app.tiles.forEach { tile ->
+            // Match the committed encoded window's painter order. On baked
+            // capture explicitly move keyed children into that order as well:
+            // a retained parent RenderNode must record the exact changed order,
+            // not merely a new root revision with old child stacking.
+            val paintTiles = if (captureOwnership != null || submitted != null)
+                app.tiles.sortedWith(compareBy<Tile> { presentedWindow(it)?.z ?: it.z }
+                    .thenBy { tile -> presentedWindow(tile)?.let { submitted?.windows?.indexOf(it) }
+                        ?: app.tiles.indexOf(tile) })
+            else app.tiles
+            paintTiles.forEach { tile ->
                 val window = presentedWindow(tile)
                 if (visible(tile, window)) {
                     key(tile.id) { TileView(app, tile, controlsOnly = true,
-                        presetSlot = presentedSlot(tile, window), presentedHeight = window?.height, badgeClock = badgeClock) }
+                        presetSlot = presentedSlot(tile, window), presentedHeight = window?.height,
+                        presentedWindow = window, presentedWindows = submitted?.windows, badgeClock = badgeClock) }
                 }
             }
             if (app.inPip) return@Box
@@ -745,7 +756,7 @@ internal fun ViewerLayers(
             }
             // The feeds' headers, above the map so its cars never cover a speaker or a menu.
             Box(Modifier.fillMaxSize().zIndex(1.5e9f)) {
-                app.tiles.forEach { tile ->
+                paintTiles.forEach { tile ->
                     val window = presentedWindow(tile)
                     if (visible(tile, window)) key(tile.id) {
                         TileHeader(app, tile, presentedSlot(tile, window), window?.z ?: tile.z)
@@ -1741,6 +1752,8 @@ private fun TileView(
     app: AppState, tile: Tile, videoOnly: Boolean = false, controlsOnly: Boolean = false,
     presetSlot: Slot? = null,
     presentedHeight: Float? = null,
+    presentedWindow: app.apexview.scene.VideoWindow? = null,
+    presentedWindows: List<app.apexview.scene.VideoWindow>? = null,
     badgeClock: State<Long>? = null,
 ) {
     if (videoOnly && presetSlot == null && !tile.hasLayoutSlot && !app.inPip) return
@@ -1764,25 +1777,38 @@ private fun TileView(
                         with(density) { (presentedHeight ?: presetSlot?.h ?: tile.h).toDp() },
                     )
             )
-            .zIndex(tile.z)
+            .zIndex(presentedWindow?.z ?: tile.z)
             .helpAnchor(app, "tile:${tile.id}")
             .then(if (controlsOnly) Modifier else Modifier.background(Color.Black))
-            .then(if (!controlsOnly || app.inPip || presetSlot != null) Modifier else Modifier.drawWithContent {
-                // Video is drawn in a separate layer. Its higher windows must still occlude
-                // a lower window's labels/cards, just as they did inside each old PlayerView.
-                // Keep the input layer transparent, so masking it never covers the video.
-                val index = app.tiles.indexOf(tile)
+            .then(if (!controlsOnly || app.inPip || presetSlot != null && presentedWindow == null) Modifier else Modifier.drawWithContent {
+                // Video is drawn in a separate layer. Match the actual submitted
+                // painter's source geometry, not the requested tiles while a
+                // handoff is pending. Direct/offline legacy still uses its own
+                // window order. No opaque cover or additional decoder is used.
                 drawContext.canvas.save()
-                app.tiles.forEachIndexed { otherIndex, other ->
-                    if (!other.protectedCompositionHidden &&
-                        (other.z > tile.z || other.z == tile.z && otherIndex > index)) {
-                        drawContext.canvas.clipRect(other.x - tile.x, other.y - tile.y,
-                            other.x + other.w - tile.x, other.y + other.h - tile.y,
-                            androidx.compose.ui.graphics.ClipOp.Difference)
+                try {
+                    if (presentedWindow != null && presentedWindows != null) {
+                        val index = presentedWindows.indexOf(presentedWindow)
+                        if (index >= 0) presentedWindows.forEachIndexed { otherIndex, other ->
+                            if (other.z > presentedWindow.z || other.z == presentedWindow.z && otherIndex > index) {
+                                drawContext.canvas.clipRect(other.x - presentedWindow.x, other.y - presentedWindow.y,
+                                    other.x + other.width - presentedWindow.x, other.y + other.height - presentedWindow.y,
+                                    androidx.compose.ui.graphics.ClipOp.Difference)
+                            }
+                        }
+                    } else {
+                        val index = app.tiles.indexOf(tile)
+                        app.tiles.forEachIndexed { otherIndex, other ->
+                            if (!other.protectedCompositionHidden &&
+                                (other.z > tile.z || other.z == tile.z && otherIndex > index)) {
+                                drawContext.canvas.clipRect(other.x - tile.x, other.y - tile.y,
+                                    other.x + other.w - tile.x, other.y + other.h - tile.y,
+                                    androidx.compose.ui.graphics.ClipOp.Difference)
+                            }
+                        }
                     }
-                }
-                drawContent()
-                drawContext.canvas.restore()
+                    drawContent()
+                } finally { drawContext.canvas.restore() }
             })
     ) {
         // A single L3 feed uses SurfaceView so Android can compose video independently of
@@ -2183,7 +2209,8 @@ private fun TileHeader(app: AppState, tile: Tile, slot: Slot?, presentedZ: Float
                 Modifier
                     .fillMaxWidth()
                     .bakedVisual("tile:${tile.id}:header",listOf(tile.channel.title,tile.channel.teamColor,
-                        tile.pinned,app.tiles.size,app.isMainTile(tile),tile.audible,app.mutedAll))
+                        tile.pinned,app.tiles.size,app.isMainTile(tile),tile.audible,app.mutedAll,
+                        presentedZ,slot))
                     .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
                     .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
