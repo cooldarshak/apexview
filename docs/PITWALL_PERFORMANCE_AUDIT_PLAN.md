@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T five-to-one picture regression, December 8
+
+The direct playback surface now receives the surviving camera’s fitted bounds when the feed removal commits. The marked-video Android test compares a fresh single feed with the same feed after removing four onboards while the map and tower stay enabled. The allocation and the actual visible edges are checked separately. Build 1139 stopped before compilation because this consolidated entry was missing. Confirm the resulting picture on the Galaxy S22 Ultra. [Plan T](PITWALL_PLAN_T_INSTANT_MULTIVIEW_2026-12-08.md)
+
 ## Galaxy S22 Ultra replay multiview regression, Build 1133 (8 December 2026)
 
 The SM-S908E capture from version 1.0.2266 shows an audible replay with one local decoder. Four-feed cold activation took 8.413 s and eight-feed activation took 11.206 s. Across 56 directed changes the median time to the benchmark's readiness check was 8.622 s. In one five-feed sample, the compositor latched 248 frames and submitted 45. The older report in the same ZIP uses a different source revision, replay position and overlay configuration, so it cannot isolate the change in startup time.

@@ -86,9 +86,10 @@ class SingleFeedRelayoutAndroidTest {
     fun removingFourOnboardsPresentsBroadcastOutToTheTowerWithoutTogglingIt() {
         assertBroadcastEdges(initialCount = 1)
         assertBroadcastEdges(initialCount = 5)
+        assertBroadcastEdges(initialCount = 5, individualRemovals = true)
     }
 
-    private fun assertBroadcastEdges(initialCount: Int) {
+    private fun assertBroadcastEdges(initialCount: Int, individualRemovals: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val target = instrumentation.targetContext
         val activity = instrumentation.startActivitySync(Intent(target, SingleDecoderSceneTestActivity::class.java)
@@ -137,8 +138,11 @@ class SingleFeedRelayoutAndroidTest {
                 val oldWidth = broadcast.w
                 val origin = IntArray(2)
                 activity.root.getLocationOnScreen(origin)
-                if (initialCount > 1) state.applyPickedFeedBatch(broadcast.contentId, tiles.drop(1), emptyList(), false)
-                else state.applyVideoBudget()
+                when {
+                    initialCount == 1 -> state.applyVideoBudget()
+                    individualRemovals -> tiles.drop(1).forEach(state::remove)
+                    else -> state.applyPickedFeedBatch(broadcast.contentId, tiles.drop(1), emptyList(), false)
+                }
                 assertTrue("Fixture broadcast must have its video track enabled", broadcast.feed.showingVideo)
                 assertSame(broadcast, state.tiles.single())
                 assertTrue(state.towerOpen && state.mapMode == MapMode.TRACK)
@@ -173,7 +177,7 @@ class SingleFeedRelayoutAndroidTest {
                 if (edgesVisible) return
                 SystemClock.sleep(100)
             } while (SystemClock.elapsedRealtime() < deadline)
-            throw AssertionError("Broadcast from $initialCount feeds: missing picture edges at $points, colors=$sampledColors")
+            throw AssertionError("Broadcast from $initialCount feeds: individualRemovals=$individualRemovals, missing picture edges at $points, colors=$sampledColors")
         } finally {
             instrumentation.runOnMainSync {
                 activity.root.removeAllViews()
