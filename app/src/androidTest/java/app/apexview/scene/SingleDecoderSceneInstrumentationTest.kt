@@ -108,6 +108,14 @@ class SingleDecoderSceneInstrumentationTest {
                 }
                 captureUntil { moved -> patchDifference(original, 0, 0, moved, 400, 300) < 6 &&
                     patchDifference(original, 400, 300, moved, 0, 0) < 6 }.recycle()
+                // Keep destination IDs and geometry fixed while reassigning
+                // encoded source indices. The clear synthetic pixel patches,
+                // not merely the number of windows, must follow the source.
+                instrumentation.runOnMainSync {
+                    view!!.bind(playback!!.player, scene(listOf(a.copy(source=1), b.copy(source=0))))
+                }
+                captureUntil { reordered -> patchDifference(original, 0, 0, reordered, 400, 300) < 6 &&
+                    patchDifference(original, 400, 300, reordered, 0, 0) < 6 }.recycle()
                 instrumentation.runOnMainSync {
                     view!!.bind(playback!!.player, scene(listOf(a, b.copy(x = 0f, y = 0f, z = 9f))))
                 }

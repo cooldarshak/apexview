@@ -1060,8 +1060,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                             // presentation. Lookup is fenced by the current codec epoch.
                             val identity = stamp.codecIdentity ?:
                                 correlation.frameIdentity(input,stamp.sceneClock) ?: return@observed
-                            if (correlation.recordPresentation(input,identity,stamp.revision,presentNs) &&
-                                lastQualifiedPresentationGeneration != identity.generation) {
+                            if (correlation.recordPresentation(input,identity,stamp.revision,presentNs)) {
+                                correlation.notifyExactPresentation(identity,android.os.SystemClock.elapsedRealtime())
+                                if(lastQualifiedPresentationGeneration == identity.generation)return@observed
                                 lastQualifiedPresentationGeneration=identity.generation
                                 Log.i("PitwallScenePresent","scope=EXACT_CODEC_TEXTURE_EGL_PRESENTATION owner=$graphicsOwnerId " +
                                     "generation=${identity.generation} revision=${stamp.revision} ptsUs=${identity.ptsUs} " +

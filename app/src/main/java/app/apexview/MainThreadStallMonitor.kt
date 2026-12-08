@@ -34,16 +34,22 @@ internal class MainThreadStallPolicy(private val thresholdMs: Long = 1_000L) {
  * or unbounded callback queues on the UI thread. Never terminates the app. */
 internal class MainThreadStallMonitor(private val main: Handler) {
     private val acknowledged = AtomicLong(0)
+    private val acknowledgedAt = AtomicLong(0)
     private var sequence = 0L
+    private var completedSequence = 0L
+    private val thresholdMs = 700L
     private var started = 0L
-    private val policy = MainThreadStallPolicy()
+    private val policy = MainThreadStallPolicy(thresholdMs)
     fun poll() {
         val now = SystemClock.elapsedRealtime()
         when (policy.poll(now, acknowledged.get() == sequence)) {
             MainThreadStallPolicy.Event.POST -> {
                 val token = ++sequence
                 started = now
-                main.post { acknowledged.set(token) }
+                main.post {
+                    acknowledgedAt.set(SystemClock.elapsedRealtime())
+                    acknowledged.set(token)
+                }
             }
             MainThreadStallPolicy.Event.STALL -> {
                 val stack = runCatching {
@@ -51,11 +57,21 @@ internal class MainThreadStallMonitor(private val main: Handler) {
                         "  at ${it.className}.${it.methodName}(${it.fileName}:${it.lineNumber})"
                     }
                 }.getOrDefault("stack unavailable")
-                Log.w("PitwallAnr", "MAIN_STALL elapsedMs=${now - started}\n" + stack)
+                Log.w("PitwallAnr", "MAIN_STALL startedElapsedMs=$started observedElapsedMs=$now elapsedMs=${now - started}\n" + stack)
             }
-            MainThreadStallPolicy.Event.RECOVERED ->
-                Log.i("PitwallAnr", "MAIN_STALL_RECOVERED observedMs=${now - started}")
-            MainThreadStallPolicy.Event.WAIT -> Unit
+            MainThreadStallPolicy.Event.RECOVERED -> {
+                completedSequence=sequence
+                Log.i("PitwallAnr", "MAIN_STALL_RECOVERED startedElapsedMs=$started mainAckElapsedMs=${acknowledgedAt.get()} " +
+                    "mainAckDelayMs=${acknowledgedAt.get()-started} observedMs=${now-started}")
+            }
+            MainThreadStallPolicy.Event.WAIT -> {
+                if(acknowledged.get()==sequence && sequence>completedSequence){
+                    completedSequence=sequence
+                    val ack=acknowledgedAt.get()
+                    if(ack-started>=thresholdMs)Log.w("PitwallAnr","MAIN_STALL_COMPLETED_BETWEEN_POLLS " +
+                        "startedElapsedMs=$started mainAckElapsedMs=$ack mainAckDelayMs=${ack-started} stack=UNAVAILABLE")
+                }
+            }
         }
     }
 }

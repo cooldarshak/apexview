@@ -111,21 +111,46 @@ internal class HevcArchiveVodSession(
     private val localProgressiveEnabled=requireNativeOutput && inputs.size>1 &&
         compactTrialBaseline==null && groups.none{it.partIndex!=null} &&
         app.apexview.PlanRProduction.current?.profile==app.apexview.PlanRProductionProfile.PROGRESSIVE_NATIVE
+    internal val observesProgressiveEgl get() = localProgressiveEnabled
     private val localProgressive=java.util.concurrent.atomic.AtomicReference<ProgressiveCmafLocalRead?>()
     private val coldPrepared=java.util.concurrent.atomic.AtomicReference<ProgressiveCmafLocalRead?>()
-    private data class ColdFrameProof(val epoch:Long,val number:Int,val evidence:ProgressiveFirstFrameEvidence)
-    @Volatile private var coldFrameProof:ColdFrameProof?=null
+    private data class LocalFrameProof(val epoch:Long,val number:Int,val openedNs:Long,val evidence:ProgressiveGroupFrameEvidence)
+    // At most eight recent local groups; no media payload or credentials.
+    // A later EGL timestamp can arrive after the reader has closed.
+    private val frameProofLock=Any()
+    private val localFrameProofs=LinkedHashMap<Int,LocalFrameProof>()
+    private fun rememberFrameProof(proof:LocalFrameProof)=synchronized(frameProofLock){
+        localFrameProofs[proof.number]=proof
+        while(localFrameProofs.size>8)localFrameProofs.remove(localFrameProofs.keys.first())
+    }
+    private fun frameProof(number:Int,epoch:Long):LocalFrameProof?=synchronized(frameProofLock){
+        localFrameProofs[number]?.takeIf{it.epoch==epoch}
+    }
+    private fun retireFrameProof(number:Int,epoch:Long):Unit=synchronized(frameProofLock){
+        if(localFrameProofs[number]?.epoch==epoch)localFrameProofs.remove(number)
+    }
+    private fun clearFrameProofs()=synchronized(frameProofLock){localFrameProofs.clear()}
+    private fun proofForPosition(positionUs:Long):LocalFrameProof?{
+        if(closed || positionUs<0L || positionUs>=durationUs)return null
+        val number=segmentAt(positionUs)
+        val group=groups[number]
+        return frameProof(number,productionEpoch)?.takeIf {
+            positionUs>=group.startUs && positionUs<group.startUs+group.durationUs
+        }
+    }
     internal fun noteProgressiveFirstRenderedFrame(at: Long, eventPositionMs: Long) {
-        // Segment membership uses the Media3 event timeline, separately from
-        // exact decoded PTS and physical presentation. Unknown positions
-        // cannot establish the early-render result for this parent.
+        // Media3 first-frame callback is not physical scanout.
         if (eventPositionMs < 0 || eventPositionMs > Long.MAX_VALUE / 1000L) return
-        val positionUs = eventPositionMs * 1000L
-        coldFrameProof?.takeIf {
-            val group = groups[it.number]
-            !closed && it.epoch == productionEpoch &&
-                positionUs >= group.startUs && positionUs < group.startUs + group.durationUs
-        }?.evidence?.rendered(at)
+        proofForPosition(eventPositionMs*1000L)?.evidence?.codecRendered(at)
+    }
+    internal fun noteProgressiveEglObserved(formatId:String?,ptsUs:Long,callbackNs:Long,
+                                            latchNs:Long,observedElapsedMs:Long){
+        // Media3 1.11.1 VideoFrameMetadataListener gets period-relative PTS
+        // (output stream offset subtracted); this static single-period MPD
+        // uses presentationTimeOffset. No inference for rolling/protected.
+        if(!localProgressiveEnabled || formatId!=codecFormatId)return
+        proofForPosition(ptsUs)?.takeIf { callbackNs>=it.openedNs && latchNs>=it.openedNs }
+            ?.evidence?.eglObserved(observedElapsedMs)
     }
     private fun coldReady(number:Int,epoch:Long):Boolean=
         coldPrepared.get()?.let{it.number==number && it.epoch==epoch && it.ready}==true
@@ -391,6 +416,23 @@ internal class HevcArchiveVodSession(
     }
     internal fun startupStage(stage: String) {
         android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
+    }
+    internal enum class StartupMediaStage {
+        MEDIA3_FIRST_FRAGMENT_READ, MEDIA3_VIDEO_TRACK_SELECTED, MEDIA3_AUDIO_TRACK_SELECTED,
+        MEDIA3_TEXT_TRACK_SELECTED, MEDIA3_VIDEO_INPUT_FORMAT, MEDIA3_FIRST_VIDEO_FRAME_RELEASE_REQUEST
+    }
+    private val startupMediaStages=java.util.concurrent.atomic.AtomicInteger()
+    internal fun startupMediaStageOnce(stage:StartupMediaStage){
+        if(!app.apexview.DiagnosticLogs.recording || closed)return
+        val bit=1 shl stage.ordinal
+        while(true){
+            val old=startupMediaStages.get()
+            if(old and bit != 0)return
+            if(startupMediaStages.compareAndSet(old,old or bit)){
+                startupStage(stage.name)
+                return
+            }
+        }
     }
     internal fun finishPreparedHandoff() {
         synchronized(cacheLock) { preparedHandoff.clear() }
@@ -783,7 +825,18 @@ internal class HevcArchiveVodSession(
                 try{
                     prefixPrepared=load.openLength()==C.LENGTH_UNSET.toLong()
                 }catch(failure:Throwable){closeLocalProgressive(load);throw failure}
-            }else delivery.obtain(probe, copyForCaller = false)
+                if(!prefixPrepared)startupStage("PARENT_WAIT_NO_EARLY_UNIT")
+            }else {
+                // Exact reason the old decoder cannot exchange ownership for
+                // an incomplete parent. A moving clock may only hand off a
+                // pinned, validated resource at the actual position.
+                startupStage(when {
+                    !localProgressiveEnabled -> "PARENT_WAIT_INELIGIBLE_LOCAL_ROUTE"
+                    startupSourceClock?.first?.advancing==true -> "PARENT_WAIT_MOVING_HANDOFF"
+                    else -> "PARENT_WAIT_STATIONARY_CLOCK_UNAVAILABLE"
+                })
+                delivery.obtain(probe, copyForCaller = false)
+            }
         } catch (error: ArchiveVodMediaException) {
             // A rejected trial may retry the exact existing geometry once,
             // but only before any initialization/fragment has been published.
@@ -903,7 +956,7 @@ internal class HevcArchiveVodSession(
                 nativeClear.invalidateForSeek()
             }
         }
-        coldFrameProof=null
+        clearFrameProofs()
         coldPrepared.getAndSet(null)?.let(::closeLocalProgressive)
         localProgressive.get()?.let(::closeLocalProgressive)
         localProgressiveRetries.clear()
@@ -964,7 +1017,7 @@ internal class HevcArchiveVodSession(
                         return candidate
                     }
                 }
-                coldFrameProof=null
+                retireFrameProof(candidate.number,candidate.epoch)
                 closeLocalProgressive(candidate)
             }
         }
@@ -972,14 +1025,26 @@ internal class HevcArchiveVodSession(
             throw ArchiveVodMediaException("Progressive generation requires fresh preparation",false)
         val diagnosticRun=app.apexview.PlanRProduction.current?.let{app.apexview.PlanSProgressiveDiagnostics.forTrial(it.id)}
         val faultScope=app.apexview.PlanSProgressiveFault.Scope(atlasDiagnosticSession,number,epoch)
-        val evidence=if(preflight)ProgressiveFirstFrameEvidence { readAt,receivedAt,renderAt,beforeParent ->
-            if(productionEpoch==epoch && !closed)diagnosticRun?.render(beforeParent)
-            if(app.apexview.DiagnosticLogs.recording && productionEpoch==epoch && !closed)
-                android.util.Log.i("PitwallPlanS",
-                    "S37_PROGRESSIVE_FIRST_RENDER atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch " +
-                    "earlyReadElapsedMs=$readAt parentReceivedElapsedMs=$receivedAt firstRenderElapsedMs=$renderAt " +
-                    "renderBeforeParent=$beforeParent parentValidated=true scope=MEDIA3_RENDER_CALLBACK_NOT_PHYSICAL_SCANOUT")
-        }else null
+        val evidence=if(preflight || diagnosticRun!=null || app.apexview.DiagnosticLogs.recording)
+            ProgressiveGroupFrameEvidence(
+                codec={readAt,receivedAt,renderAt,beforeParent->
+                    if(productionEpoch==epoch && !closed){
+                        diagnosticRun?.render(beforeParent)
+                        if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
+                            "S37_PROGRESSIVE_FIRST_RENDER atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch " +
+                            "earlyReadElapsedMs=$readAt parentReceivedElapsedMs=$receivedAt firstRenderElapsedMs=$renderAt " +
+                            "renderBeforeParent=$beforeParent parentValidated=true scope=MEDIA3_RENDER_CALLBACK_NOT_PHYSICAL_SCANOUT")
+                    }
+                },
+                egl={readAt,receivedAt,observedAt,beforeParent->
+                    if(productionEpoch==epoch && !closed){
+                        diagnosticRun?.eglObserved(beforeParent)
+                        if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
+                            "S37_PROGRESSIVE_EGL_OBSERVED atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch " +
+                            "earlyReadElapsedMs=$readAt parentReceivedElapsedMs=$receivedAt eglObservedElapsedMs=$observedAt " +
+                            "observedBeforeParent=$beforeParent parentValidated=true scope=EXACT_EGL_TIMESTAMP_NOT_PHYSICAL_SCANOUT")
+                    }
+                }) else null
         val read=ProgressiveCmafLocalRead(number,epoch,position,length,
             { !closed && productionEpoch==epoch && !baseReleased.get() },
             { if(productionEpoch==epoch)localProgressivePoison=number to epoch },
@@ -998,10 +1063,8 @@ internal class HevcArchiveVodSession(
             throw IOException("Another local progressive load is active")
         }
         try{
-            if(preflight){
-                check(coldPrepared.compareAndSet(null,read))
-                coldFrameProof=ColdFrameProof(epoch,number,requireNotNull(evidence))
-            }
+            if(preflight)check(coldPrepared.compareAndSet(null,read))
+            evidence?.let { rememberFrameProof(LocalFrameProof(epoch,number,System.nanoTime(),it)) }
             localProgressiveWorker.purge()
             read.attach(localProgressiveWorker.submit{
                 var parent:ArchiveFragmentLease?=null
@@ -1244,7 +1307,7 @@ internal class HevcArchiveVodSession(
                 val earlyReader=localProgressive.get()?.takeIf{it.number==number&&it.epoch==epoch}
                 val capture=networkCapture
                 if(earlyReader!=null && capture!=null){
-                    val proof=coldFrameProof?.takeIf{it.epoch==epoch && it.number==number}
+                    val proof=frameProof(number,epoch)
                     val scale=validatedInitializations.first().tracks.single().timescale?:0L
                     val offeredStep=if(scale>0L && capture.rate.first>0){
                         val numerator=Math.multiplyExact(scale,capture.rate.second.toLong())
@@ -1959,7 +2022,7 @@ internal class HevcArchiveVodSession(
         retirement.run { sidecars.close() }
         retirement.run { preparedProgrammePlaylists?.close() }
         // Wake foreground waiters even if native cleanup failed.
-        coldFrameProof=null
+        clearFrameProofs()
         coldPrepared.set(null)
         retirement.run { localProgressive.getAndSet(null)?.close() }
         retirement.run { localProgressiveWorker.shutdownNow() }
@@ -2053,13 +2116,18 @@ internal class HevcArchiveVodSession(
             if (length == 0) return 0
             progressive?.let { load ->
                 val count=load.read(buffer,offset,length)
-                if(count>0)delivered+=count
+                if(count>0){
+                    if(delivered==0L)session.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
+                    delivered+=count
+                }
                 return count
             }
             val body = resource ?: throw IOException("Archive resource is closed")
             if (cursor >= end) return C.RESULT_END_OF_INPUT
             val count = minOf(length, end - cursor)
             body.readInto(buffer, offset, cursor, count)
+            if(delivered==0L && deliveryNumber!=null)
+                session.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
             delivered += count
             cursor += count
             return count

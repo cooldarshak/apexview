@@ -161,4 +161,20 @@ class ProgressiveCmafLocalReadTest {
         assertTrue(read.ready)
         read.close()
     }
+
+    @Test fun continuousEglObservationDoesNotCountAsMedia3FirstFrameAndRequiresParentProof() {
+        val codec=mutableListOf<Boolean>()
+        val egl=mutableListOf<Boolean>()
+        val evidence=ProgressiveGroupFrameEvidence(
+            {_,_,_,early->codec.add(early)},{_,_,_,early->egl.add(early)})
+        evidence.read(100)
+        evidence.eglObserved(130)
+        evidence.received(200)
+        assertTrue(egl.isEmpty())
+        evidence.validated()
+        assertEquals(listOf(true),egl)
+        assertTrue(codec.isEmpty())
+        evidence.codecRendered(210)
+        assertEquals(listOf(false),codec)
+    }
 }

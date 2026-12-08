@@ -267,9 +267,15 @@ class FeedPlayer(
     private var protectedLiveDashSource: ProtectedHevcLiveDashSource? = null
     internal var installedArchiveAtlas by mutableStateOf<app.apexview.scene.InstalledAtlasDescriptor?>(null)
         private set
-    private var archiveVodSession: HevcArchiveVodSession? = null
+    @Volatile private var archiveVodSession: HevcArchiveVodSession? = null
         set(value) {
             field = value
+            sceneCodecCorrelation.exactPresentationObserver = if (value?.observesProgressiveEgl == true) {
+                { identity, observedAt ->
+                    value.noteProgressiveEglObserved(identity.formatId, identity.ptsUs,
+                        identity.callbackNs, identity.latchNs, observedAt)
+                }
+            } else null
             if (value == null) installedArchiveAtlas = null
         }
 
@@ -749,6 +755,8 @@ class FeedPlayer(
                     presentationTimeUs, releaseTimeNs, now)
                 sceneCodecCorrelation.onCodecFrame(presentationTimeUs, releaseTimeNs, now, format.id)
                 if (!DiagnosticLogs.recording) return
+                archiveVodSession?.takeIf { format.id==it.codecFormatId }?.startupMediaStageOnce(
+                    HevcArchiveVodSession.StartupMediaStage.MEDIA3_FIRST_VIDEO_FRAME_RELEASE_REQUEST)
                 codecReleaseTiming.record(presentationTimeUs, releaseTimeNs, now)
                 if (Trace.isEnabled()) {
                     Trace.setCounter("PitwallCodecPtsMs", presentationTimeUs / 1000L)
@@ -802,9 +810,18 @@ class FeedPlayer(
                     if (offeredSourceVideoSizes != sizes) offeredSourceVideoSizes = sizes
                 }
                 refreshMissingQualityNotice()
-                if (archiveVodSession != null) {
+                archiveVodSession?.let { archive ->
                     applyArchiveCaptionTrack(tracks)
                     updateArchiveBufferSelection(tracks)
+                    if(DiagnosticLogs.recording && archiveStartupAtMs!=null){
+                        if(videoGroups.any{ group -> (0 until group.length).any { index ->
+                            group.isTrackSelected(index) && group.getTrackFormat(index).id==archive.codecFormatId
+                        } }) archive.startupMediaStageOnce(HevcArchiveVodSession.StartupMediaStage.MEDIA3_VIDEO_TRACK_SELECTED)
+                        if(tracks.isTypeSelected(C.TRACK_TYPE_AUDIO))
+                            archive.startupMediaStageOnce(HevcArchiveVodSession.StartupMediaStage.MEDIA3_AUDIO_TRACK_SELECTED)
+                        if(tracks.isTypeSelected(C.TRACK_TYPE_TEXT)&&archiveCaptionSelected)
+                            archive.startupMediaStageOnce(HevcArchiveVodSession.StartupMediaStage.MEDIA3_TEXT_TRACK_SELECTED)
+                    }
                     return
                 }
                 val offered = buildList {
@@ -965,6 +982,9 @@ class FeedPlayer(
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
             ) {
                 codecReleaseTiming.resetEpoch()
+                archiveVodSession?.takeIf { format.id==it.codecFormatId && eventTime.mediaPeriodId!=null &&
+                    eventTime.mediaPeriodId==eventTime.currentMediaPeriodId }?.startupMediaStageOnce(
+                        HevcArchiveVodSession.StartupMediaStage.MEDIA3_VIDEO_INPUT_FORMAT)
                 nativeSourceRendition = if (archiveVodSession == null && protectedLiveDashSource == null &&
                     format.width > 0 && format.height > 0) format.width to format.height else null
                 playbackEvent("video-input-rendition", "requestedCap=${selectedVideoQuality.label} " +
@@ -1041,8 +1061,21 @@ class FeedPlayer(
                 output: Any,
                 renderTimeMs: Long,
             ) {
-                // Actual Media3 output ownership is an independent requirement from a format callback.
+                // Qualify period/representation before giving the actual
+                // output surface permission to show a replacement frame.
                 val installedAtlas = sceneCodecCorrelation.atlasFence.installedDescriptor()
+                val archive = archiveVodSession
+                val expectedFormatId = archive?.codecFormatId ?: installedAtlas?.codecFormatId
+                val qualifiedArchiveCallback = expectedFormatId == null || PlanSTransitionEvidence.archiveFrameMatches(
+                    expectedFormatId, player.videoFormat?.id,
+                    eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)
+                if (!qualifiedArchiveCallback) {
+                    playbackEvent("archive-startup-render-unqualified", "generation=$archiveStartupSequence reason=FORMAT_OR_PERIOD_MISMATCH")
+                    return
+                }
+                // Actual output ownership remains an independent requirement.
+                // A wrong-period callback on the new Surface must not open
+                // the fence or wake a paused renderer.
                 val atlasOutput = sceneCodecCorrelation.atlasFence.acknowledgeOutput(output)
                 if ((installedAtlas != null || protectedLiveDashSource != null) && outputCadence.composedSingle && !atlasOutput && !remotePlaybackSuspended) {
                     playbackEvent("atlas-output-rejected", "generation=${installedAtlas?.generation ?: 0L} reason=STALE_SURFACE")
@@ -1050,30 +1083,17 @@ class FeedPlayer(
                 }
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
-                val archive = archiveVodSession
-                val expectedFormatId = archive?.codecFormatId ?: installedAtlas?.codecFormatId
-                val qualifiedArchiveCallback = expectedFormatId == null || PlanSTransitionEvidence.archiveFrameMatches(
-                    expectedFormatId, player.videoFormat?.id,
-                    eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)
-                if (!qualifiedArchiveCallback) {
-                    // A late callback must not finish the new prepared lease, reset
-                    // fast-start, or make a replacement host appear ready.
-                    playbackEvent("archive-startup-render-unqualified", "generation=$archiveStartupSequence reason=FORMAT_OR_PERIOD_MISMATCH")
-                    return
-                }
                 firstFrameRendered = true
-                if (qualifiedArchiveCallback) {
-                    planRFirstFrameSerial++
-                    planRFirstFrameAtMs = renderTimeMs
-                    planRFirstFrameMediaPositionMs = eventTime.eventPlaybackPositionMs
-                }
+                planRFirstFrameSerial++
+                planRFirstFrameAtMs = renderTimeMs
+                planRFirstFrameMediaPositionMs = eventTime.eventPlaybackPositionMs
                 if (DiagnosticLogs.recording) {
                     android.os.Trace.beginSection("PitwallPlanS:CodecFirstFrame")
                     android.os.Trace.endSection()
                 }
                 fit.fastStart = false
                 val seekAt = pendingSeekAtMs
-                if (qualifiedArchiveCallback && seekAt != null && renderTimeMs >= seekAt) {
+                if (seekAt != null && renderTimeMs >= seekAt) {
                     playbackEvent("seek-rendered", "seek=$seekSequence elapsedMs=${renderTimeMs - seekAt} " +
                         "targetMs=$pendingSeekTargetMs positionMs=${eventTime.currentPlaybackPositionMs} " +
                         "eventPositionMs=${eventTime.eventPlaybackPositionMs} readyElapsedMs=${pendingSeekReadyAtMs?.minus(seekAt) ?: -1} " +
@@ -1083,18 +1103,14 @@ class FeedPlayer(
                 }
                 archiveStartupAtMs?.let { started ->
                     if (archive != null && renderTimeMs >= started) {
-                        if (qualifiedArchiveCallback) {
-                            playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
-                                "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
-                            archive.startupStage("DECODER_FIRST_FRAME")
-                            archive.noteProgressiveFirstRenderedFrame(renderTimeMs, eventTime.eventPlaybackPositionMs)
-                            archiveReuseCandidateRevision?.let { before ->
-                                val unchanged = before == decoderReleaseRevision.value && activeVideoDecoderCount == 1
-                                playbackEvent("archive-decoder-handoff", "generation=$archiveStartupSequence lifecycleUnchanged=$unchanged " +
-                                    "scope=MEDIA3_CALLBACKS_NOT_PHYSICAL_PRESENTATION")
-                            }
-                        } else {
-                            playbackEvent("archive-startup-render-unqualified", "generation=$archiveStartupSequence reason=FORMAT_OR_PERIOD_MISMATCH")
+                        playbackEvent("archive-startup-rendered", "generation=$archiveStartupSequence elapsedMs=${renderTimeMs - started} " +
+                            "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder physicalPresentation=NOT_MEASURED")
+                        archive.startupStage("DECODER_FIRST_FRAME")
+                        archive.noteProgressiveFirstRenderedFrame(renderTimeMs, eventTime.eventPlaybackPositionMs)
+                        archiveReuseCandidateRevision?.let { before ->
+                            val unchanged = before == decoderReleaseRevision.value && activeVideoDecoderCount == 1
+                            playbackEvent("archive-decoder-handoff", "generation=$archiveStartupSequence lifecycleUnchanged=$unchanged " +
+                                "scope=MEDIA3_CALLBACKS_NOT_PHYSICAL_PRESENTATION")
                         }
                         archiveReuseCandidateRevision = null
                         archiveVodSession?.finishPreparedHandoff()

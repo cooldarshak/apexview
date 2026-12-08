@@ -813,7 +813,9 @@ internal object PlanRProductionBenchmark {
             select(channels.take(count-1)+channels[count],"EQUAL_COUNT_REPLACE_$count")
             select(channels.take(count),"EQUAL_COUNT_RESTORE_$count")
         }
-        for (count in PlanRScenarioSchedule.counts.filter { it <= max }) {
+        // A quality-only replacement is another equal-count atlas epoch.
+        // Exercise it at every available count, not only the 1/4/8 timing windows.
+        for (count in 1..max) {
             guard()
             select(channels.take(count),"QUALITY_BASE_$count")
             qualityTransition(count)
@@ -822,6 +824,7 @@ internal object PlanRProductionBenchmark {
         actions.put(JSONObject().put("action","COUNT_SWEEP_COVERAGE")
             .put("result","ACTIONS_COMPLETED_NOT_PHYSICAL_ACCEPTANCE")
             .put("scheduledOrderedPairs",sweep.size-1)
+            .put("qualityCountsScheduled",max)
             .put("unavailableOrderedPairs",56-(sweep.size-1))
             .put("maximumAvailableCount",max))
     }
@@ -924,8 +927,10 @@ internal object PlanRProductionBenchmark {
             val traceName="PitwallPlanS:$name"
             android.os.Trace.beginAsyncSection(traceName,traceCookie)
             var outcome="READY"
+            var readinessVerdict="PASS"
             try{body()}catch(error:Exception){
                 outcome=if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName
+                readinessVerdict=if(error is CancellationException)"NOT_EXERCISED" else "FAIL"
                 throw error
             }finally{
                 android.os.Trace.endAsyncSection(traceName,traceCookie)
@@ -952,10 +957,10 @@ internal object PlanRProductionBenchmark {
                         after.optLong("presentationSequence",-1L)>before.optLong("presentationSequence",-1L))
                 val visualEvidence = if (outcome == "READY") app.planSVisualEvidence() else null
                 actions.put(JSONObject().put("action",name).put("result",outcome)
-                    .put("actionReadinessVerdict", if (outcome == "READY") "PASS" else if (outcome == "User or playback route changed") "NOT_EXERCISED" else "FAIL")
+                    .put("actionReadinessVerdict",readinessVerdict)
                     .put("geometryVerdict",visualEvidence?.verdict?.name ?: "NOT_EXERCISED")
                     .put("geometryReason",visualEvidence?.reason ?: "ACTION_NOT_READY")
-                    .put("physicalVisualVerdict","UNVERIFIED")
+                    .put("physicalVisualVerdict",if(readinessVerdict=="PASS")"UNVERIFIED" else "NOT_EXERCISED")
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
                     .put("resumePreDispatchMs",resumeDispatch?.let { it-start } ?: JSONObject.NULL)
@@ -1108,7 +1113,8 @@ internal object PlanRProductionBenchmark {
             val choice=if(tile!=null&&size!=null)PlanRQualityScenario.alternate(size.second,app.sourceQualityOptions(tile)) else null
             if(tile==null||label==null||size==null||choice==null){
                 actions.put(JSONObject().put("action","QUALITY_CHANGE_$count")
-                    .put("result","INAPPLICABLE_NO_ALTERNATE_RENDITION"))
+                    .put("result","INAPPLICABLE_NO_ALTERNATE_RENDITION")
+                    .put("actionReadinessVerdict","INAPPLICABLE").put("geometryVerdict","NOT_EXERCISED"))
                 return
             }
             val originalOverride=app.settings.feedVideoQualityOverride(label)
@@ -1175,12 +1181,60 @@ internal object PlanRProductionBenchmark {
                 .put("networkCumulative",trial.snapshot())
             if(progressive){
                 val evidence=checkNotNull(diagnosticRun).snapshot()
-                report.put("networkAtEnd",PlanSProgressiveNetwork.observe(context).json())
+                // COMPLETE describes termination only. Positive codec,
+                // geometry, early/retry and physical evidence are separate.
+                val actionRows=(0 until actions.length()).mapNotNull { actions.optJSONObject(it) }
+                val internalFailed=actionRows.any {
+                    it.optString("actionReadinessVerdict")=="FAIL" || it.optString("geometryVerdict")=="FAIL"
+                } || (0 until rows.length()).any {
+                    rows.optJSONObject(it)?.optString("result")=="GEOMETRY_FAILED"
+                }
+                val directedName=Regex("TRANSITION_[1-8]_TO_[1-8]")
+                val directedPassed=actionRows.filter {
+                    directedName.matches(it.optString("action"))&&
+                        it.optString("actionReadinessVerdict")=="PASS"&&it.optString("geometryVerdict")=="PASS"
+                }.map{it.optString("action")}.distinct().size
+                val requiredEqualCountActions=(2..8).flatMap { count ->
+                    listOf("EQUAL_COUNT_REPLACE_$count","EQUAL_COUNT_RESTORE_$count")
+                } + (1..8).flatMap { count ->
+                    listOf("QUALITY_CHANGE_$count","QUALITY_RESTORE_$count")
+                }
+                val provenEqualCountActions=requiredEqualCountActions.count { name ->
+                    val matches=actionRows.filter { it.optString("action")==name }
+                    matches.size==1 && matches.single().let {
+                        it.optString("actionReadinessVerdict")=="PASS"&&it.optString("geometryVerdict")=="PASS"
+                    }
+                }
+                val endingNetwork=PlanSProgressiveNetwork.observe(context)
+                val routeStable=startingNetwork!=null && startingNetwork==endingNetwork
+                report.put("equalCountActionGeometryPasses",provenEqualCountActions)
+                    .put("equalCountActionGeometryRequired",requiredEqualCountActions.size)
+                    .put("networkRouteStable",routeStable)
+                report.put("internalEvidenceVerdict",when{
+                    internalFailed->"FAIL"
+                    trial.snapshot().optLong("nativeFallbacks",-1L)>0L->"FAIL"
+                    !routeStable->"FAIL"
+                    result!="COMPLETE" || directedPassed!=56 || provenEqualCountActions!=requiredEqualCountActions.size ||
+                        evidence.optLong("renderBeforeParent")<=0 ||
+                        !diagnosticRun.fault.snapshot().retryVerified || !diagnosticRun.fault.snapshot().earlyRead ||
+                        rows.length()!=3 || (0 until rows.length()).any{
+                            rows.optJSONObject(it)?.let { row ->
+                                row.optString("result")!="OBSERVED" || row.optString("geometryVerdict")!="PASS"
+                            }!=false
+                        } ->"UNVERIFIED"
+                    else->"PASS_INTERNAL_ONLY"
+                }).put("directedTransitionGeometryPasses",directedPassed)
+                    .put("physicalAcceptance","UNVERIFIED")
+                report.put("networkAtEnd",endingNetwork.json())
                     .put("actualRadioSwitch","USER_REQUIRED_FOR_SECOND_NETWORK")
                     .put("progressiveEvidence",evidence)
                     .put("earlyPresentationQualification",when{
                         evidence.optLong("renderBeforeParent")>0->"OBSERVED_MEDIA3_CALLBACK_BEFORE_PARENT"
                         evidence.optLong("renderAfterParent")>0->"OBSERVED_CALLBACK_AFTER_PARENT"
+                        else->"NOT_OBSERVED"
+                    }).put("eglEarlyObservationQualification",when{
+                        evidence.optLong("eglObservedBeforeParent")>0->"EXACT_EGL_TIMESTAMP_OBSERVED_BEFORE_PARENT_NOT_SCANOUT"
+                        evidence.optLong("eglObservedAfterParent")>0->"EXACT_EGL_TIMESTAMP_OBSERVED_AFTER_PARENT"
                         else->"NOT_OBSERVED"
                     }).put("recoveryQualification",when{
                         diagnosticRun.fault.snapshot().retryVerified && diagnosticRun.fault.snapshot().earlyRead->"EXACT_PARENT_RETRY_PROVED"
@@ -1190,7 +1244,9 @@ internal object PlanRProductionBenchmark {
             }
             running=false;stopRequested=false;scenariosOnly=false;progressiveScenarios=false
             if(progressive)profile=PlanRProductionProfile.STANDARD
-            status=(if(progressive)"Progressive test " else "Scenario matrix ")+result+if(restored)"" else " · current selection retained"
+            status=(if(progressive)"Progressive actions " else "Scenario matrix ")+result+
+                (if(progressive)" · evidence "+report.optString("internalEvidenceVerdict","UNVERIFIED")+"; physical unverified" else "")+
+                if(restored)"" else " · current selection retained"
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             withContext(NonCancellable+Dispatchers.IO){
                 val saved=runCatching{save(context,run,report)}.isSuccess

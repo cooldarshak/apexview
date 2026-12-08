@@ -38,4 +38,59 @@ class TestAutomaticProgressive(unittest.TestCase):
         for t in ('setWifiEnabled','setDataEnabled','bindProcessToNetwork','Runtime.getRuntime().exec','Shizuku.newProcess'):
             self.assertNotIn(t,n)
         self.assertIn('fault.disarm()',src('PlanRProductionBenchmark.kt'))
+    def test_replacement_output_ack_requires_current_format_and_period_first(self):
+        f=src("FeedPlayer.kt")
+        callback=f.split("override fun onRenderedFirstFrame(",1)[1].split("if (!firstFrameLogged)",1)[0]
+        reject=callback.index("if (!qualifiedArchiveCallback)")
+        acknowledge=callback.index("atlasFence.acknowledgeOutput(output)")
+        self.assertLess(reject,acknowledge)
+        self.assertLess(acknowledge,callback.index("firstFrameRendered = true"))
+        self.assertLess(reject,callback.index("finishPreparedHandoff()"))
+
+    def test_directed_sweep_quality_changes_cover_all_available_counts(self):
+        benchmark=src("PlanRProductionBenchmark.kt")
+        sweep=benchmark.split("private suspend fun runProgressiveTransitionCoverage(",1)[1].split(
+            "private suspend fun executeScenarios(",1)[0]
+        self.assertIn("transitionCounts(max)",sweep)
+        self.assertIn("for (count in 1..max)",sweep)
+        self.assertIn("qualityTransition(count)",sweep)
+        self.assertIn("EQUAL_COUNT_REPLACE_",sweep)
+
+    def test_prefix_declines_are_group_scoped_and_differentiate_extent_headroom_and_native(self):
+        capture=src("tiled/ProgressiveNetworkCapture.kt")
+        for reason in ("LOCAL_UNIT_UNKNOWN_RESPONSE_EXTENT","LOCAL_UNIT_DEVICE_HEADROOM_DECLINED",
+                       "LOCAL_UNIT_NATIVE_BRIDGE_NO_DESCRIPTOR","LOCAL_UNIT_NATIVE_TIMING",
+                       "FIRST_IDR_STANDALONE_PROBE_DECLINED","NATIVE_OWNED_FINISH_HEADROOM_DECLINED",
+                       "NATIVE_OWNED_FINISH_REJECTED"):
+            self.assertIn(reason,capture)
+        self.assertIn("deliveryDeclines.add(reason)",capture)
+        self.assertIn("S37_PREFIX_DECLINE trial=",capture)
+        self.assertIn("S37_PREFIX_GROUP_EXTENTS",capture)
+
+    def test_continuous_observation_keeps_codec_and_egl_evidence_separate(self):
+        session=src("tiled/HevcArchiveVodSession.kt")
+        self.assertIn("while(localFrameProofs.size>8)",session)
+        self.assertIn("proofForPosition(ptsUs)",session)
+        self.assertIn("callbackNs>=it.openedNs && latchNs>=it.openedNs",session)
+        self.assertIn("S37_PROGRESSIVE_EGL_OBSERVED",session)
+        self.assertIn("eglObservedBeforeParent",src("PlanSProgressiveFault.kt"))
+        self.assertIn("notifyExactPresentation",src("scene/SingleDecoderSceneView.kt"))
+
+    def test_parent_wait_reasons_and_first_media_read_are_distinct_from_render(self):
+        session=src("tiled/HevcArchiveVodSession.kt")
+        for stage in ("PARENT_WAIT_NO_EARLY_UNIT","PARENT_WAIT_MOVING_HANDOFF",
+                      "PARENT_WAIT_INELIGIBLE_LOCAL_ROUTE","PARENT_WAIT_STATIONARY_CLOCK_UNAVAILABLE",
+                      "MEDIA3_FIRST_FRAGMENT_READ","MEDIA3_FIRST_VIDEO_FRAME_RELEASE_REQUEST"):
+            self.assertIn(stage,session)
+        self.assertIn("startupMediaStages.compareAndSet",session)
+        self.assertIn("MEDIA3_VIDEO_TRACK_SELECTED",src("FeedPlayer.kt"))
+
+    def test_completed_progressive_result_transfers_existing_owned_init_arrays(self):
+        capture=src("tiled/ProgressiveNetworkCapture.kt")
+        transfer=capture.split("val transferredInitBytes=",1)[1].split("return result",1)[0]
+        self.assertIn("inits,buffers.map",transfer)
+        self.assertIn("inits=emptyList()",transfer)
+        self.assertIn("progressiveInitTransferred",transfer)
+        self.assertNotIn("inits.map{it.copyOf()}",transfer)
+
 if __name__=='__main__': unittest.main()

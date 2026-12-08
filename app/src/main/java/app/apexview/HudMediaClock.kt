@@ -15,8 +15,13 @@ import kotlinx.coroutines.delay
 internal class HudMediaClock(val motion:MutableLongState,val metadata:MutableLongState,val epoch:MutableLongState)
 internal val LocalHudMediaClock=compositionLocalOf<HudMediaClock?>{null}
 
+internal fun hudMediaSampleDue(frameNs:Long,priorNs:Long,motionRequired:Boolean,epochChanged:Boolean):Boolean =
+    epochChanged || if(motionRequired) isOverlayDrawFrameDue(frameNs,priorNs)
+    else isOverlayDrawFrameDue(frameNs,priorNs,MAP_RENDER_INTERVAL_MS*1_000_000L)
+
 @Composable
-internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtlasExperiment.coordinated):HudMediaClock? {
+internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtlasExperiment.coordinated,
+                                   motionRequired:Boolean=true):HudMediaClock? {
     if(!coordinated)return null
     val timing=app.timing?:return null
     val owner=timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs)
@@ -25,7 +30,7 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
         HudMediaClock(mutableLongStateOf(now),mutableLongStateOf(now),mutableLongStateOf(app.hudClockEpoch))
     }
     val probe=remember(owner){OverlayPerformanceProbe("shared-hud-media-clock")}
-    LaunchedEffect(owner,app.playbackSpeed,app.mapOffsetMs) {
+    LaunchedEffect(owner,app.playbackSpeed,app.mapOffsetMs,motionRequired) {
         var previous=Long.MIN_VALUE
         var metaFrame=Long.MIN_VALUE
         var stationary=0
@@ -33,13 +38,16 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
             val rearm=withFrameNanos{frame->
                 val currentEpoch=app.hudClockEpoch
                 val changedEpoch=currentEpoch!=clock.epoch.longValue
-                if(changedEpoch||isOverlayDrawFrameDue(frame,previous)){
+                // A tower/driver metadata consumer does not need an
+                // animation-rate player read. Keep seek epoch checks bounded
+                // and immediately re-arm at motion cadence when a map mounts.
+                if(hudMediaSampleDue(frame,previous,motionRequired,changedEpoch)){
                     val started=System.nanoTime()
                     val now=app.mapTimeMs()?:0L
                     val old=clock.motion.longValue
                     val changed=now!=old||changedEpoch
                     val discontinuity=changedEpoch||now<old||kotlin.math.abs(now-old)>1_000L
-                    val metadataDue = discontinuity || metaFrame == Long.MIN_VALUE ||
+                    val metadataDue = !motionRequired || discontinuity || metaFrame == Long.MIN_VALUE ||
                         frame - metaFrame >= MAP_RENDER_INTERVAL_MS * 1_000_000L ||
                         (!changed && stationary == 0)
                     // A stationary clock still samples for seek/resume, but
@@ -56,7 +64,11 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
                     stationary=if(changed)0 else (stationary+1).coerceAtMost(4)
                     previous=frame
                     probe.record(System.nanoTime()-started,1,if(changed)1 else 0)
-                    if(stationary>=4)48L else overlayDrawRearmDelayMs(frame,System.nanoTime())
+                    if(!motionRequired)32L
+                    else if(stationary>=4)48L else overlayDrawRearmDelayMs(frame,System.nanoTime())
+                }else if(!motionRequired) {
+                    val remainingMs=(MAP_RENDER_INTERVAL_MS-(frame-previous)/1_000_000L).coerceAtLeast(1L)
+                    minOf(32L,remainingMs)
                 }else 0L
             }
             if(rearm>0L)delay(rearm)

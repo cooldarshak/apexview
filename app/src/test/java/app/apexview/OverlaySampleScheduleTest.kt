@@ -15,6 +15,16 @@ class OverlaySampleScheduleTest {
         assertTrue(isOverlaySampleDue(1_200, 1_100))
     }
 
+    @Test fun metadataOnlyClockAvoidsMotionRateSamplingButEpochAndMountRemainImmediate() {
+        assertTrue(hudMediaSampleDue(0L, Long.MIN_VALUE, false, false))
+        assertFalse(hudMediaSampleDue(16_000_000L, 0L, false, false))
+        assertTrue(hudMediaSampleDue(16_000_000L, 0L, true, false))
+        assertTrue(hudMediaSampleDue(16_000_000L, 0L, false, true))
+        assertFalse(hudMediaSampleDue(99_999_999L, 0L, false, false))
+        assertTrue(hudMediaSampleDue(100_000_000L, 0L, false, false))
+        assertTrue(hudMediaSampleDue(0L, 100_000_000L, false, false))
+    }
+
     @Test fun restartsCleanlyAfterClockReset() {
         assertTrue(isOverlaySampleDue(100, 1_000))
         assertFalse(isOverlaySampleDue(100, 100))

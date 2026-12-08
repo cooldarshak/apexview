@@ -26,3 +26,19 @@ internal class ProgressiveFirstFrameEvidence(
         publish(earlyRead,parentReceived,rendered,rendered<parentReceived)
     }
 }
+
+
+/** Codec first-frame and exact observed EGL timestamps remain distinct.
+ * Both require the same group's read, upstream receipt and validated parent. */
+internal class ProgressiveGroupFrameEvidence(
+    codec: (Long,Long,Long,Boolean)->Unit,
+    egl: (Long,Long,Long,Boolean)->Unit,
+) {
+    private val codecFrame = ProgressiveFirstFrameEvidence(codec)
+    private val eglFrame = ProgressiveFirstFrameEvidence(egl)
+    fun read(at:Long) { codecFrame.read(at); eglFrame.read(at) }
+    fun received(at:Long) { codecFrame.received(at); eglFrame.received(at) }
+    fun validated() { codecFrame.validated(); eglFrame.validated() }
+    fun codecRendered(at:Long) = codecFrame.rendered(at)
+    fun eglObserved(at:Long) = eglFrame.rendered(at)
+}

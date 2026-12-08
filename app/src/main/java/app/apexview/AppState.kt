@@ -2892,6 +2892,12 @@ class AppState(
             replayPreviewGeneration.get())
     }
 
+    private inline fun <T> traceTimingWork(name:String,work:()->T):T {
+        if(!android.os.Trace.isEnabled())return work()
+        android.os.Trace.beginSection(name)
+        try{return work()}finally{android.os.Trace.endSection()}
+    }
+
     private fun recordTimingDiagnostic(message: String, reset: Boolean = false) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (reset || timingDiagnosticStartedAtMs == 0L) {
@@ -3560,8 +3566,15 @@ class AppState(
         // Do not make a fast tower wait for slow position data, or vice versa.
         // Both snapshots remain tied to the observed video clock and content.
         val archive = timing?.takeIf { timingContentId == contentId && !it.live } ?: return
+        // A recent complete preview cannot be upgraded by rewalking driver
+        // coverage. A map-only or tower-only preview still evaluates the other
+        // independently arriving topic and may be upgraded.
+        val recentComplete=replayPreviewContent==contentId &&
+            replayPreviewPosition?.let { abs(positionMs-it)<25_000L } == true &&
+            replayPreviewSavedCoverage == (ReplayPreviewCoverage.MAP or ReplayPreviewCoverage.TOWER)
         val playhead = replayPlayhead(contentId, positionMs)
         val videoUtc = playhead.videoUtcMs ?: return
+        if(recentComplete)return
         val targetUtc = videoUtc + playhead.offsetMs
         val coverage = ReplayPreviewCoverage.at(archive, targetUtc)
         if (coverage == 0) return
@@ -3733,8 +3746,11 @@ class AppState(
         if (candidate == pickerWarmupCandidate) return
         cancelPickerWarmup()
         val trial = PlanRProduction.current ?: return
-        if (trial.profile != PlanRProductionProfile.PROGRESSIVE_NATIVE || !PlanRProduction.prefetch ||
-            sheet.live || isTv || !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } ||
+        // Allow the same authorized metadata operation to establish a
+        // connection in explicitly selected transport trials too. Never
+        // implicitly warm a scripted cold trial or the standard route.
+        if (!(trial.profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || trial.profile.transportTrial) ||
+            PlanRProductionBenchmark.running || !PlanRProduction.prefetch || sheet.live || isTv || !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } ||
             planRPreparationActive || benchmarkSeekPending || pickerWarmupAttempts >= 2 || candidate == null ||
             decoderMode != DecoderMode.SINGLE || castingActive || castPlaybackHandedOff) return
         val owner = benchmarkPlaybackOwner ?: return
@@ -3777,11 +3793,11 @@ class AppState(
                                     PlanSProgressiveNetwork.observe(context) == network
                             }
                         }
-                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM result=${if(warmed==true)"VALIDATED_METADATA" else "DECLINED_OR_TIMEOUT"} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${trial.profile.name} result=${if(warmed==true)"VALIDATED_METADATA" else "DECLINED_OR_TIMEOUT"} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM result=DECLINED type=${failure.javaClass.simpleName}")
+                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM profile=${trial.profile.name} result=DECLINED type=${failure.javaClass.simpleName}")
                     } finally { capture.reset() }
                 }
             }
@@ -6343,6 +6359,7 @@ class AppState(
         var budgetReported = false
         var oneSecondReported = false
         var videoClockObserved = false
+        var lastBackingReportMs = Long.MIN_VALUE
         fun inspectPlayback(observed: ReplayPlayhead? = null, updatePublication: Boolean = true) {
             if (!timingWork.owns(timingOwner)) return
             val sample = observed ?: replayPlayhead(contentId, savedPosition)
@@ -6361,8 +6378,8 @@ class AppState(
                     "baseUtcMs=$base positionMs=${sample.positionMs} offsetMs=${sample.offsetMs}")
             }
             if (updatePublication) timing?.let { last ->
-                publication.at(sample)?.let { visible ->
-                    if (visible !== last) showTiming(visible)
+                traceTimingWork("PitwallReplayPublicationLookup"){publication.at(sample)}?.let { visible ->
+                    if (visible !== last) traceTimingWork("PitwallReplayPublicationInstall"){showTiming(visible)}
                 }
             }
             val session = timing
@@ -6428,9 +6445,9 @@ class AppState(
                     if (timingWork.owns(timingOwner)) {
                         val sample = replayPlayhead(contentId, savedPosition)
                         playhead.set(sample)
-                        val partial = publication.offer(incoming, sample)
+                        val partial = traceTimingWork("PitwallReplayPublicationMerge"){publication.offer(incoming,sample)}
                         val changed = timing !== partial
-                        if (changed) showTiming(partial)
+                        if (changed) traceTimingWork("PitwallReplayPublicationInstall"){showTiming(partial)}
                         inspectPlayback(observed = sample, updatePublication = false)
                         // Cache the actual replay window once the independently
                         // parsed map and timing tower both have usable data.
@@ -6439,8 +6456,14 @@ class AppState(
                             partial.outline.size >= 8) {
                             saveReplayPreview(contentId, playhead.get().positionMs)
                         }
+                        val observedAt=android.os.SystemClock.elapsedRealtime()
+                        val backing=if(DiagnosticLogs.recording&&changed&&
+                            (lastBackingReportMs==Long.MIN_VALUE||observedAt-lastBackingReportMs>=1_000L)){
+                            lastBackingReportMs=observedAt
+                            traceTimingWork("PitwallReplayBackingInventory"){publication.backingFields(partial)}
+                        }else "primitiveScope=NOT_SAMPLED"
                         recordTimingDiagnostic(
-                            "Partial data: source=${incoming.publicationStage} changed=$changed ${if (DiagnosticLogs.recording) publication.backingFields(partial) else "primitiveScope=NOT_COLLECTED"} drivers=${partial.drivers.size}, laps=${partial.laps.size}, " +
+                            "Partial data: source=${incoming.publicationStage} changed=$changed $backing drivers=${partial.drivers.size}, laps=${partial.laps.size}, " +
                                 "cars=${partial.tracks.size}, outlinePoints=${partial.outline.size / 2} " +
                                 "trackFromUtcMs=${partial.firstTrackUtc} trackThroughUtcMs=${partial.lastTrackUtc}"
                         )
@@ -6453,8 +6476,8 @@ class AppState(
                 },
             )
             if (!timingWork.owns(timingOwner)) return@coroutineScope
-            val visible = publication.offer(loaded, playhead.get())
-            showTiming(visible)
+            val visible = traceTimingWork("PitwallReplayPublicationMerge"){publication.offer(loaded,playhead.get())}
+            traceTimingWork("PitwallReplayPublicationInstall"){showTiming(visible)}
             saveReplayPreview(contentId, castFramePositionMs)
             archiveComplete = true
             inspectPlayback()
@@ -7556,8 +7579,10 @@ class AppState(
         val observedSingle = if (DiagnosticLogs.recording) tiles.singleOrNull() else null
         val previousSlot = observedSingle?.let { Slot(it.x, it.y, it.w) }
         try {
-            layOut(width, height)
-            finishNamedLayoutIfPending(width, height)
+            traceTimingWork("PitwallLayoutSolve") {
+                layOut(width, height)
+                finishNamedLayoutIfPending(width, height)
+            }
             observedSingle?.let { tile ->
                 android.util.Log.i("PitwallLayout",
                     "SINGLE_FEED_FIT mode=$layoutMode canvas=${width}x$height auto=$automaticSingleFeedLayout " +

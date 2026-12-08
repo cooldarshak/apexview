@@ -22,12 +22,20 @@ internal class SceneDecoderIngress(
     private var first = 0L
     private var last = 0L
     private val drain = Runnable {
-        val batch = synchronized(lock) {
-            if (closed || count == 0L) null
-            else Triple(count, first, last).also { count = 0L; dispatching = true }
+        var batchCount = 0L
+        var batchFirst = 0L
+        var batchLast = 0L
+        synchronized(lock) {
+            if (!closed && count != 0L) {
+                batchCount = count
+                batchFirst = first
+                batchLast = last
+                count = 0L
+                dispatching = true
+            }
         }
-        if (batch != null) try {
-            consume(batch.first, batch.second, batch.third)
+        if (batchCount != 0L) try {
+            consume(batchCount, batchFirst, batchLast)
         } finally {
             synchronized(lock) { dispatching = false }
         }

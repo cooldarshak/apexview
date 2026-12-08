@@ -47,6 +47,17 @@ def evaluate(report: dict) -> dict:
                 unverified.append(f"{name}: missing readiness or geometry proof")
     if expected - completed:
         unverified.append(f"{len(expected-completed)}/56 directed transitions lack internal proof")
+    required_equal = ({f"EQUAL_COUNT_{kind}_{n}" for n in range(2, 9) for kind in ("REPLACE", "RESTORE")}
+                      | {f"QUALITY_{kind}_{n}" for n in range(1, 9) for kind in ("CHANGE", "RESTORE")})
+    equal_passed = set()
+    for name in sorted(required_equal):
+        matches = [a for a in actions if a.get("action") == name]
+        if len(matches) == 1 and matches[0].get("actionReadinessVerdict") == "PASS" and matches[0].get("geometryVerdict") == "PASS":
+            equal_passed.add(name)
+        elif len(matches) > 1:
+            failures.append(f"{name}: duplicate equal-count action")
+        else:
+            unverified.append(f"{name}: missing equal-count readiness or geometry proof")
     cells = report.get("cells", [])
     for count in (1,4,8):
         relevant = [c for c in cells if c.get("feeds") == count]
@@ -58,6 +69,9 @@ def evaluate(report: dict) -> dict:
     fault = evidence.get("fault", {})
     if not all(fault.get(key) is True for key in ("thrown", "earlyRead", "retryVerified")):
         unverified.append("controlled interruption with exact early-read retry not established")
+    if report.get("networkRouteStable") is not True:
+        (failures if report.get("networkRouteStable") is False else unverified).append(
+            "exact default-network continuity not established")
     if report.get("networkAtStart") != report.get("networkAtEnd"):
         failures.append("network transport or validation changed")
     if (report.get("networkAtStart") or {}).get("validated") is not True:
@@ -66,6 +80,8 @@ def evaluate(report: dict) -> dict:
         "internalCorrectness": "FAIL" if failures else "UNVERIFIED" if unverified else "PASS",
         "directedTransitionsWithInternalProof": len(completed),
         "directedTransitionsRequired": len(expected),
+        "equalCountActionsWithInternalProof": len(equal_passed),
+        "equalCountActionsRequired": len(required_equal),
         "failures": failures,
         "unverified": unverified,
         "physicalAcceptance": "UNVERIFIED_REQUIRES_DEVICE_TRACE_AND_VISUAL_EVIDENCE",

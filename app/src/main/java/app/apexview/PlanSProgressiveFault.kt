@@ -52,12 +52,18 @@ internal object PlanSProgressiveDiagnostics {
         private var reads=0L
         private var early=0L
         private var late=0L
+        private var eglEarly=0L
+        private var eglLate=0L
         @Synchronized fun read(scope:PlanSProgressiveFault.Scope){reads++;fault.noteEarlyRead(scope)}
         @Synchronized fun render(beforeParent:Boolean){if(beforeParent)early++ else late++}
+        @Synchronized fun eglObserved(beforeParent:Boolean){if(beforeParent)eglEarly++ else eglLate++}
         @Synchronized fun snapshot()=JSONObject().put("localEarlyReads",reads)
             .put("localReadsBeforeParentValidation",reads)
             .put("localEarlyReadScope","BEFORE_LOCAL_PARENT_VALIDATION_NOT_NETWORK_RECEIPT")
-            .put("renderBeforeParent",early).put("renderAfterParent",late).put("fault",fault.snapshot().json())
+            .put("renderBeforeParent",early).put("renderAfterParent",late)
+            .put("eglObservedBeforeParent",eglEarly).put("eglObservedAfterParent",eglLate)
+            .put("eglObservationScope","EXACT_CLEAR_EGL_TIMESTAMP_OBSERVED_NOT_PHYSICAL_SCANOUT")
+            .put("fault",fault.snapshot().json())
     }
     @Volatile private var active:Run?=null
     @Synchronized fun begin(trialId:Long):Run{

@@ -33,7 +33,7 @@ internal class ProgressiveNetworkCapture(
     private val track:Long,
     val rate:Pair<Int,Int>,
     val geometry:NativeClearArchiveJob.Geometry,
-    private val inits:List<ByteArray>,
+    private var inits:List<ByteArray>,
     private val expectedInit:ByteArray,
     private val inputLimit:Int,
     private val outputLimit:Int,
@@ -59,7 +59,12 @@ internal class ProgressiveNetworkCapture(
     // Called under the capture lock. Count each stage at most once per group,
     // so a small-read network profile cannot flood diagnostic counters.
     private fun recordDeliveryDecline(reason: String) {
-        if (deliveryDeclines.add(reason)) trial.progressiveDeclined(reason)
+        if (deliveryDeclines.add(reason)) {
+            trial.progressiveDeclined(reason)
+            if (app.apexview.DiagnosticLogs.recording)
+                Log.i("PitwallPlanS","S37_PREFIX_DECLINE trial=${trial.id} sequence=$sequence epoch=$epoch " +
+                    "stage=$reason ordinal=$deliveryOrdinal pictures=$latestPictures exactExtents=${exactExtents.count{it}} feeds=${buffers.size}")
+        }
     }
     private val arrivalElapsed=java.util.concurrent.atomic.AtomicLongArray(inits.size)
     /** No heap media crosses JNI. The cold caller must independently admit
@@ -78,8 +83,9 @@ internal class ProgressiveNetworkCapture(
         diagnosticFaultScope=faultScope
     }
     private fun publishAvailable(){
-        val sink=deliverySink?:return
-        if(!exactExtents.all{it})return
+        val sink=deliverySink
+        if(sink==null){recordDeliveryDecline("LOCAL_UNIT_NO_ELIGIBLE_READER");return}
+        if(!exactExtents.all{it}){recordDeliveryDecline("LOCAL_UNIT_UNKNOWN_RESPONSE_EXTENT");return}
         if(buffers.indices.all{arrived.get(it)>=checkNotNull(buffers[it]).size}){
             if(!receivedRecorded){
                 receivedRecorded=true
@@ -100,14 +106,15 @@ internal class ProgressiveNetworkCapture(
             val descriptor=NativeStitchingDeviceBudget.admit {
                 val h=NativeStitchingDeviceBudget.sample(context)
                 val incremental=NativeStitchingDeviceBudget.fragmentHeadroom(h)
-                if(h==null || h.lowRam || h.lowMemory || incremental<=0L)null
-                else NativeProgressiveDownload.deliveryUnitOwned(handle,deliveryOrdinal,2*1024*1024,
-                    deliveryStart,deliveryDuration,deliveryStep,incremental)
+                if(h==null || h.lowRam || h.lowMemory || incremental<=0L){
+                    recordDeliveryDecline("LOCAL_UNIT_DEVICE_HEADROOM_DECLINED")
+                    null
+                } else NativeProgressiveDownload.deliveryUnitOwned(handle,deliveryOrdinal,2*1024*1024,
+                    deliveryStart,deliveryDuration,deliveryStep,incremental).also {
+                        if (it == null) recordDeliveryDecline("LOCAL_UNIT_NATIVE_BRIDGE_NO_DESCRIPTOR")
+                    }
             }
-            if (descriptor == null) {
-                recordDeliveryDecline("LOCAL_UNIT_ADMISSION_OR_NATIVE_PACKAGING_DECLINED")
-                return
-            }
+            if (descriptor == null) return
             if (descriptor.size == 1) {
                 val reason = when (descriptor[0].toInt()) {
                     1 -> "LOCAL_UNIT_NATIVE_EXTENT"
@@ -150,7 +157,7 @@ internal class ProgressiveNetworkCapture(
     private var handle=0L
     private var retired=false
     @Synchronized private fun reject(reason:String){
-        if(!retired)trial.progressiveDeclined(reason)
+        if(!retired)recordDeliveryDecline(reason)
         close()
     }
     private var earlyPictures=0
@@ -163,7 +170,7 @@ internal class ProgressiveNetworkCapture(
         val geometry:NativeClearArchiveJob.Geometry,val trial:PlanRProduction.Trial,
         val earlyPictures:Int,val overlapMs:Long,private var initialization:ByteArray?,private var media:NativeFragmentLease?,
         private var reservation:AutoCloseable?,
-        private val sourceInits:List<ByteArray>,
+        private var sourceInits:List<ByteArray>,
         private var sourceBuffers:List<ByteArray>
     ):AutoCloseable {
         /** All source arrays remain owned by this exact completed fetch until
@@ -190,6 +197,7 @@ internal class ProgressiveNetworkCapture(
             try{
                 initialization?.fill(0);initialization=null;media?.close();media=null
                 sourceInits.forEach{it.fill(0)}
+                sourceInits=emptyList()
                 // The fetch owner alone wipes source media; release only our references.
                 sourceBuffers=emptyList()
             }finally{reservation?.close();reservation=null}
@@ -238,6 +246,9 @@ internal class ProgressiveNetworkCapture(
             val sizes=IntArray(buffers.size){checkNotNull(buffers[it]).size}
             val total=sizes.sumOf{it.toLong()}
             val initBytes=inits.sumOf{it.size.toLong()}+expectedInit.size
+            if (app.apexview.DiagnosticLogs.recording)
+                Log.i("PitwallPlanS", "S37_PREFIX_GROUP_EXTENTS trial=${trial.id} sequence=$sequence epoch=$epoch " +
+                    "feeds=${sizes.size} exactExtents=${exactExtents.count{it}} inputBytes=$total initBytes=$initBytes")
             if(total>inputLimit||initBytes>NativeClearArchiveJob.MAX_PACKET){reject("INPUT_EXTENT_LIMIT");return}
             val h=NativeStitchingDeviceBudget.sample(context)
             if(h==null||h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h)){reject("DEVICE_PRESSURE");return}
@@ -251,8 +262,8 @@ internal class ProgressiveNetworkCapture(
             finally{packet.fill(0)}
             if(handle<=0L){reject("NATIVE_OPEN_REJECTED");return}
             drain()
-        }catch(error:RuntimeException){close();Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
-        catch(error:LinkageError){close();Log.i("PitwallPlanR","PLAN_R_STREAM_LIBRARY_UNAVAILABLE")}
+        }catch(error:RuntimeException){reject("PREFIX_REGISTER_RUNTIME_FAILURE");Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
+        catch(error:LinkageError){reject("PREFIX_REGISTER_LIBRARY_UNAVAILABLE")}
     }
     @Synchronized private fun append(index:Int,bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){
         if(retired)return
@@ -261,8 +272,8 @@ internal class ProgressiveNetworkCapture(
             committed[index]+=count
             lastArrivalNs=maxOf(lastArrivalNs,arrivedAt)
             if(handle>0L)drain()
-        }catch(error:RuntimeException){close();Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
-        catch(error:LinkageError){close();Log.i("PitwallPlanR","PLAN_R_STREAM_LIBRARY_UNAVAILABLE")}
+        }catch(error:RuntimeException){reject("PREFIX_APPEND_RUNTIME_FAILURE");Log.i("PitwallPlanR","PLAN_R_STREAM_DECLINED type=${error.javaClass.simpleName}")}
+        catch(error:LinkageError){reject("PREFIX_APPEND_LIBRARY_UNAVAILABLE")}
     }
     private fun drain(){
         // A feed may have arrived before the last response declared its size.
@@ -289,6 +300,7 @@ internal class ProgressiveNetworkCapture(
                             } catch (_: RuntimeException) { 0 }
                               catch (_: LinkageError) { 0 }
                             trial.recordPrefixUnitProbe(unitBytes)
+                            if (unitBytes<=0) recordDeliveryDecline("FIRST_IDR_STANDALONE_PROBE_DECLINED")
                             if (unitBytes>0 && app.apexview.DiagnosticLogs.recording)
                                 Log.i("PitwallPlanS","S37_PREFIX_INDEPENDENT_UNIT bytes=$unitBytes scope=PACKAGED_AND_REPARSED_IDR_NOT_PLAYBACK")
                         }
@@ -307,9 +319,12 @@ internal class ProgressiveNetworkCapture(
             val descriptor=NativeStitchingDeviceBudget.admit {
                 val h=NativeStitchingDeviceBudget.sample(context)
                 val incremental=NativeStitchingDeviceBudget.fragmentHeadroom(h)
-                if (h==null || h.lowRam || h.lowMemory || incremental<=0L) null
-                else NativeProgressiveDownload.finishOwned(owned,incremental)
-            }?:run{trial.progressiveDeclined("NATIVE_OWNED_FINISH_OR_ADMISSION_REJECTED");return null}
+                if (h==null || h.lowRam || h.lowMemory || incremental<=0L) {
+                    recordDeliveryDecline("NATIVE_OWNED_FINISH_HEADROOM_DECLINED"); null
+                } else NativeProgressiveDownload.finishOwned(owned,incremental).also {
+                    if (it == null) recordDeliveryDecline("NATIVE_OWNED_FINISH_REJECTED")
+                }
+            }?:return null
             handle=0L
             // A native handle is transferred even if this generation expired
             // during finish. Adopt it first, then release on every rejection.
@@ -322,14 +337,20 @@ internal class ProgressiveNetworkCapture(
                 lease=NativeFragmentLease.fromProgressive(id,mediaSize)
                 if(!isCurrent()||descriptor.size<=12)return null
                 val overlap=if(firstPictureNs>0L&&lastArrivalNs>firstPictureNs)(lastArrivalNs-firstPictureNs)/1_000_000L else 0L
+                val transferredInitBytes=inits.sumOf{it.size.toLong()}
                 val result=Result(epoch,sequence,track,rate,geometry,trial,earlyPictures,overlap,
                     descriptor.copyOfRange(12,descriptor.size),lease,reservation,
-                    inits.map{it.copyOf()},buffers.map{checkNotNull(it)})
+                    inits,buffers.map{checkNotNull(it)})
+                // The capture already owns private immutable initialization
+                // copies. Transfer those exact arrays to the result instead
+                // of duplicating them just before retirement.
+                inits=emptyList()
                 lease=null;reservation=null
+                trial.progressiveInitTransferred(transferredInitBytes)
                 return result
             }finally{try{lease?.close()}finally{descriptor.fill(0)}}
-        }catch(error:RuntimeException){return null}
-        catch(error:LinkageError){return null}
+        }catch(error:RuntimeException){recordDeliveryDecline("NATIVE_OWNED_FINISH_RUNTIME_FAILURE");return null}
+        catch(error:LinkageError){recordDeliveryDecline("NATIVE_OWNED_FINISH_LIBRARY_UNAVAILABLE");return null}
         finally{close()}
     }
     @Synchronized override fun close(){

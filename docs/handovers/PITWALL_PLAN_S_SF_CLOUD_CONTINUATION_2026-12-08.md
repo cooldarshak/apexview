@@ -13,44 +13,44 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 | 01 | I — existing geometry fix and prior #1130 targeted tests; physical single-feed sizing remains. |
 | 02 | I — installed observable atlas descriptor; exact same-player physical transition remains. |
 | 03 | I/A — inherited generation contract plus unified reset, stale frame and submission fences; actual codec/surface qualification remains. |
-| 04 | A — retire stale submissions on seek/decoder reset and reject generation zero with a real atlas; physical rapid late callbacks and device behavior remain. |
-| 05 | A — complete directed 1–8 count sweep, same-count substitutions, 1/4/8 quality actions; distinct pixels, equal-count reorder and actual audio/CC continuity remain. |
+| 04 | A — retire stale submissions on seek/decoder reset, require nonzero installed generation, reject late wrong-period/format callbacks before surface acknowledgement; rapid transitions require actual device proof. |
+| 05 | A — complete directed 1–8 count sweep, equal-count substitutions/restores and quality changes/restores at every available count; synthesized reorder-pixel instrumentation; real pixels and audio/CC continuity remain. |
 | 06 | P — existing layout and intentional overlap preserved; metadata checker permits overlap; named/Snap/DPAD/Cast physical parity remains. |
-| 07 | P — typed native packaging decline reasons inherited; actual authorized prefix rejection still needs a trace. |
-| 08 | A — correct cold upstream-receipt and render-order attribution; real pre-parent callback and actual presentation remain unproven. |
-| 09 | P — exact prepared lease / eligible independent part delivery inherited; actual full-parent latency and retry need qualification. |
-| 10 | P — static MPD/lease transfer and startup stage timing inherited; measured post-install improvement still open. |
-| 11 | P — native-owned leases, bounds and budget inherited; matched Java/native/graphics allocation peaks remain. |
-| 12 | P — queue/latch timing and UI evidence inherited; actual BufferQueue/stall attribution remains. |
-| 13 | A — separate geometry, codec submission, physical verdicts and full directed count runner; real pixel correctness per transition remains. |
-| 14 | A — actual dispatch/parent receipt, verdicts, retry and non-scanout scopes; continuous/physical traces remain. |
+| 07 | A — per-group redacted typed decline attribution, bounded probes and exact counts; actual authorized prefix rejection still needs a trace. |
+| 08 | A — ordered upstream receipt, separate early codec and exact EGL observations fenced by group/epoch/representation and final parent validation; real pre-parent callback and presentation unproven. |
+| 09 | A — report ineligible route, moving-handoff or absent early unit before full-parent await; exact prepared lease and eligible independent part delivery preserved; measure any remaining avoidable wait. |
+| 10 | A — distinguish first media read, video/audio/CC selection, video input format and release request stages; actual post-install gap and correction require stage measurements. |
+| 11 | A — transfer privately owned progressive init arrays rather than copy them, wipe on close; count transferred bytes; actual matched Java/native/graphics allocation peaks remain. |
+| 12 | A — bounded long-window frame detail and main-loop acknowledgement timestamps including 700ms stall threshold; BufferQueue/UI root attribution remains. |
+| 13 | A — exact geometry, 56 directed count transitions, quality/identity actions and synthetic clear-pixel reordered source checks; physical visuals remain unverified. |
+| 14 | A — explicit inapplicable/not-exercised actions, unique directed and equal-count coverage, network identity stability and separate early codec/EGL/physical verdicts; actual traces remain. |
 | 15 | P — host/native/build and fixture validation can run in cloud; required phone, TV, casts, entitlement and actual protected/rolling routes remain. |
-| 16 | P — earlier replay publication optimization and thread diagnostics inherited; real long-stall attribution remains. |
-| 17 | P — latest inherited replay timing reuse; actual cache restore/timing parity remains. |
+| 16 | A — trace replay merge/lookup/install/inventory and layout solver, avoid repeated unchanged work; real long stall attribution remains. |
+| 17 | A — skip redundant complete-preview coverage traversal after playhead-clock observation, bound expensive backing inventory; cache restore/timing parity remains. |
 | 18 | O — capture-compatible TextureView/SurfaceView matched comparison requires device traces. |
-| 19 | P — existing bounded ingress and EGL fence plus reset hardening; real queue/latch/retirement remains. |
+| 19 | A — existing bounded ingress/GL ownership plus primitive batch snapshots instead of per-drain Triple, exact reset and retirement guards; actual queue/latch evidence remains. |
 | 20 | P — existing owner bounds and graphics telemetry; real post-transition memory reclamation remains. |
-| 21 | A — avoid 250ms cache inventory allocation, exact warmup scope; real allocation hot spots and media-copy reduction remain. |
+| 21 | A — transfer init ownership, remove ingress Triple, avoid 250ms inventory allocation; quantify on-device media copies and allocations. |
 | 22 | A — off-main ART cumulative samples; pause distribution and GC improvement remain. |
 | 23 | P — queue fairness improvement (S-36), real CPU scheduling traces remain. |
-| 24 | P — inherited hidden HUD clock and replay optimizations; actual motion/P1 order/map label parity and CPU improvement remain. |
+| 24 | A — metadata-only HUD sampling uses existing 100ms cadence, keeps epoch checks and immediate map rearm; visible motion/capture unchanged; physical map/tower parity remains. |
 | 25 | O — actual 60/120 Hz comparison requires phone/TV. |
 | 26 | O — device thermal/power qualification at unchanged quality remains. |
-| 27 | A — bound cache snapshot and ART collection rate, preserve critical action evidence; paired on/off cost remains. |
-| 28 | P — EGL correlation is not physical scanout; exact FrameTimeline/physical proof remains. |
-| 29 | A — report gate rejects missing directed coverage, fallback, retry and early evidence; paired CPU/graphics/PSS/GC/frame/action metrics, no release qualification without actual physical evidence. |
+| 27 | A — bound diagnostics/cache sampling and scope exact EGL observation to eligible local progressive sessions; paired on/off cost remains. |
+| 28 | A — separate exact observed EGL timestamps by group and epoch from codec callback; never present this as physical scanout; FrameTimeline/physical proof remains. |
+| 29 | A — strict directed and equal-count action coverage, network continuity, zero native fallback and retry/early evidence; paired metrics and real physical acceptance remain. |
 
 | S | Source disposition and outstanding acceptance |
 |---|---|
 | 01 | A — scope ordinary and experimental transport pools to authorization and actual default-network identity; measure reuse/handshakes. |
 | 02 | P — hold existing selection, actual negotiated protocol separate; comparable HTTP1/2/3 trials remain. |
-| 03 | A — opt-in metadata warmup of existing authorized alternate only, no new PLAY, current network/epoch and bounded admission; native DNS/TLS/QUIC warm benefit remains. |
+| 03 | A — explicit manual progressive or transport trial metadata warmup on existing authorized origin can establish pooled connection; no new PLAY, route/epoch cancellation and bounded admission; actual DNS/TLS/QUIC benefit remains. |
 | 04 | A — explicitly picked finite clear metadata/init preparation, exact URI freshness fences; runtime eligible hit benefit remains. |
 | 05 | A — one serial warm lane, two attempts per picker, cancellation and first-use/discard metrics; preset/position prediction and actual waste remain. |
 | 06 | A — typed prefix decline inherited plus ordered receipt/render evidence; real overlap remains. |
 | 07 | A — independent eligible parts and exact retry inherited; actual early callback proof remains. |
-| 08 | P — native lease-to-Media3 inherited; matched copy and ownership trace remains. |
-| 09 | P — direct native append/storage inherited; quantify remaining full-parent/Java copies. |
+| 08 | A — existing native lease-to-Media3 plus privately owned initialization transfer and wipe-on-close; matched copy/ownership measurements remain. |
+| 09 | A — eliminate redundant progressive initialization copy and count transferred bytes; quantify remaining full-parent/JNI copies. |
 | 10 | P — bounded native arenas/reuse inherited; device capacity and lifecycle remains. |
 | 11 | A — reset/stale-format fencing, one-decoder scope unchanged; moving frame transition/reuse physical proof remains. |
 | 12 | O — actual direct-path Media3 preload benefit without another decoder/duplicate archive work still open. |
@@ -67,14 +67,14 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 | 23 | P — retain authorized entitlement/Widevine/capture policy; physical lifecycle remains. |
 | 24 | A — detect network identity changes within same transport; controlled and natural poor-network testing remains. |
 | 25 | P — exact pinned two-phase finite lease inherited; no network while frozen and target latency need device evidence. |
-| 26 | P — existing static MPD/prepared lease path; attribute remaining post-install delay. |
+| 26 | A — stage-resolved first fragment read, selected tracks, input format, release request; measure and remove demonstrated post-install bottleneck. |
 | 27 | A — exact metadata/init/fragment scope and bounded preparatory cache; 4/8 feed reuse/quality measurements remain. |
 | 28 | P — existing strict range validation/backoff; actual range benefit remains. |
 | 29 | A — exact dispatch, per-action geometry/readiness verdicts, no physical claim from callback; physical timing remains. |
 | 30 | P — adaptive finite foreground lanes retained; matched 8-feed queue time remains. |
-| 31 | P — existing pacing/queue/fence plus stale submission reset; actual 60/120 Hz deadline evidence remains. |
-| 32 | P — prior replay timing work; real scheduler/main-thread attributable 700ms stalls remain. |
-| 33 | P — prior HUD hidden clock and replay work; matched CPU/motion/geometry remains. |
+| 31 | A — exact generation-aware callbacks and submissions, bounded ingress, remove batch allocation; actual 60/120Hz deadlines remain. |
+| 32 | A — 700ms threshold, real main acknowledgement timestamp, bounded detail and traced replay/layout work; actual attribution remains. |
+| 33 | A — bounded metadata-only HUD sampling, animation cadence and capture retained, immediate epoch/mount rearm; matched CPU/geometry remains. |
 | 34 | A — lifetime warmup-use/discard and cache counters at bounded diagnostic intervals; measured cache benefits remain. |
 | 35 | P — bounded native/graphics owners; sustained 8-feed PSS reduction remains. |
 | 36 | A — explicit FIFO admission tickets prevent bypass of waiting groups; cancellation and deadline tests; real pressure/priority evidence remains. |
@@ -86,3 +86,9 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 Local development only, using the existing SDK/JDK/Gradle setup. Native Rust pin 1.91.1, NDK 28.2.13676358, cargo-ndk 4.1.2, pinned Kvazaar commit `c997f08c805bd7ec82233654e417e06fe7c83cba`. No release signing credentials used. A locally signed debug APK does not update a persistent-CI-signed app. See central ledger for exact test outcomes after validation. No proprietary app code, keys, captured protected pixels, unauthorized endpoint probing or release package supplied.
 
 **Executed cloud evidence:** 1,563 default SDK36 JVM tests passed (2 skipped initially), then 66 focused tests passed with baked transport fixtures and explicit SDK33/34 tests enabled; 1,629 distinct JVM tests passed across both runs. Android lint and instrumentation source compile succeeded. Full Python host suite 551/551, Rust host library 138/138, Cast JS tests and generated HEVC/baked transport fixture verification passed. All four Android Rust ABI libraries built; ELF build IDs and 16KiB alignment checked. Physical tests and actual emulator instrumentation remain unexecuted. See the central performance ledger for commands and scope.
+
+## Sequential coding checkpoint (SF-01–29, then S-01–38)
+
+All 67 IDs have an individual source-review disposition above, in the requested order; shared changes are recorded against each affected requirement only after review. Source review is **67/67 (100%)**, not complete implementation or release acceptance. The direct-path Media3 PreloadManager integration (S-12) remains open: the existing FeedPlayer directly owns its allocated MediaSource, playback allocator, track selector and DRM manager; a second manager/player or duplicate archive prefetch is not an acceptable substitute. SF-18/SF-25/SF-26, S-24/S-38 and trace-dependent portions of other items require the actual hardware and authorized playback before a measured correction/acceptance can be made. No global renderer/refresh/quality policy changes were made to guess at those results.
+
+Second checkpoint corrects callback ownership, diagnostics, staged startup, actual progressive evidence, transient copies, replay work, metadata-only clock demand, bounded manual transport warmup, and acceptance gate coverage. All consolidated tests for this second checkpoint are pending; the preceding executed evidence applies only to the first checkpoint. No physical acceptance was implied.

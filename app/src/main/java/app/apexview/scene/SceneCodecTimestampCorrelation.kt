@@ -16,6 +16,14 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         const val MAX_FUTURE_PLANNED_RELEASE_NS = 40_000_000L
     }
     internal val atlasFence = SceneAtlasFrameFence()
+    @Volatile internal var exactPresentationObserver: ((FrameIdentity,Long)->Unit)? = null
+    internal fun notifyExactPresentation(identity:FrameIdentity,observedElapsedMs:Long) {
+        // A seek/reset may have occurred between recordPresentation and this
+        // observer. Do not pass a retired identity to the archive session.
+        val observer=exactPresentationObserver ?: return
+        val current=synchronized(this){presented?.identity==identity&&active}
+        if(current && exactPresentationObserver===observer)observer(identity,observedElapsedMs)
+    }
     @Volatile var active = false
     private var surfaceOwner: Any? = null
     private val pipelineHealth = ScenePipelineHealth()

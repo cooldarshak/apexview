@@ -624,7 +624,9 @@ internal fun ViewerLayers(
         app.towerOpen || app.tiles.any { !it.protectedCompositionHidden && it.channel.racingNumber != null })
     val sharedHudClock = rememberHudMediaClock(app, captureOwnership != null ||
         (profile?.let { (it.coordinated || combinedRequested) && activeRoles.isNotEmpty() }
-            ?: (OverlayAtlasExperiment.coordinated && hasLegacyHudClockConsumer)))
+            ?: (OverlayAtlasExperiment.coordinated && hasLegacyHudClockConsumer)),
+        motionRequired = captureOwnership != null || (!app.inPip &&
+            (app.laptopActive || app.mapMode != MapMode.OFF)))
     if(captureOwnership!=null&&sharedHudClock!=null){
         val token=remember(captureOwnership,sharedHudClock){Any()}
         val ready={sharedHudClock.epoch.longValue==app.hudClockEpoch}

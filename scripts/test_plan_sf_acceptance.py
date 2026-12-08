@@ -8,10 +8,15 @@ def complete():
         "restoredOriginalSelectionAndVisualMode": True, "sourceSha": "a"*40,
         "networkCumulative": {"nativeFallbacks": 0},
         "actions": [{"action": f"TRANSITION_{a}_TO_{b}", "actionReadinessVerdict": "PASS",
-                     "geometryVerdict": "PASS"} for a in range(1,9) for b in range(1,9) if a != b],
+                     "geometryVerdict": "PASS"} for a in range(1,9) for b in range(1,9) if a != b]
+                   + [{"action": f"EQUAL_COUNT_{kind}_{n}", "actionReadinessVerdict": "PASS",
+                       "geometryVerdict": "PASS"} for n in range(2,9) for kind in ("REPLACE","RESTORE")]
+                   + [{"action": f"QUALITY_{kind}_{n}", "actionReadinessVerdict": "PASS",
+                       "geometryVerdict": "PASS"} for n in range(1,9) for kind in ("CHANGE","RESTORE")],
         "cells": [{"feeds": n, "result": "OBSERVED", "geometryVerdict": "PASS"} for n in (1,4,8)],
         "progressiveEvidence": {"renderBeforeParent": 1, "fault": {
             "thrown": True, "earlyRead": True, "retryVerified": True}},
+        "networkRouteStable": True,
         "networkAtStart": {"transport": "WIFI", "validated": True},
         "networkAtEnd": {"transport": "WIFI", "validated": True},
     }
@@ -29,6 +34,13 @@ class PlanSfAcceptanceTest(unittest.TestCase):
         report["actions"].pop()
         report["progressiveEvidence"]["renderBeforeParent"] = 0
         self.assertEqual("UNVERIFIED", evaluate(report)["internalCorrectness"])
+
+    def test_missing_equal_count_and_route_continuity(self):
+        report = complete()
+        report["actions"] = [a for a in report["actions"] if a["action"] != "QUALITY_RESTORE_8"]
+        self.assertEqual("UNVERIFIED", evaluate(report)["internalCorrectness"])
+        report["networkRouteStable"] = False
+        self.assertEqual("FAIL", evaluate(report)["internalCorrectness"])
 
     def test_wrong_geometry_and_native_fallback_fail(self):
         report = complete()
