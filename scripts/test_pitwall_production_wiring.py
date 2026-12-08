@@ -785,7 +785,10 @@ class ProductionWiringTests(unittest.TestCase):
         state = contents("app/src/main/java/app/apexview/AppState.kt")
         add = state.split("private fun addFeeds(", 1)[1].split("private fun newFeed(", 1)[0]
         self.assertIn("observedActiveVideoDecoders == 1", add)
-        self.assertIn("it.feed.hasRenderedFirstFrame && it.feed.activeVideoDecoderCount == 1", add)
+        self.assertIn("renderedDirectSurvivor(tiles.filter { it.contentId == contentId })", add)
+        survivor = state.split("private fun renderedDirectSurvivor(", 1)[1].split("private fun resumeLocalSingleFallback(", 1)[0]
+        self.assertIn("tile.feed.hasRenderedFirstFrame && tile.feed.activeVideoDecoderCount == 1", survivor)
+        self.assertIn("tile.feed.archiveSceneSession == null", survivor)
         self.assertLess(add.index("singleDecoderFallbackTileId = directPreview.id"), add.index("streams.forEach { (channel, stream)"))
         self.assertIn("if(!currentAddition())return@task",add)
         self.assertIn("if(isLive||leaderTile()?.contentId!=contentId)null",add)

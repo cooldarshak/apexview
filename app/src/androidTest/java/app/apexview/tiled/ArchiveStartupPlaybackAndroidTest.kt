@@ -215,7 +215,8 @@ class ArchiveStartupPlaybackAndroidTest {
         val fault = AtomicReference<String?>(null)
         var releaseEvent = CountDownLatch(1)
         var oldReleased = false
-        var resumedAt = 0L
+        val firstFramePosition = AtomicLong(-1L)
+        var resumedAt = -1L
         try {
             instrument.runOnMainSync {
                 val view = android.view.SurfaceView(activity)
@@ -239,7 +240,7 @@ class ArchiveStartupPlaybackAndroidTest {
                         fault.set(error.errorCodeName); first.countDown()
                     }
                     override fun onRenderedFirstFrame() {
-                        firstAt.compareAndSet(0L,SystemClock.elapsedRealtime())
+                        if (firstAt.compareAndSet(0L,SystemClock.elapsedRealtime())) firstFramePosition.set(player.currentPosition)
                         first.countDown()
                     }
                 })
@@ -286,6 +287,7 @@ class ArchiveStartupPlaybackAndroidTest {
             fun startFallback(position: Long) {
                 first = CountDownLatch(1)
                 firstAt.set(0L)
+                firstFramePosition.set(-1L)
                 releaseEvent = CountDownLatch(1)
                 instrument.runOnMainSync {
                     val owner = HevcComposedPlayback(instrument.targetContext, data.init, data.media)
@@ -307,6 +309,7 @@ class ArchiveStartupPlaybackAndroidTest {
             fun startReplacement(archive: HevcArchiveVodSession, target: Long) {
                 first = CountDownLatch(1)
                 firstAt.set(0L)
+                firstFramePosition.set(-1L)
                 releaseEvent = CountDownLatch(1)
                 instrument.runOnMainSync {
                     val player = ExoPlayer.Builder(instrument.targetContext).build()
@@ -364,7 +367,9 @@ class ArchiveStartupPlaybackAndroidTest {
                                 startFallback(target)
                                 // Wait outside Main for actual restored output.
                                 waitFrame()
-                                instrument.runOnMainSync { resumedAt = checkNotNull(fallback).player.currentPosition }
+                                // PixelCopy can take seconds on a software emulator. Compare
+                                // the clock at the actual first-frame callback rather than a later lap.
+                                resumedAt = firstFramePosition.get()
                             }, dispose = { it.finishPreparedHandoff() },
                                 validatePrepared = {
                                     if (scenario == "PREFLIGHT_CANCEL" ||
@@ -393,7 +398,8 @@ class ArchiveStartupPlaybackAndroidTest {
                             assertTrue(outcome.isFailure)
                             assertTrue(startup.sourceDecodersTouched)
                             assertEquals(1,active.get())
-                            assertTrue(kotlin.math.abs(resumedAt-target) <= 1500L)
+                            assertTrue("Restored first frame at $resumedAt ms, expected $target ms in $scenario",
+                                resumedAt >= 0L && kotlin.math.abs(resumedAt-target) <= 1500L)
                             releaseFallback()
                         }
                     }
