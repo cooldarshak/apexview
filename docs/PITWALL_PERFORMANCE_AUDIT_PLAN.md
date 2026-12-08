@@ -2,7 +2,7 @@
 
 ## Combined Samsung test build, December 8
 
-Use the manual `plan-t-phone-apk` phase with the run ID of a successful full release on this branch. The job builds the current Android application, executes focused playback tests, verifies the installable upgrade and publishes one APK with its source and checksum. It reuses four byte-identical Rust libraries and an HEVC metadata fixture from verified release artifacts. Changes to native sources, dependencies or native build steps require a full build. The phone build targets twenty minutes from dispatch to artifact availability. The complete release and emulator matrix remains available through `plan-j-release`.
+Use the manual `plan-t-phone-apk` phase with the run ID of a successful full release on this branch. The job builds the current Android application, executes focused JVM checks and four Android cases for picture edges, one-decoder recovery and clear Cast parity, verifies the installable upgrade and publishes one APK with its source and checksum. It reuses four byte-identical Rust libraries and an HEVC metadata fixture from verified release artifacts. Changes to native sources, dependencies or native build steps require a full build. The phone build targets twenty minutes from dispatch to artifact availability. The complete release and emulator matrix remains available through `plan-j-release`.
 
 ## Plan T selection identity and Auto warmup, December 8
 

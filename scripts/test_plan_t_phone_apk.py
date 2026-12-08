@@ -37,6 +37,16 @@ class CombinedApkTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate_run(dict(run, **{key: value}), repo)
 
+    def test_phone_publication_waits_for_four_android_cases(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflow = (repo / ci.WORKFLOW).read_text().split("\n  plan_s_layout_diagnostic:\n")[1]
+        self.assertLess(workflow.index("bash scripts/plan_t_phone_instrumentation.sh"), workflow.index("name: pitwall-combined-phone-apk"))
+        script = (repo / "scripts/plan_t_phone_instrumentation.sh").read_text()
+        self.assertIn("OK \(4 tests\)", script)
+        for case in ("SingleFeedRelayoutAndroidTest", "visibleFallbackHandoffAndCancellationRestoreRealMedia3Decoder",
+                     "productionViewerLayersReuseMatchesFreshClearCapture"):
+            self.assertIn(case, script)
+
     def test_skipped_and_missing_fixture_results_fail(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

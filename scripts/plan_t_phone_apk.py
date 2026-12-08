@@ -13,7 +13,7 @@ from plan_s_layout_diagnostic import APK, certificates, libraries, require, vers
 
 
 def validate_inputs(paths, old_workflow, current_workflow):
-    allowed = {ci.WORKFLOW, "scripts/plan_t_phone_apk.py"}
+    allowed = {ci.WORKFLOW, "scripts/plan_t_phone_apk.py", "scripts/plan_t_phone_instrumentation.sh"}
     for path in paths:
         if path in allowed or path.startswith(("docs/", "app/src/test/", "app/src/androidTest/")):
             continue

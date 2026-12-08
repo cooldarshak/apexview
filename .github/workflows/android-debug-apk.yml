@@ -4262,20 +4262,41 @@ jobs:
           export PITWALL_BUILT_AT="$(LC_ALL=C date -u '+%b %-d, %H:%M')"
           flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
           tests=()
+          apk_tasks=(:app:assembleDebug)
           if [[ "$PHONE_PHASE" == plan-t-phone-apk ]]; then
             export APEXVIEW_HEVC_FIXTURE_DIR="$RUNNER_TEMP/layout-diagnostic/metadata-test"
+            export APEXVIEW_HEVC_TILE_FIXTURE_DIR="$RUNNER_TEMP/phone-test-assets"
+            mkdir -p "$APEXVIEW_HEVC_TILE_FIXTURE_DIR"
+            cp "$RUNNER_TEMP/layout-diagnostic/media/hevc_tizen_cmaf_grid.mp4" "$APEXVIEW_HEVC_TILE_FIXTURE_DIR/"
+            apk_tasks+=(:app:assembleDebugAndroidTest)
             for name in SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest tiled.ArchiveCompositionStartupTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
               tests+=(--tests "app.apexview.$name")
             done
           fi
-          ./gradlew "${flags[@]}" :app:assembleDebug :app:testDebugUnitTest "${tests[@]}" --tests 'app.apexview.PlanSProgressiveFaultTest' --tests 'app.apexview.PlanSTransitionEvidenceTest' --tests 'app.apexview.PlanRScenarioScheduleTest' --tests 'app.apexview.PlanRNativeFallbackPolicyTest'
+          ./gradlew "${flags[@]}" "${apk_tasks[@]}" :app:testDebugUnitTest "${tests[@]}" --tests 'app.apexview.PlanSProgressiveFaultTest' --tests 'app.apexview.PlanSTransitionEvidenceTest' --tests 'app.apexview.PlanRScenarioScheduleTest' --tests 'app.apexview.PlanRNativeFallbackPolicyTest'
+      - name: Enable hardware acceleration for phone playback checks
+        if: inputs.plan_i_phase == 'plan-t-phone-apk'
+        run: sudo chmod a+rw /dev/kvm
+      - name: Check picture edges, one-decoder recovery and Cast layer parity
+        if: inputs.plan_i_phase == 'plan-t-phone-apk'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 2048M
+          heap-size: 256M
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: bash scripts/plan_t_phone_instrumentation.sh "$RUNNER_TEMP/layout-diagnostic/phone-tests.txt"
       - name: Verify signed phone upgrade, native library identity and package version
         if: inputs.plan_i_phase == 'plan-t-phone-apk'
         run: |
           set -euo pipefail
           python3 scripts/plan_t_phone_apk.py verify "$RUNNER_TEMP/layout-diagnostic"
           mkdir -p "$RUNNER_TEMP/phone-apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/layout-diagnostic/candidate.json" "$RUNNER_TEMP/phone-apk/"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/layout-diagnostic/candidate.json" "$RUNNER_TEMP/layout-diagnostic/phone-tests.txt" "$RUNNER_TEMP/phone-apk/"
       - uses: actions/upload-artifact@v4
         if: inputs.plan_i_phase == 'plan-t-phone-apk'
         with:
