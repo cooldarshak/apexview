@@ -1,6 +1,6 @@
 # Plan S / SF — physical phone test checklist (Galaxy S22 Ultra)
 
-Use the exact tested, CI-signed debug APK from the new branch workflow, not the local development debug APK and not an older build. Confirm version/source on the app's About/diagnostics display against the build provenance. Install as an update if Android accepts the existing app signature; do not uninstall or clear data merely to make a mismatched local APK install. These are physical diagnostic trials, not an official release or a claim that the performance targets passed.
+Use [Build #1133, ApexView 1.0.2266](https://github.com/cooldarshak/apexview/actions/runs/48014234848/artifacts/16149655199), the exact tested, CI-signed debug APK from the new branch workflow, not the local development debug APK and not an older build. Confirm version/source on the app's About/diagnostics display against the build provenance. Install as an update if Android accepts the existing app signature; do not uninstall or clear data merely to make a mismatched local APK install. These are physical diagnostic trials, not an official release or a claim that the performance targets passed.
 
 ## First priority — reproduce the original transition / early delivery failures
 
@@ -31,7 +31,7 @@ A sampled match is still not physical scanout or a performance release verdict.
 ## Third priority — direct source preload and network recovery
 
 - S-12: with one direct **clear recorded replay** feed, compare the manual Standard profile with **Direct source preload**. In the picker, unpick the current feed and explicitly choose exactly one alternate offered channel; commit promptly (2.5-second bound). This is source preparation only, not a decoder or second playback. A source-prepared/consumed log means the same candidate source was used; a decline or expiry is expected for unsupported/protected/low-headroom paths. Note whether the visible transition feels quicker, and retain the logs for `S12_DIRECT_PRELOAD_*` stage timing. Repeat comparable selections rather than claiming improvement from one sample.
-- S-24: optional, on an ordinary real playback route, use the existing **Observe real playback and transitions** diagnostic. If convenient and you consent to mobile data use, change Wi-Fi to mobile data or back using Android's normal controls within the 60-second observation. The report records sampled actual default-network continuity/recovery and distinguishes user action/owner/seek changes. This is separate from the controlled app-only media interruption. No radio changes are performed by the app.
+- S-24: optional, on an ordinary real playback route, use the existing **Observe current live / replay / Cast session** diagnostic. If convenient and you consent to mobile data use, change Wi-Fi to mobile data or back using Android's normal controls within the 60-second observation. The report records sampled actual default-network continuity/recovery and distinguishes user action/owner/seek changes. This is separate from the controlled app-only media interruption. No radio changes are performed by the app.
 
 ## Fourth priority — actual feature parity
 

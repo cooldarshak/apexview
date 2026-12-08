@@ -27,15 +27,15 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 | 15 | P — host/native/build and fixture validation can run in cloud; required phone, TV, casts, entitlement and actual protected/rolling routes remain. |
 | 16 | A — trace replay merge/lookup/install/inventory and layout solver, avoid repeated unchanged work; real long stall attribution remains. |
 | 17 | A — skip redundant complete-preview coverage traversal after playhead-clock observation, bound expensive backing inventory; cache restore/timing parity remains. |
-| 18 | O — capture-compatible TextureView/SurfaceView matched comparison requires device traces. |
+| 18 | A — implemented explicit matched clear TextureView/SurfaceView windows and actual attached output/unchanged source quality comparison; physical device result remains. |
 | 19 | A — existing bounded ingress/GL ownership plus primitive batch snapshots instead of per-drain Triple, exact reset and retirement guards; actual queue/latch evidence remains. |
-| 20 | P — existing owner bounds and graphics telemetry; real post-transition memory reclamation remains. |
+| 20 | A — actual native/graphics/Java ownership endpoints plus post-return-to-one 10-second retirement observation; real reclamation and PSS slope remain. |
 | 21 | A — transfer init ownership, remove ingress Triple, avoid 250ms inventory allocation; quantify on-device media copies and allocations. |
 | 22 | A — off-main ART cumulative samples; pause distribution and GC improvement remain. |
 | 23 | P — queue fairness improvement (S-36), real CPU scheduling traces remain. |
 | 24 | A — metadata-only HUD sampling uses existing 100ms cadence, keeps epoch checks and immediate map rearm; visible motion/capture unchanged; physical map/tower parity remains. |
-| 25 | O — actual 60/120 Hz comparison requires phone/TV. |
-| 26 | O — device thermal/power qualification at unchanged quality remains. |
+| 25 | A — implemented actual attached display identity, sampled refresh and strict 60-vs-120 comparison; phone/TV physical pacing remains. |
+| 26 | A — sampled temperature, thermal/power/brightness, unchanged actual quality and critical-thermal stop; measured reduction remains. |
 | 27 | A — bound diagnostics/cache sampling and scope exact EGL observation to eligible local progressive sessions; paired on/off cost remains. |
 | 28 | A — separate exact observed EGL timestamps by group and epoch from codec callback; never present this as physical scanout; FrameTimeline/physical proof remains. |
 | 29 | A — strict directed and equal-count action coverage, network continuity, zero native fallback and retry/early evidence; paired metrics and real physical acceptance remain. |
@@ -43,7 +43,7 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 | S | Source disposition and outstanding acceptance |
 |---|---|
 | 01 | A — scope ordinary and experimental transport pools to authorization and actual default-network identity; measure reuse/handshakes. |
-| 02 | P — hold existing selection, actual negotiated protocol separate; comparable HTTP1/2/3 trials remain. |
+| 02 | A — exact actual default-network stability plus actual OkHttp DNS/TLS/acquisition observations; hold automatic production protocol promotion until comparable actual results. |
 | 03 | A — explicit manual progressive or transport trial metadata warmup on existing authorized origin can establish pooled connection; no new PLAY, route/epoch cancellation and bounded admission; actual DNS/TLS/QUIC benefit remains. |
 | 04 | A — explicitly picked finite clear metadata/init preparation, exact URI freshness fences; runtime eligible hit benefit remains. |
 | 05 | A — one serial warm lane, two attempts per picker, cancellation and first-use/discard metrics; preset/position prediction and actual waste remain. |
@@ -53,17 +53,17 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 | 09 | A — eliminate redundant progressive initialization copy and count transferred bytes; quantify remaining full-parent/JNI copies. |
 | 10 | P — bounded native arenas/reuse inherited; device capacity and lifecycle remains. |
 | 11 | A — reset/stale-format fencing, one-decoder scope unchanged; moving frame transition/reuse physical proof remains. |
-| 12 | O — actual direct-path Media3 preload benefit without another decoder/duplicate archive work still open. |
-| 13 | P — audio, CC and video independent preflight inherited; failure and timing evidence remains. |
+| 12 | A — implemented explicit bounded Media3 source-prepared direct picker owner; synthetic actual manager shared-player transfer test passed, real eligible hit and benefit remain. |
+| 13 | A — existing independent required sidecar work plus actual selected programme/audio/CC ownership gate; actual audible/visible continuity remains. |
 | 14 | P — existing slow-source order; deadline/delivery comparisons remain. |
 | 15 | P — AUTO buffer policy retained, manual quality unchanged; runtime matched behavior remains. |
 | 16 | A — stale callbacks cannot retire fresh handoff, generation reset; last old moving/new correct picture gap remains. |
 | 17 | A — exact final-URI freshness and authorization-scoped metadata warmup; real certificate/config/epoch proof remains. |
 | 18 | A — network/account retirement, exact scoped observations; actual recovery and cancellation measurements remain. |
-| 19 | P — existing resource/allocator reuse, exact submission reset; sustained retirement evidence remains. |
+| 19 | A — existing exact native/graphics/player retirement plus endpoints and post-return-to-one inventory; sustained real ownership remains. |
 | 20 | A — actual seek dispatch timestamp, codec and EGL vs physical distinction; old moving frame/spinner/scanout correlation remains. |
 | 21 | A — elapsed 1x clock consistency instead of fixed 10s seek tolerance; exact source/media/physical seek continuity remains. |
-| 22 | P — independent mobile/TV budgets retained; actual low-RAM TV device evidence remains. |
+| 22 | A — independent mobile/TV budgets retained, actual display/rendition/thermal/device windows added; low-RAM physical TCL evidence remains. |
 | 23 | P — retain authorized entitlement/Widevine/capture policy; physical lifecycle remains. |
 | 24 | A — detect network identity changes within same transport; controlled and natural poor-network testing remains. |
 | 25 | P — exact pinned two-phase finite lease inherited; no network while frozen and target latency need device evidence. |
@@ -76,10 +76,10 @@ Statuses: **I** = source implementation recorded as completed in the inherited p
 | 32 | A — 700ms threshold, real main acknowledgement timestamp, bounded detail and traced replay/layout work; actual attribution remains. |
 | 33 | A — bounded metadata-only HUD sampling, animation cadence and capture retained, immediate epoch/mount rearm; matched CPU/geometry remains. |
 | 34 | A — lifetime warmup-use/discard and cache counters at bounded diagnostic intervals; measured cache benefits remain. |
-| 35 | P — bounded native/graphics owners; sustained 8-feed PSS reduction remains. |
+| 35 | A — bounded native/graphics owners plus actual matched 1/4/8 and post-return resource samples; real ≥15% target and stable endurance remain. |
 | 36 | A — explicit FIFO admission tickets prevent bypass of waiting groups; cancellation and deadline tests; real pressure/priority evidence remains. |
 | 37 | P — passive HLS/parts/RAP capability counts inherited; actual authorized offer qualification remains. |
-| 38 | O — physical Samsung phone, low-RAM TCL TV, both cast paths, protected/live/replay and all feature acceptance remain. |
+| 38 | O — physical-only gate for actual Samsung phone, low-RAM TCL TV, both cast paths, protected/live/replay and all feature acceptance; exact signed APK ready after full automated publication gate. |
 
 ## Cloud verification
 
@@ -102,7 +102,7 @@ Application source SHA `9e2f616a1d4d9bbbb5f7af437a6a9356d96ecf97`; the subsequen
 - Rust source unchanged since the earlier 138/138 host test pass and 4-ABI NDK build. APK's four `libpitwall_g0.so` files match AGP's stripped output and the native build IDs match the cross-build inputs. Both local APK signatures verified (debug v2, not the persistent release signer), 16 KiB zip alignment passed. Application APK SHA256: `b939a4fb9dfd95bfb6430cb7d840056b3cd78f44488d089bd3d4a4b2c2a926c7`; androidTest APK SHA256: `7eed80b89628f160394fc53823b6a28fe633c389462d7df2ce61b8cff10505e9`.
 - Actual physical phone, constrained TV, both casting modes, real entitlement/authorized media, controlled radio trials, exact physical scanout, measured startup/thermal/memory and performance targets remain **UNVERIFIED**. No physical test or emulator instrumentation was executed. S-12 direct preload remains open, along with other source/trace gaps as individually recorded above. This is a tested engineering checkpoint, **not a release qualification**.
 
-Final source dispositions by ID: I = 3/67 (4.5% inherited source completions), A = 42/67 (62.7% advanced with outstanding obligations), P = 17/67 (25.4% partial/preserved), O = 5/67 (7.5% open). These are mutually exclusive primary row dispositions; SF-03 is counted by its leading I (with further A work). All 67 reviewed; no percentage equates review or builds to physical acceptance.
+Previous checkpoint source dispositions by ID: I = 3/67 (4.5% inherited source completions), A = 42/67 (62.7% advanced with outstanding obligations), P = 17/67 (25.4% partial/preserved), O = 5/67 (7.5% open). These are mutually exclusive primary row dispositions; SF-03 is counted by its leading I (with further A work). All 67 reviewed; no percentage equates review or builds to physical acceptance.
 
 ### Exact-source GitHub automated device verification
 
@@ -127,3 +127,12 @@ Remaining inherited/partial implementation review: SF-01–04 retain generation/
 Application source `4154b66a772a82d42fa39c9a87f0d1c6c266fc7d`; documentation-only phone checklist `ac7cca92`. Cloud Gradle consolidated invocation passed in **8m20s**: 1,633 actual JVM tests across SDK33/34/36, none skipped or failed, Android lint, instrumentation compile, app/test APK assembly. The new real Media3 source-management test prepared a synthetic silence timeline with one MediaSource creation, zero preloaded periods, zero allocator bytes, an idle zero-item player and exact one-time source transfer to that same player. New programme, connection and network episode tests passed. Full host Python 561/561 passed. Rust unchanged from the previously validated 138/138 and four ABI libraries. Local debug APK SHA256 `afe1f0ea5bcc2d5255dbe84db39e3e5a102c96aebe8d1e60cb7e95639849e05b`, test APK `9b54ee6f848dd3bee6387018d6fcb42164c071a63870805bca37557046ea231c`; APK signature verification and 16 KiB alignment succeeded. Local signer is not the persistent CI signer. User explicitly requested an installable phone testing APK, so use the existing `plan-j-release` tested signed debug artifact workflow, not bypassing the publication gate or altering signing. See [phone checklist](PITWALL_PLAN_S_SF_PHONE_TEST_CHECKLIST_2026-12-08.md).
 
 Four previously open source-tooling/integration items (SF-18/25/26 and S-12) now have executable and automated-tested implementation, but measured targets and physical acceptance are still outstanding; S-38 is the actual device/feature gate. Other original source dispositions remain evidence-dependent, not automatically closed. Do not claim all 67 accepted on the basis of compilation.
+
+
+### Signed phone APK — Build #1133 (2026-12-08)
+
+[Workflow #1133](https://github.com/cooldarshak/apexview/actions/runs/48014234848) completed SUCCESS on exact source `f6cbe8269af9fbbf194db11fbfbfd103f4a59423` from 13:21:19 to 13:47:52 IST (26m33s). Existing `plan-j-release` publication configuration; no release gate or signer changed. Admission, M75/M66, native/host/browser, Android unit/lint/build, 5 critical correctness, 2 route ownership soak, 8 G.0 performance and 11 Plan J playback workers passed (26/26), followed by [final APK regression and publication gate](https://github.com/cooldarshak/apexview/actions/runs/48014234848/job/147312260534). Exact artifact proof: 844 actual synthetic clear-decoder regression cases, including 176 overlap cases; actual authorized physical acceptance remains PENDING.
+
+[Download `apexview-custom-debug-apk`](https://github.com/cooldarshak/apexview/actions/runs/48014234848/artifacts/16149655199), package `app.apexview_custom`, version **1.0.2266** (versionCode 102266). APK extracted locally: SHA256 `b34ff52b087e1f4a2b827760f67558f1868787b93ba6185322dce8324e44847b` exactly matched the verified publication provenance; APK signature verified against its persistent ApexView Release certificate, 16 KiB alignment passed, all four ABI libraries present. No official release or production-default promotion. See [exact phone checklist](PITWALL_PLAN_S_SF_PHONE_TEST_CHECKLIST_2026-12-08.md); first run the progressive real replay suite on Wi-Fi and share generated report/logs.
+
+Updated primary row status counts: I=3/67 (4.5%), A=52/67 (77.6%), P=11/67 (16.4%), O=1/67 (1.5%). These are implementation dispositions, not acceptance or an estimate of latency improvements. All source changes independently supportable before actual device measurements are included in the test checkpoint; remaining corrections require on-device evidence, notably source packaging and actual presentation, post-install bottleneck, sustained allocation/temperature, protocol choice, feature parity. No claim of 100% final source closure or physical acceptance.
