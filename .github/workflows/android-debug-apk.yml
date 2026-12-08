@@ -4282,10 +4282,11 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
-          target: default
+          target: google_apis
           arch: x86_64
+          profile: pixel_2
           cores: 2
-          ram-size: 2048M
+          ram-size: 3072M
           heap-size: 256M
           disable-animations: true
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics

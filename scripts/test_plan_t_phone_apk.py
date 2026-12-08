@@ -41,8 +41,12 @@ class CombinedApkTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         workflow = (repo / ci.WORKFLOW).read_text().split("\n  plan_s_layout_diagnostic:\n")[1]
         self.assertLess(workflow.index("bash scripts/plan_t_phone_instrumentation.sh"), workflow.index("name: pitwall-combined-phone-apk"))
+        from emulator_shards import PROFILES
+        api, target, arch, profile, ram = PROFILES["phone31"]
+        for field, value in (("api-level", api), ("target", target), ("arch", arch), ("profile", profile), ("ram-size", ram)):
+            self.assertIn(f"{field}: {value}", workflow)
         script = (repo / "scripts/plan_t_phone_instrumentation.sh").read_text()
-        self.assertIn("OK \(4 tests\)", script)
+        self.assertIn(r"OK \(4 tests\)", script)
         for case in ("SingleFeedRelayoutAndroidTest", "visibleFallbackHandoffAndCancellationRestoreRealMedia3Decoder",
                      "productionViewerLayersReuseMatchesFreshClearCapture"):
             self.assertIn(case, script)
