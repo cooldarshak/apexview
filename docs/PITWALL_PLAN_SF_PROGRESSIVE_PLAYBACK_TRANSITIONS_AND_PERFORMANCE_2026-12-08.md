@@ -4,7 +4,7 @@
 **Branch:** `feature/architecture-g-rust-stitching`  
 **Baseline:** Build 1128, `90c91298275318fe7acdeff6a9286d0c046761e3`  
 **Scope:** SF-01 through SF-29 inclusive.  
-**Status:** SF-01 source implemented and host geometry verified. Android and physical acceptance are outstanding. SF-02 source and regression tests are committed for the next consolidated CI run. SF-03 through SF-29 are open.
+**Status:** SF-01 source implemented. Host geometry and applicable phone/TV Android emulator checks passed on run #1130. Physical acceptance is outstanding. SF-02 source and regression tests are committed for the next consolidated CI run. SF-03 through SF-29 are open.
 
 ## 1. Objective and non-negotiable requirements
 
@@ -235,6 +235,6 @@ For every SF-01–SF-29 record implementation status, exact source/test referenc
 
 | Item | Source and automated evidence | Outstanding verification |
 |---|---|---|
-| SF-01 | **IMPLEMENTED_UNVERIFIED** for Android integration. **AUTOMATED_PASS** for host layout geometry. `AppState.kt`, `Layouts.kt` and `Viewer.kt` handle stale resume geometry, current reservations and the controls transform. The three new `LayoutsTest` cases reproduced the geometry defects on the 6981ecbd baseline; all 23 tests passed against the fix. The central ledger records route and build evidence. | The Gradle 9.3.1 download was blocked by network access. Android compilation and `SingleFeedRelayoutAndroidTest` remain unexecuted. Confirm actual phone/TV presentation on 8→1, 4→1 and 2→1, both removal routes, manual or named layouts, protected/rolling playback and relevant cast/capture output. |
+| SF-01 | **AUTOMATED_PASS** for host layout geometry and applicable Android integration checks on `5ff4580`. `AppState.kt`, `Layouts.kt` and `Viewer.kt` handle stale resume geometry, current reservations and the controls transform. The three new `LayoutsTest` cases reproduced the geometry defects on the 6981ecbd baseline; all 23 tests passed against the fix. The central ledger records route and build evidence. | [GitHub Actions #1130](https://github.com/cooldarshak/apexview/actions/runs/47981069921) passed Android compilation and the phone/TV integration jobs containing `SingleFeedRelayoutAndroidTest`. The run failed overall when the [final repair gate](https://github.com/cooldarshak/apexview/actions/runs/47981069921/job/147204714967) required research results in repair mode. Confirm actual phone/TV presentation on 8→1, 4→1 and 2→1, both removal routes, manual or named layouts, protected/rolling playback and relevant cast/capture output. |
 | SF-02 | **IMPLEMENTED_UNVERIFIED**. Publish one observable installed atlas descriptor after successful finite Media3 installation, or after rolling installation/geometry publication. Its generation reaches both renderer bindings even when the player and atlas dimensions are unchanged. Descriptor regressions cover generation, ordered labels, crops and layout-only changes. | Run Android compilation and regressions in the next consolidated GitHub Actions run. Validate same-player feed changes on device. |
 | SF-03 through SF-29 | **OPEN** | The Build 1128 atlas corruption, lack of qualified early delivery, lag and physical acceptance remain tracked by their original requirements. |
