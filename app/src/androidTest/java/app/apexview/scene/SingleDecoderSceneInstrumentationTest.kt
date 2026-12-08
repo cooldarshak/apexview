@@ -123,15 +123,26 @@ class SingleDecoderSceneInstrumentationTest {
                 }
                 captureUntil { moved -> patchDifference(original, 0, 0, moved, 400, 300) < 6 &&
                     patchDifference(original, 400, 300, moved, 0, 0) < 6 }.recycle()
+                // Restore the original destination geometry before swapping source
+                // indices. Otherwise the moved and reordered frames have identical
+                // pixels and a stale buffer can satisfy the pixel predicate.
+                val originalScene = scene(listOf(a, b))
+                instrumentation.runOnMainSync {
+                    view!!.bind(playback!!.player, originalScene)
+                }
+                captureUntil { restored -> patchDifference(original, 0, 0, restored, 0, 0) < 6 &&
+                    patchDifference(original, 400, 300, restored, 400, 300) < 6 &&
+                    submitted.get() == originalScene }.recycle()
                 // Keep destination IDs and geometry fixed while reassigning
-                // encoded source indices. The clear synthetic pixel patches,
-                // not merely the number of windows, must follow the source.
+                // encoded source indices. Require both marked pixels and the
+                // renderer's post-swap submission, not merely request timing.
                 val sourceReordered = scene(listOf(a.copy(source=1),b.copy(source=0)))
                 instrumentation.runOnMainSync {
                     view!!.bind(playback!!.player, sourceReordered)
                 }
                 captureUntil { reordered -> patchDifference(original, 0, 0, reordered, 400, 300) < 6 &&
-                    patchDifference(original, 400, 300, reordered, 0, 0) < 6 }.recycle()
+                    patchDifference(original, 400, 300, reordered, 0, 0) < 6 &&
+                    submitted.get() == sourceReordered }.recycle()
                 instrumentation.waitForIdleSync()
                 assertEquals("Submitted layout must match the marked source pixels, not request timing",sourceReordered,submitted.get())
                 instrumentation.runOnMainSync {
