@@ -781,11 +781,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('put("steadyNetworkIsCumulative",true)', benchmark)
         self.assertIn('put("startupToSteadyCompletionDelta",steadyDelta)', benchmark)
 
-    def test_hidden_tile_headers_retire_after_the_tile_scoped_fade(self):
+    def test_baked_capture_observes_the_full_tile_header_fade(self):
         viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
         header = viewer.split("private fun TileHeader(", 1)[1].split("private fun ChannelRow(", 1)[0]
-        self.assertLess(header.index("visibility.isIdle) return"), header.index("tile.w.toDp()"))
-        self.assertIn("AnimatedVisibility(visibility, Modifier.fillMaxWidth()", header)
+        self.assertLess(header.index("tile.w.toDp()"), header.index("AnimatedVisibility(app.chromeVisible"))
+        self.assertIn("if(transition.isRunning)BakedUnknownLayer()", header)
+        self.assertNotIn("visibility.isIdle) return", header)
 
     def test_plan_r_rendered_source_and_clock_handoffs(self):
         state = contents("app/src/main/java/app/apexview/AppState.kt")

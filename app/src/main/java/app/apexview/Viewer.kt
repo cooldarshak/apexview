@@ -2096,12 +2096,6 @@ internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<
 
 @Composable
 private fun TileHeader(app: AppState, tile: Tile) {
-    val visible = app.chromeVisible && !app.castControllerOnly
-    val visibility = remember { androidx.compose.animation.core.MutableTransitionState(visible) }
-    visibility.targetState = visible
-    // Preserve the tile-sized alpha layer used by baked Cast. After its exit,
-    // release the header layout so hidden tiles stop reading their moving bounds.
-    if (!visible && !visibility.currentState && visibility.isIdle) return
     val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.id==tile.id} else null
     val density = LocalDensity.current
     val fade = tween<Float>(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut)
@@ -2111,7 +2105,7 @@ private fun TileHeader(app: AppState, tile: Tile) {
             .width(with(density) { tile.w.toDp() })
             .zIndex(tile.z)
     ) {
-        AnimatedVisibility(visibility, Modifier.fillMaxWidth(), enter = fadeIn(fade), exit = fadeOut(fade)) {
+        AnimatedVisibility(app.chromeVisible && !app.castControllerOnly, Modifier.fillMaxWidth(), enter = fadeIn(fade), exit = fadeOut(fade)) {
             if(transition.isRunning)BakedUnknownLayer()
             Row(
                 Modifier
