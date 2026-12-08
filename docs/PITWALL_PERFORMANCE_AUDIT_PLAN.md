@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T UI stall investigation, December 8
+
+The tile headers now share one visibility transition. Once playback controls finish fading out, hidden headers no longer observe every tile’s geometry or create per-tile animation state. The existing diagnostic heartbeat samples the main thread’s CPU runtime and runnable queue delay on its background worker, where the kernel exposes those counters. Its log distinguishes the scheduler sample boundary from the heartbeat acknowledgement. Compare the same handset interaction with overlays and diagnostics enabled and disabled, and correlate the interval with frame and GC traces before attributing either reported two-second stall.
+
 ## Plan T replay metadata reuse, December 8
 
 A picker trace records the candidate, replay position, rendition, scheduling decision and result. Its epoch links to the applied selection. A warm operation reports success only when the cache admits an actual playlist or initialization entry. Lifetime counters distinguish stored, used and discarded entries. A selection may inspect the explicit HTTPS HLS alternative returned for that channel in its existing offer. Protected or non-cacheable metadata remains ineligible for reuse. The no-store fixture exercises an otherwise playable clear source. The Samsung still needs a matched cold and prepared selection to measure any time saved.

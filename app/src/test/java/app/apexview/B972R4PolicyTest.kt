@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class B972R4PolicyTest {
+    @Test fun schedulerCountersUseCpuAndQueueNanosecondsWhenAvailable() {
+        assertEquals(MainThreadSchedule(120,340), MainThreadSchedule.parse("120   340  4"))
+        assertNull(MainThreadSchedule.parse("-1 300 2"))
+        assertNull(MainThreadSchedule.parse("unavailable"))
+    }
+
     @Test fun mailboxReportsReplacedFramesWithoutBuildingABacklog() {
         val mailbox = OverlayLatestFrame<Int>()
         assertFalse(mailbox.publish(1))

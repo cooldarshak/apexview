@@ -738,10 +738,15 @@ internal fun ViewerLayers(
                     app.timing?.takeIf { it.outline.size >= 8 }?.let { MapPanelView(app, it) }
                 }
             }
-            // The feeds' headers, above the map so its cars never cover a speaker or a menu.
-            Box(Modifier.fillMaxSize().zIndex(1.5e9f)) {
-                app.tiles.filterNot { it.protectedCompositionHidden }.forEach { tile ->
-                    key(tile.id) { TileHeader(app, tile) }
+            // A single transition retires the whole header layer when playback chrome is hidden.
+            val headerFade = tween<Float>(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut)
+            AnimatedVisibility(app.chromeVisible && !app.castControllerOnly, Modifier.fillMaxSize().zIndex(1.5e9f),
+                enter = fadeIn(headerFade), exit = fadeOut(headerFade)) {
+                if (transition.isRunning) BakedUnknownLayer()
+                Box(Modifier.fillMaxSize()) {
+                    app.tiles.forEach { tile ->
+                        if (!tile.protectedCompositionHidden) key(tile.id) { TileHeader(app, tile) }
+                    }
                 }
             }
             // Tile-test diagnostics belong to the whole test surface, not the first feed.
@@ -2098,55 +2103,51 @@ internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<
 private fun TileHeader(app: AppState, tile: Tile) {
     val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.id==tile.id} else null
     val density = LocalDensity.current
-    val fade = tween<Float>(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut)
     Box(
         Modifier
             .offset { IntOffset(tile.x.roundToInt(), tile.y.roundToInt()) }
             .width(with(density) { tile.w.toDp() })
             .zIndex(tile.z)
     ) {
-        AnimatedVisibility(app.chromeVisible && !app.castControllerOnly, Modifier.fillMaxWidth(), enter = fadeIn(fade), exit = fadeOut(fade)) {
-            if(transition.isRunning)BakedUnknownLayer()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .bakedVisual("tile:${tile.id}:header",listOf(tile.channel.title,tile.channel.teamColor,
-                        tile.pinned,app.tiles.size,app.isMainTile(tile),tile.audible,app.mutedAll))
-                    .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
-                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Takes the width left over, so what follows sits at the feed's right edge.
-                Box(Modifier.weight(1f)) {
-                    Row(
-                        Modifier.then(if(proofFocus!=null)Modifier.focusRequester(proofFocus.requester).onFocusChanged{proofFocus.onFocus(it.isFocused)}else Modifier).tvFocusRing()
-                            .semantics { contentDescription = "Change ${tile.channel.title} feed" }
-                            .pressable { app.openTileMenu(tile); app.showChrome() }
-                            .heightIn(min = 48.dp)
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        tile.channel.teamColor?.let {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(it)))
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        BakedVisualText("tile:${tile.id}:header-title",tile.channel.title, modifier=Modifier.weight(1f, fill = false), style = Type.footnote.copy(color = Ink.primary, shadow = overlayShadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Ink.primary, modifier = Modifier.size(18.dp))
-                        if (tile.pinned) Icon(Icons.Rounded.PushPin, "Pinned", tint = Ink.primary, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .bakedVisual("tile:${tile.id}:header",listOf(tile.channel.title,tile.channel.teamColor,
+                    tile.pinned,app.tiles.size,app.isMainTile(tile),tile.audible,app.mutedAll))
+                .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
+                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Takes the width left over, so what follows sits at the feed's right edge.
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier.then(if(proofFocus!=null)Modifier.focusRequester(proofFocus.requester).onFocusChanged{proofFocus.onFocus(it.isFocused)}else Modifier).tvFocusRing()
+                        .semantics { contentDescription = "Change ${tile.channel.title} feed" }
+                        .pressable { app.openTileMenu(tile); app.showChrome() }
+                        .heightIn(min = 48.dp)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tile.channel.teamColor?.let {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(it)))
+                        Spacer(Modifier.width(6.dp))
                     }
+                    BakedVisualText("tile:${tile.id}:header-title",tile.channel.title, modifier=Modifier.weight(1f, fill = false), style = Type.footnote.copy(color = Ink.primary, shadow = overlayShadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Ink.primary, modifier = Modifier.size(18.dp))
+                    if (tile.pinned) Icon(Icons.Rounded.PushPin, "Pinned", tint = Ink.primary, modifier = Modifier.padding(start = 4.dp).size(14.dp))
                 }
-                // With one feed there's no audio to move; Mute all is in the controls.
-                if (app.tiles.size > 1) {
-                    val hearing = tile.audible && !app.mutedAll
-                    Glyph(if (hearing) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, if (hearing) "Playing audio" else "Play audio from this feed", 20) {
-                        app.setAudio(tile, byUser = true)
-                        app.showChrome()
-                    }
+            }
+            // With one feed there's no audio to move; Mute all is in the controls.
+            if (app.tiles.size > 1) {
+                val hearing = tile.audible && !app.mutedAll
+                Glyph(if (hearing) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, if (hearing) "Playing audio" else "Play audio from this feed", 20) {
+                    app.setAudio(tile, byUser = true)
+                    app.showChrome()
                 }
-                // The small feeds close from here; the rest close up to fill the space.
-                if (app.tiles.size > 1 && !app.isMainTile(tile)) {
-                    Glyph(Icons.Rounded.Close, "Close ${tile.channel.title}", 18) { app.remove(tile) }
-                }
+            }
+            // The small feeds close from here; the rest close up to fill the space.
+            if (app.tiles.size > 1 && !app.isMainTile(tile)) {
+                Glyph(Icons.Rounded.Close, "Close ${tile.channel.title}", 18) { app.remove(tile) }
             }
         }
     }
