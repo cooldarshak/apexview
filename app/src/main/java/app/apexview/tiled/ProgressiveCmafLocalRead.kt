@@ -142,6 +142,19 @@ internal class ProgressiveCmafLocalRead(
     @Volatile var ready=false
         private set
     init{require(position>=0L && (length>=0L || length==-1L))}
+    internal enum class PreparedTransfer { QUEUED_NATIVE_UNIT, VALIDATED_PARENT }
+
+    /** Snapshot the resource available at handoff. A queued unit does not
+     * establish that Media3 read it before the network finished. */
+    fun preparedTransfer(): PreparedTransfer? = synchronized(lock) {
+        if (closed || failure != null || !current()) return@synchronized null
+        when {
+            complete != null -> PreparedTransfer.VALIDATED_PARENT
+            pending.isNotEmpty() -> PreparedTransfer.QUEUED_NATIVE_UNIT
+            else -> null
+        }
+    }
+
     fun attach(future:Future<*>)=synchronized(lock){
         if(closed)future.cancel(true)else task=future
     }

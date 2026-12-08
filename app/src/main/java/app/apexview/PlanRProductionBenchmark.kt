@@ -848,11 +848,13 @@ internal object PlanRProductionBenchmark {
             }
         }
         var scenarioResumeDispatchMs: Long? = null
+        var scenarioResumeDispatchNs: Long? = null
         var scenarioSeekTargetMs: Long? = null
         var actionTraceCookie = 0
         suspend fun action(name:String,body:suspend ()->Unit){
             guard()
             scenarioResumeDispatchMs = null
+            scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
             status=name
             val start=SystemClock.elapsedRealtime()
@@ -881,14 +883,17 @@ internal object PlanRProductionBenchmark {
                 val framePosition=after.optLong("codecFirstFrameMediaPositionMs",-1L)
                 val presentedNs=after.optLong("presentationNs",-1L)
                 val callbackNs=after.optLong("presentationCodecCallbackNs",-1L)
+                val presentationIntentNs = scenarioResumeDispatchNs ?: intentNs
                 val exactNewPresentation=after.optString("physicalPresentation")=="EXACT_CODEC_TEXTURE_EGL_TIMESTAMP" &&
-                    presentedNs in intentNs..System.nanoTime() && callbackNs in intentNs..presentedNs &&
+                    presentedNs in presentationIntentNs..System.nanoTime() && callbackNs in presentationIntentNs..presentedNs &&
                     (beforeOwner !== app.benchmarkPlaybackOwner ||
                         after.optLong("presentationGeneration",-1L)!=before.optLong("presentationGeneration",-1L) ||
                         after.optLong("presentationSequence",-1L)>before.optLong("presentationSequence",-1L))
                 actions.put(JSONObject().put("action",name).put("result",outcome)
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
+                    .put("resumePreDispatchMs",resumeDispatch?.let { it-start } ?: JSONObject.NULL)
+                    .put("resumeDispatchToObservationMs",resumeDispatch?.let { end-it } ?: JSONObject.NULL)
                     .put("intentAtElapsedMs",start).put("readinessObservedAtElapsedMs",end)
                     .put("resumeDispatchAtElapsedMs",resumeDispatch ?: JSONObject.NULL)
                     .put("readinessPollingIntervalMs",50)
@@ -898,7 +903,7 @@ internal object PlanRProductionBenchmark {
                         PlanSTransitionEvidence.seekPositionStatus(seekTarget,framePosition,codecLatency) else "NOT_A_SEEK")
                     .put("resumeMeasurement",if(resumeDispatch != null) "PLAYBACK_READINESS_NOT_NEW_FRAME" else JSONObject.NULL)
                     .put("physicalPresentation",if(exactNewPresentation) "EXACT_NEW_CODEC_EGL_TIMESTAMP_NOT_SCANOUT_SENSOR" else "UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
-                    .put("intentToObservedEglPresentationMs",if(exactNewPresentation)(presentedNs-intentNs)/1_000_000.0 else JSONObject.NULL)
+                    .put("intentToObservedEglPresentationMs",if(exactNewPresentation)(presentedNs-presentationIntentNs)/1_000_000.0 else JSONObject.NULL)
                     .put("before",before).put("after",after)
                     .put("progressiveBefore",beforeProgressive?:JSONObject.NULL)
                     .put("progressiveAfter",diagnosticRun?.snapshot()?:JSONObject.NULL))
@@ -1020,6 +1025,7 @@ internal object PlanRProductionBenchmark {
                 await("Pause not acknowledged",10_000L){app.benchmarkPlaybackOwner?.player?.isPlaying==false}
                 delay(300L);guard()
                 scenarioResumeDispatchMs = SystemClock.elapsedRealtime()
+                scenarioResumeDispatchNs = System.nanoTime()
                 app.togglePlay();expectedPlaying=true;pausedByRunner=false
                 await("Buffered resume not ready",15_000L){app.planRScenarioPlaybackReady(expected.size)}
             }

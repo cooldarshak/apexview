@@ -54,6 +54,13 @@ internal class ProgressiveNetworkCapture(
     private var deliveryCapacity:(()->Boolean)?=null
     private var deliveryReceived:((Long)->Unit)?=null
     private var receivedRecorded=false
+    private val deliveryDeclines = mutableSetOf<String>()
+
+    // Called under the capture lock. Count each stage at most once per group,
+    // so a small-read network profile cannot flood diagnostic counters.
+    private fun recordDeliveryDecline(reason: String) {
+        if (deliveryDeclines.add(reason)) trial.progressiveDeclined(reason)
+    }
     private val arrivalElapsed=java.util.concurrent.atomic.AtomicLongArray(inits.size)
     /** No heap media crosses JNI. The cold caller must independently admit
      * the exact generated initialization before the first unit is visible. */
@@ -61,8 +68,11 @@ internal class ProgressiveNetworkCapture(
         capacity:()->Boolean,received:(Long)->Unit={},
         faultScope:app.apexview.PlanSProgressiveFault.Scope?=null,
         sink:(Int,NativeFragmentLease,Long,ByteArray)->Boolean){
-        if(retired || start < -1L || duration<=0L || step<=0L ||
-            (start<0L)!=expectedInit.isEmpty())return
+        if (retired) return
+        if (start < -1L || duration <= 0L || step <= 0L || (start < 0L) != expectedInit.isEmpty()) {
+            recordDeliveryDecline("LOCAL_UNIT_TIMELINE_NOT_ADMITTED")
+            return
+        }
         deliveryStart=start;deliveryDuration=duration;deliveryStep=step
         deliveryCapacity=capacity;deliverySink=sink;deliveryReceived=received
         diagnosticFaultScope=faultScope
@@ -78,7 +88,11 @@ internal class ProgressiveNetworkCapture(
             }
             return
         }
-        while(deliveryOrdinal<latestPictures && deliveryCapacity?.invoke()==true){
+        while (deliveryOrdinal < latestPictures) {
+            if (deliveryCapacity?.invoke() != true) {
+                recordDeliveryDecline("LOCAL_UNIT_READER_NOT_ACCEPTING")
+                return
+            }
             if(attemptedOrdinal==deliveryOrdinal && attemptedPictures==latestPictures)return
             attemptedOrdinal=deliveryOrdinal;attemptedPictures=latestPictures
             // Bounded per-unit admission and existing native fragment arena;
@@ -89,7 +103,11 @@ internal class ProgressiveNetworkCapture(
                 if(h==null || h.lowRam || h.lowMemory || incremental<=0L)null
                 else NativeProgressiveDownload.deliveryUnitOwned(handle,deliveryOrdinal,2*1024*1024,
                     deliveryStart,deliveryDuration,deliveryStep,incremental)
-            }?:return
+            }
+            if (descriptor == null) {
+                recordDeliveryDecline("LOCAL_UNIT_ADMISSION_OR_NATIVE_PACKAGING_DECLINED")
+                return
+            }
             var lease:NativeFragmentLease?=null
             try{
                 require(descriptor.size>=20)
@@ -99,7 +117,11 @@ internal class ProgressiveNetworkCapture(
                 val clock=header.long
                 val init=descriptor.copyOfRange(20,descriptor.size)
                 try{
-                    if(!isCurrent() || !sink(deliveryOrdinal,owned,clock,init))return
+                    if (!isCurrent()) return
+                    if (!sink(deliveryOrdinal,owned,clock,init)) {
+                        recordDeliveryDecline("LOCAL_UNIT_HANDOFF_REJECTED")
+                        return
+                    }
                     lease=null
                     deliveryOrdinal++
                 }finally{init.fill(0)}

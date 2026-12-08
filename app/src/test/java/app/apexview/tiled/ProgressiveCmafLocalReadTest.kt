@@ -31,6 +31,19 @@ class ProgressiveCmafLocalReadTest {
         repeat(3){i->assertArrayEquals(parent.copyOfRange(148+i*3,151+i*3),actual.copyOfRange(i*119+116,(i+1)*119))}
         read.close()
     }
+    @Test fun coldHandoffDistinguishesQueuedUnitFromCompletedParent() {
+        val parent = parent()
+        val reader = ProgressiveCmafLocalRead(1, 1, 0, -1, { true }, { fail("Unexpected poison") })
+        reader.use {
+            assertNull(reader.preparedTransfer())
+            assertTrue(reader.offer(0, unit(parent, 0)))
+            assertEquals(ProgressiveCmafLocalRead.PreparedTransfer.QUEUED_NATIVE_UNIT, reader.preparedTransfer())
+            assertTrue(reader.finish(view(parent)))
+            assertEquals(ProgressiveCmafLocalRead.PreparedTransfer.VALIDATED_PARENT, reader.preparedTransfer())
+        }
+        assertNull(reader.preparedTransfer())
+    }
+
     @Test fun retryRangeUsesSameByteRepresentation(){
         val parent=parent()
         val read=ProgressiveCmafLocalRead(1,1,119,-1,{true},{fail("Unexpected poison")})

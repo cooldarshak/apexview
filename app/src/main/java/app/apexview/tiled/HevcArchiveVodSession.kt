@@ -936,10 +936,16 @@ internal class HevcArchiveVodSession(
         if(!preflight){
             val candidate=coldPrepared.getAndSet(null)
             if(candidate!=null){
-                if(candidate.number==number && candidate.epoch==epoch && candidate.ready &&
+                if(candidate.number==number && candidate.epoch==epoch &&
                     position==0L && length==C.LENGTH_UNSET.toLong()){
-                    startupStage("COLD_NATIVE_PREFIX_TRANSFER")
-                    return candidate
+                    val transfer = candidate.preparedTransfer()
+                    if (transfer != null) {
+                        startupStage(when (transfer) {
+                            ProgressiveCmafLocalRead.PreparedTransfer.QUEUED_NATIVE_UNIT -> "COLD_QUEUED_NATIVE_UNIT_TRANSFER"
+                            ProgressiveCmafLocalRead.PreparedTransfer.VALIDATED_PARENT -> "COLD_VALIDATED_PARENT_TRANSFER"
+                        })
+                        return candidate
+                    }
                 }
                 coldFrameProof=null
                 closeLocalProgressive(candidate)
