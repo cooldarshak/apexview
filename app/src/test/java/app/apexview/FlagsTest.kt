@@ -29,13 +29,31 @@ class FlagsTest {
     private val flags = TrackFlags(archive.parseSectorFlags(rc, t0), archive.parseTrackStatus(status, t0))
 
     @Test fun oneControlDecodePreservesAllProjections() {
-        val combined = archive.summarizeControl(rc, t0, "02:00:00", restrictions = true)
-        assertEquals(archive.parseChequered(rc, t0), combined.chequered)
-        assertEquals(archive.parseSectorFlags(rc, t0), combined.sectors)
-        assertEquals(archive.parseRedFlags(rc, t0), combined.red)
-        assertEquals(archive.parseSafetyCarIn(rc, t0), combined.safetyCar)
-        assertEquals(archive.parseResumptions(rc, t0, "02:00:00"), combined.resumptions)
-        assertEquals(archive.parseOvertakeRestrictions(rc, t0), combined.restrictions)
+        // Add actual events for every projection; compare the fields of
+        // regular (identity-equal) SectorFlag/Resumption objects.
+        val rich = rc + "\r\n" + listOf(
+            """00:07:00.000{"Messages":[{"Category":"Flag","Flag":"RED","Scope":"Track"}]}""",
+            """00:07:20.000{"Messages":[{"Category":"Other","Message":"RACE WILL RESUME AT 22:10"}]}""",
+            """00:10:00.000{"Messages":[{"Category":"Flag","Flag":"GREEN","Scope":"Track"}]}""",
+            """00:11:00.000{"Messages":[{"Category":"SafetyCar","Message":"SAFETY CAR IN THIS LAP"}]}""",
+            """00:12:00.000{"Messages":[{"Category":"Other","Message":"CAR 4 GIVE BACK THE POSITION","RacingNumber":"4"}]}""",
+            """00:15:00.000{"Messages":[{"Category":"Flag","Flag":"CHEQUERED","Scope":"Track"}]}""",
+        ).joinToString("\r\n")
+        val combined = archive.summarizeControl(rich, t0, "02:00:00", restrictions = true)
+        assertEquals(archive.parseChequered(rich, t0), combined.chequered)
+        assertEquals(archive.parseSectorFlags(rich, t0).map { Triple(it.utc,it.sector,it.level) },
+            combined.sectors.map { Triple(it.utc,it.sector,it.level) })
+        assertEquals(archive.parseRedFlags(rich, t0), combined.red)
+        assertEquals(archive.parseSafetyCarIn(rich, t0), combined.safetyCar)
+        assertEquals(archive.parseResumptions(rich, t0, "02:00:00").map { Triple(it.announcedUtc,it.atUtc,it.what) },
+            combined.resumptions.map { Triple(it.announcedUtc,it.atUtc,it.what) })
+        assertEquals(archive.parseOvertakeRestrictions(rich, t0), combined.restrictions)
+        assertEquals(t0 + 15 * 60_000L, combined.chequered)
+        assertTrue(combined.sectors.isNotEmpty())
+        assertEquals(listOf(t0 + 7 * 60_000L to t0 + 10 * 60_000L), combined.red)
+        assertEquals(listOf(t0 + 11 * 60_000L), combined.safetyCar)
+        assertEquals(1, combined.resumptions.size)
+        assertEquals("4", combined.restrictions.single().driver)
     }
 
     @Test
