@@ -3,7 +3,8 @@ package app.apexview
 /** A stamp describes the main-thread source sample of an actual HUD frame.
  * Some producers use a scene revision instead of media UTC as their clock. */
 internal data class HudFrameStamp(val sequence:Long,val sceneClock:Long,val revision:Long,val mediaTimeMs:Long?,
-    val codecIdentity:app.apexview.scene.SceneCodecTimestampCorrelation.FrameIdentity?=null)
+    val codecIdentity:app.apexview.scene.SceneCodecTimestampCorrelation.FrameIdentity?=null,
+    val selectionScene:app.apexview.scene.VideoScene?=null)
 
 /** Bounded, nonwaiting query of compositor-reported presentation for one
  * independent clear window. Frame IDs are never reused across EGL owners.

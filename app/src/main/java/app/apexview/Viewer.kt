@@ -2647,7 +2647,8 @@ private fun LayoutSheet(app: AppState) {
                 if (app.tiles.size == 1 && app.singleDecoderDiagnostic == null) {
                     Text("Presentation: native single-feed player", style = Type.footnote)
                 }
-                app.lastCompositionFailure?.let { Text("Last replay composition error · $it", style = Type.footnote) }
+                app.lastPlaybackActionError?.let { Text("Last playback error · $it", style = Type.footnote) }
+                app.lastCompositionFailure?.takeIf { app.lastPlaybackActionError == null }?.let { Text("Last replay composition error · $it", style = Type.footnote) }
                 app.singleDecoderDiagnostic?.let { diagnostic ->
                     Text(diagnostic, style = Type.footnote)
                 }

@@ -3927,6 +3927,85 @@ class AppState(
         }
     }
 
+    private var selectionTraceSerial = 0L
+    private var selectionTrace: SelectionPresentationTrace? = null
+    private var selectionTraceJob: Job? = null
+    private val selectionTraceOwners = mutableSetOf<FeedPlayer>()
+    private var lastSelectionReport: JSONObject? = null
+    private var selectionCacheBaseline = emptyMap<String, Long>()
+    var lastPlaybackActionError by mutableStateOf<String?>(null)
+        private set
+
+    private fun recordPlaybackActionError(stage: String, cause: String) {
+        val safeCause = DiagnosticRedaction.redact(cause).take(220)
+        lastPlaybackActionError = "$stage · $safeCause"
+        selectionTrace?.let { android.util.Log.i("PitwallPlanT","SELECTION_ERROR id=${it.id} stage=$stage cause=$safeCause") }
+    }
+
+    private fun observeSelectionOwner(feed: FeedPlayer?) {
+        val trace = selectionTrace ?: return
+        if (feed != null && selectionTraceOwners.add(feed)) feed.sceneCodecCorrelation.selectionTrace = trace
+    }
+
+    private fun finishSelectionTrace(reason: String) {
+        val trace = selectionTrace ?: return
+        selectionTrace = null
+        selectionTraceOwners.forEach { it.sceneCodecCorrelation.selectionTrace = null }
+        selectionTraceOwners.clear()
+        selectionTraceJob?.cancel()
+        selectionTraceJob = null
+        lastSelectionReport = trace.report(reason).also {
+            val differences = finiteArchiveMetadataReuse.lookupTotals().mapValues { (key, total) ->
+                total - selectionCacheBaseline.getOrDefault(key, 0L)
+            }
+            it.put("cacheLookupDeltas", JSONObject(differences))
+            it.put("programme", captionSourceFeed?.planSProgrammeEvidence(
+                tiles.firstOrNull { tile -> tile.audible }?.feed?.sourceStream?.profileLabel,
+                mutedAll,settings.subtitles) ?: JSONObject.NULL)
+            android.util.Log.i("PitwallPlanT", "SELECTION_RESULT $it")
+        }
+    }
+
+    private fun traceSelection(contentId: Long, channels: List<Channel>, origin: String) {
+        finishSelectionTrace("SUPERSEDED")
+        if (!DiagnosticLogs.recording || castingActive || castPlaybackHandedOff ||
+            externalDisplayActive || inPip || channels.isEmpty()) return
+        val owner = benchmarkPlaybackOwner
+        val labels = channels.map { channel ->
+            tiles.firstOrNull { it.contentId == contentId && it.channel == channel }?.feed?.sourceStream?.profileLabel
+                ?: channel.channelId?.let { "channel-$it" } ?: "default-channel"
+        }.toSet()
+        val trace = SelectionPresentationTrace(++selectionTraceSerial, System.nanoTime(), labels, owner?.planSPresentation())
+        selectionTrace = trace
+        selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
+        observeSelectionOwner(owner)
+        android.util.Log.i("PitwallPlanT", "SELECTION_BEGIN id=${trace.id} origin=$origin " +
+            "content=$contentId requested=$labels positionMs=$castFramePositionMs tapNs=${trace.startNs} elapsedMs=${android.os.SystemClock.elapsedRealtime()}")
+        android.view.Choreographer.getInstance().postFrameCallback {
+            if (trace === selectionTrace) trace.uiFrame(System.nanoTime())
+        }
+        selectionTraceJob = scope.launch {
+            // The render callback timestamps frames. This bounded main-thread check
+            // only ends logging and never owns or delays the playback handoff.
+            while (trace === selectionTrace) {
+                kotlinx.coroutines.delay(200)
+                if (trace !== selectionTrace) break
+                val reason = when {
+                    !DiagnosticLogs.recording -> "LOGGING_STOPPED"
+                    castingActive || castPlaybackHandedOff || externalDisplayActive || inPip -> "OUTPUT_CHANGED"
+                    trace.observedMovement() -> "MOVING_REQUESTED_ATLAS"
+                    channels.size == 1 && tiles.singleOrNull()?.let {
+                        it.contentId == contentId && it.channel == channels.single() &&
+                            !singleDecoderSceneActive && it.feed.hasRenderedFirstFrame && it.feed.player.isPlaying
+                    } == true -> "DIRECT_PLAYING_PIXEL_TIMING_UNVERIFIED"
+                    System.nanoTime() - trace.startNs >= 60_000_000_000L -> "NO_QUALIFIED_FRAME_WITHIN_WINDOW"
+                    else -> null
+                }
+                if (reason != null) finishSelectionTrace(reason)
+            }
+        }
+    }
+
     fun closePicker() {
         cancelPickerWarmup()
         picker = null
@@ -4011,12 +4090,13 @@ class AppState(
         val freed = tiles.filter { it.contentId == sheet.contentId && it.channel in sheet.removing }
             .sortedBy { it.audible }
         val adds = sheet.selected.toList()
+        traceSelection(sheet.contentId, tiles.filter { it !in freed && it.contentId == sheet.contentId }.map { it.channel } + adds, "PICKER_APPLY")
         // One offer owner and one final composition. launchOffer deliberately
         // cancels its previous job, so launching switchFeed for each selected
         // replacement silently discarded all but the last operation.
         when {
             freed.isEmpty() -> addFeeds(sheet.contentId, adds, fromStart)
-            freed.size == 1 && adds.isEmpty() -> remove(freed.single())
+            freed.size == 1 && adds.isEmpty() -> removeSelected(freed.single())
             freed.size == 1 && adds.size == 1 -> switchFeed(freed.single(), adds.single(), directCandidate)
             else -> applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)
         }
@@ -4828,6 +4908,7 @@ class AppState(
                 }
                 decoderMode = settings.decoderMode
                 singleDecoderFailure = failure
+                recordPlaybackActionError(failedAt, failure.orEmpty())
                 lastCompositionFailure = "$failedAt · ${selected.size} feeds · $failure"
                 // Preserve the failure evidence before restore cancels this capture's ownership.
                 diagnostic()
@@ -5564,6 +5645,7 @@ class AppState(
                 }
                 // Do not log raw network exceptions or their signed URLs.
                 terminalReason = DiagnosticRedaction.redact(error.message ?: error.javaClass.simpleName).take(400)
+                recordPlaybackActionError(playback, terminalReason.orEmpty())
                 retryableFailure = app.apexview.tiled.CaptureFailure.from(error).retryable
                 if (startup.sourceDecodersTouched&&!restored)restoreRollingAttempt(startup.hostReplaced)
                 decoderMode = settings.decoderMode
@@ -5951,6 +6033,7 @@ class AppState(
         sceneLayout: Boolean = false,
     ) {
         if (protectedCompositionHost != null) return
+        observeSelectionOwner(host.feed)
         protectedCompositionHost = host
         protectedCompositionAudioMaster = audioMaster
         protectedCompositionBounds = if (sceneLayout) emptyMap() else selected.associateWith { tile ->
@@ -6373,7 +6456,22 @@ class AppState(
      * multiview session, as in F1's web player and eXViewer. Falls back to one session per feed
      * if F1 refuses the multiview session.
      */
-    private suspend fun streamFor(contentId: Long, channel: Channel, failures: MutableList<String>, standalone: Boolean = false): PlayInfo = playOfferMutex.withLock {
+    private suspend fun streamFor(contentId: Long, channel: Channel, failures: MutableList<String>, standalone: Boolean = false): PlayInfo {
+        val trace = selectionTrace
+        if (trace == null) return resolveOffer(contentId,channel,failures,standalone)
+        val start = System.nanoTime()
+        try {
+            return resolveOffer(contentId,channel,failures,standalone).also {
+                android.util.Log.i("PitwallPlanT","OFFER_READY id=${trace.id} label=${it.profileLabel} " +
+                    "waitMs=${(System.nanoTime()-start)/1_000_000} tapToOfferMs=${(System.nanoTime()-trace.startNs)/1_000_000}")
+            }
+        } catch (e: Exception) {
+            android.util.Log.i("PitwallPlanT","OFFER_ENDED id=${trace.id} type=${e.javaClass.simpleName}")
+            throw e
+        }
+    }
+
+    private suspend fun resolveOffer(contentId: Long, channel: Channel, failures: MutableList<String>, standalone: Boolean): PlayInfo = playOfferMutex.withLock {
         // G09 renders the 1920x1088 tiled multiview input incorrectly at its cropped 720p size.
         // For one TV window ask F1 for its ordinary single-channel presentation.
         if (standalone) {
@@ -7091,7 +7189,12 @@ class AppState(
     }
 
     /** Puts another channel in the tile, keeping its place, size and audio. */
-    fun switchFeed(tile: Tile, channel: Channel) = switchFeed(tile,channel,null)
+    fun switchFeed(tile: Tile, channel: Channel) {
+        if (tile in tiles && tile.channel != channel)
+            traceSelection(tile.contentId, tiles.filter { it.contentId == tile.contentId }
+                .map { if (it === tile) channel else it.channel }, "TILE_MENU")
+        switchFeed(tile,channel,null)
+    }
 
     private fun switchFeed(tile: Tile, channel: Channel, directCandidate: DirectPickerPreload?) {
         tileMenu = null
@@ -9557,6 +9660,12 @@ class AppState(
     }
 
     fun remove(tile: Tile) {
+        if (tile !in tiles) return
+        traceSelection(tile.contentId, tiles.filter { it !== tile && it.contentId == tile.contentId }.map { it.channel }, "REMOVE_TILE")
+        removeSelected(tile)
+    }
+
+    private fun removeSelected(tile: Tile) {
         if(tile !in tiles)return
         val host=protectedCompositionHost
         val hostFeed=host?.feed
@@ -9719,7 +9828,9 @@ class AppState(
     private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
     fun stopAll() {
         rollingRouteHint.clear()
+        finishSelectionTrace("PLAYBACK_STOPPED")
         lastCompositionFailure = null
+        lastPlaybackActionError = null
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
         playbackWork.cancelOffer()
@@ -10388,6 +10499,9 @@ class AppState(
         } else null
         val fields = JSONObject().put("route",route).put("positionMs",castFramePositionMs)
         if (includeCacheEvidence) fields
+            .put("latestFeedSelection",selectionTrace?.report("IN_PROGRESS") ?: lastSelectionReport ?: JSONObject.NULL)
+            .put("lastPlaybackActionError",lastPlaybackActionError ?: JSONObject.NULL)
+            .put("lastCompositionFailure",lastCompositionFailure ?: JSONObject.NULL)
             .put("programmeEvidence", captionSourceFeed?.planSProgrammeEvidence(
                 tiles.firstOrNull { it.audible }?.feed?.sourceStream?.profileLabel,mutedAll,settings.subtitles)
                 ?: JSONObject().put("verdict","UNVERIFIED").put("reason","NO_PROGRAMME_OWNER"))
@@ -10417,6 +10531,7 @@ class AppState(
             .put("receiverLoadId",if(castingActive||castPlaybackHandedOff)if(localChosen)localLoadId else googleLoadId else JSONObject.NULL)
             .put("receiverConfirmed",castSceneConfirmed).put("receiverHandedOff",castPlaybackHandedOff)
             .put("buffering",if(castingActive||castPlaybackHandedOff)castRemoteBuffering else owner?.buffering==true)
+            .put("initialDirectPrepareAtElapsedMs",owner?.firstDirectPrepareMs ?: JSONObject.NULL)
             .put("codecFirstFrameAtMs",owner?.planRFirstFrameAtMs?:-1L).put("codecFirstFrameSerial",owner?.planRFirstFrameSerial?:-1L)
             .put("codecFirstFrameMediaPositionMs",owner?.planRFirstFrameMediaPositionMs?:-1L)
             .put("physicalPresentation",if(presentation!=null)"EXACT_CODEC_TEXTURE_EGL_TIMESTAMP" else "UNQUALIFIED_FRAME_TIMELINE_CORRELATION_REQUIRED")
@@ -10460,7 +10575,10 @@ class AppState(
         val freed=tiles.filter{it.channel !in channels}.sortedBy{it.audible}
         if(freed.any{it.audible})return false
         val adds=channels.filter{it !in current}
-        if(freed.isNotEmpty()||adds.isNotEmpty())applyPickedFeedBatch(contentId,freed,adds,false)
+        if(freed.isNotEmpty()||adds.isNotEmpty()) {
+            traceSelection(contentId,channels,"SCRIPTED_SELECTION")
+            applyPickedFeedBatch(contentId,freed,adds,false)
+        }
         return true
     }
 
@@ -10787,7 +10905,10 @@ class AppState(
                     android.util.Log.e("PitwallPlayback",
                         "event=startup-exception type=${e.javaClass.name} stack=$locations")
                 }
-                if (taskMessageOwner === owner) message = "$what failed: ${e.message}"
+                if (taskMessageOwner === owner) {
+                    if (playbackOffer) recordPlaybackActionError(what, e.javaClass.simpleName)
+                    message = "$what failed: ${e.message}"
+                }
             } finally {
                 if (taskMessageOwner === owner) taskMessageOwner = null
                 runningTasks--

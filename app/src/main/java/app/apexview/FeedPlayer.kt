@@ -562,6 +562,8 @@ class FeedPlayer(
     val hasRenderedFirstFrame: Boolean get() = firstFrameRendered
     internal var planRFirstFrameSerial=0L
         private set
+    internal var firstDirectPrepareMs = -1L
+        private set
     internal var planRFirstFrameAtMs=0L
         private set
     internal var planRFirstFrameMediaPositionMs=-1L
@@ -1211,6 +1213,7 @@ class FeedPlayer(
                 }
                 if (!firstFrameLogged) {
                     playbackEvent("startup-rendered", "elapsedMs=${(renderTimeMs - createdAt).coerceAtLeast(0)} " +
+                        "prepareToCodecFrameMs=${if (firstDirectPrepareMs in 0..renderTimeMs) renderTimeMs-firstDirectPrepareMs else -1L} " +
                         "positionMs=${eventTime.currentPlaybackPositionMs} decoder=$decoder")
                     firstFrameLogged = true
                 }
@@ -1374,7 +1377,8 @@ class FeedPlayer(
                 throw error
             }
         } else if (!offlineHudProof) {
-            playbackEvent("startup-created","createdMs=$createdAt")
+            firstDirectPrepareMs = android.os.SystemClock.elapsedRealtime()
+            playbackEvent("startup-created","createdMs=$createdAt prepareAtMs=$firstDirectPrepareMs")
             if (startMs == C.TIME_UNSET) player.setMediaItem(item) else player.setMediaItem(item, startMs)
             player.playWhenReady = true
             player.prepare()

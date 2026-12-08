@@ -1,0 +1,77 @@
+package app.apexview
+
+import app.apexview.scene.InstalledAtlasDescriptor
+import app.apexview.scene.SceneCodecTimestampCorrelation
+import app.apexview.scene.VideoScene
+import org.json.JSONObject
+
+/** One diagnostic interaction. EGL timestamps are observations of the clear local window.
+ * A gap in observations may also include missing driver timestamps. */
+internal class SelectionPresentationTrace(
+    val id: Long,
+    val startNs: Long,
+    private val requested: Set<String>,
+    outgoing: SceneCodecTimestampCorrelation.Presented?,
+) {
+    private var lastNs = outgoing?.presentNs?.takeIf { it in 1..startNs }
+    private var longestGapNs: Long? = null
+    private var candidateAtlas: InstalledAtlasDescriptor? = null
+    private var candidateEpoch = -1L
+    private var candidatePtsUs = -1L
+    private var candidateNs = -1L
+    private var firstMovingNs: Long? = null
+    private var lastOutgoingNs = lastNs
+    private var viewCallbackNs: Long? = null
+    private var observed = 0L
+    private var checkedScene: VideoScene? = null
+    private var requestedVisible = false
+
+    @Synchronized fun uiFrame(nowNs: Long) { viewCallbackNs = nowNs }
+
+    @Synchronized fun presented(
+        atlas: InstalledAtlasDescriptor?, scene: VideoScene?,
+        identity: SceneCodecTimestampCorrelation.FrameIdentity, nowNs: Long,
+    ) {
+        if (nowNs < startNs || nowNs <= (lastNs ?: 0L) || atlas == null || scene == null ||
+            atlas.codecFormatId == null || atlas.codecFormatId != identity.formatId ||
+            atlas.generation != scene.atlasGeneration) return
+        val previous = lastNs
+        if (previous != null) longestGapNs = maxOf(longestGapNs ?: 0L, nowNs - previous)
+        lastNs = nowNs
+        observed++
+        // Qualify the sources actually included in this swap. A replacement may
+        // reuse a tile ID while its previous atlas is still moving.
+        if (checkedScene !== scene) {
+            requestedVisible = scene.windows.size == requested.size && atlas.sourceLabels.size == requested.size &&
+                scene.windows.map { atlas.sourceLabels.getOrNull(it.source) }.toSet() == requested
+            checkedScene = scene
+        }
+        if (!requestedVisible) {
+            candidateAtlas = null
+            if (firstMovingNs == null) lastOutgoingNs = nowNs
+            return
+        }
+        if (candidateAtlas !== atlas || candidateEpoch != identity.generation || identity.ptsUs < candidatePtsUs) {
+            candidateAtlas = atlas
+            candidateEpoch = identity.generation
+            candidateNs = nowNs
+        } else if (identity.ptsUs > candidatePtsUs && firstMovingNs == null) {
+            firstMovingNs = candidateNs
+        }
+        candidatePtsUs = identity.ptsUs
+    }
+
+    @Synchronized fun observedMovement() = firstMovingNs != null
+
+    @Synchronized fun report(outcome: String): JSONObject {
+        fun fromTap(ns: Long?): Any = ns?.let { (it - startNs) / 1_000_000.0 } ?: JSONObject.NULL
+        return JSONObject().put("id", id).put("tapMonotonicNs", startNs)
+            .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
+            .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
+            .put("lastOutgoingEglRelativeToTapMs", fromTap(lastOutgoingNs))
+            .put("firstMovingRequestedAtlasEglMs", fromTap(firstMovingNs))
+            .put("longestObservedEglGapMs", longestGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)
+            .put("qualifiedEglFrames", observed)
+            .put("scope", "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
+    }
+}

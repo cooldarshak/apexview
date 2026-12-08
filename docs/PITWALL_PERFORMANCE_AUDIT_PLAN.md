@@ -1,5 +1,9 @@
 # PITWALL TV: SINGLE CONSOLIDATED RELEASE AND ACCEPTANCE PLAN
 
+## Plan T picker measurements, December 8
+
+Opt-in diagnostics give each applied picker selection, tile replacement or removal, and scripted selection an ID. For local clear multiview, the result records the first of two advancing compositor-timestamped frames from the requested atlas and the longest gap between qualified timestamps. Missing timestamps can enlarge this gap. Camera pixels and physical freezes still require marked footage or a phone recording. The direct path records offer and player preparation separately from the codec callback. The diagnostics panel retains the latest playback action error. No handset timing improvement is claimed from this instrumentation.
+
 ## Plan T five-to-one picture regression, December 8
 
 The direct playback surface now receives the surviving camera’s fitted bounds when the feed removal commits. The marked-video Android test compares a fresh single feed with the same feed after removing four onboards while the map and tower stay enabled. The allocation and the actual visible edges are checked separately. Build 1139 stopped before compilation because this consolidated entry was missing. Confirm the resulting picture on the Galaxy S22 Ultra. [Plan T](PITWALL_PLAN_T_INSTANT_MULTIVIEW_2026-12-08.md)

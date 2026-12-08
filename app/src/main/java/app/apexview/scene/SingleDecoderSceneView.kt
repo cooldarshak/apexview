@@ -1061,6 +1061,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                             val identity = stamp.codecIdentity ?:
                                 correlation.frameIdentity(input,stamp.sceneClock) ?: return@observed
                             if (correlation.recordPresentation(input,identity,stamp.revision,presentNs)) {
+                                correlation.selectionTrace?.presented(correlation.atlasFence.installedDescriptor(),
+                                    stamp.selectionScene, identity, presentNs)
                                 correlation.notifyExactPresentation(identity,android.os.SystemClock.elapsedRealtime())
                                 if(lastQualifiedPresentationGeneration == identity.generation)return@observed
                                 lastQualifiedPresentationGeneration=identity.generation
@@ -1089,7 +1091,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val sampledLatchNs = if (asyncInput != null) sampledAt else lastSyncLatchNs
         val frameIdentity = if (presentId != null) codecCorrelation?.frameIdentity(input,sampledLatchNs) else null
         presentProbe?.afterSwap(presentId,app.apexview.HudFrameStamp(++presentationSequence,sampledLatchNs,
-            surfaceEpoch,null,frameIdentity))
+            surfaceEpoch,null,frameIdentity,if (codecCorrelation?.selectionTrace != null) model else null))
         if (presentProbe != null) schedulePresentationPoll()
         observeLocalBuffer()
         val independent = asyncInput != null
