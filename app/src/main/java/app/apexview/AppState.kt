@@ -10073,6 +10073,8 @@ class AppState(
         }
         val presentation=if(route=="CLEAR_FINITE")owner?.planSPresentation() else null
         return JSONObject().put("route",route).put("positionMs",castFramePositionMs)
+            .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
+            .put("installedAtlasGeneration", owner?.let(::installedAtlasFor)?.generation ?: JSONObject.NULL)
             .put("playing",playing).put("live",isLive).put("feedCount",tiles.size)
             .put("map",mapMode.name).put("tower",towerOpen).put("decoderMode",decoderMode.name)
             .put("preparing",planRPreparationActive).put("hostGeneration",planRHostGeneration)

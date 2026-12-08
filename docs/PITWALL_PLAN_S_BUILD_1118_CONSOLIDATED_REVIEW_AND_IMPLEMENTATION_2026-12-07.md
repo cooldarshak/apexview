@@ -210,3 +210,12 @@ A completed initial IDR picture can now be packaged in Rust as a separate comple
 The cold Media3 handoff now distinguishes a queued native unit from an already validated parent. Neither transfer marker claims network overlap. Progressive capture records bounded per-group decline stages for inadmissible timing, unavailable reader capacity, native unit admission or packaging failure, and reader handoff rejection. The admission-or-packaging category still needs finer Rust-level attribution. Benchmark resume reports pre-dispatch time separately and accepts EGL/codec timestamps only after the actual resume dispatch. Added a regression covering readiness before offer, queued native handoff, validated parent and retirement.
 
 S-06/S-07 and S-20/S-29 are advanced but remain open pending exact-source GitHub Actions regression and real-media measurements. Build 1128 had no qualified pre-parent reads or render callbacks. No downgrade to JVM stitching, security changes, or new APK dispatch. S-03–S-38 retain the existing implementation and physical acceptance requirements.
+
+
+### 2026-12-08 — Plan S finite replay reuse and range recovery
+
+S-04/S-17/S-27/S-34: finite metadata published for reuse now requires the exact requested response URI and unambiguous freshness headers. Per-capture finite playlist lookup also retains the master parsing context. Observation export includes lifetime hit/miss counts by playlist, initialization and clear source fragment, plus old-scope and memory-pressure denials. These totals contain no media URLs or authorization data. The installed atlas generation is recorded separately from rendered-frame evidence.
+
+S-18/S-28: the optional range reader distinguishes socket timeouts from thread cancellation and retains the existing transient-error propagation policy. Within one trial and factory, a proven unsupported discovery probe suppresses repeat probes for the same exact entity and range for 15 seconds, with at most 24 entries per trial. The optimization is skipped with per-request headers. Repeated calls still follow the ordinary validated request path. S-37 diagnostics add bounded counts of mapped, ranged, protected and gap-marked HLS segments.
+
+Added Kotlin regressions for conflicting freshness headers and lifetime cache counters. Exact-source GitHub Actions and physical measurements remain pending. Mandatory Rust stitching and the existing DRM and quality admission rules are preserved.

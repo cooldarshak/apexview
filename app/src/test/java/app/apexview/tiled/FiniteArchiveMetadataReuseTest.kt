@@ -73,12 +73,31 @@ class FiniteArchiveMetadataReuseTest{
         assertNull(scope.fragment(key,2))
         cache.clear()
     }
+    @Test fun redactedLookupTotalsDistinguishHitsMissesAndRetiredScopes() {
+        val cache = FiniteArchiveMetadataReuse { 100L }
+        val old = cache.scope("ua", "old", "entitlement")
+        val key = FiniteArchiveMetadataReuse.InitKey("https://fixture/metadata", 0L, 3L)
+        assertNull(old.initialization(key))
+        old.rememberInit(key, byteArrayOf(1, 2, 3), 5000L)
+        assertNotNull(old.initialization(key))
+        cache.scope("ua", "new", "entitlement")
+        assertNull(old.initialization(key))
+        val totals = cache.lookupTotals()
+        assertEquals(1L, totals.getValue("INIT_MISS"))
+        assertEquals(1L, totals.getValue("INIT_HIT"))
+        assertEquals(1L, totals.getValue("STALE_SCOPE"))
+        assertFalse(totals.toString().contains("fixture"))
+    }
+
     @Test fun serverFreshnessIsBoundedAndNeverOverridesNoStore(){
         fun ttl(vararg controls:String)=FiniteArchiveMetadataReuse.freshness(mapOf("Cache-Control" to controls.toList()))
         assertEquals(0L,ttl("no-store, max-age=600"))
         assertEquals(0L,ttl("no-cache","max-age=30"))
         assertEquals(0L,ttl("private"))
         assertEquals(30_000L,ttl("max-age=100000"))
+        assertEquals(0L, ttl("max-age=60", "max-age=0"))
+        assertEquals(0L, FiniteArchiveMetadataReuse.freshness(
+            mapOf("Cache-Control" to listOf("max-age=60"), "Age" to listOf("bad"))))
         assertEquals(5000L,FiniteArchiveMetadataReuse.freshness(mapOf("cache-control" to listOf("max-age=10"),"Age" to listOf("5"))))
         assertEquals(0L,FiniteArchiveMetadataReuse.freshness(mapOf("cache-control" to listOf("max-age=10"),"Age" to listOf("11"))))
     }

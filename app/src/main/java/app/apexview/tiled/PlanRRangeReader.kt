@@ -26,6 +26,31 @@ internal object PlanRRangeReader {
     private const val PROBE=64*1024
     private const val MIN_MEDIA=256*1024
     private val admission=Semaphore(1)
+    private const val NEGATIVE_TTL_MS = 15_000L
+    private const val MAX_NEGATIVE_ENTITIES = 24
+    private data class ProbeKey(val uri: android.net.Uri, val offset: Long, val length: Long)
+    private class NegativeProbe(
+        val factory: DataSource.Factory, val key: ProbeKey, val expiresAt: Long,
+    )
+    private val negativeProbes = java.util.WeakHashMap<PlanRProduction.Trial, MutableList<NegativeProbe>>()
+
+    private fun previouslyDeclined(trial: PlanRProduction.Trial, factory: DataSource.Factory, key: ProbeKey): Boolean =
+        synchronized(negativeProbes) {
+            val entries = negativeProbes[trial] ?: return@synchronized false
+            val now = SystemClock.elapsedRealtime()
+            entries.removeAll { it.expiresAt <= now }
+            entries.any { it.factory === factory && it.key == key }
+        }
+
+    private fun rememberDecline(trial: PlanRProduction.Trial, factory: DataSource.Factory, key: ProbeKey) {
+        synchronized(negativeProbes) {
+            val now = SystemClock.elapsedRealtime()
+            val entries = negativeProbes.getOrPut(trial) { mutableListOf() }
+            entries.removeAll { it.expiresAt <= now || (it.factory === factory && it.key == key) }
+            if (entries.size >= MAX_NEGATIVE_ENTITIES) entries.removeAt(0)
+            entries.add(NegativeProbe(factory, key, now + NEGATIVE_TTL_MS))
+        }
+    }
     private class Unsupported(val reason:String):IOException("Exact strong-ETag range response unavailable")
     internal data class Extent(val start:Long,val end:Long,val total:Long)
     private data class Part(val bytes:ByteArray,val total:Long,val tag:String,val expiry:Long)
@@ -58,7 +83,7 @@ internal object PlanRRangeReader {
             val opened=source.open(request)
             // Do not accept a fabricated Content-Range on a 200 response.
             val status=(source as? PlanRHttpStatus)?.planRResponseCode()?: (source as? HttpDataSource)?.responseCode?:-1
-            if(status!=206)throw Unsupported("STATUS_NOT_206")
+            if (status != 206) throw Unsupported(if (status == 200) "RANGE_IGNORED" else "STATUS_NOT_206")
             val headers=source.responseHeaders
             val range=extent(header(headers,"Content-Range"))?:throw Unsupported("CONTENT_RANGE_INVALID")
             val identity=strongTag(header(headers,"ETag"))?:throw Unsupported("STRONG_ETAG_MISSING")
@@ -102,6 +127,11 @@ internal object PlanRRangeReader {
                     it.equals("If-None-Match",true)||it.equals("If-Modified-Since",true)
             }||spec.length in 1L until MIN_MEDIA.toLong()||limit<MIN_MEDIA||
             spec.length==C.LENGTH_UNSET.toLong()&&spec.position!=0L)return declined("REQUEST_INELIGIBLE")
+        // Factory identity keeps authorization separate. Caller-supplied
+        // request headers can change representation, so bypass the cache for them.
+        val probeKey = if (spec.httpRequestHeaders.isEmpty()) ProbeKey(spec.uri, spec.position, spec.length) else null
+        if (probeKey != null && previouslyDeclined(trial, factory, probeKey))
+            return declined("RECENT_EXACT_RANGE_DECLINE")
         val context=PlanRMediaTransport.context()?:return declined("NO_CONTEXT")
         val h=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()?:return declined("HEADROOM_UNKNOWN")
         if(h.lowRam||h.lowMemory||NativeStitchingDeviceBudget.observePressure(h))return declined("DEVICE_PRESSURE")
@@ -116,8 +146,10 @@ internal object PlanRRangeReader {
         var batch:ArchiveFetchBatch<Part>?=null
         var deferredRetirement=false
         var assembled:ByteArray?=null
+        var discoveryComplete = false
         try{
             val first=readPart(factory,spec,spec.position,PROBE,cacheMetadata=cacheMetadata)
+            discoveryComplete = true
             retained.add(first)
             val count=spec.length.takeIf{it>0}?:first.total
             if(count !in MIN_MEDIA.toLong()..limit.toLong()||
@@ -165,7 +197,8 @@ internal object PlanRRangeReader {
         }catch(error:Exception){
             aborted.set(true);batch?.cancel()
             val causes=generateSequence(error as Throwable){it.cause}.take(16).toList()
-            if(Thread.currentThread().isInterrupted||causes.any{it is InterruptedException||it is InterruptedIOException}){
+            if(Thread.currentThread().isInterrupted||causes.any { it is InterruptedException ||
+                (it is InterruptedIOException && it !is java.net.SocketTimeoutException) }){
                 Thread.currentThread().interrupt();throw InterruptedIOException("Range capture cancelled")
             }
             // Never amplify CDN throttling or transient connection failures
@@ -174,6 +207,10 @@ internal object PlanRRangeReader {
                 app.apexview.NetworkRetryBudget.isTransient(error))throw error
             val rejected=causes.filterIsInstance<Unsupported>().firstOrNull()
             val reason=rejected?.reason?:error.javaClass.simpleName
+            if (!discoveryComplete && probeKey != null && reason in
+                setOf("RANGE_IGNORED", "CONTENT_RANGE_INVALID", "STRONG_ETAG_MISSING")) {
+                rememberDecline(trial, factory, probeKey)
+            }
             trial.rangeDeclined(reason,proofFailure=rejected!=null)
             android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_DECLINED trial=${trial.id} reason=$reason")
             return null

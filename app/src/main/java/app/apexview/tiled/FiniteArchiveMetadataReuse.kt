@@ -18,6 +18,18 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
+    private enum class Lookup {
+        PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
+        FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE
+    }
+
+    private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
+    private fun count(metric: Lookup) { lookups.incrementAndGet(metric.ordinal) }
+
+    /** Lifetime totals. Sampling does not lock the cache or identify any source URL. */
+    fun lookupTotals(): Map<String, Long> =
+        Lookup.entries.associate { it.name to lookups.get(it.ordinal) }
+
     private var fragmentBytes=0L
     private var mediaEpoch=0L
     private var mediaAllowed=true
@@ -68,19 +80,36 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         fun trimFragments()=owner.trimFragments(epoch)
     }
     @Synchronized private fun playlist(epoch:Long,key:PlaylistKey):HlsPlaylist?{
-        if(epoch!=generation)return null
+        if (epoch != generation) {
+            count(Lookup.STALE_SCOPE)
+            return null
+        }
         prune()
-        return playlists[key]?.value
+        val entry = playlists[key]
+        count(if (entry == null) Lookup.PLAYLIST_MISS else Lookup.PLAYLIST_HIT)
+        return entry?.value
     }
     @Synchronized private fun initialization(epoch:Long,key:InitKey):ByteArray?{
-        if(epoch!=generation)return null
+        if (epoch != generation) {
+            count(Lookup.STALE_SCOPE)
+            return null
+        }
         prune()
-        return inits[key]?.bytes?.copyOf()
+        val entry = inits[key]
+        count(if (entry == null) Lookup.INIT_MISS else Lookup.INIT_HIT)
+        return entry?.bytes?.copyOf()
     }
     @Synchronized private fun fragmentTicket(epoch:Long):Long?=
         mediaEpoch.takeIf{epoch==generation&&mediaAllowed}
     @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long):ByteArray?{
-        if(epoch!=generation||!mediaAllowed)return null
+        if (epoch != generation) {
+            count(Lookup.STALE_SCOPE)
+            return null
+        }
+        if (!mediaAllowed) {
+            count(Lookup.FRAGMENT_PRESSURE_DENIED)
+            return null
+        }
         prune()
         val cap=budget.coerceIn(0L,MAX_FRAGMENT_BYTES)
         if(fragmentBytes>cap){
@@ -91,7 +120,9 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             }
             accountFragments()
         }
-        return fragments[key]?.bytes?.copyOf()
+        val entry = fragments[key]
+        count(if (entry == null) Lookup.FRAGMENT_MISS else Lookup.FRAGMENT_HIT)
+        return entry?.bytes?.copyOf()
     }
     @Synchronized private fun trimFragments(epoch:Long){
         if(epoch==generation)clearFragmentsLocked()
@@ -176,9 +207,12 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             if(header("Set-Cookie").isNotEmpty())return 0L
             if(directives.any{it.substringBefore('=').equals("no-cache",true)||it.substringBefore('=').equals("no-store",true)})return 0L
             if(header("Pragma").any{it.contains("no-cache",true)})return 0L
-            val maxAge=directives.firstOrNull{it.substringBefore('=').trim().equals("max-age",true)}
-                ?.substringAfter('=',"")?.trim()?.trim('"')?.toLongOrNull()?.takeIf{it>=0}?:return 0L
-            val age=header("Age").firstOrNull()?.trim()?.toLongOrNull()?.coerceAtLeast(0L)?:0L
+            val maxAge = directives.filter { it.substringBefore('=').trim().equals("max-age", true) }
+                .singleOrNull()?.substringAfter('=', "")?.trim()?.trim('"')
+                ?.toLongOrNull()?.takeIf { it >= 0L } ?: return 0L
+            val ages = header("Age")
+            val age = if (ages.isEmpty()) 0L else ages.singleOrNull()?.trim()
+                ?.toLongOrNull()?.takeIf { it >= 0L } ?: return 0L
             return (maxAge-age.coerceAtMost(maxAge)).coerceIn(0L,MAX_TTL/1000L)*1000L
         }
     }

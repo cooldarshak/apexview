@@ -87,7 +87,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private val offers = java.util.concurrent.ConcurrentHashMap<String, List<Offer>>()
     private val advertised = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Int, Int>>>()
     val offeredSourceDimensions: Map<String, List<Pair<Int, Int>>> get() = advertised.toMap()
-    private val vodPlaylists = java.util.concurrent.ConcurrentHashMap<String, HlsMediaPlaylist>()
+    private val vodPlaylists = java.util.concurrent.ConcurrentHashMap<FiniteArchiveMetadataReuse.PlaylistKey, HlsMediaPlaylist>()
     private val initializations = java.util.concurrent.ConcurrentHashMap<String, Init>()
     private val actual = java.util.concurrent.ConcurrentHashMap<String, ManifestProtocol>()
     // Emit source-quality changes immediately, but not the identical rendition
@@ -1031,7 +1031,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 response.metadataTtlMs > 0 && (parsed is HlsMultivariantPlaylist ||
                     parsed is HlsMediaPlaylist && parsed.hasEndTag))
                 preparedProgrammePlaylists?.remember(uri, response.bytes, response.metadataTtlMs)
-            if(finiteReuse!=null&&response.metadataTtlMs>0&&
+            if(finiteReuse!=null&&response.uri==uri&&response.metadataTtlMs>0&&
                 (parsed is HlsMultivariantPlaylist||parsed is HlsMediaPlaylist&&parsed.hasEndTag)){
                 synchronized(pendingFiniteMetadata){
                     if(pendingFiniteMetadata.size<24)pendingFiniteMetadata[key]=PendingPlaylist(parsed,
@@ -1069,7 +1069,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             }
             is HlsMediaPlaylist -> {
                 advertised[feed.label] = emptyList()
-                if (playlist.hasEndTag) vodPlaylists[playlist.baseUri] = playlist
+                if (playlist.hasEndTag) vodPlaylists[FiniteArchiveMetadataReuse.PlaylistKey(playlist.baseUri, null)] = playlist
                 listOf(Offer(feed, Uri.parse(playlist.baseUri), null, null))
             }
             else -> throw PermanentCaptureException("${feed.label}: unsupported HLS playlist")
@@ -1114,9 +1114,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     }
 
     private fun loadMedia(offer: Offer): HlsMediaPlaylist {
-        val playlist = vodPlaylists[offer.uri.toString()] ?: run {
+        val key = FiniteArchiveMetadataReuse.PlaylistKey(offer.uri.toString(), offer.master)
+        val playlist = vodPlaylists[key] ?: run {
             val parsed = parse(offer.uri, offer.master) as? HlsMediaPlaylist ?: throw PermanentCaptureException("HLS variant did not return a media playlist")
-            if (parsed.hasEndTag) vodPlaylists[offer.uri.toString()] = parsed
+            if (parsed.hasEndTag) vodPlaylists[key] = parsed
             parsed
         }
         observeMediaCapability(offer, playlist)
@@ -1154,7 +1155,17 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 hasRange = part.byteRangeLength > 0L,
                 encrypted = part.drmInitData != null || part.fullSegmentEncryptionKeyUri != null)
         }
-        segments.forEach { inspect(it.parts) }
+        var mappedSegments = 0
+        var rangedSegments = 0
+        var protectedSegments = 0
+        var gapSegments = 0
+        segments.forEach { segment ->
+            if (segment.initializationSegment != null) mappedSegments++
+            if (segment.byteRangeLength > 0L) rangedSegments++
+            if (segment.drmInitData != null || segment.fullSegmentEncryptionKeyUri != null) protectedSegments++
+            if (segment.hasGapTag) gapSegments++
+            inspect(segment.parts)
+        }
         inspect(playlist.trailingParts)
         android.util.Log.i("PitwallPlanS", "S37_HLS_CAPABILITY feed=${offer.feed.label} height=$height " +
             "finite=${playlist.hasEndTag} segments=${playlist.segments.size} sampledSegments=${segments.size} " +
@@ -1163,6 +1174,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             "programDateTime=${playlist.hasProgramDateTime} discontinuitySequence=${playlist.discontinuitySequence} " +
             "sampledDiscontinuities=${segments.map{it.relativeDiscontinuitySequence}.distinct().size} " +
             "playlistDrm=${playlist.protectionSchemes != null} blockReload=${playlist.serverControl.canBlockReload} " +
+            "mappedSegments=$mappedSegments rangedSegments=$rangedSegments protectedSegments=$protectedSegments gapSegments=$gapSegments " +
             "sampleCapped=${segments.size < playlist.segments.size || segments.any{it.parts.size > 64} || playlist.trailingParts.size > 64} " +
             sample.diagnosticFields() + " rapCompatibility=UNVERIFIED physicalPublication=NOT_TESTED")
     }
