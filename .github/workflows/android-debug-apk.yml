@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       resume_run_id:
-        description: "Baseline full release run for plan-t-phone-apk, or original continuation checkpoint IDs"
+        description: "Baseline full release run for plan-t-phone-apk or plan-v-phone-apk, or original continuation checkpoint IDs"
         type: string
         default: ''
       host_proof_only:
@@ -55,7 +55,7 @@ on:
       plan_i_phase:
         description: "plan-j-release: routine tested debug APK; plan-j-mobile: exhaustive nonpublishing regression; other values: Plan I research"
         type: choice
-        options: [none, plan-t-phone-apk, plan-s-device-diagnostic, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
+        options: [none, plan-t-phone-apk, plan-v-phone-apk, plan-s-device-diagnostic, campaign, campaign-pilot, campaign-tranche, campaign-regression, plan-j-mobile, plan-j-release, campaign-focus-recovery, priority-tv, priority-phone, activation-gaps, missing-endurance, tv-sd25, tv-sd50, tv-hd50, tv-fhd50, phone-sd25, phone-sd50, phone-hd50, phone-fhd50]
         default: none
       android_test_layout:
         description: "Parallel full inventory (default), serial diagnostic, or both for proof-only equivalence"
@@ -2720,7 +2720,7 @@ jobs:
 
   plan_i_prepare:
     name: Plan I verify immutable baseline and seal delta inventory
-    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'plan-t-phone-apk' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
+    if: ${{ inputs.plan_i_phase != 'plan-s-device-diagnostic' && inputs.plan_i_phase != 'campaign-focus-recovery' && ( github.event_name == 'workflow_dispatch' && inputs.plan_i_phase && inputs.plan_i_phase != 'none' && inputs.plan_i_phase != 'plan-t-phone-apk' && inputs.plan_i_phase != 'plan-v-phone-apk' && inputs.plan_i_phase != 'campaign' && inputs.plan_i_phase != 'campaign-pilot' && inputs.plan_i_phase != 'campaign-tranche' && (inputs.plan_i_phase != 'campaign-regression' && (inputs.plan_i_phase != 'plan-j-mobile' && inputs.plan_i_phase != 'plan-j-release')) ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -4325,5 +4325,279 @@ jobs:
         with:
           name: plan-s-layout-diagnostic-unit-results
           path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Explicit physical candidate only. Never reuse an older app/Rust library or
+  # represent this focused lane as the separate full Plan J release matrix.
+  plan_v_native:
+    name: Plan V fresh current-source Rust Android four ABIs
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Restore pinned cargo-ndk tool
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-cargo-ndk
+          key: pitwall-cargo-ndk-v1-ubuntu24-${{ runner.arch }}-rust1.91.1-4.1.2
+      - name: Identify compiler image
+        id: native_cache_image
+        run: |
+          set -euo pipefail
+          fingerprint="$({ cat /etc/os-release; gcc --version; g++ --version; ld --version; ldd --version; uname -m; } | sha256sum | cut -c1-24)"
+          echo "version=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore registry and exact compiler-dependent target cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pitwall-v-cargo-registry-1.91.1-${{ runner.arch }}-${{ hashFiles('native/architecture-g/Cargo.lock') }}
+      - name: Restore reusable dependency compiler outputs; root crate rebuilt below
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/architecture-g/target/release
+            native/architecture-g/target/aarch64-linux-android/release
+            native/architecture-g/target/armv7-linux-androideabi/release
+            native/architecture-g/target/i686-linux-android/release
+            native/architecture-g/target/x86_64-linux-android/release
+          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs') }}
+          restore-keys: |
+            pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-
+      - name: Compile all current Rust JNI ABIs (never reuse prior app .so)
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          export ANDROID_NDK_HOME="$sdk/ndk/28.2.13676358"
+          if ! grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358[[:space:]]*$' "$ANDROID_NDK_HOME/source.properties" 2>/dev/null || [ ! -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+            sdkmanager "ndk;28.2.13676358"
+          fi
+          grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358[[:space:]]*$' "$ANDROID_NDK_HOME/source.properties"
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          tool_root="$RUNNER_TEMP/pitwall-cargo-ndk"
+          export PATH="$tool_root/bin:$PATH"
+          if [ ! -x "$tool_root/bin/cargo-ndk" ] || ! cargo +1.91.1 ndk --version | grep -Eq '(^|[[:space:]])4\.1\.2$'; then
+            cargo +1.91.1 install cargo-ndk --version 4.1.2 --locked --root "$tool_root" --force
+          fi
+          cargo +1.91.1 ndk --version
+          root="$RUNNER_TEMP/plan-v-native"
+          test ! -e "$root"
+          mkdir -p "$root"
+          cd native/architecture-g
+          rustc +1.91.1 -Vv > "$root/toolchain.txt"
+          cp Cargo.lock "$root/Cargo.lock"
+          # Cargo fingerprints remain authoritative for dependencies. Explicit
+          # package clean prevents even an exact cache hit from carrying the
+          # application's older linked root library into the candidate.
+          for target in armv7-linux-androideabi aarch64-linux-android i686-linux-android x86_64-linux-android; do
+            cargo +1.91.1 clean --release --package pitwall_g0 --target "$target"
+          done
+          cargo +1.91.1 ndk --platform 29 -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 -o "$root/abi" build --locked --release --lib 2>&1 | tee "$root/build.txt"
+          cd ../..
+          python3 scripts/plan_v_phone_apk.py native "$root"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-v-current-native-abi-proof
+          path: ${{ runner.temp }}/plan-v-native/
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 14
+
+  plan_v_host_regression:
+    name: Plan V current Rust host and receiver regressions
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run host regressions on exact current commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          report="$RUNNER_TEMP/plan-v-host"
+          mkdir -p "$report"
+          rustup toolchain install 1.91.1 --profile minimal
+          (cd native/architecture-g && cargo +1.91.1 test --locked --lib) 2>&1 | tee "$report/rust-tests.txt"
+          node tools/test_cast_receiver.mjs | tee "$report/cast-receiver.txt"
+          node tools/test_cast_layout_receiver.mjs | tee "$report/cast-layout.txt"
+          python3 -m unittest discover -s scripts -p 'test_plan_v_phone_apk.py' -v 2>&1 | tee "$report/phone-candidate.txt"
+          python3 -m unittest discover -s scripts -p 'test_pitwall_strict_native_routes.py' -v 2>&1 | tee "$report/strict-native.txt"
+          python3 -m unittest discover -s scripts -p 'test_pitwall_production_wiring.py' -v 2>&1 | tee "$report/production-wiring.txt"
+          echo "$GITHUB_SHA" > "$report/source-sha.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-v-current-host-regressions
+          path: ${{ runner.temp }}/plan-v-host/
+          if-no-files-found: error
+
+  plan_v_inputs:
+    name: Plan V independently verified unchanged fixture and Swappy inputs
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact prior signed baseline and independent marked fixture bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          python3 scripts/plan_v_phone_apk.py prepare "$RUNNER_TEMP/plan-v-candidate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-v-unchanged-fixture-and-swappy-inputs
+          path: |
+            ${{ runner.temp }}/plan-v-candidate/candidate.json
+            ${{ runner.temp }}/plan-v-candidate/prior/app-debug.apk
+            ${{ runner.temp }}/plan-v-candidate/hud-jni/
+            ${{ runner.temp }}/plan-v-candidate/metadata-test/
+            ${{ runner.temp }}/plan-v-candidate/phone-test-assets/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  plan_v_phone:
+    name: Plan V/U signed phone candidate, focused live decoder gates
+    needs: [plan_v_native, plan_v_host_regression, plan_v_inputs]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.plan_v_native.result == 'success' && needs.plan_v_host_regression.result == 'success' && needs.plan_v_inputs.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PITWALL_CAST_RECEIVER_ID: ${{ vars.PITWALL_CAST_RECEIVER_ID }}
+      PITWALL_ENABLE_HUD_SWAPPY: '1'
+      PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/plan-v-native/abi
+      PITWALL_HUD_SWAPPY_JNI_DIR: ${{ runner.temp }}/plan-v-candidate/hud-jni
+      APEXVIEW_HEVC_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/metadata-test
+      APEXVIEW_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/phone-test-assets
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-v-current-native-abi-proof
+          path: ${{ runner.temp }}/plan-v-native
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-v-unchanged-fixture-and-swappy-inputs
+          path: ${{ runner.temp }}/plan-v-candidate
+      - name: Admit only fresh ABI proof for this source
+        run: python3 scripts/plan_v_phone_apk.py check-native "$RUNNER_TEMP/plan-v-native"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Prepare stable SDK and exact native verifier tools
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ ! -s "$sdk/platforms/android-36/android.jar" ] || [ ! -x "$sdk/build-tools/36.0.0/apksigner" ]; then
+            sdkmanager "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
+          fi
+          if ! grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358[[:space:]]*$' "$sdk/ndk/28.2.13676358/source.properties" 2>/dev/null || [ ! -x "$sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" ]; then
+            sdkmanager "ndk;28.2.13676358"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore input-keyed compiler-only Gradle cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-gradle-compile-cache
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-${{ inputs.resume_run_id }}-1
+          restore-keys: |
+            pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-
+      - name: Configure existing persistent APK signer
+        env:
+          APK_SIGNING_KEYSTORE_BASE64: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          APK_SIGNING_STORE_PASSWORD: ${{ secrets.APK_SIGNING_STORE_PASSWORD }}
+          APK_SIGNING_KEY_ALIAS: ${{ secrets.APK_SIGNING_KEY_ALIAS }}
+          APK_SIGNING_KEY_PASSWORD: ${{ secrets.APK_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in APK_SIGNING_KEYSTORE_BASE64 APK_SIGNING_STORE_PASSWORD APK_SIGNING_KEY_ALIAS APK_SIGNING_KEY_PASSWORD; do
+            test -n "${!name:-}"
+          done
+          key="$RUNNER_TEMP/apexview-update-key.p12"
+          printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
+          chmod 600 keystore.properties
+      - name: Assemble current phone and harness with focused Plan U/V regression
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export PITWALL_BUILT_AT="$(LC_ALL=C date -u '+%b %-d, %H:%M')"
+          flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
+          tests=()
+          for name in SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
+            tests+=(--tests "app.apexview.$name")
+          done
+          ./gradlew "${flags[@]}" :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
+      - name: Retain compiler cache for next focused physical candidate
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pitwall-gradle-compile-cache
+          key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Enable accelerated phone emulator
+        run: sudo chmod a+rw /dev/kvm
+      - name: Current APK marked pictures, single-decoder handoff and new Rust JNI checks
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 3072M
+          heap-size: 256M
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -no-metrics
+          script: bash scripts/plan_v_phone_instrumentation.sh "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt"
+      - name: Verify current Rust package, signer, fixtures and all focused evidence
+        run: |
+          set -euo pipefail
+          python3 scripts/plan_v_phone_apk.py verify "$RUNNER_TEMP/plan-v-candidate" "$RUNNER_TEMP/plan-v-native"
+          mkdir -p "$RUNNER_TEMP/plan-v-phone"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/plan-v-candidate/candidate.json" "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt" "$RUNNER_TEMP/plan-v-candidate/phone-apk-identities.sha256" "$RUNNER_TEMP/plan-v-phone/"
+          echo 'Plan U/V focused signed phone candidate. Current Rust built and checked for all four ABIs. Full release matrix, physical moving-picture, CPU, thermal and transport qualification still pending.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-plan-u-v-phone-candidate-NOT-RELEASE
+          path: ${{ runner.temp }}/plan-v-phone/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plan-v-focused-regression-results
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            ${{ runner.temp }}/plan-v-candidate/phone-tests.txt
           if-no-files-found: warn
           retention-days: 14

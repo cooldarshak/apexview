@@ -1,0 +1,54 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import plan_v_phone_apk as v
+
+
+class PlanVPhoneApkTest(unittest.TestCase):
+    def test_native_manifest_requires_current_exact_source_and_all_bytes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for abi in v.ABIS:
+                binary = root / "abi" / abi / v.RUST_LIB
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(abi.encode())
+            proof = dict(sourceSha="a"*40, nativeTree="b"*40, freshRootCrate=True,
+                         toolchain="1.91.1", ndk="28.2.13676358", platform=29,
+                         abis={abi:dict(unstrippedSha256=v.digest(root/"abi"/abi/v.RUST_LIB))
+                               for abi in v.ABIS})
+            v.ci.dump(root/"native.json", proof)
+            with patch.object(v, "checkout", return_value="a"*40), patch.object(v.ci, "git", return_value="b"*40):
+                self.assertEqual(proof, v.checked_native(root))
+                (root/"abi"/v.ABIS[0]/v.RUST_LIB).write_bytes(b"stale")
+                with self.assertRaisesRegex(ValueError, "bytes changed"):
+                    v.checked_native(root)
+                proof["sourceSha"]="c"*40
+                v.ci.dump(root/"native.json", proof)
+                with self.assertRaisesRegex(ValueError, "source"):
+                    v.checked_native(root)
+
+    def test_no_reuse_if_any_fixture_or_swappy_build_input_changed(self):
+        with patch.object(v.ci, "git", return_value=""):
+            v.unchanged("a", "b", v.SWAPPY_INPUTS)
+        with patch.object(v.ci, "git", return_value="app/src/main/cpp/hud/CMakeLists.txt"):
+            with self.assertRaisesRegex(ValueError, "Reused inputs changed"):
+                v.unchanged("a", "b", v.SWAPPY_INPUTS)
+
+    def test_explicit_dispatch_parallel_prerequisites_and_no_release_claim(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / v.ci.WORKFLOW).read_text()
+        new = workflow.split("\n  plan_v_native:\n")[1]
+        self.assertIn("cargo +1.91.1 clean --release --package pitwall_g0", new)
+        self.assertIn("-t armeabi-v7a -t arm64-v8a -t x86 -t x86_64", new)
+        self.assertIn("needs: [plan_v_native, plan_v_host_regression, plan_v_inputs]", new)
+        self.assertIn("inputs.plan_i_phase == 'plan-v-phone-apk'", new)
+        self.assertNotIn("plan_t_phone_apk.py prepare", new)
+        self.assertLess(new.index("scripts/plan_v_phone_instrumentation.sh"),new.index("pitwall-plan-u-v-phone-candidate-NOT-RELEASE"))
+        instrument = (root / "scripts/plan_v_phone_instrumentation.sh").read_text()
+        self.assertIn("SingleDecoderSceneInstrumentationTest", instrument)
+        self.assertIn("SurfaceDecoderSceneInstrumentationTest", instrument)
+        self.assertIn("NativePlanVTimingAndroidTest", instrument)
+        self.assertIn(r"OK \(10 tests\)", instrument)
+        self.assertIn("phone-apk-identities.sha256", instrument)
