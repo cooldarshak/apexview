@@ -63,6 +63,7 @@ internal object PlanRProductionBenchmark {
     suspend fun prepareManualHttp3(context:Context){
         val selected=profile
         if(running)return
+        PlanRMediaTransport.configure(context)
         if(selected.rustProtocol>0){
             val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareNative(selected)}
             if(!running&&profile==selected)status=if(ready)"Native Rust transport ready; actual protocol is recorded" else "Native Rust provider unavailable; fallback is not evidence"
@@ -193,6 +194,15 @@ internal object PlanRProductionBenchmark {
                 ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate?.takeIf{it.isFinite()&&it>0f}}.getOrNull()?:JSONObject.NULL)
             .put("gpuExecution","NOT_MEASURED")
             .put("batteryScope","DEVICE_COUNTER_NOT_APP_ATTRIBUTION")
+        // Already on the IO dispatcher; sample cumulative ART counters only
+        // at system-sample boundaries, never from the per-frame UI callback.
+        val runtimeStats = runCatching { Debug.getRuntimeStats() }.getOrDefault(emptyMap())
+        val gc = JSONObject()
+        for (key in listOf("gc-count", "gc-time", "bytes-allocated", "bytes-freed",
+            "blocking-gc-count", "blocking-gc-time")) {
+            gc.put(key, runtimeStats["art.gc.$key"]?.toLongOrNull() ?: JSONObject.NULL)
+        }
+        evidence.put("artCumulative",gc).put("gcTimeScope","ART_CUMULATIVE_NOT_PAUSE_DISTRIBUTION")
         if(fullOwnership){
             // Endpoint inventory, not a high-frequency fd scan. PSS and
             // backing capacities overlap and must never be summed.
@@ -535,15 +545,17 @@ internal object PlanRProductionBenchmark {
                     awaitReady(45_000L,"Replay seek did not become ready",failOnPlayerError=true){
                         val active=app.benchmarkPlaybackOwner
                         app.benchmarkSeekDispatch>seekDispatch&&!app.benchmarkSeekPending&&!app.planRPreparationActive&&
-                            active?.player?.isPlaying==true&&app.castFramePositionMs in (seekTarget-1_000L)..(seekTarget+10_000L)
+                            active?.player?.isPlaying==true&&app.planRSeekClockMatches(seekTarget)
                     }
                     val seekReady=SystemClock.elapsedRealtime()-seekStart
                     val afterSeekOwner=app.benchmarkPlaybackOwner
                     val seekEvidence=PlanSTransitionEvidence.codecLatency(
-                        seekStart, SystemClock.elapsedRealtime(), afterSeekOwner?.planRFirstFrameAtMs ?: -1L,
+                        app.benchmarkSeekDispatchAtMs, SystemClock.elapsedRealtime(), afterSeekOwner?.planRFirstFrameAtMs ?: -1L,
                         seekOwner !== afterSeekOwner || (afterSeekOwner?.planRFirstFrameSerial ?: -1L) != seekSerial)
                     val seekFramePosition=afterSeekOwner?.planRFirstFrameMediaPositionMs ?: -1L
                     row.put("seekReadyMs",seekReady)
+                        .put("seekDispatchAtMs",app.benchmarkSeekDispatchAtMs)
+                        .put("seekDispatchToReadyMs",SystemClock.elapsedRealtime()-app.benchmarkSeekDispatchAtMs)
                         .put("seekReadinessPollingMs",40)
                         .put("seekTargetMs",seekTarget)
                         .put("seekCodecCallbackMs",seekEvidence ?: JSONObject.NULL)
@@ -658,7 +670,7 @@ internal object PlanRProductionBenchmark {
             if(app.benchmarkPlaybackOwner!==owner||app.planRPreparationActive||
                 app.observedActiveVideoDecoders!=1)throw Stopped("Playback owner changed in scenario")
             val now=SystemClock.elapsedRealtime()
-            frames.put(app.planRObservationFields().put("elapsedMs",now).put("monoNs",System.nanoTime()))
+            frames.put(app.planRObservationFields(includeCacheEvidence = now >= nextSystem).put("elapsedMs",now).put("monoNs",System.nanoTime()))
             if(now>=nextSystem){system.put(sample(context).json());nextSystem=now+5_000L}
             status="${cell.id}: ${(now-begin)/1000}/60 seconds"
             delay(250L)
@@ -674,6 +686,9 @@ internal object PlanRProductionBenchmark {
         val last=sample(context,true);system.put(last.json())
         guard()
         val outcome=PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered)?:"OBSERVED"
+        val geometry = app.planSVisualEvidence()
+        row.put("geometryVerdict",geometry.verdict.name).put("geometryReason",geometry.reason)
+            .put("physicalVisualVerdict","UNVERIFIED")
         row.put("start",initial).put("end",final).put("durationMs",ended-begin)
             .put("renderedBuffers",rendered).put("advancedMs",advanced)
             .put("systemSamples",system).put("samples",frames).put("overlayWork",overlay)
@@ -683,7 +698,7 @@ internal object PlanRProductionBenchmark {
             .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
                 (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
 
-            return outcome
+            return if (geometry.verdict == PlanSVisualEvidence.Verdict.FAIL) "GEOMETRY_FAILED" else outcome
         } finally {
             if (!overlayClosed) row.put("partialOverlayWork", PlanROverlayEvidence.end(overlayWindow))
         }
@@ -745,7 +760,8 @@ internal object PlanRProductionBenchmark {
         channels:List<Channel>,anchor:Long,overlay:PlanRScenarioSchedule.Overlay,
         rows:JSONArray,reported:MutableSet<String>,actions:JSONArray,guard:()->Unit,
         select:suspend(List<Channel>,String)->Unit,coldSelect:suspend(List<Channel>,String)->Unit,
-        coldSingle:suspend(Long)->Unit,seek:suspend(Long,String)->Unit,networkFault:suspend(Long)->Unit){
+        coldSingle:suspend(Long)->Unit,seek:suspend(Long,String)->Unit,networkFault:suspend(Long)->Unit,
+        qualityTransition:suspend(Int)->Unit){
         for(count in PlanRScenarioSchedule.counts){
             val cell=PlanRScenarioSchedule.Cell(count,overlay)
             val row=JSONObject().put("cell",cell.id).put("feeds",count)
@@ -769,6 +785,45 @@ internal object PlanRProductionBenchmark {
             networkFault((anchor+75_000L).coerceAtMost(app.durationMs-1L))
         }else actions.put(JSONObject().put("action","CONTROLLED_MEDIA_INTERRUPTION").put("result","INAPPLICABLE_CHANNELS"))
         select(channels.take(1),"REMOVE_TO_ONE")
+        runProgressiveTransitionCoverage(app, channels, actions, guard, select, qualityTransition)
+    }
+
+    /** Correctness sweep, independent of the three 60-second measurement windows.
+     * No full steady window per edge and no duplicate media owner. */
+    private suspend fun runProgressiveTransitionCoverage(
+        app: AppState, channels: List<Channel>, actions: JSONArray, guard: () -> Unit,
+        select: suspend (List<Channel>, String) -> Unit, qualityTransition: suspend (Int) -> Unit,
+    ) {
+        val max = minOf(8, channels.size, app.feedSelectionLimit)
+        val sweep = PlanRScenarioSchedule.transitionCounts(max)
+        for ((from, to) in sweep.zipWithNext()) {
+            guard()
+            select(channels.take(to), "TRANSITION_${from}_TO_${to}")
+        }
+        // Also exercise equal-count source identity changes (never replace the
+        // audible source), using a genuinely available alternate channel.
+        for (count in 2..max) {
+            if (channels.size <= count) {
+                actions.put(JSONObject().put("action","EQUAL_COUNT_REPLACE_$count")
+                    .put("result","INAPPLICABLE_CHANNELS").put("geometryVerdict","NOT_EXERCISED"))
+                continue
+            }
+            guard()
+            select(channels.take(count),"EQUAL_COUNT_BASE_$count")
+            select(channels.take(count-1)+channels[count],"EQUAL_COUNT_REPLACE_$count")
+            select(channels.take(count),"EQUAL_COUNT_RESTORE_$count")
+        }
+        for (count in PlanRScenarioSchedule.counts.filter { it <= max }) {
+            guard()
+            select(channels.take(count),"QUALITY_BASE_$count")
+            qualityTransition(count)
+        }
+        select(channels.take(1),"TRANSITION_SWEEP_RESTORE_ONE")
+        actions.put(JSONObject().put("action","COUNT_SWEEP_COVERAGE")
+            .put("result","ACTIONS_COMPLETED_NOT_PHYSICAL_ACCEPTANCE")
+            .put("scheduledOrderedPairs",sweep.size-1)
+            .put("unavailableOrderedPairs",56-(sweep.size-1))
+            .put("maximumAvailableCount",max))
     }
 
     private suspend fun executeScenarios(app:AppState,view:View){
@@ -792,9 +847,12 @@ internal object PlanRProductionBenchmark {
         val rows=JSONArray()
         val actions=JSONArray()
         val reported=mutableSetOf<String>()
-        val report=JSONObject().put("schema",3).put("kind",if(progressive)"REAL_PROGRESSIVE_PLAYBACK_SUITE" else "REAL_LOCAL_SCENARIO_MATRIX")
+        val report=JSONObject().put("schema",4).put("kind",if(progressive)"REAL_PROGRESSIVE_PLAYBACK_SUITE" else "REAL_LOCAL_SCENARIO_MATRIX")
             .put("run",run).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
             .put("tv",app.isTv).put("windowMs",WINDOW_MS).put("cells",rows).put("actions",actions)
+            .put("matchedConfiguration",configuration).put("contentId",contentId ?: JSONObject.NULL)
+            .put("layout",originalVisual.first.name).put("mapMode",originalVisual.second.name).put("tower",originalVisual.third)
+            .put("physicalVisualVerdict","UNVERIFIED")
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
         val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
@@ -876,7 +934,10 @@ internal object PlanRProductionBenchmark {
                 val resumeDispatch = scenarioResumeDispatchMs
                 val seekTarget = scenarioSeekTargetMs
                 val codecAt = after.optLong("codecFirstFrameAtMs", -1L)
-                val codecLatency=PlanSTransitionEvidence.codecLatency(resumeDispatch ?: start,end,codecAt,
+                val actualSeekDispatch = app.benchmarkSeekDispatchAtMs.takeIf {
+                    seekTarget != null && it >= start && app.benchmarkSeekTargetMs == seekTarget
+                }
+                val codecLatency=PlanSTransitionEvidence.codecLatency(resumeDispatch ?: actualSeekDispatch ?: start,end,codecAt,
                     beforeOwner !== app.benchmarkPlaybackOwner || after.optLong("codecFirstFrameSerial",-1L) !=
                     before.optLong("codecFirstFrameSerial",-1L) || after.optLong("hostGeneration",-1L) !=
                     before.optLong("hostGeneration",-1L))
@@ -889,7 +950,12 @@ internal object PlanRProductionBenchmark {
                     (beforeOwner !== app.benchmarkPlaybackOwner ||
                         after.optLong("presentationGeneration",-1L)!=before.optLong("presentationGeneration",-1L) ||
                         after.optLong("presentationSequence",-1L)>before.optLong("presentationSequence",-1L))
+                val visualEvidence = if (outcome == "READY") app.planSVisualEvidence() else null
                 actions.put(JSONObject().put("action",name).put("result",outcome)
+                    .put("actionReadinessVerdict", if (outcome == "READY") "PASS" else if (outcome == "User or playback route changed") "NOT_EXERCISED" else "FAIL")
+                    .put("geometryVerdict",visualEvidence?.verdict?.name ?: "NOT_EXERCISED")
+                    .put("geometryReason",visualEvidence?.reason ?: "ACTION_NOT_READY")
+                    .put("physicalVisualVerdict","UNVERIFIED")
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
                     .put("resumePreDispatchMs",resumeDispatch?.let { it-start } ?: JSONObject.NULL)
@@ -899,6 +965,8 @@ internal object PlanRProductionBenchmark {
                     .put("readinessPollingIntervalMs",50)
                     .put("newCodecCallbackLatencyMs",codecLatency ?: JSONObject.NULL)
                     .put("seekTargetMs",seekTarget ?: JSONObject.NULL)
+                    .put("seekDispatchAtElapsedMs",actualSeekDispatch ?: JSONObject.NULL)
+                    .put("seekDispatchToObservationMs",actualSeekDispatch?.let { end-it } ?: JSONObject.NULL)
                     .put("seekCodecPositionEvidence",if(seekTarget != null)
                         PlanSTransitionEvidence.seekPositionStatus(seekTarget,framePosition,codecLatency) else "NOT_A_SEEK")
                     .put("resumeMeasurement",if(resumeDispatch != null) "PLAYBACK_READINESS_NOT_NEW_FRAME" else JSONObject.NULL)
@@ -907,6 +975,9 @@ internal object PlanRProductionBenchmark {
                     .put("before",before).put("after",after)
                     .put("progressiveBefore",beforeProgressive?:JSONObject.NULL)
                     .put("progressiveAfter",diagnosticRun?.snapshot()?:JSONObject.NULL))
+                check(visualEvidence?.verdict != PlanSVisualEvidence.Verdict.FAIL) {
+                    "Action failed geometry qualification: ${visualEvidence?.reason}"
+                }
             }
         }
         suspend fun select(channels:List<Channel>,name:String){
@@ -940,7 +1011,7 @@ internal object PlanRProductionBenchmark {
                         app.benchmarkPlaybackOwner===owner &&
                             owner.planRFirstFrameSerial>serial && owner.planRFirstFrameAtMs>=started &&
                             app.planRScenarioPlaybackReady(1) &&
-                            app.castFramePositionMs in (target-1_000L)..(target+10_000L)
+                            app.planRSeekClockMatches(target)
                     }
                 }finally{seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
             }
@@ -989,7 +1060,7 @@ internal object PlanRProductionBenchmark {
                     app.seekTo(target)
                     await("Exact replay seek did not become ready",60_000L){
                         app.benchmarkSeekDispatch>prior&&app.planRScenarioPlaybackReady(expected.size)&&
-                            app.castFramePositionMs in (target-1_000L)..(target+10_000L)
+                            app.planRSeekClockMatches(target)
                     }
                 }finally{seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
             }
@@ -1079,7 +1150,7 @@ internal object PlanRProductionBenchmark {
             report.put("anchorMs",anchor)
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
             if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
-                rows,reported,actions,::guard,::select,::coldSelect,::coldSingle,::seek,::networkFault)
+                rows,reported,actions,::guard,::select,::coldSelect,::coldSingle,::seek,::networkFault,::qualityTransition)
             else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
@@ -1161,7 +1232,7 @@ internal object PlanRProductionBenchmark {
                 if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||profile!=chosen)
                     throw Stopped("Observation ended by user or lifecycle")
                 val now=SystemClock.elapsedRealtime()
-                frames.put(app.planRObservationFields().put("elapsedMs",now).put("monoNs",System.nanoTime()).put("workload",signature(app)))
+                frames.put(app.planRObservationFields(includeCacheEvidence = now >= nextSystem).put("elapsedMs",now).put("monoNs",System.nanoTime()).put("workload",signature(app)))
                 if(now>=nextSystem){device.put(sample(context).json());nextSystem=now+5_000L}
                 status="Observing actual playback: ${(now-begin)/1000}/60 seconds"
                 delay(250L)

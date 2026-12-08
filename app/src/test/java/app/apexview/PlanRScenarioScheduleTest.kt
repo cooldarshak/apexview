@@ -14,4 +14,15 @@ class PlanRScenarioScheduleTest {
             assertEquals(listOf(1,4,8),cells.filter{it.overlay==overlay}.map{it.count})
         }
     }
+
+    @Test fun directedCountSweepTraversesEverySupportedPairExactlyOnce(){
+        for(max in 1..8){
+            val path=PlanRScenarioSchedule.transitionCounts(max)
+            val edges=path.zipWithNext()
+            assertEquals(1,path.first())
+            assertEquals(1,path.last())
+            assertEquals(max*(max-1),edges.size)
+            assertEquals((1..max).flatMap{from->(1..max).filter{it!=from}.map{from to it}}.toSet(),edges.toSet())
+        }
+    }
 }

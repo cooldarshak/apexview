@@ -101,4 +101,23 @@ class FiniteArchiveMetadataReuseTest{
         assertEquals(5000L,FiniteArchiveMetadataReuse.freshness(mapOf("cache-control" to listOf("max-age=10"),"Age" to listOf("5"))))
         assertEquals(0L,FiniteArchiveMetadataReuse.freshness(mapOf("cache-control" to listOf("max-age=10"),"Age" to listOf("11"))))
     }
+
+    @Test fun speculativeWarmupCountsFirstForegroundUseAndUnusedExpiryOnlyOnce() {
+        var now = 100L
+        val cache = FiniteArchiveMetadataReuse { now }
+        val scope = cache.scope("ua","auth","entitlement")
+        val key = FiniteArchiveMetadataReuse.InitKey("fixture",0,3)
+        scope.rememberInit(key,byteArrayOf(1,2,3),1000,warmup=true)
+        assertNotNull(scope.initialization(key,speculative=true))
+        assertEquals(0L,cache.lookupTotals().getValue("WARMED_INIT_USED"))
+        repeat(2){assertNotNull(scope.initialization(key))}
+        assertEquals(1L,cache.lookupTotals().getValue("WARMED_INIT_USED"))
+        val unused=key.copy(uri="another")
+        scope.rememberInit(unused,byteArrayOf(1,2,3),1000,warmup=true)
+        now=1100
+        assertNull(scope.initialization(unused))
+        assertEquals(1L,cache.lookupTotals().getValue("WARMED_INIT_DISCARDED"))
+        cache.clear()
+        assertEquals(1L,cache.lookupTotals().getValue("WARMED_INIT_DISCARDED"))
+    }
 }

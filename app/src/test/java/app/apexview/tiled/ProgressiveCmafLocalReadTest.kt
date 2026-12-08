@@ -147,6 +147,11 @@ class ProgressiveCmafLocalReadTest {
         val late=ProgressiveFirstFrameEvidence{_,_,_,early->result.add(early)}
         late.read(100);late.received(200);late.validated();late.rendered(201)
         assertEquals(listOf(true,false),result)
+        val stale=ProgressiveFirstFrameEvidence{_,_,_,early->result.add(early)}
+        stale.rendered(90);stale.read(100);stale.received(200);stale.validated()
+        assertEquals(listOf(true,false),result)
+        stale.rendered(150)
+        assertEquals(listOf(true,false,true),result)
     }
     @Test fun coldInitializerMustSucceedBeforeFirstUnitReady(){
         val read=ProgressiveCmafLocalRead(1,1,0,-1,{true},{fail("Unexpected poison")})

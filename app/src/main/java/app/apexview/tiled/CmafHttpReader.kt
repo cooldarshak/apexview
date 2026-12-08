@@ -67,7 +67,9 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             val size = source.open(spec)
             val metadataTtl = if(cacheMetadata)FiniteArchiveMetadataReuse.freshness(source.responseHeaders)else 0L
             val freshnessStart=if(metadataTtl>0)android.os.SystemClock.elapsedRealtime()else 0L
-            fun remainingFreshness():Long=if(metadataTtl<=0)0L else
+            // A missing/redirected final URI can be used for the current
+            // authorized read, but not promoted into a requested-URI cache.
+            fun remainingFreshness():Long=if(metadataTtl<=0 || source.uri != uri)0L else
                 (metadataTtl-(android.os.SystemClock.elapsedRealtime()-freshnessStart).coerceAtLeast(0L)).coerceAtLeast(0L)
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")
             if(length!=C.LENGTH_UNSET.toLong()&&size>=0L&&size!=length)

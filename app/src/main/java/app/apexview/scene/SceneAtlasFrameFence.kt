@@ -36,7 +36,7 @@ internal class SceneAtlasFrameFence {
     }
 
     @Synchronized fun current(generation: Long): Boolean =
-        generation == 0L || installed?.generation == generation
+        if (generation == 0L) installed == null else installed?.generation == generation
 
     @Synchronized fun attach(owner: Any, generation: Long, onOutput: () -> Unit = {}): Boolean {
         if (!current(generation)) return false
@@ -76,6 +76,7 @@ internal class SceneAtlasFrameFence {
     @Synchronized fun clearFrames() {
         next = 0L
         eligibleLatch = 0L
+        submitted = 0L
         pts.fill(Long.MIN_VALUE)
         representations.fill(null)
     }
@@ -98,7 +99,7 @@ internal class SceneAtlasFrameFence {
      * Require an exact, unique release/PTS match, not notification order.
      * An unmatched image may be drained but must never be sampled. */
     @Synchronized fun allows(owner: Any?, generation: Long, timestampNs: Long, latchNs: Long): Boolean {
-        if (generation == 0L) return true // legacy synthetic renderer fixtures
+        if (generation == 0L) return installed == null // fixtures only, never an installed atlas
         val atlas = installed ?: return false
         if (owner == null || surface !== owner || surfaceGeneration != generation ||
             atlas.generation != generation || !outputAcknowledged || timestampNs <= 0L || latchNs <= 0L) return false
@@ -119,7 +120,7 @@ internal class SceneAtlasFrameFence {
 
     /** Evidence only after successful EGL swap; not a physical scanout claim. */
     @Synchronized fun recordSubmission(owner: Any?, generation: Long, latchNs: Long): Boolean {
-        if (generation == 0L) return true
+        if (generation == 0L) return installed == null
         if (owner == null || surface !== owner || surfaceGeneration != generation ||
             installed?.generation != generation || !outputAcknowledged || latchNs <= 0L ||
             latchNs != eligibleLatch) return false

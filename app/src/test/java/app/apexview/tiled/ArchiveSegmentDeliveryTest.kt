@@ -267,4 +267,45 @@ class ArchiveSegmentDeliveryTest {
             workers.shutdownNow()
         }
     }
+
+    @Test fun queuedWorkUsesArrivalOrderAndCancelledHeadDoesNotStarveSuccessor() {
+        val admission = ArchiveWorkAdmission(maxWaiters = 3)
+        val workers = Executors.newFixedThreadPool(4)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val order = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        fun awaitQueued(count: Int) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (admission.queued() != count && System.nanoTime() < deadline) Thread.yield()
+            assertEquals(count, admission.queued())
+        }
+        try {
+            val active = workers.submit {
+                admission.run(TimeUnit.SECONDS.toNanos(5)) {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val cancelled = workers.submit {
+                admission.run(TimeUnit.SECONDS.toNanos(5)) { error("Cancelled work ran") }
+            }
+            awaitQueued(1)
+            val first = workers.submit { admission.run(TimeUnit.SECONDS.toNanos(5)) { order.add(1) } }
+            awaitQueued(2)
+            val second = workers.submit { admission.run(TimeUnit.SECONDS.toNanos(5)) { order.add(2) } }
+            awaitQueued(3)
+            cancelled.cancel(true)
+            awaitQueued(2)
+            release.countDown()
+            active.get(2, TimeUnit.SECONDS)
+            first.get(2, TimeUnit.SECONDS)
+            second.get(2, TimeUnit.SECONDS)
+            assertEquals(listOf(1, 2), order)
+        } finally {
+            release.countDown()
+            admission.close()
+            workers.shutdownNow()
+        }
+    }
 }

@@ -394,12 +394,15 @@ internal class ArchiveWorkAdmission(private val maxWaiters: Int) : AutoCloseable
     private val lock = java.util.concurrent.locks.ReentrantLock(true)
     private val changed = lock.newCondition()
     private var busy = false
-    private var waiting = 0
+    // A fair mutex alone does not order condition waiters against arrivals
+    // after signalAll. Explicit tickets prevent a new foreground group from
+    // repeatedly overtaking an older one during the release/resume gap.
+    private val waiting = java.util.ArrayDeque<Any>()
     private var closed = false
 
     fun queued(): Int {
         lock.lock()
-        try { return waiting } finally { lock.unlock() }
+        try { return waiting.size } finally { lock.unlock() }
     }
 
     fun <T> run(timeoutNs: Long, work: () -> T): T {
@@ -407,21 +410,24 @@ internal class ArchiveWorkAdmission(private val maxWaiters: Int) : AutoCloseable
         lock.lockInterruptibly()
         try {
             if (closed) throw IOException("Archive work admission closed")
-            if (busy || waiting > 0) {
-                if (waiting >= maxWaiters) throw ArchiveVodMediaException(
+            if (busy || waiting.isNotEmpty()) {
+                if (waiting.size >= maxWaiters) throw ArchiveVodMediaException(
                     "Archive work admission queue full", retryable = true)
-                waiting++
+                val ticket = Any()
+                waiting.addLast(ticket)
                 try {
                     var remaining = timeoutNs
-                    while (busy && !closed) {
+                    while (!closed && (busy || waiting.peekFirst() !== ticket)) {
                         if (remaining <= 0L) throw ArchiveVodMediaException(
                             "Archive work admission timed out", retryable = true)
                         remaining = changed.awaitNanos(remaining)
                     }
                     if (closed) throw IOException("Archive work admission closed")
+                    if (remaining <= 0L) throw ArchiveVodMediaException(
+                        "Archive work admission timed out", retryable = true)
                 } finally {
-                    waiting--
-                    // If this waiter was canceled or timed out, let its successor run.
+                    check(waiting.remove(ticket))
+                    // A canceled/timed-out first waiter releases its successor.
                     changed.signalAll()
                 }
             }

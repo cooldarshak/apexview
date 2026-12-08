@@ -2,6 +2,7 @@ package app.apexview
 
 import android.content.Context
 import android.net.Uri
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -39,10 +40,46 @@ internal object PlanRMediaTransport {
         @Volatile var fallback=false
     }
     private val diagnosticSequence=java.util.concurrent.atomic.AtomicLong(0L)
-    private val http1 by lazy{client(listOf(Protocol.HTTP_1_1))}
-    private val http2 by lazy{client(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1))}
+    private class OrdinaryPools {
+        private val h1 = lazy { client(listOf(Protocol.HTTP_1_1)) }
+        private val h2 = lazy { client(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1)) }
+        val http1 get() = h1.value
+        val http2 get() = h2.value
+        fun retire() {
+            if (h1.isInitialized()) h1.value.connectionPool.evictAll()
+            if (h2.isInitialized()) h2.value.connectionPool.evictAll()
+        }
+    }
+    private data class PoolScope(val network: Long?, val authorization: Long)
+    private val authorizationEpoch = java.util.concurrent.atomic.AtomicLong()
+    private var poolScope: PoolScope? = null
+    private var ordinaryPools = OrdinaryPools()
+    /** Called on account/platform changes, without holding the UI looper on
+     * provider construction. The next loader also checks the new epoch. */
+    fun authorizationChanged() { authorizationEpoch.incrementAndGet() }
+    @Synchronized private fun scopedPools(): OrdinaryPools {
+        val network = runCatching {
+            context?.getSystemService(ConnectivityManager::class.java)?.let {
+                it.activeNetwork?.networkHandle ?: 0L
+            }
+        }.getOrNull()
+        val scope = PoolScope(network, authorizationEpoch.get())
+        if (poolScope != scope) {
+            val old = ordinaryPools
+            ordinaryPools = OrdinaryPools()
+            if (poolScope != null) {
+                old.retire()
+                retireNative()
+                retireHttp3()
+            }
+            poolScope = scope
+        }
+        return ordinaryPools
+    }
+    fun refreshScope() { scopedPools() }
     private fun client(protocols:List<Protocol>)=OkHttpClient.Builder()
         .protocols(protocols).connectTimeout(8,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(3,30,TimeUnit.SECONDS))
         .followSslRedirects(false)
         .addNetworkInterceptor{chain->
             val original=chain.call().request()
@@ -64,6 +101,7 @@ internal object PlanRMediaTransport {
      * is ever mislabeled as QUIC; unavailable is recorded explicitly. */
     fun prepareHttp3(value:Context):Boolean{
         configure(value)
+        val scoped = scopedPools()
         synchronized(lock){if(provider!=null)return true}
         val built=runCatching{
             CronetUtil.buildCronetEngine(value.applicationContext) ?: run {
@@ -72,8 +110,13 @@ internal object PlanRMediaTransport {
             }
         }.getOrNull()?:return false
         val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}})
-        synchronized(lock){
-            if(provider==null&&PlanRProduction.mode==PlanRProductionProfile.HTTP3){provider=created;return true}
+        // Compare before taking the provider lock: scope retirement takes
+        // the transport monitor then the provider lock, never the reverse.
+        synchronized(this) {
+            val sameScope = scopedPools() === scoped
+            synchronized(lock){
+                if(sameScope&&provider==null&&PlanRProduction.mode==PlanRProductionProfile.HTTP3){provider=created;return true}
+            }
         }
         dispose(created)
         return synchronized(lock){provider!=null}
@@ -87,8 +130,9 @@ internal object PlanRMediaTransport {
     @Synchronized fun retireNative(){NativePlanRMediaSource.retire()}
     @Synchronized fun prepareNative(profile:PlanRProductionProfile):Boolean{
         if(profile.rustProtocol==0||PlanRProduction.mode!=profile)return false
+        val scoped = scopedPools()
         val ready=NativePlanRMediaSource.prepare(profile.rustProtocol)
-        if(PlanRProduction.mode!=profile){NativePlanRMediaSource.retire();return false}
+        if(scopedPools() !== scoped || PlanRProduction.mode!=profile){NativePlanRMediaSource.retire();return false}
         return ready
     }
     fun retireHttp3(){
@@ -146,6 +190,7 @@ internal object PlanRMediaTransport {
             trial=session.trial()
             marker=Marker();started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;responseRecorded=false
             val profile=trial?.profile?:PlanRProductionProfile.STANDARD
+            val pools = scopedPools()
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
                 (dataSpec.httpMethod==DataSpec.HTTP_METHOD_GET||dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
             trial?.opened()
@@ -153,7 +198,7 @@ internal object PlanRMediaTransport {
             // fallback. Keep route fallback distinct from negotiated protocol.
             fun observedOrdinary():DataSource {
                 val requestMarker=marker
-                val calls=Call.Factory{request->http2.newCall(request.newBuilder()
+                val calls=Call.Factory{request->pools.http2.newCall(request.newBuilder()
                     .tag(Marker::class.java,requestMarker).build())}
                 return OkHttpDataSource.Factory(calls).setUserAgent(userAgent)
                     .setDefaultRequestProperties(headers).createDataSource()
@@ -161,7 +206,7 @@ internal object PlanRMediaTransport {
             try{
                 val selected=if(eligible)when(profile){
                     PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2->{
-                        val selectedClient=if(profile==PlanRProductionProfile.HTTP1)http1 else http2
+                        val selectedClient=if(profile==PlanRProductionProfile.HTTP1)pools.http1 else pools.http2
                         val requestMarker=marker
                         val calls=Call.Factory{request->selectedClient.newCall(request.newBuilder().tag(Marker::class.java,requestMarker).build())}
                         OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()

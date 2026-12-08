@@ -6,12 +6,13 @@ import android.net.NetworkCapabilities
 import org.json.JSONObject
 
 /** Observe the actual OS default route; no process binding or radio toggles. */
-internal data class PlanSProgressiveNetwork(val transport:String,val validated:Boolean){
+internal data class PlanSProgressiveNetwork(val transport:String,val validated:Boolean,private val routeIdentity:Long?=null){
     fun json()=JSONObject().put("transport",transport).put("validated",validated)
     companion object{
         fun observe(context:Context):PlanSProgressiveNetwork=runCatching{
             val cm=context.getSystemService(ConnectivityManager::class.java)
-            val cap=cm?.getNetworkCapabilities(cm.activeNetwork)
+            val network=cm?.activeNetwork
+            val cap=cm?.getNetworkCapabilities(network)
                 ?:return@runCatching PlanSProgressiveNetwork("UNKNOWN",false)
             val transport=when{
                 cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)->"VPN"
@@ -20,7 +21,7 @@ internal data class PlanSProgressiveNetwork(val transport:String,val validated:B
                 cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)->"ETHERNET"
                 else->"OTHER"
             }
-            PlanSProgressiveNetwork(transport,cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+            PlanSProgressiveNetwork(transport,cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),network?.networkHandle)
         }.getOrDefault(PlanSProgressiveNetwork("UNKNOWN",false))
     }
 }

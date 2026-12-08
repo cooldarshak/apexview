@@ -84,4 +84,27 @@ class SceneAtlasFrameFenceTest {
         assertEquals(1, woke)
         assertTrue(fence.allows(surface, atlas.generation, 300_000, 310_000))
     }
+
+    @Test fun seekOrDecoderResetRetiresSubmissionAndLegacyGenerationCannotBypassAtlas() {
+        val fence = SceneAtlasFrameFence()
+        val atlas = descriptor("archive-grid-1")
+        val surface = Any()
+        fence.install(atlas)
+        assertFalse(fence.current(0))
+        assertFalse(fence.attach(Any(), 0))
+        assertFalse(fence.allows(null, 0, 100_000, 110_000))
+        assertFalse(fence.recordSubmission(null, 0, 110_000))
+        assertTrue(fence.attach(surface, atlas.generation))
+        assertTrue(fence.acknowledgeOutput(surface))
+        fence.codecFrame(atlas.codecFormatId, 1920, 1080, 10, 100_000, 90_000)
+        assertTrue(fence.allows(surface, atlas.generation, 100_000, 110_000))
+        assertTrue(fence.recordSubmission(surface, atlas.generation, 110_000))
+        fence.clearFrames()
+        assertNull(fence.submittedGeneration())
+        assertFalse(fence.recordSubmission(surface, atlas.generation, 110_000))
+        assertFalse(fence.allows(surface, atlas.generation, 100_000, 110_000))
+        fence.codecFrame(atlas.codecFormatId, 1920, 1080, 20, 200_000, 190_000)
+        assertTrue(fence.allows(surface, atlas.generation, 200_000, 210_000))
+        assertTrue(fence.recordSubmission(surface, atlas.generation, 210_000))
+    }
 }

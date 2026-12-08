@@ -890,7 +890,6 @@ class FeedPlayer(
                 steadyFreeTrim.reset()
                 if (reason == Player.DISCONTINUITY_REASON_SEEK ||
                     reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
-                    sceneCodecCorrelation.atlasFence.clearFrames()
                     sceneCodecCorrelation.reset()
                     codecReleaseTiming.resetEpoch()
                     directLifecycle.recovery.resetProgress()
@@ -1051,11 +1050,18 @@ class FeedPlayer(
                 }
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
-                firstFrameRendered = true
                 val archive = archiveVodSession
-                val qualifiedArchiveCallback = archive == null || PlanSTransitionEvidence.archiveFrameMatches(
-                    archive.codecFormatId, player.videoFormat?.id,
+                val expectedFormatId = archive?.codecFormatId ?: installedAtlas?.codecFormatId
+                val qualifiedArchiveCallback = expectedFormatId == null || PlanSTransitionEvidence.archiveFrameMatches(
+                    expectedFormatId, player.videoFormat?.id,
                     eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)
+                if (!qualifiedArchiveCallback) {
+                    // A late callback must not finish the new prepared lease, reset
+                    // fast-start, or make a replacement host appear ready.
+                    playbackEvent("archive-startup-render-unqualified", "generation=$archiveStartupSequence reason=FORMAT_OR_PERIOD_MISMATCH")
+                    return
+                }
+                firstFrameRendered = true
                 if (qualifiedArchiveCallback) {
                     planRFirstFrameSerial++
                     planRFirstFrameAtMs = renderTimeMs

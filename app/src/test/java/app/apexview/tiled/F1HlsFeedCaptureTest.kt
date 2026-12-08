@@ -112,7 +112,8 @@ class F1HlsFeedCaptureTest {
         } finally { capture.reset() }
     }
 
-    private class Network(val files: Map<String, ByteArray>) {
+    private class Network(val files: Map<String, ByteArray>,
+                          val headers: Map<String,List<String>> = emptyMap()) {
         val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
         var beforeOpen: ((DataSpec) -> Unit)? = null
         val factory = DataSource.Factory {
@@ -127,6 +128,7 @@ class F1HlsFeedCaptureTest {
                 }
                 override fun read(buffer: ByteArray, offset: Int, length: Int) = delegate!!.read(buffer, offset, length)
                 override fun getUri(): Uri? = delegate?.uri
+                override fun getResponseHeaders(): Map<String,List<String>> = headers
                 override fun close() { delegate?.close() }
             }
         }
@@ -882,5 +884,34 @@ seg.m4s
             }
         }
         return Network(files)
+    }
+
+    @Test fun speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia() = runBlocking {
+        val net = Network(network(2).files, mapOf("Cache-Control" to listOf("max-age=30")))
+        val cache = FiniteArchiveMetadataReuse()
+        val scope = cache.scope("fixture-agent","fixture-auth","fixture-entitlement")
+        val feed = feeds(2).first()
+        val capture = F1HlsFeedCapture(net.factory,finiteReuse=scope,speculativeMetadata=true)
+        try {
+            assertTrue(capture.warmMetadata(feed,100,540){true})
+            assertTrue(net.requested.any { it.endsWith("init.mp4") })
+            assertFalse(net.requested.any { it.endsWith(".m4s") })
+            assertNotNull(scope.initialization(FiniteArchiveMetadataReuse.InitKey(
+                "https://media.test/f0/init.mp4",0,androidx.media3.common.C.LENGTH_UNSET.toLong())))
+            assertEquals(1L,cache.lookupTotals().getValue("WARMED_INIT_USED"))
+        } finally { capture.reset(); cache.clear() }
+    }
+
+    @Test fun obsoleteWarmupStopsBeforeTheNextRequest() = runBlocking {
+        val net=Network(network(2).files,mapOf("Cache-Control" to listOf("max-age=30")))
+        val cache=FiniteArchiveMetadataReuse()
+        val capture=F1HlsFeedCapture(net.factory,finiteReuse=cache.scope("ua","auth","entitlement"),
+            speculativeMetadata=true)
+        var current=true
+        net.beforeOpen={current=false}
+        try {
+            assertFalse(capture.warmMetadata(feeds(2).first(),100,540){current})
+            assertEquals(1,net.requested.size)
+        } finally { capture.reset(); cache.clear() }
     }
 }

@@ -26,6 +26,8 @@ class CmafHttpReaderTest {
         private val bytes: ByteArray,
         private val reported: Long,
         private val noProgress: Boolean = false,
+        private val finalUri: Uri? = Uri.parse("https://f1.example/segment.m4s"),
+        private val headers: Map<String,List<String>> = emptyMap(),
     ) : DataSource {
         private var cursor = 0
         override fun open(dataSpec: DataSpec): Long {
@@ -40,7 +42,8 @@ class CmafHttpReaderTest {
             cursor += n
             return n
         }
-        override fun getUri(): Uri? = Uri.parse("https://f1.example/segment.m4s")
+        override fun getUri(): Uri? = finalUri
+        override fun getResponseHeaders(): Map<String,List<String>> = headers
         override fun addTransferListener(transferListener: TransferListener) = Unit
         override fun close() = Unit
     }
@@ -322,5 +325,15 @@ class CmafHttpReaderTest {
         assertThrows(PermanentCaptureException::class.java) {
             reader(bytes, C.LENGTH_UNSET.toLong()).read(uri, 20, length = 3)
         }
+    }
+
+    @Test fun cacheFreshnessRequiresObservedExactResponseUri() {
+        fun response(finalUri: Uri?) = CmafHttpReader(DataSource.Factory {
+            BytesSource(byteArrayOf(1,2,3), 3L, finalUri=finalUri,
+                headers=mapOf("Cache-Control" to listOf("max-age=30")))
+        }).read(uri, 16, cacheMetadata=true)
+        org.junit.Assert.assertTrue(response(uri).metadataTtlMs > 0)
+        assertEquals(0L,response(Uri.parse("https://f1.example/redirected.m4s")).metadataTtlMs)
+        assertEquals(0L,response(null).metadataTtlMs)
     }
 }

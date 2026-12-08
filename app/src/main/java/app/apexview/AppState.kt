@@ -2664,6 +2664,11 @@ class AppState(
         private set
     var picker by mutableStateOf<FeedPicker?>(null)
         private set
+    private val pickerWarmupEpoch = java.util.concurrent.atomic.AtomicLong()
+    private val pickerWarmupLane = Mutex()
+    private var pickerWarmupJob: Job? = null
+    private var pickerWarmupCandidate: Channel? = null
+    private var pickerWarmupAttempts = 0
     /** Home's scroll position and each row's, kept while pages come and go. */
     val homeList = LazyListState()
     private val rowStates = mutableMapOf<String, LazyListState>()
@@ -3048,6 +3053,9 @@ class AppState(
 
     private fun signIn(token: String) {
         rollingRouteHint.clear()
+        cancelPickerWarmup()
+        PlanRMediaTransport.authorizationChanged()
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() }
         scope.launch {
             busy = true
             try {
@@ -3095,6 +3103,8 @@ class AppState(
 
     fun signOut() {
         stopAll()
+        PlanRMediaTransport.authorizationChanged()
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() }
         TokenStore.clear(context)
         LoginCookie.clear()
         api = F1TvApi(userAgent, chromeMajor)
@@ -3125,7 +3135,7 @@ class AppState(
 
     /** Returns false when there's nowhere further back to go. */
     fun back(): Boolean = when {
-        picker != null -> { picker = null; true }
+        picker != null -> { closePicker(); true }
         backStack.size > 1 -> { backStack.removeAt(backStack.lastIndex); true }
         browsing && tiles.isNotEmpty() -> { browsing = false; true }
         else -> false
@@ -3493,6 +3503,8 @@ class AppState(
             knownArchiveContentIds -= contentId
             completedLiveTimingContentIds -= contentId
         }
+        cancelPickerWarmup()
+        pickerWarmupAttempts = 0
         val sheet = FeedPicker(contentId, title, isKnownLive)
         titles[contentId] = title
         if (image != null) images[contentId] = image
@@ -3706,7 +3718,78 @@ class AppState(
         )
     }
 
+    private fun cancelPickerWarmup() {
+        pickerWarmupEpoch.incrementAndGet()
+        pickerWarmupJob?.cancel()
+        pickerWarmupJob = null
+        pickerWarmupCandidate = null
+    }
+
+    /** Experimental only until matched device measurements justify promotion.
+     * Warm one explicitly picked alternate from the current offer, never
+     * initiate another PLAY or a decoder. */
+    private fun warmPickedMetadata(sheet: FeedPicker) {
+        val candidate = sheet.selected.lastOrNull()
+        if (candidate == pickerWarmupCandidate) return
+        cancelPickerWarmup()
+        val trial = PlanRProduction.current ?: return
+        if (trial.profile != PlanRProductionProfile.PROGRESSIVE_NATIVE || !PlanRProduction.prefetch ||
+            sheet.live || isTv || !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } ||
+            planRPreparationActive || benchmarkSeekPending || pickerWarmupAttempts >= 2 || candidate == null ||
+            decoderMode != DecoderMode.SINGLE || castingActive || castPlaybackHandedOff) return
+        val owner = benchmarkPlaybackOwner ?: return
+        if (owner.player.totalBufferedDuration < 4_000L || owner.buffering) return
+        val offer = sessions[sheet.contentId] ?: return
+        val stream = runCatching { offer.channelStream(candidate,sheet.contentId) }.getOrNull() ?: return
+        if (stream.licenseUrl != null) return
+        val url = stream.authorizedHlsCandidateUrl ?: stream.url
+        if (ManifestProtocol.fromUrl(url) != ManifestProtocol.HLS || Uri.parse(url).scheme != "https") return
+        val authToken = api.ascendon ?: return
+        val entitlement = api.entitlement ?: return
+        val metadataScope = finiteArchiveMetadataReuse.scope(userAgent,authToken,entitlement)
+        val quality = settings.videoQualityForFeed(stream.profileLabel)
+        val height = quality.targetHeight.takeIf { it > 0 } ?: 540
+        val position = castFramePositionMs
+        val epoch = pickerWarmupEpoch.get()
+        pickerWarmupCandidate = candidate
+        pickerWarmupAttempts++
+        pickerWarmupJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            pickerWarmupLane.withLock {
+                val network = PlanSProgressiveNetwork.observe(context)
+                if (!network.validated || pickerWarmupEpoch.get() != epoch ||
+                    PlanRProduction.current !== trial) return@withLock
+                val headroom = app.apexview.tiled.NativeStitchingDeviceBudget.sample(context) ?: return@withLock
+                if (headroom.lowRam || headroom.lowMemory ||
+                    app.apexview.tiled.NativeStitchingDeviceBudget.observePressure(headroom)) return@withLock
+                val thermal = context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1
+                if (thermal !in 0..2) return@withLock
+                val memory = app.apexview.tiled.SpeculativeMemoryAdmission.process.tryReserve(
+                    8L*1024*1024,app.apexview.tiled.SpeculativeMemoryAdmission.limit(headroom)) ?: return@withLock
+                memory.use {
+                    val start = android.os.SystemClock.elapsedRealtime()
+                    val factory = MediaOriginRecovery.Factory(PlanRMediaTransport.factory(userAgent,
+                        mapOf("ascendontoken" to authToken,"entitlementtoken" to entitlement)))
+                    val capture = app.apexview.tiled.F1HlsFeedCapture(factory,finiteReuse=metadataScope,speculativeMetadata=true)
+                    try {
+                        val warmed = kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                            capture.warmMetadata(F1DashFeedCapture.Feed(stream.profileLabel,url,height),position,height) {
+                                pickerWarmupEpoch.get() == epoch && PlanRProduction.current === trial &&
+                                    PlanSProgressiveNetwork.observe(context) == network
+                            }
+                        }
+                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM result=${if(warmed==true)"VALIDATED_METADATA" else "DECLINED_OR_TIMEOUT"} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.util.Log.i("PitwallPlanS","S03_PICKER_METADATA_WARM result=DECLINED type=${failure.javaClass.simpleName}")
+                    } finally { capture.reset() }
+                }
+            }
+        }
+    }
+
     fun closePicker() {
+        cancelPickerWarmup()
         picker = null
     }
 
@@ -3732,6 +3815,7 @@ class AppState(
             full -> sheet.note = feedLimitNote(selectionLimit)
             else -> sheet.selected.add(channel)
         }
+        warmPickedMetadata(sheet)
     }
 
     /**
@@ -3761,7 +3845,7 @@ class AppState(
                 nativeContext = context)
             if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) {
                 if (isTv) startRealF1DashCapture(sheet.contentId, labels)
-                picker = null
+                closePicker()
                 browsing = false
                 handPlaced = false
                 layoutRequest++
@@ -3775,6 +3859,7 @@ class AppState(
             }
         }
         if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) return
+        cancelPickerWarmup()
         // Silent tiles are swapped first, so the audio stays on the main broadcast.
         val freed = tiles.filter { it.contentId == sheet.contentId && it.channel in sheet.removing }
             .sortedBy { it.audible }
@@ -3788,7 +3873,7 @@ class AppState(
             freed.size == 1 && adds.size == 1 -> switchFeed(freed.single(), adds.single())
             else -> applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)
         }
-        picker = null
+        closePicker()
         browsing = false
     }
 
@@ -9435,6 +9520,7 @@ class AppState(
     private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
     fun stopAll() {
         rollingRouteHint.clear()
+        cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
         playbackWork.cancelOffer()
         cancelControlSeek()
@@ -10032,6 +10118,7 @@ class AppState(
 
     fun seekTo(targetMs: Long) {
         invalidateReplayPreviewWork()
+        cancelPickerWarmup()
         if (googleTimingLoadId != null) {
             googleTimingEpoch++
             googleTimingAckId = null
@@ -10071,9 +10158,21 @@ class AppState(
     // dispatched, not when the 80ms archive coalescer merely accepts it.
     internal var benchmarkSeekDispatch=0L
         private set
+    internal var benchmarkSeekDispatchAtMs = -1L
+        private set
+    internal var benchmarkSeekTargetMs = -1L
+        private set
+    private fun recordBenchmarkSeekDispatch(target: Long) {
+        benchmarkSeekTargetMs = target
+        benchmarkSeekDispatchAtMs = android.os.SystemClock.elapsedRealtime()
+        benchmarkSeekDispatch++
+    }
+    internal fun planRSeekClockMatches(target: Long): Boolean =
+        benchmarkSeekTargetMs == target && PlanSTransitionEvidence.positionMatches(
+            target, castFramePositionMs, android.os.SystemClock.elapsedRealtime() - benchmarkSeekDispatchAtMs)
     internal val benchmarkSeekPending get()=playbackWork.pendingSeek.targetMs!=null
     internal val benchmarkPlaybackOwner get()=protectedCompositionHost?.takeIf{singleDecoderSceneActive||protectedRollingSceneActive}?.feed?:leaderTile()?.feed
-    internal fun planRObservationFields():JSONObject{
+    internal fun planRObservationFields(includeCacheEvidence: Boolean = true):JSONObject{
         val owner=benchmarkPlaybackOwner
         val counters=owner?.player?.videoDecoderCounters
         val format=owner?.player?.videoFormat
@@ -10087,10 +10186,12 @@ class AppState(
         val presentation = if (route == "CLEAR_FINITE") owner?.planSPresentation()?.takeIf {
             installedAtlas?.codecFormatId != null && it.identity.formatId == installedAtlas.codecFormatId
         } else null
-        return JSONObject().put("route",route).put("positionMs",castFramePositionMs)
+        val fields = JSONObject().put("route",route).put("positionMs",castFramePositionMs)
+        if (includeCacheEvidence) fields
             .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
             .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.apexview.tiled.ClearCompositionCertificates.process.lookupTotals()))
+        return fields
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)
@@ -10098,7 +10199,8 @@ class AppState(
             .put("playing",playing).put("live",isLive).put("feedCount",tiles.size)
             .put("map",mapMode.name).put("tower",towerOpen).put("decoderMode",decoderMode.name)
             .put("preparing",planRPreparationActive).put("hostGeneration",planRHostGeneration)
-            .put("seekDispatch",benchmarkSeekDispatch).put("localActiveVideoDecoders",observedActiveVideoDecoders)
+            .put("seekDispatch",benchmarkSeekDispatch).put("seekDispatchAtMs",benchmarkSeekDispatchAtMs)
+            .put("seekDispatchTargetMs",benchmarkSeekTargetMs).put("localActiveVideoDecoders",observedActiveVideoDecoders)
             .put("receiverLoadId",if(castingActive||castPlaybackHandedOff)if(localChosen)localLoadId else googleLoadId else JSONObject.NULL)
             .put("receiverConfirmed",castSceneConfirmed).put("receiverHandedOff",castPlaybackHandedOff)
             .put("buffering",if(castingActive||castPlaybackHandedOff)castRemoteBuffering else owner?.buffering==true)
@@ -10150,8 +10252,27 @@ class AppState(
     }
 
     internal val planRScenarioLayoutReady get()=layoutDone==layoutRequest&&tiles.all{it.hasLayoutSlot}
+    /** Called at action boundaries, not every sample or rendered frame. */
+    internal fun planSVisualEvidence(): PlanSVisualEvidence.Result {
+        if (!planRScenarioLayoutReady || tiles.any { it.layoutMotion?.isActive == true })
+            return PlanSVisualEvidence.Result(PlanSVisualEvidence.Verdict.UNVERIFIED, "LAYOUT_NOT_SETTLED")
+        val composed = singleDecoderSceneActive || protectedRollingSceneActive
+        val owner = benchmarkPlaybackOwner
+        val atlas = owner?.let(::installedAtlasFor)
+        val scene = try { atlas?.let { videoScene(canvasW, canvasH, it) } }
+        catch (_: IllegalArgumentException) {
+            return PlanSVisualEvidence.Result(PlanSVisualEvidence.Verdict.FAIL, "INVALID_SCENE_MAPPING")
+        }
+        return PlanSVisualEvidence.check(canvasW, canvasH, tiles.map {
+            PlanSVisualEvidence.ExpectedWindow(it.id, it.feed.sourceStream.profileLabel, it.x, it.y, it.w, it.h)
+        }, atlas, scene, owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration(), composed)
+    }
+
     internal fun planRScenarioPlaybackReady(expectedCount:Int):Boolean {
         val owner=benchmarkPlaybackOwner?:return false
+        val atlas = installedAtlasFor(owner)
+        if (expectedCount > 1 && (atlas == null ||
+                owner.sceneCodecCorrelation.atlasFence.submittedGeneration() != atlas.generation)) return false
         return !busy&&!planRPreparationActive&&!benchmarkSeekPending&&singleDecoderFailure==null&&
             planRScenarioLayoutReady&&tiles.size==expectedCount&&observedActiveVideoDecoders==1&&
             owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
@@ -10184,7 +10305,7 @@ class AppState(
         val leader=leaderTile()?:return false
         if(planRPreparationActive||castingActive||inPip||externalDisplayActive||isLive||decoderMode!=DecoderMode.SINGLE||tiles.any{it.contentId!=leader.contentId})return false
         if(tiles.size==1){
-            leader.feed.restartForPlanR(targetMs);benchmarkSeekDispatch++;positionMs=targetMs
+            leader.feed.restartForPlanR(targetMs);recordBenchmarkSeekDispatch(targetMs);positionMs=targetMs
         }else{
             seekToNow(targetMs)
             if(!archiveCompositionStarting)startArchiveSingleDecoderComposition(leader.contentId)
@@ -10230,7 +10351,7 @@ class AppState(
                 clock.seekFromControls(targetMs)
                 host.seekBufferedProtectedArchive(targetMs,origin)
                 tiles.filter{it.feed!==host&&it.feed!==clock}.forEach{it.feed.seekFromControls(targetMs)}
-                positionMs=targetMs;benchmarkSeekDispatch++;showChrome();return
+                positionMs=targetMs;recordBenchmarkSeekDispatch(targetMs);showChrome();return
             }
         }
         // Build 694: a seek from 0 to 920734ms during preflight left the
@@ -10271,7 +10392,7 @@ class AppState(
         if(restartRollingComposition||restartPreflightComposition)
             resumeLocalSingleFallback(tiles.toList(),tiles.firstOrNull{it.audible})
         positionMs = target
-        benchmarkSeekDispatch++
+        recordBenchmarkSeekDispatch(target)
         if (restartPreflightComposition) android.util.Log.i("ApexviewSingleDecoder",
             "F1_PREFLIGHT_SEEK_RESTART phase=BEFORE_HANDOFF targetMs=" +
                 target + " content=" + leader.contentId)

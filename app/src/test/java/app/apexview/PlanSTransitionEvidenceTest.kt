@@ -20,4 +20,13 @@ class PlanSTransitionEvidenceTest {
         assertEquals("CODEC_EVENT_POSITION_OUTSIDE_WINDOW",PlanSTransitionEvidence.seekPositionStatus(1000,9000,100))
         assertEquals("CODEC_EVENT_POSITION_CONSISTENT_NOT_PRESENTATION",PlanSTransitionEvidence.seekPositionStatus(1000,1100,100))
     }
+
+    @Test fun positionWindowUsesActualDispatchElapsedNotFixedTenSecondTolerance(){
+        assertTrue(PlanSTransitionEvidence.positionMatches(1000,1200,0))
+        assertFalse(PlanSTransitionEvidence.positionMatches(1000,1300,0))
+        assertFalse(PlanSTransitionEvidence.positionMatches(1000,749,500))
+        assertTrue(PlanSTransitionEvidence.positionMatches(1000,1550,300))
+        assertFalse(PlanSTransitionEvidence.positionMatches(1000,10_000,300))
+        assertFalse(PlanSTransitionEvidence.positionMatches(1000,1000,-1))
+    }
 }

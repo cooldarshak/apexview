@@ -15,8 +15,16 @@ internal object PlanSTransitionEvidence {
     fun seekPositionStatus(targetMs: Long, eventPositionMs: Long, callbackLatencyMs: Long?): String {
         if (callbackLatencyMs == null) return "NO_NEW_CODEC_CALLBACK"
         if (targetMs < 0 || eventPositionMs < 0 || callbackLatencyMs < 0) return "POSITION_UNAVAILABLE"
-        val offset = eventPositionMs - targetMs
-        return if (offset >= -250L && offset <= callbackLatencyMs.coerceAtMost(Long.MAX_VALUE - 250L) + 250L)
+        return if (positionMatches(targetMs, eventPositionMs, callbackLatencyMs))
             "CODEC_EVENT_POSITION_CONSISTENT_NOT_PRESENTATION" else "CODEC_EVENT_POSITION_OUTSIDE_WINDOW"
+    }
+    /** At the diagnostic's fixed 1x rate, a ready clock cannot be many
+     * seconds away from the requested target merely because preparation was
+     * slow. This is a timeline consistency check, not a frame assertion. */
+    fun positionMatches(targetMs: Long, observedMs: Long, elapsedSinceDispatchMs: Long): Boolean {
+        if (targetMs < 0L || observedMs < 0L || elapsedSinceDispatchMs < 0L) return false
+        val offset = observedMs - targetMs
+        return offset >= -250L &&
+            offset <= elapsedSinceDispatchMs.coerceAtMost(Long.MAX_VALUE - 250L) + 250L
     }
 }

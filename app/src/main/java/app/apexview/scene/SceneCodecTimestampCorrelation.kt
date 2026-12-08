@@ -274,6 +274,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
 
     /** A seek, rendition change or EGL epoch must never reuse old PTS mappings. */
     @Synchronized fun reset() {
+        atlasFence.clearFrames()
         epochStartedNs = clockNs()
         presentationGeneration++
         matchedLatchNs.fill(0);matchedPtsUs.fill(0);matchedCallbacksNs.fill(0);matchSequence=0L

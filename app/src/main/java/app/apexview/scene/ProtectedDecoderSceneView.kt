@@ -396,36 +396,36 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             val lifetime = surfaceLifetime.generation()
             val bindingEpoch = outputReadiness.generation()
             gl.post { guarded(lifetime) {
-            if (!outputReadiness.matches(bindingEpoch)) return@guarded
-            renderScene = nextScene
-            if (invalidatedEpoch != null) {
-                renderEpoch = invalidatedEpoch
-                cadenceGate.reset()
-                // New encoded atlas or crop mapping cannot reuse old input pixels.
-                hasFrame = false
-                syncDiscardedAtNs=System.nanoTime()
-                asyncInput?.discard()
-                lastAsyncSubmitted = 0L
-                frameDemand.discardPendingVideo()
-                firstFrameReported = false
-            }
-            if (speedChanged) cadenceGate.reset()
-            if (firstBinding || bindingChanged) {
-                decoderTexture?.let {
-                    applyDecoderBufferSize(it, nextScene.atlasWidth, nextScene.atlasHeight)
+                if (!outputReadiness.matches(bindingEpoch)) return@guarded
+                renderScene = nextScene
+                if (invalidatedEpoch != null) {
+                    renderEpoch = invalidatedEpoch
+                    cadenceGate.reset()
+                    // New encoded atlas or crop mapping cannot reuse old input pixels.
+                    hasFrame = false
+                    syncDiscardedAtNs=System.nanoTime()
+                    asyncInput?.discard()
+                    lastAsyncSubmitted = 0L
+                    frameDemand.discardPendingVideo()
+                    firstFrameReported = false
                 }
-            }
-            if (invalidatedEpoch != null && outputReadiness.prepareInput(bindingEpoch)) {
-                // Attach on Media3's application looper, after the consumer
-                // invalidation. A newer bind/surface cancels this admission.
-                post {
-                    if (outputReadiness.matches(bindingEpoch))
-                        input?.let { attachDecoderInput(it, inputGeneration) }
+                if (speedChanged) cadenceGate.reset()
+                if (firstBinding || bindingChanged) {
+                    decoderTexture?.let {
+                        applyDecoderBufferSize(it, nextScene.atlasWidth, nextScene.atlasHeight)
+                    }
                 }
-            }
-            recordGraphicsOwner()
-            frameRateOutput?.let(::updateFrameRateHint)
-            scheduleVideoFrame()
+                if (invalidatedEpoch != null && outputReadiness.prepareInput(bindingEpoch)) {
+                    // Attach on Media3's application looper, after the consumer
+                    // invalidation. A newer bind/surface cancels this admission.
+                    post {
+                        if (outputReadiness.matches(bindingEpoch))
+                            input?.let { attachDecoderInput(it, inputGeneration) }
+                    }
+                }
+                recordGraphicsOwner()
+                frameRateOutput?.let(::updateFrameRateHint)
+                scheduleVideoFrame()
             } }
         }
     }
@@ -915,12 +915,11 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             swapEndedNs - swapStartedNs, newAsyncVideo, submittedVideo)
     }
 
-    private fun atlasCurrent(model: VideoScene): Boolean = model.atlasGeneration == 0L ||
-        codecCorrelation?.atlasFence?.current(model.atlasGeneration) == true
+    private fun atlasCurrent(model: VideoScene): Boolean = codecCorrelation?.atlasFence?.current(model.atlasGeneration) ?: (model.atlasGeneration == 0L)
 
     private fun atlasSampleAllowed(model: VideoScene, timestampNs: Long, latchNs: Long): Boolean =
-        model.atlasGeneration == 0L || codecCorrelation?.atlasFence?.allows(input,
-            model.atlasGeneration, timestampNs, latchNs) == true
+        codecCorrelation?.atlasFence?.allows(input, model.atlasGeneration, timestampNs, latchNs)
+            ?: (model.atlasGeneration == 0L)
 
     private fun drawVideoGl(model: VideoScene) {
         GLES20.glUseProgram(program)

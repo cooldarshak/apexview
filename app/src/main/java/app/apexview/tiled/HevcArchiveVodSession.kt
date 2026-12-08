@@ -987,7 +987,7 @@ internal class HevcArchiveVodSession(
                 evidence?.read(android.os.SystemClock.elapsedRealtime())
                 diagnosticRun?.read(faultScope)
                 if(app.apexview.DiagnosticLogs.recording)android.util.Log.i("PitwallPlanS",
-                    "S37_LOCAL_MEDIA3_EARLY_READ atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch scope=DATASOURCE_BYTES_BEFORE_PARENT_NOT_SCANOUT")
+                    "S37_LOCAL_MEDIA3_EARLY_READ atlasSession=$atlasDiagnosticSession segment=$number epoch=$epoch scope=DATASOURCE_BYTES_BEFORE_LOCAL_PARENT_VALIDATION_NOT_SCANOUT")
             },
             retryProofs=localProgressiveRetries.take(number,epoch),
             saveRetry={proofs->
@@ -1244,6 +1244,7 @@ internal class HevcArchiveVodSession(
                 val earlyReader=localProgressive.get()?.takeIf{it.number==number&&it.epoch==epoch}
                 val capture=networkCapture
                 if(earlyReader!=null && capture!=null){
+                    val proof=coldFrameProof?.takeIf{it.epoch==epoch && it.number==number}
                     val scale=validatedInitializations.first().tracks.single().timescale?:0L
                     val offeredStep=if(scale>0L && capture.rate.first>0){
                         val numerator=Math.multiplyExact(scale,capture.rate.second.toLong())
@@ -1255,12 +1256,11 @@ internal class HevcArchiveVodSession(
                         }
                     }
                     if(timeline!=null)capture.enableEarlyDelivery(timeline.first,timeline.second,offeredStep,
-                        earlyReader::canOffer,
+                        earlyReader::canOffer,received={at->proof?.evidence?.received(at)},
                         faultScope=app.apexview.PlanSProgressiveFault.Scope(atlasDiagnosticSession,number,epoch)){
                             ordinal,unit,_,_->earlyReader.offer(ordinal,unit)
                         }
                     else if(coldPrepared.get()===earlyReader && scale>0 && offeredStep>0){
-                        val proof=coldFrameProof?.takeIf{it.epoch==epoch && it.number==number}
                         capture.enableEarlyDelivery(-1L,scaleUs(groups[number].durationUs,scale),offeredStep,
                             earlyReader::canOffer,received={at->proof?.evidence?.received(at)}){ordinal,unit,clock,init->
                             earlyReader.offer(ordinal,unit){
@@ -1808,7 +1808,7 @@ internal class HevcArchiveVodSession(
                 // Cache bytes enter the progressive owner only after normal
                 // independent source inspection, and never count as a read.
                 if(cachedSource!=null)progressiveFeed?.cached(bytes)
-                if(reuseKey!=null&&cacheTicket!=null&&response!=null&&response.metadataTtlMs>0L&&
+                if(reuseKey!=null&&cacheTicket!=null&&response!=null&&response.uri==uri&&response.metadataTtlMs>0L&&
                     report.tracks.none{it.encrypted}&&!f.sampleEncryptionBoxPresent&&
                     !f.sampleAuxiliarySizesPresent&&!f.sampleAuxiliaryOffsetsPresent&&
                     !f.sampleGroupEncryptionPresent&&f.timingComplete&&

@@ -18,7 +18,11 @@ internal class ProgressiveFirstFrameEvidence(
     @Synchronized fun validated(){validated=true;emit()}
     private fun emit(){
         if(emitted || !validated || earlyRead<0 || parentReceived<0 || rendered<0)return
+        // A stale render event from before the read is neither an early
+        // nor a late render of this resource. Do not promote it to a
+        // measured late callback just because the parent later validated.
+        if (rendered < earlyRead) { rendered = -1L; return }
         emitted=true
-        publish(earlyRead,parentReceived,rendered,earlyRead<=rendered && rendered<parentReceived)
+        publish(earlyRead,parentReceived,rendered,rendered<parentReceived)
     }
 }

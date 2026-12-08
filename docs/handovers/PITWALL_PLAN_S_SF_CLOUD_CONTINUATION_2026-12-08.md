@@ -1,0 +1,88 @@
+# Plan S / SF cloud continuation — 2026-12-08 IST
+
+Base: `2576deb9b4d08c0bccd134b68622e276e53897e3` on `feature/architecture-g-rust-stitching`, fast-forwarded from the cloud's older checkout. Canonical requirements and the eleven screenshot priorities remain in the [continuation handover](PITWALL_PLAN_S_SF_CONTINUATION_HANDOVER_2026-12-08.md) and its original appendices. There are **38 S requirements and 29 SF requirements**, not 38 SF requirements. Do not combine overlapping IDs or treat a test suite's COMPLETE field as a pass.
+
+Prior CI: run #1130 failed its final repair-mode gate on `5ff45803`; #1131 on `629da5eb` failed `:app:lintDebug` due to `SuspiciousIndentation` in ProtectedDecoderSceneView, verified directly in job 147212126846. This batch corrects the indentation without a lint suppression. No production protocol promotion, DRM/auth relaxation, JVM stitching fallback or extra decoder is authorized.
+
+## Source disposition by requirement
+
+Statuses: **I** = source implementation recorded as completed in the inherited plan; **A** = additional implementation/evidence source in this batch but one or more source/runtime obligations still open; **P** = inherited partial work/preservation, no new completion claim; **O** = open. Automated checks and physical acceptance are separate. These dispositions conservatively do not advance an item solely because a related helper compiled.
+
+| SF | Source disposition and outstanding acceptance |
+|---|---|
+| 01 | I — existing geometry fix and prior #1130 targeted tests; physical single-feed sizing remains. |
+| 02 | I — installed observable atlas descriptor; exact same-player physical transition remains. |
+| 03 | I/A — inherited generation contract plus unified reset, stale frame and submission fences; actual codec/surface qualification remains. |
+| 04 | A — retire stale submissions on seek/decoder reset and reject generation zero with a real atlas; physical rapid late callbacks and device behavior remain. |
+| 05 | A — complete directed 1–8 count sweep, same-count substitutions, 1/4/8 quality actions; distinct pixels, equal-count reorder and actual audio/CC continuity remain. |
+| 06 | P — existing layout and intentional overlap preserved; metadata checker permits overlap; named/Snap/DPAD/Cast physical parity remains. |
+| 07 | P — typed native packaging decline reasons inherited; actual authorized prefix rejection still needs a trace. |
+| 08 | A — correct cold upstream-receipt and render-order attribution; real pre-parent callback and actual presentation remain unproven. |
+| 09 | P — exact prepared lease / eligible independent part delivery inherited; actual full-parent latency and retry need qualification. |
+| 10 | P — static MPD/lease transfer and startup stage timing inherited; measured post-install improvement still open. |
+| 11 | P — native-owned leases, bounds and budget inherited; matched Java/native/graphics allocation peaks remain. |
+| 12 | P — queue/latch timing and UI evidence inherited; actual BufferQueue/stall attribution remains. |
+| 13 | A — separate geometry, codec submission, physical verdicts and full directed count runner; real pixel correctness per transition remains. |
+| 14 | A — actual dispatch/parent receipt, verdicts, retry and non-scanout scopes; continuous/physical traces remain. |
+| 15 | P — host/native/build and fixture validation can run in cloud; required phone, TV, casts, entitlement and actual protected/rolling routes remain. |
+| 16 | P — earlier replay publication optimization and thread diagnostics inherited; real long-stall attribution remains. |
+| 17 | P — latest inherited replay timing reuse; actual cache restore/timing parity remains. |
+| 18 | O — capture-compatible TextureView/SurfaceView matched comparison requires device traces. |
+| 19 | P — existing bounded ingress and EGL fence plus reset hardening; real queue/latch/retirement remains. |
+| 20 | P — existing owner bounds and graphics telemetry; real post-transition memory reclamation remains. |
+| 21 | A — avoid 250ms cache inventory allocation, exact warmup scope; real allocation hot spots and media-copy reduction remain. |
+| 22 | A — off-main ART cumulative samples; pause distribution and GC improvement remain. |
+| 23 | P — queue fairness improvement (S-36), real CPU scheduling traces remain. |
+| 24 | P — inherited hidden HUD clock and replay optimizations; actual motion/P1 order/map label parity and CPU improvement remain. |
+| 25 | O — actual 60/120 Hz comparison requires phone/TV. |
+| 26 | O — device thermal/power qualification at unchanged quality remains. |
+| 27 | A — bound cache snapshot and ART collection rate, preserve critical action evidence; paired on/off cost remains. |
+| 28 | P — EGL correlation is not physical scanout; exact FrameTimeline/physical proof remains. |
+| 29 | A — report gate rejects missing directed coverage, fallback, retry and early evidence; paired CPU/graphics/PSS/GC/frame/action metrics, no release qualification without actual physical evidence. |
+
+| S | Source disposition and outstanding acceptance |
+|---|---|
+| 01 | A — scope ordinary and experimental transport pools to authorization and actual default-network identity; measure reuse/handshakes. |
+| 02 | P — hold existing selection, actual negotiated protocol separate; comparable HTTP1/2/3 trials remain. |
+| 03 | A — opt-in metadata warmup of existing authorized alternate only, no new PLAY, current network/epoch and bounded admission; native DNS/TLS/QUIC warm benefit remains. |
+| 04 | A — explicitly picked finite clear metadata/init preparation, exact URI freshness fences; runtime eligible hit benefit remains. |
+| 05 | A — one serial warm lane, two attempts per picker, cancellation and first-use/discard metrics; preset/position prediction and actual waste remain. |
+| 06 | A — typed prefix decline inherited plus ordered receipt/render evidence; real overlap remains. |
+| 07 | A — independent eligible parts and exact retry inherited; actual early callback proof remains. |
+| 08 | P — native lease-to-Media3 inherited; matched copy and ownership trace remains. |
+| 09 | P — direct native append/storage inherited; quantify remaining full-parent/Java copies. |
+| 10 | P — bounded native arenas/reuse inherited; device capacity and lifecycle remains. |
+| 11 | A — reset/stale-format fencing, one-decoder scope unchanged; moving frame transition/reuse physical proof remains. |
+| 12 | O — actual direct-path Media3 preload benefit without another decoder/duplicate archive work still open. |
+| 13 | P — audio, CC and video independent preflight inherited; failure and timing evidence remains. |
+| 14 | P — existing slow-source order; deadline/delivery comparisons remain. |
+| 15 | P — AUTO buffer policy retained, manual quality unchanged; runtime matched behavior remains. |
+| 16 | A — stale callbacks cannot retire fresh handoff, generation reset; last old moving/new correct picture gap remains. |
+| 17 | A — exact final-URI freshness and authorization-scoped metadata warmup; real certificate/config/epoch proof remains. |
+| 18 | A — network/account retirement, exact scoped observations; actual recovery and cancellation measurements remain. |
+| 19 | P — existing resource/allocator reuse, exact submission reset; sustained retirement evidence remains. |
+| 20 | A — actual seek dispatch timestamp, codec and EGL vs physical distinction; old moving frame/spinner/scanout correlation remains. |
+| 21 | A — elapsed 1x clock consistency instead of fixed 10s seek tolerance; exact source/media/physical seek continuity remains. |
+| 22 | P — independent mobile/TV budgets retained; actual low-RAM TV device evidence remains. |
+| 23 | P — retain authorized entitlement/Widevine/capture policy; physical lifecycle remains. |
+| 24 | A — detect network identity changes within same transport; controlled and natural poor-network testing remains. |
+| 25 | P — exact pinned two-phase finite lease inherited; no network while frozen and target latency need device evidence. |
+| 26 | P — existing static MPD/prepared lease path; attribute remaining post-install delay. |
+| 27 | A — exact metadata/init/fragment scope and bounded preparatory cache; 4/8 feed reuse/quality measurements remain. |
+| 28 | P — existing strict range validation/backoff; actual range benefit remains. |
+| 29 | A — exact dispatch, per-action geometry/readiness verdicts, no physical claim from callback; physical timing remains. |
+| 30 | P — adaptive finite foreground lanes retained; matched 8-feed queue time remains. |
+| 31 | P — existing pacing/queue/fence plus stale submission reset; actual 60/120 Hz deadline evidence remains. |
+| 32 | P — prior replay timing work; real scheduler/main-thread attributable 700ms stalls remain. |
+| 33 | P — prior HUD hidden clock and replay work; matched CPU/motion/geometry remains. |
+| 34 | A — lifetime warmup-use/discard and cache counters at bounded diagnostic intervals; measured cache benefits remain. |
+| 35 | P — bounded native/graphics owners; sustained 8-feed PSS reduction remains. |
+| 36 | A — explicit FIFO admission tickets prevent bypass of waiting groups; cancellation and deadline tests; real pressure/priority evidence remains. |
+| 37 | P — passive HLS/parts/RAP capability counts inherited; actual authorized offer qualification remains. |
+| 38 | O — physical Samsung phone, low-RAM TCL TV, both cast paths, protected/live/replay and all feature acceptance remain. |
+
+## Cloud verification
+
+Local development only, using the existing SDK/JDK/Gradle setup. Native Rust pin 1.91.1, NDK 28.2.13676358, cargo-ndk 4.1.2, pinned Kvazaar commit `c997f08c805bd7ec82233654e417e06fe7c83cba`. No release signing credentials used. A locally signed debug APK does not update a persistent-CI-signed app. See central ledger for exact test outcomes after validation. No proprietary app code, keys, captured protected pixels, unauthorized endpoint probing or release package supplied.
+
+**Executed cloud evidence:** 1,563 default SDK36 JVM tests passed (2 skipped initially), then 66 focused tests passed with baked transport fixtures and explicit SDK33/34 tests enabled; 1,629 distinct JVM tests passed across both runs. Android lint and instrumentation source compile succeeded. Full Python host suite 551/551, Rust host library 138/138, Cast JS tests and generated HEVC/baked transport fixture verification passed. All four Android Rust ABI libraries built; ELF build IDs and 16KiB alignment checked. Physical tests and actual emulator instrumentation remain unexecuted. See the central performance ledger for commands and scope.

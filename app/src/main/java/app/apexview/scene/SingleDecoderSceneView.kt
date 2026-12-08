@@ -1217,12 +1217,11 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         return DrawTiming(swapStarted - drawStarted, swapCompleted - swapStarted, newAsyncVideo)
     }
 
-    private fun atlasCurrent(model: VideoScene): Boolean = model.atlasGeneration == 0L ||
-        codecCorrelation?.atlasFence?.current(model.atlasGeneration) == true
+    private fun atlasCurrent(model: VideoScene): Boolean = codecCorrelation?.atlasFence?.current(model.atlasGeneration) ?: (model.atlasGeneration == 0L)
 
     private fun atlasSampleAllowed(model: VideoScene, timestampNs: Long, latchNs: Long): Boolean =
-        model.atlasGeneration == 0L || codecCorrelation?.atlasFence?.allows(input,
-            model.atlasGeneration, timestampNs, latchNs) == true
+        codecCorrelation?.atlasFence?.allows(input, model.atlasGeneration, timestampNs, latchNs)
+            ?: (model.atlasGeneration == 0L)
 
     private fun drawVideoGl(model: VideoScene) {
         GLES20.glUseProgram(program)
