@@ -1748,7 +1748,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("if: always() && !cancelled()", workflow)
         # Existing release/legacy runs cancel superseded runs; distinct Plan I
         # evidence stages must not cancel a still useful earlier run.
-        self.assertIn("cancel-in-progress: ${{ (!inputs.plan_i_phase || inputs.plan_i_phase == 'none') }}", workflow)
+        self.assertIn("cancel-in-progress: ${{ inputs.plan_i_phase == '' || inputs.plan_i_phase == 'none' }}", workflow)
         self.assertIn("format('plan-i-{0}', inputs.plan_i_phase)",workflow)
         legacy = "github.ref != 'refs/heads/feature/architecture-g-rust-stitching'"
         self.assertIn("if: " + legacy + " && success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'", build)
