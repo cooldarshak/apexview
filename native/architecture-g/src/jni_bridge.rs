@@ -242,6 +242,22 @@ pub extern "system" fn Java_app_apexview_tiled_NativeStitchingEngine_nativeAcqui
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong)->jlong {
     guarded(||engine_call(handle,|e|e.acquire(token)))
 }
+// Clone only the completion state while the registry is locked. The
+// worker and close/seek can progress while JNI waits; no bridge pointer
+// or Session reference escapes the registry guard.
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeStitchingEngine_nativeAwait(
+    _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,wait_ms:jlong)->jlong {
+    guarded(||{
+        let Ok(wait)=u64::try_from(wait_ms) else{return i64::from(INVALID);};
+        let waiter={
+            let registry=registry().lock().expect("engine registry");
+            let Some(session)=registry.active.as_ref().filter(|s|s.id==handle) else{return STALE;};
+            session.engine.completion_waiter()
+        };
+        waiter.await_result(token,wait)
+    })
+}
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_tiled_NativeStitchingEngine_nativeCopy(
     mut env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,offset:jint,
@@ -1002,11 +1018,139 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeSamplePositio
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
 
+// Immutable exact histories retain shared native backing. Java's scoped
+// PositionSampler retains the original owner graph until binding retirement,
+// so compact registry accounting remains authoritative.
+struct BoundDriver {
+    times: CompactHistory,
+    points: Arc<CompactCoordinates>,
+    time_cache: [(usize,i64);6],
+    point_cache: [(usize,(f32,f32));2],
+    time_next:usize,
+    point_next:usize,
+}
+impl BoundDriver {
+    fn sample(&mut self,now:i64,cursor:&mut PositionCursor)->Option<Option<(f32,f32)>>{
+        let count=self.times.len();
+        let times=&self.times;
+        let points=&self.points;
+        let time_cache=&mut self.time_cache;
+        let point_cache=&mut self.point_cache;
+        let time_next=&mut self.time_next;
+        let point_next=&mut self.point_next;
+        hot_path::position_at(count,now,cursor,|index|{
+            if let Some((_,v))=time_cache.iter().find(|(i,_)|*i==index){return Some(*v);}
+            let v=times.at(index)?;
+            time_cache[*time_next]=(index,v);
+            *time_next=(*time_next+1)%time_cache.len();
+            Some(v)
+        },|index|{
+            if let Some((_,v))=point_cache.iter().find(|(i,_)|*i==index){return Some(*v);}
+            let v=points.at(index)?;
+            point_cache[*point_next]=(index,v);
+            *point_next=(*point_next+1)%point_cache.len();
+            Some(v)
+        })
+    }
+}
+type PositionBinding=Arc<Mutex<Vec<BoundDriver>>>;
+#[derive(Default)]
+struct PositionBindings { serial:i64, owners:HashMap<i64,PositionBinding> }
+static POSITION_BINDINGS:OnceLock<Mutex<PositionBindings>>=OnceLock::new();
+fn position_bindings()->&'static Mutex<PositionBindings>{
+    POSITION_BINDINGS.get_or_init(||Mutex::new(PositionBindings::default()))
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeBindPositionSampler(
+    env:JNIEnv<'_>,_class:JClass<'_>,times:JLongArray<'_>,points:JLongArray<'_>,counts:JIntArray<'_>)->jlong {
+    catch_unwind(AssertUnwindSafe(||->Option<i64>{
+        let n=usize::try_from(env.get_array_length(&counts).ok()?).ok()?;
+        if n==0 || n>MAX_DRIVERS || env.get_array_length(&times).ok()? as usize!=n ||
+            env.get_array_length(&points).ok()? as usize!=n{return None;}
+        let mut t=[0i64;MAX_DRIVERS];let mut p=[0i64;MAX_DRIVERS];let mut sizes=[0i32;MAX_DRIVERS];
+        env.get_long_array_region(&times,0,&mut t[..n]).ok()?;
+        env.get_long_array_region(&points,0,&mut p[..n]).ok()?;
+        env.get_int_array_region(&counts,0,&mut sizes[..n]).ok()?;
+        let mut drivers=Vec::new();drivers.try_reserve_exact(n).ok()?;
+        {
+            let registry=compact_registry().lock().ok()?;
+            for i in 0..n {
+                let count=usize::try_from(sizes[i]).ok()?;
+                let time=if let Some(packet)=registry.entries.get(&t[i]){
+                    CompactHistory::Direct(packet.clone())
+                }else{CompactHistory::Window(registry.windows.get(&t[i])?.clone())};
+                let point=registry.positions.get(&p[i])?.clone();
+                if count>MAX_HISTORY || time.len()!=count || point.len()!=count{return None;}
+                drivers.push(BoundDriver{times:time,points:point,time_cache:[(usize::MAX,0);6],
+                    point_cache:[(usize::MAX,(0.0,0.0));2],time_next:0,point_next:0});
+            }
+        }
+        let mut bindings=position_bindings().lock().ok()?;
+        // Bounded optional fast path. The ordinary mixed sampler is the
+        // correctness fallback at capacity; no extra copy of the histories.
+        if bindings.owners.len()>=64{return None;}
+        let token=bindings.serial.checked_add(1)?;
+        bindings.owners.try_reserve(1).ok()?;
+        bindings.owners.insert(token,Arc::new(Mutex::new(drivers)));
+        bindings.serial=token;
+        Some(token)
+    })).ok().flatten().unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeSampleBoundPositions(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,now:jlong,state:JLongArray<'_>,
+    xy:JFloatArray<'_>,active:JIntArray<'_>)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let binding=position_bindings().lock().ok()?.owners.get(&handle)?.clone();
+        let mut drivers=binding.lock().ok()?;
+        let n=drivers.len();
+        if env.get_array_length(&state).ok()? as usize!=3*n ||
+           env.get_array_length(&xy).ok()? as usize!=2*n ||
+           env.get_array_length(&active).ok()? as usize!=n{return None;}
+        let mut cursors=[0i64;3*MAX_DRIVERS];
+        let mut coords=[0f32;2*MAX_DRIVERS];let mut visible=[0i32;MAX_DRIVERS];
+        env.get_long_array_region(&state,0,&mut cursors[..3*n]).ok()?;
+        for (i,driver) in drivers.iter_mut().enumerate(){
+            let mut cursor=PositionCursor{lower:i32::try_from(cursors[3*i]).ok()?,
+                previous:cursors[3*i+1],seeks:cursors[3*i+2]};
+            if let Some((x,y))=driver.sample(now,&mut cursor)? {
+                if !x.is_finite()||!y.is_finite(){return None;}
+                coords[2*i]=x;coords[2*i+1]=y;visible[i]=1;
+            }
+            cursors[3*i]=cursor.lower as i64;cursors[3*i+1]=cursor.previous;cursors[3*i+2]=cursor.seeks;
+        }
+        env.set_long_array_region(&state,0,&cursors[..3*n]).ok()?;
+        env.set_float_array_region(&xy,0,&coords[..2*n]).ok()?;
+        env.set_int_array_region(&active,0,&visible[..n]).ok()?;Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeReleasePositionSampler(
+    _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong){
+    let _=catch_unwind(AssertUnwindSafe(||{
+        if let Ok(mut bindings)=position_bindings().lock(){bindings.owners.remove(&handle);}
+    }));
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeFloorIndices(
-    mut env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
+    env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
     counts:JIntArray<'_>,compact:JLongArray<'_>,now:jlong,indices:JIntArray<'_>,
 )->jint{
+    floor_indices(env,times,counts,compact,now,indices,None)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeFloorIndicesWithWindow(
+    env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
+    counts:JIntArray<'_>,compact:JLongArray<'_>,now:jlong,indices:JIntArray<'_>,validity:JLongArray<'_>,
+)->jint{
+    floor_indices(env,times,counts,compact,now,indices,Some(validity))
+}
+
+fn floor_indices(mut env:JNIEnv<'_>,times:JObjectArray<'_>,counts:JIntArray<'_>,
+    compact:JLongArray<'_>,now:jlong,indices:JIntArray<'_>,validity:Option<JLongArray<'_>>)->jint {
     // Each driver can contribute lap state, tyre, lap count, speed and gear.
     const MAX_FLOOR_HISTORIES: usize = 5 * MAX_DRIVERS + 1;
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1015,6 +1159,11 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeFloorIndices(
             env.get_array_length(&indices).ok()? as usize!=n{return None;}
         let mut sizes=[0i32;MAX_FLOOR_HISTORIES];let mut out=[-1i32;MAX_FLOOR_HISTORIES];
         let mut handles=[0i64;MAX_FLOOR_HISTORIES];
+        let mut low=i64::MIN;
+        let mut high:Option<i64>=None;
+        if let Some(v)=validity.as_ref() {
+            if env.get_array_length(v).ok()? !=3{return None;}
+        }
         if !compact.is_null() {
             if env.get_array_length(&compact).ok()? as usize != n { return None; }
             env.get_long_array_region(&compact,0,&mut handles[..n]).ok()?;
@@ -1036,7 +1185,26 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeFloorIndices(
                         Some(())
                     } else { env.get_long_array_region(&ts, start as i32, out).ok() }
                 }))?;
+            if validity.is_some(){
+                let mut at=|index:usize|->Option<i64>{
+                    if let Some(ref packet)=packed {packet.at(index)}
+                    else {
+                        let mut value=[0i64;1];
+                        env.get_long_array_region(&ts,index as i32,&mut value).ok()?;
+                        Some(value[0])
+                    }
+                };
+                if out[i]>=0 {low=low.max(at(out[i] as usize)?);}
+                let next=(out[i]+1) as usize;
+                if next<count {
+                    let upper=at(next)?;
+                    high=Some(high.map_or(upper,|h|h.min(upper)));
+                }
+            }
             env.delete_local_ref(ts).ok()?;
+        }
+        if let Some(v)=validity.as_ref(){
+            env.set_long_array_region(v,0,&[low,high.unwrap_or(i64::MAX),i64::from(high.is_none())]).ok()?;
         }
         env.set_int_array_region(&indices,0,&out[..n]).ok()?;Some(())
     }));
@@ -1578,6 +1746,9 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresen
     const UNSUPPORTED:i64=-4;
     const FAILED:i64=-3;
     const PRESENT:i32=0x343A;
+    fn typed_error(error:i32,otherwise:i64)->i64{
+        if error==0x3000 {otherwise} else {-(0x10000+i64::from(error))}
+    }
     type Handle=*mut std::ffi::c_void;
     type Supported=unsafe extern "C" fn(Handle,Handle,i32)->u32;
     type Next=unsafe extern "C" fn(Handle,Handle,*mut u64)->u32;
@@ -1594,14 +1765,14 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresen
                 if eglGetProcAddress(c"eglGetNextFrameIdANDROID".as_ptr()).is_none()||
                     eglGetProcAddress(c"eglGetFrameTimestampsANDROID".as_ptr()).is_none(){return UNSUPPORTED;}
                 let call:Supported=std::mem::transmute(s);
-                if call(display,surface,PRESENT)!=0 {1} else {eglGetError();UNSUPPORTED}
+                if call(display,surface,PRESENT)!=0 {1} else {typed_error(eglGetError(),UNSUPPORTED)}
             }
             1=>{
                 let Some(s)=eglGetProcAddress(c"eglGetNextFrameIdANDROID".as_ptr()) else{return UNSUPPORTED;};
                 let call:Next=std::mem::transmute(s);
                 let mut id=0u64;
                 if call(display,surface,&mut id)!=0 {i64::try_from(id).unwrap_or(FAILED)}
-                else {eglGetError();FAILED}
+                else {typed_error(eglGetError(),FAILED)}
             }
             2 if frame_id>=0=>{
                 let Some(s)=eglGetProcAddress(c"eglGetFrameTimestampsANDROID".as_ptr()) else{return UNSUPPORTED;};
@@ -1609,7 +1780,7 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresen
                 let mut value=-1i64;
                 if call(display,surface,frame_id as u64,1,&PRESENT,&mut value)!=0 {
                     if value>=0||value==-1||value==-2 {value} else {FAILED}
-                } else {eglGetError();FAILED}
+                } else {typed_error(eglGetError(),FAILED)}
             }
             _=>FAILED,
         }

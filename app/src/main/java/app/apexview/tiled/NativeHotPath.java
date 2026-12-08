@@ -59,6 +59,68 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
 
+    /** Exact common floor validity: [inclusive lower, exclusive upper,
+     * upperAbsent]. An actual Long.MAX_VALUE timestamp is not an absent upper.
+     * Indices and validity are valid only on a successful return. */
+    public static boolean floorIndicesWithCompactWindow(long[][] times, int[] counts,
+            long[] handles, long now, int[] indices, long[] validity) {
+        if (!available() || validity.length != 3) return false;
+        try { return nativeFloorIndicesWithWindow(times,counts,handles,now,indices,validity)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+
+    /** Scoped native binding for fully packed immutable position histories.
+     * The retaining graph MUST contain the original CompactTimes and
+     * CompactCoordinates owners, not this sampler or a mutable UI owner. */
+    public static final class PositionSampler implements AutoCloseable {
+        private long handle;
+        private CompactRef ref;
+        private PositionSampler(long handle) { this.handle=handle; }
+        public synchronized boolean sample(long now,long[] state,float[] xy,int[] active) {
+            if (handle==0) return false;
+            try { return nativeSampleBoundPositions(handle,now,state,xy,active)==1; }
+            catch (LinkageError | RuntimeException failed) { return false; }
+            finally { Reference.reachabilityFence(this); }
+        }
+        @Override public synchronized void close() {
+            if(handle==0)return;
+            long token=handle;handle=0;
+            try { nativeReleasePositionSampler(token); }
+            catch (LinkageError | RuntimeException ignored) {}
+            finally {
+                if(ref!=null){
+                    compactRefs.remove(ref);ref.retained=null;ref.clear();ref=null;
+                }
+            }
+        }
+    }
+    public static PositionSampler bindPositionSampler(long[] timesHandles,long[] coordinateHandles,
+            int[] counts,Object owner) {
+        if(owner==null||!available())return null;
+        long handle=0;boolean registered=false;
+        try {
+            handle=nativeBindPositionSampler(timesHandles,coordinateHandles,counts);
+            if(handle<=0)return null;
+            PositionSampler sampler=new PositionSampler(handle);
+            ensureCompactReaper();
+            sampler.ref=new CompactRef(sampler,handle,owner,true);
+            compactRefs.add(sampler.ref);
+            registered=true;
+            return sampler;
+        }catch(LinkageError | RuntimeException failed){return null;}
+        finally {
+            if(!registered&&handle>0) {
+                try { nativeReleasePositionSampler(handle); }
+                catch(LinkageError|RuntimeException ignored){}
+            }
+            Reference.reachabilityFence(owner);
+        }
+    }
+    private static native long nativeBindPositionSampler(long[] times,long[] coordinates,int[] counts);
+    private static native int nativeSampleBoundPositions(long handle,long now,long[] state,float[] xy,int[] active);
+    private static native void nativeReleasePositionSampler(long handle);
+    private static native int nativeFloorIndicesWithWindow(long[][] times,int[] counts,long[] handles,long now,int[] indices,long[] validity);
+
     /** Immutable view of Rust-owned memory. No raw buffer escapes this holder.
      * The reference queue retires only the final shared owner, not an individual
      * map/tower sampler or a previous replay publication. */
@@ -100,13 +162,18 @@ public final class NativeHotPath {
     private static boolean compactReaperStarted;
     private static final class CompactRef extends PhantomReference<Object> {
         final long token;
+        final boolean positionBinding;
         // Keep direct parent owners reachable until native window retirement,
         // not merely until its Java referent is enqueued. Registry bytes thus
         // cannot stop accounting a backing while an alias still owns it.
         Object retained;
         CompactRef(Object value, long handle) { this(value, handle, null); }
         CompactRef(Object value, long handle, Object retained) {
+            this(value,handle,retained,false);
+        }
+        CompactRef(Object value,long handle,Object retained,boolean positionBinding) {
             super(value, compactQueue); token = handle; this.retained = retained;
+            this.positionBinding=positionBinding;
         }
     }
     private static synchronized void ensureCompactReaper() {
@@ -115,7 +182,7 @@ public final class NativeHotPath {
             for (;;) {
                 try {
                     CompactRef ref = (CompactRef) compactQueue.remove();
-                    try { nativeReleaseCompactTimes(ref.token); }
+                    try { if(ref.positionBinding) nativeReleasePositionSampler(ref.token); else nativeReleaseCompactTimes(ref.token); }
                     catch (LinkageError | RuntimeException unavailable) { /* process teardown */ }
                     finally { compactRefs.remove(ref); ref.retained = null; ref.clear(); }
                 } catch (InterruptedException ignored) { /* process lifetime owner */ }
@@ -482,7 +549,8 @@ public final class NativeHotPath {
     private static native int nativeOverlayDamage(boolean swap,int x,int y,int width,int height);
     /** Proof-only current clear-window compositor timestamps.
      * op 0 capability (1 supported), op 1 next frame ID, op 2 present time.
-     * -1 invalid, -2 pending, -3 failed query, -4 unsupported. */
+     * -1 invalid, -2 pending, -3 generic failure, -4 unsupported.
+     * EGL call failures with a real error encode -(65536 + EGL error). */
     public static long overlayPresentation(int op,long frameId) {
         if (!available()) return -4;
         try { return nativeOverlayPresentation(op,frameId); }

@@ -112,6 +112,21 @@ class ArchiveDashSegmentSelectorTest {
         ))
     }
 
+    @Test fun indexedMatchesReferenceWithDuplicatesGapsAndUnsortedFallback() {
+        val starts=listOf(longArrayOf(0,1_000,1_000,3_000,4_000),longArrayOf(0,1_030,3_010,4_060))
+        val cases=listOf(starts, listOf(starts[0].reversedArray(),starts[1]))
+        for(case in cases) {
+            val indexed=case.mapIndexed{i,values->ArchiveDashSegmentSelector.IndexedWindow(values,i*10L)}
+            val reference=indexed.map{it.asCandidates()}
+            for(target in -10L..5000L step 113L) {
+                for(previous in listOf(null,0L,1000L,3000L)) {
+                    val expected=ArchiveDashSegmentSelector.selectAligned(reference,target,previous,100,2000)
+                    assertEquals(expected,ArchiveDashSegmentSelector.selectIndexed(indexed,target,previous,100,2000))
+                }
+            }
+        }
+    }
+
     private fun candidate(number: Long, absoluteStartUs: Long) =
         ArchiveDashSegmentSelector.Candidate(number, absoluteStartUs)
 }

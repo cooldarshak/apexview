@@ -53,7 +53,7 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
         "$report/$abi-unstripped-build-id.txt" "$report/$abi-packaged-build-id.txt" \
         | tee "$report/$abi-build-id.txt"
     "$ndk/llvm-nm" --defined-only --dynamic "$full" > "$report/$abi-symbols.txt"
-    for symbol in nativeAbi nativeOpen nativeBridge nativeSubmit nativeSubmitClearAtlas nativeAcquire nativeCopy nativeRelease nativeSeek nativeClose nativeProtectedHeader nativeProtectedPlan nativeFragmentAllocate nativeFragmentView nativeFragmentRelease nativeFragmentTrim nativeOpenAtlas nativeSubmitAtlasParts nativeSubmitAtlasOwnedParts nativeAdoptAtlasFragment nativeReadAtlasArray nativeFragmentAllocateBounded; do
+    for symbol in nativeAbi nativeOpen nativeBridge nativeSubmit nativeSubmitClearAtlas nativeAcquire nativeAwait nativeCopy nativeRelease nativeSeek nativeClose nativeProtectedHeader nativeProtectedPlan nativeFragmentAllocate nativeFragmentView nativeFragmentRelease nativeFragmentTrim nativeOpenAtlas nativeSubmitAtlasParts nativeSubmitAtlasOwnedParts nativeAdoptAtlasFragment nativeReadAtlasArray nativeFragmentAllocateBounded; do
         grep -Eq "[[:space:]]Java_app_apexview_tiled_NativeStitchingEngine_$symbol$" "$report/$abi-symbols.txt"
     done
     # Verify every declared NativeHotPath JNI method, not a stale hand-written list.

@@ -481,6 +481,19 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         }
     }
 
+    // Media3 publishes immutable playlist instances. Weak keys keep this
+    // exact index scoped to the lifetime of the parsed playlist, including
+    // replacement of a rolling playlist, without retaining media objects.
+    private val segmentStarts = java.util.WeakHashMap<HlsMediaPlaylist,LongArray>()
+    private fun indexedStarts(playlist:HlsMediaPlaylist,offset:Long):ArchiveDashSegmentSelector.IndexedWindow {
+        val starts=synchronized(segmentStarts){
+            segmentStarts.getOrPut(playlist){
+                LongArray(playlist.segments.size){playlist.segments[it].relativeStartTimeUs}
+            }
+        }
+        return ArchiveDashSegmentSelector.IndexedWindow(starts,offset)
+    }
+
     /** Pick init segments in the same time window that the finite archive session will probe. */
     private fun probeSegmentIndexes(
         selected: List<Offer>, playlists: List<HlsMediaPlaylist>, positionMs: Long, clockLabel: String
@@ -490,7 +503,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val targetUs = Math.multiplyExact(positionMs.coerceAtLeast(0L), 1000L)
         return playlists.mapIndexed { index, playlist ->
             val offset = if (usePdt) playlist.startTimeUs - playlists[clockIndex].startTimeUs else 0L
-            playlist.segments.indexOfLast { it.relativeStartTimeUs + offset <= targetUs }.coerceAtLeast(0)
+            indexedStarts(playlist,offset).lastAtOrBefore(targetUs).coerceAtLeast(0)
         }
     }
 
@@ -567,14 +580,21 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }) throw ArchivePlaylistPending("Waiting for every selected HLS feed to cover the playback position")
             }
             val windows = playlists.map { playlist ->
-                playlist.segments.mapIndexed { index, segment ->
-                    ArchiveDashSegmentSelector.Candidate(index.toLong(), segment.relativeStartTimeUs +
-                        if (useProgramTime) playlist.startTimeUs - (if (live) 0L else masterStartUs) else if (live) throw PermanentCaptureException("Live HLS needs program date time for cross-feed synchronization") else 0L)
-                }
+                val offset=if (useProgramTime) playlist.startTimeUs - (if (live) 0L else masterStartUs)
+                    else if (live) throw PermanentCaptureException("Live HLS needs program date time for cross-feed synchronization")
+                    else 0L
+                indexedStarts(playlist,offset)
             }
-            val targetUs = if (live && followLiveEdge) windows.minOf { it.lastOrNull()?.absoluteStartUs ?: 0L } else Math.multiplyExact(positionMs, 1000)
-            val aligned = ArchiveDashSegmentSelector.selectAligned(windows, targetUs, previousStartUs, 250_000,
-                maximumLeadUs = ArchiveBufferPolicy.maximumLeadUs(windows.first(), targetUs))
+            val targetUs = if (live && followLiveEdge) windows.minOf {
+                if(it.size==0)0L else it.start(it.size-1)
+            } else Math.multiplyExact(positionMs, 1000)
+            val master=windows.first()
+            val maximumLeadUs=if(master.size==0)0L else {
+                val current=master.lastAtOrBefore(targetUs).coerceAtLeast(0)
+                (master.start(minOf(master.size-1,current+ArchiveBufferPolicy.RETAINED_SEGMENTS-1))-targetUs).coerceAtLeast(0L)
+            }
+            val aligned = ArchiveDashSegmentSelector.selectIndexed(windows, targetUs, previousStartUs, 250_000,
+                maximumLeadUs = maximumLeadUs)
                 ?: return@withContext snapshot(group, format, null, 0,
                     if (previousStartUs == null) CaptureFailure("HLS fragment alignment failure at the archive position", growingOrigin != null) else null,
                     "Waiting for the next aligned HLS archive segment")

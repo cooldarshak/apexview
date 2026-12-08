@@ -194,7 +194,25 @@ impl State {
             }).map(|(i,_)|i)
     }
 }
-type Shared=Arc<(Mutex<State>,Condvar)>;
+// Worker wakeup and completion are independent predicates; a waiter must
+// never consume a notification intended for the sole submission worker.
+type Shared=Arc<(Mutex<State>,Condvar,Condvar)>;
+pub(crate) struct CompletionWaiter(Shared);
+impl CompletionWaiter {
+    pub(crate) fn await_result(&self, token:i64, wait_ms:u64)->i64 {
+        if !(1..=100).contains(&wait_ms) {return INVALID;}
+        let Some(until)=Instant::now().checked_add(Duration::from_millis(wait_ms)) else{return INVALID;};
+        let mut state=self.0.0.lock().expect("engine mutex");
+        loop {
+            let status=Engine::acquire_locked(&mut state,token);
+            if status!=0{return status;}
+            let remaining=until.saturating_duration_since(Instant::now());
+            if remaining.is_zero(){return 0;}
+            let (next,_)=self.0.2.wait_timeout(state,remaining).expect("completion condvar");
+            state=next;
+        }
+    }
+}
 
 /// Single reusable worker, deliberately conservative until target-device
 /// measurements justify additional workers. No JNI references cross this boundary.
@@ -224,7 +242,7 @@ impl Engine {
         }
         let initial_pairs=if compact_atlas {0} else {budget.slots};
         let shared=Arc::new((Mutex::new(State{slots,generation:1,closed:false,compact_atlas,trim_workspace:false,
-            known_workspace_capacity:Some(0),payload_allocations:initial_pairs as u64,peak_pairs:initial_pairs,copied_input:0,copied_output:0,last_admitted_input:0}),Condvar::new()));
+            known_workspace_capacity:Some(0),payload_allocations:initial_pairs as u64,peak_pairs:initial_pairs,copied_input:0,copied_output:0,last_admitted_input:0}),Condvar::new(),Condvar::new()));
         let cloned=Arc::clone(&shared);
         let worker=thread::Builder::new().name("pitwall-native-stitch".into())
             .stack_size(WORKER_STACK).spawn(move || run_worker(cloned,budget.output)).ok()?;
@@ -440,6 +458,12 @@ impl Engine {
     /// release READY/FAILED results, including stale acquired reads after seek.
     pub fn acquire(&self,token:i64)->i64 {
         let mut s=self.shared.0.lock().expect("engine mutex");
+        Self::acquire_locked(&mut s,token)
+    }
+    pub(crate) fn completion_waiter(&self)->CompletionWaiter {
+        CompletionWaiter(Arc::clone(&self.shared))
+    }
+    fn acquire_locked(s:&mut State,token:i64)->i64 {
         if s.closed {return CLOSED;}
         let Some(i)=s.index(token) else {return STALE;};
         if s.slots[i].work.expect("active slot").generation!=s.generation {return STALE;}
@@ -502,6 +526,7 @@ impl Engine {
         if !matches!(slot.stage,Stage::Reading|Stage::Ready|Stage::Failed) {return INVALID;}
         slot.recycle();
         Self::trim_free_spares(&mut s);
+        self.shared.2.notify_all();
         1
     }
     /// Invalidate pending/ready old results; running work can finish only
@@ -517,6 +542,7 @@ impl Engine {
         }
         Self::trim_free_spares(&mut s);
         self.shared.1.notify_all();
+        self.shared.2.notify_all();
         generation
     }
     /// Join outside the state lock; caller must be on a background thread.
@@ -526,6 +552,7 @@ impl Engine {
             let mut s=self.shared.0.lock().expect("engine mutex");
             s.closed=true;
             self.shared.1.notify_all();
+            self.shared.2.notify_all();
         }
         self.worker.take().is_none_or(|w|w.join().is_ok())
     }
@@ -551,7 +578,7 @@ fn run_worker(shared:Shared,output_ceiling:usize) {
                     let slot=&mut s.slots[index];
                     let work=slot.work.expect("queued work");
                     if Instant::now()>=work.deadline {
-                        slot.stage=Stage::Failed;slot.result=DEADLINE;continue;
+                        slot.stage=Stage::Failed;slot.result=DEADLINE;shared.2.notify_all();continue;
                     }
                     slot.stage=Stage::Running;
                     let buffers=slot.buffers.take().expect("queued buffers");
@@ -591,7 +618,7 @@ fn run_worker(shared:Shared,output_ceiling:usize) {
         let slot=&mut s.slots[index];
         slot.running_bytes=0;
         slot.buffers=Some(buffers);
-        if obsolete {slot.small_owned_jobs=0;slot.recycle();Engine::trim_free_spares(&mut s);continue;}
+        if obsolete {slot.small_owned_jobs=0;slot.recycle();Engine::trim_free_spares(&mut s);shared.2.notify_all();continue;}
         slot.result=if Instant::now()>=work.deadline {DEADLINE} else {
             match result {Ok(Ok(n))=>n as i64,Ok(Err(code))=>code,Err(_)=>PANIC}
         };
@@ -601,6 +628,7 @@ fn run_worker(shared:Shared,output_ceiling:usize) {
             slot.small_owned_jobs=0;
         }
         slot.stage=if slot.result>0 {Stage::Ready} else {Stage::Failed};
+        shared.2.notify_all();
     }
 }
 
@@ -611,11 +639,28 @@ mod tests {
     fn wait(engine:&Engine,token:i64)->i64 {
         let until=Instant::now()+Duration::from_secs(5);
         loop {
-            let n=engine.acquire(token);
+            let n=engine.completion_waiter().await_result(token,100);
             if n!=0{return n;}
             assert!(Instant::now()<until,"worker did not finish");
-            thread::yield_now();
         }
+    }
+    #[test]
+    fn completion_waiter_observes_ready_stale_and_closed_without_registry() {
+        let mut engine=Engine::new(budget()).unwrap();
+        let waiter=engine.completion_waiter();
+        let token=engine.submit(engine.generation(),&[2,2,1],1,1,true,5000);
+        assert!(token>0);
+        assert_eq!(wait(&engine,token),6);
+        assert_eq!(waiter.await_result(token,100),INVALID); // sole lease already acquired
+        assert_eq!(engine.release(token),1);
+        assert_eq!(waiter.await_result(token,100),STALE);
+        let token=engine.submit(engine.generation(),&[2,2,1],1,1,true,5000);
+        assert!(token>0);
+        assert_eq!(engine.seek(),2);
+        assert_eq!(waiter.await_result(token,100),STALE);
+        assert!(engine.close());
+        assert_eq!(waiter.await_result(token,100),CLOSED);
+        assert_eq!(waiter.await_result(token,101),INVALID);
     }
     #[test]
     fn large_mixed_atlas_budget_retains_exact_workspace_gate() {

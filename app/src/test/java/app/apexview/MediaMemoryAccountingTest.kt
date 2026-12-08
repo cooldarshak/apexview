@@ -19,6 +19,41 @@ class MediaMemoryAccountingTest {
         assertTrue(ledger.diagnosticFields().contains("heapOwnerDetail=NONE"))
     }
 
+    @Test fun repeatedUpdatesAndEqualWeakKeysKeepExactTotals() {
+        val ledger=MediaMemoryAccounting()
+        val a=String(charArrayOf('a'));val equivalent=String(charArrayOf('a'))
+        val b=Any()
+        val kind=MediaMemoryAccounting.Kind.ARCHIVE_CACHE
+        val other=MediaMemoryAccounting.Kind.SIDECAR
+        ledger.record(a,kind,30,3)
+        ledger.record(equivalent,kind,30,3)
+        ledger.record(b,other,15,15)
+        assertEquals(MediaMemoryAccounting.Usage(30,3),ledger.snapshot()[kind])
+        repeat(20){ledger.record(a,kind,9,7)}
+        assertEquals(MediaMemoryAccounting.Usage(9,7),ledger.snapshot()[kind])
+        assertEquals(MediaMemoryAccounting.Usage(15,15),ledger.snapshot()[other])
+        assertTrue(ledger.diagnosticFields().contains("ARCHIVE_CACHEPeakOwnedBytes=30"))
+        ledger.record(equivalent,kind,0)
+        ledger.record(b,other,0)
+        assertTrue(ledger.snapshot().isEmpty())
+        java.lang.ref.Reference.reachabilityFence(a)
+        java.lang.ref.Reference.reachabilityFence(b)
+    }
+    @Test fun overflowCannotPartiallyPublishOwner() {
+        val ledger=MediaMemoryAccounting()
+        val a=Any();val b=Any()
+        val kind=MediaMemoryAccounting.Kind.ARCHIVE_CACHE
+        ledger.record(a,kind,Long.MAX_VALUE)
+        try {
+            ledger.record(b,kind,1)
+            fail("overflow must reject publication")
+        } catch (_:ArithmeticException) {}
+        assertEquals(MediaMemoryAccounting.Usage(Long.MAX_VALUE,0),ledger.snapshot()[kind])
+        ledger.record(a,kind,0)
+        assertTrue(ledger.snapshot().isEmpty())
+        java.lang.ref.Reference.reachabilityFence(a)
+    }
+
     @Test fun oneOwnerUpdatesInsteadOfAddingAndPinnedIsSubset() {
         val ledger = MediaMemoryAccounting()
         val a = Any(); val b = Any()

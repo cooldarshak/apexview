@@ -202,26 +202,25 @@ internal class BoundedArchiveFragmentCache(
     val size: Int @Synchronized get() = entries.size
     private var deferredRetiredBytes = 0L
     private var deferredRetiredEntries = 0L
+    // Unique cached/retired JVM backing and pinned subset; native output
+    // stays charged in the native arena and is never double counted here.
+    private var retiredPinnedBytes = 0L
+    private var heapOwned = 0L
+    private var heapPinned = 0L
+    private var publishedHeapOwned = 0L
+    private var publishedHeapPinned = 0L
     data class MemorySnapshot(val cached: Long, val pinned: Long, val retiredPinned: Long,
         val deferredRetiredBytes: Long = 0L, val deferredRetiredEntries: Long = 0L) {
         val unique: Long get() = Math.addExact(cached, retiredPinned)
     }
     @Synchronized fun memorySnapshot() = MemorySnapshot(bytesRetained, leasedBytes,
-        pinned.filterNot { it.cached }.sumOf { it.size.toLong() },
-        deferredRetiredBytes, deferredRetiredEntries)
+        retiredPinnedBytes, deferredRetiredBytes, deferredRetiredEntries)
     private fun recordMemory() {
-        // Native fragment backing is already charged in the Rust arena.
-        var owned = 0L
-        var leased = 0L
-        for (entry in entries.values) if (entry.bytes != null) {
-            owned += entry.size
-            if (entry.readers > 0) leased += entry.size
-        }
-        for (entry in pinned) if (!entry.cached && entry.bytes != null) {
-            owned += entry.size; leased += entry.size
-        }
+        if (publishedHeapOwned == heapOwned && publishedHeapPinned == heapPinned) return
         app.apexview.MediaMemoryAccounting.process.record(this,
-            app.apexview.MediaMemoryAccounting.Kind.ARCHIVE_CACHE, owned, leased)
+            app.apexview.MediaMemoryAccounting.Kind.ARCHIVE_CACHE, heapOwned, heapPinned)
+        publishedHeapOwned = heapOwned
+        publishedHeapPinned = heapPinned
     }
     /** Foreground keeps its original admission and retry contract. Do not
      * start speculative production while retired readers consume the cache
@@ -313,6 +312,7 @@ internal class BoundedArchiveFragmentCache(
         if (entry.readers == 0) {
             pinned.add(entry)
             leasedBytes += entry.size
+            if (entry.bytes != null) heapPinned += entry.size
         }
         entry.readers++
         readers++
@@ -327,8 +327,12 @@ internal class BoundedArchiveFragmentCache(
         if (entry.readers == 0) {
             pinned.remove(entry)
             leasedBytes -= entry.size
-            if (!entry.cached) entry.dispose()
-            else if (entry.retireAfterLastReader) {
+            if (entry.bytes != null) heapPinned -= entry.size
+            if (!entry.cached) {
+                retiredPinnedBytes -= entry.size
+                if (entry.bytes != null) heapOwned -= entry.size
+                entry.dispose()
+            } else if (entry.retireAfterLastReader) {
                 // No further delivery callback is needed to release a late
                 // reader. Identity prevents retiring a replacement segment.
                 val iterator = entries.entries.iterator()
@@ -350,7 +354,10 @@ internal class BoundedArchiveFragmentCache(
     private fun retire(entry: Entry) {
         entry.cached = false
         bytesRetained -= entry.size
-        if (entry.readers == 0) entry.dispose()
+        if (entry.readers == 0) {
+            if (entry.bytes != null) heapOwned -= entry.size
+            entry.dispose()
+        } else retiredPinnedBytes += entry.size
     }
 
     /** Transfers ownership only on success. Readers see stable bytes even after eviction. */
@@ -366,6 +373,7 @@ internal class BoundedArchiveFragmentCache(
         }
         entries.put(number, entry)?.let(::retire)
         bytesRetained += entry.size
+        if (entry.bytes != null) heapOwned += entry.size
         while (entries.size > maxEntries || bytesRetained > maxBytes) {
             val eldest = entries.entries.iterator()
             val victim = eldest.next()
