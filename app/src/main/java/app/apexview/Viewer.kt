@@ -1601,7 +1601,7 @@ internal fun PlaybackVideoCanvas(
             }
         }
         } // host/backend output owner
-    } else if (captureOverlay != null || app.sceneActivationPreparing) {
+    } else if (captureOverlay != null || (app.sceneActivationPreparing && app.preparingPreviewTile == null)) {
         // This visible state follows actual capture/decoder readiness, not a delay.
         // Keep source playback budget unchanged; do not reveal an incomplete grid.
         Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
@@ -1611,8 +1611,13 @@ internal fun PlaybackVideoCanvas(
         }
     } else {
         val popped = if (app.inPip) app.pipTile() else null
-        app.tiles.filter { !it.protectedCompositionHidden && (popped == null || it === popped) }.forEach { tile ->
-            key(tile.id) { TileView(app, tile, videoOnly = true, presetSlot = tvStartupSlot(app, width, height)) }
+        val preview = app.preparingPreviewTile
+        val previewWidth = minOf(width, height * 16f / 9f)
+        app.tiles.filter { !it.protectedCompositionHidden && (popped == null || it === popped) &&
+            (preview == null || it === preview) }.forEach { tile ->
+            val slot = if (preview === tile) Slot((width - previewWidth) / 2f,
+                (height - previewWidth * 9f / 16f) / 2f, previewWidth) else tvStartupSlot(app, width, height)
+            key(tile.id) { TileView(app, tile, videoOnly = true, presetSlot = slot) }
         }
     }
 }
@@ -1698,7 +1703,8 @@ private fun TileView(
         // the timing/map overlays. Multiple L3 feeds retain TextureView for correct tile overlap
         // and z-order. L1 always uses SurfaceView for secure output.
         if (!controlsOnly) {
-        val textureView = useTextureViewForFeed(tile.feed.usesSoftwareDrm, app.tiles.count { !it.protectedCompositionHidden })
+        val textureView = useTextureViewForFeed(tile.feed.usesSoftwareDrm,
+            if (app.preparingPreviewTile === tile) 1 else app.tiles.count { !it.protectedCompositionHidden })
         val presentationFeed = tile.feed
         key(tile.id, textureView, presentationFeed) {
             AndroidView(
@@ -2600,6 +2606,7 @@ private fun LayoutSheet(app: AppState) {
                 if (app.tiles.size == 1 && app.singleDecoderDiagnostic == null) {
                     Text("Presentation: native single-feed player", style = Type.footnote)
                 }
+                app.lastCompositionFailure?.let { Text("Last replay composition error · $it", style = Type.footnote) }
                 app.singleDecoderDiagnostic?.let { diagnostic ->
                     Text(diagnostic, style = Type.footnote)
                 }

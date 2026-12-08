@@ -170,12 +170,26 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             require(feeds.size in 1..app.apexview.AppState.MAX_SINGLE_DECODER_FEEDS && feeds.map { it.label }.distinct().size == feeds.size)
             val prepareStartedMs = android.os.SystemClock.elapsedRealtime()
             val startupWorkers=ArchiveNetworkParallelism.measured(productionContext,feeds.size)
-            val perFeed = mapArchiveFeedsBounded(feeds,concurrency=startupWorkers) { feed ->
-                runInterruptible { authorizedOffers(feed) }
+            if (preferredHeights.values.any { it > maximumHeight })
+                throw PermanentCaptureException("Requested manual quality exceeds the supported capture limit of ${maximumHeight}p")
+            val independent = preferredHeights.values.distinct().size > 1
+            val offersReady = java.util.concurrent.atomic.AtomicLong(prepareStartedMs)
+            // Individual quality choices do not depend on another feed's master.
+            // Keep the same lane through the variant and its unambiguous init.
+            val ladders = mapArchiveFeedsBounded(feeds, concurrency = startupWorkers) { feed ->
+                runInterruptible {
+                    val ladder = authorizedOffers(feed)
+                    offersReady.accumulateAndGet(android.os.SystemClock.elapsedRealtime(), ::maxOf)
+                    val media = if (independent) {
+                        val selected = chooseIndividual(listOf(ladder), preferredHeights, preferredHeight, minimumHeight).single()
+                        loadVodPlaylistAndSharedInit(selected)
+                    } else null
+                    ladder to media
+                }
             }
-            val offersReadyMs = android.os.SystemClock.elapsedRealtime()
-            val (selected, playlists, inits) = loadFittingVod(perFeed, preferredHeight, minimumHeight,
-                positionMs, clockLabel, preferredHeights,startupWorkers)
+            val offersReadyMs = offersReady.get()
+            val (selected, playlists, inits) = loadFittingVod(ladders.map { it.first }, preferredHeight, minimumHeight,
+                positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second })
             val videoReadyMs = android.os.SystemClock.elapsedRealtime()
             val probeIndexes = probeSegmentIndexes(selected, playlists, positionMs, clockLabel)
             playlists.forEachIndexed { index, playlist ->
@@ -367,41 +381,44 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         }
     }
 
+    private fun loadVodPlaylistAndSharedInit(offer: Offer): HlsMediaPlaylist {
+        val playlist = loadMedia(offer)
+        val first = playlist.segments.firstOrNull()
+        val map = first?.initializationSegment
+        // Build 919: up to 3.1s in playlist/init stage. Only overlap
+        // an identical, clear-declared map that every segment uses.
+        // The later selected-segment validation and CMAF proof stay mandatory.
+        if (playlist.hasEndTag && first != null && map != null &&
+            playlist.segments.all { segment ->
+                val init = segment.initializationSegment
+                !segment.hasGapTag && segment.fullSegmentEncryptionKeyUri == null &&
+                    segment.drmInitData == null && init != null &&
+                    init.fullSegmentEncryptionKeyUri == null && init.drmInitData == null &&
+                    init.url == map.url && init.byteRangeOffset == map.byteRangeOffset &&
+                    init.byteRangeLength == map.byteRangeLength
+            }) {
+            loadInit(offer, playlist, first)
+            android.util.Log.i("PitwallArchive", "ARCHIVE_VOD_EXACT_INIT_OVERLAP")
+        }
+        return playlist
+    }
+
     private suspend fun loadFittingVod(
         perFeed: List<List<Offer>>, preferredHeight: Int, minimumHeight: Int,
         positionMs: Long, clockLabel: String,
         preferredHeights: Map<String, Int> = emptyMap(),
-        startupWorkers:Int=4,
+        startupWorkers: Int,
+        preparedPlaylists: List<HlsMediaPlaylist>,
     ): Triple<List<Offer>, List<HlsMediaPlaylist>, List<Init>> {
         var offers = perFeed
         val independent = preferredHeights.values.distinct().size > 1
         val manualHeight = preferredHeights.values.distinct().singleOrNull()?.takeIf { it > 0 }
-        if (preferredHeights.values.any { it > maximumHeight })
-            throw PermanentCaptureException("Requested manual quality exceeds the supported capture limit of ${maximumHeight}p")
         while (true) {
             val selected = if (independent) chooseIndividual(offers, preferredHeights, preferredHeight, minimumHeight)
                 else chooseCommon(offers, preferredHeight, perFeed.size, minimumHeight, manualHeight)
-            val playlists = mapArchiveFeedsBounded(selected,concurrency=startupWorkers) { offer ->
-                runInterruptible {
-                    val playlist = loadMedia(offer)
-                    val first = playlist.segments.firstOrNull()
-                    val map = first?.initializationSegment
-                    // Build 919: up to 3.1s in playlist/init stage. Only overlap
-                    // an identical, clear-declared map that every segment uses.
-                    // The later selected-segment validation and CMAF proof stay mandatory.
-                    if (playlist.hasEndTag && first != null && map != null &&
-                        playlist.segments.all { segment ->
-                            val init = segment.initializationSegment
-                            !segment.hasGapTag && segment.fullSegmentEncryptionKeyUri == null &&
-                                segment.drmInitData == null && init != null &&
-                                init.fullSegmentEncryptionKeyUri == null && init.drmInitData == null &&
-                                init.url == map.url && init.byteRangeOffset == map.byteRangeOffset &&
-                                init.byteRangeLength == map.byteRangeLength
-                        }) {
-                        loadInit(offer, playlist, first)
-                        android.util.Log.i("PitwallArchive", "ARCHIVE_VOD_EXACT_INIT_OVERLAP")
-                    }
-                    playlist
+            val playlists = preparedPlaylists.ifEmpty {
+                mapArchiveFeedsBounded(selected, concurrency = startupWorkers) { offer ->
+                    runInterruptible { loadVodPlaylistAndSharedInit(offer) }
                 }
             }
             // A live or still-finalizing feed is not a malformed finite replay.

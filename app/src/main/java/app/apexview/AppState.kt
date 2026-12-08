@@ -88,7 +88,7 @@ class AppState(
     // full decoded atlas until an unrelated layout/orientation recomposition.
     private var protectedCompositionHost by mutableStateOf<Tile?>(null)
     /** One original feed stays visible if the composed archive is still preparing or fails. */
-    private var singleDecoderFallbackTileId: Int? = null
+    private var singleDecoderFallbackTileId by mutableStateOf<Int?>(null)
     private var protectedCompositionAudioMaster: Tile? = null
     private var nativeArchiveTiles by mutableStateOf<List<Tile>>(emptyList())
     private data class ProtectedRollingScene(
@@ -203,6 +203,13 @@ class AppState(
     val sceneActivationPreparing: Boolean
         get() = archiveCompositionStarting && decoderMode == DecoderMode.SINGLE &&
             tiles.size > 1 && nativeArchiveTiles.isEmpty() && protectedRollingScene == null
+    val preparingPreviewTile: Tile?
+        get() = if (sceneActivationPreparing && !castingActive && !castPlaybackHandedOff &&
+            !externalDisplayActive && !externalDisplayRequested)
+            tiles.firstOrNull { it.id == singleDecoderFallbackTileId && !it.protectedCompositionHidden }
+        else null
+    var lastCompositionFailure by mutableStateOf<String?>(null)
+        private set
     var singleDecoderFailure by mutableStateOf<String?>(null)
         private set
     val singleDecoderSceneActive: Boolean get() = nativeArchiveTiles.isNotEmpty()
@@ -4546,6 +4553,7 @@ class AppState(
                             val prepareStarted = android.os.SystemClock.elapsedRealtime()
                             var readyPosition: Long? = null
                             var attempts = 0
+                            var lastPreparedTarget: Long? = null
                             while (attempts < 3 && readyPosition == null) {
                                 validateSelection()
                                 val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
@@ -4557,9 +4565,14 @@ class AppState(
                                 if (remaining <= 0L) break
                                 // Reuse a currently cached group first, otherwise forecast
                                 // at most two groups forward from measured preparation time.
-                                val predictedTarget = session.predictedHandoffPositionMs(
+                                val forecast = session.predictedHandoffPositionMs(
                                     app.apexview.tiled.ArchiveStartupClock(target, playbackSpeed,
                                         playing && programmeClockFeed.player.isPlaying))
+                                // If the old player stalled before an already-pinned forecast,
+                                // prepare its actual playhead instead of spending all retries
+                                // re-pinning the same future fragment in a few milliseconds.
+                                val predictedTarget = if (lastPreparedTarget == forecast) target else forecast
+                                lastPreparedTarget = predictedTarget
                                 attempts++
                                 val completed = kotlinx.coroutines.withTimeoutOrNull(remaining) {
                                     kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
@@ -4573,14 +4586,18 @@ class AppState(
                                 // picture moving and recheck its actual position. Never
                                 // jump to the predicted timestamp to make a lease match.
                                 var observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
-                                val lead = predictedTarget - observed
-                                if (!session.tryRetainCachedHandoffAt(observed) &&
-                                    lead in 1L..1_500L && playing && programmeClockFeed.player.isPlaying &&
+                                while (!session.tryRetainCachedHandoffAt(observed) &&
+                                    predictedTarget > observed && playing && programmeClockFeed.player.isPlaying &&
                                     session.hasRetainedHandoffAt(predictedTarget)) {
-                                    val delayMs = (lead / playbackSpeed.coerceAtLeast(0.5f)).toLong().coerceIn(1L, 1_500L)
-                                    kotlinx.coroutines.delay(delayMs)
+                                    val budget = prepareStarted + 30_000L - android.os.SystemClock.elapsedRealtime()
+                                    if (budget <= 0L) break
+                                    val waitMs = ((predictedTarget - observed) / playbackSpeed.coerceAtLeast(0.5f))
+                                        .toLong().coerceIn(1L, 250L)
+                                    kotlinx.coroutines.delay(minOf(waitMs, budget))
                                     validateSelection()
-                                    observed = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                    val next = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                    if (next <= observed) break
+                                    observed = next
                                 }
                                 if (session.tryRetainCachedHandoffAt(observed)) readyPosition = observed
                                 else {
@@ -4810,6 +4827,7 @@ class AppState(
                 }
                 decoderMode = settings.decoderMode
                 singleDecoderFailure = failure
+                lastCompositionFailure = "$failedAt · ${selected.size} feeds · $failure"
                 // Preserve the failure evidence before restore cancels this capture's ownership.
                 diagnostic()
                 if (retryWithoutCompact) {
@@ -9691,6 +9709,7 @@ class AppState(
 
     private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
     fun stopAll() {
+        lastCompositionFailure = null
         rollingRouteHint.clear()
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
@@ -10379,6 +10398,7 @@ class AppState(
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)
+            .put("submittedAtlasFrames", owner?.sceneCodecCorrelation?.atlasFence?.submittedFrameCount() ?: JSONObject.NULL)
             .put("submittedAtlasGeneration", owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration() ?: JSONObject.NULL)
             .put("playing",playing).put("live",isLive).put("feedCount",tiles.size)
             .put("map",mapMode.name).put("tower",towerOpen).put("decoderMode",decoderMode.name)

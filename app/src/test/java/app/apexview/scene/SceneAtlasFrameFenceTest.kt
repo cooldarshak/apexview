@@ -8,6 +8,24 @@ class SceneAtlasFrameFenceTest {
         InstalledAtlasDescriptor(Any(), labels, 1920, 1080, 1920, 1088, 2,
             960, 1088, 960, 1080, emptyList(), 50.0, id)
 
+    @Test fun everyUniqueScheduledReleaseCanDrawWhenOffscreenDecoderLatchesEarly() {
+        val fence = SceneAtlasFrameFence()
+        val atlas = descriptor("archive-grid-1")
+        val surface = Any()
+        fence.install(atlas)
+        fence.attach(surface, atlas.generation)
+        fence.acknowledgeOutput(surface)
+        repeat(250) { frame ->
+            val ptsUs = frame * 20_000L
+            val latch = 9_000_000_000L + ptsUs * 1000L
+            val release = latch + 65_000_000L
+            fence.codecFrame(atlas.codecFormatId, 1920, 1080, ptsUs, release, latch - 1)
+            assertFalse(fence.allows(surface, atlas.generation, ptsUs * 1000L, latch))
+            assertTrue(fence.allows(surface, atlas.generation, release, latch))
+            assertTrue(fence.recordSubmission(surface, atlas.generation, latch))
+        }
+    }
+
     @Test fun sameDimensionsAndReusedPtsCannotIdentifyReplacement() {
         val fence = SceneAtlasFrameFence()
         val old = descriptor("archive-grid-1")

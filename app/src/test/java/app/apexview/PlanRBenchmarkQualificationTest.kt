@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanRBenchmarkQualificationTest {
+    @Test fun severeSceneLossIsDetectedEvenWithHealthyDecoderThroughput() {
+        assertEquals("SEVERE_COMPOSITOR_FRAME_LOSS",
+            PlanRBenchmarkQualification.sceneSubmissionStatus(248, 45, 5_000, 120.0))
+        assertNull(PlanRBenchmarkQualification.sceneSubmissionStatus(248, 245, 5_000, 120.0))
+        assertNull(PlanRBenchmarkQualification.sceneSubmissionStatus(500, 145, 5_000, 30.0))
+    }
+
     @Test fun frozenAndMissingCountersAreNotQualified(){
         assertEquals("STALL_OBSERVED",PlanRBenchmarkQualification.playbackStatus(60_000,0,0))
         assertEquals("STALL_OBSERVED",PlanRBenchmarkQualification.playbackStatus(60_000,60_000,0))

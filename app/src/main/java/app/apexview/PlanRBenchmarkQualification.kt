@@ -3,6 +3,13 @@ package app.apexview
 /** A measured failure must remain visible. Never qualify a frozen playback
  * window or use a failed/incomplete baseline as a matched comparison. */
 internal object PlanRBenchmarkQualification {
+    /** Detect severe compositor loss even when the decoder and playback clock advance. */
+    fun sceneSubmissionStatus(rendered: Int, submitted: Long, durationMs: Long, refreshHz: Double): String? {
+        if (rendered <= 0 || durationMs <= 0 || !refreshHz.isFinite() || refreshHz <= 0) return null
+        val possible = minOf(rendered.toDouble(), durationMs * refreshHz / 1000.0)
+        return if (submitted < possible / 2) "SEVERE_COMPOSITOR_FRAME_LOSS" else null
+    }
+
     fun playbackStatus(durationMs:Long,advancedMs:Long,rendered:Int):String? = when {
         durationMs<59_000L -> "INCOMPLETE_WINDOW"
         rendered<0 -> "INCONCLUSIVE_DECODER_COUNTER"

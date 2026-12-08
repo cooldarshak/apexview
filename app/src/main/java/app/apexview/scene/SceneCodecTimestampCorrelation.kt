@@ -2,6 +2,13 @@ package app.apexview.scene
 
 import app.apexview.TimingBuckets
 
+/** An offscreen decoder SurfaceTexture can latch well before the requested
+ * display time. An exact release timestamp identifies that buffer directly.
+ * Only a media-PTS match needs a lead bound because PTS repeats after seeks. */
+internal fun matchesCodecSurfaceTimestamp(timestampNs: Long, ptsNs: Long, releaseNs: Long, latchNs: Long): Boolean =
+    timestampNs > 0 && (timestampNs == releaseNs ||
+        (timestampNs == ptsNs && (releaseNs <= latchNs || releaseNs - latchNs <= 40_000_000L)))
+
 /**
  * Bounded exact codec PTS or planned release timestamp -> SurfaceTexture -> EGL swap correlation.
  * Never interprets swap submission as physical SurfaceFlinger presentation.
@@ -10,10 +17,6 @@ import app.apexview.TimingBuckets
 internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = System::nanoTime) {
     private companion object {
         const val CAPACITY = 128
-        // Even with reordered looper callbacks, metadata whose *planned* codec
-        // release is over two 50fps frames after an already latched image
-        // cannot safely be attributed to that old image with a reused PTS.
-        const val MAX_FUTURE_PLANNED_RELEASE_NS = 40_000_000L
     }
     internal val atlasFence = SceneAtlasFrameFence()
     @Volatile internal var exactPresentationObserver: ((FrameIdentity,Long)->Unit)? = null
@@ -149,10 +152,6 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     }
     @Synchronized fun latestPresentation():Presented?=presented
 
-    private fun candidate(timestamp: Long, ptsNs: Long, plannedNs: Long, latchNs: Long): Boolean =
-        timestamp > 0L && (timestamp == ptsNs || (plannedNs > 0L && timestamp == plannedNs)) &&
-            !(plannedNs > latchNs && plannedNs - latchNs > MAX_FUTURE_PLANNED_RELEASE_NS)
-
     private fun recordMatch(timestamp: Long, ptsNs: Long, plannedNs: Long, callbackNs: Long, latchNs: Long, formatId: String?) {
         if (timestamp == ptsNs && timestamp == plannedNs) bothDomains++
         else if (timestamp == ptsNs) ptsOnly++
@@ -181,7 +180,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         var candidateCount = 0
         for (offset in 0 until minOf(nextEarlyLatch, CAPACITY.toLong()).toInt()) {
             val index = ((nextEarlyLatch - 1 - offset) % CAPACITY).toInt()
-            if (!candidate(earlyLatchPts[index], ptsNs, plannedNs, earlyLatchTimes[index])) continue
+            if (!matchesCodecSurfaceTimestamp(earlyLatchPts[index], ptsNs, plannedNs, earlyLatchTimes[index])) continue
             candidateIndex = index
             candidateCount++
         }
@@ -219,7 +218,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         if (timestampNs > 0) for (offset in 0 until minOf(next, CAPACITY.toLong()).toInt()) {
             val slot = ((next - 1 - offset) % CAPACITY).toInt()
             if (pts[slot] == Long.MIN_VALUE ||
-                !candidate(timestampNs, pts[slot], releases[slot], nowNs)) continue
+                !matchesCodecSurfaceTimestamp(timestampNs, pts[slot], releases[slot], nowNs)) continue
             candidateSlot = slot
             candidateCount++
         }

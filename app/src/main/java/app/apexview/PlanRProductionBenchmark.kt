@@ -709,7 +709,13 @@ internal object PlanRProductionBenchmark {
         val networkEnd=trial.snapshot()
         val last=sample(context,true,owner.planSOutputDisplayId());system.put(last.json())
         guard()
-        val outcome=PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered)?:"OBSERVED"
+        val submitted = final.optLong("submittedAtlasFrames") - initial.optLong("submittedAtlasFrames")
+        val composed = initial.optLong("installedAtlasGeneration", -1L) > 0L &&
+            initial.optLong("installedAtlasGeneration") == final.optLong("installedAtlasGeneration", -1L)
+        val cadence = if (composed) PlanRBenchmarkQualification.sceneSubmissionStatus(
+            rendered, submitted, ended - begin, first.evidence.optDouble("displayRefreshHz")) else null
+        row.put("uniqueComposedFrameSubmissions", if (composed) submitted else JSONObject.NULL)
+        val outcome = PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered) ?: cadence ?: "OBSERVED"
         val geometry = app.planSVisualEvidence()
         row.put("geometryVerdict",geometry.verdict.name).put("geometryReason",geometry.reason)
             .put("physicalVisualVerdict","UNVERIFIED")
@@ -1271,7 +1277,7 @@ internal object PlanRProductionBenchmark {
                 val internalFailed=actionRows.any {
                     it.optString("actionReadinessVerdict")=="FAIL" || it.optString("geometryVerdict")=="FAIL" || it.optString("programmeVerdict")=="FAIL"
                 } || (0 until rows.length()).any {
-                    rows.optJSONObject(it)?.optString("result")=="GEOMETRY_FAILED"
+                    rows.optJSONObject(it)?.optString("result") in setOf("GEOMETRY_FAILED", "SEVERE_COMPOSITOR_FRAME_LOSS", "STALL_OBSERVED")
                 }
                 val directedName=Regex("TRANSITION_[1-8]_TO_[1-8]")
                 val directedGeometryPassed=actionRows.filter {

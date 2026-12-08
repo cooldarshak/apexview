@@ -438,6 +438,30 @@ seg.m4s
         } finally { session.close(); capture.reset() }
     }
 
+    @Test fun independentRenditionsLoadInitWhileAnotherMasterIsStillPending() = runBlocking {
+        val tileDir = System.getenv("APEXVIEW_HEVC_TILE_FIXTURE_DIR")?.let(::File)
+        assumeTrue("Tiled VOD fixture is not configured", tileDir != null)
+        val net = network(2, samplesPerFragment = 50, annexBFile = File(tileDir!!, "source_vod_tiled_2x2.hevc"))
+        val firstInit = java.util.concurrent.CountDownLatch(1)
+        net.beforeOpen = { spec ->
+            when (spec.uri.path) {
+                "/f0/init.mp4" -> firstInit.countDown()
+                "/f1/master.m3u8" -> assertTrue("One slow master must not block other feeds",
+                    firstInit.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                else -> Unit
+            }
+        }
+        val capture = F1HlsFeedCapture(net.factory)
+        try {
+            capture.prepareVod(feeds(2), 0, "channel-0",
+                preferredHeights = mapOf("channel-0" to 720, "channel-1" to 540)).use {
+                assertEquals(listOf("channel-0", "channel-1"), it.sourceLabels)
+                assertEquals(2, net.requested.count { path -> path.endsWith("video.m3u8") })
+                assertEquals(2, net.requested.count { path -> path.endsWith("init.mp4") })
+            }
+        } finally { capture.reset() }
+    }
+
     @Test fun sourceReadsRunInParallelWithABoundedFourRequestLimit() = runBlocking {
         val network = network(4)
         val latch = java.util.concurrent.CountDownLatch(4)

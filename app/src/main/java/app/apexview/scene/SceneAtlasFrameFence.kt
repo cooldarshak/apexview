@@ -17,6 +17,8 @@ internal class SceneAtlasFrameFence {
     private var next = 0L
     private var eligibleLatch = 0L
     private var submitted = 0L
+    private var lastSubmittedLatch = 0L
+    private var uniqueSubmissions = 0L
     private val pts = LongArray(128) { Long.MIN_VALUE }
     private val releases = LongArray(128)
     private val callbacks = LongArray(128)
@@ -74,6 +76,7 @@ internal class SceneAtlasFrameFence {
     }
 
     @Synchronized fun clearFrames() {
+        lastSubmittedLatch = 0L
         next = 0L
         eligibleLatch = 0L
         submitted = 0L
@@ -106,9 +109,8 @@ internal class SceneAtlasFrameFence {
         var match = -1
         for (offset in 0 until minOf(next, pts.size.toLong()).toInt()) {
             val slot = ((next - 1 - offset) % pts.size).toInt()
-            if (callbacks[slot] > latchNs || releases[slot] > latchNs &&
-                releases[slot] - latchNs > 40_000_000L) continue
-            if (timestampNs != pts[slot] && timestampNs != releases[slot]) continue
+            if (callbacks[slot] > latchNs ||
+                !matchesCodecSurfaceTimestamp(timestampNs, pts[slot], releases[slot], latchNs)) continue
             if (match >= 0) return false
             match = slot
         }
@@ -124,9 +126,15 @@ internal class SceneAtlasFrameFence {
         if (owner == null || surface !== owner || surfaceGeneration != generation ||
             installed?.generation != generation || !outputAcknowledged || latchNs <= 0L ||
             latchNs != eligibleLatch) return false
+        if (latchNs > lastSubmittedLatch) {
+            lastSubmittedLatch = latchNs
+            uniqueSubmissions++
+        }
         submitted = generation
         return true
     }
+
+    @Synchronized fun submittedFrameCount(): Long = uniqueSubmissions
 
     @Synchronized fun submittedGeneration(): Long? = submitted.takeIf { it > 0L && installed?.generation == it }
 }

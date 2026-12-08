@@ -1058,44 +1058,48 @@ internal class HevcArchiveVodSession(
             saveRetry={proofs->
                 !closed && productionEpoch==epoch && localProgressiveRetries.store(number,epoch,proofs)
             })
-        if(!localProgressive.compareAndSet(null,read)){
-            read.close()
-            throw IOException("Another local progressive load is active")
-        }
-        try{
-            if(preflight)check(coldPrepared.compareAndSet(null,read))
-            evidence?.let { rememberFrameProof(LocalFrameProof(epoch,number,System.nanoTime(),it)) }
-            localProgressiveWorker.purge()
-            read.attach(localProgressiveWorker.submit{
-                var parent:ArchiveFragmentLease?=null
-                try{
-                    val acquired=localSegmentLease(number,epoch)
-                    parent=acquired
-                    val prefix=ByteArray(4)
-                    acquired.readInto(prefix,0,0,4)
-                    val moof=java.nio.ByteBuffer.wrap(prefix).int
-                    require(moof in 108..(92+16*4096) && moof<=acquired.size-8)
-                    val header=ByteArray(moof+8)
-                    acquired.readInto(header,0,0,header.size)
-                    val init=initialization()
-                    val descriptor=try{
-                        requireNotNull(NativeProgressiveDownload.splitParentHeaders(init,header,acquired.size,number+1))
-                    }finally{init.fill(0);header.fill(0)}
-                    val view=try{
-                        ProgressiveCmafView(acquired.size,descriptor,acquired::readInto,acquired::close)
-                    }finally{descriptor.fill(0)}
-                    parent=null
-                    if(read.finish(view)){
-                        evidence?.validated()
-                        if(read.recovering)diagnosticRun?.fault?.noteRetryVerified(faultScope)
-                    }
-                }catch(failure:Exception){read.fail(failure)}
-                catch(failure:LinkageError){read.fail(failure)}
-                finally{parent?.close()}
-            })
+        try {
+            synchronized(cacheLock) {
+                checkOpen()
+                if (baseReleased.get() || productionEpoch != epoch) throw ArchiveWarmupCancelledException()
+                if(!localProgressive.compareAndSet(null,read)){
+                    throw IOException("Another local progressive load is active")
+                }
+                if(preflight)check(coldPrepared.compareAndSet(null,read))
+                evidence?.let { rememberFrameProof(LocalFrameProof(epoch,number,System.nanoTime(),it)) }
+                localProgressiveWorker.purge()
+                read.attach(localProgressiveWorker.submit{
+                    var parent:ArchiveFragmentLease?=null
+                    try{
+                        val acquired=localSegmentLease(number,epoch)
+                        parent=acquired
+                        val prefix=ByteArray(4)
+                        acquired.readInto(prefix,0,0,4)
+                        val moof=java.nio.ByteBuffer.wrap(prefix).int
+                        require(moof in 108..(92+16*4096) && moof<=acquired.size-8)
+                        val header=ByteArray(moof+8)
+                        acquired.readInto(header,0,0,header.size)
+                        val init=initialization()
+                        val descriptor=try{
+                            requireNotNull(NativeProgressiveDownload.splitParentHeaders(init,header,acquired.size,number+1))
+                        }finally{init.fill(0);header.fill(0)}
+                        val view=try{
+                            ProgressiveCmafView(acquired.size,descriptor,acquired::readInto,acquired::close)
+                        }finally{descriptor.fill(0)}
+                        parent=null
+                        if(read.finish(view)){
+                            evidence?.validated()
+                            if(read.recovering)diagnosticRun?.fault?.noteRetryVerified(faultScope)
+                        }
+                    }catch(failure:Exception){read.fail(failure)}
+                    catch(failure:LinkageError){read.fail(failure)}
+                    finally{parent?.close()}
+                })
+            }
             return read
-        }catch(failure:Throwable){
-            closeLocalProgressive(read);throw failure
+        } catch (failure: Throwable) {
+            closeLocalProgressive(read)
+            throw failure
         }
     }
     private fun closeLocalProgressive(read:ProgressiveCmafLocalRead){
