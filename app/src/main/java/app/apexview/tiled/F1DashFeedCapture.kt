@@ -89,6 +89,28 @@ internal class F1DashFeedCapture(
         val periodDurationUs: Long,
     )
 
+    private class StaticManifest(
+        val manifest: DashManifest, val scope: Any, val expires: Long, val weight: Int,
+    ) {
+        private val declared = HashMap<Int,List<Representation>>()
+        @Synchronized fun representations(period:Int, load:()->List<Representation>):List<Representation> =
+            declared.getOrPut(period,load)
+    }
+    private val staticManifests = LinkedHashMap<String,StaticManifest>(8,.75f,true)
+    private var staticManifestRetired=false
+    private fun cachedManifest(uri:String,scope:Any?):StaticManifest? = synchronized(staticManifests) {
+        val now=android.os.SystemClock.elapsedRealtime()
+        staticManifests.entries.removeAll{it.value.scope!=scope||it.value.expires<=now}
+        if(scope==null||staticManifestRetired)null else staticManifests[uri]
+    }
+    private fun rememberManifest(uri:String,value:StaticManifest) = synchronized(staticManifests) {
+        if(staticManifestRetired)return@synchronized
+        staticManifests[uri]=value
+        while(staticManifests.size>8||staticManifests.values.sumOf{it.weight}>4*1024*1024) {
+            val iterator=staticManifests.entries.iterator();iterator.next();iterator.remove()
+        }
+    }
+
     private data class SegmentCandidate(
         val number: Long,
         val absoluteStartUs: Long,
@@ -538,6 +560,7 @@ internal class F1DashFeedCapture(
 
     override fun reset() {
         initializationByLabel.clear()
+        synchronized(staticManifests){staticManifestRetired=true;staticManifests.clear()}
         actualProtocols.clear()
         advertised.clear()
         lastCapturedSegmentStartUs = null
@@ -547,22 +570,44 @@ internal class F1DashFeedCapture(
     }
 
     private suspend fun loadFeed(feed: Feed, playbackPositionMs: Long? = null): LoadedFeed = withContext(Dispatchers.IO) {
-        var manifestUri = Uri.parse(feed.manifestUrl)
-        val bytes = readDataSpec(DataSpec(manifestUri), MAX_MANIFEST_BYTES, "${feed.label} manifest") {
-            manifestUri = it
+        val scope=if(app.apexview.PlanRProduction.reuse)
+            app.apexview.PlanRMediaTransport.metadataCacheScope() else null
+        val cached=cachedManifest(feed.manifestUrl,scope)
+        val fresh:StaticManifest?
+        val manifest:DashManifest
+        if(cached!=null){
+            fresh=cached
+            manifest=cached.manifest
+            actualProtocols[feed.label]=ManifestProtocol.DASH
+        }else{
+            val requested=Uri.parse(feed.manifestUrl)
+            val response=reader.read(DataSpec(requested),MAX_MANIFEST_BYTES,verifyEnd=true,cacheMetadata=scope!=null)
+            val received=android.os.SystemClock.elapsedRealtime()
+            val bytes=response.bytes
+            if(bytes.size<8){bytes.fill(0);throw PermanentCaptureException("${feed.label} manifest is too small")}
+            val protocol=ManifestProtocol.fromBody(bytes)
+            actualProtocols[feed.label]=protocol
+            android.util.Log.i("ApexviewPlaybackOffer","${feed.label}: actualManifest=$protocol")
+            manifest=try {
+                when(protocol){
+                    ManifestProtocol.HLS -> throw PermanentCaptureException(
+                        "${feed.label}: actual manifest is HLS; DASH source unavailable in this PLAY session")
+                    ManifestProtocol.UNKNOWN -> throw PermanentCaptureException("${feed.label}: response is not a DASH manifest")
+                    ManifestProtocol.DASH -> DashManifestParser().parse(response.uri,ByteArrayInputStream(bytes))
+                }
+            }finally{bytes.fill(0)}
+            // Static, explicitly cacheable, exact authorized URI, unchanged
+            // trial/account/network. No protected or live metadata is reused.
+            fresh=if(scope!=null&&response.metadataTtlMs>0&&response.uri==requested&&!manifest.dynamic&&
+                manifest.getPeriodCount() in 1..128 &&
+                (0 until manifest.getPeriodCount()).all{period->
+                    manifest.getPeriod(period).adaptationSets.all{set->set.representations.all{it.format.drmInitData==null}}
+                } && app.apexview.PlanRMediaTransport.metadataCacheScope()==scope) {
+                StaticManifest(manifest,scope,received+response.metadataTtlMs,bytes.size).also{
+                    if(it.expires>android.os.SystemClock.elapsedRealtime())rememberManifest(feed.manifestUrl,it)
+                }
+            }else null
         }
-        val protocol = ManifestProtocol.fromBody(bytes)
-        actualProtocols[feed.label] = protocol
-        android.util.Log.i("ApexviewPlaybackOffer", "${feed.label}: actualManifest=$protocol")
-        val manifest = try {
-            when (protocol) {
-                ManifestProtocol.HLS -> throw PermanentCaptureException(
-                    "${feed.label}: actual manifest is HLS; DASH source unavailable in this PLAY session"
-                )
-                ManifestProtocol.UNKNOWN -> throw PermanentCaptureException("${feed.label}: response is not a DASH manifest")
-                ManifestProtocol.DASH -> DashManifestParser().parse(manifestUri, ByteArrayInputStream(bytes))
-            }
-        } finally { bytes.fill(0) }
         if (manifest.getPeriodCount() == 0) {
             throw PermanentCaptureException("${feed.label}: F1 DASH manifest contains no Period")
         }
@@ -571,12 +616,13 @@ internal class F1DashFeedCapture(
                 ?: throw PermanentCaptureException("${feed.label}: archive position precedes the DASH Period")
         }
         val period = manifest.getPeriod(periodIndex)
-        val declared = period.adaptationSets
+        fun declaredRepresentations()=period.adaptationSets
             .filter { it.type == C.TRACK_TYPE_VIDEO || it.representations.any(::isHevc) }
             .flatMap { it.representations }
             .filter(::isHevc)
             .filter { it.format.width > 0 && it.format.height > 0 &&
                 it.index != null && it.initializationUri != null && it.baseUrls.isNotEmpty() }
+        val declared = fresh?.representations(periodIndex,::declaredRepresentations) ?: declaredRepresentations()
         val dimensions = declared.map { it.format.width to it.format.height }.distinct()
         if (advertised[feed.label] != dimensions) advertised[feed.label] = dimensions
         val candidates = declared.filter { it.format.height in maxOf(1, minimumVideoHeight)..maximumVideoHeight }
