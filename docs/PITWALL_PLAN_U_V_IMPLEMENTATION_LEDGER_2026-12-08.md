@@ -16,7 +16,12 @@ Scope: the approved Plan U (U-00–31) and Plan V (V-01–32), on the existing R
 | 78db3099 | Focused candidate workflow (with follow-up fixture and wiring corrections) |
 | b93fa894 | Independently scoped transport trials, ordinary-picker tests, CPU factorial/endurance, immutable metadata improvements |
 | 060b5cea | Coalesced persistence, diagnostic recording, shared replay clock, bounded ownership trace |
-| Subsequent HUD and workflow commits | Motion-only leases, subscriber and clock demand, retained topology, tower and optional mode work, focused qualification |
+| 7b4822b2 | Observable HUD epoch, lazy persisted radio transcripts, completeness register |
+| 65d4e592 | Motion-only leases, subscriber and clock demand, retained topology, tower and optional mode work |
+| 3446aa60, 5af66d9a, 056fce7f | Exact sealed-baseline fixture proof, static contracts, workflow validation and instrumentation inventory |
+| 23c0ccbb | Semantic race-control projection parity test, with positive coverage for all six projections |
+
+All mandatory source changes and the specified guarded comparison mechanisms are in this combined source set; evidence-gated candidate changes remain off/not promoted for the stated reasons. The tests below relate to source checkpoint 23c0ccbb (the subsequent register update is documentation-only).
 
 ## V checkpoint mapping
 
@@ -67,3 +72,23 @@ U-00 through U-31 are accounted for by the crosswalk above (each U is explicitly
 - CPU: compare 1/4/8 at matched speed/network/rung/thermal on phone and separately TV; no raw 1142 vs candidate comparison with unequal conditions. Use the overlay comparison and full diagnostic A/A; do not present an emulator-only result as TV CPU evidence.
 - Network: screen actual protocol per request; compare matched same-protocol provider and within-provider H2/H3 separately, then progressive only in its separate trial. A configured protocol is not a negotiated protocol.
 
+## Local gate results — before APK dispatch
+
+| Gate | Result |
+|---|---|
+| Native Rust host tests | 142 passed, zero failures |
+| arm64 Android JNI cross-target compile | Passed |
+| Production Kotlin and Java compilation | Passed |
+| JVM and Android instrumentation source compilation | Passed |
+| Focused JVM suite | 290 passed, 40 classes, zero failures/errors/skips |
+| Production source wiring | 96 passed |
+| Strict native route wiring | 4 passed |
+| Native packaging contract | 11 passed |
+| Focused candidate script unit tests | 3 passed |
+| Full mocked instrumentation inventory/collection | 16 passed |
+| Cast browser receiver regression suites | Passed |
+| GitHub Actions static validator (actionlint 1.7.7) | Passed |
+
+The first JVM run identified an identity-equality assertion in the new flag projection test. It was corrected to compare all semantic fields and exercise nonempty red/green, resumption, safety car, restriction and chequered projections; the entire focused suite then passed. No runtime behavior was changed to bypass an assertion.
+
+The candidate workflow uses the successful full reference run 48053665440 (build **1140**, distinct from the physical comparison baseline 1142) for independently verified, unchanged fixture/Swappy inputs only. All four application Rust libraries and the APK/test harness are built from current source. The focused candidate is **not** full release qualification; no physical test or measured CPU/latency claim is made.
