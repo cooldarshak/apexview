@@ -5,7 +5,7 @@ Each checkpoint requires exact subcheck dispositions; a partially implemented ch
  
 ## Implementation batch 1–3 status (not completion signoff)
 
-Latest tested integrated code batch d71f8545, baseline provenance 9285f576; additional changes in local test integration. Source review matters, but internal tests cannot close physical gates. **No APK build or workflow dispatch.**
+Latest committed tested batches d71f8545, 012f1735, 5f212f02, 213c63fa, a0f003e9; baseline provenance 9285f576; additional progressive/sidecar/transport durability slices in local test integration. The new Build 1162 capture is audited separately in [Wi-Fi replay review](PITWALL_BUILD_1162_WIFI_REPLAY_REVIEW_2026-12-09.md). Source review matters, but internal tests cannot close physical gates. **No APK build or workflow dispatch.**
 
 | ID | Coding status | Implemented and outstanding disposition |
 |---|---|---|
@@ -16,21 +16,21 @@ Latest tested integrated code batch d71f8545, baseline provenance 9285f576; addi
 | A1-05 | Partial | Exact Build 1162 APK/source lineage and historical runs pinned; direct and five distinct synthetic marked fixtures and required gate inventory. Exact execution/physical pending. |
 | A1-06 | Partial | Player registry includes staged/retired owner, resume metadata before retiring current owner and exact offer/seek checks. Full pending/installed selection transaction and rollback fault matrix pending. |
 | A1-07 | Partial | Finite-canvas guards, success-only layout completion, rejected-preset panel rollback, moving direct/clear five-crop fixture tests. Actual composed-to-direct AppState five→one proof pending. |
-| A1-08 | Open | No lazy descriptor/shell elimination promoted; integration needs exact programme, fallback and parked-source lifecycle proof. |
+| A1-08 | Partial | Verified retained finite clear host skips redundant ordinary silent preparation (idle shell retains descriptor); exact installed mapping is validated before retirement. Initial direct-to-multi route still requires ordinary timeline proof. Full shell elimination and fallback fault matrix pending. |
 | A1-09 | Partial | Exact player in delayed seek, buffered seek episode association, current-period first-frame check, installed rolling owner PIP continuity. Full seek/mutation fault matrix pending. |
-| A1-10 | Partial | Obsolete geometry search cancellation and optional ahead work retirement; moving-clock candidate predictive handoff/full input reuse qualification remains. |
+| A1-10 | Partial | Obsolete geometry search cancellation and optional ahead work retirement; moving-clock candidate predictive handoff/full input reuse qualification remains. Prepared first Media3 lease now starts bounded optional following demand without delaying its transfer. |
 | A1-11 | Partial | Exact current clear scene callback owner/viewport; compatible renderer reuse remains existing opt-in experiment; actual generation-specific scene lifetime proof pending. |
 | A1-12 | Partial | Indexed/reused submitted painter projection, bounded off-main layout backup IO, aggregate shares and atomic fit snapshot, no unnecessary sync clock lookup; full UI allocation/profile parity pending. |
 | A1-13 | Partial | Typed warm job result and count/rung/replay-anchor scope. True UI consumption, exact re-evaluation/owner receipts and warm comparison pending. |
 | A1-14 | Partial | Absolute raw/parsed HLS freshness, acquisition scope rejection, warm-to-prepare request integration fixture. Exact child loader consumption and device requests pending. |
 | A1-15 | Partial | Ordinary clear read/coalesce capacities and atomic retained-byte transfer; cross-route/cache-copy/retirement fault accounting still pending. |
-| A1-16 | Partial | Retire nonmatching optional ahead work before foreground admission; shared selected-lane scheduling and delayed eight-source proof pending. |
-| A1-17 | Partial | All selected-lane and production samples must be fresh before optional archive lead gate; direct reserve untouched. Actual warm handoff and nonregression proof pending. |
-| A1-18 | Partial | One archive group deadline, expired publication rejected, stale network retry-scope rejection; full nested/close/retry budget matrix pending. |
+| A1-16 | Partial | Retire nonmatching optional ahead work before foreground admission; actual foreground join promotes unopened network reads of exact same active warm group/epoch to mandatory. Delayed eight-source proof pending. |
+| A1-17 | Partial | All selected-lane and production samples must be fresh before optional archive lead gate; prepared first lease now schedules bounded warm following asynchronously. Direct reserve and delegate start unchanged; no forced extra group. Actual warm handoff and nonregression proof pending. |
+| A1-18 | Partial | One archive group deadline, expired publication rejected, stale network retry-scope rejection; first actual body progress releases elected origin probe while retaining later-error reporting; full nested/close/retry budget matrix pending. |
 | A1-19 | Partial | Sequenced retry observations and stale transfer bandwidth fence. Exact observed codec capability cache conditional; no forced claim. |
 | A1-20 | Instrumented | Parity timing of existing exact immutable comparison. No no-copy optimization promoted without measured benefit; independent proof retained. |
 | A1-21 | Implemented slice | Specific native clear delivery decline reason codes, existing acceptance logic unchanged; native unit tests passed. Early user motion remains physically unqualified. |
-| A1-22 | Open | Optional progressive staged work cancellation/lease retirement not globally completed; existing validation/retirement intact. |
+| A1-22 | Partial | Permanent typed timing/protection/unsupported decline retires unqualified optional prefix producer only before any accepted unit; prior qualified full-parent and periodic parity paths retained. Full actual native cancellation/charge test pending. |
 | A1-23 | Open | Monitor/budget/backpressure optimization conditional on actual hotspot profiling; no batching/promoted shortcut without proof. |
 | A1-24 | Policy retained | Standard remains default; progressive not promoted. Real Android early delivery and noninferior physical motion gate still pending. |
 | A1-25 | Policy retained | No new renderer candidate promotion without actual activated-route parity and measurements; existing experiments retained. |
@@ -38,16 +38,22 @@ Latest tested integrated code batch d71f8545, baseline provenance 9285f576; addi
 | A1-27 | Partial | Exact retained Edge moving safety-car source key and sample media timestamps; broader shared clock and demand qualification pending. |
 | A1-28 | Partial | Exact native tower floor validity windows, source invalidation; existing stable row text retained, physical parity pending. |
 | A1-29 | Partial | Demand-gated rich composition diagnostics and frame distributions; bounded off-main full observer A/A and trace still pending. |
-| A1-30 | Partial | Exact saved preview acceptance, index flags, immutable rolling tails, cooperative cache/geometry cancellation and bounded timing input. Full ingest/circuit profiling and cancellation pending. |
+| A1-30 | Partial | Exact saved preview acceptance, index flags, immutable rolling tails, cooperative cache/geometry cancellation and bounded timing input. Control-history decoder propagates cooperative cancellation; full ingest/circuit profiling and cancellation pending. |
 | A1-31 | Partial | Catalogue generation owner, home single-flight, weekend stale guard, resume metadata before stop; remaining full state race matrix. |
 | A1-32 | Partial | Bounded F1 response body, timing metadata, decompression and backup IO; actual blocking network cancellation/demand scheduler pending. |
 | A1-33 | Partial | Late Media3 source release retires without diagnostics getter, idempotent preference/reminder and hidden Cast lifecycle demand. Full retirement/trim fault matrix pending. |
 | A1-34 | Partial | Hosted Cast module closure / exact staged smoke validated; sender receiver epoch and physical route gates pending. |
-| A1-35 | Open | Expanded sidecar and relay demand/ownership fixes not closed. |
+| A1-35 | Partial | Scoped bounded same-URI sidecar single-flight with 500ms mandatory bypass and no repeated no-store waits, original absolute expiry, read allocation accounting, expiry/no-store/retirement/interrupted waiter tests. Remaining relay inventory/physical Cast matrix. |
 | A1-36 | Partial | Exact CI test inventory and role-aware diagnostics, process owner fixes, native source change contract. Full exact candidate release gate not yet executed. |
 | A1-37 | Partial | H3 observed protocol and advertised support classification; keep Standard default; controlled actual provider/transport comparison pending. |
-| A1-38 | Partial | Focused short screen with advanced historical controls, admission deadline reserve, private sealed export/checkpoint retry. Cross-fingerprint export idempotence and device actual deadline proof pending. |
+| A1-38 | Partial | Focused short screen with advanced historical controls, admission deadline reserve, private sealed export/checkpoint retry. Cross-fingerprint sealed attempt recovery closes private seal-to-cursor crash window; exact owned finalized Downloads bytes skip duplicate insertion where query supported. Provider-fallback/concurrent insertion stays at-least-once; process-kill and device actual deadline proof pending. |
 | A1-39 | Partial | Fail-closed mobile resilience comparator and physical evidence prerequisites, direct and five-source marked fixtures; full 1/4/8, 56 actions and phone/TV qualification not run. |
 | A1-40 | Open | Commit sequence and gates preserved; no candidate dispatch until all mandatory coding and proof prerequisites are closed. |
 
-Local checks: full host Rust 143/143; app JVM pass 1,736 then 1,743 tests zero skipped/failures, instrumentation Kotlin compiled (not instrumented runtime). Production wiring smoke 96/96, overlay wiring 25/25. Host suite baseline had five pre-existing static-wiring failures; regression checks being reconciled against actual source. Physical/device and release signoff remain independent.
+Local checks: full host Rust 143/143; app JVM pass 1,736 then 1,743, 1,749, 1,758, **1,766** tests zero skipped/failures, instrumentation Kotlin compiled (not instrumented runtime). Production wiring smoke 96/96, overlay wiring 25/25. Full host Python 580/580, including exact named instrumentation inventory (20 required cases); baseline outdated fixture assertions corrected against production semantics. Native tests rerun 143/143. Physical/device and release signoff remain independent.
+
+## Build 1162 Wi-Fi corrective checkpoint
+
+The three specific producer/recovery defects in the additional Wi-Fi capture have source fixes and regression coverage: body-progress recovery admission, prepared-lease following work, and exact matching warm-group mandatory admission. The stable direct buffer floor and explicit quality remain unchanged. Full current host suite 580/580; Rust 143/143; app JVM 1,766/1,766; Android instrumentation compilation passed (20 named phone cases, plus existing gates). No APK was assembled or dispatched. The earlier integrated test failure during this batch exposed and was resolved as a mutable sealed-record alias; the final combined suite passed with source frozen.
+
+Do not infer 100% A1 coding or physical signoff: full requested/pending/installed transaction and descriptor-only shell elimination (A1-06/08), renderer producer generation-to-EGL fence and bounded progress (A1-26), complete exact action/media/physical evidence join and remaining route-specific ownership tests are not closed. Conditional native/renderer/transport promotions require their defined measured acceptance, not merely green host tests. The current environment has no available physical phone/TV or KVM-backed emulator qualification. A validation APK and independent device evidence would be required before those hardware-dependent decisions; no change to the user's build hold is authorized. No claim of instant playback, lower overlay CPU, or successful Wi-Fi playback is made.
