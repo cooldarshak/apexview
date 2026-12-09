@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plan_a1_gate import (coding_inventory, gradle_report, host_report,
-                          jvm_report, rust_report, read_fresh, fixture_inventory)
+                          jvm_report, rust_report, read_fresh, fixture_inventory, android_native_report)
 
 
 def inventory():
@@ -76,3 +76,31 @@ class PlanA1GateTest(unittest.TestCase):
                 rust_report(changed)
         with self.assertRaises(ValueError):
             host_report("Ran 580 tests in 1.1s\n\nFAILED (failures=1)\n")
+
+    def test_android_native_gate_requires_fresh_every_abi_and_jni_symbols(self):
+        import struct
+        from verify_minified_native_packaging import ABIS, MACHINES
+        with tempfile.TemporaryDirectory() as directory, patch("plan_a1_gate.required_jni_symbols", return_value=set()):
+            root = Path(directory)
+            symbol = b"Java_app_apexview_tiled_NativeProgressiveDownload_deliveryUnitOwned\0"
+            for abi in ABIS:
+                path = root / abi / "libpitwall_g0.so"
+                path.parent.mkdir()
+                header = bytearray(64)
+                header[:7] = b"\x7fELF" + bytes((2 if abi in ("arm64-v8a", "x86_64") else 1, 1, 1))
+                struct.pack_into("<HH", header, 16, 3, MACHINES[abi])
+                path.write_bytes(header + symbol)
+            log = "    Finished `release` profile [optimized] target(s) in 1.00s\n"*4
+            self.assertEqual(set(ABIS), set(android_native_report(root, log, 0)))
+            with self.assertRaises(ValueError):
+                android_native_report(root, log+"error[E0308]: mismatch", 0)
+            with self.assertRaises(ValueError):
+                android_native_report(root, log.splitlines()[0], 0)
+            with self.assertRaises(ValueError):
+                android_native_report(root, log, time.time_ns()+1_000_000_000)
+            path.write_bytes(header)
+            with self.assertRaises(ValueError):
+                android_native_report(root, log, 0)
+            path.unlink()
+            with self.assertRaises(ValueError):
+                android_native_report(root, log, 0)

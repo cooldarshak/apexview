@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       resume_run_id:
-        description: "Baseline release run; Plan V retry accepts baseline:previous-candidate; other phases use continuation IDs"
+        description: "Baseline release run; Plan V retry accepts baseline:previous-candidate[:inputs-only]; other phases use continuation IDs"
         type: string
         default: ''
       host_proof_only:
@@ -4343,35 +4343,35 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Restore exact successful candidate native prerequisite
-        if: ${{ contains(inputs.resume_run_id, ':') }}
+        if: ${{ contains(inputs.resume_run_id, ':') && !endsWith(inputs.resume_run_id, ':inputs-only') }}
         env:
           GH_TOKEN: ${{ github.token }}
           BASELINE_RUN: ${{ inputs.resume_run_id }}
         run: python3 scripts/plan_v_phone_apk.py retry-native "$RUNNER_TEMP/plan-v-native"
       - uses: actions/setup-java@v4
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         with:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         with:
           packages: platform-tools
       - name: Restore pinned cargo-ndk tool
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pitwall-cargo-ndk
           key: pitwall-cargo-ndk-v1-ubuntu24-${{ runner.arch }}-rust1.91.1-4.1.2
       - name: Identify compiler image
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         id: native_cache_image
         run: |
           set -euo pipefail
           fingerprint="$({ cat /etc/os-release; gcc --version; g++ --version; ld --version; ldd --version; uname -m; } | sha256sum | cut -c1-24)"
           echo "version=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Restore registry and exact compiler-dependent target cache
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         uses: actions/cache@v4
         with:
           path: |
@@ -4379,7 +4379,7 @@ jobs:
             ~/.cargo/git
           key: pitwall-v-cargo-registry-1.91.1-${{ runner.arch }}-${{ hashFiles('native/architecture-g/Cargo.lock') }}
       - name: Restore reusable dependency compiler outputs; root crate rebuilt below
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         uses: actions/cache@v4
         with:
           path: |
@@ -4392,7 +4392,7 @@ jobs:
           restore-keys: |
             pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-
       - name: Compile all current Rust JNI ABIs (never reuse prior app .so)
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
+        if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"

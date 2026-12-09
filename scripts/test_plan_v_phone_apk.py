@@ -100,6 +100,9 @@ class PlanVPhoneApkTest(unittest.TestCase):
     def test_retry_requires_exact_explicit_pair_and_unchanged_native_recipe(self):
         self.assertEqual(("12", "34"), v.split_runs("12:34"))
         self.assertEqual(("12", ""), v.split_runs("12"))
+        self.assertEqual(("12", "34"), v.split_runs("12:34:inputs-only"))
+        with self.assertRaisesRegex(ValueError, "fresh native compilation"):
+            v.retry(Path("/unused"), "native", "12:34:inputs-only")
         for invalid in ("12:12", "12:", ":34", "12:34:56", "a2345"):
             with self.assertRaises(ValueError):
                 v.split_runs(invalid)
@@ -108,6 +111,11 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertNotEqual(v.compile_recipe(workflow), v.compile_recipe(workflow.replace("--platform 29", "--platform 28")))
         self.assertIn('retry-native "$RUNNER_TEMP/plan-v-native"', workflow)
         self.assertIn('retry-inputs "$RUNNER_TEMP/plan-v-candidate"', workflow)
+        native = workflow.split("\n  plan_v_native:\n", 1)[1].split("\n  plan_v_host_regression:\n", 1)[0]
+        self.assertIn("contains(inputs.resume_run_id, ':') && !endsWith(inputs.resume_run_id, ':inputs-only')", native)
+        self.assertEqual(7, native.count("!contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only')"))
+        inputs = workflow.split("\n  plan_v_inputs:\n", 1)[1].split("\n  plan_v_phone:\n", 1)[0]
+        self.assertIn("if: ${{ contains(inputs.resume_run_id, ':') }}", inputs)
 
     def test_explicit_dispatch_parallel_prerequisites_and_no_release_claim(self):
         root = Path(__file__).resolve().parents[1]

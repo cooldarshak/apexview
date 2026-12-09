@@ -239,8 +239,9 @@ RETRY_JOBS = {
 
 
 def split_runs(value):
-    require(re.fullmatch(r"[1-9][0-9]*(?::[1-9][0-9]*)?", value), "Expected baseline[:prior-candidate] run IDs")
-    baseline, _, candidate = value.partition(":")
+    require(re.fullmatch(r"[1-9][0-9]*(?::[1-9][0-9]*(?::inputs-only)?)?", value),
+            "Expected baseline[:prior-candidate[:inputs-only]] run IDs")
+    baseline, _, candidate = value.removesuffix(":inputs-only").partition(":")
     require(baseline != candidate, "Release baseline and candidate must be different runs")
     return baseline, candidate
 
@@ -253,6 +254,7 @@ def compile_recipe(workflow):
 
 def retry(root, kind, value):
     baseline, prior = split_runs(value)
+    require(kind != "native" or not value.endswith(":inputs-only"), "Inputs-only retry requires fresh native compilation")
     require(prior and prior != os.environ["GITHUB_RUN_ID"], "Retry needs a previous candidate run")
     repo, head = os.environ["GITHUB_REPOSITORY"], checkout()
     run = ci.api(f"repos/{repo}/actions/runs/{prior}")
@@ -357,7 +359,9 @@ def native_manifest(root):
 def checked_native(root, source=None):
     head = checkout()
     if source is None and (root/"retry-origin.json").is_file():
-        _, requested = split_runs(os.environ["BASELINE_RUN"])
+        requested_value = os.environ["BASELINE_RUN"]
+        require(not requested_value.endswith(":inputs-only"), "Inputs-only retry must not reuse native output")
+        _, requested = split_runs(requested_value)
         receipt = ci.read(root/"retry-origin.json")
         require(requested and receipt["runId"] == requested, "Unexpected native retry origin")
         source = receipt["sourceSha"]

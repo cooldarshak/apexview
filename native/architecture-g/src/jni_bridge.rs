@@ -1871,7 +1871,7 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_deliver
             Ok(unit)=>unit,
             Err(error)=>{
                 let code=error.diagnostic_code();
-                return env.byte_array_from_slice(&[code as i8]).ok().map(|array|array.into_raw());
+                return env.byte_array_from_slice(&[code]).ok().map(|array|array.into_raw());
             }
         };
         if init.len()>2*1024*1024{return None;}

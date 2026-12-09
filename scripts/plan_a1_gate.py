@@ -12,6 +12,8 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
+from verify_minified_native_packaging import ABIS, verify_elf, required_jni_symbols
+
 ITEMS = {f"A1-{n:02d}" for n in range(1, 41)}
 COMPLETE = {"CODED", "NO_CHANGE_EVIDENCE", "EXPERIMENT_REJECTED"}
 BASELINE = {"jvm": 1766, "rust": 143, "host": 580}
@@ -157,6 +159,25 @@ def gradle_report(text):
     require(not re.search(r"^> Task :app:assemble\w*", text, re.M), "APK assembly was not a prebuild check")
 
 
+def android_native_report(directory, text, started_ns):
+    """Check the actual fresh Android-linked shared objects, not host-only Rust tests."""
+    require(not re.search(r"^error(?:\[|:)|^note: If the build failed", text, re.M), "Android Rust build errors")
+    require(len(re.findall(r"^\s*Finished `release` profile", text, re.M)) == len(ABIS),
+            "Android Rust build did not finish all four targets")
+    directory = Path(directory)
+    require({str(p.relative_to(directory)) for p in directory.rglob("libpitwall_g0.so")} ==
+            {f"{abi}/libpitwall_g0.so" for abi in ABIS}, "Android Rust ABI inventory incomplete")
+    result = {}
+    symbols = required_jni_symbols() | {"Java_app_apexview_tiled_NativeProgressiveDownload_deliveryUnitOwned"}
+    for abi in ABIS:
+        path = directory / abi / "libpitwall_g0.so"
+        data = read_fresh(path, started_ns)
+        verify_elf(data, abi, str(path))
+        require(all(symbol.encode()+b"\0" in data for symbol in symbols), f"Android JNI symbols missing for {abi}")
+        result[abi] = {"sha256": hash_bytes(data), "bytes": len(data)}
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("status", "start", "seal"))
@@ -167,6 +188,8 @@ def main(argv=None):
     parser.add_argument("--gradle", type=Path)
     parser.add_argument("--host", type=Path)
     parser.add_argument("--rust", type=Path)
+    parser.add_argument("--android-native-log", type=Path)
+    parser.add_argument("--android-native-abi", type=Path)
     parser.add_argument("--fixture", action="append", default=[], metavar="LABEL=PATH")
     args = parser.parse_args(argv)
     try:
@@ -188,12 +211,13 @@ def main(argv=None):
         require(receipt["state"] == "STARTED" and receipt["source"] == source and
                 receipt["inventory_sha256"] == hash_bytes(inventory) and receipt["fixtures"] == fixtures,
                 "source/inventory/fixtures changed after test start")
-        require(all(x is not None for x in (args.jvm, args.gradle, args.host, args.rust)), "all local test inputs required")
+        require(all(x is not None for x in (args.jvm, args.gradle, args.host, args.rust, args.android_native_log, args.android_native_abi)), "all local test inputs required")
         started = receipt["started_ns"]
-        logs = {name: read_fresh(getattr(args, name), started) for name in ("gradle", "host", "rust")}
+        logs = {name: read_fresh(getattr(args, name), started) for name in ("gradle", "host", "rust", "android_native_log")}
         gradle_report(logs["gradle"].decode())
         receipt.update(state="LOCAL_VERIFIED", jvm=jvm_report(args.jvm, started),
                        host=host_report(logs["host"].decode()), rust=rust_report(logs["rust"].decode()),
+                       android_native=android_native_report(args.android_native_abi, logs["android_native_log"].decode(), started),
                        log_sha256={name: hash_bytes(value) for name, value in logs.items()},
                        physical="NOT_QUALIFIED", ci="NOT_RUN")
         require(frozen_source(args.root) == source, "source changed during verification")
