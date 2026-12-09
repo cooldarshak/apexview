@@ -6,7 +6,7 @@ import kotlin.math.pow
 
 /** Block is the unit of repetition. Incomplete, fallback, mixed-resource and unmatched rows stay in the report. */
 internal object PlanVTransportComparisonResults {
-    fun compare(rows: JSONArray, config: PlanVTransportConfig): JSONArray {
+    fun compare(rows: JSONArray, config: PlanVTransportConfig, blocks:Int=config.blocks): JSONArray {
         if(config.bothPipelines){
             val combined=JSONArray()
             for(pipeline in config.pipelines){
@@ -15,7 +15,7 @@ internal object PlanVTransportComparisonResults {
                     val row=rows.getJSONObject(i)
                     if(row.optString("pipeline")==pipeline.name)selected.put(row)
                 }
-                val paired=compare(selected,config.copy(pipeline=pipeline,bothPipelines=false))
+                val paired=compare(selected,config.copy(pipeline=pipeline,bothPipelines=false,quick=false),config.blocks)
                 for(i in 0 until paired.length())combined.put(paired.getJSONObject(i))
             }
             return combined
@@ -27,7 +27,7 @@ internal object PlanVTransportComparisonResults {
             val cold=mutableListOf<Long>()
             val warm=mutableListOf<Long>()
             val cpu=mutableListOf<Long>()
-            for (block in 0 until config.blocks) {
+            for (block in 0 until blocks) {
                 val a=attempts.singleOrNull { it.optInt("block")==block && it.optString("arm")==reference.name }
                 val b=attempts.singleOrNull { it.optInt("block")==block && it.optString("arm")==candidate.name }
                 val pair=JSONObject().put("block",block)

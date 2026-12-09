@@ -10,8 +10,8 @@ internal object PlanRBenchmarkQualification {
         return if (submitted < possible / 2) "SEVERE_COMPOSITOR_FRAME_LOSS" else null
     }
 
-    fun playbackStatus(durationMs:Long,advancedMs:Long,rendered:Int):String? = when {
-        durationMs<59_000L -> "INCOMPLETE_WINDOW"
+    fun playbackStatus(durationMs:Long,advancedMs:Long,rendered:Int,minWindowMs:Long=59_000L):String? = when {
+        durationMs<minWindowMs -> "INCOMPLETE_WINDOW"
         rendered<0 -> "INCONCLUSIVE_DECODER_COUNTER"
         rendered==0||advancedMs<=0L -> "STALL_OBSERVED"
         else -> null

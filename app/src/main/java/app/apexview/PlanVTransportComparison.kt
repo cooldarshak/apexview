@@ -21,10 +21,16 @@ internal data class PlanVTransportConfig(
     val reference: PlanVTransportArm = PlanVTransportArm.OKHTTP_H2,
     val candidate: PlanVTransportArm? = null,
     val pipeline: PlanRProductionProfile = PlanRProductionProfile.STANDARD,
-    val bothPipelines: Boolean = false
+    val bothPipelines: Boolean = false,
+    val quick: Boolean = false
 ) {
     val arms = if (candidate == null) PlanVTransportArm.entries.toList() else listOf(reference,candidate).distinct()
-    val blocks = if (candidate == null) arms.size else 10
+    val blocks = if(quick) 1 else if (candidate == null) arms.size else 10
+    val steadyMs = if(quick) 30_000L else 60_000L
+    val startupMs = if(quick) 15_000L else 60_000L
+    val motionMs = if(quick) 3_000L else 5_000L
+    val recoveryWaitMs = if(quick) 10_000L else 15_000L
+    val chunkMs = if(quick) 28L*60_000L else 20L*60_000L
     val pipelines = if (bothPipelines) listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE) else listOf(pipeline)
     val totalAttempts = blocks * arms.size * pipelines.size
     data class Cell(val block:Int,val pipeline:PlanRProductionProfile,val arm:PlanVTransportArm)
@@ -32,6 +38,11 @@ internal data class PlanVTransportConfig(
      * independently within each pipeline. A single cursor resumes the exact cell. */
     fun cell(seed:Long,index:Int):Cell {
         require(index in 0 until totalAttempts)
+        if(quick){
+            val armIndex=index/pipelines.size
+            val order=if(armIndex%2==0) pipelines else pipelines.asReversed()
+            return Cell(0,order[index%pipelines.size],PlanVTransportSchedule.block(seed,arms,0)[armIndex])
+        }
         val block=index/(arms.size*pipelines.size)
         val within=index%(arms.size*pipelines.size)
         val order=if(block%2==0) pipelines else pipelines.asReversed()
@@ -41,12 +52,11 @@ internal data class PlanVTransportConfig(
         require(pipeline == PlanRProductionProfile.STANDARD || pipeline == PlanRProductionProfile.PROGRESSIVE_NATIVE)
         require(candidate != reference)
         require(!bothPipelines || candidate == null)
+        require(!quick || bothPipelines)
     }
 }
 
 internal object PlanVTransportComparison {
-    private const val STEADY_MS = 60_000L
-    private const val CHUNK_MS = 20L * 60_000L
     private const val BUDGET = 512L * 1024L * 1024L
     private const val METERED_BUDGET = 96L * 1024L * 1024L
     private class Stop(val reason: String): Exception(reason)
@@ -85,7 +95,7 @@ internal object PlanVTransportComparison {
         val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
         val power=context.getSystemService(PowerManager::class.java)
         val metered=cm?.isActiveNetworkMetered ?: true
-        val byteLimit=if(metered)METERED_BUDGET else BUDGET
+        val byteLimit=if(config.quick)Long.MAX_VALUE else if(metered)METERED_BUDGET else BUDGET
         val bytes=AtomicLong()
         val singleFeed=app.tiles.size==1
         val started=time()
@@ -125,7 +135,8 @@ internal object PlanVTransportComparison {
             if (stopped() || !app.settings.diagnosticLogging || !DiagnosticLogs.recording) throw Stop("STOPPED")
             if (!stillOwnsPlayback()) throw Stop("WORKLOAD_CHANGED")
             val now=time()
-            if(now-started >= CHUNK_MS || bytes.get()>=byteLimit) throw Stop("CHUNK_BUDGET_REACHED")
+            if(now-started >= config.chunkMs) throw Stop(if(config.quick)"QUICK_TIME_LIMIT" else "CHUNK_BUDGET_REACHED")
+            if(bytes.get()>=byteLimit) throw Stop("CHUNK_BUDGET_REACHED")
             if(now>=nextNetworkCheck){
                 nextNetworkCheck=now+500
                 if(receivedBytes()>=byteLimit)throw Stop("CHUNK_BUDGET_REACHED")
@@ -154,7 +165,7 @@ internal object PlanVTransportComparison {
             if(!app.restartPlanRPlayback(target))throw Failure("RESTART_NOT_ADMITTED")
             ownsPlayback=true
             lastSeekDispatch=app.benchmarkSeekDispatch
-            await(60_000){
+            await(config.startupMs){
                 val active=app.benchmarkPlaybackOwner
                 val trial=PlanRProduction.current
                 if (!app.planRPreparationActive && (trial?.terminalStartupFailure!=null || active?.player?.playerError!=null))
@@ -168,7 +179,7 @@ internal object PlanVTransportComparison {
             val codecMs=active.planRFirstFrameAtMs-dispatch
             val firstPosition=app.castFramePositionMs
             val rendered=active.player.videoDecoderCounters?.renderedOutputBufferCount
-            await(5_000){app.benchmarkPlaybackOwner===active && app.castFramePositionMs>firstPosition &&
+            await(config.motionMs){app.benchmarkPlaybackOwner===active && app.castFramePositionMs>firstPosition &&
                 rendered!=null && (active.player.videoDecoderCounters?.renderedOutputBufferCount ?: -1)>rendered}
             val output=app.planRObservationFields()
             val cacheAfter=output.optJSONObject("finiteReplayCacheLifetimeTotals")
@@ -186,7 +197,7 @@ internal object PlanVTransportComparison {
                 val record=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_ATTEMPT").put("run",id)
                     .put("seed",seed).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
                     .put("network",network.json()).put("pipeline",pipeline.name).put("anchorMs",anchor)
-                    .put("inputsDigest",fingerprint).put("attempt",row)
+                    .put("inputsDigest",fingerprint).put("quickScreening",config.quick).put("steadyTargetMs",config.steadyMs).put("attempt",row)
                 save(context,id,record,"-transport-${index+1}-${System.currentTimeMillis()}")
                 if(advance){summaries.put(summary);checkpoint.put("cursor",index+1).put("allAttempted",index+1==total)}
                 check(prefs.edit().putString(savedKey,checkpoint.toString()).commit())
@@ -233,7 +244,7 @@ internal object PlanVTransportComparison {
                     row.put("warm",restart(anchor))
                     if(route(app)!=coldRoute)throw Failure("RENDITION_CHANGED")
                     attempt.phase=PlanVTransportAttempt.Phase.STEADY
-                    val steady=steady(app,coldRoute,::guard)
+                    val steady=steady(app,coldRoute,config.steadyMs,::guard)
                     row.put("steady",steady)
                     summary.put("route",coldRoute).put("result","OBSERVED")
                     attempt.phase=PlanVTransportAttempt.Phase.DRAIN
@@ -285,7 +296,7 @@ internal object PlanVTransportComparison {
                 if (attempt.unfinished()>0)throw Stop("PENDING_PREVIOUS_PROVIDER_READERS")
                 if(index+1<total){
                     // A failed candidate cannot leave an errored/retiring source as the next arm's incumbent.
-                    val deadline=time()+15_000
+                    val deadline=time()+config.recoveryWaitMs
                     while(app.planRPreparationActive && time()<deadline){guard();delay(50)}
                     if(app.planRPreparationActive)throw Stop("RECOVERY_PENDING")
                     restart(anchor)
@@ -326,7 +337,9 @@ internal object PlanVTransportComparison {
                         .put("scheduled",total).put("completedAttempts",summaries.length()).put("summaries",summaries)
                         .put("paired",PlanVTransportComparisonResults.compare(summaries,config))
                         .put("chunkObservedReceiveBytes",receivedBytes()).put("uidReceiveCounterSupported",uidBytesAtStart>=0)
-                        .put("chunkBytes",bytes.get()).put("chunkByteStopThreshold",byteLimit).put("chunkMs",time()-started)
+                        .put("chunkBytes",bytes.get()).put("chunkByteStopThreshold",if(config.quick)JSONObject.NULL else byteLimit).put("chunkMs",time()-started)
+                        .put("quickScreening",config.quick).put("steadyTargetMs",config.steadyMs).put("timeLimitMs",config.chunkMs)
+                        .put("repetitionScope",if(config.quick)"SINGLE_SCREENING_SAMPLE_PER_CELL_NOT_STATISTICAL_CONFIRMATION" else "REPEATED_BLOCKS")
                         .put("status",outcome).put("originalPlaybackRestored",restored)
                         .put("coldScope","NEW_APP_POOL_ONLY").put("physicalAcceptance","UNVERIFIED")
                     save(context,id,report,"-transport-summary-${System.currentTimeMillis()}")
@@ -336,7 +349,7 @@ internal object PlanVTransportComparison {
         }
     }
 
-    private suspend fun steady(app: AppState, expectedRoute:String, guard:()->Unit): JSONObject {
+    private suspend fun steady(app: AppState, expectedRoute:String, windowMs:Long, guard:()->Unit): JSONObject {
         val owner=app.benchmarkPlaybackOwner ?: throw Failure("NO_STEADY_OWNER")
         val before=app.planRObservationFields()
         val counters=owner.player.videoDecoderCounters
@@ -351,7 +364,7 @@ internal object PlanVTransportComparison {
         var buffering=owner.buffering
         var bufferingMs=0L
         var nextRouteCheck=begin
-        while(time()-begin<STEADY_MS){
+        while(time()-begin<windowMs){
             guard()
             val now=time()
             if(buffering)bufferingMs+=now-last
@@ -370,7 +383,7 @@ internal object PlanVTransportComparison {
         val after=app.planRObservationFields()
         val n=owner.player.videoDecoderCounters
         val buffers=if(rendered>=0 && n!=null)n.renderedOutputBufferCount-rendered else -1
-        val status=PlanRBenchmarkQualification.playbackStatus(end-begin,after.optLong("positionMs")-before.optLong("positionMs"),buffers)
+        val status=PlanRBenchmarkQualification.playbackStatus(end-begin,after.optLong("positionMs")-before.optLong("positionMs"),buffers,windowMs-1_000L)
         if(status!=null)throw Failure(status)
         return JSONObject().put("durationMs",end-begin).put("cpuMs",cpuMs).put("bufferingMs",bufferingMs)
             .put("rendered",buffers).put("dropped",if(dropped>=0 && n!=null)n.droppedBufferCount-dropped else -1)

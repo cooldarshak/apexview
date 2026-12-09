@@ -123,4 +123,26 @@ class PlanVTransportComparisonTest {
         assertEquals(-50.0,pairs(standard).getDouble("median"),0.0)
         assertEquals(-300.0,pairs(progressive).getDouble("median"),0.0)
     }
+
+    @Test fun quickScreenCoversAllCellsOnceWithAdjacentAlternatingPipelines(){
+        val cfg=PlanVTransportConfig(bothPipelines=true,quick=true)
+        val cells=(0 until cfg.totalAttempts).map{cfg.cell(42,it)}
+        assertEquals(16,cells.size)
+        assertEquals(16,cells.map{it.pipeline to it.arm}.distinct().size)
+        assertEquals(1,cfg.blocks)
+        cells.chunked(2).forEachIndexed{index,pair->
+            assertEquals(pair[0].arm,pair[1].arm)
+            assertEquals(cfg.pipelines.toSet(),pair.map{it.pipeline}.toSet())
+            assertEquals(cfg.pipelines[index%2],pair[0].pipeline)
+        }
+        assertEquals(30_000L,cfg.steadyMs)
+        assertEquals(15_000L,cfg.startupMs)
+        assertEquals(1_680_000L,cfg.chunkMs)
+        assertEquals("INCOMPLETE_WINDOW",PlanRBenchmarkQualification.playbackStatus(28_999,20_000,100,29_000))
+        assertNull(PlanRBenchmarkQualification.playbackStatus(30_000,30_000,1500,29_000))
+        assertEquals("INCOMPLETE_WINDOW",PlanRBenchmarkQualification.playbackStatus(30_000,30_000,1500))
+        val paired=PlanVTransportComparisonResults.compare(JSONArray(),cfg)
+        assertEquals(56,paired.length())
+        assertEquals(1,paired.getJSONObject(0).getJSONArray("blocks").length())
+    }
 }
