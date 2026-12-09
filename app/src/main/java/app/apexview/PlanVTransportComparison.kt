@@ -22,7 +22,8 @@ internal data class PlanVTransportConfig(
     val candidate: PlanVTransportArm? = null,
     val pipeline: PlanRProductionProfile = PlanRProductionProfile.STANDARD,
     val bothPipelines: Boolean = false,
-    val quick: Boolean = false
+    val quick: Boolean = false,
+    val failedOnly: Boolean = false
 ) {
     val arms = if (candidate == null) PlanVTransportArm.entries.toList() else listOf(reference,candidate).distinct()
     val blocks = if(quick) 1 else if (candidate == null) arms.size else 10
@@ -33,12 +34,19 @@ internal data class PlanVTransportConfig(
     val recoveryStartupMs = 65_000L
     val chunkMs = if(quick) 28L*60_000L else 20L*60_000L
     val pipelines = if (bothPipelines) listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE) else listOf(pipeline)
-    val totalAttempts = blocks * arms.size * pipelines.size
+    val retryCells = listOf(
+        Cell(0,PlanRProductionProfile.PROGRESSIVE_NATIVE,PlanVTransportArm.OKHTTP_H1),
+        Cell(0,PlanRProductionProfile.STANDARD,PlanVTransportArm.CRONET_H3),
+        Cell(0,PlanRProductionProfile.PROGRESSIVE_NATIVE,PlanVTransportArm.CRONET_H3),
+        Cell(0,PlanRProductionProfile.STANDARD,PlanVTransportArm.RUST_H3),
+        Cell(0,PlanRProductionProfile.PROGRESSIVE_NATIVE,PlanVTransportArm.RUST_H3))
+    val totalAttempts = if(failedOnly) retryCells.size else blocks * arms.size * pipelines.size
     data class Cell(val block:Int,val pipeline:PlanRProductionProfile,val arm:PlanVTransportArm)
     /** Alternate pipeline order each block while preserving the balanced arm order
      * independently within each pipeline. A single cursor resumes the exact cell. */
     fun cell(seed:Long,index:Int):Cell {
         require(index in 0 until totalAttempts)
+        if(failedOnly)return retryCells[index]
         if(quick){
             val armIndex=index/pipelines.size
             val order=if(armIndex%2==0) pipelines else pipelines.asReversed()
@@ -54,6 +62,7 @@ internal data class PlanVTransportConfig(
         require(candidate != reference)
         require(!bothPipelines || candidate == null)
         require(!quick || bothPipelines)
+        require(!failedOnly || (quick && bothPipelines))
     }
 }
 
@@ -137,7 +146,7 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks).joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         val checkpoint=withContext(Dispatchers.IO){
@@ -276,7 +285,7 @@ internal object PlanVTransportComparison {
                 val record=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_ATTEMPT").put("run",id)
                     .put("seed",seed).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
                     .put("network",network.json()).put("pipeline",pipeline.name).put("anchorMs",anchor)
-                    .put("inputsDigest",fingerprint).put("quickScreening",config.quick).put("steadyTargetMs",config.steadyMs).put("attempt",row)
+                    .put("inputsDigest",fingerprint).put("quickScreening",config.quick).put("failedOnly",config.failedOnly).put("steadyTargetMs",config.steadyMs).put("attempt",row)
                 save(context,id,record,"-transport-${index+1}-${System.currentTimeMillis()}")
                 if(advance){summaries.put(summary);checkpoint.put("cursor",index+1).put("allAttempted",index+1==total)}
                 check(prefs.edit().putString(savedKey,checkpoint.toString()).commit())
@@ -451,7 +460,7 @@ internal object PlanVTransportComparison {
                         .put("paired",PlanVTransportComparisonResults.compare(summaries,config))
                         .put("chunkObservedReceiveBytes",receivedBytes()).put("uidReceiveCounterSupported",uidBytesAtStart>=0)
                         .put("chunkBytes",bytes.get()).put("chunkByteStopThreshold",if(config.quick)JSONObject.NULL else byteLimit).put("chunkMs",time()-started)
-                        .put("quickScreening",config.quick).put("steadyTargetMs",config.steadyMs).put("timeLimitMs",config.chunkMs)
+                        .put("quickScreening",config.quick).put("failedOnly",config.failedOnly).put("steadyTargetMs",config.steadyMs).put("timeLimitMs",config.chunkMs)
                         .put("repetitionScope",if(config.quick)"SINGLE_SCREENING_SAMPLE_PER_CELL_NOT_STATISTICAL_CONFIRMATION" else "REPEATED_BLOCKS")
                         .put("status",outcome).put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL).put("originalPlaybackRestored",restored).put("restorationFailure",restorationFailure?:JSONObject.NULL)
                         .put("coldScope","NEW_APP_POOL_ONLY").put("physicalAcceptance","UNVERIFIED")

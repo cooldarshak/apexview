@@ -224,4 +224,13 @@ class PlanVTransportComparisonTest {
             assertNull(cold.trial())
         }finally{PlanRProduction.reset()}
     }
+    @Test fun retryOnlyContainsFiveFailedCells(){
+        val c=PlanVTransportConfig(bothPipelines=true,quick=true,failedOnly=true)
+        val cells=(0 until c.totalAttempts).map{c.cell(42,it)}
+        assertEquals(5,cells.size)
+        assertEquals(5,cells.map{it.pipeline to it.arm}.distinct().size)
+        assertEquals(1,cells.count{it.arm==PlanVTransportArm.OKHTTP_H1 && it.pipeline==PlanRProductionProfile.PROGRESSIVE_NATIVE})
+        assertEquals(2,cells.count{it.arm==PlanVTransportArm.CRONET_H3})
+        assertEquals(2,cells.count{it.arm==PlanVTransportArm.RUST_H3})
+    }
 }

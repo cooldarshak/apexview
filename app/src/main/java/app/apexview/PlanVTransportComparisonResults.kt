@@ -15,7 +15,7 @@ internal object PlanVTransportComparisonResults {
                     val row=rows.getJSONObject(i)
                     if(row.optString("pipeline")==pipeline.name)selected.put(row)
                 }
-                val paired=compare(selected,config.copy(pipeline=pipeline,bothPipelines=false,quick=false),config.blocks)
+                val paired=compare(selected,config.copy(pipeline=pipeline,bothPipelines=false,quick=false,failedOnly=false),config.blocks)
                 for(i in 0 until paired.length())combined.put(paired.getJSONObject(i))
             }
             return combined
