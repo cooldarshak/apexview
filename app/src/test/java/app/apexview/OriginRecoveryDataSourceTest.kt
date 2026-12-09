@@ -17,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33, 36])
 class OriginRecoveryDataSourceTest {
     private val uri = Uri.parse("https://fixture/media.m4s")
     private val spec = DataSpec.Builder().setUri(uri).setPosition(3).setLength(2).build()

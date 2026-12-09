@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plan_a1_gate import (coding_inventory, gradle_report, host_report,
-                          jvm_report, rust_report, read_fresh, fixture_inventory, android_native_report)
+                          jvm_report, rust_report, read_fresh, fixture_inventory, android_native_report, focused_jvm_report)
 
 
 def inventory():
@@ -104,3 +104,12 @@ class PlanA1GateTest(unittest.TestCase):
             path.unlink()
             with self.assertRaises(ValueError):
                 android_native_report(root, log, 0)
+
+    def test_focused_gate_rejects_sdk_filtered_classes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "TEST-example.xml"
+            path.write_text('<testsuite name="Example" tests="1" failures="0" errors="0" skipped="0">'
+                            '<testcase classname="Example" name="checked"/></testsuite>')
+            with patch("plan_a1_gate.FOCUSED_JVM_CLASSES", {"Example", "Filtered"}):
+                with self.assertRaisesRegex(ValueError, "Filtered"):
+                    focused_jvm_report(directory, 0)

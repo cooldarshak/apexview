@@ -13,6 +13,8 @@ import time
 import xml.etree.ElementTree as ET
 
 from verify_minified_native_packaging import ABIS, verify_elf, required_jni_symbols
+from plan_v_phone_apk import REQUIRED_CLASSES as FOCUSED_JVM_CLASSES
+from plan_t_phone_apk import test_count as focused_test_count
 
 ITEMS = {f"A1-{n:02d}" for n in range(1, 41)}
 COMPLETE = {"CODED", "NO_CHANGE_EVIDENCE", "EXPERIMENT_REJECTED"}
@@ -104,7 +106,9 @@ def fixture_inventory(specs):
     return fixtures
 
 
-def jvm_report(directory, started_ns):
+def jvm_report(directory, started_ns, required_classes=None, minimum_count=None):
+    required_classes = REQUIRED_JVM_CLASSES if required_classes is None else required_classes
+    minimum_count = BASELINE["jvm"] if minimum_count is None else minimum_count
     cases = set()
     classes = set()
     hashes = {}
@@ -127,9 +131,18 @@ def jvm_report(directory, started_ns):
             cases.add(key)
         count += len(actual)
         hashes[path.name] = hash_bytes(data)
-    require(REQUIRED_JVM_CLASSES <= classes, "mandatory JVM test suites missing")
-    require(count >= BASELINE["jvm"], f"JVM coverage fell below pinned floor: {count}")
+    require(required_classes <= classes, f"mandatory JVM test suites missing: {required_classes-classes}")
+    require(count >= minimum_count, f"JVM coverage fell below pinned floor: {count}")
     return {"passed": count, "reports": hashes}
+
+
+def focused_jvm_report(directory, started_ns):
+    # Validate the exact CI SDK-filtered case inventory separately from the
+    # wider local multi-SDK suite. A class silently excluded by Robolectric
+    # must prevent dispatch rather than fail only after the emulator run.
+    result = jvm_report(directory, started_ns, FOCUSED_JVM_CLASSES, 401)
+    require(result["passed"] == focused_test_count(Path(directory)), "focused JVM count differs")
+    return result
 
 
 def host_report(text):
@@ -185,6 +198,7 @@ def main(argv=None):
     parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--jvm", type=Path)
+    parser.add_argument("--focused-jvm", type=Path)
     parser.add_argument("--gradle", type=Path)
     parser.add_argument("--host", type=Path)
     parser.add_argument("--rust", type=Path)
@@ -211,11 +225,12 @@ def main(argv=None):
         require(receipt["state"] == "STARTED" and receipt["source"] == source and
                 receipt["inventory_sha256"] == hash_bytes(inventory) and receipt["fixtures"] == fixtures,
                 "source/inventory/fixtures changed after test start")
-        require(all(x is not None for x in (args.jvm, args.gradle, args.host, args.rust, args.android_native_log, args.android_native_abi)), "all local test inputs required")
+        require(all(x is not None for x in (args.jvm, args.focused_jvm, args.gradle, args.host, args.rust, args.android_native_log, args.android_native_abi)), "all local test inputs required")
         started = receipt["started_ns"]
         logs = {name: read_fresh(getattr(args, name), started) for name in ("gradle", "host", "rust", "android_native_log")}
         gradle_report(logs["gradle"].decode())
         receipt.update(state="LOCAL_VERIFIED", jvm=jvm_report(args.jvm, started),
+                       focused_jvm=focused_jvm_report(args.focused_jvm, started),
                        host=host_report(logs["host"].decode()), rust=rust_report(logs["rust"].decode()),
                        android_native=android_native_report(args.android_native_abi, logs["android_native_log"].decode(), started),
                        log_sha256={name: hash_bytes(value) for name, value in logs.items()},

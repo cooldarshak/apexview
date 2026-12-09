@@ -9,7 +9,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34, 36])
 class DeferredFeedPlayerTest {
     private fun descriptor() = FeedPlayer(RuntimeEnvironment.getApplication(),
         PlayInfo("https://127.0.0.1:1/unused.mpd", null, "DASH"),
