@@ -171,14 +171,18 @@ class F1HlsFeedCaptureTest {
 
     private class Network(val files: Map<String, ByteArray>,
                           val headers: Map<String,List<String>> = emptyMap()) {
-        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        private val requestLog = java.util.Collections.synchronizedList(mutableListOf<String>())
+        // Parallel capture/metadata workers write while tests inspect the
+        // log. synchronizedList protects add, not iteration. Give every
+        // assertion one immutable snapshot taken under the same monitor.
+        val requested: List<String> get() = synchronized(requestLog) { requestLog.toList() }
         var beforeOpen: ((DataSpec) -> Unit)? = null
         val factory = DataSource.Factory {
             object : DataSource {
                 private var delegate: ByteArrayDataSource? = null
                 override fun addTransferListener(listener: TransferListener) {}
                 override fun open(spec: DataSpec): Long {
-                    requested += spec.uri.toString()
+                    requestLog += spec.uri.toString()
                     beforeOpen?.invoke(spec)
                     delegate = ByteArrayDataSource(files[spec.uri.toString()] ?: error("Unexpected media request"))
                     return delegate!!.open(spec)
