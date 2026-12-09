@@ -1204,7 +1204,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("PlanVTransportAnchor.exact(targetMs,session.durationUs) ?: return false",restart)
         self.assertNotIn("targetMs.coerceIn(0L,durationMs",restart)
         comparison=contents("app/src/main/java/app/apexview/PlanVTransportComparison.kt")
-        self.assertIn('if(app.benchmarkSeekTargetMs!=target)throw Failure("ANCHOR_DISPATCH_MISMATCH")',comparison)
+        self.assertIn('if(app.benchmarkSeekTargetMs!=target)return failed("ANCHOR_DISPATCH_MISMATCH")',comparison)
+        self.assertNotIn("throw Stop(",comparison)
+        self.assertNotIn("throw Failure(",comparison)
+        self.assertIn("stopAfterAttempt?.let{outcome=it.reason;return}",comparison)
+        self.assertIn("PlanVTransportRunPolicy.thermalStop",comparison)
         handoff=handoff.split("// The old source (including a replaced composed scene)",1)[1]
         prepare=handoff.index("session.prepareHandoffAt(predictedTarget, retainForDecoder = true)")
         observed=handoff.index("var observed = programmeClockFeed.player.currentPosition")

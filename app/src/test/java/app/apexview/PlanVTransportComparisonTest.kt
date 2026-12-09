@@ -152,4 +152,30 @@ class PlanVTransportComparisonTest {
         assertNull(PlanVTransportAnchor.exact(7_200_000L,verifiedDurationUs))
         assertNull(PlanVTransportAnchor.exact(-1,verifiedDurationUs))
     }
+    @Test fun thermalStopIsAValueAndQuickScreenOnlyContinuesBelowSevere(){
+        assertNull(PlanVTransportRunPolicy.thermalStop(0,1,true))
+        assertNull(PlanVTransportRunPolicy.thermalStop(1,2,true))
+        assertEquals("THERMAL_SEVERE",PlanVTransportRunPolicy.thermalStop(0,3,true))
+        assertEquals("THERMAL_SEVERE",PlanVTransportRunPolicy.thermalStop(3,0,true))
+        assertEquals("THERMAL_CHANGED",PlanVTransportRunPolicy.thermalStop(0,1,false))
+        assertEquals("THERMAL_UNAVAILABLE",PlanVTransportRunPolicy.thermalStop(0,-1,true))
+        assertFalse(PlanVTransportRunPolicy.advanceAfterIssue(true,"THERMAL_SEVERE",100,50))
+        assertFalse(PlanVTransportRunPolicy.advanceAfterIssue(true,"QUICK_TIME_LIMIT",100,50))
+        assertTrue(PlanVTransportRunPolicy.advanceAfterIssue(false,"PLAYBACK_PREPARATION_FAILED",0,50))
+        assertFalse(PlanVTransportRunPolicy.advanceAfterIssue(true,"CHUNK_BUDGET_REACHED",40,50))
+        assertTrue(PlanVTransportRunPolicy.advanceAfterIssue(true,"CHUNK_BUDGET_REACHED",50,50))
+    }
+    @Test fun thermalDriftDoesNotQualifyMatchedTransportPairs(){
+        val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)
+        fun row(arm:PlanVTransportArm,thermal:Int,changed:Boolean)=JSONObject()
+            .put("block",0).put("arm",arm.name).put("result","OBSERVED").put("route","same")
+            .put("thermalStart",thermal).put("thermalChanged",changed)
+            .put("coldQualified",true).put("coldEntityProof",true).put("coldCohort","same")
+            .put("coldGroups","same").put("coldCodecMs",100)
+        fun verdict(a:JSONObject,b:JSONObject)=PlanVTransportComparisonResults.compare(JSONArray().put(a).put(b),cfg)
+            .getJSONObject(0).getJSONArray("blocks").getJSONObject(0).getString("coldVerdict")
+        assertEquals("UNMATCHED_THERMAL_STATE",verdict(row(cfg.reference,0,false),row(cfg.candidate!!,1,false)))
+        assertEquals("UNMATCHED_THERMAL_STATE",verdict(row(cfg.reference,0,true),row(cfg.candidate!!,0,false)))
+        assertEquals("MATCHED",verdict(row(cfg.reference,1,false),row(cfg.candidate!!,1,false)))
+    }
 }

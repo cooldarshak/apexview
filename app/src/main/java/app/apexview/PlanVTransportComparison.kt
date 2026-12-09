@@ -63,11 +63,25 @@ internal object PlanVTransportAnchor {
         targetMs.takeIf { it>=0L && sessionDurationUs>0L && it<sessionDurationUs/1000L }
 }
 
+internal object PlanVTransportRunPolicy {
+    /** A completed failure is a measured attempt; interrupted work retains
+     * its cursor. Only an individually over-budget arm advances on a pause. */
+    fun advanceAfterIssue(stop:Boolean,reason:String,bytes:Long,limit:Long):Boolean =
+        !stop || (reason=="CHUNK_BUDGET_REACHED" && bytes>=limit)
+
+    fun thermalStop(initial:Int,current:Int,quick:Boolean,severe:Int=PowerManager.THERMAL_STATUS_SEVERE):String? = when {
+        current>=severe || initial>=severe -> "THERMAL_SEVERE"
+        current<0 || initial<0 -> "THERMAL_UNAVAILABLE"
+        !quick && current!=initial -> "THERMAL_CHANGED"
+        else -> null
+    }
+}
 internal object PlanVTransportComparison {
     private const val BUDGET = 512L * 1024L * 1024L
     private const val METERED_BUDGET = 96L * 1024L * 1024L
-    private class Stop(val reason: String): Exception(reason)
-    private class Failure(val reason: String): Exception(reason)
+    private data class Issue(val reason:String,val stop:Boolean=false)
+    private data class Stage(val value:JSONObject?=null,val issue:Issue?=null)
+    private fun failed(reason:String)=Stage(issue=Issue(reason))
     private fun time() = SystemClock.elapsedRealtime()
 
     private fun configuration(app: AppState): String = listOf(
@@ -114,7 +128,7 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks).joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks).joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         val checkpoint=withContext(Dispatchers.IO){
@@ -138,70 +152,86 @@ internal object PlanVTransportComparison {
         fun stillOwnsPlayback()=view.isShown && app.playing && !app.castingActive &&
             !app.inPip && !app.externalDisplayActive && !app.isLive && app.decoderMode.name=="SINGLE" &&
             app.benchmarkSeekDispatch==lastSeekDispatch
-        fun guard() {
-            if (stopped() || !app.settings.diagnosticLogging || !DiagnosticLogs.recording) throw Stop("STOPPED")
-            if (!stillOwnsPlayback()) throw Stop("WORKLOAD_CHANGED")
+        // Expected conditions are values, not exceptions crossing the
+        // Android main dispatcher. Samsung ART aborted on a pending Stop.
+        var cellThermalStart=thermalAtStart
+        var cellThermalMax=thermalAtStart
+        var cellThermalChanged=false
+        fun observeThermal():Int {
+            val current=power?.currentThermalStatus ?: -1
+            cellThermalMax=maxOf(cellThermalMax,current)
+            if(current!=cellThermalStart)cellThermalChanged=true
+            return current
+        }
+        fun guard():Issue? {
+            if (stopped() || !app.settings.diagnosticLogging || !DiagnosticLogs.recording) return Issue("STOPPED",true)
+            if (!stillOwnsPlayback()) return Issue("WORKLOAD_CHANGED",true)
             val now=time()
-            if(now-started >= config.chunkMs) throw Stop(if(config.quick)"QUICK_TIME_LIMIT" else "CHUNK_BUDGET_REACHED")
-            if(bytes.get()>=byteLimit) throw Stop("CHUNK_BUDGET_REACHED")
+            if(now-started >= config.chunkMs) return Issue(if(config.quick)"QUICK_TIME_LIMIT" else "CHUNK_BUDGET_REACHED",true)
+            if(bytes.get()>=byteLimit) return Issue("CHUNK_BUDGET_REACHED",true)
             if(now>=nextNetworkCheck){
                 nextNetworkCheck=now+500
-                if(receivedBytes()>=byteLimit)throw Stop("CHUNK_BUDGET_REACHED")
-                if(configuration(app)!=inputs)throw Stop("WORKLOAD_CHANGED")
-                if(!network.validated || PlanSProgressiveNetwork.observe(context)!=network)throw Stop("NETWORK_CHANGED")
-                if((power?.currentThermalStatus ?: -1)!=thermalAtStart || thermalAtStart>=PowerManager.THERMAL_STATUS_SEVERE)
-                    throw Stop("THERMAL_CHANGED_OR_SEVERE")
+                if(receivedBytes()>=byteLimit)return Issue("CHUNK_BUDGET_REACHED",true)
+                if(configuration(app)!=inputs)return Issue("WORKLOAD_CHANGED",true)
+                if(!network.validated || PlanSProgressiveNetwork.observe(context)!=network)return Issue("NETWORK_CHANGED",true)
+                PlanVTransportRunPolicy.thermalStop(thermalAtStart,observeThermal(),config.quick)?.let{return Issue(it,true)}
             }
+            return null
         }
         var timeoutEvidence:JSONObject?=null
-        suspend fun await(maximum:Long, stage:String, predicate:()->Boolean){
+        suspend fun await(maximum:Long, stage:String, failure:()->String?={null}, predicate:()->Boolean):Issue? {
             val deadline=time()+maximum
             while(true){
-                guard()
-                if(predicate())return
+                guard()?.let{return it}
+                failure()?.let{return Issue(it)}
+                if(predicate())return null
                 if(time()>=deadline){
                     timeoutEvidence=app.planRObservationFields(false).put("stage",stage).put("deadlineMs",maximum)
-                    throw Failure(stage+"_TIMEOUT")
+                    return Issue(stage+"_TIMEOUT")
                 }
                 delay(40)
             }
         }
-        suspend fun restart(target:Long): JSONObject {
-            guard()
-            val owner=app.benchmarkPlaybackOwner ?: throw Failure("NO_INITIAL_OWNER")
+        suspend fun restart(target:Long): Stage {
+            guard()?.let{return Stage(issue=it)}
+            val owner=app.benchmarkPlaybackOwner ?: return failed("NO_INITIAL_OWNER")
             val serial=owner.planRFirstFrameSerial
             val generation=app.planRHostGeneration
             val cacheBefore=app.planRObservationFields().optJSONObject("finiteReplayCacheLifetimeTotals")
             val dispatch=time()
-            if(!app.restartPlanRPlayback(target,fixedTransportAnchor=true))throw Failure("RESTART_NOT_ADMITTED")
+            if(!app.restartPlanRPlayback(target,fixedTransportAnchor=true))return failed("RESTART_NOT_ADMITTED")
             ownsPlayback=true
             lastSeekDispatch=app.benchmarkSeekDispatch
-            if(app.benchmarkSeekTargetMs!=target)throw Failure("ANCHOR_DISPATCH_MISMATCH")
-            await(config.startupMs,"CANDIDATE_STARTUP"){
+            if(app.benchmarkSeekTargetMs!=target)return failed("ANCHOR_DISPATCH_MISMATCH")
+            val startupIssue=await(config.startupMs,"CANDIDATE_STARTUP",failure={
                 val active=app.benchmarkPlaybackOwner
                 val trial=PlanRProduction.current
                 if (!app.planRPreparationActive && (trial?.terminalStartupFailure!=null || active?.player?.playerError!=null))
-                    throw Failure("PLAYBACK_PREPARATION_FAILED")
+                    "PLAYBACK_PREPARATION_FAILED" else null
+            }){
+                val active=app.benchmarkPlaybackOwner
                 active!=null && app.planRScenarioPlaybackReady(app.tiles.size) && active.planRFirstFrameAtMs>=dispatch &&
                     PlanSTransitionEvidence.positionMatches(target,app.castFramePositionMs,time()-dispatch) &&
                     if(app.tiles.size==1)active===owner && active.planRFirstFrameSerial>serial
                     else app.planRHostGeneration>generation && active.planRFirstFrameAtMs>=app.planRHostInstalledAtMs
             }
-            val active=checkNotNull(app.benchmarkPlaybackOwner)
+            if(startupIssue!=null)return Stage(issue=startupIssue)
+            val active=app.benchmarkPlaybackOwner ?: return failed("NO_READY_OWNER")
             val codecMs=active.planRFirstFrameAtMs-dispatch
             val firstPosition=app.castFramePositionMs
             val rendered=active.player.videoDecoderCounters?.renderedOutputBufferCount
-            await(config.motionMs,"ADVANCING_CODEC"){app.benchmarkPlaybackOwner===active && app.castFramePositionMs>firstPosition &&
+            val motionIssue=await(config.motionMs,"ADVANCING_CODEC"){app.benchmarkPlaybackOwner===active && app.castFramePositionMs>firstPosition &&
                 rendered!=null && (active.player.videoDecoderCounters?.renderedOutputBufferCount ?: -1)>rendered}
+            if(motionIssue!=null)return Stage(issue=motionIssue)
             val output=app.planRObservationFields()
             val cacheAfter=output.optJSONObject("finiteReplayCacheLifetimeTotals")
             val deltas=JSONObject()
             for(key in listOf("INIT_HIT","PLAYLIST_HIT","FRAGMENT_HIT","WARMED_INIT_USED","WARMED_PLAYLIST_USED")) {
                 if(cacheBefore!=null && cacheAfter!=null) deltas.put(key,cacheAfter.optLong(key)-cacheBefore.optLong(key))
             }
-            return JSONObject().put("cacheUseDelta",deltas).put("dispatchAtMs",dispatch).put("codecFirstFrameMs",codecMs)
+            return Stage(value=JSONObject().put("cacheUseDelta",deltas).put("dispatchAtMs",dispatch).put("codecFirstFrameMs",codecMs)
                 .put("advancingCodecObservedMs",time()-dispatch).put("geometry",app.planSVisualEvidence().verdict.name)
-                .put("output",output).put("physicalCorrectMovingPictureMs",JSONObject.NULL)
+                .put("output",output).put("physicalCorrectMovingPictureMs",JSONObject.NULL))
         }
 
         suspend fun checkpointAttempt(index:Int, pipeline:PlanRProductionProfile, row:JSONObject, summary:JSONObject, advance:Boolean) {
@@ -218,14 +248,17 @@ internal object PlanVTransportComparison {
 
         try {
             if(!network.validated || (app.tiles.size!=1 && app.benchmarkPlaybackOwner?.archiveSceneSession==null))
-                throw Stop("UNSUPPORTED_ROUTE")
+                {outcome="UNSUPPORTED_ROUTE";return}
             // Every arm starts with the same ordinary incumbent at the same anchor. The
             // preceding arm's active source is retired before measuring the next cold pool.
             // The incumbent is already playing. Skip an unmeasured full
             // rebuild before the first candidate; require its actual readiness.
-            await(config.startupMs,"INCUMBENT_READINESS"){app.planRScenarioPlaybackReady(app.tiles.size)}
-            for(index in checkpoint.getInt("cursor") until total){
-                guard()
+            await(config.startupMs,"INCUMBENT_READINESS"){app.planRScenarioPlaybackReady(app.tiles.size)}?.let{outcome=it.reason;return}
+            campaign@ for(index in checkpoint.getInt("cursor") until total){
+                guard()?.let{outcome=it.reason;return}
+                cellThermalStart=power?.currentThermalStatus ?: -1
+                cellThermalMax=cellThermalStart
+                cellThermalChanged=false
                 val (block,pipeline,arm)=config.cell(seed,index)
                 status("Compare media transports · ${pipeline.title} · block ${block+1}/${config.blocks} · ${arm.name} · ${index+1}/$total")
                 val attempt=PlanVTransportAttempt(block,arm,index,seed,checkpoint.getString("salt"),bytes)
@@ -234,8 +267,18 @@ internal object PlanVTransportComparison {
                 val row=JSONObject()
                 val summary=JSONObject().put("block",block).put("arm",arm.name).put("pipeline",pipeline.name)
                 var advance=true
+                var stopAfterAttempt:Issue?=null
                 val bytesAtAdmission=receivedBytes()
+                fun recordIssue(issue:Issue){
+                    if(issue.stop){
+                        advance=PlanVTransportRunPolicy.advanceAfterIssue(true,issue.reason,receivedBytes()-bytesAtAdmission,byteLimit)
+                        stopAfterAttempt=issue
+                    }
+                    summary.put("result",if(issue.stop&&advance)"ONE_ATTEMPT_EXCEEDS_DATA_BUDGET" else issue.reason)
+                    row.put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL)
+                }
                 try {
+                    run attemptWork@ {
                     PlanRMediaTransport.configure(context)
                     val setup=time()
                     val ready=withContext(Dispatchers.IO){
@@ -250,16 +293,23 @@ internal object PlanVTransportComparison {
                         }
                     }
                     row.put("providerSetupMs",time()-setup)
-                    if(!ready)throw Failure("PROVIDER_UNAVAILABLE")
+                    if(!ready){recordIssue(Issue("PROVIDER_UNAVAILABLE"));return@attemptWork}
                     attempt.phase=PlanVTransportAttempt.Phase.COLD_START
-                    row.put("cold",restart(anchor))
-                    if(configuration(app)!=inputs)throw Stop("WORKLOAD_CHANGED")
-                    val coldRoute=route(app) ?: throw Failure("UNVERIFIED_SOURCE_ROUTE")
+                    val cold=restart(anchor)
+                    cold.issue?.let{recordIssue(it);return@attemptWork}
+                    row.put("cold",cold.value)
+                    if(configuration(app)!=inputs){recordIssue(Issue("WORKLOAD_CHANGED",true));return@attemptWork}
+                    val coldRoute=route(app)
+                    if(coldRoute==null){recordIssue(Issue("UNVERIFIED_SOURCE_ROUTE"));return@attemptWork}
                     attempt.phase=PlanVTransportAttempt.Phase.WARM_START
-                    row.put("warm",restart(anchor))
-                    if(route(app)!=coldRoute)throw Failure("RENDITION_CHANGED")
+                    val warm=restart(anchor)
+                    warm.issue?.let{recordIssue(it);return@attemptWork}
+                    row.put("warm",warm.value)
+                    if(route(app)!=coldRoute){recordIssue(Issue("RENDITION_CHANGED"));return@attemptWork}
                     attempt.phase=PlanVTransportAttempt.Phase.STEADY
-                    val steady=steady(app,coldRoute,config.steadyMs,::guard)
+                    val measured=steady(app,coldRoute,config.steadyMs,::guard)
+                    measured.issue?.let{recordIssue(it);return@attemptWork}
+                    val steady=checkNotNull(measured.value)
                     row.put("steady",steady)
                     summary.put("route",coldRoute).put("result","OBSERVED")
                     attempt.phase=PlanVTransportAttempt.Phase.DRAIN
@@ -270,16 +320,15 @@ internal object PlanVTransportComparison {
                         .put("warmCodecMs",row.getJSONObject("warm").getLong("codecFirstFrameMs"))
                         .put("cpuMs",steady.getLong("cpuMs")).put("bufferingMs",steady.getLong("bufferingMs"))
                         .put("dropped",steady.getInt("dropped"))
-                } catch(f: Failure){ summary.put("result",f.reason);row.put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL) }
-                catch(s:Stop){
-                    advance = s.reason=="CHUNK_BUDGET_REACHED" && receivedBytes()-bytesAtAdmission>=byteLimit
-                    summary.put("result",if(advance)"ONE_ATTEMPT_EXCEEDS_DATA_BUDGET" else s.reason)
-                    throw s
+                    }
                 }
                 catch(c:CancellationException){advance=false;summary.put("result","CANCELLED");throw c}
                 catch(e:Exception){summary.put("result","FAILED_${e.javaClass.simpleName}")}
                 finally {
                     attempt.phase=PlanVTransportAttempt.Phase.DRAIN
+                    val cellThermalEnd=observeThermal()
+                    summary.put("thermalStart",cellThermalStart).put("thermalEnd",cellThermalEnd)
+                        .put("thermalMax",cellThermalMax).put("thermalChanged",cellThermalChanged)
                     PlanRProduction.reset()
                     withContext(NonCancellable+Dispatchers.IO){
                         val end=time()+10_000
@@ -309,22 +358,24 @@ internal object PlanVTransportComparison {
                     }
                     checkpointAttempt(index,pipeline,row,summary,advance)
                 }
-                if (attempt.unfinished()>0)throw Stop("PENDING_PREVIOUS_PROVIDER_READERS")
+                stopAfterAttempt?.let{outcome=it.reason;return}
+                if (attempt.unfinished()>0){outcome="PENDING_PREVIOUS_PROVIDER_READERS";break@campaign}
                 if(index+1<total){
                     // A failed candidate cannot leave an errored/retiring source as the next arm's incumbent.
                     val deadline=time()+config.recoveryWaitMs
-                    while(app.planRPreparationActive && time()<deadline){guard();delay(50)}
-                    if(app.planRPreparationActive)throw Stop("RECOVERY_PENDING")
+                    while(app.planRPreparationActive && time()<deadline){guard()?.let{outcome=it.reason;return};delay(50)}
+                    if(app.planRPreparationActive){outcome="RECOVERY_PENDING";break@campaign}
                     // A successful candidate is itself the incumbent for the
                     // next cold trial; the new trial creates a fresh provider
                     // and media session at the fixed anchor. Only restore a
                     // failed/non-ready owner before advancing.
-                    if(!config.quick || !app.planRScenarioPlaybackReady(app.tiles.size)) restart(anchor)
+                    if(!config.quick || !app.planRScenarioPlaybackReady(app.tiles.size)){
+                        restart(anchor).issue?.let{outcome=it.reason;return}
+                    }
                 }
             }
-        }catch(s:Stop){outcome=s.reason}
-        catch(f:Failure){outcome=f.reason}
-        catch(c:CancellationException){outcome="CANCELLED";throw c}
+        }catch(c:CancellationException){outcome="CANCELLED";throw c}
+        catch(error:Exception){outcome="FAILED_"+error.javaClass.simpleName;android.util.Log.w("PitwallPlanR","TRANSPORT_CAMPAIGN_FAILED type=${error.javaClass.simpleName}")}
         finally{
             PlanRProduction.reset()
             var restorationFailure:String?=null
@@ -333,7 +384,8 @@ internal object PlanVTransportComparison {
                 try {
                 withContext(Dispatchers.IO){PlanRMediaTransport.retireComparison()}
                 fun mayRestore() = ownsPlayback && stillOwnsPlayback() && configuration(app)==inputs &&
-                    PlanSProgressiveNetwork.observe(context)==network
+                    PlanSProgressiveNetwork.observe(context)==network &&
+                    (power?.currentThermalStatus ?: -1) in 0 until PowerManager.THERMAL_STATUS_SEVERE
                 val waitUntil=time()+15_000
                 while(app.planRPreparationActive && time()<waitUntil && mayRestore())delay(100)
                 val previousHost=app.planRHostGeneration
@@ -353,7 +405,7 @@ internal object PlanVTransportComparison {
                     }
                 }
                 }catch(error:Exception){
-                    restorationFailure=if(error is Stop)error.reason else error.javaClass.simpleName
+                    restorationFailure=error.javaClass.simpleName
                     android.util.Log.w("PitwallPlanR","TRANSPORT_RESTORATION_FAILED reason=$restorationFailure")
                 }
                 try {
@@ -381,14 +433,14 @@ internal object PlanVTransportComparison {
         }
     }
 
-    private suspend fun steady(app: AppState, expectedRoute:String, windowMs:Long, guard:()->Unit): JSONObject {
-        val owner=app.benchmarkPlaybackOwner ?: throw Failure("NO_STEADY_OWNER")
+    private suspend fun steady(app: AppState, expectedRoute:String, windowMs:Long, guard:()->Issue?): Stage {
+        val owner=app.benchmarkPlaybackOwner ?: return failed("NO_STEADY_OWNER")
         val before=app.planRObservationFields()
         val counters=owner.player.videoDecoderCounters
         val rendered=counters?.renderedOutputBufferCount ?: -1
         val dropped=counters?.droppedBufferCount ?: -1
         val pssBefore=withContext(Dispatchers.IO){Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss}
-        guard()
+        guard()?.let{return Stage(issue=it)}
         val heapBefore=Debug.getNativeHeapAllocatedSize()
         val cpu=Process.getElapsedCpuTime()
         val begin=time()
@@ -397,13 +449,13 @@ internal object PlanVTransportComparison {
         var bufferingMs=0L
         var nextRouteCheck=begin
         while(time()-begin<windowMs){
-            guard()
+            guard()?.let{return Stage(issue=it)}
             val now=time()
             if(buffering)bufferingMs+=now-last
             if(app.planRPreparationActive || app.benchmarkPlaybackOwner!==owner || owner.player.playerError!=null)
-                throw Failure("STEADY_OWNER_OR_PLAYBACK_ERROR")
+                return failed("STEADY_OWNER_OR_PLAYBACK_ERROR")
             if(now>=nextRouteCheck){
-                if(route(app)!=expectedRoute)throw Failure("STEADY_RENDITION_CHANGED")
+                if(route(app)!=expectedRoute)return failed("STEADY_RENDITION_CHANGED")
                 nextRouteCheck=now+500
             }
             buffering=owner.buffering;last=now
@@ -416,11 +468,11 @@ internal object PlanVTransportComparison {
         val n=owner.player.videoDecoderCounters
         val buffers=if(rendered>=0 && n!=null)n.renderedOutputBufferCount-rendered else -1
         val status=PlanRBenchmarkQualification.playbackStatus(end-begin,after.optLong("positionMs")-before.optLong("positionMs"),buffers,windowMs-1_000L)
-        if(status!=null)throw Failure(status)
-        return JSONObject().put("durationMs",end-begin).put("cpuMs",cpuMs).put("bufferingMs",bufferingMs)
+        if(status!=null)return failed(status)
+        return Stage(value=JSONObject().put("durationMs",end-begin).put("cpuMs",cpuMs).put("bufferingMs",bufferingMs)
             .put("rendered",buffers).put("dropped",if(dropped>=0 && n!=null)n.droppedBufferCount-dropped else -1)
             .put("pssStartKiB",pssBefore).put("pssEndKiB",withContext(Dispatchers.IO){Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss})
             .put("nativeHeapStart",heapBefore).put("nativeHeapEnd",Debug.getNativeHeapAllocatedSize())
-            .put("start",before).put("end",after).put("physicalLongestFreezeMs",JSONObject.NULL)
+            .put("start",before).put("end",after).put("physicalLongestFreezeMs",JSONObject.NULL))
     }
 }

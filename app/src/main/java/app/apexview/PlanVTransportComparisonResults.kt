@@ -35,6 +35,8 @@ internal object PlanVTransportComparisonResults {
                     a==null || b==null -> "MISSING_ARM"
                     a.optString("result")!="OBSERVED" || b.optString("result")!="OBSERVED" -> "FAILED_OR_UNAVAILABLE_ARM"
                     a.optString("route")!=b.optString("route") -> "UNMATCHED_RENDITION_OR_ROUTE"
+                    a.optBoolean("thermalChanged") || b.optBoolean("thermalChanged") ||
+                        a.optInt("thermalStart",-1)!=b.optInt("thermalStart",-1) -> "UNMATCHED_THERMAL_STATE"
                     else -> null
                 }
                 fun diff(phase:String,key:String,list:MutableList<Long>) {
