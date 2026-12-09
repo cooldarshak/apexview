@@ -2,6 +2,11 @@ package app.apexview
 
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
@@ -157,7 +162,14 @@ data class MultiPlay(
  * The F1 TV endpoints this app needs, ported from eXhumer/f1tv-api (MIT).
  * Every call goes through F1's own servers with the user's own subscription token.
  */
-class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
+class F1TvApi internal constructor(
+    private val userAgent: String,
+    private val chromeMajor: String,
+    private val openConnection: (URL) -> HttpURLConnection,
+) {
+    constructor(userAgent: String, chromeMajor: String) : this(userAgent, chromeMajor, { url ->
+        url.openConnection() as HttpURLConnection
+    })
     var platform = "WEB_DASH"
     var ascendon: String? = null
         private set
@@ -202,7 +214,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
 
     private var prepared = false
 
-    private fun loadConfig() {
+    private suspend fun loadConfig() {
         get("$BASE/config").optJSONObject("apiConfig")?.let { config ->
             config.optString("playAPIVersion").trim().takeIf(API_VERSION::matches)?.let { playVersion = it }
             config.optString("videoAPIVersion").trim().takeIf(API_VERSION::matches)?.let { videoVersion = it }
@@ -473,7 +485,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
     private fun String.isArchive() = contains("Archive", ignoreCase = true)
 
     /** F1 TV's weekend page. F1 Academy rows are left out. */
-    private fun weekendPage(pageId: Int): WeekendPage {
+    private suspend fun weekendPage(pageId: Int): WeekendPage {
         val containers = get(url("2.0", "PAGE/$pageId/$tier/$groupId"))
             .getJSONObject("resultObj").optJSONArray("containers") ?: return WeekendPage(emptyList(), emptyList())
         val schedule = mutableListOf<JSONObject>()
@@ -500,7 +512,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
         return WeekendPage(schedule, rows)
     }
 
-    private fun search(vararg params: Pair<String, String>): List<JSONObject> {
+    private suspend fun search(vararg params: Pair<String, String>): List<JSONObject> {
         val query = params.joinToString("&") { (k, v) -> "$k=${java.net.URLEncoder.encode(v, "UTF-8")}" }
         val containers = get(url("2.0", "PAGE/SEARCH/VOD/$tier/$groupId") + "?" + query)
             .getJSONObject("resultObj").optJSONArray("containers") ?: return emptyList()
@@ -614,7 +626,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
         )
     }
 
-    private fun play(contentId: Long, player: String, channelId: Int?): JSONObject {
+    private suspend fun play(contentId: Long, player: String, channelId: Int?): JSONObject {
         val token = ascendon ?: throw IOException("Not signed in")
         val ent = entitlement ?: throw IOException("Not signed in")
 
@@ -628,7 +640,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
         return get(url(playVersion, "CONTENT/PLAY") + "?" + query, headers).getJSONObject("resultObj")
     }
 
-    private fun refreshLocation() {
+    private suspend fun refreshLocation() {
         val location = get(url("1.0", "USER/LOCATION"), entitlementHeader())
             .getJSONObject("resultObj")
             .getJSONArray("userLocation")
@@ -662,8 +674,22 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
 
     private fun entitlementHeader() = entitlement?.let { mapOf("entitlementtoken" to it) } ?: emptyMap()
 
-    private fun get(url: String, headers: Map<String, String> = emptyMap()): JSONObject {
-        val conn = URL(url).openConnection() as HttpURLConnection
+    private suspend fun get(url: String, headers: Map<String, String> = emptyMap()): JSONObject {
+        val conn = openConnection(URL(url))
+        val disconnected = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun disconnectOwned() {
+            if (!disconnected.compareAndSet(false, true)) return
+            try { conn.disconnect() } catch (failure: RuntimeException) {
+                disconnected.set(false)
+                throw failure
+            }
+        }
+        return kotlinx.coroutines.coroutineScope {
+        // This child is owned by the request's caller. Cancellation wakes it
+        // independently of the blocking IO thread and disconnects the socket.
+        val retirement = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { disconnectOwned() }
+        }
         try {
             conn.connectTimeout = 15_000
             conn.readTimeout = 15_000
@@ -672,23 +698,36 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
 
             val code = conn.responseCode
             val body = (if (code < 400) conn.inputStream else conn.errorStream)?.use { input ->
+                val declared = conn.contentLengthLong
+                if (declared > MAX_RESPONSE_BYTES) throw IOException("F1 TV response exceeds limit")
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8 * 1024)
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val count = input.read(buffer)
                     if (count < 0) break
                     if (count > MAX_RESPONSE_BYTES - out.size()) throw IOException("F1 TV response exceeds limit")
                     out.write(buffer, 0, count)
                 }
+                currentCoroutineContext().ensureActive()
                 out.toString(Charsets.UTF_8.name())
             }.orEmpty()
             if (code >= 400) {
                 val path = URL(url).path.substringAfter("/ALL/", URL(url).path)
                 throw IOException("HTTP $code on $path: ${body.take(200)}")
             }
-            return JSONObject(body)
+            currentCoroutineContext().ensureActive()
+            JSONObject(body)
+        } catch (failure: IOException) {
+            // disconnect() commonly releases a blocked read by throwing IOE;
+            // preserve the caller's cancellation instead of reporting a fake
+            // network failure to the obsolete catalogue request.
+            currentCoroutineContext().ensureActive()
+            throw failure
         } finally {
-            conn.disconnect()
+            retirement.cancel()
+            disconnectOwned()
+        }
         }
     }
 
@@ -705,7 +744,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
         private const val HOME_PAGE = 395
         // The date as well as the weekday: "Sun 2:00 PM" alone didn't say which Sunday.
         private val SESSION_TIME = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", java.util.Locale.getDefault())
-        private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+        internal const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
         /** F1's image resizer, as the web app and eXViewer call it. */
         fun picture(path: String?, width: Int, height: Int): String? =
