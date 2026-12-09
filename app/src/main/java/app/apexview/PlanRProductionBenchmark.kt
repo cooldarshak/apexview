@@ -93,6 +93,7 @@ internal object PlanRProductionBenchmark {
     private var transportConfig: PlanVTransportConfig?=null
     fun start(app:AppState)=startReplay(app,null)
     fun startTransport(app:AppState,config:PlanVTransportConfig)=startReplay(app,config)
+    fun startAllTransports(app:AppState)=startTransport(app,PlanVTransportConfig(bothPipelines=true))
     private fun startReplay(app:AppState,config:PlanVTransportConfig?){
         if(running)return
         val reason=when{

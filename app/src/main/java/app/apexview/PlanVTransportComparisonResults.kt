@@ -7,6 +7,19 @@ import kotlin.math.pow
 /** Block is the unit of repetition. Incomplete, fallback, mixed-resource and unmatched rows stay in the report. */
 internal object PlanVTransportComparisonResults {
     fun compare(rows: JSONArray, config: PlanVTransportConfig): JSONArray {
+        if(config.bothPipelines){
+            val combined=JSONArray()
+            for(pipeline in config.pipelines){
+                val selected=JSONArray()
+                for(i in 0 until rows.length()){
+                    val row=rows.getJSONObject(i)
+                    if(row.optString("pipeline")==pipeline.name)selected.put(row)
+                }
+                val paired=compare(selected,config.copy(pipeline=pipeline,bothPipelines=false))
+                for(i in 0 until paired.length())combined.put(paired.getJSONObject(i))
+            }
+            return combined
+        }
         val attempts=(0 until rows.length()).map { rows.getJSONObject(it) }
         val results=JSONArray()
         for (reference in config.arms) for (candidate in config.arms.drop(config.arms.indexOf(reference)+1)) {
@@ -46,7 +59,7 @@ internal object PlanVTransportComparisonResults {
                 diff("steady","cpuMs",cpu)
                 pairs.put(pair)
             }
-            results.put(JSONObject().put("reference",reference.name).put("candidate",candidate.name)
+            results.put(JSONObject().put("pipeline",config.pipeline.name).put("reference",reference.name).put("candidate",candidate.name)
                 .put("deltaScope","CANDIDATE_MINUS_REFERENCE").put("blocks",pairs)
                 .put("coldCodecMs",distribution(cold)).put("warmCodecMs",distribution(warm))
                 .put("steadyCpuMs",distribution(cpu))

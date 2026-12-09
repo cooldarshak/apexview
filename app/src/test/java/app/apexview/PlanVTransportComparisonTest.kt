@@ -71,4 +71,56 @@ class PlanVTransportComparisonTest {
         assertEquals(1,result().getInt("pairs"));assertEquals(-80.0,result().getDouble("median"),0.0)
         assertTrue(result().isNull("median95Low"))
     }
+
+    @Test fun combinedScheduleCoversBothPipelinesAndResumesDeterministically(){
+        val config=PlanVTransportConfig(bothPipelines=true)
+        val seed=42L
+        val cells=(0 until config.totalAttempts).map{config.cell(seed,it)}
+        assertEquals(128,cells.size)
+        assertEquals(16,cells.map{it.pipeline to it.arm}.distinct().size)
+        for(pipeline in config.pipelines){
+            val own=cells.filter{it.pipeline==pipeline}
+            assertEquals(64,own.size)
+            for(block in 0 until config.blocks){
+                assertEquals(PlanVTransportSchedule.block(seed,config.arms,block),
+                    own.filter{it.block==block}.map{it.arm})
+            }
+        }
+        assertEquals(PlanRProductionProfile.STANDARD,cells[0].pipeline)
+        assertEquals(PlanRProductionProfile.PROGRESSIVE_NATIVE,cells[8].pipeline)
+        assertEquals(PlanRProductionProfile.PROGRESSIVE_NATIVE,cells[16].pipeline)
+        assertEquals(PlanRProductionProfile.STANDARD,cells[24].pipeline)
+        for(cursor in listOf(0,7,8,15,16,63,64,127,128)){
+            assertEquals(cells.drop(cursor),(cursor until config.totalAttempts).map{config.cell(seed,it)})
+        }
+        val single=PlanVTransportConfig()
+        assertEquals(64,single.totalAttempts)
+        assertEquals(single.arms.size,(0 until single.arms.size).map{single.cell(seed,it)}.distinct().size)
+    }
+
+    @Test fun combinedResultsNeverPairDifferentPipelines(){
+        val config=PlanVTransportConfig(bothPipelines=true)
+        fun row(pipeline:PlanRProductionProfile,arm:PlanVTransportArm,codec:Long)=
+            JSONObject().put("pipeline",pipeline.name).put("block",0).put("arm",arm.name)
+                .put("result","OBSERVED").put("route","same").put("coldQualified",true)
+                .put("coldEntityProof",true).put("coldCohort","same").put("coldGroups","same")
+                .put("coldCodecMs",codec)
+        val standard=PlanRProductionProfile.STANDARD
+        val progressive=PlanRProductionProfile.PROGRESSIVE_NATIVE
+        val a=PlanVTransportArm.STANDARD
+        val b=PlanVTransportArm.OKHTTP_H1
+        val rows=JSONArray().put(row(standard,a,300)).put(row(progressive,b,200))
+        fun pairs(pipeline:PlanRProductionProfile):JSONObject{
+            val all=PlanVTransportComparisonResults.compare(rows,config)
+            assertEquals(56,all.length())
+            return (0 until all.length()).map{all.getJSONObject(it)}.single{
+                it.getString("pipeline")==pipeline.name && it.getString("reference")==a.name && it.getString("candidate")==b.name
+            }.getJSONObject("coldCodecMs")
+        }
+        assertEquals(0,pairs(standard).getInt("pairs"))
+        assertEquals(0,pairs(progressive).getInt("pairs"))
+        rows.put(row(standard,b,250)).put(row(progressive,a,500))
+        assertEquals(-50.0,pairs(standard).getDouble("median"),0.0)
+        assertEquals(-300.0,pairs(progressive).getDouble("median"),0.0)
+    }
 }

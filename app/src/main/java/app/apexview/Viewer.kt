@@ -2809,6 +2809,8 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}
                         Text("Start with one audible replay feed at 1× in an ordinary Grid or Main + strip layout. Tests 1/4/8 feeds, seeks and a controlled interruption. Run separately on Wi-Fi and mobile data.",style=Type.footnote)
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
+                        PlayerSecondaryButton("Compare media transports"){PlanRProductionBenchmark.startAllTransports(app)}
+                        Text("Tests all 8 transport configurations with both Standard and Progressive Rust (16 combinations, 128 attempts). Select 1, 4 or 8 replay feeds at 1×; use 4 or 8 to exercise multiview. Keep the replay, network and layout unchanged. Resumes saved progress when selected again after the 20-minute or data-limit pause.",style=Type.footnote)
                         PlayerSecondaryButton("Run real 1/4/8-feed transition matrix"){PlanRProductionBenchmark.startScenarios(app)}
                         PlayerSecondaryButton("Observe actual live / replay / Cast playback"){PlanRProductionBenchmark.startObservation(app)}
                         if(ShizukuDiagnostics.ready)PlayerSecondaryButton("Observe with system FrameTimeline trace"){PlanRProductionBenchmark.startObservation(app,true)}

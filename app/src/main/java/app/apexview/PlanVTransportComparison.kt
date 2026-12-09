@@ -20,13 +20,27 @@ import org.json.JSONObject
 internal data class PlanVTransportConfig(
     val reference: PlanVTransportArm = PlanVTransportArm.OKHTTP_H2,
     val candidate: PlanVTransportArm? = null,
-    val pipeline: PlanRProductionProfile = PlanRProductionProfile.STANDARD
+    val pipeline: PlanRProductionProfile = PlanRProductionProfile.STANDARD,
+    val bothPipelines: Boolean = false
 ) {
     val arms = if (candidate == null) PlanVTransportArm.entries.toList() else listOf(reference,candidate).distinct()
     val blocks = if (candidate == null) arms.size else 10
+    val pipelines = if (bothPipelines) listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE) else listOf(pipeline)
+    val totalAttempts = blocks * arms.size * pipelines.size
+    data class Cell(val block:Int,val pipeline:PlanRProductionProfile,val arm:PlanVTransportArm)
+    /** Alternate pipeline order each block while preserving the balanced arm order
+     * independently within each pipeline. A single cursor resumes the exact cell. */
+    fun cell(seed:Long,index:Int):Cell {
+        require(index in 0 until totalAttempts)
+        val block=index/(arms.size*pipelines.size)
+        val within=index%(arms.size*pipelines.size)
+        val order=if(block%2==0) pipelines else pipelines.asReversed()
+        return Cell(block,order[within/arms.size],PlanVTransportSchedule.block(seed,arms,block)[within%arms.size])
+    }
     init {
         require(pipeline == PlanRProductionProfile.STANDARD || pipeline == PlanRProductionProfile.PROGRESSIVE_NATIVE)
         require(candidate != reference)
+        require(!bothPipelines || candidate == null)
     }
 }
 
@@ -83,7 +97,7 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,thermalAtStart,config.pipeline,config.arms,config.blocks).joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks).joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         val checkpoint=withContext(Dispatchers.IO){
@@ -98,7 +112,7 @@ internal object PlanVTransportComparison {
         val seed=checkpoint.getLong("seed")
         val anchor=checkpoint.getLong("anchor")
         val summaries=checkpoint.getJSONArray("summaries")
-        val total=config.blocks*config.arms.size
+        val total=config.totalAttempts
         var outcome="ALL_ATTEMPTS_RECORDED"
         var restored=false
         var ownsPlayback=false
@@ -167,11 +181,11 @@ internal object PlanVTransportComparison {
                 .put("output",output).put("physicalCorrectMovingPictureMs",JSONObject.NULL)
         }
 
-        suspend fun checkpointAttempt(index:Int, row:JSONObject, summary:JSONObject, advance:Boolean) {
+        suspend fun checkpointAttempt(index:Int, pipeline:PlanRProductionProfile, row:JSONObject, summary:JSONObject, advance:Boolean) {
             withContext(NonCancellable+Dispatchers.IO) {
                 val record=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_ATTEMPT").put("run",id)
                     .put("seed",seed).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
-                    .put("network",network.json()).put("pipeline",config.pipeline.name).put("anchorMs",anchor)
+                    .put("network",network.json()).put("pipeline",pipeline.name).put("anchorMs",anchor)
                     .put("inputsDigest",fingerprint).put("attempt",row)
                 save(context,id,record,"-transport-${index+1}-${System.currentTimeMillis()}")
                 if(advance){summaries.put(summary);checkpoint.put("cursor",index+1).put("allAttempted",index+1==total)}
@@ -187,13 +201,12 @@ internal object PlanVTransportComparison {
             restart(anchor)
             for(index in checkpoint.getInt("cursor") until total){
                 guard()
-                val block=index/config.arms.size
-                val arm=PlanVTransportSchedule.block(seed,config.arms,block)[index%config.arms.size]
-                status("Compare media transports · block ${block+1}/${config.blocks} · ${arm.name} · ${index+1}/$total")
+                val (block,pipeline,arm)=config.cell(seed,index)
+                status("Compare media transports · ${pipeline.title} · block ${block+1}/${config.blocks} · ${arm.name} · ${index+1}/$total")
                 val attempt=PlanVTransportAttempt(block,arm,index,seed,checkpoint.getString("salt"),bytes)
-                val trial=PlanRProduction.compare(config.pipeline,attempt)
+                val trial=PlanRProduction.compare(pipeline,attempt)
                 val row=JSONObject()
-                val summary=JSONObject().put("block",block).put("arm",arm.name)
+                val summary=JSONObject().put("block",block).put("arm",arm.name).put("pipeline",pipeline.name)
                 var advance=true
                 val bytesAtAdmission=receivedBytes()
                 try {
@@ -267,7 +280,7 @@ internal object PlanVTransportComparison {
                         }
                         row.put("summary",summary).put("requestEvidence",evidence)
                     }
-                    checkpointAttempt(index,row,summary,advance)
+                    checkpointAttempt(index,pipeline,row,summary,advance)
                 }
                 if (attempt.unfinished()>0)throw Stop("PENDING_PREVIOUS_PROVIDER_READERS")
                 if(index+1<total){
@@ -308,7 +321,8 @@ internal object PlanVTransportComparison {
                 withContext(Dispatchers.IO){
                     val report=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_CROSSOVER")
                         .put("run",id).put("sourceSha",BuildConfig.SOURCE_SHA).put("seed",seed).put("device",Build.FINGERPRINT)
-                        .put("pipeline",config.pipeline.name).put("network",network.json()).put("anchorMs",anchor)
+                        .put("pipeline",if(config.bothPipelines)"BOTH" else config.pipeline.name)
+                        .put("pipelines",JSONArray(config.pipelines.map{it.name})).put("network",network.json()).put("anchorMs",anchor)
                         .put("scheduled",total).put("completedAttempts",summaries.length()).put("summaries",summaries)
                         .put("paired",PlanVTransportComparisonResults.compare(summaries,config))
                         .put("chunkObservedReceiveBytes",receivedBytes()).put("uidReceiveCounterSupported",uidBytesAtStart>=0)
