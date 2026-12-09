@@ -38,6 +38,17 @@ class HevcMixedArchiveAtlasPlanTest {
             src.copy(sps=src.sps.copy(width=src.sps.width+1))),2*w,3*h) { error("mismatch must reject before admission") })
     }
 
+    @Test fun staleSelectionCancelsBeforeReturningAnyAtlasPlan() {
+        val sample = source()
+        var checks = 0
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            HevcMixedArchiveAtlasPlan.choose(List(5) { sample }, checkCancelled = {
+                if (++checks >= 2) throw kotlinx.coroutines.CancellationException("obsolete")
+            })
+        }
+        assertEquals(2, checks)
+    }
+
     @Test fun equalSourcesHaveExactlyTwoCodedPicturesAndOneSourceRectPerFeed() {
         val sample = source()
         val selected = HevcMixedArchiveAtlasPlan.choose(listOf(sample, sample),

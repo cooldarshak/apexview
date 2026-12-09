@@ -77,21 +77,31 @@ internal object Media3MemoryOwners {
                 owners[allocator] = previous.copy(role = "RETIRE_PENDING")
             }
         }
+        // A queued source block may return after player.release(). Observe its
+        // actual allocation ledger rather than waiting for an optional memory
+        // diagnostics snapshot. Recheck immediately to close the registration race.
+        if (!empty) previous.sourceAllocations?.observeRetiredEmpty { reconcileOne(allocator) }
         if (!playerReleased || trim.isFailure) android.util.Log.e("PitwallPlayback", "MEDIA3_RETIREMENT_UNVERIFIED owner=${previous.id} released=$playerReleased activeBytes=${allocator.totalBytesAllocated} freeBytes=${allocator.unusedBytesAllocated}")
         else if (!verified) android.util.Log.i("PitwallPlayback", "MEDIA3_RETIREMENT_PENDING owner=${previous.id} activeBytes=${allocator.totalBytesAllocated} freeBytes=${allocator.unusedBytesAllocated}")
     }
 
+    internal fun isRetirementPending(allocator: DefaultAllocator): Boolean =
+        synchronized(this) { allocator in pendingRetirements }
+
+    private fun reconcileOne(allocator: DefaultAllocator) {
+        if (!isRetirementPending(allocator) || allocator.totalBytesAllocated != 0) return
+        val source = synchronized(this) { owners[allocator]?.sourceAllocations }
+        if (source?.isEmpty() == false) return
+        if (runCatching { trimFreeBlocks(allocator, 0) }.isFailure || allocator.unusedBytesAllocated != 0) return
+        val removed = synchronized(this) {
+            if (pendingRetirements.remove(allocator)) owners.remove(allocator) else null
+        }
+        removed?.sourceAllocations?.observeRetiredEmpty(null)
+    }
+
     private fun reconcileRetired() {
         val pending = synchronized(this) { pendingRetirements.toList() }
-        for (allocator in pending) {
-            if (allocator.totalBytesAllocated != 0) continue
-            val source = synchronized(this) { owners[allocator]?.sourceAllocations }
-            if (source?.isEmpty() == false) continue
-            if (runCatching { trimFreeBlocks(allocator, 0) }.isFailure || allocator.unusedBytesAllocated != 0) continue
-            synchronized(this) {
-                if (pendingRetirements.remove(allocator)) owners.remove(allocator)
-            }
-        }
+        pending.forEach(::reconcileOne)
     }
     @Synchronized private fun current() = owners.keys.toList()
     fun snapshot(): Pair<Int, Long> {

@@ -2337,7 +2337,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             conn.readTimeout = 15_000
             conn.setRequestProperty("User-Agent", userAgent)
             if (conn.responseCode >= 400) return null
-            val json = JSONObject(conn.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8))
+            val json = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use {
+                readTimingTextBounded(it, MAX_TIMING_METADATA_CHARS)
+            })
             val xs = json.optJSONArray("x")
             val ys = json.optJSONArray("y")
             val outline = if (xs != null && ys != null && xs.length() == ys.length()) {
@@ -2737,7 +2739,12 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     internal fun fetchStream(path: String): String = fetch(path)
 
     private fun fetch(path: String): String =
-        open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }.removePrefix("\uFEFF")
+        open(path).bufferedReader(Charsets.UTF_8).use {
+            // Whole history stream reads (live join) have a separate, generous
+            // bound from small index/driver/circuit metadata responses.
+            readTimingTextBounded(it, if (path.endsWith(".jsonStream")) MAX_TIMING_STREAM_CHARS
+                else MAX_TIMING_METADATA_CHARS)
+        }.removePrefix("\uFEFF")
 
     private fun open(path: String): java.io.InputStream {
         val conn = URL(BASE + path).openConnection() as HttpURLConnection
@@ -2771,10 +2778,16 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             inflater.reset()
             output.reset()
             try {
+                if (quoted.length > MAX_TIMING_RECORD_CHARS)
+                    throw IOException("Compressed timing record exceeds its input bound")
                 inflater.setInput(Base64.getDecoder().decode(quoted.trim().trim('"')))
                 while (!inflater.finished()) {
+                    if (Thread.currentThread().isInterrupted)
+                        throw java.io.InterruptedIOException("Timing record cancelled")
                     val count = inflater.inflate(buffer)
                     if (count == 0 && !inflater.finished()) throw IOException("Incomplete or stalled compressed timing record")
+                    if (count > MAX_TIMING_RECORD_BYTES - output.size())
+                        throw IOException("Inflated timing record exceeds its output bound")
                     output.write(buffer, 0, count)
                 }
                 return output.toString("UTF-8").removePrefix("\uFEFF")

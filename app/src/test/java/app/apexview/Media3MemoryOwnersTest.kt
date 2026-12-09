@@ -119,6 +119,20 @@ class Media3MemoryOwnersTest {
         }
         assertEquals(initial,Media3MemoryOwners.snapshot())
     }
+    @Test fun lateReaderRetiresWithoutDiagnosticGetter() {
+        val backing = DefaultAllocator(true,1024)
+        val ledger = Media3SourceAllocationLedger()
+        val source = ledger.allocator(backing,Media3SourceAllocationLedger.Kind.ARCHIVE_VIDEO)
+        Media3MemoryOwners.register(backing,"ordinary-retirement",ledger)
+        val a = source.allocate()
+        Media3MemoryOwners.retire(backing,true)
+        assertTrue(Media3MemoryOwners.isRetirementPending(backing))
+        source.release(a)
+        assertFalse(Media3MemoryOwners.isRetirementPending(backing))
+        assertEquals(0,backing.totalBytesAllocated)
+        assertEquals(0,backing.unusedBytesAllocated)
+    }
+
     @Test fun successfulReleaseWithLateReaderIsPendingUntilReturned() {
         val backing = DefaultAllocator(true, 1024)
         val ledger = Media3SourceAllocationLedger()

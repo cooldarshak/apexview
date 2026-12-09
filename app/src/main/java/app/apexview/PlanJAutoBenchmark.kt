@@ -561,7 +561,9 @@ internal object PlanJAutoBenchmark {
             val actualIdentity=ResumeIdentity(BuildConfig.SOURCE_SHA,apk,Build.FINGERPRINT,android.os.Process.myPid(),DiagnosticLogs.benchmarkLogEpoch,expectedSignature,expectedEnvironment,BuildConfig.PLAN_J_WORKLOAD_KEY)
             identity=actualIdentity
             origin=event("BEGIN","apkSha256" to apk,"deviceFingerprint" to Build.FINGERPRINT,"pid" to actualIdentity.pid,
-                "logEpoch" to actualIdentity.logEpoch,"workloadKey" to actualIdentity.workloadKey,"environment" to expectedEnvironment,"resumeRequested" to resumeRequested,"probeOnly" to probesOnly,"anchorMs" to PlanJAutoSchedule.ANCHOR_MS,"profiles" to PlanJAutoSchedule.profilesFor(app.isTv).joinToString(","){it.id},
+                "logEpoch" to actualIdentity.logEpoch,"workloadKey" to actualIdentity.workloadKey,"environment" to expectedEnvironment,"resumeRequested" to resumeRequested,"probeOnly" to probesOnly,"anchorMs" to PlanJAutoSchedule.ANCHOR_MS,
+                "deviceRole" to if(app.isTv)"tv" else "phone","profileRegistryVersion" to PlanJProfileRegistry.VERSION,"profileInventoryVersion" to 1,
+                "profiles" to PlanJAutoSchedule.profilesFor(app.isTv).joinToString(","){it.id},
                 "layout" to expectedSignature,"savedQualityRestored" to qualityRestored,"shizukuReady" to ShizukuDiagnostics.ready,
                 "batteryPercent" to battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
             began=true
@@ -829,8 +831,12 @@ internal object PlanJAutoBenchmark {
                 event("END","status" to finish,"attempted" to attempted,"saved" to saved,"reused" to reused,
                     "failedOrSkipped" to failures,"collectedUnqualified" to collectedUnqualified,"diagnosticsRetired" to retired)
                 val restored=runCatching{app.settings.applyPlanJSelection(original)}.getOrDefault(false)
-                val summary=JSONObject().put("schema",3).put("probeOnly",probesOnly).put("rendererRestored",restored).put("runId",runId).put("status",finish)
-                    .put("sourceSha",BuildConfig.SOURCE_SHA).put("expectedSteps",PlanJAutoSchedule.profilesFor(app.isTv).size*PlanJAutoSchedule.steps.size)
+                val selectedProfiles=PlanJAutoSchedule.profilesFor(app.isTv).map{it.id}
+                val role=if(app.isTv)"tv" else "phone"
+                val summary=JSONObject().put("schema",4).put("probeOnly",probesOnly).put("rendererRestored",restored).put("runId",runId).put("status",finish)
+                    .put("deviceRole",role).put("profileRegistryVersion",PlanJProfileRegistry.VERSION).put("profileInventoryVersion",1)
+                    .put("profiles",JSONArray(selectedProfiles)).put("sourceSha",BuildConfig.SOURCE_SHA)
+                    .put("expectedSteps",selectedProfiles.size*PlanJAutoSchedule.steps.size)
                     .put("attempted",attempted).put("saved",saved).put("reused",reused).put("failedOrSkipped",failures).put("collectedUnqualified",collectedUnqualified).put("records",results)
                 val exports=withContext(Dispatchers.IO){
                     val flushed=runCatching{DiagnosticLogs.flushBenchmark(context)}.getOrDefault(false)

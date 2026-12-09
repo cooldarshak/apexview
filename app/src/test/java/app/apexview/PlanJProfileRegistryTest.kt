@@ -99,4 +99,11 @@ class PlanJProfileRegistryTest {
             assertEquals(setOf("map"),app.apexview.cast.receiverExcludedRoles(vector,MapMode.PIT,requested))
         }
     }
+    @Test fun versionedAutomaticInventoryMatchesCanonicalPhoneAndTvRows(){
+        assertEquals(1,PlanJProfileRegistry.VERSION)
+        assertEquals(listOf("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06"),
+            PlanJAutoSchedule.profilesFor(false).map{it.id})
+        assertEquals(listOf("J-MOB-00","J-MOB-01","J-MOB-03","J-TV-03","J-MOB-04","J-TV-05","J-MOB-02","J-MOB-05","J-MOB-06"),
+            PlanJAutoSchedule.profilesFor(true).map{it.id})
+    }
 }

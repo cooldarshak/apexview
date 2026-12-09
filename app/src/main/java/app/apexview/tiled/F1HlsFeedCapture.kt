@@ -471,10 +471,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 "Requested at least ${minimumHeight}p per feed; the actual HEVC pictures are smaller."
             }
             val fits = if (independent) {
+                val selectionContext = coroutineContext
                 HevcMixedArchiveAtlasPlan.choose(tracks.map { track ->
                     val hvc = requireNotNull(track.hevcConfiguration)
                     HevcMixedArchiveAtlasPlan.Source(hvc.vps.single(), hvc.sps.single(), hvc.pps.single())
-                }, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) != null
+                }, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT,
+                    checkCancelled = { selectionContext.ensureActive() }) != null
             } else sizes.all { shape ->
                 HevcArchiveAtlasPlan.choose(perFeed.size, shape.width, shape.height, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) != null
             }

@@ -21,6 +21,15 @@ import java.util.concurrent.atomic.AtomicLongArray
 internal class Media3SourceAllocationLedger {
     enum class Kind { SOURCE_MIXED, ARCHIVE_VIDEO, PROGRAMME_AUDIO_SOURCE, CAPTION_SOURCE, PROTECTED_COMPOSED, RECEIVER_MIXED }
     private val bytes = AtomicLongArray(Kind.entries.size)
+    @Volatile private var retiredEmptyListener: (() -> Unit)? = null
+    fun observeRetiredEmpty(listener: (() -> Unit)?) {
+        retiredEmptyListener = listener
+        if (listener != null && isEmpty()) listener()
+    }
+    private fun notifyRetiredEmpty() {
+        val listener = retiredEmptyListener ?: return
+        if (isEmpty()) listener()
+    }
     fun isEmpty(): Boolean = Kind.entries.all { bytes.get(it.ordinal) == 0L }
     fun fields(): String = Kind.entries.joinToString("/") { "${it.name}:${bytes.get(it.ordinal)}" }
 
@@ -33,6 +42,7 @@ internal class Media3SourceAllocationLedger {
         override fun release(allocation: Allocation) {
             delegate.release(allocation)
             bytes.addAndGet(kind.ordinal, -delegate.individualAllocationLength.toLong())
+            notifyRetiredEmpty()
         }
         override fun release(allocationNode: Allocator.AllocationNode) {
             // No temporary list or allocations on the release path. Count
@@ -42,6 +52,7 @@ internal class Media3SourceAllocationLedger {
             while (node != null) { count++; node = node.next() }
             delegate.release(allocationNode)
             bytes.addAndGet(kind.ordinal, -count * delegate.individualAllocationLength.toLong())
+            notifyRetiredEmpty()
         }
         override fun trim() = delegate.trim()
         override fun getTotalBytesAllocated(): Int = delegate.totalBytesAllocated

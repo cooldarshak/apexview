@@ -296,17 +296,26 @@ internal object PlanVTransportComparison {
             }
         }
 
-        fun exportPending() {
-            val name=checkpoint.optString("pendingExport", "")
+        fun exportPending(originKey:String, origin:JSONObject) {
+            val name=origin.optString("pendingExport", "")
             if(name.isEmpty()) return
-            val index=checkpoint.getInt("pendingExportIndex")
-            check(name=="plan-v-transport-$id-$index.json")
+            val originRun=origin.getLong("run")
+            val index=origin.getInt("pendingExportIndex")
+            check(name=="plan-v-transport-$originRun-$index.json")
             val file=android.util.AtomicFile(java.io.File(context.filesDir,name))
             val record=JSONObject(file.readFully().toString(Charsets.UTF_8))
-            save(context,id,record,"-transport-${index+1}")
-            checkpoint.remove("pendingExport");checkpoint.remove("pendingExportIndex")
-            check(prefs.edit().putString(savedKey,checkpoint.toString()).commit())
+            check(record.getLong("run")==originRun)
+            save(context,originRun,record,"-transport-${index+1}")
+            origin.remove("pendingExport");origin.remove("pendingExportIndex")
+            check(prefs.edit().putString(originKey,origin.toString()).commit())
             file.delete()
+        }
+
+        fun recoverPendingExports() {
+            // Fingerprints can change with network, configuration or thermal state.
+            // Discover every sealed record, not just the current campaign key.
+            for((key,origin) in PlanVTransportPendingExports.find(prefs.all,savedKey,checkpoint))
+                exportPending(key,origin)
         }
 
         suspend fun checkpointAttempt(index:Int, pipeline:PlanRProductionProfile, row:JSONObject, summary:JSONObject, advance:Boolean) {
@@ -325,13 +334,13 @@ internal object PlanVTransportComparison {
                 if(advance){summaries.put(summary);checkpoint.put("cursor",index+1).put("allAttempted",index+1==total)}
                 checkpoint.put("pendingExport",name).put("pendingExportIndex",index)
                 check(prefs.edit().putString(savedKey,checkpoint.toString()).commit())
-                exportPending()
+                exportPending(savedKey,checkpoint)
             }
         }
 
         try {
             // Retry a sealed export before admitting any further playback work.
-            withContext(Dispatchers.IO) { exportPending() }
+            withContext(Dispatchers.IO) { recoverPendingExports() }
             if(!network.validated || (app.tiles.size!=1 && app.benchmarkPlaybackOwner?.archiveSceneSession==null))
                 {outcome="UNSUPPORTED_ROUTE";return}
             // Every arm starts with the same ordinary incumbent at the same anchor. The

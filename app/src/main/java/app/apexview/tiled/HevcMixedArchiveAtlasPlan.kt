@@ -53,7 +53,9 @@ internal object HevcMixedArchiveAtlasPlan {
      * Mixed quality is supported only when the bitstream geometry permits lossless stitching. */
     fun choose(sources: List<Source>, maximumWidth: Int = 4096,
                maximumHeight: Int = HevcArchiveAtlasPlan.MAX_CODED_HEIGHT,
+               checkCancelled: (() -> Unit)? = null,
                outputEligible: (Int, Int) -> Boolean = { _, _ -> true }): Plan? {
+        checkCancelled?.invoke()
         if (sources.isEmpty() || sources.size > 8 || maximumWidth <= 0 || maximumHeight <= 0) return null
         // <=6 retains the proven 24-cell search space; only extended feeds
         // are permitted to enumerate a maximum of 32 independent source cells.
@@ -131,6 +133,7 @@ internal object HevcMixedArchiveAtlasPlan {
             IntArray(sources.size) { sources[it].sps.height }, maximumWidth, maximumHeight)
         val stopArea = rectangleLowerBound ?: sourceAreaLowerBound
         for ((columns, rows) in candidates) {
+            checkCancelled?.invoke()
             evaluatedShapes++
             val placed = arrayOfNulls<Tile>(columns * rows)
             val rowCtbs = IntArray(rows)
@@ -187,6 +190,7 @@ internal object HevcMixedArchiveAtlasPlan {
             fun search(index: Int, width: Int, height: Int, freeColumns: Int, freeRows: Int) {
                 if (bestArea == stopArea) return
                 if (++attempts > 50_000) return
+                if (attempts and 255 == 0) checkCancelled?.invoke()
                 // Every occupied row/column has fixed coded dimensions; any
                 // remaining source placements can only increase this area.
                 val occupiedArea = width.toLong() * height.toLong()
@@ -251,6 +255,7 @@ internal object HevcMixedArchiveAtlasPlan {
             if (attempts > 50_000) searchBudgetLimited = true
             if (bestArea == stopArea) break
         }
+        checkCancelled?.invoke()
         return best?.copy(evaluatedShapes = evaluatedShapes,
             rejectedGridValidations = rejectedGridValidations,
             searchBudgetLimited = searchBudgetLimited,

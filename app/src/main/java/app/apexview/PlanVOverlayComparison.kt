@@ -52,6 +52,11 @@ internal object PlanVOverlayComparison {
                 visuals(Triple(original.first,map,cell.overlay.tower),"OVERLAYS_${entry.id}")
                 seek(anchor,"SEEK_${entry.id}")
                 result=observe(cell,row)
+                if(config.enduranceFeeds==1) {
+                    val tile=app.tiles.singleOrNull()
+                    if(tile!=null) row.put("requestedQuality",app.settings.videoQualityForFeed(tile.feed.sourceStream.profileLabel).name)
+                    row.put("mobileResilienceObservation",PlanVMobileObservation.fromWindow(row,tile?.contentId))
+                }
             }finally{
                 row.put("result",result)
                 val summary=summary(row)
@@ -67,7 +72,7 @@ internal object PlanVOverlayComparison {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
             "durationMs","cpuMs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
-            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs"))if(row.has(key))out.put(key,row.get(key))
+            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation"))if(row.has(key))out.put(key,row.get(key))
         fun route(sample:JSONObject):String? {
             val sizes=sample.optJSONObject("sourceRenditions") ?: return null
             if(sizes.length()!=row.optInt("feeds") || sizes.keys().asSequence().any { sizes.isNull(it) })return null
