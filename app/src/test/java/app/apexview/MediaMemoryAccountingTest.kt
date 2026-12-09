@@ -54,6 +54,36 @@ class MediaMemoryAccountingTest {
         java.lang.ref.Reference.reachabilityFence(a)
     }
 
+    @Test fun transferRejectsEquivalentOwnerWithoutDoubleCharge() {
+        val ledger=MediaMemoryAccounting()
+        val a=String(charArrayOf('a'));val alias=String(charArrayOf('a'))
+        val kind=MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        ledger.record(a,kind,44)
+        assertThrows(IllegalArgumentException::class.java) { ledger.transfer(a,alias,kind,44) }
+        assertEquals(MediaMemoryAccounting.Usage(44,0),ledger.snapshot()[kind])
+        ledger.record(a,kind,0)
+        assertTrue(ledger.snapshot().isEmpty())
+    }
+
+    @Test fun overlappingSourceTransfersKeepExactLiveAndPinnedOwnership() {
+        val ledger=MediaMemoryAccounting()
+        val kind=MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        val other=MediaMemoryAccounting.Kind.RELAY_EXCLUSIVE
+        val retained=Any();val relay=Any()
+        ledger.record(retained,kind,50,10)
+        ledger.record(relay,other,17,17)
+        val sources=List(8){Any()}
+        sources.forEachIndexed{i,source->ledger.record(source,kind,(i+1L)*100L)}
+        val before=ledger.snapshot()
+        sources.forEachIndexed{i,source->
+            ledger.transfer(source,retained,kind,(i+1L)*100L)
+            assertEquals(before,ledger.snapshot())
+        }
+        ledger.record(retained,kind,0);ledger.record(relay,other,0)
+        assertTrue(ledger.snapshot().isEmpty())
+        java.lang.ref.Reference.reachabilityFence(sources)
+    }
+
     @Test fun oneOwnerUpdatesInsteadOfAddingAndPinnedIsSubset() {
         val ledger = MediaMemoryAccounting()
         val a = Any(); val b = Any()

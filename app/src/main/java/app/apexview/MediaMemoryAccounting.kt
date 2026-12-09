@@ -72,7 +72,7 @@ internal class MediaMemoryAccounting {
     }
     /** Move an allocation between owners without a transient double charge or gap. */
     @Synchronized fun transfer(from: Any, to: Any, kind: Kind, owned: Long) {
-        require(owned >= 0 && from !== to)
+        require(owned >= 0 && from != to) // weak keys preserve equality, not only reference identity
         drain()
         val source = entries[Key(from)]
         check((source?.owned ?: 0L) == owned && (source == null || source.kind == kind && source.pinned == 0L))
