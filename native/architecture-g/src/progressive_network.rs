@@ -3,6 +3,12 @@
 use crate::bmff::{Error,Reader,MAX_ATLAS_BYTES};
 use crate::clear_atlas::{Atlas,Cell,DeliveryError,Grid,MAX_FEEDS,ProgressiveAtlas,FragmentOutput};
 
+/// Only the exact active owner may be removed. A different active id means
+/// this stale handle was already retired and must not disturb its successor.
+pub(crate) fn progressive_handle_is_active(active_id:Option<i64>,handle:i64)->bool{
+    active_id==Some(handle)
+}
+
 #[cfg_attr(not(target_os="android"),allow(dead_code))]
 pub(crate) struct NetworkProgressive {
     stream:ProgressiveAtlas<'static>,
@@ -116,6 +122,13 @@ impl NetworkProgressive {
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn stale_close_never_matches_or_retires_successor(){
+        assert!(progressive_handle_is_active(Some(41),41));
+        assert!(!progressive_handle_is_active(None,41));
+        assert!(!progressive_handle_is_active(Some(42),41));
+    }
+
     #[test]
     fn rejects_invalid_configuration_and_capacity(){
         assert!(NetworkProgressive::open(b"GBS1",1024,1024).is_err());

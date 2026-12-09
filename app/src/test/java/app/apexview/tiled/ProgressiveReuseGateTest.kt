@@ -18,6 +18,17 @@ class ProgressiveReuseGateTest {
         }
     }
 
+    @Test fun reservationDispositionTracksRetirementAndTransferExactly() {
+        assertEquals("RELEASED_AFTER_RETIRE_CONFIRMATION",
+            progressiveReservationDisposition(false,1024L,true))
+        assertEquals("RETAINED_UNCONFIRMED",
+            progressiveReservationDisposition(false,1024L,false))
+        assertEquals("TRANSFERRED_TO_COMPLETED_RESULT",
+            progressiveReservationDisposition(true,1024L,true))
+        assertEquals("NO_CAPTURE_RESERVATION",
+            progressiveReservationDisposition(false,0L,true))
+    }
+
     @Test fun coldOwnerChangesFailuresAndPeriodicRechecks() {
         val gate = ProgressiveReuseGate(2)
         val owner = Any()

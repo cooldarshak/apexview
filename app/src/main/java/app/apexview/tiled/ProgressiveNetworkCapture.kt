@@ -176,6 +176,7 @@ internal class ProgressiveNetworkCapture(
     private val arrived=java.util.concurrent.atomic.AtomicIntegerArray(inits.size)
     private val submitted=IntArray(inits.size)
     private var reservation:AutoCloseable?=null
+    private var reservationTransferred=false
     private var handle=0L
     private var retired=false
     @Synchronized private fun reject(reason:String){
@@ -188,6 +189,7 @@ internal class ProgressiveNetworkCapture(
     private var committedBytes=0L
     private var submittedBytes=0L
     private var reservationRequestedBytes=0L
+    private var reservationAdmittedBytes=0L
     private var reservationLimitBytes=0L
     private var pushCalls=0L
     private var pushCpuNs=0L
@@ -291,6 +293,7 @@ internal class ProgressiveNetworkCapture(
             reservationLimitBytes=SpeculativeMemoryAdmission.limit(h)
             reservation=SpeculativeMemoryAdmission.process.tryReserve(charge,reservationLimitBytes)
             if(reservation==null){reject("MEMORY_ADMISSION");return}
+            reservationAdmittedBytes=charge
             val packet=encode(sizes)
             try{handle=NativeProgressiveDownload.open(packet,inputLimit,outputLimit)}
             finally{packet.fill(0)}
@@ -386,7 +389,7 @@ internal class ProgressiveNetworkCapture(
                 // copies. Transfer those exact arrays to the result instead
                 // of duplicating them just before retirement.
                 inits=emptyList()
-                lease=null;reservation=null
+                lease=null;reservation=null;reservationTransferred=true
                 trial.progressiveInitTransferred(transferredInitBytes)
                 return result
             }finally{try{lease?.close()}finally{descriptor.fill(0)}}
@@ -397,12 +400,6 @@ internal class ProgressiveNetworkCapture(
     @Synchronized override fun close(){
         if(retired)return
         retired=true
-        if(profilePrefix)Log.i("PitwallPlanS","V23_PREFIX_GROUP trial=${trial.id} sequence=$sequence epoch=$epoch " +
-            "declaredBytes=$declaredBytes committedBytes=$committedBytes submittedBytes=$submittedBytes " +
-            "reservationRequestedBytes=$reservationRequestedBytes reservationLimitBytes=$reservationLimitBytes " +
-            "pushCalls=$pushCalls pushCpuUs=${pushCpuNs/1000} latestPictures=$latestPictures earlyPictures=$earlyPictures " +
-            "acceptedUnits=$deliveryOrdinal wallUs=${(System.nanoTime()-captureStartedNs)/1000} " +
-            "declines=${deliveryDeclines.joinToString(",")}")
         val owned=handle;handle=0L
         var confirmed=owned<=0L
         try{
@@ -418,8 +415,15 @@ internal class ProgressiveNetworkCapture(
             diagnosticFaultScope=null
             inits.forEach{it.fill(0)};expectedInit.fill(0)
             if(confirmed){reservation?.close();reservation=null}
-            else Log.e("PitwallPlanR","PLAN_R_STREAM_RETIRE_UNCONFIRMED reservationRetained=true")
+            else Log.e("PitwallPlanR","PLAN_R_STREAM_RETIRE_UNCONFIRMED reservationBytesRetained=$reservationAdmittedBytes")
         }
+        if(profilePrefix)Log.i("PitwallPlanS","V23_PREFIX_GROUP trial=${trial.id} sequence=$sequence epoch=$epoch " +
+            "declaredBytes=$declaredBytes committedBytes=$committedBytes submittedBytes=$submittedBytes " +
+            "reservationRequestedBytes=$reservationRequestedBytes reservationAdmittedBytes=$reservationAdmittedBytes reservationLimitBytes=$reservationLimitBytes " +
+            "reservationDisposition=${progressiveReservationDisposition(reservationTransferred,reservationAdmittedBytes,confirmed)} " +
+            "pushCalls=$pushCalls pushCpuUs=${pushCpuNs/1000} latestPictures=$latestPictures earlyPictures=$earlyPictures " +
+            "acceptedUnits=$deliveryOrdinal wallUs=${(System.nanoTime()-captureStartedNs)/1000} " +
+            "declines=${deliveryDeclines.joinToString(",")}")
     }
     private fun encode(sizes:IntArray):ByteArray{
         val ordered=geometry.cells.sortedWith(compareBy<HevcTizenGridComposer.CellSelection>{it.outputRow}.thenBy{it.outputColumn})
@@ -453,3 +457,10 @@ internal fun retireUnqualifiedProgressive(permanent: Boolean, acceptedUnits: Int
 // they do not change its retry policy.
 internal fun permanentProgressiveDeliveryDecline(code: Int): Boolean =
     code == 2 || code == 3 || code == 7 || code == 8 || code in 9..14
+
+internal fun progressiveReservationDisposition(transferred:Boolean,admittedBytes:Long,retireConfirmed:Boolean):String = when {
+    transferred -> "TRANSFERRED_TO_COMPLETED_RESULT"
+    admittedBytes<=0L -> "NO_CAPTURE_RESERVATION"
+    retireConfirmed -> "RELEASED_AFTER_RETIRE_CONFIRMATION"
+    else -> "RETAINED_UNCONFIRMED"
+}

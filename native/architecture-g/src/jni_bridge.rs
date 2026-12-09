@@ -1973,13 +1973,18 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_finishO
     match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
 }
 #[no_mangle]
+/// Idempotent close: absent/stale ids confirm this owner is already gone;
+/// a successor with a different serial is never removed.
 pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_close(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jboolean{
     match catch_unwind(AssertUnwindSafe(||{
         let mut registry=progressive_registry().lock().ok()?;
-        if registry.active.as_ref().is_some_and(|entry|entry.0==handle){registry.active.take();}
-        Some(())
-    })){Ok(Some(()))=>1,_=>0}
+        let active_id=registry.active.as_ref().map(|entry|entry.0);
+        if crate::progressive_network::progressive_handle_is_active(active_id,handle){registry.active.take();}
+        // Empty or different-id state proves this owner is already absent;
+        // never remove the successor represented by a different id.
+        Some(true)
+    })){Ok(Some(true))=>1,_=>0}
 }
 
 // Rust reqwest transport is restricted to explicit authorized media trials.
