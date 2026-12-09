@@ -145,4 +145,11 @@ class PlanVTransportComparisonTest {
         assertEquals(56,paired.length())
         assertEquals(1,paired.getJSONObject(0).getJSONArray("blocks").length())
     }
+    @Test fun finiteReplayAnchorNeverClampsToZeroDuringTimelineReplacement(){
+        val verifiedDurationUs=7_200_000_000L
+        assertEquals(3_600_000L,PlanVTransportAnchor.exact(3_600_000L,verifiedDurationUs))
+        assertNull(PlanVTransportAnchor.exact(3_600_000L,0))
+        assertNull(PlanVTransportAnchor.exact(7_200_000L,verifiedDurationUs))
+        assertNull(PlanVTransportAnchor.exact(-1,verifiedDurationUs))
+    }
 }

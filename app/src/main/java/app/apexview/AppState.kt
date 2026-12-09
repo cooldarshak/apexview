@@ -10861,7 +10861,8 @@ class AppState(
         if(tiles.size==1){
             leader.feed.restartForPlanR(targetMs);recordBenchmarkSeekDispatch(targetMs);positionMs=targetMs
         }else if(fixedTransportAnchor && singleDecoderSceneActive && benchmarkPlaybackOwner?.archiveSceneSession!=null){
-            val target=targetMs.coerceIn(0L,durationMs.coerceAtLeast(0L))
+            val session=benchmarkPlaybackOwner?.archiveSceneSession ?: return false
+            val target=PlanVTransportAnchor.exact(targetMs,session.durationUs) ?: return false
             recordBenchmarkSeekDispatch(target)
             startArchiveSingleDecoderComposition(leader.contentId,diagnosticAnchorMs=target)
         }else{

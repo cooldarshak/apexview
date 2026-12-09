@@ -275,7 +275,11 @@ internal object PlanRProductionBenchmark {
             try {
                 PlanVTransportComparison.run(app,view,config,{stopRequested},{status=it},::save)
             } catch (cancelled:CancellationException){throw cancelled}
-            catch (error:Exception){status="Media comparison export or restoration failed: ${error.javaClass.simpleName}"}
+            catch (error:Exception){
+                val reason=error.message?.takeIf{it.matches(Regex("[A-Z_]{3,80}"))}?:error.javaClass.simpleName
+                android.util.Log.w("PitwallPlanR","TRANSPORT_RUN_FAILED reason=$reason")
+                status="Media comparison interrupted: $reason"
+            }
             finally {transportConfig=null;running=false;stopRequested=false}
             return
         }

@@ -1200,6 +1200,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(fixed.index("session.prepareHandoffAt(diagnosticAnchorMs"),fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"))
         self.assertLess(fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"),fixed.index("clearHandoff.freezeClock()"))
         self.assertIn("preparedHandoffPosition=diagnosticAnchorMs",fixed)
+        restart=state.split("internal fun restartPlanRPlayback(",1)[1].split("private fun seekToNow(",1)[0]
+        self.assertIn("PlanVTransportAnchor.exact(targetMs,session.durationUs) ?: return false",restart)
+        self.assertNotIn("targetMs.coerceIn(0L,durationMs",restart)
+        comparison=contents("app/src/main/java/app/apexview/PlanVTransportComparison.kt")
+        self.assertIn('if(app.benchmarkSeekTargetMs!=target)throw Failure("ANCHOR_DISPATCH_MISMATCH")',comparison)
         handoff=handoff.split("// The old source (including a replaced composed scene)",1)[1]
         prepare=handoff.index("session.prepareHandoffAt(predictedTarget, retainForDecoder = true)")
         observed=handoff.index("var observed = programmeClockFeed.player.currentPosition")

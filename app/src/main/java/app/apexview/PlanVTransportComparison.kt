@@ -56,6 +56,13 @@ internal data class PlanVTransportConfig(
     }
 }
 
+/** A finite session's validated duration is authoritative; transient UI duration
+ * can be zero during Media3 timeline replacement. Never silently seek to a different anchor. */
+internal object PlanVTransportAnchor {
+    fun exact(targetMs:Long,sessionDurationUs:Long):Long? =
+        targetMs.takeIf { it>=0L && sessionDurationUs>0L && it<sessionDurationUs/1000L }
+}
+
 internal object PlanVTransportComparison {
     private const val BUDGET = 512L * 1024L * 1024L
     private const val METERED_BUDGET = 96L * 1024L * 1024L
@@ -169,6 +176,7 @@ internal object PlanVTransportComparison {
             if(!app.restartPlanRPlayback(target,fixedTransportAnchor=true))throw Failure("RESTART_NOT_ADMITTED")
             ownsPlayback=true
             lastSeekDispatch=app.benchmarkSeekDispatch
+            if(app.benchmarkSeekTargetMs!=target)throw Failure("ANCHOR_DISPATCH_MISMATCH")
             await(config.startupMs,"CANDIDATE_STARTUP"){
                 val active=app.benchmarkPlaybackOwner
                 val trial=PlanRProduction.current
@@ -274,8 +282,9 @@ internal object PlanVTransportComparison {
                     attempt.phase=PlanVTransportAttempt.Phase.DRAIN
                     PlanRProduction.reset()
                     withContext(NonCancellable+Dispatchers.IO){
-                        val end=time()+2_000
+                        val end=time()+10_000
                         while(attempt.unfinished()>0 && time()<end)delay(25)
+                        row.put("unfinishedAtSeal",attempt.unfinished())
                         row.put("transportCounters",trial.snapshot())
                         PlanRMediaTransport.retireComparison()
                         val evidence=attempt.snapshot()
@@ -318,7 +327,10 @@ internal object PlanVTransportComparison {
         catch(c:CancellationException){outcome="CANCELLED";throw c}
         finally{
             PlanRProduction.reset()
+            var restorationFailure:String?=null
+            var summarySaved=false
             withContext(NonCancellable){
+                try {
                 withContext(Dispatchers.IO){PlanRMediaTransport.retireComparison()}
                 fun mayRestore() = ownsPlayback && stillOwnsPlayback() && configuration(app)==inputs &&
                     PlanSProgressiveNetwork.observe(context)==network
@@ -340,6 +352,11 @@ internal object PlanVTransportComparison {
                         delay(50)
                     }
                 }
+                }catch(error:Exception){
+                    restorationFailure=if(error is Stop)error.reason else error.javaClass.simpleName
+                    android.util.Log.w("PitwallPlanR","TRANSPORT_RESTORATION_FAILED reason=$restorationFailure")
+                }
+                try {
                 withContext(Dispatchers.IO){
                     val report=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_CROSSOVER")
                         .put("run",id).put("sourceSha",BuildConfig.SOURCE_SHA).put("seed",seed).put("device",Build.FINGERPRINT)
@@ -351,12 +368,16 @@ internal object PlanVTransportComparison {
                         .put("chunkBytes",bytes.get()).put("chunkByteStopThreshold",if(config.quick)JSONObject.NULL else byteLimit).put("chunkMs",time()-started)
                         .put("quickScreening",config.quick).put("steadyTargetMs",config.steadyMs).put("timeLimitMs",config.chunkMs)
                         .put("repetitionScope",if(config.quick)"SINGLE_SCREENING_SAMPLE_PER_CELL_NOT_STATISTICAL_CONFIRMATION" else "REPEATED_BLOCKS")
-                        .put("status",outcome).put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL).put("originalPlaybackRestored",restored)
+                        .put("status",outcome).put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL).put("originalPlaybackRestored",restored).put("restorationFailure",restorationFailure?:JSONObject.NULL)
                         .put("coldScope","NEW_APP_POOL_ONLY").put("physicalAcceptance","UNVERIFIED")
                     save(context,id,report,"-transport-summary-${System.currentTimeMillis()}")
+                    summarySaved=true
+                }
+                }catch(error:Exception){
+                    android.util.Log.w("PitwallPlanR","TRANSPORT_SUMMARY_EXPORT_FAILED type=${error.javaClass.simpleName}")
                 }
             }
-            status("Media transports · $outcome · ${summaries.length()}/$total attempts · ${if(restored)"replay restored" else "restoration unverified"}")
+            status("Media transports · $outcome · ${summaries.length()}/$total attempts · ${if(restored)"replay restored" else "restoration unverified"}${if(summarySaved)"" else " · summary export failed"}")
         }
     }
 
