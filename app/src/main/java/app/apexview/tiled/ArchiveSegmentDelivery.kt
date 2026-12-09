@@ -67,6 +67,7 @@ internal class ArchiveSegmentDelivery(
         }
         var evictionRetries = 0
         var cancelledRecoveries = 0
+        var networkRecoveries = 0
         var initialLookup = true
         while (true) {
             val retained = acquireCurrent()
@@ -89,6 +90,13 @@ internal class ArchiveSegmentDelivery(
                 if (!current() || !foreground || Thread.currentThread().isInterrupted ||
                     ++cancelledRecoveries > MAX_CANCELLED_PREFETCH_RECOVERIES) throw cancelled
                 onCancelledWarmupRecovery(number)
+                continue
+            } catch (error: ArchiveVodMediaException) {
+                // Replay the complete independently validated fragment only once.
+                // Never retry cancellation, TLS/HTTP authorization or protocol failure.
+                if (!foreground || !current() || Thread.currentThread().isInterrupted ||
+                    networkRecoveries >= 1 || !ArchiveSegmentNetworkRecovery.eligible(error)) throw error
+                networkRecoveries++
                 continue
             }
 
@@ -121,5 +129,20 @@ internal object ArchiveWarmupFailurePolicy {
                 it is InterruptedException || it is java.util.concurrent.CancellationException ||
                 it is java.io.InterruptedIOException }) ArchiveWarmupStopReason.CANCELLED
         else ArchiveWarmupStopReason.FAILED
+    }
+}
+
+
+/** Retry only real transient socket reads, not malformed data or access failures. */
+internal object ArchiveSegmentNetworkRecovery {
+    fun eligible(error: ArchiveVodMediaException): Boolean {
+        if (!error.retryable) return false
+        val causes=generateSequence(error as Throwable){it.cause}.take(12).toList()
+        if(causes.any{it is PermanentCaptureException || it is javax.net.ssl.SSLException ||
+            it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException ||
+            it is java.util.concurrent.CancellationException ||
+            (it is java.io.InterruptedIOException && it !is java.net.SocketTimeoutException)})return false
+        return causes.any{it is java.net.SocketTimeoutException || it is java.net.SocketException ||
+            it is java.io.EOFException || it is java.util.concurrent.TimeoutException}
     }
 }

@@ -93,6 +93,7 @@ internal class PlanVTransportAttempt(
         var actualProviderVersion: String? = null
         var fallback: String? = null
         var responseEntity: String? = null
+        @Volatile var serverAdvertisedH3: Boolean? = null
     }
     private data class Finished(val request: Request, val protocol: String, val bytes: Long,
         val status: Int, val outcome: String, val expectedLength: Long, val closeNs: Long)
@@ -169,7 +170,7 @@ internal class PlanVTransportAttempt(
             .put("requestClock","ELAPSED_REALTIME_NANOSECONDS").put("requests", JSONArray().also { out ->
                 for (row in rows) with(row.request) {
                     out.put(JSONObject().put("id",sequence).put("phase",phase.name).put("resource",resource)
-                        .put("responseEntity",responseEntity ?: JSONObject.NULL).put("kind",kind).put("worker",worker).put("method",method).put("position",position).put("length",length)
+                        .put("serverAdvertisedH3",serverAdvertisedH3 ?: JSONObject.NULL).put("responseEntity",responseEntity ?: JSONObject.NULL).put("kind",kind).put("worker",worker).put("method",method).put("position",position).put("length",length)
                         .put("issuedNs",issuedNs).put("dnsStartNs",stamp(dnsStartNs)).put("dnsEndNs",stamp(dnsEndNs))
                         .put("connectStartNs",stamp(connectStartNs)).put("connectEndNs",stamp(connectEndNs))
                         .put("tlsStartNs",stamp(tlsStartNs)).put("tlsEndNs",stamp(tlsEndNs))

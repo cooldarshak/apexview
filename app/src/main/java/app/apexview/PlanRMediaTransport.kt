@@ -151,6 +151,11 @@ internal object PlanRMediaTransport {
         var readers=0
         var retiring=false
     }
+    // Cronet can deliver final callbacks asynchronously after shutdown returns.
+    // Keep one bounded process-owned executor instead of retiring it with each engine.
+    private val cronetCallbacks by lazy {
+        Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}}
+    }
     private val lock=Any()
     private var provider:Provider?=null
     /** Called off main. Play Services provider is optional on TV. No Java fallback
@@ -177,7 +182,7 @@ internal object PlanRMediaTransport {
                 engine()
             }
         }.getOrNull()?:return false
-        val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}},trial)
+        val created=Provider(built,cronetCallbacks,trial)
         // Optional provider metrics; no URLs, headers or identifiers retained.
         runCatching {
             built.addRequestFinishedListener(object:RequestFinishedInfo.Listener(created.callbacks){
@@ -202,8 +207,9 @@ internal object PlanRMediaTransport {
     }
     private fun dispose(value:Provider){
         Thread({
-            try{runCatching{value.engine.shutdown()}}
-            finally{value.callbacks.shutdown()}
+            runCatching{value.engine.shutdown()}.onFailure {
+                android.util.Log.w("PitwallPlanR","CRONET_RETIRE_FAILED type=${it.javaClass.simpleName}")
+            }
         },"PitwallPlanRQuicRetire").apply{isDaemon=true;start()}
     }
     @Synchronized fun retireNative(){NativePlanRMediaSource.retire()}
@@ -373,7 +379,13 @@ internal object PlanRMediaTransport {
                 request?.let {
                     it.openEndNs=SystemClock.elapsedRealtimeNanos()
                     val actual=source
-                    val validators=actual?.responseHeaders.orEmpty().entries.filter { header -> header.key.equals("ETag",true) }
+                    val responseHeaders=actual?.responseHeaders.orEmpty()
+                    // Only report advertisement presence, never host names or raw headers.
+                    it.serverAdvertisedH3=responseHeaders.entries.filter { header -> header.key.equals("Alt-Svc",true) }
+                        .flatMap { header -> header.value }.any { value ->
+                            Regex("""(?i)(?:^|,)\s*h3(?:-[0-9]+)?\s*=""").containsMatchIn(value)
+                        }
+                    val validators=responseHeaders.entries.filter { header -> header.key.equals("ETag",true) }
                         .flatMap { header -> header.value }
                     trial?.comparison?.response(it,actual?.uri?.toString(),validators)
                 }

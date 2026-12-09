@@ -308,4 +308,16 @@ class ArchiveSegmentDeliveryTest {
             workers.shutdownNow()
         }
     }
+    @Test fun transientForegroundFailureRetriesWholeFragmentOnce(){
+        val cache=BoundedArchiveFragmentCache(3,64)
+        var calls=0
+        val delivery=ArchiveSegmentDelivery(cache,Any(),ArchiveSegmentSingleFlight(),{}, { n ->
+            if(++calls==1)throw ArchiveVodMediaException("timeout",true,java.net.SocketTimeoutException())
+            cache.put(n,ByteArray(8){1})
+        })
+        assertArrayEquals(ByteArray(8){1},delivery.obtain(1,true))
+        assertEquals(2,calls)
+        assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("tls",true,javax.net.ssl.SSLException("untrusted"))))
+        assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("invalid",false,java.net.SocketTimeoutException())))
+    }
 }
