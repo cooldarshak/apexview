@@ -49,6 +49,7 @@ internal object OverlayAtlasExperiment {
     @Volatile var fineTower = false
     @Volatile var splitTowerCommands = false
     @Volatile var bakedRevisionReuse = false
+    @Volatile var motionAdmission = false
 }
 
 internal data class OverlayAtlasProof(val frames: Long = 0L, val atlasFrames: Long = 0L,

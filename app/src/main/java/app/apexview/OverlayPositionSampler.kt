@@ -121,6 +121,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
     private val metadataHandles = LongArray(metadataOwners.size) { metadataOwners[it].handle }
     private val metadataCounts = IntArray(metadataOwners.size) { metadataOwners[it].size }
     private val metadataIndices = IntArray(metadataTimes.size)
+    private val retiredCache = OverlayRetiredSnapshotCache(laps.size)
     private val validity = LongArray(3)
     private var metadataValid = false
     internal var metadataFloorBatches = 0L
@@ -132,7 +133,9 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
     fun state(index: Int): LapState =
         states[index]?.s?.getOrNull(metadataIndices[index]) ?: LapState.UNKNOWN
     fun retired(index: Int): Boolean =
-        laps[index]?.retiredAtSnapshot(metadataIndices[states.size + index]) == true
+        retiredCache.read(index, metadataIndices[states.size + index]) { snapshot ->
+            laps[index]?.retiredAtSnapshot(snapshot) == true
+        }
     private val timeOwners = tracks.map { it.timeline }.toTypedArray()
     private val times = timeOwners.map { it.array }.toTypedArray()
     private val compactHandles = LongArray(timeOwners.size) { timeOwners[it].handle }

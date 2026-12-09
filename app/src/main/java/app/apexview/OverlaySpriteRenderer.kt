@@ -245,11 +245,18 @@ internal class OverlayLatestFrame<T : Any>(private val discarded:(T)->Unit={}) {
     }
 }
 
+/** Structural changes always bypass motion backpressure. */
+internal fun deferOverlayMotion(dirty: Boolean, revised: Boolean, epochChanged: Boolean,
+                                workerAvailable: Boolean): Boolean =
+    !dirty && !revised && !epochChanged && !workerAvailable
+
 internal class OverlayFrameTicker(private val view: View,
     private val present: (OverlaySpriteFrame) -> Unit, private val owner: String, private val failure: () -> Unit,
     private val coordinated:Boolean=OverlayAtlasExperiment.coordinated,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
-    private val leasedPoses: Boolean = false
+    private val leasedPoses: Boolean = false,
+    private val motionAdmission: (() -> Boolean)? = null,
+    private val transition: (() -> Unit)? = null,
 ) : Choreographer.FrameCallback {
     private var source: OverlaySpriteSource? = null
     private var attached = false
@@ -257,6 +264,7 @@ internal class OverlayFrameTicker(private val view: View,
     private var dirty = true
     private var lastTime = Long.MIN_VALUE
     private var lastRevision=Long.MIN_VALUE
+    private var lastEpoch=Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
     private var unchangedFrames = 0
     private val readiness=HudFrameReadiness()
@@ -265,6 +273,8 @@ internal class OverlayFrameTicker(private val view: View,
     var coordinatedTicks=0L
         private set
     var sharedTicks=0L
+        private set
+    var deferredMotionFrames=0L
         private set
     private val probe = OverlayPerformanceProbe(owner)
     private val frameAssets = HashSet<OverlaySpriteAsset>(128)
@@ -357,9 +367,21 @@ internal class OverlayFrameTicker(private val view: View,
                 val now = current.frameClock?.beforeProducer(frameTimeNanos) ?: current.clock()
                 val revision=current.contentRevision()
                 val revised=revision!=lastRevision
+                val epoch=current.frameClock?.epoch?.longValue ?: Long.MIN_VALUE
+                val epochChanged=motionAdmission != null && epoch!=lastEpoch
                 val changedClock=now!=lastTime
                 unchangedFrames = if (dirty || revised || changedClock) 0 else (unchangedFrames + 1).coerceAtMost(4)
-                if (dirty || revised || (changedClock && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
+                if (dirty || revised || epochChanged || (changedClock && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
+                    val structural = dirty || revised || epochChanged
+                    if (motionAdmission != null && deferOverlayMotion(dirty, revised, epochChanged, motionAdmission.invoke())) {
+                        deferredMotionFrames++
+                        return
+                    }
+                    if (structural && transition != null) {
+                        transition.invoke()
+                        // An identical queued frame may have been retired with the old owner.
+                        submissions.invalidate()
+                    }
                     val start = System.nanoTime()
                     val builder = if (leasedPoses) current.leasedBuild else null
                     val frame = if (builder == null) current.build(now, view.width, view.height)
@@ -383,7 +405,7 @@ internal class OverlayFrameTicker(private val view: View,
                             submissions.markSubmitted(frame)
                         }
                         probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=if(changed)current.mediaTime(now)else null)
-                        lastTime = now;lastRevision=revision; lastFrameNs = frameTimeNanos; dirty = false
+                        lastTime = now;lastRevision=revision;lastEpoch=epoch; lastFrameNs = frameTimeNanos; dirty = false
                     } finally { OverlaySpriteTopology.release(frame.sprites) }
                 }
             } else {
@@ -513,19 +535,34 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private var surfaceEpoch = 0L
     private var texturePresented=false
     private var released=false
+    private var currentSource: OverlaySpriteSource? = null
+    // A skipped pre-swap draw must not interfere with partial-damage bookkeeping.
+    private val motionAdmissionRequested = OverlayAtlasExperiment.motionAdmission
+    private val motionAdmissionEnabled = motionAdmissionRequested && !damageRequested
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)
-    }, "$role-gl-sample-submit", failed,coordinated,recording,leasedPoses=true)
+    }, "$role-gl-sample-submit", failed,coordinated,recording,leasedPoses=true,
+        motionAdmission = if (motionAdmissionEnabled) ({ worker?.canAcceptMotion() == true }) else null,
+        transition = if (motionAdmissionEnabled) ({ worker?.advanceGeneration() }) else null)
     init {
         isOpaque = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         isFocusable = false
         surfaceTextureListener = this
     }
-    fun update(source: OverlaySpriteSource) = ticker.update(source)
+    fun update(source: OverlaySpriteSource) {
+        if (motionAdmissionEnabled && currentSource !== source) worker?.advanceGeneration()
+        currentSource = source
+        ticker.update(source)
+    }
     // The framework destruction callback, not onRelease, transfers SurfaceTexture
     // ownership to EGL retirement. Release only the source closure here.
-    fun release(){released=true;ticker.release()}
+    fun release(){
+        if(recording && motionAdmissionRequested) Log.i("PitwallOverlayPerf",
+            "MOTION_ADMISSION role=$role active=$motionAdmissionEnabled deferred=${ticker.deferredMotionFrames} " +
+                "requestedGeneration=${worker?.requestedGeneration()} acknowledgedGeneration=${worker?.acknowledgedGeneration()}")
+        released=true;currentSource=null;ticker.release()
+    }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if(released)return
@@ -541,11 +578,14 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
             surfaceTexture?.let{onSurfaceTextureAvailable(it,width,height)}
         }
     }
-    override fun onDetachedFromWindow() { ticker.detach();worker?.trimHidden();super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() {
+        if (motionAdmissionEnabled) worker?.advanceGeneration()
+        ticker.detach();worker?.trimHidden();super.onDetachedFromWindow()
+    }
     override fun onVisibilityAggregated(isVisible:Boolean){
         super.onVisibilityAggregated(isVisible)
         ticker.visibilityChanged(isVisible)
-        if(!isVisible)worker?.trimHidden()
+        if(!isVisible){if(motionAdmissionEnabled)worker?.advanceGeneration();worker?.trimHidden()}
     }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         if (released || width<=0 || height<=0 || activeSurface === surface) return
@@ -558,7 +598,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         try {
             worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
-                recording=recording,hintRequested=hintRequested,
+                recording=recording,hintRequested=hintRequested,motionAdmission=motionAdmissionEnabled,
                 firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean->
                     if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h)
                 }},
@@ -576,6 +616,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         if(released || width<=0 || height<=0)return
         if(activeSurface==null){onSurfaceTextureAvailable(surface,width,height);return}
         if(activeSurface===surface){
+            if(motionAdmissionEnabled)worker?.advanceGeneration()
             texturePresented=false;onTexturePresented?.invoke(false);onInvalidated()
             worker?.requestEffectiveProof()
             if(recording)Log.i("PitwallOverlayPerf","PLAN_J_GL_RESIZE role=$role epoch=$surfaceEpoch size=${width}x$height")
@@ -627,6 +668,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val surfaceOwnerThread:HandlerThread?=null,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     hintRequested:Boolean?=null,
+    private val motionAdmission:Boolean=false,
     private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context,hintRequested)
@@ -637,7 +679,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     }
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
-    private val mailbox = OverlayLatestFrame<OverlayRasterFrame>{it.close()}
+    private data class PendingFrame(val generation: Long, val retained: OverlayRasterFrame)
+    private val mailbox = OverlayLatestFrame<Any>{ value ->
+        (if (value is PendingFrame) value.retained else value as OverlayRasterFrame).close()
+    }
+    private val generation = OverlayWorkerGeneration()
     private val rasterCache=OverlayRasterFrame.Cache()
     private val submittedRevision=java.util.concurrent.atomic.AtomicLong()
     private val scheduled = AtomicBoolean(false)
@@ -647,6 +693,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private var initializationRetirementFailed=false
     @Volatile private var retiredSuccessfully=false
     private var presented=false
+    private var presentedGeneration = Long.MIN_VALUE
+    private var proofGeneration = Long.MIN_VALUE
     private var observedOptions=-1
     private val proofRevision=java.util.concurrent.atomic.AtomicLong()
     private var reportedRevision=-1L
@@ -683,6 +731,13 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val overwritten = java.util.concurrent.atomic.AtomicLong()
     private val proof = AtomicReference(OverlayAtlasProof())
     fun atlasProof(): OverlayAtlasProof = proof.get()
+    fun requestedGeneration(): Long = generation.current()
+    fun acknowledgedGeneration(): Long = generation.acknowledged()
+    fun canAcceptMotion(): Boolean = !closed.get() && !failureReported.get() && !mailbox.hasFrame()
+    fun advanceGeneration() {
+        generation.request()
+        mailbox.clear()
+    }
     fun submit(frame: OverlaySpriteFrame) {
         if (!frame.ready || closed.get() || failureReported.get()) return
         submittedRevision.incrementAndGet()
@@ -691,14 +746,24 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
             if(failureReported.compareAndSet(false,true)){mailbox.close();rasterCache.close();main.post{if(!closed.get())failed()}}
             return
         }
-        if (mailbox.publish(retained)) overwritten.incrementAndGet()
+        val submitted: Any = if (motionAdmission) PendingFrame(generation.current(), retained) else retained
+        if (mailbox.publish(submitted)) overwritten.incrementAndGet()
         schedule()
     }
     private fun schedule() {
         if (closed.get() || failureReported.get() || !scheduled.compareAndSet(false, true)) return
         val accepted = handler.post {
             try {
-                if (!closed.get()) mailbox.take()?.use { retained ->
+                if (!closed.get()) mailbox.take()?.let { item ->
+                    val pending = item as? PendingFrame
+                    val raster = pending?.retained ?: item as OverlayRasterFrame
+                    raster.use { retained ->
+                    if (pending != null && !generation.isCurrent(pending.generation)) return@use
+                    if (pending != null && proofGeneration != pending.generation) {
+                        proofGeneration = pending.generation
+                        observedOptions = -1
+                        reportedRevision = -1L
+                    }
                     val frame=retained.frame
                     val start = System.nanoTime()
                     val revision=proofRevision.get()
@@ -720,13 +785,20 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     submitProbe.record(work, frame.sprites.size, uploads)
                     val swapStarted = System.nanoTime()
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.swap")
-                    try { renderer.swap(frame.stamp) } finally {
+                    try {
+                        if (pending != null && !generation.isCurrent(pending.generation)) return@use
+                        renderer.swap(frame.stamp)
+                        // Runs on the serialized EGL owner after the candidate swap;
+                        // this is not proof of physical presentation.
+                        if (pending != null && !generation.acknowledge(pending.generation)) return@use
+                    } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
                     if(renderer.lastDrawCalls>0) {
-                        if(!presented){
-                            presented=true
-                            main.post{if(!closed.get()&&!failureReported.get())firstPresented()}
+                        if(!presented || pending != null && presentedGeneration != pending.generation){
+                            presented=true; if (pending != null) presentedGeneration = pending.generation
+                            main.post{if(!closed.get()&&!failureReported.get() &&
+                                (pending == null || generation.isCurrent(pending.generation)))firstPresented()}
                         }
                         // EGL damage usually cannot be used on the first full
                         // redraw. Count observed activation during this owner
@@ -742,7 +814,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             val next=flags or observedOptions.coerceAtLeast(0)
                             if(next!=observedOptions||reportedRevision!=revision){
                                 observedOptions=next;reportedRevision=revision
-                                main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision)
+                                main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&
+                                    (pending == null || generation.isCurrent(pending.generation)))
                                     notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0)}
                             }
                         }
@@ -770,7 +843,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
                         overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), mediaTimeMs=frame.stamp?.mediaTimeMs)
                     probe.record(System.nanoTime() - start, frame.sprites.size, uploads)
-                }
+                } }
             } catch (error: Exception) {
                 if(error is HudEglInitializationRetirementFailure) initializationRetirementFailed=true
                 Log.w("PitwallOverlayPerf", "GL_OVERLAY_FALLBACK role=$role " + error.javaClass.simpleName,error)

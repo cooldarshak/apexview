@@ -155,7 +155,8 @@ class OverlayProductionComparisonAndroidTest {
         val cadenceProof = proof == "cadence50"
         val historyProof = proof == "history50" || cadenceProof || feedProof
         require(feedProof || !historyProof || scope == OverlayScope.BOTH)
-        val recordOverlayProof=atlasProof||rawProof||feedProof
+        val motionAdmission = args.getString("overlayMotionAdmission") == "true"
+        val recordOverlayProof=atlasProof||rawProof||feedProof||motionAdmission
         val longProof = proof != "smoke25"
         val fixtureName = if (longProof) "pitwall_overlay_${sourceFps}fps.mp4" else "hevc_tizen_cmaf_grid.mp4"
         val fixtureLabel = if (longProof) "22drivers_22rows_clear_atlas$sourceFps" else "22drivers_22rows_clear2tile"
@@ -219,6 +220,8 @@ class OverlayProductionComparisonAndroidTest {
         if(replayFixture!=null)check(replayFixture.radioBase.startsWith(LiveTimingArchive.BASE)&&!replayFixture.live)
         try {
             OverlayAtlasExperiment.recording = recordOverlayProof
+            OverlayAtlasExperiment.motionAdmission = motionAdmission
+            Log.i("PitwallOverlayTrial", "MOTION_ADMISSION_REQUESTED value=$motionAdmission scope=$scope proof=$proof")
             if(feedProof){
                 Log.i("PitwallFeedBench","FEED_BASELINE case=$feedCase feeds=$feedCount quality=$feedQuality fps=$sourceFps "+memory(activity).fields)
                 val c=checkNotNull(selectedFeedTrial)
@@ -805,6 +808,7 @@ class OverlayProductionComparisonAndroidTest {
             OverlayAtlasExperiment.completeRawTower=false
             OverlayAtlasExperiment.swappy=false
             OverlayAtlasExperiment.fineTower=false
+            OverlayAtlasExperiment.motionAdmission=false
             OverlayAtlasExperiment.recording = false
             metricsThread.quitSafely()
             metricsThread.join(2_000)
