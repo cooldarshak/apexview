@@ -7,6 +7,7 @@ on:
       - web/cast/**
       - app/src/main/assets/cast/receiver-model.mjs
       - tools/package_cast_receiver.py
+      - tools/test_cast_receiver_package.py
       - tools/test_cast_layout_receiver.mjs
       - .github/workflows/cast-receiver-pages.yml
   workflow_dispatch:
@@ -35,6 +36,8 @@ jobs:
           node --check web/cast/receiver.mjs
       - name: Package static receiver
         run: python3 tools/package_cast_receiver.py --output-dir _site
+      - name: Smoke test exact staged receiver
+        run: python3 tools/test_cast_receiver_package.py --package-dir _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
