@@ -22,7 +22,9 @@ RUST_ROOT = "native/architecture-g"
 RUST_LIB = "libpitwall_g0.so"
 SWAPPY_INPUTS = ("app/src/main/cpp/hud", "app/src/hudSwappyProof", "app/src/main/jniLibs",
                  "app/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle",
-                 "scripts/prepare_hud_swappy_attribution.py", "scripts/stage_hud_swappy_jni.py")
+                 "scripts/stage_hud_swappy_jni.py")
+# Notice generation is packaging-only, not a native compiler input. Its exact
+# bytes are independently checked against the sealed prior and rebuilt APKs.
 FIXTURE_INPUTS = ("tools/generate_hevc_fixtures.py", "tools/generate_hevc_tile_fixtures.py",
                   "tools/generate_hevc_tile_2x2_fixtures.py", "tools/validate_hevc_tizen_grid_composer.py",
                   "tools/validate_hevc_cmaf_grid.py", "tools/validate_hevc_output_parameters.py")
@@ -228,6 +230,7 @@ def retry(root, kind, value):
                 and seal["testApkSha256"] == proof["priorTestApkSha256"]
                 and seal["qualification"] == "CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE",
                 "Reused inputs differ from sealed release")
+        swappy_notices(apk)
         hashes = proof["fixtureSha256"]
         require(digest(root/"phone-test-assets"/"hevc_tizen_cmaf_grid.mp4") == hashes["hevc_tizen_cmaf_grid.mp4"]
                 and all(digest(root/"metadata-test"/n) == hashes["tizen_grid_composed_2x1.hevc"]
@@ -294,7 +297,7 @@ def verify(root, native):
     rust = inventory(APK, require_symbols=True)
     swappy_inventory(APK)
     shared_runtime_inventory(APK)
-    swappy_notices(APK)
+    require(swappy_notices(APK) == swappy_notices(prior), "Swappy notice identity changed")
     with zipfile.ZipFile(APK) as apk:
         for name, expected in proof["swappyBytes"].items():
             require(fingerprint(apk.read("lib/" + name)) == expected, "Reused Swappy bytes drifted")

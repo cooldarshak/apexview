@@ -4,7 +4,7 @@ import zipfile
 import struct
 from pathlib import Path
 from verify_minified_native_packaging import swappy_inventory, swappy_notices, shared_runtime_inventory, ABIS
-from prepare_hud_swappy_attribution import verify_blob, blob_id, BLOBS, PREFIX
+from prepare_hud_swappy_attribution import verify_blob, blob_id, BLOBS, PREFIX, prepare, NOTICE_DATA
 
 class HudSwappyPackagingTest(unittest.TestCase):
     def test_generated_assets_use_agp_variant_task_outputs(self):
@@ -80,6 +80,34 @@ class HudSwappyPackagingTest(unittest.TestCase):
                         swappy_inventory(path)
                 else:
                     self.assertEqual(set(swappy_inventory(path)),set(ABIS))
+
+    def test_offline_attribution_preparation_and_corruption_rejection(self):
+        import json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            aar = root / "pinned.aar"
+            prefab = "prefab/modules/swappy_static/"
+            with zipfile.ZipFile(aar, "w") as archive:
+                archive.writestr("prefab/prefab.json", json.dumps({"name": "games-frame-pacing"}))
+                archive.writestr(prefab + "module.json", "{}")
+                for header in ("swappyGL.h", "swappyGL_extra.h"):
+                    archive.writestr(prefab + "include/swappy/" + header, "")
+                for abi in ABIS:
+                    directory = prefab + "libs/android." + abi + "/"
+                    archive.writestr(directory + "abi.json", json.dumps({"abi": abi}))
+                    archive.writestr(directory + "libswappy.a", b"!<arch>\n")
+            with patch("urllib.request.urlopen", side_effect=AssertionError("network forbidden")):
+                prepare(aar, root / "assets")
+            for name in BLOBS:
+                verify_blob(name, (root / "assets" / (PREFIX + name + ".txt")).read_bytes())
+            import base64
+            import zlib
+            with patch.dict(NOTICE_DATA, {"LICENSE": base64.b64encode(zlib.compress(b"tampered"))}):
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    prepare(aar, root / "corrupt")
+            with self.assertRaises(zipfile.BadZipFile):
+                prepare(root / "assets" / (PREFIX + "LICENSE.txt"), root / "invalid")
 
     def test_exact_upstream_notice_is_required(self):
         from unittest.mock import patch
