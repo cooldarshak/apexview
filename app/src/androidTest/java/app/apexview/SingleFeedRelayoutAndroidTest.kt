@@ -149,10 +149,22 @@ class SingleFeedRelayoutAndroidTest {
                 view.setContent {
                     AppTheme { Box(Modifier.fillMaxSize()) { PlaybackVideoCanvas(state, width, height) } }
                 }
-                // Only this direct player has video enabled. The synthetic
-                // testsrc clip has a moving centre and a yellow edge border.
+                // A five-selection SINGLE viewer without an installed atlas
+                // renders a preparing panel until the real fallback policy
+                // admits a specific ordinary player. This fixture has no
+                // composed atlas; use that production recovery route instead
+                // of manually enabling a decoder behind the preparing panel.
+                // The full-fixture A1ComposedRelayoutAndroidTest separately
+                // proves a genuine moving five-camera atlas -> direct handoff.
                 val broadcast = tiles.first()
-                broadcast.feed.setProtectedCompositionVideoRole(true, width.toInt(), height.toInt())
+                if (initialCount > 1) {
+                    state.failSingleDecoderScene("Synthetic direct fallback proof")
+                    assertSame(broadcast, state.preparingPreviewTile)
+                    assertTrue(state.awaitingLocalMultiview)
+                    assertTrue(tiles.drop(1).none { it.feed.showingVideo })
+                } else {
+                    broadcast.feed.setProtectedCompositionVideoRole(true, width.toInt(), height.toInt())
+                }
                 broadcast.feed.player.apply {
                     setMediaSource(ProgressiveMediaSource.Factory(FileDataSource.Factory())
                         .createMediaSource(MediaItem.fromUri(Uri.fromFile(clip))))
@@ -163,7 +175,7 @@ class SingleFeedRelayoutAndroidTest {
             }
             instrumentation.waitForIdleSync()
             val player = tiles.first().feed.player
-            assertMovingPixels(activity, tiles.first(), "before removal")
+            assertMovingPixels(activity, state, tiles.first(), width, height, "before removal (feeds=$initialCount)")
             instrumentation.runOnMainSync {
                 val broadcast = tiles.first()
                 val oldWidth = broadcast.w
@@ -200,7 +212,7 @@ class SingleFeedRelayoutAndroidTest {
                     }
                 } finally { screenshot.recycle() }
                 if (edgesVisible) {
-                    assertMovingPixels(activity, tiles.first(), "after removal")
+                    assertMovingPixels(activity, state, tiles.first(), width, height, "after removal (feeds=$initialCount)")
                     return
                 }
                 SystemClock.sleep(100)
@@ -221,11 +233,14 @@ class SingleFeedRelayoutAndroidTest {
 
     /** Screenshot samples witness changing decoded pixels; player position is
      * checked separately and is not treated as a presentation witness. */
-    private fun assertMovingPixels(activity: SingleDecoderSceneTestActivity, tile: Tile, phase: String) {
+    private fun assertMovingPixels(activity: SingleDecoderSceneTestActivity, state: AppState,
+        tile: Tile, width: Float, height: Float, phase: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val deadline = SystemClock.elapsedRealtime() + 20_000L
         var first: List<Int>? = null
         var firstPosition = -1L
+        var lastWitness = ""
+        var maximumDifference = 0.0
         do {
             var playing = false
             var position = -1L
@@ -233,12 +248,20 @@ class SingleFeedRelayoutAndroidTest {
             instrumentation.runOnMainSync {
                 val origin = IntArray(2)
                 activity.root.getLocationOnScreen(origin)
-                bounds[0] = origin[0] + tile.x
-                bounds[1] = origin[1] + tile.y
-                bounds[2] = tile.w
-                bounds[3] = tile.h
+                val preview = state.preparingPreviewTile === tile
+                val presented = if (preview) {
+                    val w = minOf(width, height * 16f / 9f)
+                    Slot((width - w) / 2f, (height - w * 9f / 16f) / 2f, w)
+                } else Slot(tile.x, tile.y, tile.w)
+                bounds[0] = origin[0] + presented.x
+                bounds[1] = origin[1] + presented.y
+                bounds[2] = presented.w
+                bounds[3] = presented.w * 9f / 16f
                 playing = tile.feed.player.isPlaying
                 position = tile.feed.player.currentPosition
+                lastWitness = "preview=$preview playing=$playing position=$position firstFrame=${tile.feed.hasRenderedFirstFrame} " +
+                    "activeDecoders=${state.observedActiveVideoDecoders} playerState=${tile.feed.player.playbackState} bounds=${bounds.toList()}"
+                assertTrue("Fixture must not acquire parallel video decoders", state.observedActiveVideoDecoders <= 1)
             }
             val screenshot = instrumentation.uiAutomation.takeScreenshot()
             if (playing && screenshot != null && bounds[2] > 0f && bounds[3] > 0f) {
@@ -265,12 +288,13 @@ class SingleFeedRelayoutAndroidTest {
                             kotlin.math.abs(Color.green(a) - Color.green(b)) +
                             kotlin.math.abs(Color.blue(a) - Color.blue(b))) / 3.0
                     }.average()
+                    maximumDifference = maxOf(maximumDifference, difference)
                     if (position != firstPosition && difference > 4.0) return
                 }
             } else screenshot?.recycle()
             SystemClock.sleep(100)
         } while (SystemClock.elapsedRealtime() < deadline)
-        throw AssertionError("Direct marked video did not show moving pixels $phase")
+        throw AssertionError("Direct marked video did not show moving pixels $phase: $lastWitness maximumDifference=$maximumDifference")
     }
 
     private fun assertFitted(tile: Tile, width: Float, height: Float) {
