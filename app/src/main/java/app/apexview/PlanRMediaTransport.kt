@@ -41,6 +41,9 @@ internal object PlanRMediaTransport {
         @Volatile var fallback=false
         @Volatile var callCancelled=false
         @Volatile var connectionEventsObserved=false
+        @Volatile var responseHeadersSeen=false
+        @Volatile var h3Advertised=false
+        @Volatile var requestedH3=false
     }
     private val diagnosticSequence=java.util.concurrent.atomic.AtomicLong(0L)
     private class OrdinaryPools {
@@ -277,7 +280,7 @@ internal object PlanRMediaTransport {
                 when (it) {
                     is java.net.SocketTimeoutException -> "SOCKET_TIMEOUT"
                     is java.io.InterruptedIOException, is InterruptedException -> "INTERRUPTED_IO"
-                    is HttpDataSource.InvalidResponseCodeException -> "HTTP_${it.responseCode / 100}XX"
+                    is HttpDataSource.InvalidResponseCodeException -> "HTTP_${it.responseCode}"
                     is java.util.concurrent.CancellationException -> "CANCELLED_TASK"
                     else -> null
                 }
@@ -297,6 +300,7 @@ internal object PlanRMediaTransport {
             if(comparison!=null && request==null)trial=null
             marker=Marker(if(trial!=null)PlanSConnectionEvents() else null,request);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
             val profile=trial?.transportProfile?:PlanRProductionProfile.STANDARD
+            marker.requestedH3 = profile == PlanRProductionProfile.RUST_HTTP3 || profile == PlanRProductionProfile.HTTP3
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
                 (dataSpec.httpMethod==DataSpec.HTTP_METHOD_GET||dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
             trial?.opened()
@@ -380,11 +384,13 @@ internal object PlanRMediaTransport {
                     it.openEndNs=SystemClock.elapsedRealtimeNanos()
                     val actual=source
                     val responseHeaders=actual?.responseHeaders.orEmpty()
+                    marker.responseHeadersSeen = true
                     // Only report advertisement presence, never host names or raw headers.
-                    it.serverAdvertisedH3=responseHeaders.entries.filter { header -> header.key.equals("Alt-Svc",true) }
+                    marker.h3Advertised=responseHeaders.entries.filter { header -> header.key.equals("Alt-Svc",true) }
                         .flatMap { header -> header.value }.any { value ->
                             Regex("""(?i)(?:^|,)\s*h3(?:-[0-9]+)?\s*=""").containsMatchIn(value)
                         }
+                    it.serverAdvertisedH3=marker.h3Advertised
                     val validators=responseHeaders.entries.filter { header -> header.key.equals("ETag",true) }
                         .flatMap { header -> header.value }
                     trial?.comparison?.response(it,actual?.uri?.toString(),validators)
@@ -393,6 +399,13 @@ internal object PlanRMediaTransport {
                 return expected
             }catch(error:Exception){
                 recordFailure(error)
+                val errorHeaders=source?.responseHeaders.orEmpty()
+                marker.responseHeadersSeen = errorHeaders.isNotEmpty() ||
+                    error is HttpDataSource.InvalidResponseCodeException
+                marker.h3Advertised=errorHeaders.entries.filter { header -> header.key.equals("Alt-Svc",true) }
+                    .flatMap { header -> header.value }.any { value ->
+                        Regex("""(?i)(?:^|,)\s*h3(?:-[0-9]+)?\s*=""").containsMatchIn(value)
+                    }
                 lastResponseCode = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                     ?: planRResponseCode()
                 throw error
@@ -451,10 +464,14 @@ internal object PlanRMediaTransport {
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
-                    if (failed || sequence <= 16L || sequence % 16L == 0L)
+                    if (failed || sequence <= 16L || sequence % 16L == 0L) {
+                        val outcome=TransportProtocolDiagnostics.classify(marker.protocol,marker.h3Advertised,
+                            marker.responseHeadersSeen,marker.requestedH3,if(failed)reason else null)
                         android.util.Log.i("PitwallPlanS", "S_NETWORK_RESPONSE protocol=${marker.protocol} " +
+                            "h3Outcome=$outcome h3Advertised=${marker.h3Advertised} responseHeadersSeen=${marker.responseHeadersSeen} " +
                             "bytes=$bytes elapsedMs=$duration firstByteMs=$first complete=$complete failed=$failed failureKind=${if(failed) reason else "NONE"} fallbackRoute=${marker.fallback} " +
                             "sample=ONE_IN_SIXTEEN_AFTER_INITIAL")
+                    }
                 }
                 }
             }

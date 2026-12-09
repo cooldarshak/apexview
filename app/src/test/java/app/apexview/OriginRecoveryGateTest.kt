@@ -97,6 +97,19 @@ class OriginRecoveryGateTest {
         assertFalse(gate.acquire(origin, ::observe).probe)
     }
 
+    @Test fun unknownNewerObservationFencesDelayedOlderNetworkRead() {
+        val gate=OriginRecoveryGate(cooldownMs=0)
+        val first=gate.acquire(origin,{ OriginRecoveryGate.Observation(1,1) })
+        gate.complete(first,OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,OriginRecoveryGate.Observation(2,1))
+        assertThrows(ConnectException::class.java) {
+            gate.acquire(origin,{ OriginRecoveryGate.Observation(4,null) },speculative=true)
+        }
+        assertThrows(ConnectException::class.java) {
+            gate.acquire(origin,{ OriginRecoveryGate.Observation(3,2) },speculative=true)
+        }
+        assertTrue(gate.acquire(origin,{ OriginRecoveryGate.Observation(5,1) }).probe)
+    }
+
     @Test fun cancelledWaiterIsRemovedAndDoesNotBlockNextProbe() {
         val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
         outage(gate)

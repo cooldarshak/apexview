@@ -22,6 +22,20 @@ class LatestPreferenceSnapshotTest {
         assertEquals(emptyList<Runnable>(),queued.toList())
         assertEquals(listOf("3","5"),written)
     }
+    @Test fun suppressesExactRepeatSnapshotsButAllowsChangedValues() {
+        val queued=ArrayDeque<Runnable>()
+        val written=mutableListOf<String>()
+        val writer=LatestPreferenceSnapshot<Int>(Executor{queued.add(it)},Int::toString,{written.add(it)})
+        writer.submit(7)
+        writer.submit(7)
+        assertEquals(1,queued.size)
+        queued.removeFirst().run()
+        writer.submit(7)
+        assertEquals(emptyList<Runnable>(),queued.toList())
+        writer.submit(8)
+        queued.removeFirst().run()
+        assertEquals(listOf("7","8"),written)
+    }
     @Test fun encodingFailureCannotStrandFutureSnapshots(){
         val queued=ArrayDeque<Runnable>()
         val written=mutableListOf<String>();var failures=0

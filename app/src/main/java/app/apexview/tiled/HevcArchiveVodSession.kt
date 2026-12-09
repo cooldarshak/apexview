@@ -473,7 +473,8 @@ internal class HevcArchiveVodSession(
     private val production = ArchiveSegmentSingleFlight()
     private val delivery = ArchiveSegmentDelivery(
         cache = cache, cacheLock = cacheLock, production = production,
-        checkOpen = ::checkOpen, composeAndPublish = ::composeAndPublish,
+        checkOpen = ::checkOpen, composeAndPublish = { number -> composeAndPublish(number, System.nanoTime()) },
+        composeAndPublishAt = ::composeAndPublish,
         onCancelledWarmupRecovery = { number ->
             android.util.Log.i("ApexviewSingleDecoder",
                 "ARCHIVE_VOD_FOREGROUND_RECOVER segment=$number cause=CANCELLED_PREFETCH")
@@ -1245,12 +1246,14 @@ internal class HevcArchiveVodSession(
         }
     }
 
-    private fun composeAndPublish(number: Int) {
+    private fun composeAndPublish(number: Int, requestedAt: Long) {
         val epoch = synchronized(cacheLock) { checkOpen(); productionEpoch }
         require(number in groups.indices) { "Archive segment is outside the finite timeline" }
         val warm = Thread.currentThread().name == "ApexviewVodWarm"
         val admission = if (warm) prefetchAdmission else foregroundAdmission
-        val requestedAt = System.nanoTime()
+        // Retire unrelated optional network work before waiting for the mandatory
+        // group permit. Exact-target work remains joinable by its sole owner.
+        if (!warm) ahead.cancelUnless(number,epoch)
         try {
             admission.run(ArchiveFetchDeadline.remainingNs(requestedAt, System.nanoTime())) {
                 checkOpen()
@@ -1588,6 +1591,8 @@ internal class HevcArchiveVodSession(
                 val (cacheEntries, cachedByteCount) = synchronized(cacheLock) {
                     checkOpen()
                     if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
+                    if (ArchiveFetchDeadline.remainingNs(requestedAt, System.nanoTime()) == 0L)
+                        throw java.util.concurrent.TimeoutException("Archive production deadline expired before publication")
                     check(!requireNativeOutput || sourceInputs.size == 1 || produced.nativeEpoch != null) {
                         "Production clear multiview must publish verified Rust output"
                     }
@@ -1863,9 +1868,17 @@ internal class HevcArchiveVodSession(
             val progressiveFeed=networkCapture?.feed(i)
             val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
                 segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
-                cacheMetadata=reuseKey!=null&&cacheTicket!=null,validateClearFraming=true,progressive=progressiveFeed)else null
+                cacheMetadata=reuseKey!=null&&cacheTicket!=null,validateClearFraming=true,progressive=progressiveFeed,
+                trackClearMemory=planRTrial==null)else null
             val bytes=cachedSource?:requireNotNull(response).bytes
-            val freshUntil=android.os.SystemClock.elapsedRealtime()+(response?.metadataTtlMs?:0L)
+            val inspectionOwner=Any()
+            var published=false
+            var proof:HevcClearCmafGridComposer.PreparedFeed?=null
+            try {
+            if(response?.transferCharge(inspectionOwner)!=true)
+                app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
+                    app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes.size.toLong())
+            val freshUntil=response?.metadataExpiresAtMs?:0L
             cacheHits[i]=cachedSource!=null
             readMs[i] = (System.nanoTime() - readStarted) / 1_000_000L
             readBytes[i] = bytes.size
@@ -1876,12 +1889,6 @@ internal class HevcArchiveVodSession(
             // The worker owns these bytes until inspection and admission
             // finish. Cancellation may wipe retained peers but never this
             // worker's still-inspected array.
-            var published=false
-            var proof:HevcClearCmafGridComposer.PreparedFeed?=null
-            val inspectionOwner=Any()
-            app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
-                app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes.size.toLong())
-            try{
                 if(aborted.get()||closed||Thread.currentThread().isInterrupted)throw IOException("Archive session closed")
                 val inspectStart=System.nanoTime()
                 val inspected=HevcClearCmafGridComposer.InspectedMedia.inspect(bytes,validatedInitializations[i])
@@ -1913,14 +1920,14 @@ internal class HevcArchiveVodSession(
                     retained += bytes
                     proof?.let{retainedProofs.add(it)}
                     // Charge actual fetched arrays until compose consumes or transfers them.
-                    app.apexview.MediaMemoryAccounting.process.record(sourceOwner,
-                        app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,
-                        retained.sumOf { it.size.toLong() })
+                    app.apexview.MediaMemoryAccounting.process.transfer(inspectionOwner,sourceOwner,
+                        app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes.size.toLong())
                     published=true
                 }
                 FetchedFeed(bytes,inspected,inspectMs,proof)
-            }finally{
+            } finally {
                 if(!published){progressiveFeed?.decline();proof?.close();bytes.fill(0)}
+                response?.closeCharge()
                 app.apexview.MediaMemoryAccounting.process.record(inspectionOwner,
                     app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
             }

@@ -13,6 +13,7 @@ internal class RollingDriverSnapshots(
 ) : AbstractList<DriverLaps.Snapshot>(), RandomAccess {
     private val blocks = ArrayList<List<DriverLaps.Snapshot>>()
     private var tail = ArrayList<DriverLaps.Snapshot>(BLOCK)
+    private var frozenTail: List<DriverLaps.Snapshot>? = null
     override val size: Int get() = blocks.size * BLOCK + tail.size
 
     override fun get(index: Int): DriverLaps.Snapshot {
@@ -24,21 +25,26 @@ internal class RollingDriverSnapshots(
     fun append(value: DriverLaps.Snapshot) {
         // Keep the final row mutable until the next distinct timestamp.
         if (tail.size == BLOCK) {
-            blocks.add(if (nativeRequested) freeze(tail) else tail)
+            blocks.add(frozenTail ?: if (nativeRequested) freeze(tail) else tail)
             tail = ArrayList(BLOCK)
+            frozenTail = null
         }
         tail.add(value)
+        frozenTail = null
     }
 
     fun replaceLast(value: DriverLaps.Snapshot) {
         check(tail.isNotEmpty())
         tail[tail.lastIndex] = value
+        frozenTail = null
     }
 
     fun snapshot(): List<DriverLaps.Snapshot> {
         val sealed = blocks.toList()
-        val remaining = tail.toList()
-        return Frozen(sealed, if (nativeRequested) freeze(remaining) else remaining)
+        val remaining = frozenTail ?: tail.toList().let {
+            (if (nativeRequested) freeze(it) else it).also { frozenTail = it }
+        }
+        return Frozen(sealed, remaining)
     }
 
     /** Only retain intersecting immutable blocks. The mutable tail is

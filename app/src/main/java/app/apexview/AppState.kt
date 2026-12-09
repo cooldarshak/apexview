@@ -83,7 +83,11 @@ class AppState(
         compositionDiagnosticOwner.invalidate()
         singleDecoderDiagnostic = null
     }
-    val observedActiveVideoDecoders get() = tiles.sumOf { it.feed.activeVideoDecoderCount }
+    // Diagnostics must include staged and detached owners until the terminal
+    // player release is confirmed, not merely the current requested tiles.
+    private val playbackOwners = mutableStateListOf<FeedPlayer>()
+    val observedActiveVideoDecoders get() = (playbackOwners + tiles.map { it.feed }).distinct()
+        .sumOf { if (it.terminalPlayerReleased) 0 else it.activeVideoDecoderCount }
     // Compose must observe a host transition independently of the rolling atlas.
     // With a plain field the scene could be published while host was null and
     // PlaybackVideoCanvas would keep the old tile's PlayerView attached to the
@@ -2362,6 +2366,9 @@ class AppState(
         if (protectedRollingSceneActive) protectedRollingScene?.descriptor?.takeIf { it.owner === host }
         else host.installedArchiveAtlas
 
+    internal fun isInstalledClearSceneOwner(host: FeedPlayer, atlas: app.apexview.scene.InstalledAtlasDescriptor): Boolean =
+        !protectedRollingSceneActive && singleDecoderScenePlayer === host && host.installedArchiveAtlas === atlas
+
     private class RemovalPreview(val atlas: app.apexview.scene.InstalledAtlasDescriptor, val survivor: Tile)
     private var removalPreview by mutableStateOf<RemovalPreview?>(null)
 
@@ -2502,21 +2509,25 @@ class AppState(
     private val compositionBandwidthMeter =
         androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)
     private val compositionConnectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
-    private var compositionBandwidthNetwork: android.net.Network? = null
-    private var compositionBandwidthEstimate = 0L
-    private var compositionBandwidthSampleMs = -1L
-    private val compositionBandwidthListener = androidx.media3.exoplayer.upstream.BandwidthMeter.EventListener { elapsed, bytes, estimate ->
-        if (elapsed > 0 && bytes >= 64L * 1024 && estimate > 0) {
-            compositionBandwidthNetwork = compositionConnectivity?.activeNetwork
-            compositionBandwidthEstimate = estimate
-            compositionBandwidthSampleMs = android.os.SystemClock.elapsedRealtime()
+    private val compositionBandwidthEvidence = NetworkBandwidthEvidence<android.net.Network>()
+    private val compositionNetworkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            if (compositionConnectivity?.activeNetwork == network)
+                compositionBandwidthEvidence.observe(network, android.os.SystemClock.elapsedRealtime())
+        }
+        override fun onLost(network: android.net.Network) {
+            compositionBandwidthEvidence.lost(network, android.os.SystemClock.elapsedRealtime())
         }
     }
+    private var compositionNetworkRegistered = false
+    private val compositionBandwidthListener = androidx.media3.exoplayer.upstream.BandwidthMeter.EventListener { elapsed, bytes, estimate ->
+        compositionBandwidthEvidence.sample(compositionConnectivity?.activeNetwork,
+            elapsed.toLong(), bytes, estimate, android.os.SystemClock.elapsedRealtime())
+    }
     private fun compositionBandwidthBudget(qualities: List<VideoQuality>): Long? {
-        val network = compositionConnectivity?.activeNetwork ?: return null
-        if (network != compositionBandwidthNetwork) return null
-        val budget = ComposedBandwidthPolicy.budget(qualities, compositionBandwidthEstimate,
-            compositionBandwidthSampleMs, android.os.SystemClock.elapsedRealtime(), playbackSpeed)
+        val observation = compositionBandwidthEvidence.current(compositionConnectivity?.activeNetwork) ?: return null
+        val budget = ComposedBandwidthPolicy.budget(qualities, observation.estimate,
+            observation.atMs, android.os.SystemClock.elapsedRealtime(), playbackSpeed)
         if (budget != null) android.util.Log.i("ApexviewSingleDecoder",
             "GC_AUTO_BANDWIDTH feeds=${qualities.size} budgetBps=$budget speed=$playbackSpeed preparationOnly=true")
         return budget
@@ -2548,7 +2559,12 @@ class AppState(
     }
 
     init {
-        compositionBandwidthMeter.addEventListener(android.os.Handler(android.os.Looper.getMainLooper()), compositionBandwidthListener)
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        compositionBandwidthMeter.addEventListener(mainHandler, compositionBandwidthListener)
+        compositionNetworkRegistered = runCatching {
+            compositionConnectivity?.registerDefaultNetworkCallback(compositionNetworkCallback, mainHandler)
+            compositionConnectivity != null
+        }.getOrDefault(false)
         power?.addThermalStatusListener(context.mainExecutor, thermalListener)
         if (settings.thermalPlaybackAdaptation) VideoThermalBudget.startupNotice(thermal)?.let { message = it }
         // No periodic work while the catalogue has no playback owners.
@@ -2567,6 +2583,7 @@ class AppState(
     }
 
     fun close() {
+        invalidateCatalogue()
         flushWatchPreferences(retire=true)
         playbackWork.cancelOffer()
         timingWork.close()
@@ -2577,6 +2594,11 @@ class AppState(
         googleCastRemoteClient?.unregisterCallback(googleRemoteCallback)
         stopProtectedCompositionPresentation(restorePlayer = false)
         compositionBandwidthMeter.removeEventListener(compositionBandwidthListener)
+        if (compositionNetworkRegistered) {
+            runCatching { compositionConnectivity?.unregisterNetworkCallback(compositionNetworkCallback) }
+            compositionNetworkRegistered = false
+        }
+        compositionBandwidthEvidence.clear()
         power?.removeThermalStatusListener(thermalListener)
         updater.close()
     }
@@ -2736,9 +2758,11 @@ class AppState(
     private var pickerWarmupJob: Job? = null
     private var pickerWarmupCandidate: Channel? = null
     private var pickerWarmupAttempts = 0
+    private enum class PickerWarmOutcome { PENDING, STORED, DECLINED, TIMEOUT, FAILED, CANCELLED }
     private data class PickerMetadataWarm(
         val contentId:Long,val channel:Channel,val label:String,val uri:String,
-        val height:Int,val positionMs:Long,val epoch:Long,val trial:PlanRProduction.Trial?,val job:Job
+        val height:Int,val positionMs:Long,val epoch:Long,val trial:PlanRProduction.Trial?,val job:Job,
+        val feedCount:Int,val outcome:java.util.concurrent.atomic.AtomicReference<PickerWarmOutcome>
     )
     private var pickerMetadataWarm:PickerMetadataWarm?=null
     private var promotedPickerWarm:PickerMetadataWarm?=null
@@ -3126,8 +3150,10 @@ class AppState(
 
     fun restore() {
         val token = TokenStore.load(context)
-        if (token == null) auth = AuthState.SIGNED_OUT else signIn(token)
-        loadHome()
+        if (token == null) {
+            auth = AuthState.SIGNED_OUT
+            loadHome()
+        } else signIn(token)
     }
 
     // Only a controller which has supplied a real window may authorize
@@ -3174,6 +3200,7 @@ class AppState(
     }
 
     private fun signIn(token: String) {
+        invalidateCatalogue()
         rollingRouteHint.clear()
         cancelPickerWarmup()
         PlanRMediaTransport.authorizationChanged()
@@ -3224,6 +3251,7 @@ class AppState(
     }
 
     fun signOut() {
+        invalidateCatalogue()
         stopAll()
         PlanRMediaTransport.authorizationChanged()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() }
@@ -3276,16 +3304,35 @@ class AppState(
     /** The latest weekend that has sessions to watch: this one if it's under way, else the last. */
     fun latestWeekend(now: Long = System.currentTimeMillis()) = pastWeekends(now).firstOrNull()
 
+    private var catalogueGeneration = 0L
+    private var homeLoadJob: Job? = null
+    private val weekendLoads = mutableMapOf<String,Job>()
+    private fun invalidateCatalogue() {
+        catalogueGeneration++
+        homeLoadJob?.cancel()
+        homeLoadJob = null
+        weekendLoads.values.toList().forEach { it.cancel() }
+        weekendLoads.clear()
+    }
+    private fun catalogueCurrent(generation: Long, owner: F1TvApi) =
+        catalogueGeneration == generation && api === owner
+
     fun loadHome() {
-        scope.launch {
+        if (homeLoadJob?.isActive == true) return
+        val generation = catalogueGeneration
+        val owner = api
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                api.prepare()
-                val calendar = async { api.calendar(season) }
-                val live = async { runCatching { api.liveNow() }.getOrDefault(emptyList()) }
-                // Each list is swapped in one go, after both answers: home loads twice at start-up
-                // (once on opening, again after sign-in), and clearing before the wait let both
-                // loads fill the list, every weekend twice.
+                owner.prepare()
+                val calendar = async { owner.calendar(season) }
+                val live = async {
+                    try { owner.liveNow() }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                }
                 val (newWeekends, newLive) = calendar.await() to live.await()
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!catalogueCurrent(generation,owner)) return@launch
                 weekends.clear()
                 weekends.addAll(newWeekends)
                 liveNow.clear()
@@ -3293,12 +3340,26 @@ class AppState(
                 homeError = null
                 latestWeekend()?.let(::loadWeekend)
                 featuredWeekend()?.takeIf { it != latestWeekend() }?.let(::loadWeekend)
-                launch { runCatching { api.home() }.onSuccess { homePage = it } }
-                if (lastYearRaces.isEmpty()) launch { runCatching { api.raceReplays(season - 1) }.onSuccess { lastYearRaces.clear(); lastYearRaces.addAll(it) } }
+                launch {
+                    runCatching { owner.home() }.onSuccess {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (catalogueCurrent(generation,owner)) homePage = it
+                    }
+                }
+                if (lastYearRaces.isEmpty()) launch {
+                    runCatching { owner.raceReplays(season - 1) }.onSuccess {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (catalogueCurrent(generation,owner)) { lastYearRaces.clear(); lastYearRaces.addAll(it) }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                homeError = "Couldn't load F1 TV: ${e.message}"
+                if (catalogueCurrent(generation,owner)) homeError = "Couldn't load F1 TV: ${e.message}"
             }
         }
+        homeLoadJob = job
+        job.start()
     }
 
     /**
@@ -3311,7 +3372,11 @@ class AppState(
         val watching = tiles.isNotEmpty() && !browsing
         // Watching a replay, there's nothing to offer.
         if (watching && !isLive) return
-        val newLive = runCatching { api.prepare(); api.liveNow() }.getOrNull() ?: return
+        val generation = catalogueGeneration
+        val owner = api
+        val newLive = runCatching { owner.prepare(); owner.liveNow() }.getOrNull() ?: return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (!catalogueCurrent(generation,owner)) return
         if (watching) {
             offerNextLive(newLive)
             return
@@ -3359,13 +3424,28 @@ class AppState(
 
     /** Fetched fresh each time, so sessions flip from upcoming to live to replay as the weekend runs. */
     fun loadWeekend(weekend: WeekendInfo) {
-        scope.launch {
-            runCatching { api.weekend(weekend) }
-                .onSuccess {
-                    weekendContent[weekend.meetingKey] = it
+        val key = weekend.meetingKey
+        if (weekendLoads[key]?.isActive == true) return
+        val generation = catalogueGeneration
+        val owner = api
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val content = owner.weekend(weekend)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (catalogueCurrent(generation,owner)) {
+                    weekendContent[key] = content
                     syncReminders()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Preserve the previous catalogue on an unsuccessful refresh.
+            } finally {
+                if (weekendLoads[key] === kotlinx.coroutines.currentCoroutineContext()[Job]) weekendLoads.remove(key)
+            }
         }
+        weekendLoads[key] = job
+        job.start()
     }
 
     // F1 TV's catalog beyond the weekends.
@@ -3794,12 +3874,15 @@ class AppState(
     /** Puts a saved session back: same feeds, layout, big tile, audio and moment. */
     fun resumeWatching(saved: SavedWatch) {
         if (auth != AuthState.SIGNED_IN) return
-        // Another session on screen gives way to the one being resumed.
-        if (tiles.isNotEmpty()) stopAll()
-        task("Picking up where you left off") {
+        // Resolve before retiring the incumbent. The same offer owner is cancelled
+        // by a newer play/stop request, including an uncooperative network completion.
+        task("Picking up where you left off", playbackOffer = true) {
             val list = channelsOf(saved.contentId)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (auth != AuthState.SIGNED_IN) return@task
             val feeds = saved.channels.mapNotNull { key -> list.firstOrNull { it.key() == key } }
             if (feeds.isEmpty()) throw IOException("those feeds aren't available any more")
+            if (tiles.isNotEmpty()) stopAllInternal(cancelOffer = false)
             titles[saved.contentId] = saved.title
             images[saved.contentId] = saved.image
             if (saved.live) {
@@ -3950,9 +4033,15 @@ class AppState(
             warmDirectPickedSource(sheet,candidate)
             return
         }
-        if (candidate == pickerWarmupCandidate) return
-        cancelPickerWarmup()
+        val existing = pickerMetadataWarm
         val trial = PlanRProduction.current
+        if (existing != null && candidate == existing.channel && sheet.contentId == existing.contentId &&
+            pickedCount(sheet) == existing.feedCount && trial === existing.trial &&
+            (settings.videoQualityForFeed(existing.label).targetHeight.takeIf { it > 0 }
+                ?: ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet))) == existing.height &&
+            kotlin.math.abs(castFramePositionMs-existing.positionMs)<=2_500L &&
+            existing.outcome.get() in setOf(PickerWarmOutcome.PENDING, PickerWarmOutcome.STORED)) return
+        cancelPickerWarmup()
         val profile = trial?.profile ?: PlanRProductionProfile.STANDARD
         val epoch = pickerWarmupEpoch.get()
         fun result(outcome: String) {
@@ -3990,7 +4079,8 @@ class AppState(
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
         pickerWarmupAttempts++
-        val job = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        val outcomeReceipt = java.util.concurrent.atomic.AtomicReference(PickerWarmOutcome.PENDING)
+        val job = scope.launch(kotlinx.coroutines.Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
             pickerWarmupLane.withLock {
                 val network = PlanSProgressiveNetwork.observe(context)
                 if (!network.validated || !pickerWarmStillOwned(epoch) ||
@@ -4014,19 +4104,29 @@ class AppState(
                                     PlanSProgressiveNetwork.observe(context) == network
                             }
                         }
-                        val outcome = when(warmed) { true -> "STORED"; false -> "NO_REUSABLE_ENTRY"; null -> "TIMEOUT" }
-                        result("$outcome elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+                        val outcome = when(warmed) { true -> PickerWarmOutcome.STORED; false -> PickerWarmOutcome.DECLINED; null -> PickerWarmOutcome.TIMEOUT }
+                        outcomeReceipt.set(outcome)
+                        result("${if(outcome==PickerWarmOutcome.DECLINED) "NO_REUSABLE_ENTRY" else outcome.name} elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        outcomeReceipt.set(PickerWarmOutcome.CANCELLED)
                         result("CANCELLED")
                         throw cancelled
                     } catch (failure: Exception) {
+                        outcomeReceipt.set(PickerWarmOutcome.FAILED)
                         result("FAILED type=${failure.javaClass.simpleName}")
                     } finally { capture.reset() }
                 }
             }
         }
+        job.invokeOnCompletion { cause ->
+            outcomeReceipt.compareAndSet(PickerWarmOutcome.PENDING,
+                if (cause is kotlinx.coroutines.CancellationException) PickerWarmOutcome.CANCELLED
+                else if (cause != null) PickerWarmOutcome.FAILED else PickerWarmOutcome.DECLINED)
+        }
         pickerWarmupJob=job
-        pickerMetadataWarm=PickerMetadataWarm(sheet.contentId,candidate,stream.profileLabel,url,height,position,epoch,trial,job)
+        pickerMetadataWarm=PickerMetadataWarm(sheet.contentId,candidate,stream.profileLabel,url,height,position,epoch,trial,job,
+            pickedCount(sheet),outcomeReceipt)
+        job.start()
     }
 
     /** Adopt only the exact in-flight metadata lane selected by Watch. The
@@ -4037,7 +4137,7 @@ class AppState(
     private fun promotePickerMetadata(sheet:FeedPicker):Boolean {
         val warm=pickerMetadataWarm ?: return false
         if(warm.contentId!=sheet.contentId || warm.channel !in sheet.selected ||
-            pickedCount(sheet)<2 || PlanRProduction.current!==warm.trial ||
+            pickedCount(sheet)<2 || pickedCount(sheet)!=warm.feedCount || PlanRProduction.current!==warm.trial ||
             warm.job.isCancelled || kotlin.math.abs(castFramePositionMs-warm.positionMs)>2_500L)return false
         retirePromotedPickerWarm()
         promotedPickerWarm=warm
@@ -4063,8 +4163,14 @@ class AppState(
             val ready=exact&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(200L){
                 warm.job.join();true
             }==true)&&!warm.job.isCancelled
+            val receipt=warm.outcome.get()
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT",
-                "PICKER_WARM epoch=${warm.epoch} result=${if(ready)"FOREGROUND_JOINED" else if(exact)"FOREGROUND_PRIORITY_CANCEL" else "FOREGROUND_SCOPE_MISMATCH"}")
+                "PICKER_WARM epoch=${warm.epoch} result=${when {
+                    !exact -> "FOREGROUND_SCOPE_MISMATCH"
+                    !ready -> "FOREGROUND_PRIORITY_CANCEL"
+                    receipt==PickerWarmOutcome.STORED -> "FOREGROUND_JOINED_STORED"
+                    else -> "FOREGROUND_JOINED_NO_REUSABLE_ENTRY"
+                }} outcome=${receipt.name} consumption=NOT_PROVEN")
         }finally{
             if(promotedPickerWarm===warm)retirePromotedPickerWarm()
         }
@@ -6700,7 +6806,11 @@ class AppState(
         manifestObserver=tap?.let{it::manifest},
         retireMediaObserver=tap?.let{it::close},
         directPreloadOnly=directPreloadOnly,
-    ).also { if (castPlaybackHandedOff) it.suspendForRemotePlayback(true) }
+        onTerminalRelease = { owner -> playbackOwners.remove(owner) },
+    ).also {
+        playbackOwners.add(it)
+        if (castPlaybackHandedOff) it.suspendForRemotePlayback(true)
+    }
     }
 
     /**
@@ -6713,7 +6823,7 @@ class AppState(
         if (trace == null) return resolveOffer(contentId,channel,failures,standalone)
         val start = System.nanoTime()
         try {
-            return resolveOffer(contentId,channel,failures,standalone).also {
+            return resolveOffer(contentId,channel,failures,standalone,trace.id,start).also {
                 android.util.Log.i("PitwallPlanT","OFFER_READY id=${trace.id} label=${it.profileLabel} " +
                     "waitMs=${(System.nanoTime()-start)/1_000_000} tapToOfferMs=${(System.nanoTime()-trace.startNs)/1_000_000}")
             }
@@ -6723,13 +6833,20 @@ class AppState(
         }
     }
 
-    private suspend fun resolveOffer(contentId: Long, channel: Channel, failures: MutableList<String>, standalone: Boolean): PlayInfo = playOfferMutex.withLock {
+    private suspend fun resolveOffer(contentId: Long, channel: Channel, failures: MutableList<String>, standalone: Boolean,
+                                    traceId: Long? = null, queuedNs: Long = 0L): PlayInfo = playOfferMutex.withLock {
+        fun stage(kind: String) {
+            if (traceId != null) android.util.Log.i("PitwallPlanT","OFFER_STAGE id=$traceId stage=$kind elapsedMs=${(System.nanoTime()-queuedNs)/1_000_000}")
+        }
+        stage("LOCK_ACQUIRED")
         // G09 renders the 1920x1088 tiled multiview input incorrectly at its cropped 720p size.
         // For one TV window ask F1 for its ordinary single-channel presentation.
         if (standalone) {
             try {
+                stage("STANDALONE_REQUEST")
                 val stream = api.contentPlay(contentId, channel.channelId)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                stage("STANDALONE_COMPLETE")
                 sessions.remove(contentId)
                 return@withLock stream
             } catch (e: IOException) {
@@ -6741,8 +6858,10 @@ class AppState(
             val list = channelsByContent[contentId].orEmpty()
             val default = list.firstOrNull { it.isDefault } ?: list.firstOrNull()
             try {
+                stage("SHARED_REQUEST")
                 val offer = api.multiPlay(contentId, default?.channelId)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                stage("SHARED_COMPLETE")
                 sessions[contentId] = offer
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -6751,8 +6870,14 @@ class AppState(
                 failures += "Multiview session refused, using one session per feed: ${e.message}"
             }
         }
-        val session = sessions[contentId] ?: return@withLock api.contentPlay(contentId, channel.channelId, fallback = true)
-
+        val session = sessions[contentId] ?: run {
+            stage("FALLBACK_REQUEST")
+            val stream = api.contentPlay(contentId, channel.channelId, fallback = true)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            stage("FALLBACK_COMPLETE")
+            return@withLock stream
+        }
+        stage("LOCAL_LOOKUP")
         session.channelStream(channel, contentId)
     }
 
@@ -6962,7 +7087,9 @@ class AppState(
                             partial.tracks.isEmpty() -> "Loading track positions…"
                             else -> "Track data loaded; waiting for a usable circuit outline…"
                         }
-                    }
+                        incoming.publicationStage != ReplayTimingStage.SAVED_WINDOW ||
+                            publication.acceptedSavedWindow(incoming)
+                    } else false
                 },
             )
             if (!timingWork.owns(timingOwner)) return@coroutineScope
@@ -7990,8 +8117,11 @@ class AppState(
         if (preset.feedCount != tiles.size || preset.landscape != (width > height) ||
             width <= 0f || height <= 0f) return
         val positions = preset.layout.slots(width, height)
-        val originalMap = currentReservedMap()
-        val originalTower = currentReservedTower()
+        val originalPanels = listOf(mapPanel, logoMapPanel, laptopMapPanel).map { panel ->
+            Triple(Area(panel.x, panel.y, panel.w, panel.h), panel.rotation, panel.placed)
+        }
+        val originalMapOpacity = mapOpacity
+        val originalTower = Area(towerSpot.x, towerSpot.y, towerSpot.w, towerSpot.h)
         val snapshot = JSONObject(preset.overlaySnapshot)
         // The on-track logo map, floating map and laptop map have
         // independent positioning lifecycles. Preserving only the active
@@ -8032,8 +8162,13 @@ class AppState(
             }
         if (valid) bigFirst().zip(positions).forEach { (tile, slot) -> tile.place(slot) }
         else {
-            originalMap?.let { activeMapPanel.place(it); activeMapPanel.placed = true }
-            originalTower?.let(towerSpot::place)
+            listOf(mapPanel, logoMapPanel, laptopMapPanel).zip(originalPanels).forEach { (panel, prior) ->
+                panel.place(prior.first)
+                panel.rotation = prior.second
+                panel.placed = prior.third
+            }
+            mapOpacity = originalMapOpacity
+            towerSpot.place(originalTower)
         }
         if (activeMapPanel.placed) storeMapPanel()
         if (towerOpen) storeTowerPanel()
@@ -8088,8 +8223,8 @@ class AppState(
      * feeds, unless the track map is set to keep clear, when the feeds make room for it.
      */
     fun layoutIfRequested(width: Float, height: Float) {
-        if (layoutDone == layoutRequest) return
-        layoutDone = layoutRequest
+        if (layoutDone == layoutRequest || !Layouts.validCanvas(width, height)) return
+        val request = layoutRequest
         val observedSingle = if (DiagnosticLogs.recording) tiles.singleOrNull() else null
         val previousSlot = observedSingle?.let { Slot(it.x, it.y, it.w) }
         try {
@@ -8097,6 +8232,7 @@ class AppState(
                 layOut(width, height)
                 finishNamedLayoutIfPending(width, height)
             }
+            layoutDone = request
             observedSingle?.let { tile ->
                 android.util.Log.i("PitwallLayout",
                     "SINGLE_FEED_FIT mode=$layoutMode canvas=${width}x$height auto=$automaticSingleFeedLayout " +
@@ -9402,7 +9538,7 @@ class AppState(
      * resize) only pull tiles back on screen.
      */
     fun onCanvasResized(width: Float, height: Float) {
-        if (width == canvasW && height == canvasH) return
+        if (!Layouts.validCanvas(width, height) || width == canvasW && height == canvasH) return
         endArrange()
         val turned = canvasW > 0f && (canvasW > canvasH) != (width > height)
         val refit = canvasW > 0f && (turned || abs(width - canvasW) > canvasW * 0.1f || abs(height - canvasH) > canvasH * 0.1f)
@@ -9879,8 +10015,18 @@ class AppState(
         inPip = on
         if (castPlaybackHandedOff) return
         val shown = pipTile()
-        tiles.filter { !singleDecoderSceneActive || it === protectedCompositionHost }.forEach { tile ->
-            tile.feed.player.playWhenReady = playing && (singleDecoderSceneActive || !on || tile === shown || tile.audible)
+        val finiteHost = singleDecoderScenePlayer
+        val rollingHost = protectedRollingScenePlayer
+        tiles.forEach { tile ->
+            val feed = tile.feed
+            // PIP crops the installed composed picture, not an independent
+            // source decoder. Keep its actual decoder and programme moving.
+            when {
+                finiteHost != null -> if (feed === finiteHost) feed.player.playWhenReady = playing
+                rollingHost != null -> feed.player.playWhenReady = playing &&
+                    (feed === rollingHost || tile.audible || !on)
+                else -> feed.player.playWhenReady = playing && (!on || tile === shown || tile.audible)
+            }
         }
         if (!on) showChrome()
     }
@@ -10007,14 +10153,16 @@ class AppState(
     }
 
     private val finiteArchiveMetadataReuse = app.apexview.tiled.FiniteArchiveMetadataReuse()
-    fun stopAll() {
+    fun stopAll() = stopAllInternal(cancelOffer = true)
+
+    private fun stopAllInternal(cancelOffer: Boolean) {
         rollingRouteHint.clear()
         finishSelectionTrace("PLAYBACK_STOPPED")
         lastCompositionFailure = null
         lastPlaybackActionError = null
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
-        playbackWork.cancelOffer()
+        if (cancelOffer) playbackWork.cancelOffer()
         cancelControlSeek()
         stopExternalDisplay()
         clearExternalDisplayRequest()
@@ -10641,12 +10789,13 @@ class AppState(
             return
         }
         val owner = leaderTile() ?: return
+        val ownerFeed = owner.feed
         // Cancel unrelated speculative clear archive work at the user's latest
         // scrub target, not after the 80ms coalescing delay. Media3 still seeks
         // only once to the exact final position.
         if (singleDecoderSceneActive) singleDecoderScenePlayer?.hintArchiveSeek(targetMs)
         playbackWork.coalesceSeek(scope, targetMs) { latest ->
-            if (leaderTile() === owner) seekToNow(latest)
+            if (leaderTile() === owner && owner.feed === ownerFeed) seekToNow(latest)
         }
         showChrome()
     }
@@ -11089,8 +11238,10 @@ class AppState(
                     playing && pressurePausedFeed !== host && !composedArchiveFillingBuffer)
             }
         }
+        val followers = tiles.filter { it !== leaderTile && it !== protectedCompositionHost && it !in nativeArchiveTiles }
+        if (followers.isEmpty()) return
         val leaderClock = leader.wallClockMs()
-        tiles.filter { it !== leaderTile && it !== protectedCompositionHost && it !in nativeArchiveTiles }.forEach { tile ->
+        followers.forEach { tile ->
             val feed = tile.feed
             if (!feed.participatesInClockSync || tile.contentId != leaderTile.contentId ||
                 feed.player.playbackState != Player.STATE_READY) {

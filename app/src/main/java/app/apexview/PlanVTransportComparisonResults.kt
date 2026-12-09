@@ -34,17 +34,26 @@ internal object PlanVTransportComparisonResults {
                 val common=when {
                     a==null || b==null -> "MISSING_ARM"
                     a.optString("result")!="OBSERVED" || b.optString("result")!="OBSERVED" -> "FAILED_OR_UNAVAILABLE_ARM"
-                    a.optString("route")!=b.optString("route") -> "UNMATCHED_RENDITION_OR_ROUTE"
-                    a.optBoolean("thermalChanged") || b.optBoolean("thermalChanged") ||
+                    a.optString("route").isBlank() || b.optString("route").isBlank() ||
+                        a.optString("route")!=b.optString("route") -> "UNMATCHED_RENDITION_OR_ROUTE"
+                    !a.has("thermalChanged") || a.isNull("thermalChanged") ||
+                        !b.has("thermalChanged") || b.isNull("thermalChanged") ||
+                        a.optInt("thermalStart",-1) !in 0..3 || b.optInt("thermalStart",-1) !in 0..3 ||
+                        a.optBoolean("thermalChanged") || b.optBoolean("thermalChanged") ||
                         a.optInt("thermalStart",-1)!=b.optInt("thermalStart",-1) -> "UNMATCHED_THERMAL_STATE"
                     else -> null
                 }
                 fun diff(phase:String,key:String,list:MutableList<Long>) {
                     val why=common ?: when {
                         !a!!.optBoolean("${phase}Qualified") || !b!!.optBoolean("${phase}Qualified") -> "UNQUALIFIED_REQUESTS"
+                        !a.has(key) || a.isNull(key) || !b.has(key) || b.isNull(key) -> "MISSING_METRIC"
                         !a.optBoolean("${phase}EntityProof") || !b.optBoolean("${phase}EntityProof") -> "UNVERIFIED_ENTITY_BYTES"
-                        a.optString("${phase}Cohort")!=b.optString("${phase}Cohort") -> "UNMATCHED_RESOURCE_COHORT"
-                        a.optString("${phase}Groups")!=b.optString("${phase}Groups") -> "UNMATCHED_FETCH_OR_CACHE"
+                        a.optString("${phase}Cohort").isBlank() || b.optString("${phase}Cohort").isBlank() ||
+                            a.isNull("${phase}Cohort") || b.isNull("${phase}Cohort") ||
+                            a.optString("${phase}Cohort")!=b.optString("${phase}Cohort") -> "UNMATCHED_RESOURCE_COHORT"
+                        !a.has("${phase}Groups") || a.isNull("${phase}Groups") ||
+                            !b.has("${phase}Groups") || b.isNull("${phase}Groups") ||
+                            a.optString("${phase}Groups")!=b.optString("${phase}Groups") -> "UNMATCHED_FETCH_OR_CACHE"
                         else -> null
                     }
                     pair.put("${phase}Verdict",why ?: "MATCHED")

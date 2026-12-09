@@ -292,8 +292,8 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
                 title = text(meta, "titleBrief").ifEmpty { text(meta, "title") }.trim(),
                 subtitle = when {
                     live -> "Live"
-                    upcoming -> SESSION_TIME.format(java.util.Date(start))
-                    start > 0 && (isSession || subtype == "LIVE_EVENT") -> SESSION_TIME.format(java.util.Date(start))
+                    upcoming -> sessionTime(start)
+                    start > 0 && (isSession || subtype == "LIVE_EVENT") -> sessionTime(start)
                     else -> subtype.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
                 },
                 image = text(meta, "pictureUrl").ifEmpty { null },
@@ -448,7 +448,7 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
             title = text(meta, "title").trim(),
             subtitle = when {
                 live -> "Live"
-                upcoming -> SESSION_TIME.format(java.util.Date(start))
+                upcoming -> sessionTime(start)
                 // A race replay's card needs no "Race" under it; its length says enough.
                 genre == "Race" || genre == "Full Race" -> null
                 genre.isNotEmpty() -> genre
@@ -671,8 +671,17 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
             headers.forEach { (name, value) -> conn.setRequestProperty(name, value) }
 
             val code = conn.responseCode
-            val body = (if (code < 400) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val body = (if (code < 400) conn.inputStream else conn.errorStream)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > MAX_RESPONSE_BYTES - out.size()) throw IOException("F1 TV response exceeds limit")
+                    out.write(buffer, 0, count)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }.orEmpty()
             if (code >= 400) {
                 val path = URL(url).path.substringAfter("/ALL/", URL(url).path)
                 throw IOException("HTTP $code on $path: ${body.take(200)}")
@@ -695,10 +704,15 @@ class F1TvApi(private val userAgent: String, private val chromeMajor: String) {
         /** F1 TV's home page. */
         private const val HOME_PAGE = 395
         // The date as well as the weekday: "Sun 2:00 PM" alone didn't say which Sunday.
-        private val SESSION_TIME = java.text.SimpleDateFormat("EEE, MMM d · h:mm a", java.util.Locale.getDefault())
+        private val SESSION_TIME = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", java.util.Locale.getDefault())
+        private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
         /** F1's image resizer, as the web app and eXViewer call it. */
         fun picture(path: String?, width: Int, height: Int): String? =
             path?.let { "$BASE/image-resizer/image/$it?w=$width&h=$height&q=HI&o=L" }
     }
+
+    private fun sessionTime(epochMs: Long): String = SESSION_TIME.format(
+        java.time.Instant.ofEpochMilli(epochMs).atZone(java.time.ZoneId.systemDefault())
+    )
 }

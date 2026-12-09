@@ -27,6 +27,16 @@ class PlanVOverlayComparisonTest {
         assertEquals(600_000L,config.windowMs)
         assertTrue(config.replayRequiredMs(1.5f)>915_000)
     }
+    @Test fun countsKeepObservedDistinctFromQualifiedAndPhysicalUnknown(){
+        val rows=JSONArray().put(JSONObject().put("result","OBSERVED").put("qualification","QUALIFIED_INTERNAL"))
+            .put(JSONObject().put("result","OBSERVED").put("qualification","UNVERIFIED_GEOMETRY"))
+            .put(JSONObject().put("result","NOT_RUN"))
+        val counts=PlanVOverlayComparison.windowCounts(rows)
+        assertEquals(2,counts.getInt("observedWindows"))
+        assertEquals(1,counts.getInt("qualifiedInternalWindows"))
+        assertEquals(2,counts.getInt("unqualifiedOrNotRun"))
+        assertEquals("UNKNOWN",counts.getString("physicalPresentation"))
+    }
     @Test fun matchedCpuEffectsRejectChangedRenditionThermalAndObserver(){
         fun row(map:Boolean,cpu:Double)=JSONObject().put("feeds",4).put("block",2).put("map",map).put("tower",false)
             .put("qualification","QUALIFIED_INTERNAL").put("routeEvidence","clear720").put("thermal",1)
@@ -40,6 +50,9 @@ class PlanVOverlayComparisonTest {
             }
         }
         assertEquals(11.0,comparison().getDouble("cpuPercentagePointDelta"),0.0)
+        map.remove("displayEvidence")
+        assertFalse(comparison().getBoolean("matched"))
+        map.put("displayEvidence","internal60")
         map.put("thermal",2)
         assertFalse(comparison().getBoolean("matched"));assertTrue(comparison().isNull("cpuPercentagePointDelta"))
     }

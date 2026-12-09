@@ -189,6 +189,12 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
         private set
     private var failed = false
     private var reported: Boolean? = null
+    private val validity = LongArray(3)
+    private var indicesValid = false
+    internal var floorBatches = 0L
+        private set
+    internal var intervalHits = 0L
+        private set
 
     fun currentLap(): Int? {
         var lap: Int? = null
@@ -203,6 +209,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     fun sample(now: Long, source: Map<String, SpeedLog>): Boolean {
         if (failed) return false
         if (source !== speedSource) {
+            indicesValid = false
             speedSource = source
             speedEntries = source.entries.toList()
             val total = speedOffset + speedEntries.size * 2
@@ -228,8 +235,14 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
             // Only unchanged histories keep their prior search hints.
             indices = IntArray(total) { if (it < speedOffset) prior[it] else -1 }
         }
-        val found = try {
-            NativeHotPath.floorIndicesWithCompactTimes(times, counts, compactHandles, now, indices)
+        val inInterval = indicesValid && now >= validity[0] && (validity[2] != 0L || now < validity[1])
+        val found = if (inInterval) {
+            intervalHits++
+            true
+        } else try {
+            floorBatches++
+            NativeHotPath.floorIndicesWithCompactWindow(times, counts, compactHandles, now, indices, validity)
+                .also { indicesValid = it }
         } finally { java.lang.ref.Reference.reachabilityFence(timeOwners) }
         if (!found) {
             failed = true

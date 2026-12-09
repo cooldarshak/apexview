@@ -17,22 +17,28 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal enum class PlanVTransportCampaign { LEGACY, FOCUSED_STANDARD }
+
 internal data class PlanVTransportConfig(
     val reference: PlanVTransportArm = PlanVTransportArm.OKHTTP_H2,
     val candidate: PlanVTransportArm? = null,
     val pipeline: PlanRProductionProfile = PlanRProductionProfile.STANDARD,
     val bothPipelines: Boolean = false,
     val quick: Boolean = false,
-    val failedOnly: Boolean = false
+    val failedOnly: Boolean = false,
+    val campaign: PlanVTransportCampaign = PlanVTransportCampaign.LEGACY
 ) {
-    val arms = if (candidate == null) PlanVTransportArm.entries.toList() else listOf(reference,candidate).distinct()
-    val blocks = if(quick) 1 else if (candidate == null) arms.size else 10
-    val steadyMs = if(quick) 20_000L else 60_000L
-    val startupMs = if(quick) 35_000L else 60_000L
-    val motionMs = if(quick) 3_000L else 5_000L
-    val recoveryWaitMs = if(quick) 20_000L else 30_000L
+    val focused = campaign == PlanVTransportCampaign.FOCUSED_STANDARD
+    val label = if(focused) "Compare 3 production transport candidates (30 min target)" else "Compare media transports (advanced)"
+    val arms = if(focused) listOf(PlanVTransportArm.STANDARD,PlanVTransportArm.OKHTTP_H1,PlanVTransportArm.RUST_H2)
+        else if (candidate == null) PlanVTransportArm.entries.toList() else listOf(reference,candidate).distinct()
+    val blocks = if(focused) 3 else if(quick) 1 else if (candidate == null) arms.size else 10
+    val steadyMs = if(quick || focused) 20_000L else 60_000L
+    val startupMs = if(quick || focused) 35_000L else 60_000L
+    val motionMs = if(quick || focused) 3_000L else 5_000L
+    val recoveryWaitMs = if(quick || focused) 20_000L else 30_000L
     val recoveryStartupMs = 65_000L
-    val chunkMs = if(quick) 28L*60_000L else 20L*60_000L
+    val chunkMs = if(focused) 27L*60_000L else if(quick) 28L*60_000L else 20L*60_000L
     val pipelines = if (bothPipelines) listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE) else listOf(pipeline)
     val retryCells = listOf(
         Cell(0,PlanRProductionProfile.PROGRESSIVE_NATIVE,PlanVTransportArm.OKHTTP_H1),
@@ -63,6 +69,7 @@ internal data class PlanVTransportConfig(
         require(!bothPipelines || candidate == null)
         require(!quick || bothPipelines)
         require(!failedOnly || (quick && bothPipelines))
+        require(!focused || (candidate == null && pipeline == PlanRProductionProfile.STANDARD && !bothPipelines && !quick && !failedOnly))
     }
 }
 
@@ -78,6 +85,15 @@ internal object PlanVTransportRunPolicy {
      * its cursor. Only an individually over-budget arm advances on a pause. */
     fun advanceAfterIssue(stop:Boolean,reason:String,bytes:Long,limit:Long):Boolean =
         !stop || (reason=="CHUNK_BUDGET_REACHED" && bytes>=limit)
+
+    /** Do not begin another focused cell unless its bounded measured phases fit
+     * before admission closes. Provider setup, cleanup and export remain separately
+     * disclosed and are not claimed to be hard bounded by this policy. */
+    fun mayAdmitFocusedCell(elapsedMs:Long, admissionMs:Long, startupMs:Long, motionMs:Long, steadyMs:Long):Boolean {
+        if(elapsedMs < 0 || admissionMs < 0 || startupMs < 0 || motionMs < 0 || steadyMs < 0) return false
+        val required=2 * startupMs + 2 * motionMs + steadyMs
+        return elapsedMs <= admissionMs && required <= admissionMs - elapsedMs
+    }
 
     enum class Recovery { KEEP, WAIT, REBUILD }
     fun recovery(ready:Boolean,preparing:Boolean,pendingReaders:Long,forceStandard:Boolean=false):Recovery = when {
@@ -146,12 +162,12 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         val checkpoint=withContext(Dispatchers.IO){
             prefs.getString(savedKey,null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                ?.takeIf { it.optString("fingerprint")==fingerprint && !it.optBoolean("allAttempted") }
+                ?.takeIf { it.optString("fingerprint")==fingerprint && (!it.optBoolean("allAttempted") || it.has("pendingExport")) }
                 ?: JSONObject().put("fingerprint",fingerprint).put("run",System.currentTimeMillis())
                     .put("seed",java.security.SecureRandom().nextLong()).put("salt",UUID.randomUUID().toString())
                     .put("anchor",minOf(3_600_000L,(replayDuration-90_000L).coerceAtLeast(0L)))
@@ -280,19 +296,42 @@ internal object PlanVTransportComparison {
             }
         }
 
+        fun exportPending() {
+            val name=checkpoint.optString("pendingExport", "")
+            if(name.isEmpty()) return
+            val index=checkpoint.getInt("pendingExportIndex")
+            check(name=="plan-v-transport-$id-$index.json")
+            val file=android.util.AtomicFile(java.io.File(context.filesDir,name))
+            val record=JSONObject(file.readFully().toString(Charsets.UTF_8))
+            save(context,id,record,"-transport-${index+1}")
+            checkpoint.remove("pendingExport");checkpoint.remove("pendingExportIndex")
+            check(prefs.edit().putString(savedKey,checkpoint.toString()).commit())
+            file.delete()
+        }
+
         suspend fun checkpointAttempt(index:Int, pipeline:PlanRProductionProfile, row:JSONObject, summary:JSONObject, advance:Boolean) {
             withContext(NonCancellable+Dispatchers.IO) {
                 val record=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_ATTEMPT").put("run",id)
                     .put("seed",seed).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
                     .put("network",network.json()).put("pipeline",pipeline.name).put("anchorMs",anchor)
                     .put("inputsDigest",fingerprint).put("quickScreening",config.quick).put("failedOnly",config.failedOnly).put("steadyTargetMs",config.steadyMs).put("attempt",row)
-                save(context,id,record,"-transport-${index+1}-${System.currentTimeMillis()}")
+                // Seal the complete record privately before advancing the cursor. A
+                // failed Downloads export must not replay a completed media cell.
+                val name="plan-v-transport-$id-$index.json"
+                val file=android.util.AtomicFile(java.io.File(context.filesDir,name))
+                val stream=file.startWrite()
+                try { stream.write(record.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
+                catch(error:Exception){file.failWrite(stream);throw error}
                 if(advance){summaries.put(summary);checkpoint.put("cursor",index+1).put("allAttempted",index+1==total)}
+                checkpoint.put("pendingExport",name).put("pendingExportIndex",index)
                 check(prefs.edit().putString(savedKey,checkpoint.toString()).commit())
+                exportPending()
             }
         }
 
         try {
+            // Retry a sealed export before admitting any further playback work.
+            withContext(Dispatchers.IO) { exportPending() }
             if(!network.validated || (app.tiles.size!=1 && app.benchmarkPlaybackOwner?.archiveSceneSession==null))
                 {outcome="UNSUPPORTED_ROUTE";return}
             // Every arm starts with the same ordinary incumbent at the same anchor. The
@@ -302,6 +341,10 @@ internal object PlanVTransportComparison {
             await(config.startupMs,"INCUMBENT_READINESS"){app.planRScenarioPlaybackReady(app.tiles.size)}?.let{outcome=it.reason;return}
             campaign@ for(index in checkpoint.getInt("cursor") until total){
                 guard()?.let{outcome=it.reason;return}
+                if(config.focused && !PlanVTransportRunPolicy.mayAdmitFocusedCell(
+                        time()-started,config.chunkMs,config.startupMs,config.motionMs,config.steadyMs)) {
+                    outcome="INSUFFICIENT_CELL_BUDGET";return
+                }
                 cellThermalStart=power?.currentThermalStatus ?: -1
                 cellThermalMax=cellThermalStart
                 cellThermalChanged=false
@@ -460,8 +503,9 @@ internal object PlanVTransportComparison {
                         .put("paired",PlanVTransportComparisonResults.compare(summaries,config))
                         .put("chunkObservedReceiveBytes",receivedBytes()).put("uidReceiveCounterSupported",uidBytesAtStart>=0)
                         .put("chunkBytes",bytes.get()).put("chunkByteStopThreshold",if(config.quick)JSONObject.NULL else byteLimit).put("chunkMs",time()-started)
+                        .put("campaign",config.campaign.name).put("campaignLabel",config.label)
                         .put("quickScreening",config.quick).put("failedOnly",config.failedOnly).put("steadyTargetMs",config.steadyMs).put("timeLimitMs",config.chunkMs)
-                        .put("repetitionScope",if(config.quick)"SINGLE_SCREENING_SAMPLE_PER_CELL_NOT_STATISTICAL_CONFIRMATION" else "REPEATED_BLOCKS")
+                        .put("repetitionScope",if(config.focused)"THREE_SCREENING_BLOCKS_NOT_STATISTICAL_CONFIRMATION" else if(config.quick)"SINGLE_SCREENING_SAMPLE_PER_CELL_NOT_STATISTICAL_CONFIRMATION" else "REPEATED_BLOCKS")
                         .put("status",outcome).put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL).put("originalPlaybackRestored",restored).put("restorationFailure",restorationFailure?:JSONObject.NULL)
                         .put("coldScope","NEW_APP_POOL_ONLY").put("physicalAcceptance","UNVERIFIED")
                     save(context,id,report,"-transport-summary-${System.currentTimeMillis()}")

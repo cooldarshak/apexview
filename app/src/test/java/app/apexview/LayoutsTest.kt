@@ -1,11 +1,20 @@
 package app.apexview
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LayoutsTest {
+    @Test fun transientCanvasDimensionsCannotStartLayout() {
+        assertTrue(Layouts.validCanvas(1920f, 1080f))
+        assertFalse(Layouts.validCanvas(0f, 1080f))
+        assertFalse(Layouts.validCanvas(1920f, 0f))
+        assertFalse(Layouts.validCanvas(-1f, 1080f))
+        assertFalse(Layouts.validCanvas(Float.NaN, 1080f))
+        assertFalse(Layouts.validCanvas(1920f, Float.POSITIVE_INFINITY))
+    }
     // Roughly a foldable's inner screen held landscape, as in the 0.5 screenshot.
     private val w = 1890f
     private val h = 1960f

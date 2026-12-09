@@ -32,7 +32,11 @@ internal class CodecReleaseTiming {
     @Synchronized fun resetEpoch() {
         previousPtsUs = -1L
         previousReleaseNs = 0L
-        snapshotAndReset()
+        frames = 0L
+        lateCallbacks = 0L
+        ptsIntervals.clear()
+        releaseIntervals.clear()
+        releaseLead.clear()
     }
 
     @Synchronized fun snapshotAndReset(): Snapshot {

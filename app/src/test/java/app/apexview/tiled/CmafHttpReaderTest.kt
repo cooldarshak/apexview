@@ -51,6 +51,49 @@ class CmafHttpReaderTest {
     private fun reader(bytes: ByteArray, reported: Long, noProgress: Boolean = false) =
         CmafHttpReader(DataSource.Factory { BytesSource(bytes, reported, noProgress) })
 
+    @Test fun trackedReadChargesBeforeAllocationAndTransfersWithoutChangingTotal() {
+        val accounting=app.apexview.MediaMemoryAccounting.process
+        val kind=app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        fun total()=accounting.snapshot()[kind]?.owned ?: 0L
+        val baseline=total()
+        val payload=ByteArray(70000) { 3 }
+        var observed=0L
+        val source=object:DataSource {
+            var offset=0
+            override fun open(dataSpec:DataSpec)=C.LENGTH_UNSET.toLong()
+            override fun read(buffer:ByteArray,offset:Int,length:Int):Int {
+                observed=maxOf(observed,total()-baseline)
+                if(this.offset==payload.size)return C.RESULT_END_OF_INPUT
+                val count=minOf(length,payload.size-this.offset)
+                payload.copyInto(buffer,offset,this.offset,this.offset+count)
+                this.offset+=count
+                return count
+            }
+            override fun getUri():Uri=this@CmafHttpReaderTest.uri
+            override fun addTransferListener(transferListener:TransferListener)=Unit
+            override fun close()=Unit
+        }
+        val response=CmafHttpReader(DataSource.Factory { source }).read(uri,100000,trackClearMemory=true)
+        assertEquals(true,observed>=32768)
+        assertEquals(baseline+payload.size,total())
+        val owner=Any()
+        assertEquals(true,response.transferCharge(owner))
+        assertEquals(baseline+payload.size,total())
+        response.closeCharge()
+        accounting.record(owner,kind,0)
+        assertEquals(baseline,total())
+    }
+
+    @Test fun trackedFailedReadReleasesCapacity() {
+        val accounting=app.apexview.MediaMemoryAccounting.process
+        val kind=app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        val baseline=accounting.snapshot()[kind]?.owned ?: 0L
+        assertThrows(PermanentCaptureException::class.java) {
+            reader(byteArrayOf(1),100,true).read(uri,100,trackClearMemory=true)
+        }
+        assertEquals(baseline,accounting.snapshot()[kind]?.owned ?: 0L)
+    }
+
     @Test fun declaredRangeMismatchFailsBeforeReadingOrAllocatingResponse() {
         var reads=0
         var closed=false

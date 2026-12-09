@@ -61,6 +61,7 @@ class MainActivity : FragmentActivity() {
     private var frameDiagnostics: WindowFrameDiagnostics? = null
     private var controllerStarted = false
     private var controllerCompositionRetired = false
+    @Volatile private var optionalTrimGeneration = 0L
     private var mediaControls: ForegroundMediaControls? = null
     private var screenInteractive = true
     private fun displayInteractive(): Boolean = screenInteractive &&
@@ -213,6 +214,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        optionalTrimGeneration++ // Invalidate any deferred stop trim before a new owner can attach.
         controllerStarted = true
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
         mediaControls?.refresh()
@@ -235,10 +237,12 @@ class MainActivity : FragmentActivity() {
         // A hidden Activity is not a stopped Cast session. Keep its measured
         // producer horizon and warm native backing available to the process owner.
         if (!::app.isInitialized || app.retainForCast()) return
+        val generation = ++optionalTrimGeneration
         val idle = app.tiles.isEmpty()
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (generation != optionalTrimGeneration) return@launch
             Media3MemoryOwners.trimUnused()
-            if (idle) NativeFragmentLease.trim()
+            if (idle && generation == optionalTrimGeneration) NativeFragmentLease.trim()
         }
     }
 

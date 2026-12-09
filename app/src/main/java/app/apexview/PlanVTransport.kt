@@ -156,7 +156,8 @@ internal class PlanVTransportAttempt(
             val issues = counts.first[stage.ordinal]
             val finishes = counts.second[stage.ordinal]
             val qualified = !lost && issues == finishes && complete.isNotEmpty() &&
-                own.all { it.outcome == "COMPLETE" && it.request.fallback == null && arm.accepts(it.protocol) }
+                own.all { it.outcome == "COMPLETE" && it.request.fallback == null && arm.accepts(it.protocol) &&
+                    (it.request.method != "GET" || (it.expectedLength >= 0 && it.bytes == it.expectedLength)) }
             val cohort = complete.map { "${it.request.resource}:${it.request.position}:${it.request.length}:${it.bytes}:${it.request.responseEntity}" }.sorted()
             phases.put(stage.name, JSONObject().put("issued", issues).put("closed", finishes)
                 .put("matchedNonempty", complete.size).put("qualified", qualified)

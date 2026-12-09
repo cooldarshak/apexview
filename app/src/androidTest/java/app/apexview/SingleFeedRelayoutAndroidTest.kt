@@ -105,7 +105,7 @@ class SingleFeedRelayoutAndroidTest {
         var app: AppState? = null
         val points = mutableListOf<Pair<Int, Int>>()
         try {
-            instrumentation.context.assets.open("single-feed-fit.mp4").use { input ->
+            instrumentation.context.assets.open("single-feed-motion.mp4").use { input ->
                 clip.outputStream().use { input.copyTo(it) }
             }
             instrumentation.waitForIdleSync()
@@ -125,14 +125,27 @@ class SingleFeedRelayoutAndroidTest {
                     Tile(id, 900_001L, Channel("Camera $id", id, id == 1), feed).also { state.tiles.add(it) }
                 }
                 state.layoutIfRequested(width, height)
+                assertTrue("Tower and map must be on before playback", state.towerOpen && state.mapMode == MapMode.TRACK)
                 val view = ComposeView(activity)
                 activity.root.addView(view, FrameLayout.LayoutParams(width.toInt(), height.toInt()))
                 view.setContent {
                     AppTheme { Box(Modifier.fillMaxSize()) { PlaybackVideoCanvas(state, width, height) } }
                 }
-
+                // Only this direct player has video enabled. The synthetic
+                // testsrc clip has a moving centre and a yellow edge border.
+                val broadcast = tiles.first()
+                broadcast.feed.setProtectedCompositionVideoRole(true, width.toInt(), height.toInt())
+                broadcast.feed.player.apply {
+                    setMediaSource(ProgressiveMediaSource.Factory(FileDataSource.Factory())
+                        .createMediaSource(MediaItem.fromUri(Uri.fromFile(clip))))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    prepare()
+                    play()
+                }
             }
             instrumentation.waitForIdleSync()
+            val player = tiles.first().feed.player
+            assertMovingPixels(activity, tiles.first(), "before removal")
             instrumentation.runOnMainSync {
                 val broadcast = tiles.first()
                 val oldWidth = broadcast.w
@@ -145,6 +158,7 @@ class SingleFeedRelayoutAndroidTest {
                 }
                 assertTrue("Fixture broadcast must have its video track enabled", broadcast.feed.showingVideo)
                 assertSame(broadcast, state.tiles.single())
+                assertSame("Removal must retain the playing direct player", player, broadcast.feed.player)
                 assertTrue(state.towerOpen && state.mapMode == MapMode.TRACK)
                 val expectedWidth = minOf(state.towerSpot.x, height * 16f / 9f)
                 if (initialCount > 1) assertTrue("Expected growth into the old onboard area", expectedWidth > oldWidth)
@@ -155,13 +169,6 @@ class SingleFeedRelayoutAndroidTest {
                 // The synthetic clip has a yellow border on all four sides.
                 for ((x, y) in listOf(.02f to .5f, .98f to .5f, .5f to .02f, .5f to .98f)) {
                     points.add((left + expectedWidth * x).roundToInt() to (top + expectedHeight * y).roundToInt())
-                }
-                broadcast.feed.player.apply {
-                    setMediaSource(ProgressiveMediaSource.Factory(FileDataSource.Factory())
-                        .createMediaSource(MediaItem.fromUri(Uri.fromFile(clip))))
-                    repeatMode = Player.REPEAT_MODE_ONE
-                    prepare()
-                    play()
                 }
             }
             var sampledColors = emptyList<Int>()
@@ -174,7 +181,10 @@ class SingleFeedRelayoutAndroidTest {
                         Color.red(pixel) > 160 && Color.green(pixel) > 160 && Color.blue(pixel) < 100
                     }
                 } finally { screenshot.recycle() }
-                if (edgesVisible) return
+                if (edgesVisible) {
+                    assertMovingPixels(activity, tiles.first(), "after removal")
+                    return
+                }
                 SystemClock.sleep(100)
             } while (SystemClock.elapsedRealtime() < deadline)
             throw AssertionError("Broadcast from $initialCount feeds: individualRemovals=$individualRemovals, missing picture edges at $points, colors=$sampledColors")
@@ -189,6 +199,60 @@ class SingleFeedRelayoutAndroidTest {
             clip.delete()
             target.deleteSharedPreferences(prefsName)
         }
+    }
+
+    /** Screenshot samples witness changing decoded pixels; player position is
+     * checked separately and is not treated as a presentation witness. */
+    private fun assertMovingPixels(activity: SingleDecoderSceneTestActivity, tile: Tile, phase: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        var first: List<Int>? = null
+        var firstPosition = -1L
+        do {
+            var playing = false
+            var position = -1L
+            val bounds = FloatArray(4)
+            instrumentation.runOnMainSync {
+                val origin = IntArray(2)
+                activity.root.getLocationOnScreen(origin)
+                bounds[0] = origin[0] + tile.x
+                bounds[1] = origin[1] + tile.y
+                bounds[2] = tile.w
+                bounds[3] = tile.h
+                playing = tile.feed.player.isPlaying
+                position = tile.feed.player.currentPosition
+            }
+            val screenshot = instrumentation.uiAutomation.takeScreenshot()
+            if (playing && screenshot != null && bounds[2] > 0f && bounds[3] > 0f) {
+                val samples = try {
+                    (1..6).flatMap { row -> (1..10).map { col ->
+                        val x = (bounds[0] + bounds[2] * col / 11f).roundToInt().coerceIn(0, screenshot.width - 1)
+                        val y = (bounds[1] + bounds[3] * row / 7f).roundToInt().coerceIn(0, screenshot.height - 1)
+                        screenshot.getPixel(x, y)
+                    } }
+                } finally { screenshot.recycle() }
+                // Do not use a blank or preparing screen as the baseline.
+                if (samples.count { pixel ->
+                        val r = Color.red(pixel); val g = Color.green(pixel); val b = Color.blue(pixel)
+                        maxOf(r, g, b) - minOf(r, g, b) > 35
+                    } < 10) {
+                    SystemClock.sleep(100)
+                    continue
+                }
+                val before = first
+                if (before == null) { first = samples; firstPosition = position }
+                else {
+                    val difference = before.zip(samples).map { (a, b) ->
+                        (kotlin.math.abs(Color.red(a) - Color.red(b)) +
+                            kotlin.math.abs(Color.green(a) - Color.green(b)) +
+                            kotlin.math.abs(Color.blue(a) - Color.blue(b))) / 3.0
+                    }.average()
+                    if (position != firstPosition && difference > 4.0) return
+                }
+            } else screenshot?.recycle()
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        throw AssertionError("Direct marked video did not show moving pixels $phase")
     }
 
     private fun assertFitted(tile: Tile, width: Float, height: Float) {

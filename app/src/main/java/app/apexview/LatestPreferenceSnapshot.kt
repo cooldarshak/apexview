@@ -15,10 +15,15 @@ internal class LatestPreferenceSnapshot<T>(
     private var pending:Pair<Long,T>?=null
     private var active=false
     private var closed=false
+    private var hasLastValue=false
+    private var lastValue:T?=null
 
     fun submit(value:T) {
         val schedule=synchronized(this){
             if(closed)return
+            if(hasLastValue&&lastValue==value)return
+            hasLastValue=true
+            lastValue=value
             pending=++version to value
             if(active)false else {active=true;true}
         }
@@ -45,6 +50,8 @@ internal class LatestPreferenceSnapshot<T>(
     fun flush(value:T,retire:Boolean=false) {
         val stamp=synchronized(this){
             if(closed)return
+            hasLastValue=true
+            lastValue=value
             pending=null
             ++version
         }

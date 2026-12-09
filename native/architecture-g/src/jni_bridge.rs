@@ -1744,6 +1744,7 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresen
     _env:JNIEnv<'_>,_class:JClass<'_>,op:jint,frame_id:jni::sys::jlong,
 )->jni::sys::jlong {
     const UNSUPPORTED:i64=-4;
+    const NO_CURRENT_EGL_CONTEXT:i64=-8;
     const FAILED:i64=-3;
     const PRESENT:i32=0x343A;
     fn typed_error(error:i32,otherwise:i64)->i64{
@@ -1758,7 +1759,7 @@ pub extern "system" fn Java_app_apexview_tiled_NativeHotPath_nativeOverlayPresen
     unsafe {
         let display=eglGetCurrentDisplay();
         let surface=eglGetCurrentSurface(0x3059);
-        if display.is_null()||surface.is_null()||eglGetCurrentContext().is_null(){return UNSUPPORTED;}
+        if display.is_null()||surface.is_null()||eglGetCurrentContext().is_null(){return NO_CURRENT_EGL_CONTEXT;}
         match op {
             0=>{
                 let Some(s)=eglGetProcAddress(c"eglGetFrameTimestampSupportedANDROID".as_ptr()) else{return UNSUPPORTED;};
@@ -1869,18 +1870,8 @@ pub extern "system" fn Java_app_apexview_tiled_NativeProgressiveDownload_deliver
         let (unit,clock,init)=match stream.delivery_unit(ordinal,cap,start,duration,step) {
             Ok(unit)=>unit,
             Err(error)=>{
-                use crate::bmff::Error;
-                let code=match error {
-                    Error::Extent=>1,
-                    Error::Unsupported=>2,
-                    Error::Protected=>3,
-                    Error::Metadata=>4,
-                    Error::Limit=>5,
-                    Error::Capacity=>6,
-                    Error::Timing=>7,
-                    Error::Nal=>8,
-                };
-                return env.byte_array_from_slice(&[code]).ok().map(|array|array.into_raw());
+                let code=error.diagnostic_code();
+                return env.byte_array_from_slice(&[code as i8]).ok().map(|array|array.into_raw());
             }
         };
         if init.len()>2*1024*1024{return None;}

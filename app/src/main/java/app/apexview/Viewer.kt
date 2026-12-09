@@ -112,6 +112,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.State
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -169,6 +170,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private const val CHROME_Z = 2e9f
@@ -430,7 +438,7 @@ fun ViewerScreen(app: AppState) {
             app.refreshRadioDock()
         }
         LaunchedEffect(width, height, app.layoutRequest, app.inPip, popOutSized) {
-            if (!app.inPip && !popOutSized && app.bakedCastSession == null) {
+            if (Layouts.validCanvas(width, height) && !app.inPip && !popOutSized && app.bakedCastSession == null) {
                 app.onCanvasResized(width, height)
                 app.layoutIfRequested(width, height)
             }
@@ -698,9 +706,8 @@ internal fun ViewerLayers(
             // are still the required camera/geometry evidence.
             val independentCapture = captureOverlay != null || controllerOnly
             val preview = if(independentCapture) null else app.preparingPreviewTile
-            fun presentedWindow(tile: Tile) = submitted?.windows?.firstOrNull { window ->
-                window.id == tile.id && atlas?.sourceLabels?.getOrNull(window.source) == tile.feed.sourceStream.profileLabel
-            }
+            val painterProjection = ViewerPainterProjection(submitted?.windows, atlas?.sourceLabels)
+            fun presentedWindow(tile: Tile) = painterProjection.window(tile.id, tile.feed.sourceStream.profileLabel)
             fun visible(tile: Tile, window: app.apexview.scene.VideoWindow?) =
                 viewerTileControlVisible(hidden=tile.protectedCompositionHidden,
                     pipVisible=popped==null||tile===popped, tracksAtlasOutput=host!=null&&viewerOutput!=null,
@@ -717,9 +724,11 @@ internal fun ViewerLayers(
             // a retained parent RenderNode must record the exact changed order,
             // not merely a new root revision with old child stacking.
             val paintTiles = if (captureOverlay != null || submitted != null)
-                app.tiles.sortedWith(compareBy<Tile> { presentedWindow(it)?.z ?: it.z }
-                    .thenBy { tile -> presentedWindow(tile)?.let { submitted?.windows?.indexOf(it) }
-                        ?: app.tiles.indexOf(tile) })
+                app.tiles.mapIndexed { index, tile ->
+                    Triple(tile, presentedWindow(tile)?.z ?: tile.z,
+                        painterProjection.index(tile.id, tile.feed.sourceStream.profileLabel) ?: index)
+                }.sortedWith(compareBy<Triple<Tile, Float, Int>> { it.second }.thenBy { it.third })
+                    .map { it.first }
             else app.tiles
             paintTiles.forEach { tile ->
                 val window = presentedWindow(tile)
@@ -952,7 +961,7 @@ internal fun BakedPresentationCanvas(app: AppState, window: android.view.Window,
     val height = sourceHeight.toFloat()
     val density = LocalDensity.current
     LaunchedEffect(app.layoutRequest, session) {
-        if (app.bakedCastSession === session) app.layoutIfRequested(width, height)
+        if (app.bakedCastSession === session && Layouts.validCanvas(width, height)) app.layoutIfRequested(width, height)
     }
     val captureOwnership=remember(session){if(OverlayAtlasExperiment.bakedRevisionReuse)BakedViewerRevisions()else null}
     val overlay = remember(session) { BakedCastOverlay({ BakedCastVideoPlacement.viewer(1f, 1f, 0f) },
@@ -1514,11 +1523,13 @@ internal fun PlaybackVideoCanvas(
         var composedGlReady by remember {
             mutableStateOf(false)
         }
+        val protectedScene = app.protectedRollingSceneActive
         val submitScene: (app.apexview.scene.VideoScene)->Unit = { actual ->
             // A bounded output is in translated coordinates. Publish the
             // exact original scene only when the renderer confirms that
             // particular model, not merely when a first-frame flag is set.
-            if(actual==outputScene && app.installedAtlasFor(host)?.generation==scene.atlasGeneration)
+            if(actual==outputScene && app.installedAtlasFor(host)?.generation==scene.atlasGeneration &&
+                (protectedScene || atlas != null && app.isInstalledClearSceneOwner(host, atlas)))
                 viewerOutput?.publish(presentationOwner,scene)
         }
         // This must happen as soon as the composed scene activates, not after
@@ -1661,22 +1672,36 @@ internal fun PlaybackVideoCanvas(
                 independentLatchEnabled = app.settings.independentTextureLatch,
                 castGroup = if (captureOverlay != null) bakedSession?.graphicsGroup else null,
                 allowClearAtlasOwnerReuse=retainClearOwner).apply {
-                onDisplaySelected = { displayId -> host.setComposedOutputDisplay(this, displayId) }
-                onFailure = { reason ->
-                    if (captureOverlay != null) {
-                        if (app.bakedCastSession === bakedSession) bakedSession?.captureFailed(reason)
-                    } else if (retainClearOwner) {
-                        app.settings.updateClearSceneOwnerReuseExperiment(false)
-                    } else if (app.bakedCastSession == null) app.failSingleDecoderScene(reason)
-                }
-                onOutputSize = app::reportSceneOutputSize
-                onOutputLost = { composedGlReady = false; viewerOutput?.invalidate(presentationOwner) }
-                onFirstFrame = { composedGlReady = true }
                 view = this
             } }, update = {
+                val target = it
+                fun currentOwner(): Boolean = view === target && atlas != null &&
+                    app.isInstalledClearSceneOwner(host, atlas)
+                it.onDisplaySelected = { displayId ->
+                    // Clearing is owner-checked by FeedPlayer and must still
+                    // retire an old view after the installed host changes.
+                    if (displayId == null || currentOwner()) host.setComposedOutputDisplay(target, displayId)
+                }
+                it.onFailure = { reason ->
+                    if (currentOwner()) {
+                        if (captureOverlay != null) {
+                            if (app.bakedCastSession === bakedSession) bakedSession?.captureFailed(reason)
+                        } else if (retainClearOwner) {
+                            app.settings.updateClearSceneOwnerReuseExperiment(false)
+                        } else if (app.bakedCastSession == null) app.failSingleDecoderScene(reason)
+                    }
+                }
+                it.onOutputSize = { w, h -> if (currentOwner()) app.reportSceneOutputSize(w, h) }
+                it.onOutputLost = {
+                    if (currentOwner()) { composedGlReady = false; viewerOutput?.invalidate(presentationOwner) }
+                }
+                it.onFirstFrame = { if (currentOwner()) composedGlReady = true }
                 it.onSceneSubmitted=submitScene
                 it.bind(host.player, outputScene, app.playbackSpeed, host.sceneCodecCorrelation)
-            }, onRelease = { viewerOutput?.invalidate(presentationOwner); it.release() }, modifier = outputModifier)
+            }, onRelease = {
+                viewerOutput?.invalidate(presentationOwner); it.release()
+                if (view === it) view = null
+            }, modifier = outputModifier)
         }
             // Custom clear HEVC and Widevine HEVC scenes do not host PlayerView.
             // Display only actual Media3 cues above the single decoded surface.
@@ -2691,29 +2716,54 @@ private fun VideoQualitySheet(app: AppState) {
 @Composable
 private fun LayoutSheet(app: AppState) {
     val backupContext = LocalContext.current
+    val backupScope = rememberCoroutineScope()
+    var backupRevision by remember { mutableStateOf(0L) }
+    var backupJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(Unit) { app.migrateLegacyLayoutsIfNeeded() }
     val exportLayouts = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val revision = ++backupRevision
+        backupJob?.cancel()
         if (uri != null) {
-            runCatching {
-                requireNotNull(backupContext.contentResolver.openOutputStream(uri)).use { stream ->
-                    stream.write(app.exportNamedLayouts().toByteArray(Charsets.UTF_8))
+            backupJob = backupScope.launch {
+                try {
+                    val contents = app.exportNamedLayouts().toByteArray(Charsets.UTF_8)
+                    withContext(Dispatchers.IO) {
+                        requireNotNull(backupContext.contentResolver.openOutputStream(uri)).use { stream ->
+                            stream.write(contents)
+                        }
+                    }
+                    if (revision == backupRevision) app.reportLayoutMessage("Saved layout backup")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (revision == backupRevision) app.reportLayoutMessage("Could not export layouts: ${error.javaClass.simpleName}")
                 }
-            }.onSuccess { app.reportLayoutMessage("Saved layout backup") }
-                .onFailure { app.reportLayoutMessage("Could not export layouts: ${it.javaClass.simpleName}") }
+            }
         }
     }
     val importLayouts = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+        val revision = ++backupRevision
+        backupJob?.cancel()
         if (uri != null) {
-            runCatching {
-                requireNotNull(backupContext.contentResolver.openInputStream(uri)).use { stream ->
-                    stream.bufferedReader().use { it.readText() }
+            backupJob = backupScope.launch {
+                try {
+                    val contents = withContext(Dispatchers.IO) {
+                        val context = currentCoroutineContext()
+                        requireNotNull(backupContext.contentResolver.openInputStream(uri)).use { stream ->
+                            readLayoutBackup(stream) { context.ensureActive() }
+                        }
+                    }
+                    if (revision == backupRevision) app.importNamedLayouts(contents)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (revision == backupRevision) app.reportLayoutMessage("Could not open layout backup: ${error.javaClass.simpleName}")
                 }
-            }.onSuccess { app.importNamedLayouts(it) }
-                .onFailure { app.reportLayoutMessage("Could not open layout backup: ${it.javaClass.simpleName}") }
+            }
         }
     }
     var layoutTab by rememberSaveable { mutableStateOf(if (app.layoutMode.isF1Style) "F1 style" else "Presets") }
@@ -2809,7 +2859,10 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}
                         Text("Start with one audible replay feed at 1× in an ordinary Grid or Main + strip layout. Tests 1/4/8 feeds, seeks and a controlled interruption. Run separately on Wi-Fi and mobile data.",style=Type.footnote)
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
-                        PlayerSecondaryButton("Compare media transports"){PlanRProductionBenchmark.startAllTransports(app)}
+                        val transportScreen = PlanVTransportConfig(campaign=PlanVTransportCampaign.FOCUSED_STANDARD)
+                        PlayerSecondaryButton(transportScreen.label) {
+                            PlanRProductionBenchmark.startTransport(app,transportScreen)
+                        }
                         Text("Retry screen: five previously failed or unqualified transport/pipeline combinations once, 20-second steady windows, up to 30 minutes including recovery. Uses mobile data without the ordinary data cap. Keep the replay, network and layout unchanged. Select 4 or 8 feeds at 1× to exercise multiview. Stops for unsafe thermal or playback conditions.",style=Type.footnote)
                         PlayerSecondaryButton("Run real 1/4/8-feed transition matrix"){PlanRProductionBenchmark.startScenarios(app)}
                         PlayerSecondaryButton("Observe actual live / replay / Cast playback"){PlanRProductionBenchmark.startObservation(app)}
@@ -2972,10 +3025,12 @@ private fun LayoutSheet(app: AppState) {
             Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayerSecondaryButton("Export layouts") {
+                    backupRevision++; backupJob?.cancel()
                     runCatching { exportLayouts.launch("pitwall-layouts.json") }
                         .onFailure { app.reportLayoutMessage("File export is unavailable on this device") }
                 }
                 PlayerSecondaryButton("Import layouts") {
+                    backupRevision++; backupJob?.cancel()
                     runCatching { importLayouts.launch(arrayOf("application/json", "text/*")) }
                         .onFailure { app.reportLayoutMessage("File import is unavailable on this device") }
                 }

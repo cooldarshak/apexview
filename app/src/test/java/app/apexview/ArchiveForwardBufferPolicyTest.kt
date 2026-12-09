@@ -10,6 +10,28 @@ class ArchiveForwardBufferPolicyTest {
             repeat(6) { producer.record(producerMs, 6000, 1000L + it) }
             bindProduction(producer)
         }
+    @Test fun staleSelectedAndProductionSamplesCannotQualifyLead() {
+        val producer=ArchiveForwardBufferPolicy.ProductionWindow()
+        val policy=ArchiveForwardBufferPolicy()
+        policy.bindProduction(producer)
+        policy.select(true,1,-1)
+        fun sample(index:Int, now:Long) {
+            producer.record(500,6000,now)
+            for (child in 0..1) {
+                val id=index.toLong()*2+child
+                policy.startChild(id,child)
+                policy.complete(id,500,6000,now)
+            }
+        }
+        repeat(6) { sample(it,1000L+it) }
+        sample(6,122000L)
+        assertNull(policy.target(122000L,1f))
+        assertNull(policy.optionalTarget(122000L,1f))
+        repeat(7) { sample(7+it,122001L+it) }
+        assertNotNull(policy.target(122010L,1f))
+        assertNotNull(policy.optionalTarget(122010L,1f))
+    }
+
     @Test fun selectedChildCaptionsAndUpstreamAreRequired() {
         val policy = policy(2500)
         policy.select(true, 1, 3)

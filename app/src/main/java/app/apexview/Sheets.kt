@@ -484,10 +484,13 @@ private fun PlanVTransportControls(app: AppState) {
     SettingsDropdown("Fixed comparison pipeline",listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE),
         pipeline,{it.title},{pipeline=it})
     if(!confirm || reference!=candidate){
-        SettingRow("Compare media transports",onClick={
-            PlanRProductionBenchmark.startTransport(app,PlanVTransportConfig(reference,if(confirm)candidate else null,pipeline))
+        val config=PlanVTransportConfig(reference,if(confirm)candidate else null,pipeline)
+        SettingRow(config.label,onClick={
+            PlanRProductionBenchmark.startTransport(app,config)
         })
     }
+    SettingRow("Retry five historic transport cells",onClick={PlanRProductionBenchmark.startAllTransports(app)})
+    SettingsHint("The historic retry repeats five previously unsuccessful cells across both pipelines; it is not a production comparison or confirmation.")
     SettingsHint("Uses the selected 1, 4 or 8 local replay feeds. Screening covers eight balanced blocks. Confirmation covers ten paired blocks. Each attempt restarts twice at the same replay position and plays for 60 seconds. Each run pauses after 20 minutes or approximately 512 MiB (96 MiB on a metered network). Select Compare again with the same setup to continue.")
 }
 

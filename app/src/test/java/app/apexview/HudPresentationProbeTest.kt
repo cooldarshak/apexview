@@ -4,8 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HudPresentationProbeTest {
+    @Test fun missingCurrentEglContextIsRetryableAndDoesNotBecomeCapabilityProof() {
+        var now=100L; var calls=0
+        val probe=HudPresentationProbe(17,{ if(calls++==0) -8L else 1L },{ now+1L },{now},{})
+        assertNull(probe.beforeSwap())
+        assertTrue(probe.counters().contains("id_no_current_egl_context:1"))
+        assertFalse(probe.counters().contains("capability=UNSUPPORTED"))
+        now+=50_000_000L
+        val id=probe.beforeSwap()
+        assertEquals(1L,id)
+        probe.afterSwap(id,null)
+        assertEquals(1L,probe.take().presentCompleted)
+    }
     @Test fun failedTimestampQueriesBackOffWithoutPretendingPresentation(){
-        var now=100L;var ids=0L;var result=-4L
+        var now=100L;var ids=0L;var result=-3L
         val probe=HudPresentationProbe(1,{++ids},{result},{now},{})
         repeat(3){probe.afterSwap(probe.beforeSwap(),null)}
         assertEquals(3L,probe.take().presentQueryFailed)
@@ -15,6 +27,31 @@ class HudPresentationProbeTest {
         probe.afterSwap(probe.beforeSwap(),null)
         assertEquals(1L,probe.take().presentCompleted)
         assertNotNull(probe.beforeSwap())
+    }
+    @Test fun unsupportedIsTerminalForThisOwner(){
+        var ids=0; var queries=0
+        val probe=HudPresentationProbe(7,{ids++; 1},{queries++; -4},{100},{})
+        probe.afterSwap(probe.beforeSwap(),null)
+        repeat(10) { assertNull(probe.beforeSwap()); probe.poll() }
+        assertEquals(1,ids); assertEquals(1,queries)
+        assertTrue(probe.counters().contains("capability=UNSUPPORTED"))
+        assertEquals(0L,probe.take().presentSupported)
+    }
+    @Test fun unsupportedIdIsTerminalWithoutQuery(){
+        var ids=0; var queries=0
+        val probe=HudPresentationProbe(8,{ids++; -4},{queries++; 0},{100},{})
+        repeat(10) { assertNull(probe.beforeSwap()) }
+        assertEquals(1,ids); assertEquals(0,queries)
+        assertTrue(probe.counters().contains("capability=UNSUPPORTED"))
+    }
+    @Test fun unsupportedCapabilityDoesNotLeakToAnotherOwner(){
+        val unsupported=HudPresentationProbe(1,{-4},{-4},{100},{})
+        assertNull(unsupported.beforeSwap())
+        var observed=0
+        val supported=HudPresentationProbe(2,{1},{101},{100},{}, { _,_ -> observed++ })
+        supported.afterSwap(supported.beforeSwap(),null)
+        assertEquals(1,observed)
+        assertEquals(1L,supported.take().presentCompleted)
     }
     @Test fun pendingInvalidAndCompletedAreSeparate(){
         var now=100L
@@ -71,7 +108,7 @@ class HudPresentationProbeTest {
         assertTrue(final.contains("totalCompleted=0"))
     }
     @Test fun unknownAndInconsistentTimesNeverBecomeCompleted(){
-        var result=-4L
+        var result=-3L
         val probe=HudPresentationProbe(1,{1},{result},{100},{})
         probe.afterSwap(probe.beforeSwap(),null)
         assertEquals(1L,probe.take().presentQueryFailed)

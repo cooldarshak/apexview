@@ -13,6 +13,8 @@ internal class ArchiveSegmentDelivery(
     private val composeAndPublish: (Int) -> Unit,
     private val onCancelledWarmupRecovery: (Int) -> Unit = {},
     private val onEvictionRace: (Int, Int) -> Unit = { _, _ -> },
+    private val composeAndPublishAt: ((Int, Long) -> Unit)? = null,
+    private val nowNs: () -> Long = System::nanoTime,
 ) {
     companion object {
         // One initial publication plus two retries. Never recompose forever under cache churn.
@@ -21,7 +23,7 @@ internal class ArchiveSegmentDelivery(
     }
 
     private enum class Lookup {
-        FOREGROUND_HIT, FOREGROUND_MISS, WARMUP_HIT, WARMUP_MISS
+        FOREGROUND_HIT, FOREGROUND_MISS, WARMUP_HIT, WARMUP_MISS, RECOVERY_ATTEMPTED, RECOVERY_EXHAUSTED
     }
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
 
@@ -65,6 +67,7 @@ internal class ArchiveSegmentDelivery(
             }
             return result
         }
+        val requestedAt = nowNs()
         var evictionRetries = 0
         var cancelledRecoveries = 0
         var networkRecoveries = 0
@@ -84,7 +87,15 @@ internal class ArchiveSegmentDelivery(
             try {
                 production.run(number) {
                     checkCurrent()
-                    if (!contains(number)) composeAndPublish(number)
+                    if (!contains(number)) {
+                        if (ArchiveFetchDeadline.remainingNs(requestedAt, nowNs()) == 0L) {
+                            lookups.incrementAndGet(Lookup.RECOVERY_EXHAUSTED.ordinal)
+                            throw ArchiveVodMediaException("Archive recovery deadline expired", true,
+                                java.util.concurrent.TimeoutException())
+                        }
+                        if (composeAndPublishAt != null) composeAndPublishAt.invoke(number, requestedAt)
+                        else composeAndPublish(number)
+                    }
                 }
             } catch (cancelled: ArchiveWarmupCancelledException) {
                 if (!current() || !foreground || Thread.currentThread().isInterrupted ||
@@ -97,6 +108,7 @@ internal class ArchiveSegmentDelivery(
                 if (!foreground || !current() || Thread.currentThread().isInterrupted ||
                     networkRecoveries >= 1 || !ArchiveSegmentNetworkRecovery.eligible(error)) throw error
                 networkRecoveries++
+                lookups.incrementAndGet(Lookup.RECOVERY_ATTEMPTED.ordinal)
                 continue
             }
 

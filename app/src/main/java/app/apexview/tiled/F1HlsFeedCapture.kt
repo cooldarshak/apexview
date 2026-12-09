@@ -45,7 +45,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 private val autoPreferredHeight: Int? = null,
                                 private val autoBandwidthBps: Long? = null,
                                 private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null,
-                                private val speculativeMetadata: Boolean = false) {
+                                private val speculativeMetadata: Boolean = false,
+                                private val metadataScope: () -> Any? = app.apexview.PlanRMediaTransport::metadataCacheScope) {
     private data class Offer(val feed: F1DashFeedCapture.Feed, val uri: Uri, val format: Format?, val master: HlsMultivariantPlaylist?, val audioGroupId: String? = null, val subtitleGroupId: String? = null)
     private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report,
                        val reuseExpiresMs:Long=0L){
@@ -66,7 +67,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val ys=y.rawVpsNals+y.rawSpsNals+y.rawPpsNals
         return xs.size==3&&ys.size==3&&xs.indices.all{xs[it].contentEquals(ys[it])}
     }
-    private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long)
+    private data class PendingPlaylist(val playlist:HlsPlaylist,val expires:Long,val raw:ByteArray,val rawScope:Any?)
     private val pendingFiniteMetadata=LinkedHashMap<FiniteArchiveMetadataReuse.PlaylistKey,PendingPlaylist>()
     @Volatile private var preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null
     private fun publishFiniteMetadata(warmup: Boolean = false): Boolean {
@@ -75,7 +76,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val now=android.os.SystemClock.elapsedRealtime()
         synchronized(pendingFiniteMetadata){
             pendingFiniteMetadata.forEach{(key,pending)->
-                if (reuse.rememberPlaylist(key,pending.playlist,pending.expires-now,warmup)) stored = true
+                try {
+                    if (reuse.rememberPlaylistUntil(key,pending.playlist,pending.expires,warmup,pending.raw,pending.rawScope)) stored = true
+                } finally { pending.raw.fill(0) }
             }
             pendingFiniteMetadata.clear()
         }
@@ -1039,7 +1042,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     fun reset() {
         programmes = emptyMap()
         initializations.values.forEach { it.bytes.fill(0) }; initializations.clear()
-        synchronized(pendingFiniteMetadata){pendingFiniteMetadata.clear()}
+        synchronized(pendingFiniteMetadata){pendingFiniteMetadata.values.forEach { it.raw.fill(0) }; pendingFiniteMetadata.clear()}
         offers.clear(); advertised.clear(); vodPlaylists.clear(); actual.clear(); previousStartUs = null; discontinuityGate.reset(); growingClock.reset(); mediaToArchiveOffsetUs = null
         synchronized(capabilityLogAt) { capabilityLogAt.clear() }
         pssh?.fill(0); pssh = null; clearOutput = null; clearComposition.reset()
@@ -1101,16 +1104,21 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private fun parse(uri: Uri, master: HlsMultivariantPlaylist? = null): HlsPlaylist {
         val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),master)
         val store = preparedProgrammePlaylists
-        finiteReuse?.playlist(key,speculativeMetadata)?.let {
+        finiteReuse?.playlistHit(key,speculativeMetadata,metadataScope(),requireNetworkScope=true)?.let { hit ->
+            val raw=hit.raw
+            val admission=try {
+                if (store != null && raw != null) store.remember(uri,raw,hit.expiresAtMs,hit.rawScope)
+                else null
+            } finally { raw?.fill(0) }
             if (store != null && app.apexview.DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
-                "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=PARSED_METADATA_REUSED rawTransfer=false")
-            return it
+                "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=${admission ?: "RAW_UNAVAILABLE"}")
+            return hit.value
         }
-        val acquisitionScope = store?.acquisitionScope()
+        val acquisitionScope = store?.acquisitionScope() ?: metadataScope()
         val response = reader.read(uri, MAX_MANIFEST_BYTES,
             speculative = speculativeMetadata,
             cacheMetadata = finiteReuse!=null || acquisitionScope!=null)
-        val expiresAt = android.os.SystemClock.elapsedRealtime() + response.metadataTtlMs
+        val expiresAt = response.metadataExpiresAtMs
         try {
             if (ManifestProtocol.fromBody(response.bytes) == ManifestProtocol.DASH) throw ArchiveVodBackendRequired("DASH offer uses the existing CMAF/Widevine backend")
             if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.HLS) throw PermanentCaptureException("Expected a real HLS playlist response")
@@ -1132,8 +1140,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             if(finiteReuse!=null&&response.uri==uri&&response.metadataTtlMs>0&&
                 (parsed is HlsMultivariantPlaylist||parsed is HlsMediaPlaylist&&parsed.hasEndTag)){
                 synchronized(pendingFiniteMetadata){
-                    if(pendingFiniteMetadata.size<24)pendingFiniteMetadata[key]=PendingPlaylist(parsed,
-                        expiresAt)
+                    if(pendingFiniteMetadata.size<24 && response.bytes.size<=512*1024 &&
+                        pendingFiniteMetadata.values.sumOf { it.raw.size } + response.bytes.size <= 2*1024*1024)
+                        pendingFiniteMetadata.put(key,PendingPlaylist(parsed,expiresAt,response.bytes.copyOf(),
+                            acquisitionScope.takeIf { it != null && it == metadataScope() }))?.raw?.fill(0)
                 }
             }
             return parsed

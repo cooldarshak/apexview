@@ -18,6 +18,9 @@ internal class ReplayStartupPublication {
     private var lastMap: MapPanel? = null
     private var lastTower: TowerPanel? = null
 
+    /** A saved preview may be declined when complete topic owners already exist. */
+    fun acceptedSavedWindow(candidate: SessionTiming): Boolean = saved === candidate
+
     fun offer(next: SessionTiming, playhead: ReplayPlayhead): SessionTiming {
         val old = topics ?: saved
         if (old != null && (old.radioBase != next.radioBase || old.type != next.type ||

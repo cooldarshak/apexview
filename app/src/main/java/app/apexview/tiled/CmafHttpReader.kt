@@ -7,21 +7,47 @@ import androidx.media3.datasource.DataSpec
 
 /** Bounded authorised reads only. Does not request keys or interpret licence endpoints. */
 internal class CmafHttpReader(private val factory: DataSource.Factory) {
-    class Response(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long = 0,
-                   val metadataTtlMs: Long = 0)
+    internal class ReadCharge {
+        private var bytes = 0L
+        fun add(count: Int) { bytes = Math.addExact(bytes,count.toLong()); record() }
+        fun remove(count: Int) { bytes -= count; check(bytes >= 0); record() }
+        private fun record() = app.apexview.MediaMemoryAccounting.process.record(this,
+            app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes)
+        fun transfer(owner: Any) {
+            app.apexview.MediaMemoryAccounting.process.transfer(this,owner,
+                app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes)
+            bytes=0
+        }
+        fun close() { bytes=0; record() }
+    }
+    class Response private constructor(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long,
+                   val metadataTtlMs: Long, private val charge: ReadCharge?, internal val metadataExpiresAtMs:Long) {
+        constructor(uri: Uri, bytes: ByteArray, coalescedCopyBytes: Long = 0, metadataTtlMs: Long = 0):
+            this(uri,bytes,coalescedCopyBytes,metadataTtlMs,null,0L)
+        internal fun closeCharge() { charge?.close() }
+        internal fun transferCharge(owner: Any): Boolean {
+            charge ?: return false
+            charge.transfer(owner)
+            return true
+        }
+        companion object {
+            internal fun tracked(uri: Uri, bytes: ByteArray, copied: Long, ttl: Long, charge: ReadCharge?, expiresAt:Long) =
+                Response(uri,bytes,copied,ttl,charge,expiresAt)
+        }
+    }
 
     fun read(uri: Uri, limit: Int, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong(),
              speculative: Boolean = false, cacheMetadata: Boolean = false,
              validateClearFraming:Boolean=false, progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
-             protectedPrefix:((ByteArray,Int)->Unit)?=null): Response {
+             protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
             speculative = speculative, cacheMetadata = cacheMetadata,
             validateClearFraming=validateClearFraming,progressive=progressive,
-            validateContainerFraming=validateContainerFraming,protectedPrefix=protectedPrefix)
+            validateContainerFraming=validateContainerFraming,protectedPrefix=protectedPrefix,trackClearMemory=trackClearMemory)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
@@ -29,7 +55,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
              cacheMetadata: Boolean = false,validateClearFraming:Boolean=false,
              progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
-             protectedPrefix:((ByteArray,Int)->Unit)?=null): Response {
+             protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -37,11 +63,22 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         }
         require(limit > 0) { "CMAF capture budget must be positive" }
         val planRTrial=app.apexview.PlanRProduction.current
-        if(validateClearFraming&&!speculative&&planRTrial!=null)
+        if(validateClearFraming&&!speculative&&planRTrial!=null && !trackClearMemory)
             PlanRRangeReader.tryRead(factory,spec,limit,cacheMetadata,planRTrial)?.let{
                 progressive?.decline()
                 return it
             }
+        val charge = if(trackClearMemory) ReadCharge() else null
+        var transferred = false
+        fun allocate(size:Int):ByteArray {
+            charge?.add(size)
+            try { return ByteArray(size) } catch (failure:Throwable) { charge?.remove(size); throw failure }
+        }
+        fun release(bytes:ByteArray) { bytes.fill(0); charge?.remove(bytes.size) }
+        fun response(uri:Uri, bytes:ByteArray, copied:Long=0, ttl:Long=0, expiresAt:Long=0):Response {
+            transferred=true
+            return Response.tracked(uri,bytes,copied,ttl,charge,expiresAt)
+        }
         val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
             else factory.createDataSource()
         try {
@@ -71,6 +108,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             // authorized read, but not promoted into a requested-URI cache.
             fun remainingFreshness():Long=if(metadataTtl<=0 || source.uri != uri)0L else
                 (metadataTtl-(android.os.SystemClock.elapsedRealtime()-freshnessStart).coerceAtLeast(0L)).coerceAtLeast(0L)
+            fun freshnessExpiry():Long=if(metadataTtl<=0 || source.uri != uri)0L else freshnessStart+metadataTtl
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")
             if(length!=C.LENGTH_UNSET.toLong()&&size>=0L&&size!=length)
                 throw PermanentCaptureException("CMAF response does not match the requested byte range")
@@ -83,7 +121,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             // unknown size. Verify EOF as before, without coalescing chunks.
             val expectedSize = if (size >= 0L) size else length
             if (expectedSize >= 0L) {
-                val exact = ByteArray(expectedSize.toInt())
+                val exact = allocate(expectedSize.toInt())
                 try {
                     progressive?.declaredBuffer(exact, size >= 0L || length != C.LENGTH_UNSET.toLong())
                     var readAt = 0
@@ -110,22 +148,22 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         throw PermanentCaptureException("HLS byte-range response was truncated")
                     }
                     if (verifyEnd || size < 0L) {
-                        val probe = ByteArray(1)
+                        val probe = allocate(1)
                         try {
                             if (Thread.currentThread().isInterrupted)
                                 throw java.io.InterruptedIOException("CMAF read cancelled")
                             if (source.read(probe, 0, 1) != C.RESULT_END_OF_INPUT)
                                 throw PermanentCaptureException("Known-length CMAF response did not end at its declared size")
-                        } finally { probe.fill(0) }
+                        } finally { release(probe) }
                     }
-                    return Response(source.uri ?: uri, exact, metadataTtlMs = remainingFreshness())
+                    return response(source.uri ?: uri, exact, ttl = remainingFreshness(), expiresAt = freshnessExpiry())
                 } catch (error: Exception) {
                     // Zero partly received CBCS ciphertext on I/O cancellation,
                     // transport failure, or invalid byte-range metadata.
                     // Stop any native reader borrowing an already committed
                     // prefix before the caller's array can be zeroed.
                     progressive?.decline()
-                    exact.fill(0)
+                    release(exact)
                     throw error
                 }
             }
@@ -134,7 +172,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             // or duplicate ByteArrayOutputStream.toByteArray clone.
             // Do not decline a clear prefix merely because the transport is
             // chunked. The bounded top-level extent may identify its owner.
-            val chunks = ArrayList<ByteArray>()
+            val chunks = ArrayDeque<ByteArray>()
             var active: ByteArray? = null
             var total = 0
             var eof = false
@@ -145,7 +183,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 while (!eof) {
                     // One-byte overflow probe even at an exact chunk/budget boundary.
                     val capacity = minOf(32 * 1024L, limit.toLong() - total + 1L).toInt()
-                    val block = ByteArray(capacity)
+                    val block = allocate(capacity)
                     active = block
                     var used = 0
                     while (used < block.size) {
@@ -167,7 +205,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         used += count
                         total += count
                     }
-                    if (used > 0) chunks.add(block) else block.fill(0)
+                    if (used > 0) chunks.add(block) else release(block)
                     active = null
                     // Chunked HTTP can still carry a fully declared terminal
                     // CMAF mdat. Its bounded extent is sufficient to allocate
@@ -178,16 +216,16 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     if(!eof&&!attemptedDeclaredExtent&&(protectedPrefix!=null||progressive!=null&&validateClearFraming)&&
                         extent!=null&&extent.toLong() in (total.toLong()+1L)..limit.toLong()){
                         attemptedDeclaredExtent=true
-                        val candidate=ByteArray(extent)
+                        val candidate=allocate(extent)
                         active=candidate
                         var copied=0
-                        for(chunk in chunks){
+                        while(chunks.isNotEmpty()){
+                            val chunk=chunks.removeFirst()
                             val amount=minOf(chunk.size,total-copied)
                             chunk.copyInto(candidate,copied,0,amount)
                             copied+=amount
-                            chunk.fill(0)
+                            release(chunk)
                         }
-                        chunks.clear()
                         check(copied==total)
                         provisionalCopyBytes+=copied.toLong()
                         val arrivedAt=System.nanoTime()
@@ -207,7 +245,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                             total+=count
                             protectedPrefix?.invoke(candidate,total)
                         }
-                        val probe=ByteArray(1)
+                        val probe=allocate(1)
                         var transferredProbe=false
                         try{
                             if(Thread.currentThread().isInterrupted)
@@ -216,7 +254,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                             if(extra==C.RESULT_END_OF_INPUT){
                                 finishFraming()
                                 verifyDeferred(candidate,candidate.size)
-                                val response=Response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness())
+                                val response=response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness(),freshnessExpiry())
                                 active=null
                                 provisionalTransferred=true
                                 return response
@@ -237,7 +275,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                             chunks.add(probe)
                             transferredProbe=true
                             total++
-                        }finally{if(!transferredProbe)probe.fill(0)}
+                        }finally{if(!transferredProbe)release(probe)}
                     }
                 }
                 finishFraming()
@@ -248,9 +286,9 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 // Removing it from the cleanup list prevents wiping the caller's data.
                 if (chunks.size == 1 && chunks[0].size == total) {
                     verifyDeferred(chunks.single(),total)
-                    return Response(source.uri ?: uri, chunks.removeAt(0), provisionalCopyBytes, remainingFreshness())
+                    return response(source.uri ?: uri, chunks.removeFirst(), provisionalCopyBytes, remainingFreshness(),freshnessExpiry())
                 }
-                val complete = ByteArray(total)
+                val complete = allocate(total)
                 var copied = 0
                 for (chunk in chunks) {
                     val amount = minOf(chunk.size, total - copied)
@@ -259,16 +297,16 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 }
                 try{
                     verifyDeferred(complete,total)
-                    return Response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness())
-                }catch(error:Exception){complete.fill(0);throw error}
+                    return response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness(),freshnessExpiry())
+                }catch(error:Exception){release(complete);throw error}
             } finally {
                 // Stop native readers before clearing any borrowed owner.
                 // A provisional owner transfers only after exact actual EOF.
                 try{if(!provisionalTransferred)progressive?.decline()}finally{
-                    active?.fill(0)
-                    chunks.forEach { it.fill(0) }
+                    active?.let(::release)
+                    chunks.forEach(::release)
                 }
             }
-        } finally { runCatching { source.close() } }
+        } finally { runCatching { source.close() }; if(!transferred) charge?.close() }
     }
 }

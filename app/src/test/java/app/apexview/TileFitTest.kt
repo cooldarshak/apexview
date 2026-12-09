@@ -64,8 +64,19 @@ class TileFitTest {
     @Test
     fun theBigTileGetsTheMostAndSmallOnesKeepAFloor() {
         val shares = bandwidthShares(listOf(1600f * 900f, 100f * 56f, 100f * 56f, 100f * 56f))
-        assertEquals(0.988f, shares[0], 0.001f)
+        assertEquals(0.7f, shares[0], 0.001f)
         assertEquals(0.1f, shares[1], 0.001f)
+        assertEquals(1f, shares.sum(), 0.000001f)
+    }
+
+    @Test
+    fun finiteAllocationWithMoreThanTenTilesAndInvalidCanvas() {
+        val shares = bandwidthShares(List(24) { if (it == 0) Float.MAX_VALUE else 1f })
+        assertEquals(1f, shares.sum(), 0.000001f)
+        shares.forEach { assertEquals(1f / 24f, it, 0.000001f) }
+        val invalid = bandwidthShares(listOf(Float.NaN, -1f, Float.POSITIVE_INFINITY, 0f))
+        assertEquals(listOf(.25f, .25f, .25f, .25f), invalid)
+        assertEquals(emptyList<Float>(), bandwidthShares(emptyList()))
     }
 
     @Test

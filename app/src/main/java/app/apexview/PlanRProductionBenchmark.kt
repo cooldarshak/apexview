@@ -1361,6 +1361,7 @@ internal object PlanRProductionBenchmark {
                     rows.put(JSONObject().put("cell",missing.id).put("block",missing.block).put("feeds",missing.cell.count).put("result","NOT_RUN"))
                 }
                 report.put("orderSeed",run).put("detailedObserver",overlay.detailed)
+                    .put("windowCounts",PlanVOverlayComparison.windowCounts(rows))
                     .put("cpuEffects",if(overlay.enduranceFeeds==null)PlanVOverlayComparison.effects(rows) else JSONObject.NULL)
                     .put("physicalAcceptance","UNVERIFIED")
             }

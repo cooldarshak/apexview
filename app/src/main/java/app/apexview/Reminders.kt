@@ -46,12 +46,22 @@ object Reminders {
      */
     fun sync(context: Context, sessions: List<Session>) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        stored(context).forEach { alarms.cancel(pending(context, it)) }
+        val current = stored(context)
         val now = System.currentTimeMillis()
         val wanted = if (!enabled(context)) emptyList() else sessions
             .filter { it.startMs - LEAD_MS > now }
             .filter { !mainOnly(context) || isMain(it.title) }
-        wanted.forEach { schedule(context, alarms, it) }
+            .distinctBy { it.id }
+        fun key(s: Session) = listOf(s.id, s.weekend, s.title, s.startMs)
+        val currentById = current.associateBy { it.id }
+        val wantedById = wanted.associateBy { it.id }
+        current.filter { old -> wantedById[old.id]?.let { key(it) != key(old) } != false }
+            .forEach { alarms.cancel(pending(context, it)) }
+        wanted.filter { next -> currentById[next.id]?.let { key(it) != key(next) } != false }
+            .forEach { schedule(context, alarms, it) }
+        if (currentById.size == wantedById.size && currentById.all { (id, old) ->
+                wantedById[id]?.let { key(it) == key(old) } == true
+            }) return
         prefs(context).edit().putString(PREF_SCHEDULE, JSONArray(wanted.map { s ->
             JSONObject().put("id", s.id).put("weekend", s.weekend).put("title", s.title).put("start", s.startMs)
         }).toString()).apply()

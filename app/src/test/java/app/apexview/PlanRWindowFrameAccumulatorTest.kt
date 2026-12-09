@@ -20,6 +20,19 @@ class PlanRWindowFrameAccumulatorTest {
         assertEquals(1L,r.firstDraws)
         assertEquals(4.0,r.gpu.totalMs,0.001)
     }
+    @Test fun firstDrawAndUnknownDeadlineHaveSeparateDistributions() {
+        val a=PlanRWindowFrameAccumulator(0L)
+        a.record(1L,800_000_000L,-1L,1L,16_000_000L,true,0)
+        a.record(2L,30_000_000L,1L,1L,0L,false,0)
+        a.record(3L,40_000_000L,1L,1L,16_000_000L,false,0)
+        val r=a.finish()
+        assertEquals(3L,r.total.count)
+        assertEquals(2L,r.nonFirstTotal.count)
+        assertEquals(1L,r.deadlineEligible.count)
+        assertEquals(1L,r.unknownDeadline)
+        assertEquals(1L,r.slow)
+        assertEquals(40.0,r.deadlineEligible.maxMs,0.001)
+    }
     @Test fun startupFirstDrawIsNotClassifiedAsSteadyDeadlineMiss() {
         val a=PlanRWindowFrameAccumulator(0L)
         assertTrue(a.record(1L,800_000_000L,1L,1L,16_000_000L,true,0))

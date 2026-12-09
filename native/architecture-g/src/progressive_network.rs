@@ -1,7 +1,7 @@
 //! Bounded owned progressive state for real clear media response prefixes.
 //! No output is published before complete validation and the caller's parity gate.
 use crate::bmff::{Error,Reader,MAX_ATLAS_BYTES};
-use crate::clear_atlas::{Atlas,Cell,Grid,MAX_FEEDS,ProgressiveAtlas,FragmentOutput};
+use crate::clear_atlas::{Atlas,Cell,DeliveryError,Grid,MAX_FEEDS,ProgressiveAtlas,FragmentOutput};
 
 #[cfg_attr(not(target_os="android"),allow(dead_code))]
 pub(crate) struct NetworkProgressive {
@@ -82,15 +82,16 @@ impl NetworkProgressive {
     /// the returned Rust initialization before making the first lease visible.
     /// Subsequent units require the exact same qualified timeline request.
     pub(crate) fn delivery_unit(&mut self,ordinal:usize,max_bytes:usize,start:i64,duration:i64,step:i64)
-        ->Result<(Vec<u8>,i64,&[u8]),Error>{
-        if (start>=0)!=self.verified_initialization || start < -1{return Err(Error::Metadata);}
+        ->Result<(Vec<u8>,i64,&[u8]),DeliveryError>{
+        if (start>=0)!=self.verified_initialization {return Err(DeliveryError::General(Error::Metadata));}
+        if start < -1{return Err(DeliveryError::InvalidRequestTiming);}
         let proof=(start,duration,step);
         let (unit,clock)=if ordinal==0{
-            let unit=self.stream.first_delivery_unit(max_bytes,start,duration,step)?;
+            let unit=self.stream.first_delivery_unit_diagnostic(max_bytes,start,duration,step)?;
             self.delivery_proof=Some(proof);
             unit
         }else{
-            if self.delivery_proof!=Some(proof){return Err(Error::Metadata);}
+            if self.delivery_proof!=Some(proof){return Err(DeliveryError::General(Error::Metadata));}
             self.stream.continuation_unit(ordinal,max_bytes)?
         };
         let init=if ordinal==0 && !self.verified_initialization{self.initialization.as_slice()}else{&[]};

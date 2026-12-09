@@ -7,6 +7,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanVTransportComparisonTest {
+    @Test fun h3AvailabilityUsesOnlyObservedProtocolAndHeaders() {
+        fun outcome(protocol:String?,advertised:Boolean,headers:Boolean,requested:Boolean=false,failure:String?=null) =
+            TransportProtocolDiagnostics.classify(protocol,advertised,headers,requested,failure)
+        assertEquals(TransportProtocolDiagnostics.Outcome.H3_NEGOTIATED,outcome("h3",false,true))
+        assertEquals(TransportProtocolDiagnostics.Outcome.H3_NEGOTIATED,outcome("quic/1+h3-29",false,true))
+        assertEquals(TransportProtocolDiagnostics.Outcome.H2_FALLBACK,outcome("h2",true,true,true))
+        assertEquals(TransportProtocolDiagnostics.Outcome.NO_RESPONSE_HEADERS,outcome("unknown",false,false,true,"SOCKET_TIMEOUT"))
+        assertEquals(TransportProtocolDiagnostics.Outcome.NO_ADVERTISEMENT,outcome("unknown",false,true,true))
+        assertEquals(TransportProtocolDiagnostics.Outcome.UNSUPPORTED_OR_UNCONFIRMED,outcome("unknown",true,true,true))
+        // Generic HTTP errors do not establish an H3-specific provider decline.
+        assertEquals(TransportProtocolDiagnostics.Outcome.NO_ADVERTISEMENT,outcome("unknown",false,true,true,"HTTP_403"))
+        assertEquals(TransportProtocolDiagnostics.Outcome.PROVIDER_DECLINED,outcome("unknown",false,true,true,"H3_PROVIDER_DECLINED"))
+        // A request for H3 is never itself evidence that H3 was negotiated.
+        assertEquals(TransportProtocolDiagnostics.Outcome.NO_ADVERTISEMENT,outcome(null,false,true,true))
+    }
     @Test fun screeningBalancesPositionAndDirectionAndConfirmationBalancesOrder() {
         val arms=PlanVTransportArm.entries.toList()
         val blocks=(0 until arms.size).map { PlanVTransportSchedule.block(42,arms,it) }
@@ -47,20 +62,20 @@ class PlanVTransportComparisonTest {
         assertEquals(0L,arm.unfinished())
     }
     @Test fun realPartialFailedUnknownUnmatchedAndUnfinishedAreIneligible() {
-        for (bad in listOf("SHORT","PENDING","FAIL","EMPTY","UNKNOWN","H2")) {
+        for (bad in listOf("SHORT","PENDING","FAIL","EMPTY","UNKNOWN","H2","UNKNOWN_LENGTH")) {
             val arm=PlanVTransportAttempt(0,PlanVTransportArm.CRONET_H3,0,42,"private",AtomicLong())
             val phase=PlanVTransportAttempt.Phase.COLD_START
             arm.phase=phase
             val req=arm.issue(1,"https://example.invalid","item","GET",0,100)
             if(bad!="PENDING")arm.finish(req,when(bad){"UNKNOWN"->"unknown";"H2"->"h2";else->"h3"},
-                when(bad){"EMPTY"->0L;"SHORT"->20L;else->100L},200,if(bad=="FAIL")"SOCKET_TIMEOUT" else "COMPLETE",100,2)
+                when(bad){"EMPTY"->0L;"SHORT"->20L;else->100L},200,if(bad=="FAIL")"SOCKET_TIMEOUT" else "COMPLETE",if(bad=="UNKNOWN_LENGTH") -1 else 100,2)
             assertFalse(bad,arm.snapshot().getJSONObject("phases").getJSONObject(phase.name).getBoolean("qualified"))
         }
     }
     @Test fun matchedPairsRequireIdenticalResourceAndGroupEvidence() {
         val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)
         fun sample(arm:PlanVTransportArm,cohort:String)=JSONObject().put("block",0).put("arm",arm.name)
-            .put("result","OBSERVED").put("route","direct-720").put("coldQualified",true)
+            .put("result","OBSERVED").put("route","direct-720").put("thermalStart",1).put("thermalChanged",false).put("coldQualified",true)
             .put("coldEntityProof",true).put("coldCohort",cohort).put("coldGroups","").put("coldCodecMs",if(arm==cfg.reference)300L else 220L)
         val a=sample(cfg.reference,"same")
         val b=sample(cfg.candidate!!,"other")
@@ -70,8 +85,22 @@ class PlanVTransportComparisonTest {
         b.put("coldCohort","same")
         assertEquals(1,result().getInt("pairs"));assertEquals(-80.0,result().getDouble("median"),0.0)
         assertTrue(result().isNull("median95Low"))
+        b.remove("thermalStart")
+        assertEquals(0,result().getInt("pairs"))
+        b.put("thermalStart",1).remove("coldCohort")
+        assertEquals(0,result().getInt("pairs"))
     }
 
+    @Test fun focusedCampaignUsesThreeBalancedStandardBlocks(){
+        val config=PlanVTransportConfig(campaign=PlanVTransportCampaign.FOCUSED_STANDARD)
+        val cells=(0 until config.totalAttempts).map{config.cell(42,it)}
+        assertEquals(9,cells.size)
+        assertEquals(setOf(PlanVTransportArm.STANDARD,PlanVTransportArm.OKHTTP_H1,PlanVTransportArm.RUST_H2),cells.map{it.arm}.toSet())
+        assertTrue(cells.all{it.pipeline==PlanRProductionProfile.STANDARD})
+        for(position in 0..2) assertEquals(3,(0..2).map{cells[it*3+position].arm}.distinct().size)
+        assertEquals(27L*60_000L,config.chunkMs)
+        assertEquals("Compare 3 production transport candidates (30 min target)",config.label)
+    }
     @Test fun combinedScheduleCoversBothPipelinesAndResumesDeterministically(){
         val config=PlanVTransportConfig(bothPipelines=true)
         val seed=42L
@@ -102,7 +131,7 @@ class PlanVTransportComparisonTest {
         val config=PlanVTransportConfig(bothPipelines=true)
         fun row(pipeline:PlanRProductionProfile,arm:PlanVTransportArm,codec:Long)=
             JSONObject().put("pipeline",pipeline.name).put("block",0).put("arm",arm.name)
-                .put("result","OBSERVED").put("route","same").put("coldQualified",true)
+                .put("result","OBSERVED").put("route","same").put("thermalStart",1).put("thermalChanged",false).put("coldQualified",true)
                 .put("coldEntityProof",true).put("coldCohort","same").put("coldGroups","same")
                 .put("coldCodecMs",codec)
         val standard=PlanRProductionProfile.STANDARD
@@ -164,6 +193,14 @@ class PlanVTransportComparisonTest {
         assertTrue(PlanVTransportRunPolicy.advanceAfterIssue(false,"PLAYBACK_PREPARATION_FAILED",0,50))
         assertFalse(PlanVTransportRunPolicy.advanceAfterIssue(true,"CHUNK_BUDGET_REACHED",40,50))
         assertTrue(PlanVTransportRunPolicy.advanceAfterIssue(true,"CHUNK_BUDGET_REACHED",50,50))
+    }
+    @Test fun focusedAdmissionReservesBothStartupsMotionAndSteady(){
+        val cfg=PlanVTransportConfig(campaign=PlanVTransportCampaign.FOCUSED_STANDARD)
+        val required=2*cfg.startupMs+2*cfg.motionMs+cfg.steadyMs
+        fun allowed(elapsed:Long)=PlanVTransportRunPolicy.mayAdmitFocusedCell(elapsed,cfg.chunkMs,cfg.startupMs,cfg.motionMs,cfg.steadyMs)
+        assertTrue(allowed(cfg.chunkMs-required))
+        assertFalse(allowed(cfg.chunkMs-required+1))
+        assertFalse(allowed(-1))
     }
     @Test fun thermalDriftDoesNotQualifyMatchedTransportPairs(){
         val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)

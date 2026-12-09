@@ -1025,7 +1025,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         traceId: Long = 0,
         overtakesRequested: Boolean = false,
         onProgress: suspend (String) -> Unit = {},
-        onPartial: suspend (SessionTiming) -> Unit = {},
+        onPartial: suspend (SessionTiming) -> Boolean = { false },
     ): SessionTiming = withReplayProgress(onProgress) { progress ->
         suspend fun publish(session: SessionTiming) {
             withContext(Dispatchers.Main) { onPartial(session) }
@@ -1053,7 +1053,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
 
         val availableCircuit = java.util.concurrent.atomic.AtomicReference<Circuit?>()
         val circuitTask = async {
-            ref.circuitKey?.let { runCatching { fetchCircuit(it, ref.year) }.getOrNull() }
+            ref.circuitKey?.let {
+                try { fetchCircuit(it, ref.year) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
                 .also(availableCircuit::set)
         }
         fun targetUtc(startUtc: Long) =
@@ -1709,7 +1713,10 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             val geometryStarted = android.os.SystemClock.elapsedRealtime()
             progress("Building the track map while timing tower finishes · cars=${tracks.size}")
             val traced = cachedMap?.outline ?: withContext(Dispatchers.Default) {
-                traceStage("map-outline") { _ -> traceOutline(tracks.values.toList()) }
+                traceStage("map-outline") { _ ->
+                    val geometryContext = kotlin.coroutines.coroutineContext
+                    traceOutline(tracks.values.toList()) { geometryContext.ensureActive() }
+                }
             }
             val built = cachedMap?.tracks ?: withContext(Dispatchers.Default) {
                 traceStage("map-track-arrays") { _ ->
@@ -1822,16 +1829,18 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 if (previewGeneration() != previewLease || latest.previewGeneration != previewLease)
                     return@withContext "retired"
                 val covered = preview.previewAt(latest.utcAt(preview.startUtc)) ?: return@withContext "outside-window"
-                coveredMap = covered.tracks.isNotEmpty()
-                coveredTower = covered.laps.isNotEmpty()
                 val coveredGeometry = if (covered.outline === preview.outline) geometry else TrackGeometry(covered.outline)
-                onPartial(covered.partial(coveredGeometry).apply {
+                val accepted = onPartial(covered.partial(coveredGeometry).apply {
                     publicationStage = ReplayTimingStage.SAVED_WINDOW
                     positionsIndexed=false;towerIndexed=false
                     previewTowerFromUtc = covered.previewTowerFromUtc ?: firstTrackUtc
                     towerThroughUtc = covered.previewTowerThroughUtc ?: lastTrackUtc ?: Long.MIN_VALUE
                 })
-                "offered"
+                if (accepted) {
+                    coveredMap = covered.tracks.isNotEmpty()
+                    coveredTower = covered.laps.isNotEmpty()
+                    "offered"
+                } else "declined"
             }
             if (DiagnosticLogs.recording) android.util.Log.i("ApexviewTiming",
                 "trace=$traceId replayPreview=$result lease=$previewLease map=$coveredMap tower=$coveredTower " +
@@ -1916,7 +1925,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     circuitKey = ref.circuitKey,
                     laps = laps,
                     radioBase = BASE + path,
-                ).apply { archivePartial = true }
+                ).apply {
+                    archivePartial = true
+                    positionsIndexed = partialCore.positionsIndexed
+                    towerIndexed = partialCore.towerIndexed
+                }
             )
         }
 
@@ -2698,13 +2711,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
      * to the same spot. The shortest such loop across a few cars is a clean racing line, not a
      * trip through the pit lane.
      */
-    internal fun traceOutline(tracks: List<TrackBuilder>): FloatArray {
+    internal fun traceOutline(tracks: List<TrackBuilder>, checkActive: () -> Unit = {}): FloatArray {
         var best: FloatArray? = null
         var bestTime = Long.MAX_VALUE
         for (track in tracks.sortedByDescending { it.size }.take(4)) {
             for (k in 1..9) {
+                checkActive()
                 val start = track.size * k / 10
-                val loop = track.loopFrom(start) ?: continue
+                val loop = track.loopFrom(start, checkActive) ?: continue
                 if (loop.second < bestTime) {
                     bestTime = loop.second
                     best = loop.first
@@ -2946,15 +2960,17 @@ class TrackBuilder {
     }
 
     /** The points of one lap starting at [start] and its duration, or null if it doesn't close. */
-    fun loopFrom(start: Int): Pair<FloatArray, Long>? {
+    fun loopFrom(start: Int, checkActive: () -> Unit = {}): Pair<FloatArray, Long>? {
         var travelled = 0f
         for (i in start + 1 until size) {
+            if ((i - start) % 1024 == 0) checkActive()
             if (t[i] - t[i - 1] > 2_000) return null
             travelled += hypot(x[i] - x[i - 1], y[i] - y[i - 1])
             if (travelled > 120_000) return null
             if (travelled > 20_000 && hypot(x[i] - x[start], y[i] - y[start]) < 300f) {
                 val points = FloatArray((i - start + 1) * 2)
                 for (k in start..i) {
+                    if ((k - start) % 1024 == 0) checkActive()
                     points[(k - start) * 2] = x[k]
                     points[(k - start) * 2 + 1] = y[k]
                 }

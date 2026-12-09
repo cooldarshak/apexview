@@ -38,10 +38,12 @@ internal class HudPresentationProbe(private val owner:Long,
     private val statuses=linkedMapOf<String,Long>()
     private var otherStatuses=0L
     private var closed=false
+    private var unsupported=false
     // Keep diagnostic cardinality bounded, including unknown vendor codes.
     private fun status(kind:String, code:Long) {
         val label=when {
             code==-4L -> "unsupported"
+            code==-8L -> "no_current_egl_context"
             code==-3L -> "generic"
             code<=-0x10000L && code>=-0x1ffffL -> "egl_0x"+(-code-0x10000L).toString(16)
             else -> "unknown"
@@ -53,16 +55,18 @@ internal class HudPresentationProbe(private val owner:Long,
     fun counters():String =
         "totalRequested=$totalRequested totalCompleted=$allCompleted totalInvalid=$totalInvalid " +
             "totalQueryFailed=$totalFailed totalExpired=$totalExpired totalIdFailed=$totalIdFailed " +
-            "abandoned=$abandoned pending=${pending.size} statuses=${statuses.entries.joinToString(","){ "${it.key}:${it.value}" }} otherStatuses=$otherStatuses"
+            "abandoned=$abandoned pending=${pending.size} capability=${if(unsupported) "UNSUPPORTED" else "UNKNOWN_OR_AVAILABLE"} statuses=${statuses.entries.joinToString(","){ "${it.key}:${it.value}" }} otherStatuses=$otherStatuses"
     private var start=0L
     fun beforeSwap():Long? {
-        if(closed)return null
+        if(closed||unsupported)return null
         poll()
+        if(unsupported)return null
         start=now()
         if(start<nextIdAttemptNs||start<nextQueryAttemptNs)return null
         val id=nextId()
         if(id<0){
             idFailed++;totalIdFailed++;status("id",id)
+            if(id == -4L) { unsupported=true; return null }
             // Unsupported drivers may reject every query. Back off only
             // diagnostics, never rendering, and retry periodically.
             consecutiveIdFailures=(consecutiveIdFailures+1).coerceAtMost(6)
@@ -82,9 +86,10 @@ internal class HudPresentationProbe(private val owner:Long,
     fun failedSwap(){ /* The frame ID was not committed. Never query it. */ }
     fun hasPending()=pending.isNotEmpty()
     fun poll(){
-        if(closed)return
+        if(closed||unsupported)return
         val count=pending.size
         repeat(count){
+            if(unsupported) return@repeat
             val frame=pending.removeFirst()
             val value=query(frame.id)
             when {
@@ -93,6 +98,12 @@ internal class HudPresentationProbe(private val owner:Long,
                 value==-1L -> { invalid++;totalInvalid++ }
                 value<0L -> {
                     failed++;totalFailed++;status("query",value)
+                    if(value == -4L) {
+                        unsupported=true
+                        abandoned+=pending.size
+                        pending.clear()
+                        return@repeat
+                    }
                     consecutiveQueryFailures=(consecutiveQueryFailures+1).coerceAtMost(8)
                     // EGL frame IDs can succeed while every timestamp query
                     // fails. Stop issuing new diagnostic IDs temporarily.
@@ -122,7 +133,7 @@ internal class HudPresentationProbe(private val owner:Long,
         }
     }
     fun take():OverlayAtlasProof {
-        val proof=OverlayAtlasProof(presentSupported=1,presentRequested=requested,presentCompleted=completed,
+        val proof=OverlayAtlasProof(presentSupported=if(unsupported) 0 else 1,presentRequested=requested,presentCompleted=completed,
             presentInvalid=invalid,presentQueryFailed=failed,presentExpired=expired,presentIdFailed=idFailed,
             maxPresentDelayNs=maxDelay)
         requested=0;completed=0;invalid=0;failed=0;expired=0;idFailed=0;maxDelay=0

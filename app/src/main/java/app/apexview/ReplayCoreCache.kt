@@ -221,11 +221,14 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                     DriverTrack(timestamps.freezeTimeline(t, n), timestamps.freezeCoordinates(x, y, n), n)
                 }
                 val states = input.readByDriver {
-                    val times = readTimes()
-                    StateLog(timestamps.freezeTimeline(times, times.size), Array(times.size) { LapState.entries[readUnsignedByte()] })
+                    val times = readTimes(checkActive)
+                    StateLog(timestamps.freezeTimeline(times, times.size), Array(times.size) { i ->
+                        if (i % 1024 == 0) checkActive()
+                        LapState.entries[readUnsignedByte()]
+                    })
                 }
                 val laps = input.readByDriver {
-                    val times = readTimes()
+                    val times = readTimes(checkActive)
                     val sectors = List(count(MAX_SAMPLES, 9)) { index ->
                         if (index % 1024 == 0) checkActive()
                         readSector()
@@ -258,9 +261,12 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                             stopped = readBoolean(),
                         ).also { previous = it }
                     }
-                    val crossings = readTimes()
-                    val lapTimes = readTimes()
-                    val lapCounts = IntArray(lapTimes.size) { readInt() }
+                    val crossings = readTimes(checkActive)
+                    val lapTimes = readTimes(checkActive)
+                    val lapCounts = IntArray(lapTimes.size) { i ->
+                        if (i % 1024 == 0) checkActive()
+                        readInt()
+                    }
                     DriverLaps(timestamps.freezeTimeline(times, times.size), snapshots,
                         timestamps.freezeTimeline(crossings, crossings.size), timestamps.freezeTimeline(lapTimes, lapTimes.size), lapCounts)
                 }
@@ -468,11 +474,17 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 output.writeByDriver(core.states) { state ->
                     val range = stateRanges[state] ?: state.timeline.indices
                     writeInt(range.last - range.first + 1)
-                    for (index in range) writeLong(state.timeline[index])
-                    for (index in range) writeByte(state.s[index].ordinal)
+                    for ((offset, index) in range.withIndex()) {
+                        if (offset % 1024 == 0) checkActive()
+                        writeLong(state.timeline[index])
+                    }
+                    for ((offset, index) in range.withIndex()) {
+                        if (offset % 1024 == 0) checkActive()
+                        writeByte(state.s[index].ordinal)
+                    }
                 }
                 output.writeByDriver(core.laps) { history ->
-                    writeTimes(history.snapshotTimeline)
+                    writeTimes(history.snapshotTimeline, checkActive)
                     // Snapshots share sector cells; store each object once and refer to its index.
                     val cells = LinkedHashMap<SectorCell, Int>()
                     fun remember(cell: SectorCell?) {
@@ -505,12 +517,16 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                         cell(snapshot.bestLap)
                         writeBoolean(snapshot.stopped)
                     }
-                    writeTimes(history.crossingTimeline)
-                    writeTimes(history.lapTimeline)
-                    history.lapCounts.forEach { writeInt(it) }
+                    writeTimes(history.crossingTimeline, checkActive)
+                    writeTimes(history.lapTimeline, checkActive)
+                    history.lapCounts.forEachIndexed { i, count ->
+                        if (i % 1024 == 0) checkActive()
+                        writeInt(count)
+                    }
                 }
                 output.writeInt(core.parts.size)
-                core.parts.forEach { (time, part) ->
+                core.parts.forEachIndexed { i, (time, part) ->
+                    if (i % 1024 == 0) checkActive()
                     output.writeLong(time)
                     output.writeInt(part)
                 }
@@ -582,18 +598,22 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         if (it !in 0..max || it > available() / minBytes) throw IOException("Invalid replay cache count")
     }
 
-    private fun DataInputStream.readTimes(): LongArray {
+    private fun DataInputStream.readTimes(checkActive: () -> Unit): LongArray {
         val result = LongArray(count(MAX_SAMPLES, Long.SIZE_BYTES))
         for (i in result.indices) {
+            if (i % 1024 == 0) checkActive()
             result[i] = readLong()
             if (i > 0 && result[i] < result[i - 1]) throw IOException("Unordered replay timestamps")
         }
         return result
     }
 
-    private fun DataOutputStream.writeTimes(times: TimingTimestamps) {
+    private fun DataOutputStream.writeTimes(times: TimingTimestamps, checkActive: () -> Unit) {
         writeInt(times.size)
-        for (i in times.indices) writeLong(times[i])
+        for (i in times.indices) {
+            if (i % 1024 == 0) checkActive()
+            writeLong(times[i])
+        }
     }
 
     private fun DataInputStream.readSector() = SectorCell(

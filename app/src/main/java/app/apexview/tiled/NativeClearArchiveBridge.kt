@@ -543,9 +543,15 @@ internal class NativeClearArchiveBridge(
             val fragments = validated.fragments
             val sps = validated.sps
             val samples = validated.samples
+            var parityCompareNs = 0L
+            var parityCompareRan = false
             val networkMatch = !reusedProgressive && matchingStream && streamed != null &&
-                streamed.geometry == geometry && streamed.earlyPictures > 0 && streamed.overlapMs > 0L &&
-                streamed.matchesNative(out.initialization, out)
+                streamed.geometry == geometry && streamed.earlyPictures > 0 && streamed.overlapMs > 0L && run {
+                    parityCompareRan = true
+                    val compareStarted = System.nanoTime()
+                    try { streamed.matchesNative(out.initialization, out) }
+                    finally { parityCompareNs = (System.nanoTime() - compareStarted).coerceAtLeast(0L) }
+                }
             if (streamed != null && !networkMatch && !reusedProgressive && !progressiveRejected)
                 trial?.progressiveDeclined("NATIVE_COMPLETE_REFERENCE_MISMATCH")
             // Both routes require full source and independent output proof.
@@ -579,6 +585,7 @@ internal class NativeClearArchiveBridge(
                 "arenaReservedBytes=${statsEngine?.budget?.reservedBytes ?: -1} arenaPayloadBytes=${statsEngine?.allocatedPayloadBytes() ?: -1} " +
                 "inputDelivery=COMPLETE_DOWNLOAD progressivePacket=$progressive referenceCompared=false exactCertificate=false " +
                 "proof=INDEPENDENT_NATIVE_VALIDATION networkPrefixExact=$networkMatch networkPrefixReused=$reusedProgressive " +
+                "exactParityCompareUs=${parityCompareNs/1000} exactParityCompareRan=$parityCompareRan " +
                 "earlyPictures=${if(networkMatch) streamed?.earlyPictures else 0} " +
                 "overlapMs=${if(networkMatch) streamed?.overlapMs else 0L} earlyPlayback=false " +
                 "sequence=${request.firstOutputSequenceNumber} " +

@@ -126,6 +126,16 @@ internal object PlanVOverlayComparison {
             .put("coreSecondsPerMinute",if(wall>0 && cpu>=0)cpu*60.0/wall else JSONObject.NULL)
     }
 
+    /** Retain all rows, including partial windows, and disclose how many contributed to comparisons. */
+    fun windowCounts(rows:JSONArray):JSONObject {
+        val all=(0 until rows.length()).map{rows.getJSONObject(it)}
+        val observed=all.count{it.optString("result")=="OBSERVED"}
+        val qualified=all.count{it.optString("qualification")=="QUALIFIED_INTERNAL"}
+        return JSONObject().put("rows",all.size).put("observedWindows",observed)
+            .put("qualifiedInternalWindows",qualified).put("unqualifiedOrNotRun",all.size-qualified)
+            .put("physicalPresentation", "UNKNOWN")
+    }
+
     fun effects(rows:JSONArray): JSONArray {
         val samples=(0 until rows.length()).map{rows.getJSONObject(it)}
         val effects=JSONArray()
@@ -136,8 +146,11 @@ internal object PlanVOverlayComparison {
             val off=condition(false,false)
             for((name,pair) in listOf("MAP" to (true to false),"TOWER" to (false to true),"BOTH" to (true to true))){
                 val other=condition(pair.first,pair.second)
-                val matched=off!=null && other!=null && listOf("routeEvidence","displayEvidence","thermal","playbackSpeed",
-                    "detailedObserver","targetMeasurementStartMs").all{off.optString(it)==other.optString(it)}
+                val required=listOf("routeEvidence","displayEvidence","thermal","playbackSpeed",
+                    "detailedObserver","targetMeasurementStartMs","cpuPercentOneCore")
+                val matched=off!=null && other!=null && required.all{off.has(it) && !off.isNull(it) && other.has(it) && !other.isNull(it)} &&
+                    required.dropLast(1).all{off!!.optString(it)==other!!.optString(it)} &&
+                    off!!.optDouble("cpuPercentOneCore",Double.NaN).isFinite() && other!!.optDouble("cpuPercentOneCore",Double.NaN).isFinite()
                 effects.put(JSONObject().put("feeds",count).put("block",block).put("overlay",name).put("matched",matched)
                     .put("cpuPercentagePointDelta",if(matched)other!!.getDouble("cpuPercentOneCore")-off!!.getDouble("cpuPercentOneCore") else JSONObject.NULL))
             }

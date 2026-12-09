@@ -52,6 +52,10 @@ data class CombinedOverlayPlan(
 object Layouts {
     internal const val DEFAULT_TV_TOWER_SHARE = 0.34f
 
+    /** Transient empty or non-finite measurements must not become a saved layout. */
+    internal fun validCanvas(width: Float, height: Float): Boolean =
+        width.isFinite() && height.isFinite() && width > 0f && height > 0f
+
     /** The reservation is unchanged: shorten only the visible panel, from its top. */
     internal fun reservedTowerHeightRange(slotHeight: Float, minimumPx: Float): ClosedFloatingPointRange<Float> {
         val maximum = slotHeight.takeIf { it.isFinite() && it > 0f } ?: 0f

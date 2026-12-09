@@ -228,15 +228,15 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
 
     private fun targetInternal(nowMs: Long, speed: Float, strict: Boolean, resetOnOverrun: Boolean): Target? {
         if (!eligible || (strict && (!pendingInventoryComplete || !schedulerAgrees(nowMs))) || !speed.isFinite() || speed !in 0.5f..1.5f ||
-            !video.ready(nowMs, strict) || !audio.ready(nowMs, strict) ||
+            !video.ready(nowMs, true) || !audio.ready(nowMs, true) ||
             !video.sustainable(speed) || !audio.sustainable(speed)) return null
         // The real Media3 scheduler can start an unbounded HTTP request.
         // Without a declared range, do not promote a guarded hold from
         // historical completed transfer sizes. Baseline policy unchanged.
         if (strict && scheduler != null && pending.values.any { it.requestedBytes == null }) return null
-        val producer = production?.cost(nowMs, speed, strict) ?: return null
+        val producer = production?.cost(nowMs, speed, true) ?: return null
         val hasCaption = captionChild > 0
-        if (hasCaption && (!caption.ready(nowMs, strict) || !caption.sustainable(speed))) return null
+        if (hasCaption && (!caption.ready(nowMs, true) || !caption.sustainable(speed))) return null
         // An observed in-flight service overrun invalidates the historical
         // qualification, never the delegate's mandatory loading decision.
         if (strict && pending.values.any { task ->

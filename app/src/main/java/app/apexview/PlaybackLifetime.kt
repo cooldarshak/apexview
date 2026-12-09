@@ -6,6 +6,7 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -55,20 +56,28 @@ internal object PlaybackLifetime {
         private var controllerVisible = false
         private var login: (() -> Unit)? = null
         private var started = false
+        private var castWatchdog: Job? = null
         val attached get() = controller != null
         val app = AppState(context, scope, userAgent, chromeMajor) { login?.invoke() }
         private val castContext = runCatching { CastContext.getSharedInstance(context) }.getOrNull()
     private val castSessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) = Unit
-        override fun onSessionStarted(session: CastSession, sessionId: String) =
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
             app.onGoogleCastSessionAvailable(session)
+            reconcileCastWatchdog()
+        }
         override fun onSessionStartFailed(session: CastSession, error: Int) =
             app.onGoogleCastStartFailed("Google Cast could not start (error $error). Check the receiver connection and try again.")
         override fun onSessionEnding(session: CastSession) = Unit
-        override fun onSessionEnded(session: CastSession, error: Int) = app.onGoogleCastSessionEnded(session)
+        override fun onSessionEnded(session: CastSession, error: Int) {
+            app.onGoogleCastSessionEnded(session)
+            reconcileCastWatchdog()
+        }
         override fun onSessionResuming(session: CastSession, sessionId: String) = Unit
-        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) =
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             app.onGoogleCastSessionAvailable(session)
+            reconcileCastWatchdog()
+        }
         override fun onSessionResumeFailed(session: CastSession, error: Int) =
             app.onGoogleCastStartFailed("Google Cast could not reconnect (error $error). Choose the device again.")
         override fun onSessionSuspended(session: CastSession, reason: Int) = Unit
@@ -85,28 +94,39 @@ internal object PlaybackLifetime {
                 castContext?.sessionManager?.addSessionManagerListener(castSessionListener, CastSession::class.java)
                 app.restore()
                 app.updater.checkOnLaunch()
-                scope.launch {
-                    while (true) {
-                        delay(500L)
-                        if (!attached && !app.retainForCast()) { retire(this@Owner); break }
-                        if (!controllerVisible && app.retainForCast()) {
-                            // Private baked presentation has its own tick; remote
-                            // routes still need a clock when the Activity is stopped.
-                            if (app.bakedCastSession == null) app.syncTick()
-                            if (DiagnosticLogs.recording) app.logPlaybackSample()
-                        }
-                    }
-                }
             }
+            reconcileCastWatchdog()
         }
         fun setControllerVisible(token: Any, visible: Boolean) {
-            if (controller === token) controllerVisible = visible
+            if (controller === token) {
+                controllerVisible = visible
+                reconcileCastWatchdog()
+            }
+        }
+        private fun reconcileCastWatchdog() {
+            val needed = !controllerVisible && app.retainForCast()
+            if (!needed) {
+                castWatchdog?.cancel()
+                castWatchdog = null
+            } else if (castWatchdog?.isActive != true) {
+                castWatchdog = scope.launch {
+                    while (!controllerVisible && app.retainForCast()) {
+                        delay(500L)
+                        // Private baked presentation has its own tick; remote
+                        // routes still need a clock when the Activity is stopped.
+                        if (app.bakedCastSession == null) app.syncTick()
+                        if (DiagnosticLogs.recording) app.logPlaybackSample()
+                    }
+                    castWatchdog = null
+                }
+            }
         }
         fun detach(token: Any): Boolean {
             if (controller !== token) return false
             app.detachControllerSecurity()
             controller = null
             controllerVisible = false
+            reconcileCastWatchdog()
             login = null
             return true
         }
@@ -116,6 +136,7 @@ internal object PlaybackLifetime {
         override fun close() {
             controller = null
             controllerVisible = false
+            castWatchdog?.cancel(); castWatchdog = null
             login = null
             app.detachControllerSecurity()
             castContext?.sessionManager?.removeSessionManagerListener(castSessionListener, CastSession::class.java)

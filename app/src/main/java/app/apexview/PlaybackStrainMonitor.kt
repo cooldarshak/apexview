@@ -17,6 +17,7 @@ internal class PlaybackStrainMonitor {
     private var strainTicks = 0
     private var steadyFeedKeys: List<Any> = emptyList()
     private var steadySinceMs = 0L
+    private var steadySpeed = 0f
 
     fun wasStrainedAt(feedCount: Int, speed: Float): Boolean =
         (struggledAt[feedCount] ?: Float.MAX_VALUE) <= speed
@@ -24,16 +25,21 @@ internal class PlaybackStrainMonitor {
     fun reset() {
         dropsBySecond.clear()
         lastDropTotal = -1
+        strainTicks = 0
     }
 
     fun onTick(nowMs: Long, speed: Float, selectedFeedCount: Int, feeds: List<Sample>): Boolean {
         if (speed <= 1f || feeds.size < 2) {
+            steadyFeedKeys = emptyList()
+            steadySpeed = 0f
+            steadySinceMs = nowMs
             reset()
             return false
         }
         val keys = feeds.map(Sample::key)
-        if (keys != steadyFeedKeys || feeds.any { !it.readyAndPlaying }) {
+        if (keys != steadyFeedKeys || steadySpeed != speed || feeds.any { !it.readyAndPlaying }) {
             steadyFeedKeys = keys
+            steadySpeed = speed
             steadySinceMs = nowMs
             reset()
             return false

@@ -18,6 +18,32 @@ import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 class F1HlsFeedCaptureTest {
+    @Test fun parsedPlaylistCarriesIndependentRawBytesAndOriginalDeadline() {
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse { now }
+        val scope=cache.scope("ua", "auth", "entitlement")
+        val uri=Uri.parse("https://fixture.test/video.m3u8")
+        val raw="#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.m4s\n#EXT-X-ENDLIST\n".toByteArray()
+        val parsed=androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser().parse(uri,raw.inputStream())
+        val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),null)
+        val networkScope=Any()
+        assertTrue(scope.rememberPlaylistUntil(key,parsed,500L,true,raw,networkScope))
+        raw.fill(0)
+        now=300L
+        val hit=scope.playlistHit(key)!!
+        assertEquals(500L,hit.expiresAtMs)
+        assertSame(networkScope,hit.rawScope)
+        assertTrue(hit.raw!!.isNotEmpty())
+        hit.raw.fill(0)
+        assertNotEquals(0,scope.playlistHit(key)!!.raw!![0].toInt())
+        assertNull(scope.playlistHit(key.copy(uri="https://fixture.test/other")))
+        assertNull(scope.playlistHit(key,networkScope=Any(),requireNetworkScope=true))
+        assertNull(scope.playlistHit(key,networkScope=null,requireNetworkScope=true))
+        assertNotNull(scope.playlistHit(key,networkScope=networkScope,requireNetworkScope=true))
+        now=500L
+        assertNull(scope.playlistHit(key))
+        assertFalse(scope.rememberPlaylistUntil(key,parsed,500L,false,byteArrayOf(1),networkScope))
+    }
     @Test fun unrelatedFutureDiscontinuityAndGapDoNotRejectTheCurrentReplayPeriod() = runBlocking {
         val original = network(2)
         val changed = original.files.mapValues { (uri, data) ->
@@ -924,6 +950,31 @@ seg.m4s
                 "https://media.test/f0/init.mp4",0,androidx.media3.common.C.LENGTH_UNSET.toLong())))
             assertEquals(1L,cache.lookupTotals().getValue("WARMED_INIT_USED"))
         } finally { capture.reset(); cache.clear() }
+    }
+
+    @Test fun warmedMetadataIsConsumedByActualVodPreparation() = runBlocking {
+        val net=Network(network(2).files,mapOf("Cache-Control" to listOf("max-age=30")))
+        val cache=FiniteArchiveMetadataReuse()
+        val scope=cache.scope("fixture-agent","fixture-auth","fixture-entitlement")
+        val networkScope=Any()
+        val warmer=F1HlsFeedCapture(net.factory,finiteReuse=scope,speculativeMetadata=true,metadataScope={networkScope})
+        val capture=F1HlsFeedCapture(net.factory,finiteReuse=scope,metadataScope={networkScope})
+        var session:HevcArchiveVodSession?=null
+        try {
+            assertTrue(warmer.warmMetadata(feeds(2).first(),100,540){true})
+            val before=net.requested.groupingBy { it }.eachCount()
+            val acquired=capture.prepareVod(feeds(2),100,"channel-0")
+            session=acquired
+            assertEquals(2,acquired.sourceLabels.size)
+            assertTrue(acquired.segment(0).isNotEmpty())
+            val after=net.requested.groupingBy { it }.eachCount()
+            for (name in listOf("master.m3u8","video.m3u8","init.mp4")) {
+                val uri="https://media.test/f0/$name"
+                assertEquals("Unexpected warm source request: $name",before[uri],after[uri])
+            }
+            assertTrue(cache.lookupTotals().getValue("WARMED_PLAYLIST_USED")>0)
+            assertTrue(cache.lookupTotals().getValue("WARMED_INIT_USED")>0)
+        } finally { session?.close(); capture.reset(); warmer.reset(); cache.clear() }
     }
 
     @Test fun noStoreMetadataCannotReportASuccessfulWarmup() = runBlocking {

@@ -25,6 +25,21 @@ class ReplayStartupPublicationTest {
 
     private fun video(utc: Long) = ReplayPlayhead(utc - 1000, utc, 0)
 
+    @Test fun savedWindowReceiptTracksExactAcceptedOwner() {
+        val owner = ReplayStartupPublication()
+        val saved = window(ReplayTimingStage.SAVED_WINDOW)
+        owner.offer(saved, video(1200))
+        assertTrue(owner.acceptedSavedWindow(saved))
+        val complete = window(ReplayTimingStage.TOPICS).apply {
+            positionsIndexed = true; towerIndexed = true
+        }
+        owner.offer(complete, video(1200))
+        assertFalse(owner.acceptedSavedWindow(saved))
+        val declined = window(ReplayTimingStage.SAVED_WINDOW)
+        owner.offer(declined, video(1200))
+        assertFalse(owner.acceptedSavedWindow(declined))
+    }
+
     @Test fun previewGeometryReusesOnlyTheCurrentImmutableOutline() {
         val cache = ReplayPreviewGeometryCache()
         val first = cache.get(outline)

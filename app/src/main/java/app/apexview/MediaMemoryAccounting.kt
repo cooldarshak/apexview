@@ -70,6 +70,21 @@ internal class MediaMemoryAccounting {
         pinnedTotals[i] = nextPinned
         peaks[i] = maxOf(peaks[i], nextOwned)
     }
+    /** Move an allocation between owners without a transient double charge or gap. */
+    @Synchronized fun transfer(from: Any, to: Any, kind: Kind, owned: Long) {
+        require(owned >= 0 && from !== to)
+        drain()
+        val source = entries[Key(from)]
+        check((source?.owned ?: 0L) == owned && (source == null || source.kind == kind && source.pinned == 0L))
+        val destination = entries[Key(to)]
+        check(destination == null || destination.kind == kind)
+        if (owned == 0L) return
+        val total = Math.addExact(destination?.owned ?: 0L,owned)
+        val pinned = destination?.pinned ?: 0L
+        remove(Key(from))
+        record(to,kind,total,pinned)
+    }
+
     private fun currentTotals(): Map<Kind, Usage> {
         val result = linkedMapOf<Kind, Usage>()
         for (kind in Kind.entries) {

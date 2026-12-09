@@ -573,7 +573,7 @@ public final class NativeHotPath {
     private static native int nativeOverlayDamage(boolean swap,int x,int y,int width,int height);
     /** Proof-only current clear-window compositor timestamps.
      * op 0 capability (1 supported), op 1 next frame ID, op 2 present time.
-     * -1 invalid, -2 pending, -3 generic failure, -4 unsupported.
+     * -1 invalid, -2 pending, -3 generic failure, -4 unsupported, -8 no current EGL context (retryable).
      * EGL call failures with a real error encode -(65536 + EGL error). */
     public static long overlayPresentation(int op,long frameId) {
         if (!available()) return -4;

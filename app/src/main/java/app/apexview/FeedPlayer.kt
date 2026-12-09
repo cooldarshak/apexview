@@ -149,6 +149,7 @@ class FeedPlayer(
     private val manifestObserver: ((Any?)->Unit)? = null,
     private val retireMediaObserver: (() -> Unit)? = null,
     private val directPreloadOnly: Boolean = false,
+    private val onTerminalRelease: ((FeedPlayer) -> Unit)? = null,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -444,6 +445,7 @@ class FeedPlayer(
         private set
     private val releaseGate = PlaybackReleaseGate()
     @Volatile private var playerReleaseConfirmed=false
+    internal val terminalPlayerReleased get() = playerReleaseConfirmed
     private val bufferEpisodes = PlaybackBufferEpisodes()
     private var decoder = ""
     private var lastFeedProfileDiagnostic: String? = null
@@ -974,7 +976,8 @@ class FeedPlayer(
                 bufferEpisodes.onState(now, playbackState == Player.STATE_BUFFERING,
                     playbackState == Player.STATE_READY, player.playWhenReady)?.let { episode ->
                     playbackEvent("buffer-episode", "phase=${episode.phase} durationMs=${episode.durationMs} " +
-                        "bufferedDurationMs=${player.totalBufferedDuration} cause=UNATTRIBUTED")
+                        "bufferedDurationMs=${player.totalBufferedDuration} cause=UNATTRIBUTED " +
+                        "qualityAssociated=${bufferEpisodes.qualityAssociated()}")
                 }
                 state = when (playbackState) {
                     Player.STATE_BUFFERING -> "Buffering"
@@ -1095,6 +1098,9 @@ class FeedPlayer(
                         HevcArchiveVodSession.StartupMediaStage.MEDIA3_VIDEO_INPUT_FORMAT)
                 nativeSourceRendition = if (archiveVodSession == null && protectedLiveDashSource == null &&
                     format.width > 0 && format.height > 0) format.width to format.height else null
+                if (archiveVodSession == null && protectedLiveDashSource == null)
+                    bufferEpisodes.onQualityInput(android.os.SystemClock.elapsedRealtime(), format.height,
+                        eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)
                 playbackEvent("video-input-rendition", "requestedCap=${selectedVideoQuality.label} " +
                     "inputPixels=${format.width}x${format.height} composed=${archiveVodSession != null || protectedLiveDashSource != null}")
                 playbackEvent("codec-owner-format", "decoder=$decoder count=$activeVideoDecoderCount " +
@@ -1189,9 +1195,21 @@ class FeedPlayer(
                     playbackEvent("atlas-output-rejected", "generation=${installedAtlas?.generation ?: 0L} reason=STALE_SURFACE")
                     return
                 }
+                if (!outputCadence.composedSingle && eventTime.mediaPeriodId != null &&
+                    eventTime.currentMediaPeriodId != null && eventTime.mediaPeriodId != eventTime.currentMediaPeriodId) {
+                    playbackEvent("direct-output-rejected", "reason=STALE_PERIOD")
+                    return
+                }
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
                 archive?.startOptionalProgrammeDiscovery()
+                bufferEpisodes.onSeekSettled()
+                if (archive == null && protectedLiveDashSource == null &&
+                    eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId) {
+                    bufferEpisodes.onQualityFrame(renderTimeMs, nativeSourceRendition?.second)?.let { frame ->
+                        playbackEvent("quality-rendered", "elapsedMs=${frame.elapsedMs} actualHeight=${frame.inputHeight} physicalPresentation=NOT_MEASURED")
+                    }
+                }
                 firstFrameRendered = true
                 planRFirstFrameSerial++
                 planRFirstFrameAtMs = renderTimeMs
@@ -1437,8 +1455,7 @@ class FeedPlayer(
         val h = (height.coerceAtLeast(1) + 35) / 36 * 36
         viewW = w
         viewH = h
-        fit.width = w
-        fit.height = h
+        fit.setSize(w, h)
         val enabled = on && !videoSuppressedByProtectedComposition && !remotePlaybackSuspended
         if (enabled == videoOn) return
         videoOn = enabled
@@ -1800,6 +1817,7 @@ class FeedPlayer(
             // A sparse or shorter text rendition must leave the full video timeline seekable.
             pendingSeekAtMs = null
             pendingSeekReadyAtMs = null
+            bufferEpisodes.clearPendingOperations()
             archiveStartupAtMs = android.os.SystemClock.elapsedRealtime()
             archiveReuseCandidateRevision = decoderReleaseRevision.value.takeIf { compatibleDecoderCandidate }
             archiveStartupSequence++
@@ -1925,6 +1943,7 @@ class FeedPlayer(
         archiveStartupAtMs = null
         pendingSeekAtMs = null
         pendingSeekReadyAtMs = null
+        bufferEpisodes.clearPendingOperations()
         archiveForwardBuffers.unbindProduction()
         archiveBufferSourceToken = null
         archiveBufferScheduler = null
@@ -2239,6 +2258,8 @@ class FeedPlayer(
         // The manual preference describes a source feed, not the composed atlas.
         // Remember it for source restoration without constraining the active atlas.
         if (archiveVodSession != null || protectedLiveDashSource != null) return
+        bufferEpisodes.onQualityIntent(android.os.SystemClock.elapsedRealtime(), nativeSourceRendition?.second, value.targetHeight)
+        playbackEvent("quality-intent", "requestedCap=${value.label} previousHeight=${nativeSourceRendition?.second ?: -1}")
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(if (externalQualityFloor) maxOf(1280, qualityWidth(value)) else qualityWidth(value), if (externalQualityFloor) maxOf(720, qualityHeight(value)) else qualityHeight(value))
             .build()
@@ -2429,6 +2450,7 @@ class FeedPlayer(
                 try { archive?.close() } finally { protectedSource?.release() }
             }
         }
+        onTerminalRelease?.invoke(this)
     }
 
     /**

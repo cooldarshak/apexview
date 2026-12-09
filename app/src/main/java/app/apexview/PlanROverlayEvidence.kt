@@ -163,7 +163,10 @@ internal object PlanROverlayEvidence {
                 val f=owner.frames.finish()
                 windows.put(JSONObject().put("role",owner.role).put("instance",owner.index)
                     .put("frameDuration",distribution(f.total)).put("gpuDuration",distribution(f.gpu))
-                    .put("drawDuration",distribution(f.draw)).put("invalidGpu",f.invalidGpu)
+                    .put("drawDuration",distribution(f.draw))
+                    .put("nonFirstFrameDuration",distribution(f.nonFirstTotal))
+                    .put("deadlineEligibleFrameDuration",distribution(f.deadlineEligible))
+                    .put("unknownDeadlineFrames",f.unknownDeadline).put("invalidGpu",f.invalidGpu)
                     .put("rejectedReports",f.rejected).put("missedReports",f.missed)
                     .put("slowFrames",f.slow).put("firstDraws",f.firstDraws).put("frozen700ms",f.frozen))
             }
@@ -172,6 +175,9 @@ internal object PlanROverlayEvidence {
                 .put("observerDetail",if(detailed)"FULL_HISTOGRAM" else "LITE_EXACT_COUNTS")
                 .put("durationMs", elapsed).put("omittedSamples", omittedSamples.get()).put("owners", rows)
                 .put("windowMetricsScope","ANDROID_APP_WINDOW_NOT_VIDEO_LAYER_OR_PHYSICAL_SCANOUT")
+                .put("windowFrameDistributionScope","ALL_ACCEPTED_REPORTS; NON_FIRST_EXCLUDES_FIRST_DRAW; DEADLINE_ELIGIBLE_REQUIRES_POSITIVE_DEADLINE")
+                .put("windowFrameBinsMs","<13,13-19,19-23,23-30,30-45,45-100,>=100")
+                .put("surfaceFlingerTiming","UNKNOWN").put("physicalPresentation","UNKNOWN")
                 .put("windowFrameMetrics",windows).put("omittedFrameReports",omittedFrameReports)
         }
     }

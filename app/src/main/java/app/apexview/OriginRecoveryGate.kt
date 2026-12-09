@@ -34,8 +34,9 @@ internal class OriginRecoveryGate(
 
     // A delayed observation must not roll a newer network epoch backwards.
     private fun observe(observation: Observation) {
-        if (observation.handle == null || observation.sequence <= lastObservation) return
+        if (observation.sequence <= lastObservation) return
         lastObservation = observation.sequence
+        if (observation.handle == null) return
         if (networkHandle != observation.handle) {
             networkHandle = observation.handle
             generation++

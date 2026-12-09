@@ -320,4 +320,37 @@ class ArchiveSegmentDeliveryTest {
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("tls",true,javax.net.ssl.SSLException("untrusted"))))
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("invalid",false,java.net.SocketTimeoutException())))
     }
+    @Test fun transientRetryUsesOriginalGroupDeadline() {
+        val cache=BoundedArchiveFragmentCache(3,64)
+        var now=0L
+        var attempts=0
+        val starts=mutableListOf<Long>()
+        val delivery=ArchiveSegmentDelivery(cache,Any(),ArchiveSegmentSingleFlight(),{}, {},
+            composeAndPublishAt={ number,start ->
+                starts += start
+                if (++attempts==1) {
+                    now=TimeUnit.SECONDS.toNanos(24)
+                    throw ArchiveVodMediaException("timeout",true,java.net.SocketTimeoutException())
+                }
+                cache.put(number,ByteArray(2))
+            }, nowNs={now})
+        assertNotNull(delivery.obtain(1,true))
+        assertEquals(listOf(0L,0L),starts)
+        assertEquals(1L,delivery.lookupTotals()["RECOVERY_ATTEMPTED"])
+    }
+
+    @Test fun expiredRecoveryDoesNotStartAnotherRead() {
+        var now=0L
+        var attempts=0
+        val delivery=ArchiveSegmentDelivery(BoundedArchiveFragmentCache(),Any(),ArchiveSegmentSingleFlight(),{}, {},
+            composeAndPublishAt={ _,_ ->
+                attempts++
+                now=TimeUnit.SECONDS.toNanos(25)
+                throw ArchiveVodMediaException("timeout",true,java.net.SocketTimeoutException())
+            }, nowNs={now})
+        assertThrows(ArchiveVodMediaException::class.java) { delivery.obtain(1,true) }
+        assertEquals(1,attempts)
+        assertEquals(1L,delivery.lookupTotals()["RECOVERY_EXHAUSTED"])
+    }
+
 }

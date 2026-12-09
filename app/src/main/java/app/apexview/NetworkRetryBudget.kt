@@ -65,6 +65,7 @@ internal class SharedOriginRetrySlots(
     private data class Slot(val due: Long, val taskId: Long?)
     private val slots = linkedMapOf<String, MutableList<Slot>>()
     private var networkHandle: Long? = null
+    private var latestNetworkObservation = Long.MIN_VALUE
 
     private fun prune(now: Long) {
         slots.values.forEach { list -> list.removeAll { it.due + spacingMs <= now } }
@@ -81,10 +82,16 @@ internal class SharedOriginRetrySlots(
     }
 
     @Synchronized fun reserve(origin: String, baseDelay: Long, observedNetwork: Long? = null,
-                              taskId: Long? = null): Long? {
-        if (observedNetwork != null && observedNetwork != networkHandle) {
-            slots.clear()
-            networkHandle = observedNetwork
+                              taskId: Long? = null, observedSequence: Long? = null): Long? {
+        // Network reads can finish out of order on different loader threads.
+        // Unknown and stale samples must not retire the newer generation.
+        val fresh = observedSequence == null || observedSequence > latestNetworkObservation
+        if (fresh && observedSequence != null) latestNetworkObservation = observedSequence
+        if (fresh && observedNetwork != null) {
+            if (observedNetwork != networkHandle) {
+                slots.clear()
+                networkHandle = observedNetwork
+            }
         }
         require(baseDelay >= 0L)
         require(spacingMs > 0L)
@@ -99,7 +106,11 @@ internal class SharedOriginRetrySlots(
         slots.getOrPut(origin) { mutableListOf() }.add(Slot(due, taskId))
         return due - now
     }
-    companion object { val process = SharedOriginRetrySlots() }
+    companion object {
+        val process = SharedOriginRetrySlots()
+        private val observationSequence = java.util.concurrent.atomic.AtomicLong()
+        fun nextObservationSequence(): Long = observationSequence.incrementAndGet()
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -115,8 +126,10 @@ internal class BoundedMediaNetworkRetryPolicy(private val context: android.conte
         val scheme = uri.scheme ?: return delay
         if (scheme != "http" && scheme != "https") return delay
         val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
+        val observedSequence = SharedOriginRetrySlots.nextObservationSequence()
+        val observedNetwork = networkHandle()
         return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay,
-            networkHandle(), info.loadEventInfo.loadTaskId) ?: C.TIME_UNSET
+            observedNetwork, info.loadEventInfo.loadTaskId, observedSequence) ?: C.TIME_UNSET
     }
 
     override fun onLoadTaskConcluded(loadTaskId: Long) {

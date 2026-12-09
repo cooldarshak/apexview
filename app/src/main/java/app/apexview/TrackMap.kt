@@ -1259,7 +1259,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 // damping with no foreground draw commands. Canvas invalidation
                 // still occurs; this is not a no-composition experiment.
                 movingCars?.forEach { car -> smoothDot(car.number, fit.map(car.x, car.y)) }
-                dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: 0, 0)
+                dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: 0, 0, mediaTimeMs = mediaTime)
                 return@Canvas
             }
             labelPaint.clear()
@@ -2025,7 +2025,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
             // Retain the source while only hit-target metadata changes.
             val source = remember(markerScene,motion,ribbon,density,background,pulse,sharedClock,
                 names,timing.geometry,nativeGeometry,taken,movingProjection,reusedCollisionRows,
-                stop?.number,flags.track.safetyCar,currentSafetyLeader,safetyCar,
+                stop?.number,flags.track.safetyCar,currentSafetyLeader,if(motion==null)safetyCar else null,
                 if(motion==null)now else null,if(motion==null)cars else null) {
             mapSpriteSource({ motion?.positionMs?.value ?: now }, background?.let { layers ->
                 { sprites -> layers.prepend(sprites, pulse.value) }
@@ -2073,7 +2073,7 @@ internal fun EdgeDrawingContent(timing: SessionTiming, width: Float, height: Flo
                 { _, state, label, point -> drawText(label, topLeft = point,
                     alpha = if (state == LapState.PIT || state == LapState.KNOCKED_OUT) .4f else 1f) },
                 { point -> drawSafetyCar(point, 7.5.dp.toPx(), scLabel) })
-            dynamicProbe.record(System.nanoTime() - start, count, count)
+            dynamicProbe.record(System.nanoTime() - start, count, count, mediaTimeMs = mediaTime)
             if(count>0&&drawContext.canvas.nativeCanvas.isHardwareAccelerated)hostedProof?.drawn("map")
             if(count>0 && planJ?.vector?.map==PlanJProfileRegistry.MapBackend.COMPOSE)planJ.activate("map","COMPOSE","edge_canvas_draw")
         }

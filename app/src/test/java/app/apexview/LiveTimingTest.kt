@@ -19,6 +19,19 @@ import kotlin.math.sin
  * 7-digit fractional timestamps.
  */
 class LiveTimingTest {
+    @Test fun outlineScanCooperatesWithCancellation() {
+        val track = TrackBuilder()
+        repeat(4096) { track.add(it.toLong(), it.toFloat(), 0f) }
+        var checks = 0
+        val cancelled = java.util.concurrent.CancellationException("retired")
+        try {
+            track.loopFrom(0) { checks++; throw cancelled }
+            org.junit.Assert.fail("Expected cancellation")
+        } catch (actual: java.util.concurrent.CancellationException) {
+            org.junit.Assert.assertSame(cancelled, actual)
+        }
+        org.junit.Assert.assertEquals(1, checks)
+    }
     @Test fun publishedMapFitSharesExactDrawAndInputTransformButHonoursRotation() {
         val outline = floatArrayOf(-20f, 2f, 45f, 63f, 172f, 40f, 110f, -65f)
         for (turn in listOf(0f, 38.7f, -41f, 0f)) {

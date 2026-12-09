@@ -42,4 +42,22 @@ class RollingDriverSnapshotsTest {
         assertEquals(101, history.last().position)
         assertEquals(RollingDriverSnapshots.BLOCK + 1, published.size)
     }
+
+    @Test fun unchangedTailIsFrozenOnceAndReplacementInvalidatesIt() {
+        var freezes = 0
+        val history = RollingDriverSnapshots(true) { freezes++; it.toList() }
+        repeat(RollingDriverSnapshots.BLOCK) { history.append(row(it)) }
+        val old = history.snapshot()
+        history.snapshot()
+        assertEquals(1, freezes)
+        history.replaceLast(row(42, true))
+        val replaced = history.snapshot()
+        assertEquals(2, freezes)
+        history.append(row(99)) // The already frozen full tail becomes a sealed block.
+        assertEquals(2, freezes)
+        assertEquals(RollingDriverSnapshots.BLOCK - 1, old.last().position)
+        assertEquals(42, replaced.last().position)
+        assertTrue(replaced.last().retired)
+        assertEquals(99, history.last().position)
+    }
 }

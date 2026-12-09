@@ -129,6 +129,12 @@ internal class ProgressiveNetworkCapture(
                     6 -> "LOCAL_UNIT_NATIVE_CAPACITY"
                     7 -> "LOCAL_UNIT_NATIVE_TIMING"
                     8 -> "LOCAL_UNIT_NATIVE_NAL"
+                    9 -> "LOCAL_UNIT_TIMING_REQUEST_INVALID"
+                    10 -> "LOCAL_UNIT_REFERENCE_CLOCK_MISMATCH"
+                    11 -> "LOCAL_UNIT_SAMPLE_STEP_MISMATCH"
+                    12 -> "LOCAL_UNIT_WINDOW_DURATION_MISMATCH"
+                    13 -> "LOCAL_UNIT_SOURCE_LAYOUT_MISMATCH"
+                    14 -> "LOCAL_UNIT_SOURCE_TIMING_MISMATCH"
                     else -> "LOCAL_UNIT_NATIVE_UNKNOWN_DECLINE"
                 }
                 // Timing, protection and NAL type come from the fully parsed

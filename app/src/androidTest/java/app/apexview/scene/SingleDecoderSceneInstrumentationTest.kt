@@ -211,10 +211,12 @@ class SingleDecoderSceneInstrumentationTest {
                 failure.get()?.let { throw AssertionError(it) }
                 captureUntil { image ->
                     patchBrightness(image, 0, 0) > 30 &&
-                        patchBrightness(image, 400, 300) > 30
+                        patchBrightness(image, 400, 300) > 30 &&
+                        motionDifference(original, image, 0, 0) > 1.0 &&
+                        motionDifference(original, image, 400, 300) > 1.0
                 }.recycle()
-                // Require forward playback on the replacement surface, not just a
-                // paused preview or an already-submitted first picture.
+                // The pixel check above witnesses changed content from both
+                // cameras; player position alone cannot prove moving output.
                 val advanceDeadline = SystemClock.elapsedRealtime() + 10_000L
                 var advanced = false
                 do {
@@ -244,6 +246,17 @@ class SingleDecoderSceneInstrumentationTest {
         points().map { (dx, dy) -> val c = a.getPixel(ax + dx, ay + dy); val d = b.getPixel(bx + dx, by + dy)
             (kotlin.math.abs(Color.red(c) - Color.red(d)) + kotlin.math.abs(Color.green(c) - Color.green(d)) +
                 kotlin.math.abs(Color.blue(c) - Color.blue(d))) / 3.0 }.average()
+
+    private fun motionDifference(a: Bitmap, b: Bitmap, x: Int, y: Int): Double =
+        (1..12).flatMap { row -> (1..20).map { col ->
+            val px = x + col * 400 / 21
+            val py = y + row * 225 / 13
+            val c = a.getPixel(px, py)
+            val d = b.getPixel(px, py)
+            (kotlin.math.abs(Color.red(c) - Color.red(d)) +
+                kotlin.math.abs(Color.green(c) - Color.green(d)) +
+                kotlin.math.abs(Color.blue(c) - Color.blue(d))) / 3.0
+        } }.average()
 
     private fun points() = (1..4).flatMap { y -> (1..6).map { x -> x * 50 to y * 40 } }
 

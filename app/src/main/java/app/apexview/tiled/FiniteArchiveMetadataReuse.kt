@@ -14,7 +14,8 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     data class FragmentKey(val uri:String,val offset:Long,val length:Long,
                            val initDigest:String,val startUs:Long,val durationUs:Long,val discontinuity:Int)
     private data class PlaylistEntry(val value:HlsPlaylist,val expires:Long,val weight:Int,
-                                     var unusedWarmup:Boolean=false)
+                                     val raw:ByteArray? = null, val rawScope:Any? = null, var unusedWarmup:Boolean=false)
+    data class PlaylistHit(val value:HlsPlaylist,val raw:ByteArray?,val expiresAtMs:Long,val rawScope:Any?)
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
     private data class InitEntry(val bytes:ByteArray,val expires:Long,var unusedWarmup:Boolean=false,
                                  var directProof:DirectInitProof?=null)
@@ -37,8 +38,9 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     /** Explicit diagnostic stale-input case. Preserve consumed/ordinary entries, media tickets and playback epochs. */
     @Synchronized fun discardUnusedPickerWarmups() {
         val lists=playlists.entries.iterator()
-        while(lists.hasNext())if(lists.next().value.unusedWarmup){
-            lists.remove();count(Lookup.WARMED_PLAYLIST_DISCARDED)
+        while(lists.hasNext()){
+            val entry=lists.next().value
+            if(entry.unusedWarmup){ entry.raw?.fill(0); lists.remove();count(Lookup.WARMED_PLAYLIST_DISCARDED) }
         }
         val initializations=inits.entries.iterator()
         while(initializations.hasNext()){
@@ -67,7 +69,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         generation++
         auth?.fill(0);auth=null
         playlists.values.forEach { if (it.unusedWarmup) count(Lookup.WARMED_PLAYLIST_DISCARDED) }
-        playlists.clear()
+        playlists.values.forEach { it.raw?.fill(0) }; playlists.clear()
         inits.values.forEach{
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             it.bytes.fill(0)
@@ -93,8 +95,12 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     }
     class Scope internal constructor(private val owner:FiniteArchiveMetadataReuse,private val epoch:Long){
         fun playlist(key:PlaylistKey,speculative:Boolean=false):HlsPlaylist?=owner.playlist(epoch,key,speculative)
-        fun rememberPlaylist(key:PlaylistKey,playlist:HlsPlaylist,ttl:Long,warmup:Boolean=false)=
-            owner.rememberPlaylist(epoch,key,playlist,ttl,warmup)
+        fun playlistHit(key:PlaylistKey,speculative:Boolean=false,networkScope:Any?=null,requireNetworkScope:Boolean=false):PlaylistHit?=
+            owner.playlistHit(epoch,key,speculative,networkScope,requireNetworkScope)
+        fun rememberPlaylist(key:PlaylistKey,playlist:HlsPlaylist,ttl:Long,warmup:Boolean=false,raw:ByteArray?=null,rawScope:Any?=null)=
+            owner.rememberPlaylist(epoch,key,playlist,ttl,warmup,raw,rawScope,null)
+        fun rememberPlaylistUntil(key:PlaylistKey,playlist:HlsPlaylist,expiresAtMs:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?)=
+            owner.rememberPlaylist(epoch,key,playlist,0,warmup,raw,rawScope,expiresAtMs)
         fun initialization(key:InitKey,speculative:Boolean=false):ByteArray?=owner.initialization(epoch,key,speculative)
         fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean=false)=
             owner.rememberInit(epoch,key,bytes,ttl,warmup)
@@ -108,18 +114,21 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket)
         fun trimFragments()=owner.trimFragments(epoch)
     }
-    @Synchronized private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?{
+    private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?=
+        playlistHit(epoch,key,speculative,null,false)?.let { hit -> hit.raw?.fill(0); hit.value }
+    @Synchronized private fun playlistHit(epoch:Long,key:PlaylistKey,speculative:Boolean,networkScope:Any?,requireNetworkScope:Boolean):PlaylistHit?{
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
         }
         prune()
-        val entry = playlists[key]
+        val candidate = playlists[key]
+        val entry = candidate?.takeIf { !requireNetworkScope || (networkScope != null && it.rawScope == networkScope) }
         count(if (entry == null) Lookup.PLAYLIST_MISS else Lookup.PLAYLIST_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_PLAYLIST_USED)
         }
-        return entry?.value
+        return entry?.let { PlaylistHit(it.value,it.raw?.copyOf(),it.expires,it.rawScope) }
     }
     @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?{
         if (epoch != generation) {
@@ -209,7 +218,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if(changed)accountFragments()
         playlists.entries.removeAll {
             val expired=it.value.expires<=now
-            if(expired && it.value.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
+            if(expired) { it.value.raw?.fill(0); if(it.value.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
             expired
         }
         val iterator=inits.entries.iterator()
@@ -221,8 +230,10 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             }
         }
     }
-    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean): Boolean {
-        if(epoch!=generation||ttl<=0)return false
+    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?): Boolean {
+        val now=nowMs()
+        val expires=if(expiresAtMs!=null) minOf(expiresAtMs,now+MAX_TTL) else now+ttl.coerceAtMost(MAX_TTL)
+        if(epoch!=generation||expires<=now)return false
         if(value.tags.any{it.startsWith("#EXT-X-SESSION-KEY:")||
             (it.startsWith("#EXT-X-KEY:")&&!it.contains("METHOD=NONE"))})return false
         if(value is HlsMultivariantPlaylist && value.sessionKeyDrmInitData.isNotEmpty())return false
@@ -238,11 +249,14 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         }
         if(weight>MAX_PLAYLIST_WEIGHT)return false
         prune()
-        playlists.put(key,PlaylistEntry(value,nowMs()+ttl.coerceAtMost(MAX_TTL),weight,warmup))
-            ?.let { if(it.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
+        val safeRaw=raw?.takeIf { rawScope != null }?.takeIf { it.size in 1..512*1024 && playlists.values.sumOf { entry -> entry.raw?.size ?: 0 } + it.size <= 2*1024*1024 }?.copyOf()
+        playlists.put(key,PlaylistEntry(value,expires,weight,safeRaw,rawScope,warmup))
+            ?.let { it.raw?.fill(0); if(it.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
         while(playlists.size>24||playlists.values.sumOf{it.weight}>MAX_PLAYLIST_WEIGHT){
             val i=playlists.entries.iterator()
-            if(i.next().value.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
+            val old=i.next().value
+            old.raw?.fill(0)
+            if(old.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
             i.remove()
         }
         if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)

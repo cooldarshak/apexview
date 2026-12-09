@@ -17,6 +17,56 @@ const MAX_COLUMNS: usize = 20;
 const MAX_ROWS: usize = 22;
 const MAX_SEGMENT_SLICES: usize = 16_384;
 
+/// More precise diagnostic outcomes for the optional clear first-unit gate.
+/// These outcomes map to the same decline behavior as `Error::Timing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeliveryError {
+    General(Error),
+    InvalidRequestTiming,
+    ReferenceClockMismatch,
+    SampleStepMismatch,
+    WindowDurationMismatch,
+    SourceLayoutMismatch,
+    SourceTimingMismatch,
+}
+impl From<Error> for DeliveryError {
+    fn from(error: Error) -> Self { Self::General(error) }
+}
+impl DeliveryError {
+    pub(crate) fn diagnostic_code(self)->u8 {
+        match self {
+            Self::General(Error::Extent)=>1,
+            Self::General(Error::Unsupported)=>2,
+            Self::General(Error::Protected)=>3,
+            Self::General(Error::Metadata)=>4,
+            Self::General(Error::Limit)=>5,
+            Self::General(Error::Capacity)=>6,
+            Self::General(Error::Timing)=>7,
+            Self::General(Error::Nal)=>8,
+            Self::InvalidRequestTiming=>9,
+            Self::ReferenceClockMismatch=>10,
+            Self::SampleStepMismatch=>11,
+            Self::WindowDurationMismatch=>12,
+            Self::SourceLayoutMismatch=>13,
+            Self::SourceTimingMismatch=>14,
+        }
+    }
+}
+fn validate_delivery_request(start:i64,duration:i64,step:i64)->Result<(),DeliveryError>{
+    if start < -1 || duration<=0 || step<=0 { Err(DeliveryError::InvalidRequestTiming) } else { Ok(()) }
+}
+fn validate_reference_clock(clock:i64,start:i64)->Result<(),DeliveryError>{
+    if clock<0 || (start>=0 && clock!=start) { Err(DeliveryError::ReferenceClockMismatch) } else { Ok(()) }
+}
+fn validate_sample_step(durations:impl IntoIterator<Item=u32>,step:i64)->Result<(),DeliveryError>{
+    if durations.into_iter().any(|duration|i64::from(duration)!=step) { Err(DeliveryError::SampleStepMismatch) } else { Ok(()) }
+}
+fn validate_window_duration(start:i64,last_clock:i64,last_duration:u32,duration:i64)->Result<(),DeliveryError>{
+    if last_clock.checked_add(i64::from(last_duration)).and_then(|end|end.checked_sub(start))!=Some(duration) {
+        Err(DeliveryError::WindowDurationMismatch)
+    } else { Ok(()) }
+}
+
 #[derive(Clone, Copy)]
 pub struct Cell {
     pub feed: usize,
@@ -685,28 +735,29 @@ impl ProgressiveAtlas<'_>{
     /// output init must be unchanged and the complete declared sample timeline
     /// must match the authorized group before exposing the first IDR.
     #[cfg(any(target_os="android",test))]
-    pub(crate) fn first_delivery_unit(&self,max_bytes:usize,start:i64,duration:i64,step:i64)->Result<(Vec<u8>,i64),Error>{
-        if start < -1 || duration<=0 || step<=0{return Err(Error::Timing);}
+    pub(crate) fn first_delivery_unit_diagnostic(&self,max_bytes:usize,start:i64,duration:i64,step:i64)
+        ->Result<(Vec<u8>,i64),DeliveryError>{
+        validate_delivery_request(start,duration,step)?;
         let reference=self.feeds.first().and_then(|f|f.layout.as_ref()).ok_or(Error::Metadata)?;
         let clock=reference.decode_time;
-        if clock<0 || (start>=0 && clock!=start) ||
-            reference.samples.iter().any(|s|i64::from(s.duration)!=step){return Err(Error::Timing);}
+        validate_reference_clock(clock,start)?;
+        validate_sample_step(reference.samples.iter().map(|sample|sample.duration),step)?;
         let start=clock;
-        let last=reference.samples.last().ok_or(Error::Timing)?;
-        if last.decode_time.checked_add(i64::from(last.duration)).and_then(|v|v.checked_sub(start))!=Some(duration){
-            return Err(Error::Timing);
-        }
+        let last=reference.samples.last().ok_or(DeliveryError::SourceLayoutMismatch)?;
+        validate_window_duration(start,last.decode_time,last.duration,duration)?;
         // All metadata is present in the moof, including future samples.
         // Compare every declared timestamp/flag before early publication.
         for (feed,source) in self.feeds.iter().zip(&self.atlas.sources){
-            let other=feed.layout.as_ref().ok_or(Error::Metadata)?;
-            if !other.terminal_mdat || other.samples.len()!=reference.samples.len(){return Err(Error::Timing);}
+            let other=feed.layout.as_ref().ok_or(DeliveryError::SourceLayoutMismatch)?;
+            if !other.terminal_mdat || other.samples.len()!=reference.samples.len(){return Err(DeliveryError::SourceLayoutMismatch);}
             for (a,b) in reference.samples.iter().zip(&other.samples){
                 let metadata=|s:&crate::cmaf_input::SampleExtent| Sample {
                     bytes:&[],duration:s.duration,flags:s.flags,composition_offset:s.composition_offset,
                     decode_time:s.decode_time,presentation_time:s.presentation_time,
                 };
-                match_timing(&metadata(a),self.atlas.sources[0].timescale,&metadata(b),source.timescale)?;
+                if let Err(error)=match_timing(&metadata(a),self.atlas.sources[0].timescale,&metadata(b),source.timescale){
+                    return Err(if error==Error::Timing { DeliveryError::SourceTimingMismatch } else { DeliveryError::General(error) });
+                }
             }
         }
         Ok((self.first_independent_unit(max_bytes)?,clock))
@@ -931,7 +982,33 @@ fn require_bounded_bytes(chunks: &[&[u8]]) -> Result<(), Error> {
 
 #[cfg(test)]
 mod progressive_payload_tests {
-    use super::{reserve_progressive_payload,ProgressiveFeed,independent_idr,slice_index};
+    use super::{reserve_progressive_payload,ProgressiveFeed,DeliveryError,independent_idr,slice_index,
+        validate_delivery_request,validate_reference_clock,validate_sample_step,validate_window_duration};
+
+    #[test]
+    fn delivery_timing_diagnostics_preserve_each_decline_gate() {
+        assert_eq!(validate_delivery_request(-2,100,10),Err(DeliveryError::InvalidRequestTiming));
+        assert_eq!(validate_delivery_request(-1,0,10),Err(DeliveryError::InvalidRequestTiming));
+        assert_eq!(validate_delivery_request(-1,100,0),Err(DeliveryError::InvalidRequestTiming));
+        assert_eq!(validate_delivery_request(-1,100,10),Ok(()));
+        assert_eq!(validate_reference_clock(-1,-1),Err(DeliveryError::ReferenceClockMismatch));
+        assert_eq!(validate_reference_clock(101,100),Err(DeliveryError::ReferenceClockMismatch));
+        assert_eq!(validate_reference_clock(100,100),Ok(()));
+        assert_eq!(validate_reference_clock(100,-1),Ok(()));
+        assert_eq!(validate_sample_step([10,11],10),Err(DeliveryError::SampleStepMismatch));
+        assert_eq!(validate_sample_step([10,10],10),Ok(()));
+        assert_eq!(validate_window_duration(100,190,10,99),Err(DeliveryError::WindowDurationMismatch));
+        assert_eq!(validate_window_duration(100,190,10,100),Ok(()));
+        assert_eq!(validate_window_duration(i64::MIN, i64::MAX, u32::MAX, 1),
+            Err(DeliveryError::WindowDurationMismatch));
+        assert_eq!(DeliveryError::General(crate::bmff::Error::Timing).diagnostic_code(),7);
+        assert_eq!(DeliveryError::InvalidRequestTiming.diagnostic_code(),9);
+        assert_eq!(DeliveryError::ReferenceClockMismatch.diagnostic_code(),10);
+        assert_eq!(DeliveryError::SampleStepMismatch.diagnostic_code(),11);
+        assert_eq!(DeliveryError::WindowDurationMismatch.diagnostic_code(),12);
+        assert_eq!(DeliveryError::SourceLayoutMismatch.diagnostic_code(),13);
+        assert_eq!(DeliveryError::SourceTimingMismatch.diagnostic_code(),14);
+    }
 
     #[test]
     fn raster_fast_index_and_sparse_binary_lookup_agree() {

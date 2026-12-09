@@ -12,6 +12,27 @@ import org.junit.rules.TemporaryFolder
 class ReplayCoreCacheTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun cancelledLargeStateWriteDoesNotPublishAndCanRetry() {
+        val cache = ReplayCoreCache(temporary.root, 809)
+        val times = LongArray(4096) { it.toLong() }
+        val track = DriverTrack(longArrayOf(0L), floatArrayOf(0f), floatArrayOf(0f), 1)
+        val row = DriverLaps.Snapshot(1, List(3) { null }, List(3) { null }, null, null, false, null, null)
+        val core = ReplayCore("2026/Race/", "Race", mapOf("1" to DriverInfo("1", "VER", 42)),
+            mapOf("1" to track), mapOf("1" to StateLog(times, Array(times.size) { LapState.PUSH })),
+            floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f, 5f, 0f), true, 0L,
+            mapOf("1" to DriverLaps(longArrayOf(0L), listOf(row), longArrayOf())), emptyList())
+        var checks = 0
+        try {
+            cache.write(core) {
+                if (++checks == 3) throw java.util.concurrent.CancellationException("retired")
+            }
+            org.junit.Assert.fail("Expected cancellation")
+        } catch (_: java.util.concurrent.CancellationException) { }
+        assertNull(cache.read {})
+        assertTrue(cache.write(core) {})
+        assertEquals(4096, requireNotNull(cache.read {}).states.getValue("1").timeline.size)
+    }
+
     @Test fun nearestCoveredMapAndTowerCanComeFromSeparateCheckpoints() {
         val cache = ReplayCoreCache(temporary.root, 805)
         val drivers = mapOf("1" to DriverInfo("1", "VER", 42))

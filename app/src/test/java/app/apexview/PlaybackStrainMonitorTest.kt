@@ -34,6 +34,17 @@ class PlaybackStrainMonitorTest {
         assertFalse(monitor.wasStrainedAt(2, 1f))
     }
 
+    @Test fun returningToAcceleratedPlaybackDoesNotReuseOldSteadyWindow() {
+        val monitor = PlaybackStrainMonitor()
+        monitor.onTick(0, 1.5f, 2, samples(0))
+        monitor.onTick(11_000, 1.5f, 2, samples(0))
+        monitor.onTick(12_000, 1f, 2, samples(0))
+        for (i in 0..18) {
+            assertFalse(monitor.onTick(13_000L + i * 500L, 1.5f, 2, samples(i * 50)))
+        }
+        assertFalse(monitor.wasStrainedAt(2, 1.5f))
+    }
+
     @Test fun bufferingOrChangingFeedSetResetsSamplingBaseline() {
         val monitor = PlaybackStrainMonitor()
         assertFalse(monitor.onTick(0, 2f, 2, samples(0)))
