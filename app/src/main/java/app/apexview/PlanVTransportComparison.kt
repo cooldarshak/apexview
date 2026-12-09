@@ -165,13 +165,29 @@ internal object PlanVTransportComparison {
             cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
+        withContext(Dispatchers.IO) {
+            // Adopt a fully sealed transaction even if the process died before
+            // its cursor and pending-export receipt reached preferences.
+            for(path in context.filesDir.listFiles().orEmpty().filter { it.name.matches(Regex("plan-v-transport-[0-9]+-[0-9]+\\.json")) }) {
+                val atomic=android.util.AtomicFile(path)
+                val envelope=JSONObject(atomic.readFully().toString(Charsets.UTF_8))
+                if(envelope.optString("kind")!="MEDIA_TRANSPORT_SEALED_ATTEMPT") continue // legacy pending export
+                val key="checkpoint-"+envelope.getString("fingerprint")
+                val before=JSONObject(checkNotNull(prefs.getString(key,null)))
+                if(PlanVTransportSealedAttempt.alreadyDelivered(before,envelope,path.name)) { atomic.delete();continue }
+                val after=PlanVTransportSealedAttempt.recover(before,envelope,path.name)
+                check(prefs.edit().putString(key,after.toString()).commit())
+            }
+        }
         val checkpoint=withContext(Dispatchers.IO){
             prefs.getString(savedKey,null)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 ?.takeIf { it.optString("fingerprint")==fingerprint && (!it.optBoolean("allAttempted") || it.has("pendingExport")) }
                 ?: JSONObject().put("fingerprint",fingerprint).put("run",System.currentTimeMillis())
                     .put("seed",java.security.SecureRandom().nextLong()).put("salt",UUID.randomUUID().toString())
                     .put("anchor",minOf(3_600_000L,(replayDuration-90_000L).coerceAtLeast(0L)))
-                    .put("cursor",0).put("summaries",JSONArray())
+                    .put("cursor",0).put("summaries",JSONArray()).also {
+                        check(prefs.edit().putString(savedKey,it.toString()).commit())
+                    }
         }
         val id=checkpoint.getLong("run")
         val seed=checkpoint.getLong("seed")
@@ -303,9 +319,11 @@ internal object PlanVTransportComparison {
             val index=origin.getInt("pendingExportIndex")
             check(name=="plan-v-transport-$originRun-$index.json")
             val file=android.util.AtomicFile(java.io.File(context.filesDir,name))
-            val record=JSONObject(file.readFully().toString(Charsets.UTF_8))
+            val sealed=JSONObject(file.readFully().toString(Charsets.UTF_8))
+            val record=if(sealed.optString("kind")=="MEDIA_TRANSPORT_SEALED_ATTEMPT") sealed.getJSONObject("record") else sealed
             check(record.getLong("run")==originRun)
-            save(context,originRun,record,"-transport-${index+1}")
+            if(!PlanVTransportAttemptExport.alreadySaved(context,originRun,index,record))
+                save(context,originRun,record,"-transport-${index+1}")
             origin.remove("pendingExport");origin.remove("pendingExportIndex")
             check(prefs.edit().putString(originKey,origin.toString()).commit())
             file.delete()
@@ -327,9 +345,15 @@ internal object PlanVTransportComparison {
                 // Seal the complete record privately before advancing the cursor. A
                 // failed Downloads export must not replay a completed media cell.
                 val name="plan-v-transport-$id-$index.json"
+                val after=JSONObject(checkpoint.toString())
+                if(advance){after.getJSONArray("summaries").put(summary);after.put("cursor",index+1).put("allAttempted",index+1==total)}
+                after.put("pendingExport",name).put("pendingExportIndex",index)
+                val envelope=JSONObject().put("kind","MEDIA_TRANSPORT_SEALED_ATTEMPT").put("run",id)
+                    .put("index",index).put("fingerprint",fingerprint).put("advance",advance)
+                    .put("checkpointAfter",after).put("record",record)
                 val file=android.util.AtomicFile(java.io.File(context.filesDir,name))
                 val stream=file.startWrite()
-                try { stream.write(record.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
+                try { stream.write(envelope.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
                 catch(error:Exception){file.failWrite(stream);throw error}
                 if(advance){summaries.put(summary);checkpoint.put("cursor",index+1).put("allAttempted",index+1==total)}
                 checkpoint.put("pendingExport",name).put("pendingExportIndex",index)
