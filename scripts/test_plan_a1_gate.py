@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plan_a1_gate import (coding_inventory, gradle_report, host_report,
-                          jvm_report, rust_report, read_fresh)
+                          jvm_report, rust_report, read_fresh, fixture_inventory)
 
 
 def inventory():
@@ -45,6 +45,27 @@ class PlanA1GateTest(unittest.TestCase):
                         good + "\n> Task :app:assembleDebug", good.replace("SUCCESSFUL", "FAILED")):
             with self.assertRaises(ValueError):
                 gradle_report(changed)
+
+    def test_fixture_bytes_are_bound(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            specs = []
+            for label in ("hevc", "tiles", "baked-ts"):
+                path = root / label
+                path.mkdir()
+                (path / "marker").write_bytes(label.encode())
+                specs.append(f"{label}={path}")
+            control = root / "control.apk"
+            control.write_bytes(b"control")
+            specs.append(f"control={control}")
+            with patch("plan_a1_gate.CONTROL_APK_SHA256", hashlib.sha256(b"control").hexdigest()):
+                before = fixture_inventory(specs)
+                (root / "hevc" / "marker").write_bytes(b"changed")
+                self.assertNotEqual(before, fixture_inventory(specs))
+                control.write_bytes(b"wrong")
+                with self.assertRaises(ValueError):
+                    fixture_inventory(specs)
 
     def test_host_and_rust_fail_closed(self):
         self.assertEqual(host_report("Ran 580 tests in 1.1s\n\nOK\n"), 580)

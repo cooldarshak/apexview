@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 ITEMS = {f"A1-{n:02d}" for n in range(1, 41)}
 COMPLETE = {"CODED", "NO_CHANGE_EVIDENCE", "EXPERIMENT_REJECTED"}
 BASELINE = {"jvm": 1766, "rust": 143, "host": 580}
+CONTROL_APK_SHA256 = "c313cfa68ed98d412f3d4badcabae00c299f69070343bcaf7c72322dfa22da4c"
+FIXTURE_LABELS = {"hevc", "tiles", "baked-ts", "control"}
 REQUIRED_JVM_CLASSES = {
     "app.apexview.SelectionPresentationTraceTest",
     "app.apexview.HudPresentationProbeTest",
@@ -72,6 +74,32 @@ def read_fresh(path, started_ns):
 
 def hash_bytes(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def fixture_inventory(specs):
+    """Bind test input bytes rather than accepting a stale fixture directory name."""
+    fixtures = {}
+    for spec in specs:
+        label, sep, value = spec.partition("=")
+        require(sep and label in FIXTURE_LABELS and label not in fixtures, f"invalid fixture label {label}")
+        path = Path(value).resolve()
+        if label == "control":
+            require(path.is_file(), "Build 1162 control APK missing")
+            with path.open("rb") as stream:
+                sha = hashlib.file_digest(stream, "sha256").hexdigest()
+            require(sha == CONTROL_APK_SHA256, "Build 1162 control APK differs")
+            fixtures[label] = {path.name: sha}
+        else:
+            require(path.is_dir(), f"fixture directory missing: {label}")
+            entries = {}
+            for file in sorted(path.rglob("*")):
+                if file.is_file():
+                    with file.open("rb") as stream:
+                        entries[str(file.relative_to(path))] = hashlib.file_digest(stream, "sha256").hexdigest()
+            require(entries, f"fixture inventory empty: {label}")
+            fixtures[label] = entries
+    require(set(fixtures) == FIXTURE_LABELS, "fixture inventory incomplete")
+    return fixtures
 
 
 def jvm_report(directory, started_ns):
@@ -139,6 +167,7 @@ def main(argv=None):
     parser.add_argument("--gradle", type=Path)
     parser.add_argument("--host", type=Path)
     parser.add_argument("--rust", type=Path)
+    parser.add_argument("--fixture", action="append", default=[], metavar="LABEL=PATH")
     args = parser.parse_args(argv)
     try:
         inventory = args.inventory.read_bytes()
@@ -149,14 +178,16 @@ def main(argv=None):
         require(status["coded"] == len(ITEMS), "not all coding checkpoints are closed")
         require(args.receipt is not None, "receipt path required")
         source = frozen_source(args.root)
+        fixtures = fixture_inventory(args.fixture)
         if args.action == "start":
             require(not args.receipt.exists(), "start receipt already exists")
             args.receipt.write_text(json.dumps({"source": source, "inventory_sha256": hash_bytes(inventory),
-                                                "started_ns": time.time_ns(), "state": "STARTED"}, indent=2))
+                                                "started_ns": time.time_ns(), "state": "STARTED", "fixtures": fixtures}, indent=2))
             return 0
         receipt = json.loads(args.receipt.read_text())
         require(receipt["state"] == "STARTED" and receipt["source"] == source and
-                receipt["inventory_sha256"] == hash_bytes(inventory), "source/inventory changed after test start")
+                receipt["inventory_sha256"] == hash_bytes(inventory) and receipt["fixtures"] == fixtures,
+                "source/inventory/fixtures changed after test start")
         require(all(x is not None for x in (args.jvm, args.gradle, args.host, args.rust)), "all local test inputs required")
         started = receipt["started_ns"]
         logs = {name: read_fresh(getattr(args, name), started) for name in ("gradle", "host", "rust")}
