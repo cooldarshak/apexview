@@ -2810,7 +2810,7 @@ private fun LayoutSheet(app: AppState) {
                         Text("Start with one audible replay feed at 1× in an ordinary Grid or Main + strip layout. Tests 1/4/8 feeds, seeks and a controlled interruption. Run separately on Wi-Fi and mobile data.",style=Type.footnote)
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
                         PlayerSecondaryButton("Compare media transports"){PlanRProductionBenchmark.startAllTransports(app)}
-                        Text("Quick screen: all 16 transport/pipeline combinations once, 30-second steady windows, up to 30 minutes including recovery. Uses mobile data without the ordinary data cap. Keep the replay, network and layout unchanged. Select 4 or 8 feeds at 1× to exercise multiview. Stops for unsafe thermal or playback conditions.",style=Type.footnote)
+                        Text("Quick screen: all 16 transport/pipeline combinations once, 20-second steady windows, up to 30 minutes including recovery. Uses mobile data without the ordinary data cap. Keep the replay, network and layout unchanged. Select 4 or 8 feeds at 1× to exercise multiview. Stops for unsafe thermal or playback conditions.",style=Type.footnote)
                         PlayerSecondaryButton("Run real 1/4/8-feed transition matrix"){PlanRProductionBenchmark.startScenarios(app)}
                         PlayerSecondaryButton("Observe actual live / replay / Cast playback"){PlanRProductionBenchmark.startObservation(app)}
                         if(ShizukuDiagnostics.ready)PlayerSecondaryButton("Observe with system FrameTimeline trace"){PlanRProductionBenchmark.startObservation(app,true)}

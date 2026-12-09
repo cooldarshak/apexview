@@ -4548,6 +4548,7 @@ class AppState(
     private fun startArchiveSingleDecoderComposition(
         contentId: Long, attempt: Int = 0, bakedQualityReplacement: Boolean = false,
         suppressCompactTrial: Boolean = false,
+        diagnosticAnchorMs: Long? = null,
     ) {
         cancelQualityRestart()
         if (castPlaybackHandedOff) { applyVideoBudget(); return }
@@ -4738,7 +4739,7 @@ class AppState(
         fun recoverAfterRollback(): Long? =
             if (playbackWork.capture !== capture) null
             else compositionDiagnosticOwner.recoverAfterRollback(diagnosticGeneration, ::restore)
-        val probePositionMs = programmeClockFeed.player.currentPosition.coerceAtLeast(0)
+        val probePositionMs = diagnosticAnchorMs ?: programmeClockFeed.player.currentPosition.coerceAtLeast(0)
         selected.forEach { android.util.Log.i("ApexviewPlaybackOffer", it.feed.sourceStream.offerDiagnostic) }
         // Build 910: 136 provisional decoder timeouts before the first
         // composed input attached on the phone. Cold proof on either form
@@ -4794,8 +4795,8 @@ class AppState(
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                         validateSelection()
                                         app.apexview.tiled.ArchiveStartupClock(
-                                            programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
-                                            playbackSpeed, (host.feed.hasRenderedFirstFrame ||
+                                            diagnosticAnchorMs ?: programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
+                                            playbackSpeed, diagnosticAnchorMs == null && (host.feed.hasRenderedFirstFrame ||
                                                 renderedPreview?.feed?.player?.isPlaying == true) &&
                                                 programmeClockFeed.player.isPlaying && playing)
                                     }
@@ -4848,6 +4849,21 @@ class AppState(
                         val session = requireNotNull(prepared)
                         compositionHandoffOwner = capture
                         if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
+                            if(diagnosticAnchorMs!=null){
+                                // This is an explicit benchmark restart, not an ordinary
+                                // feed change. Keep the incumbent visible until the exact
+                                // requested replay group is ready; never chase its clock.
+                                kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
+                                    session.prepareHandoffAt(diagnosticAnchorMs,retainForDecoder=true)
+                                }
+                                validateSelection()
+                                check(session.hasRetainedHandoffAt(diagnosticAnchorMs)) { "Diagnostic replay handoff lease unavailable" }
+                                session.startupStage("DIAGNOSTIC_FIXED_ANCHOR_READY")
+                                clearHandoff.freezeClock()
+                                programmeClockFeed.player.playWhenReady=false
+                                host.feed.player.playWhenReady=false
+                                preparedHandoffPosition=diagnosticAnchorMs
+                            }else{
                             // The old source (including a replaced composed scene)
                             // remains visible during all offer/proof work.
                             // Freeze only at the actual ownership transition, so the
@@ -4931,6 +4947,7 @@ class AppState(
                             android.util.Log.i("ApexviewSingleDecoder",
                                 "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted} " +
                                     "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts proof=RETAINED_LEASE")
+                            }
                         }
                         if (bakedQualityReplacement && bakedCastSession != null)
                             releaseCastRelay(preserveQualityRestart = true)
@@ -5131,6 +5148,7 @@ class AppState(
                 // Strict HTTP/3 cannot silently switch transport. A failed
                 // experiment on a retained scene restores STANDARD promptly
                 // rather than retrying the same unavailable QUIC path for 60s.
+                if(diagnosticAnchorMs!=null)retryableFailure=false
                 if(failedAt=="PREFLIGHT"&&retainingPreviousScene&&!clearHandoff.decoderReleaseStarted&&
                     strictStartupTrial!=null&&PlanRProduction.current===strictStartupTrial&&
                     strictStartupTrial.failStrictHttp3Startup(failure.orEmpty())){
@@ -10837,11 +10855,15 @@ class AppState(
         private set
     internal var planRHostInstalledAtMs=0L
         private set
-    internal fun restartPlanRPlayback(targetMs:Long):Boolean {
+    internal fun restartPlanRPlayback(targetMs:Long,fixedTransportAnchor:Boolean=false):Boolean {
         val leader=leaderTile()?:return false
         if(planRPreparationActive||castingActive||inPip||externalDisplayActive||isLive||decoderMode!=DecoderMode.SINGLE||tiles.any{it.contentId!=leader.contentId})return false
         if(tiles.size==1){
             leader.feed.restartForPlanR(targetMs);recordBenchmarkSeekDispatch(targetMs);positionMs=targetMs
+        }else if(fixedTransportAnchor && singleDecoderSceneActive && benchmarkPlaybackOwner?.archiveSceneSession!=null){
+            val target=targetMs.coerceIn(0L,durationMs.coerceAtLeast(0L))
+            recordBenchmarkSeekDispatch(target)
+            startArchiveSingleDecoderComposition(leader.contentId,diagnosticAnchorMs=target)
         }else{
             seekToNow(targetMs)
             if(!archiveCompositionStarting)startArchiveSingleDecoderComposition(leader.contentId)

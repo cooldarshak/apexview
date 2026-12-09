@@ -1196,6 +1196,11 @@ class ProductionWiringTests(unittest.TestCase):
         # S-25: the old owner keeps playing during catch-up. A pinned,
         # exact, current lease (not cache presence) is required before freeze.
         handoff=finite.split("releaseSources = {",1)[1].split("replaceHost = { session ->",1)[0]
+        fixed=handoff.split("if(diagnosticAnchorMs!=null){",1)[1].split("}else{",1)[0]
+        self.assertLess(fixed.index("session.prepareHandoffAt(diagnosticAnchorMs"),fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"))
+        self.assertLess(fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"),fixed.index("clearHandoff.freezeClock()"))
+        self.assertIn("preparedHandoffPosition=diagnosticAnchorMs",fixed)
+        handoff=handoff.split("// The old source (including a replaced composed scene)",1)[1]
         prepare=handoff.index("session.prepareHandoffAt(predictedTarget, retainForDecoder = true)")
         observed=handoff.index("var observed = programmeClockFeed.player.currentPosition")
         matching=handoff.index("session.tryRetainCachedHandoffAt(observed)")
